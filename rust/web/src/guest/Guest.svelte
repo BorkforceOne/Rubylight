@@ -5,7 +5,6 @@
   // the page is a stage, dark in both themes, with the join card alone on it until the picture
   // fills it; the stream's bar floats over the picture and hides itself.
   import { onDestroy, onMount, tick } from 'svelte';
-  import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
@@ -662,22 +661,21 @@
         {#if joined}
           <span class="who">
             <span class="name">{joined.name}</span>
-            <Badge tone={joined.permission === 'view' ? 'neutral' : 'accent'}>{PERMISSION_TEXT[joined.permission] ?? joined.permission}</Badge>
+            <span class="can">{PERMISSION_TEXT[joined.permission] ?? joined.permission}</span>
           </span>
-          <span class="mode">{joined.codec} · {joined.width}×{joined.height} · {joined.fps} fps</span>
         {/if}
         <span class="spacer"></span>
         <div class="bar-actions">
           {#if typing && canPointerLock}
-            <Button variant={pointerLockPref ? 'primary' : 'secondary'} icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
+            <Button icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
               {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
             </Button>
           {/if}
           {#if typeof player?.requestFullscreen === 'function'}
             <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
           {/if}
-          <Button variant={statsOn ? 'primary' : 'secondary'} icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
-          <Button variant="secondary" icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
+          <Button icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
+          <Button icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
             {diagCopied ? 'Copied' : 'Copy diagnostics'}
           </Button>
           <div class="volume-control" role="group" aria-label="Stream volume">
@@ -707,16 +705,7 @@
     background: var(--media-bg);
   }
   main {
-    display: grid;
-    align-content: center;
-    justify-items: center;
     min-height: 100vh;
-    box-sizing: border-box;
-    padding: var(--space-6) var(--space-4);
-    background-repeat: no-repeat;
-  }
-  main.live {
-    padding: 0;
   }
   .player {
     position: fixed;
@@ -748,7 +737,6 @@
     box-sizing: border-box;
     margin: 0;
     padding: 0.5em 1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);
@@ -793,7 +781,6 @@
     margin: 0 auto;
     padding-block: var(--space-2);
     padding-inline: var(--space-4) var(--space-2);
-    border: 1px solid var(--media-line-strong);
     border-radius: var(--radius-lg);
     background: var(--media-panel);
     box-shadow: var(--media-edge), var(--media-shadow);
@@ -833,13 +820,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    padding-inline-end: var(--space-2);
-    border: 1px solid var(--media-line);
+    padding-inline-end: var(--space-3);
     border-radius: var(--radius);
-    background: var(--media-panel-raised);
+    background: var(--media-control);
   }
   .volume-control :global(.button) {
-    border: 0;
     background: transparent;
   }
   .volume-slider {
@@ -877,10 +862,9 @@
     }
   }
   .who {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    display: grid;
     min-width: 0;
+    line-height: var(--leading-snug);
   }
   .name {
     overflow: hidden;
@@ -888,25 +872,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .mode {
-    padding: 2px var(--space-2);
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel-raised);
-    color: var(--media-ink-2);
+  .can {
+    color: var(--media-idle);
     font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
   .spacer {
     flex: 1;
   }
-  /* A tablet drops the mode line; a phone puts the guest above a crisp two-column button deck. */
-  @media (max-width: 1240px) {
-    .mode {
-      display: none;
-    }
-  }
+  /* A phone puts the guest above a two-column button deck. */
   @media (max-width: 600px) {
     .bar {
       padding: var(--space-2);

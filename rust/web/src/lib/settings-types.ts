@@ -138,7 +138,7 @@ export interface Setting {
    * What the current value costs (measured delay, lost recovery) or risks
    * (ports open to the internet, lost progress), in one sentence, or
    * undefined when it costs nothing. Shown under the
-   * control while the setting applies, and on the settings home when set by hand.
+   * control while the setting applies, and in Essentials when set by hand.
    */
   cautionWhen?: (values: Record<string, ConfigValue>) => string | undefined;
   /** Takes effect only after the host restarts. */

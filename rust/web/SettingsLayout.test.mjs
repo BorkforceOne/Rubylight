@@ -191,10 +191,8 @@ test('settings written as JSON say so and fold under their own name', () => {
 test('the shared building blocks: one fold, finer points beside the label, cards as tall as their content', async () => {
   const panel = await source('components/Panel.svelte');
   assert.match(panel, /<Disclosure /);
-  assert.match(panel, /\.title \{\s*font-size: var\(--text\);/);
-  const section = await source('components/maintenance/Section.svelte');
-  assert.match(section, /\.panels \{[^}]*align-items: start;/);
-  assert.match(section, /h2 \{[^}]*font-size: var\(--text-lg\);/);
+  assert.match(panel, /\.title \{\s*font-size: var\(--text-lg\);/);
+  assert.match(panel, /h3\.title \{\s*font-size: var\(--text-md\);/);
   const row = await source('components/settings/SettingRow.svelte');
   assert.match(row, /<InfoTip label=\{setting\.label\} text=\{setting\.details\} \/>/);
   assert.doesNotMatch(row, /<details/);
@@ -205,10 +203,10 @@ test('the shared building blocks: one fold, finer points beside the label, cards
   assert.match(settingsPage, /class="contents" aria-label="\{active\.label\} sections"/);
 });
 
-test('the Settings home keeps the few things, with wake as one row', async () => {
-  const home = await source('pages/SettingsHome.svelte');
-  assert.match(home, /<WakeRow /);
-  assert.doesNotMatch(home, /<(PowerPanel|SessionsPanel|PasswordPanel)\b/);
+test('Essentials keeps the few things, with wake as one row', async () => {
+  const start = await source('components/settings/Essentials.svelte');
+  assert.match(start, /<WakeRow /);
+  assert.doesNotMatch(start, /<(PowerPanel|SessionsPanel|PasswordPanel|UpdatesPanel)\b/);
   const wake = await source('components/settings/WakeRow.svelte');
   // One click, the same adapter changes the detail panel lists, no question in between.
   assert.match(wake, /api\.power\.fixWake\(changes, false\)/);

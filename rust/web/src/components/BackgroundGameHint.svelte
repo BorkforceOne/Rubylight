@@ -3,6 +3,6 @@
   import { link } from '../lib/router.svelte';
 </script>
 
-Workstation is the default. If Rubylight can’t isolate the game in a separate Windows session, the game stays closed.
-For supported games, select Co-op helper in <a href={settingLink('background_mode')} use:link>Background game mode</a> and save.
-The helper accepts controllers only and blocks games with anti-cheat.
+To play this way, choose Co-op helper in <a href={settingLink('background_mode')} use:link>Background game mode</a> and save.
+It works with the games it supports, with controllers only, and blocks games with anti-cheat. With Workstation, the game
+stays closed: Rubylight can’t keep its sound and controllers separate from this PC’s own yet.

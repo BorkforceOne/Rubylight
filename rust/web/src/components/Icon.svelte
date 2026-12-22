@@ -9,7 +9,7 @@
     logs: 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5',
     maintenance: 'M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z',
     help: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.5 8a2.5 2.5 0 1 1 4 2c-1.5 1-1.5 1.5-1.5 3M12 17h.01',
-    key: 'M14 10a4 4 0 1 0-3.5 4L9 15.5V18H6.5v2.5H4V18l6-6M15.5 8.5h.01',
+    key: 'M8 20a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.8 13.2 20 4M15.5 8.5l3 3',
     play: 'M8 5l11 7-11 7z',
     stop: 'M7 7h10v10H7z',
     pause: 'M9 5v14M15 5v14',
@@ -33,14 +33,13 @@
     menu: 'M4 7h16M4 12h16M4 17h16',
     signout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
     image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
-    // A QR code: three finder squares and data modules on a 24-pixel grid.
-    qr: 'M2.5 2.5h7v7h-7zM5.5 5.5h1v1h-1zM14.5 2.5h7v7h-7zM17.5 5.5h1v1h-1zM2.5 14.5h7v7h-7zM5.5 17.5h1v1h-1zM12.5 12.5h.01M17 12.5h.01M19.5 12.5h.01M12.5 14.5h.01M15 14.5h.01M12.5 17h.01M17 17h.01M19.5 17h.01M15 19.5h.01M19.5 19.5h.01',
     upload: 'M12 16V5M7 10l5-5 5 5M5 20h14',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
     folder: 'M3 6h6l2 2h10v11H3z',
     file: 'M6 3h8l4 4v14H6zM14 3v4h4',
     drive: 'M3 13h18v6H3zM3 13l3-8h12l3 8M17 16h.01',
     up: 'M12 19V5M6 11l6-6 6 6',
+    down: 'M12 5v14M6 13l6 6 6-6',
     info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 11v6M12 7.5h.01',
     // The play and guest pages' stream controls.
     sound: 'M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11',
@@ -51,6 +50,11 @@
     // Stream DVR: a saved clip (a film strip) and recording (a ring around a dot).
     film: 'M4 4h16v16H4zM8 4v16M16 4v16M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4',
     record: 'M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+    // The browser desktop's bar.
+    keyboard: 'M3 6h18v12H3zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
+    people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.4a3.5 3.5 0 0 1 0 6.3M18.5 14.6a6.5 6.5 0 0 1 3 5.4',
+    mic: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3',
+    pin: 'M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v6',
   } as const;
   export type IconName = keyof typeof paths;
 </script>

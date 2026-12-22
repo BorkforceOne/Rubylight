@@ -12,7 +12,7 @@
   import ClipsPanel from '../components/dvr/ClipsPanel.svelte';
   import DvrLivePanel from '../components/dvr/DvrLivePanel.svelte';
   import { clipName, mergeFirstPage, refusalText, savedAt } from '../components/dvr/dvr-view';
-  import { api, type ClipSummary, type ConsoleDvrStatus } from '../lib/api';
+  import { api, type App, type ClipSummary, type ConsoleDvrStatus } from '../lib/api';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
 
@@ -31,7 +31,8 @@
   let folderTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(folderTimer));
   let previewing = $state<ClipSummary | null>(null);
-
+  /** For the covers only: without them the clips keep the drawn ones. */
+  let apps = $state<App[] | null>(null);
 
   // Only the newest poll may land, as the Sessions page's stream poll does.
   let latest = 0;
@@ -157,6 +158,7 @@
   }
 
   onMount(() => {
+    void api.apps.list().then((reply) => (apps = reply.apps), () => {});
     const stopStatus = poll(loadStatus, 2000);
     const stopClips = poll(loadClips, 15_000);
     return () => {
@@ -185,6 +187,7 @@
 
   <ClipsPanel
     {clips}
+    {apps}
     error={clipsError}
     {quota}
     {dvr}

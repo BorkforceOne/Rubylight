@@ -1,23 +1,19 @@
 <script lang="ts">
   import { onDestroy, onMount, type Snippet } from 'svelte';
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
   import Icon from '../Icon.svelte';
   import Panel from '../Panel.svelte';
+  import StatusPill from '../StatusPill.svelte';
   import LoadState from '../LoadState.svelte';
   import { api, type UpdatesState } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago, marked, when } from '../../lib/format';
-  import { link } from '../../lib/router.svelte';
   import { refreshMetadata, session } from '../../lib/session.svelte';
   import { localTime, reason } from './util';
 
-  /**
-   * `settings`: update settings shown above the status. `more`: where the
-   * other update settings are, for the Settings home.
-   */
-  let { title = 'Updates', id, settings, more }: { title?: string; id?: string; settings?: Snippet; more?: string } = $props();
+  /** `settings`: update settings shown above the status. */
+  let { title = 'Updates', id, settings }: { title?: string; id?: string; settings?: Snippet } = $props();
 
   let updates = $state<UpdatesState | null>(null);
   let loadError = $state('');
@@ -68,7 +64,7 @@
     if (acting) return;
     if (action === 'installNow' && !(await confirm({
       title: 'Install now and end streams?',
-      message: 'Active streams will disconnect and games started from Moonlight will close. Save your game progress before continuing. Rubylight will restart after installation.',
+      message: 'Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.',
       confirm: 'Install now',
       danger: true,
     }))) return;
@@ -91,8 +87,8 @@
 
 <Panel {title} {id} level={3}>
   {#snippet actions()}
-    {#if available}<Badge tone="accent">Update available</Badge>
-    {:else if latest && !updates?.check_failed}<Badge tone="ok">Up to date</Badge>{/if}
+    {#if available}<StatusPill status="warning" label="Update available" />
+    {:else if latest && !updates?.check_failed}<StatusPill status="ready" label="Up to date" />{/if}
   {/snippet}
   {#if settings}<div class="settings">{@render settings()}</div>{/if}
   {#if updates}
@@ -103,12 +99,12 @@
         <dt>Latest release</dt>
         <dd>
           {#if latest}<span class="num">{latest.tag_name}</span>
-            {#if latest.prerelease}<Badge>Pre-release</Badge>{/if}
+            {#if latest.prerelease}<span class="muted"> · Pre-release</span>{/if}
             {#if latest.published_at}<span class="muted"> · {localTime(latest.published_at)}</span>{/if}
           {:else}<span class="muted">{updates.checked_at ? 'No releases found for your update settings' : updates.previous_check_at ? 'Not checked since Rubylight started' : 'Not checked yet'}</span>{/if}
         </dd>
       </dl>
-      {#if updates.check_failed}<p class="notice warn" role="alert">The last check failed. {updates.check_error || 'Check that this PC can reach GitHub.'}{updates.next_check_at != null ? ' Rubylight tries again automatically.' : ''}</p>{/if}
+      {#if updates.check_failed}<p class="notice warn" role="alert">The last check failed. Check that this PC can reach GitHub.{updates.check_error ? ` (${updates.check_error})` : ''}{updates.next_check_at != null ? ' Rubylight tries again automatically.' : ''}</p>{/if}
       {#if loadError}<p class="notice warn" role="alert">Could not refresh update status: {loadError}</p>{/if}
       {#if (updates.phase === 'waiting' || updates.phase === 'ready') && updates.now && updates.waiting_for}
         <p class="notice" role="status">{updates.queued_version} installs when that stream ends: {updates.waiting_for} Install now doesn’t wait and ends it.</p>
@@ -128,8 +124,11 @@
         <p class:warn={lastInstall.phase !== 'installed'} class="notice" role="status">
           {#if lastInstall.phase === 'installed'}Installed {lastInstall.version} successfully.
           {:else if lastInstall.error}{lastInstall.error}
-          {:else}The previous update did not report completion. Check the setup log before retrying.{/if}
+          {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}
         </p>
+      {/if}
+      {#if available && !updates.install_supported}
+        <p class="notice">This copy of Rubylight can’t update itself. Download the new version from the release page.</p>
       {/if}
       <div class="row">
         <Button icon="refresh" busy={acting === 'check' || updates.checking} disabled={queued || acting !== null} onclick={() => act('check')}>Check now</Button>
@@ -140,6 +139,7 @@
           <Button variant="primary" busy={acting === 'install'} disabled={acting !== null} onclick={() => act('install')}>Install when idle</Button>
           <Button variant="danger" busy={acting === 'installNow'} disabled={acting !== null} onclick={() => act('installNow')}>Install now</Button>
         {/if}
+        {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Release page<Icon name="external" size={14} /></a>{/if}
       </div>
       <Disclosure variant="inline" title="Schedule and release notes">
         <div class="links">
@@ -150,15 +150,10 @@
           {/if}
           <dt>Automatic installation</dt><dd>{!updates.install_supported ? 'Unavailable — requires the Windows service' : updates.update_check_interval <= 0 ? 'Off — automatic update checks are disabled' : updates.auto_update ? 'On — installs when idle' : 'Off — notify me first'}</dd>
         </dl>
-        {#if !updates.install_supported}<p class="notice">In-app installation requires the installed Windows service. Use the release page for portable builds.</p>{/if}
         <Disclosure variant="inline" title="How installing works">
-          <p class="about"><strong>Install when idle</strong> waits for streams, pending connections and running apps to stop, then installs after one minute of idle time. <strong>Install now</strong> installs right away: the stream ends, games started from Moonlight close, and you can connect again once Rubylight has restarted. Settings and paired devices stay in place.</p>
+          <p class="about"><strong>Install when idle</strong> waits for streams, pending connections and running apps to stop, then installs after one minute of idle time. <strong>Install now</strong> installs right away: the stream ends, games started from a device close, and you can connect again once Rubylight has restarted. Settings and paired devices stay in place.</p>
         </Disclosure>
         {#if latest && notes}<Disclosure variant="inline" title="Release notes for {latest.name || latest.tag_name}"><pre class="notes">{notes}</pre></Disclosure>{/if}
-        <div class="row small">
-          {#if more}<a href={more} use:link>Update settings</a>{/if}
-          {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Open the release page<Icon name="external" size={14} /></a>{/if}
-        </div>
         </div>
       </Disclosure>
     </div>
@@ -168,7 +163,7 @@
 <style>
   /* Setting rows reach the panel's edges, above the status. */
   .settings {
-    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-4);
+    margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   .links {
@@ -183,7 +178,6 @@
   .notes {
     margin: 0;
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     max-height: 320px;
@@ -193,13 +187,10 @@
     font-size: var(--text-xs);
     line-height: 1.55;
   }
-  .small {
-    gap: var(--space-2) var(--space-4);
-    font-size: var(--text-sm);
-  }
   .release {
     display: inline-flex;
     align-items: center;
-    gap: calc(var(--space-1) + 1px);
+    min-height: var(--control-height);
+    gap: var(--space-1);
   }
 </style>

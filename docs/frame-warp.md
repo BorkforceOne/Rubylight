@@ -18,9 +18,8 @@ that way yet.
 ## Turning it on
 
 It is a setting in Nightjar (Video, **Frame Warp**), off by default, and needs a host that
-lists it (`FrameWarpProtocol` in serverinfo). The host's `frame_warp` setting (**All settings ›
-Picture › Frame pacing › Let devices use Frame Warp**, on by default) lets clients use it; the
-host does nothing for Frame Warp until a client asks.
+lists it (`FrameWarpProtocol` in serverinfo). The host has no setting for it and does nothing
+for Frame Warp until a client asks.
 
 What a stream learned is kept for the next one: the host saves each game's gains, lags, stick
 curve, field of view and gyro gain in `frame_warp.json` in its configuration directory, by the

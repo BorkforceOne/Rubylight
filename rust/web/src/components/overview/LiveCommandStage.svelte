@@ -1,14 +1,14 @@
 <script lang="ts">
   // The host poll supplies both the compact health summary and the charts.
   // A single stream opens in place. With several, open the relevant device row.
+  import ArtStage from '../ArtStage.svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
   import PrivacyCurtainControl from './PrivacyCurtainControl.svelte';
-  import SessionDisplay from './SessionDisplay.svelte';
   import StreamCard from './StreamCard.svelte';
   import SuspendButton from '../session/SuspendButton.svelte';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, specPills, stageTitle, traces, worstHealth } from './studio-telemetry';
+  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageFacts, stageTitle, traces, worstHealth } from './studio-telemetry';
   import { api, type App, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionStatus, type StreamSession, type StutterStageId } from '../../lib/api';
   import { copyText } from '../../lib/clipboard';
   import { confirm, failed } from '../../lib/feedback.svelte';
@@ -45,9 +45,10 @@
   let rows = $state<HTMLElement>();
   const detailsId = $props.id();
   let detailsOpen = $state(false);
-  let actionsOpen = $state(false);
   const readings = $derived(single && detailsOpen ? traces(lead) : []);
-  const pills = $derived(single && detailsOpen ? specPills(lead) : []);
+  const facts = $derived(stageFacts(lead));
+  /** Colour format, encoder and capture: what the line under the name leaves to the details. */
+  const rest = $derived(specPills(lead).slice(facts.length));
   const title = $derived(single && detailsOpen ? stageTitle(streams, game?.name ?? null) : '');
   const appName = $derived(status?.app?.name || status?.appName || game?.name || 'the game');
   const presentToSent = $derived(single && detailsOpen && measured && lead.performance.stages && lead.performance.stages.frames > 0 ? lead.performance.stages.present_to_sent : null);
@@ -119,68 +120,57 @@
   }
 </script>
 
-<section class="stage" aria-label={label}>
-  <div class="main">
-    <div class="art">
-      {#if game?.app?.uuid}
-        <a href={`/library/${encodeURIComponent(game.app.uuid)}`} use:link aria-label="{game.name}: game page">
-          <SessionDisplay {game} />
-        </a>
+{#snippet copyButton()}
+  <Button size="sm" variant="ghost" icon={copied ? 'check' : 'copy'} onclick={copyDiagnostics}>
+    <span role="status">{#key copied}<span class="copy-label">{copied ? 'Copied' : 'Copy diagnostics'}</span>{/key}</span>
+  </Button>
+{/snippet}
+
+{#snippet figures()}
+  <!-- The health and the figures are one control: what they add up to is in the details. -->
+  <button type="button" class="quality {health?.level ?? ''}" aria-label="Stream details" title="Stream details"
+    aria-describedby="{detailsId}-summary" aria-expanded={single ? detailsOpen : undefined}
+    aria-controls={single && detailsOpen ? detailsId : undefined} onclick={showDetails}>
+    <span class="values" class:stale id="{detailsId}-summary">
+      <span class="health"><span class="dot" aria-hidden="true"></span><strong>{stale ? 'Waiting for PC' : health?.label}</strong></span>
+      {#if measured}
+        <span class="figure"><b class="num">{Math.round(lead.performance.fps)}</b> fps</span>
+        <span class="figure rate"><span class="visually-hidden">Bitrate </span><b class="num">{lead.performance.bitrate_mbps.toFixed(1)}</b> Mbps</span>
+        {#if network}
+          <span class="figure" title={network.label}><span class="visually-hidden">{network.label} </span><b class="num">{network.now}</b> {network.unit}</span>
+        {:else}
+          <span class="figure" title="Host processing"><span class="visually-hidden">Host processing </span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span>
+        {/if}
       {:else}
-        <SessionDisplay {game} />
+        <span>Still picture</span>
       {/if}
-    </div>
-    <div class="info">
-      <div class="heading">
-        <h2>{name}</h2>
-        <button type="button" class="more" aria-label="Session actions" title="Session actions"
-          aria-expanded={actionsOpen} aria-controls="{detailsId}-actions" onclick={() => (actionsOpen = !actionsOpen)}>
-          <svg width="26" height="22" viewBox="0 0 26 22" fill="currentColor" aria-hidden="true">
-            <circle cx="4" cy="11" r="2" /><circle cx="13" cy="11" r="2" /><circle cx="22" cy="11" r="2" />
-          </svg>
-        </button>
-      </div>
-      <p class="device">
-        {lead.state === 'STOPPING' ? 'Disconnecting from' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
-        {device}{#if otherCount} and {otherCount} more{/if}
+    </span>
+    <span class="toggle">
+      <span class="detail-label">{single && detailsOpen ? 'Hide details' : 'Stream details'}</span>
+      <span class="arrow" class:expanded={single && detailsOpen}><Icon name="chevron" size={17} /></span>
+    </span>
+  </button>
+{/snippet}
+
+<section class="stage" aria-label={label}>
+  <ArtStage {game} footer={figures}>
+    <p class="device">
+      {lead.state === 'STOPPING' ? 'Disconnecting from' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
+      <strong>{device}</strong>{#if otherCount} and {otherCount} more{/if}
+    </p>
+    <h2>{name}</h2>
+    <p class="format">{facts.join(' · ')}</p>
+    {#if stale}
+      <p class="old" role="status">Waiting for this PC. These figures are a few seconds old.</p>
+    {:else if health?.level === 'action'}
+      <p class="notice danger" role="status">
+        {health.cause} <a href="/help" use:link>Get help</a>
       </p>
-      <button type="button" class="quality {health?.level ?? ''}" aria-label="Stream details" title="Stream details"
-        aria-describedby="{detailsId}-summary" aria-expanded={single ? detailsOpen : undefined}
-        aria-controls={single && detailsOpen ? detailsId : undefined} onclick={showDetails}>
-        <svg class="signal" viewBox="0 0 30 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"
-          width="28" height="20" aria-hidden="true">
-          <path d="M3 16V7M11 16V6M19 16V4M27 16V3" />
-        </svg>
-        <span class="values" id="{detailsId}-summary">
-          <strong>{stale ? 'Waiting for PC' : health?.label}</strong>
-          {#if measured}
-            {#if network}
-              <span title={network.label}><span class="visually-hidden">{network.label} </span>{network.now} {network.unit}</span>
-            {:else}
-              <span title="Host frame time"><span class="visually-hidden">Host frame time </span>{ms(lead.performance.host_processing_mean_ms)}</span>
-            {/if}
-            <span>{Math.round(lead.performance.fps)} fps</span>
-          {:else}
-            <span>Still picture</span>
-          {/if}
-        </span>
-        <span class="detail-label">{single && detailsOpen ? 'Hide details' : 'Stream details'}</span>
-        <span class="arrow" class:expanded={single && detailsOpen}><Icon name="chevron" size={19} /></span>
-      </button>
-      {#if stale}
-        <p class="old" role="status">Waiting for this PC. These figures are a few seconds old.</p>
-      {:else if health?.level === 'action'}
-        <p class="notice danger" role="status">
-          {health.cause} <a href="/troubleshoot" use:link>Troubleshoot</a>
-        </p>
-      {/if}
-      <PrivacyCurtainControl {curtain} {onchange} />
-      <div class="deck" id="{detailsId}-actions" hidden={!actionsOpen}>
-        <Button size="sm" icon={copied ? 'check' : 'copy'} onclick={copyDiagnostics}>
-          <span role="status">{#key copied}<span class="copy-label">{copied ? 'Copied' : 'Copy diagnostics'}</span>{/key}</span>
-        </Button>
+    {/if}
+    {#if single || status?.appRunning}
+      <div class="deck" role="group" aria-label="Session actions">
         {#if single}
-          <Button size="sm" busy={disconnecting === single.uuid} disabled={single.state === 'STOPPING'} onclick={() => ondisconnect(single)}>
+          <Button busy={disconnecting === single.uuid} disabled={single.state === 'STOPPING'} onclick={() => ondisconnect(single)}>
             Disconnect<span class="visually-hidden"> {single.device_name}</span>
           </Button>
         {/if}
@@ -188,22 +178,22 @@
           <SuspendButton {quick} {onchange} /><Button variant="danger" icon="power" busy={quitting} onclick={quit}>Quit game</Button>
         {/if}
       </div>
-    </div>
-  </div>
-
+    {/if}
+  </ArtStage>
   {#if single && detailsOpen}
     <div class="drawer" id={detailsId} role="region" aria-label="Stream details">
       <div class="spec">
-        <strong>{title}</strong>
-        <ul class="format" aria-label="Stream format">
-          {#each pills as pill (pill)}<li>{pill}</li>{/each}
-          {#if lead.uptime_seconds}<li>{duration(lead.uptime_seconds)}</li>{/if}
-        </ul>
-        {#if !stale && health && health.level !== 'action'}
+        <div>
+          <h3>{title}</h3>
+          {#if rest.length}<p class="format">{rest.join(' · ')}</p>{/if}
           <p>
-            {health.cause}{#if health.level === 'attention'} <a href="/troubleshoot" use:link>Troubleshoot</a>{/if}
+            {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
+            {#if !stale && health && health.level !== 'action'}
+              {health.cause}{#if health.level === 'attention'} <a href="/help" use:link>Get help</a>{/if}
+            {/if}
           </p>
-        {/if}
+        </div>
+        {@render copyButton()}
       </div>
       <TelemetrySparklines traces={readings} phases={pipelinePhases(lead.performance.stages, measured)} {stale} />
       <dl class="metrics">
@@ -218,7 +208,7 @@
           </dd>
         </div>
         <div>
-          <dt>Encoding (p95)</dt>
+          <dt>Encoding (95% below)</dt>
           <dd class="value num">{timing(single.performance.encode_p95_ms)}</dd>
           <dd class="sub">Average <span class="num">{timing(single.performance.encode_mean_ms)}</span></dd>
         </div>
@@ -265,190 +255,152 @@
   {/if}
 
   {#if streams.length > 1}
-    <div class="rows" bind:this={rows}>
-      <!-- A reconnect may overlap a stopping stream with the same device UUID. -->
-      {#each streams as stream, index (`${stream.uuid}:${stream.state}:${index}`)}
-        <StreamCard {stream} {stale} busy={disconnecting === stream.uuid} {ondisconnect} />
-      {/each}
+    <div class="drawer rows">
+      <div class="spec"><h3>Streams</h3>{@render copyButton()}</div>
+      <div bind:this={rows}>
+        <!-- A reconnect may overlap a stopping stream with the same device UUID. -->
+        {#each streams as stream, index (`${stream.uuid}:${stream.state}:${index}`)}
+          <StreamCard {stream} {stale} busy={disconnecting === stream.uuid} {ondisconnect} />
+        {/each}
+      </div>
     </div>
   {/if}
+
+  <!-- After the details, which belong right under the figures that open them. -->
+  <PrivacyCurtainControl {curtain} {onchange} />
 </section>
 
 <style>
   .stage {
-    padding: var(--space-5);
-    background: var(--panel);
-    background-image: var(--wash-accent);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--edge), var(--shadow);
-    container-type: inline-size;
+    display: grid;
+    gap: var(--space-4);
     min-width: 0;
   }
-  .main {
-    display: grid;
-    grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
-    gap: var(--space-7);
-    align-items: center;
-  }
-  .art { width: 100%; max-width: 560px; margin-inline: auto; }
-  .art a { display: block; border-radius: var(--radius-lg); }
-  .heading, .quality, .values, .deck:not([hidden]), .format {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-  .heading { justify-content: space-between; }
   h2 {
-    font-size: clamp(var(--text-xl), 5.2cqw, var(--text-hero));
-    font-weight: var(--weight-bold);
-    letter-spacing: -0.045em;
-    line-height: 1.08;
+    font-size: clamp(var(--text-2xl), 5cqw, var(--text-hero));
+    letter-spacing: var(--tracking-display);
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
   .device {
-    font-size: clamp(var(--text), 2.4cqw, var(--text-lg));
     color: var(--ink-2);
-    letter-spacing: var(--tracking-tight);
-    margin-block: var(--space-1) var(--space-2);
+    font-size: var(--text-md);
   }
-  .more, .quality {
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      border-color var(--duration-fast) var(--ease-standard),
-      translate var(--duration-fast) var(--ease-standard);
-    min-height: var(--control-height);
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    cursor: pointer;
+  .device strong {
     color: var(--ink);
+    font-weight: var(--weight-semibold);
   }
-  .more {
-    flex: none;
-    width: var(--control-height);
-    display: grid;
-    place-items: center;
+  .format {
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+    text-wrap: pretty;
   }
-  .more:hover, .more[aria-expanded='true'], .quality:hover {
-    border-color: var(--line-strong);
-    background: var(--panel-raised);
-  }
-  .more[aria-expanded='true'] {
-    border-color: var(--accent-line);
-    color: var(--accent-text);
-  }
-  .quality {
-    width: 100%;
-    margin-top: var(--space-4);
-    padding: var(--space-2) var(--space-4);
+  .deck {
+    display: flex;
     flex-wrap: wrap;
-    row-gap: var(--space-1);
-    font-size: var(--text-sm);
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+  }
+  .old { color: var(--warn); }
+  .quality {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
     color: var(--ink-2);
     text-align: start;
+    cursor: pointer;
   }
-  .signal { color: var(--ok); flex: none; }
-  .attention .signal { color: var(--warn); }
-  .action .signal { color: var(--danger); }
-  .values { flex-wrap: wrap; row-gap: 0; font-variant-numeric: tabular-nums; }
-  .values strong { font-weight: var(--weight-semibold); color: var(--ink); }
-  .values > span { white-space: nowrap; }
-  .values > span::before { content: '·'; margin-inline-end: var(--space-3); }
-  .detail-label { color: var(--accent-text); margin-inline-start: auto; font-weight: var(--weight-semibold); }
-  .arrow { color: var(--accent-text); transform: rotate(90deg); transition: transform var(--duration-base) var(--ease-standard); }
-  .drawer, .deck:not([hidden]) { animation: console-enter var(--duration-base) var(--ease-enter); }
+  .values, .health, .toggle { display: inline-flex; align-items: center; }
+  .values { flex-wrap: wrap; gap: var(--space-2) var(--space-6); }
+  .values.stale .figure { opacity: 0.6; }
+  .health { gap: var(--space-2); }
+  .health strong { color: var(--ink); font-weight: var(--weight-semibold); }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .attention .dot { background: var(--warn); }
+  .action .dot { background: var(--danger); }
+  .figure { white-space: nowrap; }
+  .figure b {
+    color: var(--ink);
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-display);
+    line-height: var(--leading-tight);
+  }
+  .toggle { flex: none; gap: var(--space-1); font-weight: var(--weight-medium); }
+  .quality:hover .toggle { color: var(--ink); }
+  .arrow { display: grid; transform: rotate(90deg); transition: transform var(--duration-base) var(--ease-standard); }
   .arrow.expanded { transform: rotate(-90deg); }
+  .drawer { animation: console-enter var(--duration-base) var(--ease-enter); }
   .copy-label { animation: console-fade var(--duration-fast) var(--ease-enter); }
-  .deck { flex-wrap: wrap; gap: var(--space-2); padding-block-start: var(--space-3); }
-  .old { color: var(--warn); }
-  .spec { display: grid; gap: var(--space-2); }
-  .spec p { color: var(--muted); font-size: var(--text-sm); }
-  .format {
-    flex-wrap: wrap;
-    gap: var(--space-1-5);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .format li {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: var(--sunken);
-    color: var(--ink-2);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    font-variant-numeric: tabular-nums;
-  }
-  .rows > :global(*) { border-top: 1px solid var(--line); }
   .drawer {
     display: grid;
-    gap: var(--space-4);
-    padding-block-start: var(--space-4);
-    margin-block-start: var(--space-4);
-    border-top: 1px solid var(--line);
+    gap: var(--space-5);
+    padding: var(--space-5);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
     container-type: inline-size;
   }
+  .rows { gap: var(--space-2); }
+  .rows :global(.stream) { padding-inline: 0; }
+  .rows :global(.stream + .stream) { border-top: 1px solid var(--line); }
+  .spec {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+  }
+  .spec > div { flex: 1 1 16rem; }
+  .spec p { margin-block-start: var(--space-1); color: var(--muted); }
+  /* The button sits on the title's line, its words ending at the surface's inset. */
+  .spec > :global(.button) {
+    margin-block: calc(-1 * (var(--space-2) + 3px));
+    margin-inline-end: calc(-1 * (var(--space-3) + 3px));
+  }
+  .rows .spec { align-items: center; }
   .metrics {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-4) var(--space-5);
     margin: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    overflow: hidden;
-    background: var(--panel);
+    padding-block-start: var(--space-5);
+    border-top: 1px solid var(--line);
   }
-  .metrics .whole {
-    grid-column: 1 / -1;
-  }
-  .metrics div {
-    padding: var(--space-2) var(--space-3);
-    box-shadow: var(--rule-grid);
-  }
-  .metrics dt {
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .metrics dd {
-    margin: 0;
-  }
+  .metrics .whole { grid-column: span 2; }
+  .metrics dt { color: var(--muted); font-size: var(--text-xs); }
+  .metrics dd { margin: 0; }
   .metrics .value {
     font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
     line-height: var(--leading-snug);
   }
-  .metrics .sub {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+  .metrics .sub { color: var(--muted); font-size: var(--text-xs); }
+  @container (max-width: 760px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics .whole { grid-column: 1 / -1; }
+  }
+  /* On a phone the figures fill the row and the health takes the one above, beside the arrow. */
+  @container (max-width: 560px) {
+    .quality { position: relative; align-items: start; }
+    .values { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; width: 100%; gap: var(--space-3) var(--space-2); }
+    .health { grid-column: 1 / -1; min-height: var(--space-5); }
+    .toggle { position: absolute; inset-block-start: 0; inset-inline-end: 0; min-height: var(--space-5); }
+    .figure { font-size: var(--text-xs); }
+    .figure b { font-size: var(--text-lg); }
   }
   @media (max-width: 600px) {
-    .stage { padding: var(--space-4); }
-  }
-  @container (max-width: 435px) {
-    .detail-label { display: none; }
-    .arrow { margin-inline-start: auto; }
-    .quality { margin-top: var(--space-2); padding-inline: var(--space-3); }
-  }
-  @container (max-width: 520px) {
-    .metrics {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @container (max-width: 760px) {
-    .main { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
-    h2 { font-size: clamp(var(--text-xl), 9.8cqw, var(--text-2xl)); }
-    .art { max-width: 460px; }
-    .quality { padding-inline-end: var(--space-2); }
-    .device { font-size: var(--text-md); }
-  }
-  @container (max-width: 360px) {
-    .main { gap: var(--space-4); }
-    .quality { font-size: var(--text-sm); }
-    .quality, .values { column-gap: var(--space-2); }
-    .values > span::before { margin-inline-end: var(--space-2); }
+    .drawer { padding: var(--space-4); }
   }
 </style>

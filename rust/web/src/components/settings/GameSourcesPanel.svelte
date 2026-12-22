@@ -23,7 +23,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .sources p {
     margin: 0;

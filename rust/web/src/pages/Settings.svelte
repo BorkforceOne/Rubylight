@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Panel from '../components/Panel.svelte';
+  import PlaceList from '../components/PlaceList.svelte';
   import GameSourcesPanel from '../components/settings/GameSourcesPanel.svelte';
   import McpSetupCard from '../components/settings/McpSetupCard.svelte';
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
   import SettingRow from '../components/settings/SettingRow.svelte';
   import DisclosureMeta from '../components/settings/DisclosureMeta.svelte';
+  import Essentials from '../components/settings/Essentials.svelte';
   import SettingsContentsTrack from '../components/settings/SettingsContentsTrack.svelte';
   import SettingsResults from '../components/settings/SettingsResults.svelte';
   import SettingsSidebar from '../components/settings/SettingsSidebar.svelte';
@@ -25,11 +27,13 @@
   import InternetPlayPanel from '../components/maintenance/InternetPlayPanel.svelte';
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
   import { reason } from '../components/maintenance/util';
+  import { essentialSettings } from '../components/settings/essentials';
   import { matchesWords, searchWords } from '../components/settings/search';
   import * as page from '../components/settings/settings-page';
   import {
-    applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault,
-    foldStatus, has, isSet, reviewValue, sameValue, settingsOnly, withHostGates, type Edits,
+    applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
+    foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
+    virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
@@ -57,15 +61,28 @@
   const section = $derived(match('/settings/:section')?.section ?? 'pc');
   /** A link to one setting opens the tab where it shows, whatever tab the link names. */
   const linked = $derived(byKey.get(new URLSearchParams(route.search).get('setting') ?? ''));
+  /** /settings itself: the few settings most people change. The categories have their own addresses. */
+  const start = $derived(route.path === '/settings' && !linked);
   const active = $derived<SettingsTab>(linked ? tabOf(placeOf(linked).tab) : tabOf(section));
 
   // Older links name a topic or a former tab (/settings/general, /settings/display):
   // show the tab under its own address, keeping the query and the anchor. A link to
   // a group that moved (/settings/advanced#picture-amd-amf) follows it there.
+  const FROM_START: Record<string, string> = {
+    security: `advanced#${groupAnchor(SECURITY)}`,
+    games: 'games',
+    updates: 'pc#updates',
+    maintenance: 'pc#updates',
+  };
   $effect(() => {
+    if (start) {
+      const moved = FROM_START[location.hash.slice(1)];
+      if (moved) navigate(`/settings/${moved}`, { replace: true });
+      return;
+    }
     const moved = linked ? null : movedAnchor(active.id, location.hash.slice(1));
     if (moved) navigate(`/settings/${moved.tab}${route.search}#${moved.anchor}`, { replace: true });
-    else if (section !== active.id) navigate(`/settings/${active.id}${route.search}${location.hash}`, { replace: true });
+    else if (section !== active.id || route.path === '/settings') navigate(`/settings/${active.id}${route.search}${location.hash}`, { replace: true });
   });
 
   /** What the host has stored; null until loaded. */
@@ -76,7 +93,7 @@
   let edits = $state<Edits>({});
   /** Invalid number or JSON drafts by key. Saving waits for correction. */
   let invalid = $state<Record<string, string>>({});
-  // Search from the Settings home arrives as ?q=.
+  // A search from the quick switcher arrives as ?q=.
   let query = $state(queryParam('q') ?? '');
   // A later navigation that changes ?q= (the quick switcher's "Search all
   // settings", Back or Forward) replaces the search. Typing here never
@@ -93,7 +110,7 @@
   let reviewKeys = $state<string[]>([]);
   // Only the settings changed from their defaults, saved or not.
   let customizedOnly = $state(false);
-  let contentElement: HTMLDivElement;
+  let contentElement = $state<HTMLElement>();
   let saving = $state(false);
   let saveError = $state('');
   let saved = $state(false);
@@ -130,6 +147,19 @@
   const changedIn = $derived(page.countChangedByTab(pending, byKey));
   const unknownKeys = $derived(page.findUnknownKeys(config, edits, byKey));
 
+  // Monitors only turn off around a virtual display, which this Windows may not run.
+  const essentials = $derived(
+    essentialSettings(
+      defaults,
+      (setting) => normalise(setting, effective(setting, edits, config)),
+      values,
+      preset.id,
+      session.metadata?.virtual_display,
+      (key) => key !== 'virtual_display_layout' || virtualDisplayUsed(values) || pending.has(key),
+    ),
+  );
+  const cautions = $derived(stored === null ? [] : handSetCautions(described, values, edits, config));
+
   const visible = (setting: Setting) => page.isSettingVisible(setting, values);
   const missing = (setting: Setting) => page.isSettingMissing(setting, values);
 
@@ -156,10 +186,28 @@
   const debugGroup = $derived(layout.groups.find((group) => group.name === DEBUG_GROUP));
   const tabGroups = $derived(layout.groups.filter((group) => group.name !== DEBUG_GROUP));
   const tabEmpty = $derived(layout.groups.length === 0);
+  /** Groups with a panel of their own never fold. */
+  const WITH_PANEL: ReadonlySet<string> = new Set([GAME_SOURCES, 'Updates', 'Sleep and wake']);
+  const folds = (name: string) =>
+    !WITH_PANEL.has(name) &&
+    (TRAILING_GROUPS.has(name) || FOLDED_GROUPS.has(name) || name === DEBUG_GROUP || name === INTEGRATIONS || name === CUSTOM_KEYS);
+  /** Everything the tab shows, in page order. Folded parts next to each other are one run, drawn as one list. */
+  const runs = $derived(
+    page.foldRuns(
+      [
+        ...tabGroups,
+        ...(debugGroup ? [debugGroup] : []),
+        // Installs and status, and the keys without a setting of their own.
+        ...(active.id === 'picture' ? [{ name: INTEGRATIONS, settings: [] }] : []),
+        ...(active.id === 'advanced' ? [{ name: CUSTOM_KEYS, settings: [] }] : []),
+      ],
+      folds,
+    ),
+  );
 
   /** The tab's sections in page order, for its sticky contents: groups, and the panels that are not settings. */
   const sections = $derived(
-    page.buildTabSections(active.id, active.label, tabGroups, !!debugGroup, {
+    start ? [] : page.buildTabSections(active.id, active.label, tabGroups, !!debugGroup, {
       security: SECURITY,
       debug: DEBUG_GROUP,
       integrations: INTEGRATIONS,
@@ -209,12 +257,14 @@
     void reveal(name);
   }
 
-  // A link to one setting (?setting=key, from the Settings home's search) opens its group and marks it.
+  // A link to one setting (?setting=key, from the quick switcher or another page) opens its group and marks it.
   // A link to a section (#updates) opens and shows that section; hidden settings fall back to search.
   let jumped = '';
   $effect(() => {
     const target = route.path + route.search;
-    if (stored === null || section !== active.id || jumped === target) return;
+    // Back on Essentials, the same link may be followed again.
+    if (start) jumped = '';
+    if (stored === null || start || section !== active.id || jumped === target) return;
     jumped = target;
     const key = new URLSearchParams(route.search).get('setting');
     if (!key) {
@@ -266,7 +316,7 @@
     }
   }
   $effect(() => {
-    if (active.id !== 'advanced' || sessionsAsked) return;
+    if (start || active.id !== 'advanced' || sessionsAsked) return;
     sessionsAsked = true;
     void loadSessions();
   });
@@ -293,7 +343,7 @@
   }
 
   const results = $derived.by(() =>
-    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed) : [],
+    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed, visible) : [],
   );
   const resultCount = $derived(page.countSearchResults(results));
 
@@ -355,15 +405,42 @@
     review = 'all';
   }
 
+  const FIRST_CONTROL = '.setting :is(input, select, textarea, button):not(:disabled)';
+
+  /** Its Close button goes with the results: the focus returns to what opened them. */
+  async function closeResults() {
+    const opener = review === 'all' ? '.side input[type="search"]' : 'button.review';
+    open(start ? '' : active.id);
+    await tick();
+    (document.querySelector<HTMLElement>(opener) ?? document.querySelector<HTMLElement>('.side input[type="search"]'))?.focus();
+  }
+
+  function clearView() {
+    query = '';
+    review = 'all';
+    customizedOnly = false;
+  }
+
+  // Settings in the rail, the tab bar or the switcher always leads to Essentials, also out of a search.
+  let lastPath = route.path;
+  $effect(() => {
+    const path = route.path;
+    if (path !== lastPath && path === '/settings' && !queryParam('q')) untrack(clearView);
+    lastPath = path;
+  });
+  function backToStart(event: MouseEvent) {
+    const to = event.target instanceof Element ? event.target.closest('a[href="/settings"]') : null;
+    if (to && page.isPlainClick(event)) clearView();
+  }
+
+  /** A category by its id, or the essentials for an empty one. */
   function open(id: string, event?: MouseEvent) {
     if (event) {
       if (!page.isPlainClick(event)) return;
       event.preventDefault();
     }
-    query = '';
-    review = 'all';
-    customizedOnly = false;
-    navigate(`/settings/${id}`);
+    clearView();
+    navigate(id ? `/settings/${id}` : '/settings');
   }
 
   async function save() {
@@ -416,11 +493,12 @@
   });
 </script>
 
-{#snippet row(setting: Setting, inactive: boolean)}
+{#snippet row(setting: Setting, inactive: boolean, compact = false)}
   {@const model = page.buildRowModel(setting, defaults, edits, config, changes, invalid, values, { edit, reset, setInvalid })}
   {@const part = model.part}
   <SettingRow
     {setting}
+    {compact}
     value={model.value}
     previous={pending.has(setting.key) && (has(config, setting.key) || !covered.includes(setting.key) || !pending.has(PRESET))
       ? reviewValue(setting, config[setting.key]) : null}
@@ -432,6 +510,7 @@
     pnp={model.pnp}
     daily={model.daily}
     {hasCoverApiKey}
+    place={browsingResults ? placeOf(setting).group : ''}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
     unavailable={inactive ? setting.hostGated?.(values) : undefined}
@@ -444,13 +523,15 @@
     onundo={() => { undo(setting.key); if (part) undo(part.key); }}
     oninvalid={(text) => setInvalid(setting.key, text)}
   />
-  {#if setting.key === PRESET && (presetProblem || handSet.length || preset.id !== 'balanced')}
-    <PresetNote description={preset.description} problem={presetProblem} {handSet} />
+  {#if setting.key === PRESET && (presetProblem || handSet.length || (!compact && preset.id !== 'balanced'))}
+    <PresetNote description={compact ? '' : preset.description} problem={presetProblem} {handSet} />
   {/if}
   {#if setting.key === 'mcp_computer_use_enabled' && flagOn(values, 'mcp_computer_use_enabled', false)}
     <McpSetupCard unsaved={pending.has('mcp_computer_use_enabled')} />
   {/if}
 {/snippet}
+
+{#snippet essential(setting: Setting)}{@render row(setting, false, true)}{/snippet}
 
 {#snippet rows(group: Group)}
   <div class="rows">
@@ -481,6 +562,27 @@
     <PowerPanel id={anchor} title={name}>
       {#snippet settings()}{@render rows(item)}{/snippet}
     </PowerPanel>
+  {:else if item.name === INTEGRATIONS}
+    <Disclosure
+      id={anchor}
+      title={name}
+      meta={nvidiaShown ? 'Vulkan HDR layer, RTSS and NVIDIA components' : 'Vulkan HDR layer and RTSS'}
+      level={3}
+      open={integrationsOpen}
+      ontoggle={(open) => (integrationsOpen = open)}
+    >
+      <div class="integration-panels">
+        <VulkanPanel />
+        <LimiterPanel />
+        {#if nvidiaShown}
+          <NvidiaPanel />
+        {/if}
+      </div>
+    </Disclosure>
+  {:else if item.name === CUSTOM_KEYS}
+    <Disclosure id={anchor} title={name} meta={unknownKeys.length ? `${unknownKeys.length} stored` : undefined} level={3} flush open={customShown} ontoggle={(open) => (customOpen = open)}>
+      {@render otherKeys(unknownKeys, true)}
+    </Disclosure>
   {:else if TRAILING_GROUPS.has(item.name) || FOLDED_GROUPS.has(item.name)}
     {@const fold = foldStatus(item.settings, edits, config, pending)}
     <!-- Opened by the user. A customized value opens it until the user closes it; an unsaved one keeps it open. -->
@@ -506,13 +608,9 @@
   {/if}
 {/snippet}
 
-<div class="heading">
-  <PageHeader title="All settings" subtitle="Changes apply to this PC. Switch topics without losing your edits.">
-    {#snippet actions()}
-      <Button href="/settings" variant="ghost" icon="settings">Host defaults</Button>
-    {/snippet}
-  </PageHeader>
-</div>
+<svelte:window onclick={backToStart} />
+
+<PageHeader title="Settings" subtitle="For every stream from this PC. A game or a device can have its own." />
 
 <div
   class="frame"
@@ -524,11 +622,12 @@
     <SettingsSidebar
       bind:query
       {tabs}
-      activeId={active.id}
+      activeId={start ? '' : active.id}
       {browsingResults}
       {changedIn}
       onopen={open}
       onsearchinput={() => (review = 'all')}
+      onresults={() => contentElement?.querySelector<HTMLElement>(FIRST_CONTROL)?.focus()}
     >
       {#snippet filters()}
         <label class="show-keys">
@@ -557,7 +656,7 @@
       {/if}
 
       {#if stored === null}
-        {#if !loadError}<p class="placeholder muted">Loading settings…</p>{/if}
+        {#if !loadError}<Panel><p class="placeholder muted" role="status">Loading settings…</p></Panel>{/if}
       {:else if browsingResults}
         <SettingsResults
           {review}
@@ -571,11 +670,14 @@
           emptyMessage={review === 'invalid' ? 'You can save your changes now.' : review === 'changed' ? 'Your settings are up to date.' : listingCustomized ? 'Settings you change from their defaults appear here.' : 'Search looks at names, config keys, descriptions, topics and menu choices.'}
           {results}
           isVisible={visible}
-          onclose={() => open(active.id)}
+          onclose={closeResults}
           onopentab={(id) => open(id)}
           {row}
           {otherKeys}
         />
+      {:else if start}
+        <h2 class="visually-hidden">Essentials</h2>
+        <Essentials settings={essentials} {cautions} {values} row={essential} />
       {:else}
         <h2 class="visually-hidden">{active.label}</h2>
         {#if sections.length > 1}
@@ -586,68 +688,32 @@
 
         {#if active.id === 'advanced'}
           <section class="security" id={groupAnchor(SECURITY)} aria-label={SECURITY}>
-            <div class="pair">
-              <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
-              <PasswordPanel {username} />
-            </div>
-            <div class="row links">
-              <Button href="/tokens" icon="key">API tokens</Button>
-              <Button href="/webhooks" icon="link">Webhooks</Button>
-            </div>
+            <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
+            <PasswordPanel {username} />
+            <Panel title="Other apps" level={3} flush>
+              <PlaceList
+                places={[
+                  { href: '/tokens', icon: 'key', name: 'API tokens', about: 'Let a script or an app control Rubylight without your password.' },
+                  { href: '/webhooks', icon: 'link', name: 'Webhooks', about: 'Tell another service when a stream or a game starts and ends.' },
+                ]}
+              />
+            </Panel>
           </section>
         {/if}
 
         {#if tabEmpty}
           <Panel><p class="muted">None of these settings apply with the current choices.</p></Panel>
         {/if}
-        {#if tabGroups.length}
-          <div class="groups">
-            {#each tabGroups as item (item.name)}
-              {@render group(item)}
-            {/each}
+        {#each runs as run, index (index)}
+          <div class={run.folded ? 'folds' : 'titled'}>
+            {#each run.groups as item (item.name)}{@render group(item)}{/each}
           </div>
-        {/if}
+        {/each}
 
-        {#if debugGroup}
-          {@render group(debugGroup)}
-        {/if}
-
-        {#if active.id === 'picture'}
-          <!-- Installs and status, not settings keys. -->
-          <Disclosure
-            id={groupAnchor(INTEGRATIONS)}
-            title={INTEGRATIONS}
-            meta={nvidiaShown ? 'Vulkan HDR layer, RTSS and NVIDIA components' : 'Vulkan HDR layer and RTSS'}
-            level={3}
-            open={integrationsOpen}
-            ontoggle={(open) => (integrationsOpen = open)}
-          >
-            <div class="integration-panels">
-              <VulkanPanel />
-              <LimiterPanel />
-              {#if nvidiaShown}
-                <NvidiaPanel />
-              {/if}
-            </div>
-          </Disclosure>
-        {/if}
         {#if active.id === 'network'}
           <!-- Status, not settings keys: what the router mapped, how devices reach this PC and its wake relays. -->
           <InternetPlayPanel />
           <WakeRelayPanel saved={stored} />
-        {/if}
-        {#if active.id === 'advanced'}
-          <Disclosure
-            id={groupAnchor(CUSTOM_KEYS)}
-            title={CUSTOM_KEYS}
-            meta="{unknownKeys.length} stored"
-            level={3}
-            flush
-            open={customShown}
-            ontoggle={(open) => (customOpen = open)}
-          >
-            {@render otherKeys(unknownKeys, true)}
-          </Disclosure>
         {/if}
       {/if}
     </div>
@@ -660,6 +726,7 @@
     invalid={invalidCount}
     {saving}
     {saveError}
+    content={contentElement}
     {saved}
     {restarting}
     onreview={() => reviewChanges(invalidCount ? 'invalid' : 'changed')}
@@ -684,7 +751,7 @@
   }
   .content {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
     align-content: start;
     min-width: 0;
     scroll-margin-top: calc(var(--sticky-top, 0px) + var(--space-4));
@@ -697,65 +764,45 @@
     z-index: var(--z-sticky);
     /* The row scrolls inside; it never widens the page. */
     min-width: 0;
-    margin-inline: calc(-1 * var(--space-2));
-    padding: var(--space-1) var(--space-2);
     background: var(--bg);
     border-bottom: 1px solid var(--line);
   }
-  /* One continuous settings surface. Keep these rules local to topic groups,
-     leaving embedded status panels and the shared disclosure unchanged. */
-  .groups {
+  .titled { min-width: 0; }
+  .titled > :global(.panel#preset > header) { display: none; }
+  /* Folded groups next to each other are rows of one surface. */
+  .folds {
     min-width: 0;
     border-radius: var(--radius-lg);
-    border: 1px solid var(--line);
     background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
   }
-  .groups > :global(.panel), .groups > :global(.disclosure.card) {
-    border: 0;
+  .folds > :global(.disclosure.card) {
     border-radius: 0;
-    background: transparent;
+    background: none;
+    box-shadow: none;
   }
-  .groups > :global(.panel:not(:first-child)), .groups > :global(.disclosure.card:not(:first-child)) {
-    border-top: 1px solid var(--line);
-  }
-  .groups > :global(.panel > header), .groups > :global(.disclosure.card > summary) {
+  .folds > :global(.disclosure.card + .disclosure.card) { border-top: 1px solid var(--line); }
+  .folds > :global(.disclosure.card > summary) {
     min-height: 60px;
-    padding-inline: var(--space-5);
-    border-radius: var(--radius);
+    border-radius: 0;
   }
-  .groups > :global(.panel#preset > header) { display: none; }
-  .groups > :global(.panel > header) {
-    padding-top: var(--space-5);
-    padding-bottom: 0;
-    min-height: 0;
-    border: 0;
+  .folds > :global(.disclosure.card:first-child > summary) {
+    border-start-start-radius: var(--radius-lg);
+    border-start-end-radius: var(--radius-lg);
   }
-  .groups > :global(.panel#preset .layout) { padding-block: var(--space-5); }
-  .groups > :global(.panel > header .title) { font-size: var(--text-md); }
-  .groups > :global(.disclosure.card > summary .title) { font-weight: var(--weight-semibold); }
-  .groups > :global(.disclosure.card[open] > summary) { background: var(--sunken); border-radius: 0; }
-  .groups > :global(.disclosure.card:first-child[open] > summary) {
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  .folds > :global(.disclosure.card:last-child:not([open]) > summary) {
+    border-end-start-radius: var(--radius-lg);
+    border-end-end-radius: var(--radius-lg);
   }
   .security {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-5);
     min-width: 0;
     scroll-margin-top: var(--sticky-offset, var(--space-4));
     container-type: inline-size;
   }
-  /* Two panels side by side on wide screens, each as tall as its content. */
-  .pair {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-    align-items: start;
-  }
-  @container (min-width: 900px) {
-    .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
   .load-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .placeholder { padding: var(--space-5); font-size: var(--text-sm); }
+  .placeholder { font-size: var(--text-sm); }
   .rows { display: grid; }
   .rows > :global(.setting + .setting),
   .rows > :global([data-mcp-setup] + .setting) { border-top: 1px solid var(--line); }
@@ -774,22 +821,7 @@
   @container (max-width: 820px) {
     .layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   }
-  @container (max-width: 620px) {
-    .groups > :global(.panel > header), .groups > :global(.disclosure.card > summary) {
-      padding-inline: var(--space-4);
-    }
-  }
-  @container settings-page (min-width: 325px) and (max-width: 600px) {
-    .heading :global(.page-header.has-actions.has-subtitle) {
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas: 'title actions' 'subtitle subtitle';
-      column-gap: var(--space-1);
-    }
-    .heading :global(.page-header.has-actions .actions) { margin-top: 0; }
-    .heading :global(.button) { padding-inline: var(--space-2); }
-  }
   @container settings-page (max-width: 500px) {
-    .contents { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }
     .show-keys { font-size: var(--text-xs); gap: var(--space-2); }
   }
 </style>

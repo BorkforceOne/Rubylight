@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import CreateToken from '../components/tokens/CreateToken.svelte';
   import TokenList from '../components/tokens/TokenList.svelte';
@@ -8,10 +8,17 @@
   let tokens = $state<ApiToken[] | null>(null);
   let error = $state('');
 
+  let create = $state<HTMLElement>();
+
   async function load() {
+    const had = tokens?.length;
     try {
       tokens = (await api.tokens.list()).tokens;
       error = '';
+      if (had && !tokens.length) {
+        await tick();
+        create?.querySelector('input')?.focus();
+      }
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
     }
@@ -21,14 +28,10 @@
 </script>
 
 <div class="page">
-  <PageHeader title="API tokens" subtitle="Give scripts access to selected API paths without sharing your password." />
-  <div class="stack">
-    <p class="notice usage">
-      <span>Scripts send the token with each request: <code>Authorization: Bearer &lt;token&gt;</code></span>
-    </p>
-    <TokenList {tokens} {error} onchange={load} />
-    <CreateToken oncreated={load} />
-  </div>
+  <PageHeader title="API tokens" subtitle="Let a script use parts of Rubylight without your password." />
+  <!-- Nothing to list yet: the page starts with making the first one. -->
+  {#if error || tokens === null || tokens.length}<TokenList {tokens} {error} onchange={load} />{/if}
+  <div bind:this={create}><CreateToken oncreated={load} /></div>
 </div>
 
 <style>
@@ -36,18 +39,5 @@
     display: grid;
     gap: var(--space-5);
     min-width: 0;
-  }
-  .stack {
-    gap: var(--space-5);
-  }
-  .usage {
-    overflow-wrap: anywhere;
-  }
-  code {
-    padding: 1px var(--space-1-5);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xs);
-    background: var(--panel);
-    white-space: normal;
   }
 </style>

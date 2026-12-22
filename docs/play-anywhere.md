@@ -23,7 +23,7 @@ Rubylight treats a Tailscale connection as your own network: it needs no port fo
 
 ## Automatic port forwarding
 
-**Automatic port forwarding** (**All settings → Network → Discovery and internet**, off by default) asks your router to forward the streaming ports while Rubylight runs and removes them when it stops. It also opens the ports in the router's IPv6 firewall where the router allows that. **All settings → Network → Internet status** shows what the router did with each port, your public address, and why a port was refused.
+**Automatic port forwarding** (**Settings → Network → Discovery and internet**, off by default) asks your router to forward the streaming ports while Rubylight runs and removes them when it stops. It also opens the ports in the router's IPv6 firewall where the router allows that. **Settings → Network → Internet status** shows what the router did with each port, your public address, and why a port was refused.
 
 - **What it costs.** The streaming ports answer anyone on the internet. Only paired devices can stream, and streams that leave your network are encrypted whenever the device supports it (**Internet encryption**, on by default; a device that can't encrypt still streams, with a warning in the console).
 - **When to change it.** Leave it off when you use a VPN. Turn it on when your router has its own public address and no VPN fits. When the console says the router's address is not public (carrier-grade NAT), port forwarding can't help; use Tailscale or Play over the internet.
@@ -31,7 +31,7 @@ Rubylight treats a Tailscale connection as your own network: it needs no port fo
 
 ## Play over the internet
 
-**Play over the internet** (**All settings → Network → Discovery and internet**, off by default, applies after a restart) lets Nightjar reach the PC when no port can be forwarded. The PC and the device find each other through a public peer-to-peer directory that holds only encrypted notes, and open a direct path through both routers. No server of ours or anyone else's carries the stream ([how it works](internet-play.md), [privacy](privacy.md#third-party-services)).
+**Play over the internet** (**Settings → Network → Discovery and internet**, off by default, applies after a restart) lets Nightjar reach the PC when no port can be forwarded. The PC and the device find each other through a public peer-to-peer directory that holds only encrypted notes, and open a direct path through both routers. No server of ours or anyone else's carries the stream ([how it works](internet-play.md), [privacy](privacy.md#third-party-services)).
 
 1. Turn it on and restart Rubylight.
 2. Open Nightjar once on your home network, so the device learns the way.
@@ -43,9 +43,9 @@ Leave it off if every device you use away from home has a VPN.
 
 Wake-on-LAN packets don't cross the internet by themselves, so a device that is away needs a helper at home to wake a sleeping PC.
 
-- **Away wake relay.** With **Remote wake relay** on (**All settings → Network → Discovery and internet**, off by default, needs Play over the internet), an always-on computer at home running Nightjar's desktop client, such as a Linux mini PC or home server, wakes the PC when Nightjar on a paired desktop or Android device asks to wake it from away. Pair the home computer, give it **Host control**, and either enable the **Remote wake relay** toggle in Nightjar Desktop's settings or keep `nightjar wake-relay` running headlessly on it. It sends Wake-on-LAN packets only on your home network, only to the PC's own adapters, and only for devices paired with the PC that may start games. **All settings → Network → Away wake relay** lists each relay, removes one and rotates the keys ([how it works and how to run a relay](internet-play.md#away-wake-relay)).
+- **Remote wake relay.** With **Remote wake relay** on (**Settings → Network → Discovery and internet**, off by default, needs Play over the internet), an always-on computer at home running Nightjar's desktop client, such as a Linux mini PC or home server, wakes the PC when Nightjar on a paired desktop or Android device asks to wake it from away. Pair the home computer, give it **Host control**, and either enable the **Remote wake relay** toggle in Nightjar Desktop's settings or keep `nightjar wake-relay` running headlessly on it. It sends Wake-on-LAN packets only on your home network, only to the PC's own adapters, and only for devices paired with the PC that may start games. **Settings → Network → Remote wake relay** lists each relay, removes one and rotates the keys ([how it works and how to run a relay](internet-play.md#away-wake-relay)).
 - **Without a relay**, use a router with a Wake-on-LAN page, or leave the PC on and let **Sleep after idle** put it to sleep when you are done ([Sleep and wake](everyday-use.md#sleep-and-wake)).
 
 ## Keep the console private
 
-The console and its API answer only on your local network by default (**Console access**). Leave it that way: to change a setting from away, connect through your VPN. A tunnel or reverse proxy in front of the console makes internet connections look local, so don't put one there ([Clients outside your network cannot connect](troubleshooting.md#clients-outside-your-network-cannot-connect)).
+The console and its API answer only on your local network by default (**Settings → Advanced → Console → Web console access**). Leave it that way: to change a setting from away, connect through your VPN. A tunnel or reverse proxy in front of the console makes internet connections look local, so don't put one there ([Clients outside your network cannot connect](troubleshooting.md#clients-outside-your-network-cannot-connect)).

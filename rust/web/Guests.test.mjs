@@ -510,7 +510,7 @@ test('the dialog says whether the internet reaches the PC before the link is sen
   // Nothing reaches it: say plainly what works instead.
   const instead = guests.reachAlternatives(reachFixture({ address: null }), 'TCP 47991, UDP 8002-8005');
   assert.match(instead[0], /Tailscale or another VPN/);
-  assert.match(instead[1], /IPv6, if you both have it: set IP versions to IPv4 and IPv6/);
+  assert.match(instead[1], /IPv6, if you both have it: set IP protocol to IPv4 and IPv6/);
   assert.match(instead[2], /forward TCP 47991, UDP 8002-8005 on your router by hand/);
   assert.equal(instead.length, 3);
   assert.match(

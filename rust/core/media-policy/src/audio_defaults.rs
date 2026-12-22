@@ -102,7 +102,9 @@ pub fn controller_speaker(name: &str, adapter: &str) -> bool {
     [adapter.as_str(), device].iter().any(|text| {
         matches!(
             product(text).as_str(),
-            "wireless controller" | "dualsense wireless controller"
+            "wireless controller"
+                | "dualsense wireless controller"
+                | "dualsense edge wireless controller"
         )
     })
 }
@@ -310,6 +312,7 @@ mod tests {
             ("Lautsprecher", "DualSense Wireless Controller"),
             ("Speakers (Wireless Controller)", "Wireless Controller"),
             ("Speakers (2- DualSense Wireless Controller)", ""),
+            ("Speakers (DualSense Edge Wireless Controller)", ""),
         ] {
             assert!(controller_speaker(name, adapter), "{name} / {adapter}");
         }

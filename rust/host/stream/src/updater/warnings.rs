@@ -149,7 +149,7 @@ pub(super) fn withdraw_installed_warning(h: &Shared) {
 /// What the console says of an automatic update that failed, and what to do.
 fn failed_install_warning(version: &str, reason: &str) -> String {
     format!(
-        "The automatic update to Rubylight {} could not be installed: {}. This PC keeps the version it has; install the update from Updates in the console's settings when the PC is free.",
+        "The automatic update to Rubylight {} could not be installed: {}. This PC keeps the version it has; install the update under Settings, This PC, Updates when nobody is playing.",
         version.trim_start_matches('v'),
         reason.trim_end().trim_end_matches('.')
     )
@@ -175,5 +175,7 @@ pub(super) fn setup_failure(
             .map_or_else(|| status.to_string(), |code| format!("exit code {code}")),
         Err(error) => error.to_string(),
     };
-    anyhow::anyhow!("Installer exited before replacing this host ({exit}). See the setup log.")
+    anyhow::anyhow!(
+        "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC."
+    )
 }

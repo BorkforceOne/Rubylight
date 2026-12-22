@@ -105,22 +105,23 @@
     border-end-end-radius: var(--radius-pill);
   }
   .capture {
-    background: var(--focus);
+    background: var(--viz-1);
   }
   .convert {
-    background: var(--warn);
+    background: var(--viz-2);
   }
   .encode {
-    background: var(--accent-text);
+    background: var(--viz-3);
   }
   .send {
-    background: var(--ok);
+    background: var(--viz-4);
   }
   .legend {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1-5) var(--space-4);
-    margin: 0;
+    gap: var(--space-1-5) var(--space-3);
+    /* The dots start under the bar; the room around each is only for its highlight. */
+    margin: 0 calc(-1 * var(--space-2));
     padding: 0;
     list-style: none;
     font-size: var(--text-xs);

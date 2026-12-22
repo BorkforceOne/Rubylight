@@ -154,7 +154,7 @@ pub fn trigger_update(h: &Shared, tell: bool) {
                     if tell {
                         butterpollo_win_io::tray::notify(
                             "Update check failed",
-                            "GitHub could not be reached. See Maintenance in the console.",
+                            "GitHub could not be reached. Open Settings, This PC, Updates in the console.",
                         );
                     }
                 }
@@ -212,7 +212,7 @@ fn notify_update(version: &str) {
     butterpollo_win_io::tray::notify(
         "Rubylight update",
         &format!(
-            "Version {} is available. See Maintenance in the console.",
+            "Version {} is available. Install it in the console under Settings, This PC, Updates.",
             version.trim_start_matches('v')
         ),
     );
@@ -321,25 +321,25 @@ fn ensure_display_idle<'a>(h: &'a Shared, verb: &str) -> Result<std::sync::Mutex
     match crate::power_action::idle_or_busy(h) {
         Ok(transition) => Ok(transition),
         Err(Busy::Transition) => {
-            bail!("a stream is starting or stopping; wait before {verb} a baseline")
+            bail!("a stream is starting or stopping; wait before {verb} the display layout")
         }
         Err(Busy::Ending) if crate::display_session::displays_settling() => {
             bail!(DISPLAYS_SETTLING)
         }
         Err(Busy::Work) => {
-            bail!("disconnect Work sessions before {verb} a baseline")
+            bail!("disconnect Work sessions before {verb} the display layout")
         }
         Err(Busy::App(name)) => {
-            bail!("close {name} before {verb} a baseline")
+            bail!("close {name} before {verb} the display layout")
         }
         Err(_) => {
-            bail!("disconnect all streams and remote monitors before {verb} a baseline")
+            bail!("disconnect all streams and remote monitors before {verb} the display layout")
         }
     }
 }
 
 pub fn capture_golden(h: &Shared) -> Result<Value> {
-    let _transition = ensure_display_idle(h, "capturing")?;
+    let _transition = ensure_display_idle(h, "saving")?;
     if butterpollo_win_display::display_recovery::has_pending() {
         bail!(DISPLAYS_SETTLING);
     }
@@ -355,7 +355,7 @@ pub fn capture_golden(h: &Shared) -> Result<Value> {
 }
 pub fn restore_golden(h: &Shared) -> Result<Value> {
     let _transition = ensure_display_idle(h, "restoring")?;
-    let snapshot = baseline(h)?.context("saved display baseline is unavailable")?;
+    let snapshot = baseline(h)?.context("there is no saved display layout; save one first")?;
     snapshot.restore_excluding(&display_exclusions(&h.config.read().unwrap())?)?;
     Ok(json!({"status":true}))
 }

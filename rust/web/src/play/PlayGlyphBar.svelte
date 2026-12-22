@@ -49,7 +49,6 @@
     transform: translateX(-50%);
     max-width: 90vw;
     padding: 0.5em 1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);
@@ -71,10 +70,8 @@
     height: 1.9em;
     box-sizing: border-box;
     padding: 0 0.5em;
-    border: 1px solid var(--media-line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--media-panel-raised);
-    box-shadow: var(--media-edge);
+    border-radius: var(--radius-xs);
+    background: var(--media-control);
     color: var(--media-ink);
     font: inherit;
     font-size: 0.85em;

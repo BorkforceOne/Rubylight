@@ -436,7 +436,7 @@
           {:else if late}
             Rubylight has not come back after 90 seconds. Reload this page when the PC answers.
           {:else}
-            Turning it on starts the WebRTC server and restarts Rubylight.
+            Turning it on restarts Rubylight.
           {/if}
         </p>
         <Button variant="primary" icon="play" busy={turning !== null} onclick={turnOn}>Turn on</Button>
@@ -452,9 +452,9 @@
           <strong>This PC refused the stream connection.</strong>
           <span>The browser does not say why. One of these is the cause:</span>
           <ul>
-            <li>This tab is not signed in, or it opened the console from an address this PC does not list as its own (see <code>csrf_allowed_origins</code>).</li>
+            <li>This tab is not signed in, or the console is open at an address missing from <a href="/settings/advanced?setting=csrf_allowed_origins" use:link>Trusted web origins</a>.</li>
             <li>This device is not on the local network or Tailscale.</li>
-            <li>The WebRTC server is off, or was turned on without restarting Rubylight.</li>
+            <li><a href="/settings/network?setting=webrtc_server" use:link>WebRTC server</a> is off in Settings, or was turned on without restarting Rubylight.</li>
             <li>Your console device, “Console ({'<'}your user{'>'})”, is disabled on <a href="/devices" use:link>Devices</a>.</li>
           </ul>
         {:else if checked}
@@ -470,11 +470,11 @@
       <p class="notice danger" role="alert">{error}</p>
     {/if}
     {#if quitting}
-      <p class="muted" role="status">Quitting the app…</p>
+      <p class="muted" role="status">Quitting the game…</p>
     {/if}
     {#if phase === 'idle'}
       <Panel title="Games" description="Connect to list them. One tab or browser streams at a time: connecting here takes over from another.">
-        <div><Button icon="play" onclick={connect}>Connect</Button></div>
+        <div><Button variant="primary" icon="play" onclick={connect}>Connect</Button></div>
       </Panel>
     {:else if phase === 'ready'}
       {#if choice}
@@ -527,7 +527,7 @@
       {/if}
       <Button size="sm" icon="monitor" disabled={phase !== 'streaming'} onclick={fullscreen}>Full screen</Button>
       <Button size="sm" variant="secondary" onclick={disconnect}>Disconnect</Button>
-      <Button size="sm" variant="danger" icon="stop" busy={quitting} disabled={quitting} onclick={quit}>Quit app</Button>
+      <Button size="sm" variant="danger" icon="stop" busy={quitting} disabled={quitting} onclick={quit}>Quit game</Button>
     </div>
     <!-- The picture takes every key and pointer event while it has the focus, as a game does. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -565,7 +565,7 @@
   {#if live && choice && choice.codec !== 'h264'}
     <p class="muted" role="status">
       Guests watch this stream in their browser, which may not play {codecName(choice.codec)}. H.264 plays in every
-      browser — if a guest cannot join, switch the codec above to H.264.
+      browser: if a guest cannot join, press Disconnect, choose H.264 under Codec and start the game again.
     </p>
   {/if}
 
@@ -587,7 +587,7 @@
   }
   .failure ul {
     margin: 0;
-    padding-left: 1.2em;
+    padding-inline-start: var(--space-5);
   }
   .picture {
     display: grid;
@@ -603,7 +603,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--inset);
     border-top: 1px solid var(--line);
   }
   .apps li:first-child {

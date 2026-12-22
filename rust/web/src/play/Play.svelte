@@ -228,7 +228,7 @@
         return pair();
       }
       if (error instanceof SignallingError && error.code === 'client-disabled') {
-        return failed(new Error('This device is turned off on the PC’s Devices page.'));
+        return failed(new Error('This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.'));
       }
       return failed(error);
     }
@@ -287,7 +287,7 @@
         answer === 403
           ? 'This PC lets browsers play on its local network and Tailscale only.'
           : answer === 404
-            ? 'Playing in the browser is off on this PC: turn on the WebRTC server in the Rubylight console.'
+            ? 'Playing in the browser is off on this PC. In the Rubylight console, turn on WebRTC server under Settings → Network.'
             : answer === 0
               ? 'The PC does not answer. Check that Rubylight is running.'
               : 'The PC refused this page’s connection.';
@@ -327,7 +327,7 @@
     const saved = savedChoice();
     hasSavedChoice = saved !== null;
     choice = defaultChoice(options, preferred, saved);
-    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends.'));
+    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
     await library();
   }
 
@@ -1035,7 +1035,7 @@
     </div>
     {#if surfaceFocused}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
     {#if phase === 'starting' || status}
-      <PlayLaunchCurtain title={playing} {host} {picture} {status} curtain={phase === 'starting'} />
+      <PlayLaunchCurtain title={playing} cover={playingApp ? covers[playingApp.id] : ''} {host} {picture} {status} curtain={phase === 'starting'} />
     {/if}
     {#if phase === 'stream' && !menu}
       <!-- Nothing but the game shows once the first seconds have passed. -->
@@ -1129,30 +1129,30 @@
     gap: 0.6em;
     min-height: max(44px, 2.4em);
     box-sizing: border-box;
-    padding: 0.3em 1em;
-    border: 2px solid var(--media-line);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel);
-    box-shadow: var(--media-edge);
+    padding: 0.3em 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--media-ink-2);
     font-size: 0.8em;
     font-variant-numeric: tabular-nums;
+    font-weight: var(--weight-semibold);
     white-space: nowrap;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+  button.chip {
+    padding-inline: 1.1em;
+    background: var(--media-control);
+    color: var(--media-ink);
   }
   button.chip:hover {
-    border-color: var(--media-line-strong);
-    background: var(--media-panel-raised);
+    background: var(--media-control-hover);
   }
   .chip-label {
     color: var(--media-idle);
-    font-size: 0.8em;
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .chip:focus {
-    outline: 4px solid var(--media-focus);
+    outline: 3px solid var(--media-focus);
     outline-offset: 4px;
   }
   .screen {
@@ -1170,7 +1170,6 @@
   .notice {
     align-self: flex-start;
     padding: 0.6em 1em;
-    border: 1px solid color-mix(in srgb, var(--media-warn) 36%, var(--media-panel));
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--media-warn) 14%, var(--media-panel));
     color: var(--media-ink);
@@ -1198,7 +1197,6 @@
     margin-top: auto;
     margin-inline: -5vw;
     padding: 0.9em 5vw max(2.4vh, env(safe-area-inset-bottom));
-    border-top: 1px solid var(--media-line);
     background: var(--media-bg);
   }
   .player { position: fixed; inset: 0; background: var(--media-black); }
@@ -1215,7 +1213,6 @@
     box-sizing: border-box;
     margin: 0;
     padding: 0.5em 1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);
@@ -1236,7 +1233,6 @@
     max-width: 90vw;
     box-sizing: border-box;
     padding: 0.6em 1.1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);

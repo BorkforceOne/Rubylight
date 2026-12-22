@@ -1,7 +1,9 @@
 import { mount } from 'svelte';
+import '../styles/fonts.css';
 import '../styles/tokens.css';
 import '../styles/base.css';
 import '../styles/forms.css';
+import '../styles/media-plane.css';
 import '../styles/console.css';
 import Gallery from './Gallery.svelte';
 

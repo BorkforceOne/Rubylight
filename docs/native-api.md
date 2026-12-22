@@ -66,7 +66,7 @@ GET /api/native/v1/capabilities
 | `clipboard.image` | while `clipboard_image` is on (the default) | [Image clipboard](#image-clipboard) |
 | `folders` | while the host shares at least one folder | [Shared folders](#shared-folders) |
 | `stream.dvr` | always on a host with Stream DVR (whether the replay buffer runs is in `GET /dvr`) | [Stream DVR](#stream-dvr-streamdvr) |
-| `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Away wake relay](#away-wake-relay-wakerelay) |
+| `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Remote wake relay](#away-wake-relay-wakerelay) |
 | `workstation.workspaces.v1` | only for the verified controller with View streams and an explicit Work control grant | [Workstation workspaces](#workstation-workspaces) |
 | `workstation.control.v1` | only while a real, verified Work provider is registered, for the paired device with a live Work grant (view or control) on its access path; never from a gaming grant or a second screen | [Workstation control](#workstation-control) |
 | `workstation_agent` | for a device with View, Launch or Host control | [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent) |
@@ -545,7 +545,9 @@ GET /api/native/v1/wake
 - Clients send to every target's MAC and every `broadcasts` address, on top of the serverinfo MAC and their own interfaces' broadcasts. Unknown fields are ignored, and unknown `kind`, `state`, `sleep`, `fast_startup` and `shutdown_wake` values decode as `Unknown`. A client shows a check id it doesn't know by its `state`.
 - The endpoint only reads. NIC settings are changed only with consent, from the installer or the admin console, never through this API.
 
-## Away wake relay (`wake.relay`)
+<a id="away-wake-relay-wakerelay"></a>
+
+## Remote wake relay (`wake.relay`)
 
 Status: served since 6.5 ([design](designs/15-away-wake-relay.md)). Types in `rubylight_native_api::wake_relay`, fixtures `wake_relay.json` and `wake_relay_enrolled.json`. Serverinfo carries `<AwayWakeRelayVersion>1</AwayWakeRelayVersion>` while it is on; a client offers the relay only with both.
 
@@ -753,7 +755,7 @@ The image clipboard is `type=png` on Vibepollo's `/actions/clipboard`, beside `t
 
 Shared folders let a paired device browse folders of the PC, download from them and, with a `write` grant, upload to them. The host's `shared_folders` setting names the folders: a JSON list of `{"id": "games", "name": "Games", "path": "D:\\Games"}`, where `id` is 1 to 64 ASCII letters, digits, `-` or `_` and `path` is a folder on a drive of this PC (no network share, `\\?\` or `\\.\` path, `.`, `..` or stream name). The host lists the feature `folders` while it shares at least one; `folders.mount` (WebDAV) is not served.
 
-A device sees a folder only with a grant for it: `"shared_folders": {"<folder id>": "read" | "write"}` in its `extra` map, set in the console. No `perm` bit or Full control grants a folder, and the File transfer setting isn't needed. `permissions.shared_folders` is `true` when the device holds at least one grant; it is missing from older hosts and then `false`. `/api/clients/update` refuses any other grant value, and `null` clears them; a hand-edited grant it would refuse, such as `"../x"`, grants nothing. Taking a grant away, or a `write` grant back to `read`, disconnects the device, as removing `perm` bits does. The setting and the grant are read on every request and every 250 ms while a transfer runs: dropping either, or pointing the folder's id at another path, ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte.
+A device sees a folder only with a grant for it: `"shared_folders": {"<folder id>": "read" | "write"}` in its `extra` map, set in the console. No `perm` bit, and so no access level such as Everything, grants a folder, and the File transfer setting isn't needed. `permissions.shared_folders` is `true` when the device holds at least one grant; it is missing from older hosts and then `false`. `/api/clients/update` refuses any other grant value, and `null` clears them; a hand-edited grant it would refuse, such as `"../x"`, grants nothing. Taking a grant away, or a `write` grant back to `read`, disconnects the device, as removing `perm` bits does. The setting and the grant are read on every request and every 250 ms while a transfer runs: dropping either, or pointing the folder's id at another path, ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte.
 
 | Method | Path | Needs | Result |
 |---|---|---|---|
@@ -785,7 +787,7 @@ A device sees a folder only with a grant for it: `"shared_folders": {"<folder id
 
 - It is stored per device as `"host_control": true` in that client's `extra` map in the paired state, like `allow_client_commands`. The host reads `true` and `"true"` as on, like the other boolean keys in `extra`; a missing key or anything else means off. That covers new pairings, migrated Vibepollo or Apollo state and old backups, so the flag is off by default.
 - Why not a `perm` bit: bits 24 to 31 are the Apollo-family action group, `Permission` is sent to Artemis, `/api/clients/update` masks `perm` with `0x071f1f00`, and test fixtures and imports use `perm = u32::MAX`. A separate key can't collide with an upstream bit, and an all-ones permission value can't switch it on.
-- Only the admin console can grant it: Devices → device → Other → "Host control: change graphics driver settings, close games, install a Rubylight update and manage guests from this device". `/api/clients/update` accepts only `true`, `false` or `null` for it. Nothing in the pairing flow or on the streaming port can set it.
+- Only the admin console can grant it: Devices → (device) → Settings → Custom permissions → "Host control: change graphics driver settings, quit games, install a Rubylight update and manage guests from this device". `/api/clients/update` accepts only `true`, `false` or `null` for it. Nothing in the pairing flow or on the streaming port can set it.
 - It is required for every `POST /radeon/*` and for `close_game`. Reads never need it.
 - Revoking it takes effect on the next request and doesn't stop the stream (unlike removing `perm` bits). Pending Radeon changes are still restored at session end.
 
@@ -904,7 +906,7 @@ A device with **Approve new devices** or Host control approves a new one from th
 
 Feature `usb` is listed while the host's USB forwarding setting (`usb_forwarding`, off by default) is on and its USB/IP driver (usbip-win2) is installed. The device needs the `usb` permission.
 
-`usb` is a boolean in `permissions`, missing from older hosts and then `false`. Like host control, it is not a `perm` bit, and only the admin console sets it. Unlike host control, turning `allow_usb` off disconnects the device, as removing `perm` bits does. It is `"allow_usb": true` in the device's `extra` map: only a JSON `true`, never a string, a number, a `perm` bit or Full control. `/api/clients/update` accepts `true`, `false` or `null` for it.
+`usb` is a boolean in `permissions`, missing from older hosts and then `false`. Like host control, it is not a `perm` bit, and only the admin console sets it. Unlike host control, turning `allow_usb` off disconnects the device, as removing `perm` bits does. It is `"allow_usb": true` in the device's `extra` map: only a JSON `true`, never a string, a number, a `perm` bit or an access level. `/api/clients/update` accepts `true`, `false` or `null` for it.
 
 | Method | Path | Needs | Result |
 |---|---|---|---|

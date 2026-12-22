@@ -58,7 +58,18 @@
   .copy:hover {
     color: var(--ink);
     background: var(--sunken);
-    border-color: var(--line);
   }
-  .copy.labelled { display: inline-flex; gap: var(--space-2); width: auto; padding: calc(var(--space-3) - 2px); }
+  .copy.labelled {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    width: auto;
+    padding: 0 var(--space-3);
+    background: var(--control);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+  .copy.labelled:hover { background: var(--control-hover); }
 </style>

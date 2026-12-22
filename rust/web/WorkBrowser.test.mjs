@@ -15,6 +15,7 @@ const work = await server.ssrLoadModule('/src/lib/webrtc/work.ts');
 const workMod = await server.ssrLoadModule('/src/work/Work.svelte');
 const WorkPage = workMod.default;
 const WorkAuthCard = (await server.ssrLoadModule('/src/work/WorkAuthCard.svelte')).default;
+const WorkMenu = (await server.ssrLoadModule('/src/work/WorkMenu.svelte')).default;
 const WorkToolbar = (await server.ssrLoadModule('/src/work/WorkToolbar.svelte')).default;
 const WorkAudiencePanel = (await server.ssrLoadModule('/src/work/WorkAudiencePanel.svelte')).default;
 const WorkClipboardPanel = (await server.ssrLoadModule('/src/work/WorkClipboardPanel.svelte')).default;
@@ -200,12 +201,12 @@ test('WorkAuthCard renders explicit workstation auth without console cookies or 
       onopendiagnostics: () => {},
     },
   });
-  assert.match(body, /Authorize browser workstation/);
-  assert.match(body, /Workstation authorization code/);
-  assert.match(body, /never reuse admin-console cookies or guest links/i);
-  assert.match(body, /Controller/);
-  assert.match(body, /View only/);
-  assert.match(body, /Authorize and attach/);
+  assert.match(body, /Open your workstation/);
+  assert.match(body, /Paste the one-time code/);
+  assert.match(body, />Code<\/label>/);
+  assert.match(body, /value="controller"[^>]*checked/);
+  assert.match(body, /value="viewer"/);
+  assert.match(body, /<button[^>]*type="submit"[^>]*disabled[^>]*>[\s\S]*?Connect/, 'nothing to connect with before a code');
 });
 
 test('WorkToolbar gates optional controls by effective capabilities and exposes release, switchers, handoff and lifecycle actions', () => {
@@ -249,60 +250,59 @@ test('WorkToolbar gates optional controls by effective capabilities and exposes 
   };
 
   // Restricted capabilities: clipboard, files, playback, mic must NOT appear.
-  const restricted = render(WorkToolbar, {
-    props: {
-      ...baseProps,
-      capabilities: {
-        control: true,
-        clipboardRead: false,
-        clipboardWrite: false,
-        filesRead: false,
-        filesWrite: false,
-        playback: false,
-        microphone: false,
-        handoff: false,
-        manageAudience: true,
-        restartWorkstation: true,
-        endWorkstation: true,
-      },
-    },
-  }).body;
-  assert.match(restricted, /Release input/);
+  const restrictedCaps = {
+    control: true,
+    clipboardRead: false,
+    clipboardWrite: false,
+    filesRead: false,
+    filesWrite: false,
+    playback: false,
+    microphone: false,
+    handoff: false,
+    manageAudience: true,
+    restartWorkstation: true,
+    endWorkstation: true,
+  };
+  const restricted = render(WorkToolbar, { props: { ...baseProps, capabilities: restrictedCaps } }).body;
+  assert.match(restricted, /Release keyboard/);
+  assert.match(restricted, /Keyboard on the PC/);
   assert.match(restricted, /Ctrl\+Alt\+Shift\+R/);
   assert.match(restricted, /Primary Work/);
   assert.match(restricted, /Full workstation desktop/);
   assert.match(restricted, /Recording/);
-  assert.match(restricted, /Mic live/);
+  assert.match(restricted, /Microphone on/);
   assert.match(restricted, /Sharing desktop/);
-  assert.match(restricted, /2 viewers/);
+  assert.match(restricted, /People, 2 watching/);
   assert.match(restricted, /Disconnect/);
-  assert.match(restricted, /Restart workstation/);
-  assert.match(restricted, /End workstation/);
-  assert.doesNotMatch(restricted, /Paste to Work|Get clipboard|Files|Stop mic|Microphone|Audio/);
+  assert.doesNotMatch(restricted, /Clipboard|Files|name="?Microphone|>Microphone<|Mute|Volume/);
+
+  // What ends the work is behind More, each only with its own permission.
+  const restrictedMenu = render(WorkMenu, { props: { ...baseProps, compact: true, onpick: () => {}, capabilities: restrictedCaps } }).body;
+  assert.match(restrictedMenu, /Restart workstation/);
+  assert.match(restrictedMenu, /End workstation/);
+  assert.match(restrictedMenu, /Primary Work/);
+  assert.doesNotMatch(restrictedMenu, /Hand off control|Microphone|Mute|Volume/);
 
   // Viewer with handoff sees Continue here and does not see controller-only actions.
-  const viewerHtml = render(WorkToolbar, {
-    props: {
-      ...baseProps,
-      role: 'viewer',
-      capabilities: {
-        control: false,
-        clipboardRead: false,
-        clipboardWrite: false,
-        filesRead: false,
-        filesWrite: false,
-        playback: false,
-        microphone: false,
-        handoff: true,
-        manageAudience: false,
-        restartWorkstation: false,
-        endWorkstation: false,
-      },
-    },
-  }).body;
+  const viewerCaps = {
+    control: false,
+    clipboardRead: false,
+    clipboardWrite: false,
+    filesRead: false,
+    filesWrite: false,
+    playback: false,
+    microphone: false,
+    handoff: true,
+    manageAudience: false,
+    restartWorkstation: false,
+    endWorkstation: false,
+  };
+  const viewerHtml = render(WorkToolbar, { props: { ...baseProps, role: 'viewer', capabilities: viewerCaps } }).body;
   assert.match(viewerHtml, /View only/);
   assert.match(viewerHtml, /Continue here/);
-  assert.doesNotMatch(viewerHtml, /Restart workstation|End workstation/);
+  assert.doesNotMatch(viewerHtml, /Release keyboard|Primary Work|Full workstation desktop|Clipboard|Files/);
+  const viewerMenu = render(WorkMenu, { props: { ...baseProps, role: 'viewer', compact: true, onpick: () => {}, capabilities: viewerCaps } }).body;
+  assert.doesNotMatch(viewerMenu, /Restart workstation|End workstation|Hand off control|Primary Work|Full workstation desktop/);
 });
 
 test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly without taskbar emulation', () => {
@@ -323,7 +323,7 @@ test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly withou
   assert.match(audienceHtml, /Review iPad/);
   assert.match(audienceHtml, /Remove/);
   assert.match(audienceHtml, /Revoke/);
-  assert.match(audienceHtml, /Full workstation desktop is currently shared/);
+  assert.match(audienceHtml, /Someone sees(?:<!--.*?-->)* the whole desktop/);
 
   const diagItems = work.buildWorkDiagnostics(
     null,
@@ -346,12 +346,12 @@ test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly withou
       onclose: () => {},
     },
   }).body;
-  assert.match(diagHtml, /Workstation diagnostics/);
+  assert.match(diagHtml, />Diagnostics<\/h2>/);
   assert.match(diagHtml, /Open \/work\/ over HTTPS/);
   assert.match(diagHtml, /without emulating a native taskbar/);
 
   const rootHtml = render(WorkPage).body;
-  assert.match(rootHtml, /Authorize browser workstation/);
+  assert.match(rootHtml, /Open your workstation/);
 });
 
 class FakeWorkSocket {
@@ -1291,11 +1291,11 @@ test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted
       onend: () => {},
     },
   }).body;
-  assert.match(toolbarHtml, /Input captured/);
-  assert.match(toolbarHtml, /Workstation audio volume/);
+  assert.match(toolbarHtml, /Keyboard on the PC/);
+  assert.match(toolbarHtml, /aria-label="Volume"/);
   assert.match(toolbarHtml, /75%/);
-  assert.match(toolbarHtml, /Clipboard/);
-  assert.match(toolbarHtml, /Files/);
+  assert.match(toolbarHtml, /Clipboard, something new/);
+  assert.match(toolbarHtml, /Files, 2 moving/);
 
   const clipHtml = render(WorkClipboardPanel, {
     props: {
@@ -1320,10 +1320,10 @@ test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted
       onclose: () => {},
     },
   }).body;
-  assert.match(clipHtml, /Explicit gesture only/);
+  assert.match(clipHtml, /Nothing is read or sent until you press a button/);
   assert.match(clipHtml, /Send text/);
-  assert.match(clipHtml, /Paste image/);
-  assert.match(clipHtml, /Get workstation image/);
+  assert.match(clipHtml, /Send copied picture/);
+  assert.match(clipHtml, /Get picture/);
   assert.match(clipHtml, /build output/);
 
   const filesHtml = render(WorkFilesPanel, {
@@ -1363,13 +1363,17 @@ test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted
       onclose: () => {},
     },
   }).body;
-  assert.match(filesHtml, /Files &amp; shared folders/);
+  assert.match(filesHtml, />Files<\/h2>/);
   assert.match(filesHtml, /Projects/);
   assert.match(filesHtml, /Archive/);
   assert.match(filesHtml, /Read-only/);
+  assert.match(filesHtml, /role="group" aria-label="Choose a folder"/);
+  assert.match(filesHtml, /aria-pressed="true"[^>]*>\s*Projects/);
+  assert.match(filesHtml, /aria-pressed="false"[^>]*>\s*Archive/);
+  assert.doesNotMatch(filesHtml, /role="tab/);
   assert.match(filesHtml, /summary\.pdf/);
   assert.match(filesHtml, /Download/);
-  assert.match(filesHtml, /Drag and drop files here/);
+  assert.match(filesHtml, /Drop files here to put them in Projects/);
   assert.match(filesHtml, /design\.png/);
   assert.match(filesHtml, /50%/);
   assert.match(filesHtml, /Cancel/);
@@ -1734,7 +1738,7 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
       onclose: () => {},
     },
   }).body;
-  assert.match(writeOnlyHtml, /Upload-only permission/);
+  assert.match(writeOnlyHtml, /You may only upload here/);
   assert.doesNotMatch(writeOnlyHtml, /Incoming host offers/);
   assert.doesNotMatch(writeOnlyHtml, /Choose a shared folder to browse/);
 });
@@ -2089,9 +2093,24 @@ test('Wave 19B-Fix2 M4, M5, M6: real host file_offer downloads end-to-end, unsol
       onopendiagnostics: () => {},
     },
   }).body;
-  assert.match(unconfirmedHtml, /Requested — disconnected locally \(awaiting host confirmation\)/);
-  assert.doesNotMatch(unconfirmedHtml, /Workstation session ended/);
-  assert.doesNotMatch(unconfirmedHtml, /Session closed/);
+  assert.match(unconfirmedHtml, /Not confirmed yet/);
+  assert.match(unconfirmedHtml, /the PC has not answered/);
+  assert.doesNotMatch(unconfirmedHtml, /The workstation ended|its apps are closed/);
+
+  // The host's own reason replaces the page's sentence; its silence never does.
+  const revokedHtml = render(WorkAuthCard, {
+    props: {
+      phase: 'disconnected',
+      ending: work.describeWorkEnding('revoked', 'Access revoked by owner.'),
+      onsubmit: () => {},
+      oncancel: () => {},
+      onretry: () => {},
+      onthemechange: () => {},
+      onopendiagnostics: () => {},
+    },
+  }).body;
+  assert.match(revokedHtml, /Access was removed/);
+  assert.match(revokedHtml, /Access revoked by owner\./);
 
   await withMockWebRtc(async () => {
     const offers = [];
@@ -2460,7 +2479,7 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
     },
   }).body;
   assert.match(clipboardUploadHtml, /Choose files…/);
-  assert.match(clipboardUploadHtml, /workstation clipboard/);
+  assert.match(clipboardUploadHtml, /on the workstation’s clipboard/);
 
   // Writable share active + clipboardWrite=false -> share upload dropzone & picker ARE offered.
   const writableShareHtml = render(WorkFilesPanel, {
@@ -2472,7 +2491,7 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
     },
   }).body;
   assert.match(writableShareHtml, /Choose files…/);
-  assert.match(writableShareHtml, /upload to Projects/);
+  assert.match(writableShareHtml, /put them in Projects/);
 
   // Read-only share active + clipboardWrite=false -> picker & dropzone hidden with clear explanation.
   const readOnlyHtml = render(WorkFilesPanel, {

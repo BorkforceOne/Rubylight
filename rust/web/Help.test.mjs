@@ -38,11 +38,18 @@ test('Help is connecting, log findings and the support bundle, and links to Trou
 test('Troubleshoot holds the recovery Help had, in the order of the page map, under Advanced', async () => {
   const page = await source('pages/Troubleshoot.svelte');
   assert.match(page, /<PageHeader title="Troubleshoot" subtitle="Restart, displays, co-op, crash reports and settings backup\.">/);
-  // The host anchor links may point at stays, on the section so it adds no extra gap.
-  assert.match(page, /<Section title="Rubylight" anchor="host" quiet>/);
+  inOrder(page, ['<HostPanel', '<DisplaysPanel', '<WindowsSessionPanel', '<UsbipDoctorPanel', '<CoopHelpPanel', '<CrashPanel', '<BackupPanel']);
+  assert.match(page, /<Panel title="Windows and drivers" flush>\s*<WindowsSessionPanel \/>\s*<UsbipDoctorPanel \/>\s*<CoopHelpPanel \/>\s*<\/Panel>/);
+  assert.match(page, /<Panel title="Reports and backup" flush>\s*<CrashPanel \/>\s*<BackupPanel \/>\s*<\/Panel>/);
+  // Each topic keeps the address links point at (the tray opens /troubleshoot#backup, the quick
+  // switcher /troubleshoot#displays), on its own row so it adds no extra gap.
+  for (const [panel, anchor] of [
+    ['HostPanel', 'host'], ['DisplaysPanel', 'displays'], ['WindowsSessionPanel', 'windows-session'], ['UsbipDoctorPanel', 'usb'],
+    ['CoopHelpPanel', 'coop'], ['CrashPanel', 'crashes'], ['BackupPanel', 'backup'],
+  ]) {
+    assert.match(await source(`components/maintenance/${panel}.svelte`), new RegExp(`<(?:Topic|Panel)\\s+id="${anchor}"`), anchor);
+  }
   assert.doesNotMatch(page, /<div id="host"><\/div>/);
-  inOrder(page, ['<HostPanel', '<DisplaysPanel', '<WindowsSessionPanel', '<CoopHelpPanel', '<CrashPanel', '<BackupPanel']);
-  assert.match(page, /<Section title="Settings backup" anchor="backup" quiet>/);
   assert.doesNotMatch(page, /<LogAnalysisPanel|moved/);
   const nav = await source('lib/navigation.ts');
   const advanced = nav.slice(nav.indexOf('export const advanced'));
@@ -74,8 +81,9 @@ test('Help draws this PC’s name and address with a copy button, and pairing on
 
 test('the Vulkan HDR layer and RTSS live in a collapsed Integrations fold under Picture', async () => {
   const page = await source('pages/Settings.svelte');
-  const fold = page.match(/\{#if active\.id === 'picture'\}([\s\S]*?)\{\/if\}/)?.[1] ?? '';
-  assert.match(fold, /<Disclosure\s[^>]*title=\{INTEGRATIONS\}/);
+  assert.match(page, /\.\.\.\(active\.id === 'picture' \? \[\{ name: INTEGRATIONS, settings: \[\] \}\] : \[\]\),/);
+  const fold = page.match(/\{:else if item\.name === INTEGRATIONS\}([\s\S]*?)\{:else if/)?.[1] ?? '';
+  assert.match(fold, /<Disclosure\s[^>]*title=\{name\}/);
   assert.match(fold, /open=\{integrationsOpen\}/);
   assert.match(page, /let integrationsOpen = \$state\(false\);/);
   assert.match(page, /const INTEGRATIONS = 'Integrations';/);
@@ -108,7 +116,8 @@ test('a failed readiness check makes Home show Needs attention with a link to He
 
 test('the log Copy label is one flex item, so no gap doubles the space before "visible lines"', async () => {
   const logs = await source('pages/Logs.svelte');
-  assert.match(logs, /onclick=\{copy\}>[\s\S]*?<span>Copy<span class="extra">\{" "\}visible lines<\/span><\/span>/);
+  // The button shows "Copy"; its name and tooltip say what is copied.
+  assert.match(logs, /title="Copy visible lines" onclick=\{copy\}>[\s\S]*?<span>Copy<span class="visually-hidden">\{" "\}visible lines<\/span><\/span>/);
   const view = await source('components/logs/LogView.svelte');
   assert.match(view, /\.placeholder \{[^}]*place-items: center;[^}]*min-height: 100%;/);
 });

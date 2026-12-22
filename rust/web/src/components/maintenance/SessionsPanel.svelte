@@ -1,11 +1,11 @@
 <script lang="ts">
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
   import LoadState from '../LoadState.svelte';
   import { api, type WebSession } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago } from '../../lib/format';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { signedOut } from '../../lib/session.svelte';
 
   let {
@@ -64,17 +64,16 @@
   {/if}
   {#if sessions}
     {#if sorted.length}
-      <ul>
+      <ul {@attach keepRowFocus}>
         {#each showAll ? sorted : sorted.slice(0, SHORT) as session (session.id)}
           <li>
             <div class="who">
               <div class="name">
                 <span>{label(session)}</span>
-                {#if session.current}<Badge tone="accent">This browser</Badge>{/if}
               </div>
-              <div class="meta muted">
+              <div class="meta muted dots">
+                {#if session.current}<strong>This browser</strong>{/if}
                 <span class="mono">{session.remote_address || 'Unknown address'}</span>
-                <span aria-hidden="true">·</span>
                 <span>Last seen {session.last_seen ? ago(session.last_seen) : 'never'}</span>
               </div>
             </div>
@@ -106,19 +105,19 @@
     padding: 0;
   }
   li {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   li:last-child {
     border-bottom: 0;
   }
+  /* The words of the button line up with the rows. */
   .more {
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-2) calc(var(--inset) - var(--space-3) - 2px);
     border-top: 1px solid var(--line);
   }
   .who {
@@ -127,34 +126,22 @@
     min-width: 0;
   }
   .name {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
     font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+  .meta strong {
+    color: var(--ink-2);
     font-weight: var(--weight-medium);
   }
   .meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-1-5);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }
   .empty,
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .empty {
     font-size: var(--text-sm);
-  }
-  /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
-  @media (max-width: 520px) {
-    li,
-    .empty,
-    .pad {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
-    }
   }
 </style>

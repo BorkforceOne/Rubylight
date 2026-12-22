@@ -1,4 +1,4 @@
-// Which tier each setting belongs to (the host console's All settings).
+// Which tier each setting belongs to (the host console's Settings).
 // Tier lists are generated from rust/core/config/settings.toml into tiers.gen.ts.
 import { ALWAYS_ON, DIAGNOSTICS, GAMES_PAGE_KEY_SET, MAIN_KEYS } from './tiers.gen';
 

@@ -275,7 +275,7 @@ impl Media {
         let game_audio = matches!(capture_mode, "game" | "display");
         anyhow::ensure!(
             matches!(capture_mode, "system" | "game" | "display"),
-            "unknown audio capture mode; choose System audio, Game only or Display app in Audio settings"
+            "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
         );
         let muted = !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor
@@ -554,7 +554,7 @@ impl Media {
                         Err(error) => {
                             let detail = format!("{error:#}");
                             if audio_error.as_ref() != Some(&detail) {
-                                s.launch.warnings.set("audio_route", format!("Audio routing failed ({detail}); sending silence while retrying. Select an available playback or virtual audio device in Audio settings."));
+                                s.launch.warnings.set("audio_route", format!("Audio routing failed ({detail}); sending silence while retrying. Choose another Audio output device or Virtual audio device in Settings, Sound & controls on the PC."));
                                 audio_error = Some(detail);
                             }
                         }

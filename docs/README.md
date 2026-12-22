@@ -51,7 +51,7 @@ Streaming from outside your home. Start with the [play anywhere guide](play-anyw
 | Play away from home with the least setup | [Tailscale or another VPN](play-anywhere.md#tailscale-or-another-vpn) |
 | Reach the PC without a VPN | [Automatic port forwarding](play-anywhere.md#automatic-port-forwarding) · [Play over the internet](play-anywhere.md#play-over-the-internet) |
 | Understand how a device finds the PC over the internet | [Play over the internet: how it works](internet-play.md) |
-| Wake the sleeping PC while I am away | [Wake the PC from away](play-anywhere.md#wake-the-pc-from-away) · [Away wake relay](internet-play.md#away-wake-relay) |
+| Wake the sleeping PC while I am away | [Wake the PC from away](play-anywhere.md#wake-the-pc-from-away) · [Remote wake relay](internet-play.md#away-wake-relay) |
 | Keep a phone's stream when it leaves Wi-Fi | [Roaming](configuration.md#roaming) |
 | Fix a device that cannot connect from outside | [Clients outside your network cannot connect](troubleshooting.md#clients-outside-your-network-cannot-connect) |
 

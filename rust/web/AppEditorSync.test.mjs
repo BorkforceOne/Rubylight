@@ -50,13 +50,13 @@ test('saving a synced app has no banner but explains the hand-over; a failed sav
 
 test('background games explain the default isolation check and link to the explicit helper setting', () => {
   const page = editor({});
-  assert.match(page, /Stream in the background[\s\S]*Workstation is the default/);
-  assert.match(page, /separate Windows session, the game stays closed/);
-  assert.match(page, /select Co-op helper in <a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a> and save/);
+  assert.match(page, /Stream in the background[\s\S]*choose Co-op helper/);
+  assert.match(page, /With Workstation, the game\s+stays closed/);
+  assert.match(page, /choose Co-op helper in <a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a> and save/);
 });
 
-test('the editor links to All settings \u203a Games for the global defaults', () => {
-  assert.match(editor({}), /<a href="\/settings\/games#app-behavior"[^>]*>All settings \u203a Games<\/a>/);
+test('the editor links to Settings \u203a Games for the global defaults', () => {
+  assert.match(editor({}), /<a href="\/settings\/games#app-behavior"[^>]*>Settings \u203a Games<\/a>/);
   assert.doesNotMatch(source, /Games & automation|Settings \u2192/);
 });
 
@@ -65,7 +65,11 @@ test('the save bar shows only while a change waits; launching and deleting sit i
   const clean = editor({});
   assert.doesNotMatch(clean, /<footer class="bar/);
   assert.doesNotMatch(clean, />Save<|>Discard</);
-  assert.match(clean, /<div class="game-actions[^"]*">[\s\S]*Launch on PC[\s\S]*Delete[\s\S]*<\/div>/);
+  // Launch is on the game's stage; deleting stays at the end of the page, away from it.
+  assert.match(clean, /<header[\s\S]*Launch on PC[\s\S]*<\/header>/);
+  assert.match(clean, /<div class="game-actions[^"]*">[\s\S]*Delete[\s\S]*<\/div>/);
+  assert.equal(clean.match(/Launch on PC/g).length, 1);
+  assert.doesNotMatch(clean.slice(clean.indexOf('class="game-actions')), /Launch on PC/);
   // A new app has nothing to launch or delete, and keeps Save in place.
   const fresh = editor({ uuid: '' });
   assert.match(fresh, /<footer class="bar[^"]*"/);
@@ -75,6 +79,9 @@ test('the save bar shows only while a change waits; launching and deleting sit i
   assert.match(source, /\.bar\.dirty \{\s*position: sticky;/);
   assert.doesNotMatch(source.match(/\n  \.bar \{[^}]*\}/)[0], /sticky/);
   assert.doesNotMatch(source.match(/<footer class="bar"[\s\S]*?<\/footer>/)[0], /Launch on PC|Delete|Quit game|Close app/);
+  // A running game asks before it is quit, and nothing else starts over another one.
+  assert.match(source, /if \(!\(await confirmClose\(running\)\)\) return;/);
+  assert.match(source, /disabled=\{running !== '' \|\| busy !== ''\}/);
 });
 
 test('a brand-new app form guides gently instead of showing a red error alert before input', () => {
@@ -86,7 +93,8 @@ test('a brand-new app form guides gently instead of showing a red error alert be
 
 test('the game header truthfully names local PC launch and organizes stream vs advanced settings', () => {
   const saved = editor({});
-  assert.match(saved, /Start on PC/);
+  assert.match(saved, /title="Starts on this PC \(does not start a stream\)"[^>]*>[\s\S]*?Launch on PC/);
+  assert.doesNotMatch(saved, /Start on PC|Start stream/);
   assert.match(saved, /Stream &amp; display/);
   assert.match(saved, /Commands &amp; advanced/);
   // All key collapsible panels remain directly reachable.

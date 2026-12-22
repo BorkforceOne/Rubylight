@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import Icon from '../Icon.svelte';
+  import SearchField from '../SearchField.svelte';
   import type { SettingsTab, TabId } from '../../lib/settings-schema';
 
   let {
@@ -12,37 +12,36 @@
     filters,
     onopen,
     onsearchinput,
+    onresults,
   }: {
     query: string;
     tabs: readonly SettingsTab[];
-    activeId: TabId;
+    /** The category shown, or empty for the essentials. */
+    activeId: TabId | '';
     browsingResults: boolean;
     changedIn: Partial<Record<TabId, number>>;
     filters: Snippet;
     onopen: (id: string, event?: MouseEvent) => void;
     onsearchinput: () => void;
+    /** Arrow down or Enter in the search: on to the first result. */
+    onresults: () => void;
   } = $props();
+
+  function searchKey(event: KeyboardEvent) {
+    if (event.isComposing || !browsingResults || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
+    event.preventDefault();
+    onresults();
+  }
 </script>
 
 <div class="side">
-  <div class="search">
-    <Icon name="search" size={16} />
-    <input
-      class="input"
-      type="search"
-      placeholder="Search settings"
-      aria-label="Search settings"
-      autocomplete="off"
-      spellcheck="false"
-      bind:value={query}
-      oninput={onsearchinput}
-    />
-  </div>
+  <div class="search"><SearchField label="Search settings" bind:value={query} onsearch={onsearchinput} onkeydown={searchKey} /></div>
 
   <label class="picker">
     <span class="visually-hidden">Settings tab</span>
     <select aria-label="Settings tab" class="select" onchange={(event) => onopen(event.currentTarget.value)}>
-      {#if browsingResults}<option value="" disabled selected>All tabs</option>{/if}
+      {#if browsingResults}<option value="results" disabled selected>All tabs</option>{/if}
+      <option value="" selected={!browsingResults && activeId === ''}>Essentials</option>
       {#each tabs as tab (tab.id)}
         {@const count = changedIn[tab.id] ?? 0}
         <option value={tab.id} selected={!browsingResults && tab.id === activeId}>
@@ -54,6 +53,11 @@
 
   <nav class="tabs" aria-label="Settings tabs">
     <ul>
+      <li>
+        <a href="/settings" aria-current={!browsingResults && activeId === '' ? 'page' : undefined} onclick={(event) => onopen('', event)}>
+          <span class="name">Essentials</span>
+        </a>
+      </li>
       {#each tabs as tab (tab.id)}
         {@const count = changedIn[tab.id] ?? 0}
         <li>
@@ -74,7 +78,7 @@
       {/each}
     </ul>
   </nav>
-  <div class="filters">{@render filters()}</div>
+  <div class="filters" class:quiet={activeId === '' && !browsingResults}>{@render filters()}</div>
 </div>
 
 <style>
@@ -91,18 +95,6 @@
   }
   .search {
     max-width: 640px;
-    position: relative;
-    color: var(--muted);
-  }
-  .search :global(svg) {
-    position: absolute;
-    inset-inline-start: var(--space-3);
-    top: 50%;
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-  .search .input {
-    padding-inline-start: calc(var(--space-6) + var(--space-1));
   }
   .picker {
     display: none;
@@ -127,13 +119,12 @@
     text-decoration: none;
   }
   .tabs a:hover {
-    background: var(--panel);
+    background: var(--sunken);
     color: var(--ink);
   }
   .tabs a[aria-current='page'] {
-    background: var(--panel);
-    color: var(--accent-text);
-    box-shadow: var(--mark-accent);
+    background: var(--control);
+    color: var(--ink);
   }
   .filters {
     display: grid;
@@ -152,7 +143,7 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--ink);
   }
   @container (max-width: 820px) {
     .side {
@@ -176,11 +167,15 @@
       gap: var(--space-5);
       flex-wrap: wrap;
     }
+    /* A short list needs no filters, and here they would sit above it. */
+    .filters.quiet {
+      display: none;
+    }
   }
   @container (max-width: 500px) {
     .side {
       grid-template-columns: minmax(0, 1fr);
     }
-    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 0 var(--space-4); }
+    .filters { justify-content: space-between; gap: 0 var(--space-4); }
   }
 </style>

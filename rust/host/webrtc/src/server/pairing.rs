@@ -182,7 +182,7 @@ impl Connection {
             out.push(Self::error(
                 ErrorCode::PairingFailed,
                 "request-pairing",
-                "Pairing is turned off on this host",
+                "Pairing is turned off on this PC. In the Rubylight console, open Devices and choose Allow pairing.",
             ));
             return;
         }

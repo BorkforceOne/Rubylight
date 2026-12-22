@@ -1,7 +1,18 @@
+<script lang="ts" module>
+  /** How long a code the host made can pair a device (`ONE_TIME_PIN_LIFETIME`). */
+  const CODE_LIFETIME_MS = 180_000;
+  /**
+   * What the last closed panel allowed. The host hands the same code out again while it is fresh and
+   * gives it the rights asked for last, so a panel opened soon after must ask for the same ones: a
+   * "Watch only" link that is already out must not become a "Play games" one.
+   */
+  let kept: { access: import('./access').Access; at: number } | null = null;
+</script>
+
 <script lang="ts">
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
@@ -24,12 +35,16 @@
   let {
     title = 'Pair a device',
     bare = false,
+    intro,
     clients,
     onrefresh,
     onpaired,
   }: {
     title?: string;
+    /** Without a panel and its title around it, for a page that draws its own. */
     bare?: boolean;
+    /** The page's own words, at the top of the column beside the code. */
+    intro?: Snippet;
     /** The paired devices when the page polls them already; without them the panel polls the list itself, as often as Devices does. */
     clients?: Client[] | null;
     onrefresh?: () => Promise<void>;
@@ -45,7 +60,8 @@
   // The first device always gets Everything, so the choice waits for the second.
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
-  let access = $state<Access>('play');
+  let access = $state<Access>(kept && Date.now() - kept.at < CODE_LIFETIME_MS ? kept.access : 'play');
+  onDestroy(() => (kept = { access, at: Date.now() }));
   let allowing = $state(false);
 
   // The pairing moment: a device that wasn't in the list the panel saw before.
@@ -243,236 +259,244 @@
   </ul>
 {/snippet}
 
-{#snippet body()}
-  <PairingCinema
-    showLead={!bare || !welcome}
-    facts={{ welcome: welcome?.name, pending: session.pending.map((request) => request.name), sent, off: pairingOff, qr }}
-  >
-    {#if clientsError}
-      <p class="notice warn" role="status">Couldn't refresh the paired-device list ({clientsError}). Newly paired devices may be missing.</p>
-    {/if}
-
-    {#if choosing && (!welcome || asking)}
-      <details class="access">
-        <summary>Pairing access <strong>{preset?.label}</strong></summary>
-        <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
-      </details>
-    {:else if !welcome && !pairingOff && session.metadata?.paired_devices === 0}
-      <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
-    {/if}
-
-    {#if !pairingOff && !welcome}
-      <div class="methods" role="group" aria-label="Pairing method">
-        <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
-          <Icon name="qr" size={17} />Scan QR code
-        </button>
-        <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
-          <Icon name="key" size={17} />Use PIN{#if asking && selected !== 'pin'} <span class="count">{session.pending.length}</span>{/if}
-        </button>
+{#snippet pinWay()}
+  <section class="way pin" id="pin-method" aria-labelledby="pair-pin">
+    <h3 id="pair-pin" bind:this={pinHeading} tabindex="-1">{pinTitle}</h3>
+    {#if asking}
+      {@render requests()}
+    {:else}
+      <div class="waiting" aria-live="polite">
+        {#if pendingError}
+          <strong>Couldn’t check for pairing requests</strong>
+          <p>Check that Rubylight is running and try again.</p>
+        {:else if result?.outcome === 'declined'}
+          <p>Only this request from <bdi>{result.device}</bdi> ended. Paired devices keep their access.</p>
+        {:else if result?.outcome === 'ended'}
+          <p>If you’re trying to connect <bdi>{result.device}</bdi>, start pairing again on that device to get a new PIN.</p>
+        {:else if result}
+          <strong>{checked ? 'Still waiting for confirmation' : 'Waiting for confirmation'}</strong>
+          <p>If <bdi>{result.device}</bdi> rejected the PIN, start pairing on that device again and enter the new PIN here.</p>
+        {:else}
+          <strong>{checked ? 'No request yet' : 'Waiting for a request'}</strong>
+          <p>Enter the four-digit PIN shown on your device when its request appears here.</p>
+        {/if}
+        <Button icon="refresh" size="sm" busy={checking} onclick={checkRequests}>Check again</Button>
       </div>
     {/if}
-
-    <div class="ways" class:bare class:complete={Boolean(welcome)} class:off={pairingOff} class:with-pin={selected === 'pin'}>
-      {#if welcome}
-        <section class="way welcome" aria-labelledby="pair-welcome">
-          <div class="device">
-            <span class="mark" aria-hidden="true"><Icon name="check" size={28} /></span>
-            <div class="who-paired">
-              <h3 id="pair-welcome" bind:this={welcomeHeading} tabindex="-1"><bdi>{welcome.name}</bdi></h3>
-              <p class="muted">Paired just now · Access: {accessLabel(welcome.perm)}</p>
-            </div>
-          </div>
-          {#if !bare}
-            <p class="next">
-              {#if !welcome.enabled}
-                This device is disabled. Check its settings below.
-              {:else if welcome.perm & PERM.LAUNCH_APPS}
-                Pick a game on the device to start playing.
-              {:else}
-                This device can’t start games. Check its access below.
-              {/if}
-            </p>
-          {/if}
-          <div class="next-actions">
-            {#if !bare}<Button href="/" icon="gamepad">Game streaming on Home</Button>{/if}
-            <Button onclick={pairAnother}>Pair another device</Button>
-          </div>
-        </section>
-        {#if asking}{@render requests()}{/if}
-      {:else}
-        <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
-          <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1"><Icon name="qr" size={18} />Scan with Nightjar</h3>
-          <QrPairing {access} lock={pairingOff || qrOff ? unlock : undefined}
-            lockNote={pairingOff ? 'A code shows here once pairing is allowed.' : 'Pairing with a QR code is off.'} />
-        </section>
-        <section class="way pin" id="pin-method" aria-labelledby="pair-pin">
-          <h3 id="pair-pin" bind:this={pinHeading} tabindex="-1"><Icon name="key" size={18} />{pinTitle}</h3>
-          {#if asking}
-            {@render requests()}
-          {:else if pairingOff}
-            <p class="waiting muted">Pairing is turned off</p>
-          {:else}
-            <div class="waiting" aria-live="polite">
-              {#if pendingError}
-                <strong>Couldn’t check for pairing requests</strong>
-                <p>Check that Rubylight is running and try again.</p>
-              {:else if result?.outcome === 'declined'}
-                <p>Only this request from <bdi>{result.device}</bdi> ended. Paired devices keep their access.</p>
-              {:else if result?.outcome === 'ended'}
-                <p>If you’re trying to connect <bdi>{result.device}</bdi>, start pairing again on that device to get a new PIN.</p>
-              {:else if result}
-                <strong>{checked ? 'Still waiting for confirmation' : 'Waiting for confirmation'}</strong>
-                <p>If <bdi>{result.device}</bdi> rejected the PIN, start pairing on that device again and enter the new PIN here.</p>
-              {:else}
-                <strong>{checked ? 'No request yet' : 'Waiting for a request'}</strong>
-                <p>Enter the four-digit PIN shown on your device when its request appears here.</p>
-              {/if}
-              <Button icon="refresh" size="sm" busy={checking} onclick={checkRequests}>Check again</Button>
-            </div>
-          {/if}
-          {#if session.metadata}
-            <div class="host-address">
-              <Icon name="monitor" size={20} />
-              <span class="who"><bdi>{session.metadata.host_name}</bdi><span class="num">{session.metadata.pc_address}</span></span>
-              <span class="copy"><CopyButton value={session.metadata.pc_address} label="Copy address" what="the address" /></span>
-            </div>
-            {#if others.length}<details class="addresses"><summary>Other addresses</summary><p class="num">{others.join(', ')}</p></details>{/if}
-          {:else}
-            <p class="muted">Loading this PC's address…</p>
-          {/if}
-        </section>
-      {/if}
-    </div>
-
-    {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
-    {#if !pairingOff && !welcome}
-      <details class="alternatives">
-        <summary>Other ways to pair</summary>
-        <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
-        <OtpPairing {access} />
-      </details>
+    {#if session.metadata}
+      <div class="host-address">
+        <span class="who"><bdi>{session.metadata.host_name}</bdi><span class="num">{session.metadata.pc_address}</span></span>
+        <span class="copy"><CopyButton value={session.metadata.pc_address} label="Copy address" what="the address" /></span>
+      </div>
+      {#if others.length}<details class="addresses"><summary>Other addresses</summary><p class="num">{others.join(', ')}</p></details>{/if}
+    {:else}
+      <p class="muted">Loading this PC's address…</p>
     {/if}
-  </PairingCinema>
+  </section>
 {/snippet}
 
-<div class="pairing">
+{#snippet welcomed(device: Client)}
+  <section class="way welcome" aria-labelledby="pair-welcome">
+    <div class="device">
+      <span class="mark" aria-hidden="true"><Icon name="check" size={28} /></span>
+      <div class="who-paired">
+        <h3 id="pair-welcome" bind:this={welcomeHeading} tabindex="-1"><bdi>{device.name}</bdi></h3>
+        <p class="muted">Paired just now · Access: {accessLabel(device.perm)}</p>
+      </div>
+    </div>
+    {#if !bare}
+      <p class="next">
+        {#if !device.enabled}
+          This device is switched off. Turn on Allow this device to connect in its settings below.
+        {:else if device.perm & PERM.LAUNCH_APPS}
+          Pick a game on the device to start playing.
+        {:else}
+          This device can’t start games. To let it, open its access below and choose Play games.
+        {/if}
+      </p>
+    {/if}
+    <div class="next-actions">
+      {#if !bare}<Button href="/" icon="gamepad">Go to Home</Button>{/if}
+      <Button onclick={pairAnother}>Pair another device</Button>
+    </div>
+  </section>
+{/snippet}
+
+{#snippet body()}
+  <!-- Words at the start, the code in the place a cover has on the other stages. -->
+  <div class="ways" class:with-pin={selected === 'pin'}>
+    <div class="words">
+      {@render intro?.()}
+      <PairingCinema
+        showLead={!bare || !welcome}
+        facts={{ welcome: welcome?.name, pending: session.pending.map((request) => request.name), sent, off: pairingOff, qr }}
+      >
+        {#if clientsError}
+          <p class="notice warn" role="status">Couldn't refresh the paired-device list ({clientsError}). Newly paired devices may be missing.</p>
+        {/if}
+        {#if welcome}
+          {@render welcomed(welcome)}
+          {#if asking}{@render requests()}{/if}
+        {:else if pairingOff}
+          <div class="allow">
+            <h3 class="visually-hidden" id="pair-qr" bind:this={qrHeading} tabindex="-1">Pairing is off</h3>
+            {@render unlock()}
+          </div>
+        {:else}
+          {#if choosing}
+            <details class="access">
+              <summary>Pairing access <strong>{preset?.label}</strong></summary>
+              <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
+            </details>
+          {/if}
+          <div class="methods" role="group" aria-label="Pairing method">
+            <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
+              Scan QR code
+            </button>
+            <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
+              Use PIN{#if asking && selected !== 'pin'} <span class="count">{session.pending.length}</span>{/if}
+            </button>
+          </div>
+          {@render pinWay()}
+        {/if}
+      </PairingCinema>
+    </div>
+    {#if !welcome && !pairingOff}
+      <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
+        <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
+        <QrPairing {access} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
+      </section>
+    {/if}
+  </div>
+
+  {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
+  {#if !pairingOff && (!welcome || asking)}
+    <div class="more">
+      {#if session.metadata?.paired_devices === 0}
+        <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
+      {/if}
+      {#if !welcome}
+        <details class="alternatives">
+          <summary>Other ways to pair</summary>
+          <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
+          <OtpPairing {access} />
+        </details>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+<div class="pairing" class:bare>
   {#if bare}
     {@render body()}
   {:else}
-    <Panel {title}>{@render body()}</Panel>
+    <Panel {title}><div class="room">{@render body()}</div></Panel>
   {/if}
 </div>
 
 <style>
   .pairing { container-type: inline-size; min-width: 0; }
+  .room { padding: var(--space-3); }
   .methods { display: none; }
-  .access { border-bottom: 1px solid var(--line); }
-  .access summary {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--ink-2);
-  }
-  .access summary strong { color: var(--accent-text); }
-  .access summary:hover strong { text-decoration: underline; }
-  .access[open] { padding-block-end: var(--space-4); }
-  .access[open] summary { margin-block-end: var(--space-2); }
+  .allow { display: flex; }
   .ways {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-5);
-    padding-block: var(--space-2);
+    grid-template-columns: minmax(0, 1fr) 280px;
+    gap: var(--space-5) var(--space-7);
   }
+  .ways:not(:has(> .qr-way)) { grid-template-columns: minmax(0, 1fr); }
+  .words { display: grid; align-content: start; gap: var(--space-4); min-width: 0; }
+  .words :global(.cinema) { gap: var(--space-5); }
   .way {
     animation: console-fade var(--duration-base) var(--ease-enter);
     display: grid;
     align-content: start;
-    gap: var(--space-3);
+    gap: var(--space-4);
     min-width: 0;
   }
   .way h3 {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-md);
+    font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
+    letter-spacing: var(--tracking-tight);
     overflow-wrap: anywhere;
     scroll-margin-top: var(--space-5);
-  }
-  .way h3 :global(svg) { color: var(--accent-text); }
-  .ways.complete { grid-template-columns: minmax(0, 1fr); }
-  .bare { border-top: 1px solid var(--line); padding-block-start: var(--space-5); }
-  .access ~ .bare { border-top: 0; padding-block-start: var(--space-2); }
-  .bare .way { gap: var(--space-4); }
-  .bare .way > h3 { font-size: var(--text-lg); letter-spacing: var(--tracking-tight); }
-  .qr-way { justify-items: center; }
-  .qr-way :global(.qr) { justify-content: center; }
-  .qr-way :global(.details) { text-align: center; }
-  .qr-way :global(.actions) { justify-content: center; }
-  .bare .qr-way :global(.frame) {
-    border: 0;
-    outline: var(--space-1) solid var(--media-panel);
-    margin-block: var(--space-1);
-    border-radius: var(--radius-xl);
-    padding: var(--space-4);
-    box-shadow: var(--shadow-raised);
+    /* It takes the focus when its step comes: a ring around the words, not across the panel. */
+    justify-self: start;
+    border-radius: var(--radius-xs);
+    outline-offset: var(--space-1);
   }
   .welcome {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: var(--space-3);
+    gap: var(--space-4);
     animation: welcome var(--duration-slow) var(--ease-enter);
   }
-  .welcome h3 { font-family: var(--font-display); font-size: var(--text-lg); letter-spacing: var(--tracking-tight); }
   .device { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
   .who-paired { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
   .next { color: var(--ink-2); font-size: var(--text-sm); }
   .next-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-  .mark { display: grid; flex: none; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--ok); color: var(--panel); animation: mark var(--duration-slow) var(--ease-spring) backwards; }
+  .mark { display: grid; flex: none; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--ok-soft); color: var(--ok); animation: mark var(--duration-slow) var(--ease-spring) backwards; }
   @keyframes mark { from { transform: scale(0.6); opacity: 0; } }
   @keyframes welcome { from { opacity: 0; transform: scale(0.97); } }
-  .host-address { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-  .host-address > :global(svg) { flex: none; }
-  .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .host-address bdi { font-weight: var(--weight-medium); }
-  .host-address .num { color: var(--ink-2); font-size: var(--text-sm); }
+  .host-address {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+  .host-address bdi { font-weight: var(--weight-semibold); }
+  .host-address .num { color: var(--ink-2); }
   .copy { display: inline-flex; flex: none; align-items: center; }
   .requests { display: grid; gap: var(--space-3); list-style: none; padding: 0; margin: 0; }
   .waiting {
     display: grid;
     gap: var(--space-2);
     justify-items: start;
-    padding-block: var(--space-3);
-    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
-  .waiting p { color: var(--ink-2); max-width: 54ch; }
-  .waiting > :global(.button) { margin-top: var(--space-1); }
-  .host-address { border-top: 1px solid var(--line); padding-block-start: var(--space-2); }
-  .alternatives { border-top: 1px solid var(--line); padding-block-start: var(--space-2); font-size: var(--text-sm); }
-  .alternatives > p { margin: var(--space-3) 0; font-size: var(--text-sm); }
-  .addresses { font-size: var(--text-sm); }
-  @container (min-width: 761px) {
-    .pin { border-inline-start: 1px solid var(--line); padding-inline-start: var(--space-5); }
-    .qr-way { justify-items: start; }
-    .qr-way :global(.qr) { justify-self: stretch; }
+  .waiting strong { font-weight: var(--weight-semibold); }
+  .waiting p { color: var(--ink-2); max-width: 46ch; }
+  .waiting > :global(.button) { margin-top: var(--space-2); }
+  .more { display: grid; margin-block: var(--space-5) calc(-1 * var(--space-2)); border-top: 1px solid var(--line); font-size: var(--text-sm); }
+  .more > * + * { border-top: 1px solid var(--line); }
+  .more > p { padding-block: var(--space-3); }
+  /* What the next device may do holds for the code and the PIN alike, so it stands before both
+     and looks like the menu it is. */
+  .access summary {
+    display: flex;
+    align-items: center;
+    gap: 0 var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
+    color: var(--ink-2);
   }
+  .access summary:hover { background: var(--control); }
+  .access summary::after { flex: none; margin-inline-start: auto; }
+  .access summary strong { color: var(--ink); font-weight: var(--weight-semibold); }
+  .alternatives[open] { padding-block-end: var(--space-4); }
+  .access[open] summary { margin-block-end: var(--space-4); }
+  .alternatives > p { margin: var(--space-2) 0 var(--space-4); color: var(--ink-2); }
+  .addresses { font-size: var(--text-sm); color: var(--ink-2); }
   @container (max-width: 760px) {
+    .room { padding: 0; }
     .ways { grid-template-columns: minmax(0, 1fr); }
+    .words :global(.cinema) { gap: var(--space-4); }
+    .qr-way { justify-items: center; }
+    .welcome { justify-content: flex-start; }
     .methods {
       display: grid;
       grid-template-columns: 1fr 1fr;
+      gap: var(--space-1);
       background: var(--sunken);
-      border: 1px solid var(--line);
       padding: var(--space-1);
       border-radius: var(--radius);
     }
     .methods button {
-      transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast);
+      transition: background-color var(--duration-fast), color var(--duration-fast);
       background: transparent;
       cursor: pointer;
       display: flex;
@@ -481,19 +505,18 @@
       gap: var(--space-2);
       min-height: var(--control-height);
       padding: var(--space-1);
+      border: 0;
       border-radius: var(--radius-sm);
       font-size: var(--text-sm);
       color: var(--ink-2);
       font-weight: var(--weight-medium);
-      border: 1px solid transparent;
     }
     .methods button[aria-pressed=true] {
-      background: var(--panel);
-      border-color: var(--line-strong);
-      color: var(--accent-text);
+      background: var(--control-hover);
+      color: var(--ink);
       font-weight: var(--weight-semibold);
     }
-    .methods button:hover { color: var(--accent-text); }
+    .methods button:hover { color: var(--ink); }
     .count {
       padding-inline: var(--space-1-5);
       color: var(--accent-ink);
@@ -501,12 +524,19 @@
       border-radius: var(--radius-pill);
       font-size: var(--text-xs);
     }
-    .methods ~ .bare { border-top: 0; padding-block-start: 0; }
-    .ways.with-pin .qr-way, .ways:not(.with-pin):not(.off) .pin { display: none; }
+    /* The segments name the method already. */
+    .way.qr-way > h3 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .ways.with-pin .qr-way, .ways:not(.with-pin) .pin { display: none; }
     .next-actions { width: 100%; }
   }
-  @container (max-width: 350px) {
-    .methods button :global(svg) { display: none; }
+  @container (max-width: 420px) {
+    .next-actions > :global(.button) { flex: 1 1 auto; }
   }
   @media (prefers-reduced-motion: reduce) {
     .mark, .welcome { animation: none; }
