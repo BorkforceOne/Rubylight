@@ -1665,6 +1665,13 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertEqual(re.findall(r'profile\.release\.[^\s\'"]*codegen-units=\d+', build),
                          ['profile.release.package.$($own.name).codegen-units=16'])
 
+    def test_a_mac_run_by_hand_tests_an_intel_mac_too(self):
+        for path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml'):
+            mac = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))
+            self.assertIs(mac.get('on', mac.get(True))['workflow_dispatch']['inputs']['include_intel']['default'], True, path)
+            runner = mac['jobs']['desktop']['strategy']['matrix']['runner']
+            self.assertRegex(runner, r"inputs\.include_intel\)? && '\[\"macos-26\",\"macos-15-intel\"\]'", path)
+
     def test_macos_universal_runs_in_parallel_and_uses_distinct_media_caches(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release-apple.yml').read_text(encoding='utf-8'))
         release_caches = [s['with'] for s in release['jobs']['mac']['steps']
@@ -1678,7 +1685,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertNotIn('--pyrowave-metal', desktop)
             runs = '\n'.join(s.get('run', '') for s in universal['steps'])
             # The plain bundle is built once per architecture: for Apple silicon here, where its dependencies
-            # are compiled anyway, for Intel in the optional native job. Last, as it replaces the Metal bundle.
+            # are compiled anyway, for Intel in the job on an Intel Mac. Last, as it replaces the Metal bundle.
             plain = [s for s in jobs['desktop']['steps'] if 'package-macos.py --debug\n' in s.get('run', '')]
             self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
             self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)
