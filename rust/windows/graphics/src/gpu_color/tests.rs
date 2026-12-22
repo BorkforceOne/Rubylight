@@ -232,121 +232,20 @@ fn compute_samples(
     compute: &crate::compute::Compute,
     texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
 ) -> Result<(Vec<u16>, bool)> {
-    use windows::Win32::Graphics::Direct3D12::*;
-    // SAFETY: `buffer` is sized by GetCopyableFootprints for both planes, the copy is waited for
-    // before Map, and each row read stays within its footprint until Unmap below.
-    unsafe {
-        let desc = texture.GetDesc();
-        let pixel_bytes = if desc.Format == DXGI_FORMAT_NV12 {
-            1
-        } else {
-            2
-        };
-        let mut layouts = [D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); 2];
-        let mut total = 0u64;
-        compute.device.GetCopyableFootprints(
-            &desc,
-            0,
-            2,
-            0,
-            Some(layouts.as_mut_ptr()),
-            None,
-            None,
-            Some(&mut total),
-        );
-        let mut buffer: Option<ID3D12Resource> = None;
-        compute.device.CreateCommittedResource(
-            &D3D12_HEAP_PROPERTIES {
-                Type: D3D12_HEAP_TYPE_READBACK,
-                ..Default::default()
-            },
-            D3D12_HEAP_FLAG_NONE,
-            &D3D12_RESOURCE_DESC {
-                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-                Width: total,
-                Height: 1,
-                DepthOrArraySize: 1,
-                MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-                ..Default::default()
-            },
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            None,
-            &mut buffer,
-        )?;
-        let buffer = buffer.unwrap();
-        let allocator: ID3D12CommandAllocator = compute
-            .device
-            .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)?;
-        let list: ID3D12GraphicsCommandList = compute.device.CreateCommandList(
-            0,
-            D3D12_COMMAND_LIST_TYPE_COMPUTE,
-            &allocator,
-            None,
-        )?;
-        for (plane, layout) in layouts.iter().enumerate() {
-            let destination = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::ManuallyDrop::new(Some(buffer.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: *layout,
-                },
-            };
-            let source = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::ManuallyDrop::new(Some(texture.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    SubresourceIndex: plane as u32,
-                },
-            };
-            list.CopyTextureRegion(&destination, 0, 0, 0, &source, None);
-            drop(std::mem::ManuallyDrop::into_inner(destination.pResource));
-            drop(std::mem::ManuallyDrop::into_inner(source.pResource));
-        }
-        list.Close()?;
-        compute.wait(compute.execute(&list)?)?;
-        let mut mapped = std::ptr::null_mut();
-        buffer.Map(0, None, Some(&mut mapped))?;
-        let mut values = Vec::new();
-        for (plane, layout) in layouts.iter().enumerate() {
-            let rows = if plane == 0 {
-                desc.Height as usize
-            } else {
-                desc.Height as usize / 2
-            };
-            for y in 0..rows {
-                let row = std::slice::from_raw_parts(
-                    mapped
-                        .cast::<u8>()
-                        .add(layout.Offset as usize + y * layout.Footprint.RowPitch as usize),
-                    desc.Width as usize * pixel_bytes,
-                );
-                if pixel_bytes == 1 {
-                    values.extend(row.iter().map(|&v| u16::from(v)));
-                } else {
-                    values.extend(
-                        row.as_chunks::<2>()
-                            .0
-                            .iter()
-                            .map(|v| u16::from_le_bytes(*v)),
-                    );
-                }
-            }
-        }
-        buffer.Unmap(0, None);
-        Ok((values, pixel_bytes == 2))
-    }
+    // SAFETY: `texture` is a live resource.
+    let ten_bit = unsafe { texture.GetDesc() }.Format != DXGI_FORMAT_NV12;
+    let bytes = crate::compute::readback::picture(compute, texture)?;
+    let samples = if ten_bit {
+        let samples = bytes.as_chunks::<2>().0.iter();
+        samples.map(|v| u16::from_le_bytes(*v)).collect()
+    } else {
+        bytes.into_iter().map(u16::from).collect()
+    };
+    Ok((samples, ten_bit))
 }
-#[test]
-#[ignore = "requires D3D12 compute and native P010 conversion"]
-fn compute_conversion_matches_the_graphics_converter() -> Result<()> {
-    let _com = ComGuard::new()?;
-    let gpu = Device::new("")?;
-    let compute = crate::compute::Compute::for_device(&gpu.device)?;
+/// An HDR picture of six colours, a desktop gradient with distinct channels and a monochrome
+/// (replace and XOR) pointer.
+fn hdr_and_desktop(gpu: &Device) -> Result<(GpuImage, GpuImage, crate::cursor::Cursor)> {
     let colors = [
         [0., 0., 0.],
         [1., 1., 1.],
@@ -355,15 +254,14 @@ fn compute_conversion_matches_the_graphics_converter() -> Result<()> {
         [0.05, 0.8, 0.3],
         [0.2, 0.3, 4.0],
     ];
-    let hdr_image = GpuImage::upload_settled(&gpu, &make_image(&colors, 16, 40))?;
-    // Desktop BGRA: a gradient with distinct channels.
+    let hdr_image = GpuImage::upload_settled(gpu, &make_image(&colors, 16, 40))?;
     let mut bytes = vec![0u8; 96 * 40 * 4];
     for (index, pixel) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (index % 96, index / 96);
         *pixel = [(x * 2) as u8, (y * 6) as u8, (255 - x * 2) as u8, 255];
     }
     let sdr_image = GpuImage::upload_settled(
-        &gpu,
+        gpu,
         &Image {
             width: 96,
             height: 40,
@@ -373,10 +271,8 @@ fn compute_conversion_matches_the_graphics_converter() -> Result<()> {
             captured: Instant::now(),
         },
     )?;
-    // Without a pointer, a monochrome (replace and XOR) pointer, and one
-    // hanging off the left edge.
     let pointer = crate::cursor::Cursor::new(
-        &gpu,
+        gpu,
         &windows::Win32::Graphics::Dxgi::DXGI_OUTDUPL_POINTER_SHAPE_INFO {
             Type: windows::Win32::Graphics::Dxgi::DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME.0
                 as u32,
@@ -387,6 +283,16 @@ fn compute_conversion_matches_the_graphics_converter() -> Result<()> {
         },
         &[0b00110000, 0b01010000],
     )?;
+    Ok((hdr_image, sdr_image, pointer))
+}
+#[test]
+#[ignore = "requires D3D12 compute and native P010 conversion"]
+fn compute_conversion_matches_the_graphics_converter() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = Device::new("")?;
+    let compute = crate::compute::Compute::for_device(&gpu.device)?;
+    let (hdr_image, sdr_image, pointer) = hdr_and_desktop(&gpu)?;
+    // Without a pointer, with one inside and one hanging off the left edge.
     let mut placed = pointer.clone();
     placed.position = [20, 10];
     let mut clipped = pointer.clone();

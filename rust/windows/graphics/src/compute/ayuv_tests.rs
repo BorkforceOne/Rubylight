@@ -177,72 +177,11 @@ fn native_ayuv_compute_writes_full_resolution_checkerboard_and_supports_focus() 
     let converted = converter.convert(&source, format(Pixel::Bgra8), None, &image)?;
     converted.wait()?;
 
-    // Read back the DXGI_FORMAT_AYUV resource (1 subresource, 4 bytes/pixel).
-    // SAFETY: The target completed above; footprints and map bounds stay in range.
-    let pixels = unsafe {
-        let desc = converted.texture.GetDesc();
-        assert_eq!(desc.Format, DXGI_FORMAT_AYUV);
-        let mut layout = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
-        let mut total = 0u64;
-        compute.device.GetCopyableFootprints(
-            &desc,
-            0,
-            1,
-            0,
-            Some(&mut layout),
-            None,
-            None,
-            Some(&mut total),
-        );
-        let buffer = focus_buffer(
-            &compute.device,
-            D3D12_HEAP_TYPE_READBACK,
-            total,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-        )?;
-        let allocator: ID3D12CommandAllocator = compute
-            .device
-            .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)?;
-        let list: ID3D12GraphicsCommandList = compute.device.CreateCommandList(
-            0,
-            D3D12_COMMAND_LIST_TYPE_COMPUTE,
-            &allocator,
-            None,
-        )?;
-        let dst = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: std::mem::ManuallyDrop::new(Some(buffer.clone())),
-            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                PlacedFootprint: layout,
-            },
-        };
-        let src = D3D12_TEXTURE_COPY_LOCATION {
-            pResource: std::mem::ManuallyDrop::new(Some(converted.texture.as_ref().clone())),
-            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                SubresourceIndex: 0,
-            },
-        };
-        list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
-        drop(std::mem::ManuallyDrop::into_inner(dst.pResource));
-        drop(std::mem::ManuallyDrop::into_inner(src.pResource));
-        list.Close()?;
-        compute.wait(compute.execute(&list)?)?;
-        let mut mapped = std::ptr::null_mut();
-        buffer.Map(0, None, Some(&mut mapped))?;
-        let mut out = Vec::with_capacity((width * height) as usize);
-        for y in 0..height as usize {
-            let row = std::slice::from_raw_parts(
-                mapped
-                    .cast::<u8>()
-                    .add(layout.Offset as usize + y * layout.Footprint.RowPitch as usize),
-                width as usize * 4,
-            );
-            out.extend(row.as_chunks::<4>().0.iter().copied());
-        }
-        buffer.Unmap(0, None);
-        out
-    };
+    // SAFETY: `converted.texture` is a live resource.
+    let stored = unsafe { converted.texture.GetDesc() }.Format;
+    assert_eq!(stored, DXGI_FORMAT_AYUV);
+    let bytes = readback::picture(&compute, &converted.texture)?;
+    let pixels = bytes.as_chunks::<4>().0;
     let [red_v, red_u, _red_y, red_a] = pixels[0];
     let [blue_v, blue_u, _blue_y, blue_a] = pixels[1];
     assert_eq!((red_a, blue_a), (0, 0));

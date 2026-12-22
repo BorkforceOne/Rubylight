@@ -74,118 +74,14 @@ fn repaint(image: &mut Image, (bx, by): (u32, u32), value: u8) {
         }
     }
 }
-/// `bytes` of a buffer on `compute`'s device, copied out and waited for.
-fn read_buffer(compute: &Compute, buffer: &ID3D12Resource, bytes: u64) -> Result<Vec<u32>> {
-    let readback = focus_buffer(
-        &compute.device,
-        D3D12_HEAP_TYPE_READBACK,
-        bytes,
-        D3D12_RESOURCE_STATE_COPY_DEST,
-    )?;
-    // SAFETY: Both buffers are live and at least `bytes` long; the copy is waited for before
-    // Map, and the slice stays inside the mapped buffer until Unmap.
-    unsafe {
-        let allocator: ID3D12CommandAllocator = compute
-            .device
-            .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)?;
-        let list: ID3D12GraphicsCommandList = compute.device.CreateCommandList(
-            0,
-            D3D12_COMMAND_LIST_TYPE_COMPUTE,
-            &allocator,
-            None,
-        )?;
-        list.CopyBufferRegion(&readback, 0, buffer, 0, bytes);
-        list.Close()?;
-        compute.wait(compute.execute(&list)?)?;
-        let mut mapped = std::ptr::null_mut();
-        readback.Map(0, None, Some(&mut mapped))?;
-        let words = std::slice::from_raw_parts(mapped.cast::<u32>(), bytes as usize / 4).to_vec();
-        readback.Unmap(0, None);
-        Ok(words)
-    }
-}
-/// The converted texture's bytes, both planes, row by row.
-fn read_texture(compute: &Compute, texture: &ID3D12Resource) -> Result<Vec<u8>> {
-    // SAFETY: `buffer` is sized by GetCopyableFootprints for both planes, the copy is waited for
-    // before Map, and each row read stays within its footprint until Unmap below.
-    unsafe {
-        let desc = texture.GetDesc();
-        let pixel_bytes = if desc.Format == DXGI_FORMAT_NV12 {
-            1
-        } else {
-            2
-        };
-        let mut layouts = [D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); 2];
-        let mut total = 0u64;
-        compute.device.GetCopyableFootprints(
-            &desc,
-            0,
-            2,
-            0,
-            Some(layouts.as_mut_ptr()),
-            None,
-            None,
-            Some(&mut total),
-        );
-        let buffer = focus_buffer(
-            &compute.device,
-            D3D12_HEAP_TYPE_READBACK,
-            total,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-        )?;
-        let allocator: ID3D12CommandAllocator = compute
-            .device
-            .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)?;
-        let list: ID3D12GraphicsCommandList = compute.device.CreateCommandList(
-            0,
-            D3D12_COMMAND_LIST_TYPE_COMPUTE,
-            &allocator,
-            None,
-        )?;
-        for (plane, layout) in layouts.iter().enumerate() {
-            let destination = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::ManuallyDrop::new(Some(buffer.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: *layout,
-                },
-            };
-            let source = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::ManuallyDrop::new(Some(texture.clone())),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    SubresourceIndex: plane as u32,
-                },
-            };
-            list.CopyTextureRegion(&destination, 0, 0, 0, &source, None);
-            drop(std::mem::ManuallyDrop::into_inner(destination.pResource));
-            drop(std::mem::ManuallyDrop::into_inner(source.pResource));
-        }
-        list.Close()?;
-        compute.wait(compute.execute(&list)?)?;
-        let mut mapped = std::ptr::null_mut();
-        buffer.Map(0, None, Some(&mut mapped))?;
-        let mut bytes = Vec::new();
-        for (plane, layout) in layouts.iter().enumerate() {
-            let rows = desc.Height as usize >> plane;
-            for y in 0..rows {
-                bytes.extend_from_slice(std::slice::from_raw_parts(
-                    mapped
-                        .cast::<u8>()
-                        .add(layout.Offset as usize + y * layout.Footprint.RowPitch as usize),
-                    desc.Width as usize * pixel_bytes,
-                ));
-            }
-        }
-        buffer.Unmap(0, None);
-        Ok(bytes)
-    }
-}
 fn ages(compute: &Compute, converter: &Converter) -> Result<Vec<u32>> {
     let focus = converter.focus.as_deref().context("focus not enabled")?;
     let (width, height) = focus.age_grid;
-    let words = read_buffer(compute, &focus.ages, 8 * u64::from(width * height))?;
-    Ok(words.chunks(2).map(|pair| pair[1]).collect())
+    let bytes = readback::buffer(compute, &focus.ages, 8 * u64::from(width * height))?;
+    let pairs = bytes.as_chunks::<8>().0.iter();
+    Ok(pairs
+        .map(|&[.., a, b, c, d]| u32::from_ne_bytes([a, b, c, d]))
+        .collect())
 }
 fn settings(mode: Mode, levels: Levels, cursor: Option<(i32, i32)>) -> FocusSettings {
     FocusSettings {
@@ -219,7 +115,7 @@ fn focus_leaves_the_converted_picture_unchanged() -> Result<()> {
     };
     for image in [&sdr, &hdr] {
         let mut plain = rig.converter(&rig.compute, image)?;
-        let expected = read_texture(&rig.compute, &rig.convert(&mut plain, image)?)?;
+        let expected = readback::picture(&rig.compute, &rig.convert(&mut plain, image)?)?;
         let mut focused = rig.converter(&rig.compute, image)?;
         focused.enable_focus(16)?;
         focused.set_focus(Some(settings(
@@ -228,7 +124,7 @@ fn focus_leaves_the_converted_picture_unchanged() -> Result<()> {
             Some((5, 5)),
         )))?;
         for _ in 0..2 {
-            let actual = read_texture(&rig.compute, &rig.convert(&mut focused, image)?)?;
+            let actual = readback::picture(&rig.compute, &rig.convert(&mut focused, image)?)?;
             assert!(actual == expected, "{:?} picture changed", image.pixel);
         }
         assert!(focused.latest_map(0).is_some());
