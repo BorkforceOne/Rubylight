@@ -360,6 +360,7 @@ jobs:
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --init-script gradle/download-dependencies.init.gradle
           :app:downloadDependencies
+          || echo '::warning::The shared Gradle cache holds only what lint needs: downloadDependencies failed.'
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         with:
