@@ -62,6 +62,10 @@ impl Ahead {
         contents.alive.push((id, false));
         Early { of: self, id }
     }
+    /// Whether a wait would wait: one that a launch gave up on does not count.
+    fn any(&self) -> bool {
+        self.lock().alive.iter().any(|(_, given_up)| !given_up)
+    }
     fn wait_gone(&self, limit: Duration, stop: &dyn Fn() -> bool) -> Waited {
         let began = Instant::now();
         let mut waited = Waited {
@@ -100,6 +104,11 @@ impl Ahead {
 /// Announces a device made before its stream.
 pub fn early() -> Early {
     AHEAD.early()
+}
+
+/// Whether [`wait_gone`] has anything to wait for.
+pub fn any() -> bool {
+    AHEAD.any()
 }
 
 /// Waits until no device made ahead exists, up to `limit` or until `stop`. Without one it returns
@@ -151,12 +160,15 @@ mod tests {
     fn a_driver_that_hangs_holds_up_one_launch_only_and_for_the_limit() {
         let ahead = ahead();
         let _stuck = ahead.early();
+        assert!(ahead.any());
         let limit = Duration::from_millis(60);
         let waited = ahead.wait_gone(limit, &|| false);
         assert!(waited.gave_up && waited.took >= limit);
         assert_eq!(ahead.wait_gone(LONG, &|| false), NOT_AT_ALL);
+        assert!(!ahead.any());
         // One made since then is waited for again.
         let _new = ahead.early();
+        assert!(ahead.any());
         assert!(ahead.wait_gone(limit, &|| false).gave_up);
     }
 

@@ -323,7 +323,7 @@ impl Host {
     /// loaded and compiled what the first stream needs before anyone presses Play
     /// ([`butterpollo_win_graphics::encoder::Encoder::rehearse`]). Never beside a launch or a
     /// stream, which would wait for the driver behind it, and never again with a driver that failed
-    /// in it or twice did not end it ([`butterpollo_media_policy::rehearsal`]).
+    /// in it or kept not ending it ([`butterpollo_media_policy::rehearsal`]).
     fn rehearse_encoder(&self, config: &Config, flags: u32) {
         use butterpollo_media_policy::rehearsal::{self, Ended};
         use butterpollo_win_graphics::device_loss::DeviceLost;
