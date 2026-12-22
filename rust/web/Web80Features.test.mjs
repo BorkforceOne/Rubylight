@@ -781,7 +781,7 @@ test('AgentActiveOverlay remounts Approve button across pending_request_id chang
     'getAgentState',
     'setNotice',
     'sendAgentControlAction',
-    `let notice = '';
+    `let notice = ''; const say = (message) => { notice = message; };
      const run = (boundRequestId) => {
        const agentState = getAgentState();
        ${approveJs}

@@ -31,7 +31,7 @@
   });
   const listed = $derived(monitors.some((option) => option.value === saved));
 
-  /** Stays on while the typed name happens to be one of the list. */
+  /** Stays on while the field is edited, also when it is empty or holds a listed name on the way. */
   let typing = $state(false);
   const typed = $derived(typing || (saved !== '' && !listed));
 
@@ -74,7 +74,7 @@
       autocomplete="off"
       spellcheck="false"
       aria-describedby="{id}-name-hint"
-      bind:value={() => saved, (value) => draft.setText(KEY, value)}
+      bind:value={() => saved, (value) => { typing = true; draft.setText(KEY, value); }}
     />
   </Field>
 {/if}

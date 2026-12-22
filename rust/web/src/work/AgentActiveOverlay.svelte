@@ -24,7 +24,8 @@
   /**
    * An AI agent works on this desktop: a border around the picture and one line at the top, with
    * what stops it. Both stay whatever the bar does, so whoever watches always sees it and can take
-   * over with one press. It stands under the bar while that shows (`--work-bar-space`).
+   * over with one press. It never moves: the bar comes and goes under it, so a press on its way to
+   * Take over always lands there.
    *
    * It imports nothing but Svelte: Web80Features.test.mjs compiles it alone to check that Approve
    * stays bound to the request it was drawn for.
@@ -202,7 +203,7 @@
     --rim: var(--agent-active-rim);
     --words: var(--agent-active-ink);
     position: fixed;
-    top: calc(var(--work-bar-space, 0px) + var(--space-3));
+    top: max(var(--space-3), env(safe-area-inset-top));
     inset-inline: var(--space-2);
     z-index: var(--z-overlay);
     display: grid;

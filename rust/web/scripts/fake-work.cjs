@@ -32,7 +32,7 @@ function install({ stress = '' }) {
     ? { host: 'Arbeitszimmer-Hauptrechner (Dachgeschoss)', me: 'Firefox auf dem Besprechungsraum-Notebook', friend: 'Qualitätssicherungs-Tablet Süd',
         apps: 'Freigegebene Anwendungsfenster', code: 'Entwicklungsumgebung Visual Studio Code', desktop: 'Vollständige Arbeitsplatzoberfläche',
         projects: 'Projektunterlagen', reports: 'Geschäftsberichte-Archiv', file: 'Quartalsabschlussbesprechung-Protokoll-Endfassung.docx' }
-    : { host: 'Studio PC', me: 'Chrome on Linux', friend: 'Review iPad', apps: 'Shared apps', code: 'Visual Studio Code', desktop: 'Whole desktop',
+    : { host: 'Studio PC', me: 'Chrome on Linux', friend: 'Review iPad', apps: 'Shared applications', code: 'Visual Studio Code', desktop: 'Full workstation desktop',
         projects: 'Projects', reports: 'Reports', file: 'Quarterly review.docx' };
   const later = (run, ms = 5) => setTimeout(run, ms);
   const agentState = state.startsWith('agent') ? state : '';
