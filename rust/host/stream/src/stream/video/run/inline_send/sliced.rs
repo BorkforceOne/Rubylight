@@ -273,7 +273,9 @@ impl InlineSender {
         }
         let latency = micros(frame.latency.unwrap_or(call_latency));
         ctx.s.stats.latency_us.store(latency, Ordering::Relaxed);
-        ctx.s.stats.frames.fetch_add(1, Ordering::Relaxed);
+        if ctx.s.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
+            crate::stream::first_picture::sent(ctx.s);
+        }
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
         let (frame_bytes, wire_bytes) =

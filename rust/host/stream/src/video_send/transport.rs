@@ -807,7 +807,9 @@ impl Transport<'_> {
         );
         super::report_oversized(s, &self.batch, drops_before.oversized);
         s.stats.latency_us.store(frame.latency, Ordering::Relaxed);
-        s.stats.frames.fetch_add(1, Ordering::Relaxed);
+        if s.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
+            crate::stream::first_picture::sent(s);
+        }
         let sent = Instant::now();
         let queue_wait = dequeued.saturating_duration_since(prepared);
         let elapsed = sent.saturating_duration_since(dequeued);

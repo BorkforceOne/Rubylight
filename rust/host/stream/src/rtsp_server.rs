@@ -124,6 +124,12 @@ pub async fn serve(address: SocketAddr, h: Shared, media: Arc<crate::stream::Med
         });
     }
 }
+/// A request's name in the launch's timing line; `None` for one that is no part of a start.
+fn timeline_step(method: &str) -> Option<&'static str> {
+    ["options", "describe", "setup", "announce", "play"]
+        .into_iter()
+        .find(|name| name.eq_ignore_ascii_case(method))
+}
 async fn read_message(socket: &mut TcpStream, launches: &[Launch]) -> Result<(Launch, Vec<u8>)> {
     let mut first = [0; 4];
     socket.read_exact(&mut first).await?;
@@ -227,6 +233,9 @@ async fn connection(
                 })??;
         let req = rtsp::Request::parse(&raw)?;
         let began = std::time::Instant::now();
+        if let Some(step) = timeline_step(&req.method) {
+            launch.timeline.mark(step);
+        }
         h.request_codec_probe();
         let mut headers = vec![];
         let mut body = Vec::new();

@@ -2,6 +2,8 @@
 //! transports (`launch_back_half`). Its steps are in `launch_steps`.
 
 use super::*;
+use butterpollo_media_policy::launch_timeline::Timeline;
+use std::sync::Arc;
 
 // Launching prepares displays and audio and runs prep commands, for seconds
 // to minutes: on the blocking pool, not on the workers that serve every
@@ -51,15 +53,37 @@ pub fn check_streaming_session(h: &Shared, phase: &'static str) -> Result<()> {
 pub(crate) fn timed<T>(step: &'static str, work: impl FnOnce() -> T) -> T {
     let began = Instant::now();
     let result = work();
-    tracing::info!(
-        step,
-        ms = began.elapsed().as_millis() as u64,
-        "launch step timing"
-    );
+    let took = began.elapsed();
+    TIMELINE.with_borrow(|timeline| {
+        if let Some(timeline) = timeline {
+            timeline.took(step, began, took);
+        }
+    });
+    tracing::info!(step, ms = took.as_millis() as u64, "launch step timing");
     result
+}
+thread_local! {
+    /// The launch this thread works on, for [`timed`]: many steps run before its [`Launch`] is
+    /// built, or in code that never sees it.
+    static TIMELINE: std::cell::RefCell<Option<Arc<Timeline>>> = const { std::cell::RefCell::new(None) };
+}
+/// [`timed`] steps on this thread count for one launch until this is dropped.
+struct TimedLaunch(Arc<Timeline>);
+impl TimedLaunch {
+    fn since(began: Instant) -> Self {
+        let timeline = Arc::new(Timeline::since(began));
+        TIMELINE.set(Some(timeline.clone()));
+        Self(timeline)
+    }
+}
+impl Drop for TimedLaunch {
+    fn drop(&mut self) {
+        TIMELINE.set(None);
+    }
 }
 pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
     let began = Instant::now();
+    let timing = TimedLaunch::since(began);
     // A game an earlier host run left running with its settings files swapped in is the running
     // app this launch joins, not one to start beside it (issue #187).
     crate::game_settings::adopt(&h);
@@ -283,6 +307,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         }
         let mut launch =
             build_launch_session(&connection, &args, client, app_id, role, key, key_id);
+        launch.timeline = timing.0.clone();
         if let Some(id) = guest {
             launch.options.insert(
                 butterpollo_session::multiclient::LAUNCH_OPTION.into(),
@@ -360,6 +385,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     if result.is_ok() {
         attempt.succeeded();
     }
+    timing.0.mark("reply");
     tracing::info!(
         ok = result.is_ok(),
         ms = began.elapsed().as_millis() as u64,
@@ -845,6 +871,7 @@ pub fn launch_webrtc(
     h: &Shared,
     request: WebRtcLaunch,
 ) -> std::result::Result<Launch, WebRtcLaunchError> {
+    let timing = TimedLaunch::since(Instant::now());
     h.stop_launch(|device| device == request.client.uuid);
     let _transition = h.launch_transition.lock().unwrap();
     // See [`start`]: an orphaned game is the running app a launch joins.
@@ -934,6 +961,7 @@ pub fn launch_webrtc(
             rand::random(),
         );
         launch.transport = Transport::WebRtc;
+        launch.timeline = timing.0.clone();
         if request.this_pc {
             launch.options.insert(
                 crate::display_session::BROWSER_ON_THIS_PC.into(),

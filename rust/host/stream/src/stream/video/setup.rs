@@ -311,6 +311,7 @@ impl SessionThread<'_> {
         let SessionThread { m, h, s } = *self;
         let first_wait = Instant::now();
         let (latest, capture_wake) = m.open_session_capture(&h, &s, &c, &prepared, latest)?;
+        s.launch.timeline.took("capture", first_wait, first_wait.elapsed());
         let first = {
             let waiting_since = Instant::now();
             let deadline = waiting_since + Duration::from_secs(10);
@@ -347,6 +348,7 @@ impl SessionThread<'_> {
                 if let Some(image) = latest.wait_for_frame(&timer, &capture_wake, (Instant::now() + Duration::from_millis(50)).min(deadline))? { break image; }
             }
         };
+        s.launch.timeline.mark("first frame");
         tracing::info!(ms = first_wait.elapsed().as_millis() as u64, "first frame timing");
         require_hdr_source(&s, || first.gpu.display_in_hdr(), false)?;
         let mut effective = s.effective_config();
@@ -362,7 +364,10 @@ impl SessionThread<'_> {
         // one-time NGX model/shader init happens during startup rather than stalling
         // frame 1 in Phase::Picture and rebuilding the brand-new encoder.
         let mut enhancer = crate::nvidia_enhance::Enhancer::default();
-        let (first_for_encoder, _) = enhancer.apply(&s, &c, 0, first.clone());
+        let (first_for_encoder, _) = s
+            .launch
+            .timeline
+            .step("enhancement", || enhancer.apply(&s, &c, 0, first.clone()));
         m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
             .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;
         drop(first_for_encoder);

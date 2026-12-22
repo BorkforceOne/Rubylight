@@ -812,6 +812,7 @@ mod whole_payload_fec_tests {
             rtsp_encrypted: true,
             rtsp_counter: Arc::new(AtomicU32::new(1)),
             rtsp_received: Default::default(),
+            timeline: Default::default(),
             preparation: Default::default(),
             limiter_policy: Default::default(),
             vrr_requested: false,
