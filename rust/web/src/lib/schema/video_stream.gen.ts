@@ -167,7 +167,7 @@ export const settings: Setting[] = [
     key: 'hdr_dynamic_metadata',
     label: 'HDR dynamic metadata',
     description: 'Embed per-scene HDR10+ brightness metadata so compatible HDR displays tone-map more accurately. Turn off if brightness flickers.',
-    details: 'Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams use static HDR10 only.',
+    details: 'Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it.',
     category: 'hdr',
     group: 'HDR',
     control: { kind: 'toggle' },
