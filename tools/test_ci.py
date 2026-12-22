@@ -1,3 +1,4 @@
+import hashlib
 import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
 from unittest import mock
 
@@ -920,17 +921,18 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                 exec(script, {})
 
         check()
-        for suffix in ('macos-universal.dmg', '.ipa'):
+        for suffix in ('macos-universal.dmg', 'ios-7.9.3-arm64.ipa'):
             with self.assertRaises(SystemExit):
                 check(suffix, override='true')
             with self.assertRaises(SystemExit):
                 check(suffix, publish='true')
             check(suffix, publish='true', override='true')
-            check(suffix, version='7.9.3-rc.1', publish='true')
+            check(suffix.replace('7.9.3', '7.9.3-rc.1'), version='7.9.3-rc.1', publish='true')
         # No release goes out without the LG webOS 5+ package; the one for webOS 4.4 is optional.
         with self.assertRaises(SystemExit):
             check('_arm.ipk', version='7.9.3-rc.1', publish='true', override='true')
         check('_arm-webos44.ipk', publish='true')
+        check('tvos-7.9.3-arm64.ipa', publish='true')
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
@@ -995,6 +997,108 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertIn('.isDraft == false and .isPrerelease == false', fetch)
         self.assertIn('test "$expected" = "sha256:$actual"', fetch)
         self.assertIn('grep -Fxq "$actual  $name" "$sums"', fetch)
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('jq'), 'runs the workflow scripts with bash and jq')
+    def test_feed_refresh_skips_only_the_feed_whose_package_is_missing(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = {s.get('name'): s for s in release['jobs']['pages-repos']['steps']}
+        fetch = steps['Fetch and verify the latest published packages for a feed refresh']['run']
+        publish = steps['Publish webOS and Flatpak repositories to GitHub Pages']['run']
+        failing = steps['Fail when a feed was skipped']
+        self.assertEqual(release['jobs']['pages-repos']['steps'][-1], failing)
+        self.assertEqual(failing['if'], "${{ env.SKIPPED_FEEDS != '' }}")
+        self.assertIn('exit 1', failing['run'])
+        for name, feed in (('Generate the LG webOS Homebrew Channel repository', 'webOS'),
+                           ('Build the Flatpak OSTree repository and .flatpakref', 'Flatpak')):
+            self.assertEqual(steps[name]['if'], f"${{{{ !contains(env.SKIPPED_FEEDS, '{feed}') }}}}")
+        files = {'webos': 'com.butterpollo.nightjar_9.9.9_arm.ipk', 'x86': 'nightjar-desktop-9.9.9-x86_64.flatpak',
+                 'arm': 'nightjar-desktop-9.9.9-aarch64.flatpak', 'mac': 'nightjar-desktop-9.9.9-macos-universal.dmg'}
+
+        def bash(script, cwd, **env):
+            return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script], cwd=cwd, capture_output=True, text=True,
+                                  timeout=30, env=dict(os.environ, **env))
+
+        def refresh(*missing, damaged=''):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            root = pathlib.Path(tmp.name)
+            assets, work, tool = root / 'assets', root / 'work', root / 'bin'
+            for folder in (assets, work, tool):
+                folder.mkdir()
+            listed, sums = [], ''
+            for key, name in files.items():
+                if key in missing:
+                    continue
+                (assets / name).write_text(name)
+                digest = hashlib.sha256(name.encode()).hexdigest()
+                listed.append(dict(name=name, state='uploaded', digest=f'sha256:{digest}'))
+                sums += f'{digest}  {name}\n'
+                if key == damaged:
+                    (assets / name).write_text('damaged')
+            (assets / 'SHA256SUMS-9.9.9.txt').write_text(sums)
+            (root / 'release.json').write_text(
+                json.dumps(dict(tagName='v9.9.9', isDraft=False, isPrerelease=False, assets=listed)))
+            gh = tool / 'gh'
+            gh.write_text(f"""#!/usr/bin/env bash
+if [ "$2" = view ]; then cat '{root}/release.json'; exit; fi
+dir=.
+while [ $# -gt 0 ]; do case $1 in -p) name=$2; shift;; -D) dir=$2; shift;; esac; shift; done
+cp "{assets}/$name" "$dir/"
+""")
+            gh.chmod(0o755)
+            env_file = root / 'env'
+            env_file.touch()
+            run = bash(fetch, work, PATH=f'{tool}:{os.environ["PATH"]}', GITHUB_ENV=str(env_file))
+            return run, dict(line.split('=', 1) for line in env_file.read_text().splitlines()), work
+
+        run, env, work = refresh()
+        self.assertEqual((run.returncode, env), (0, dict(SKIPPED_FEEDS='', VERSION='9.9.9')), run.stderr)
+        self.assertEqual(run.stdout.count('Verified '), 4)
+        run, env, work = refresh('arm')
+        self.assertEqual((run.returncode, env['SKIPPED_FEEDS']), (0, ''), run.stderr)
+        self.assertTrue((work / 'macos' / files['mac']).is_file())
+        for key, feed in (('webos', 'webOS'), ('x86', 'Flatpak'), ('mac', 'Homebrew')):
+            run, env, work = refresh(key)
+            self.assertEqual((run.returncode, env['SKIPPED_FEEDS']), (0, feed), run.stderr)
+            self.assertIn(f'::error::v9.9.9 has no {files[key]}', run.stdout)
+            self.assertEqual(run.stdout.count('Verified '), 3)
+        self.assertEqual(refresh('webos', 'mac')[1]['SKIPPED_FEEDS'], 'webOS Homebrew')
+        # A wrong file is never treated as a missing one.
+        for key in files:
+            run, env, work = refresh(damaged=key)
+            self.assertNotEqual(run.returncode, 0, key)
+            self.assertNotIn('VERSION', env)
+
+        # On gh-pages a skipped feed keeps its old files.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            identity = dict(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', RUNNER_TEMP=str(root), VERSION='9.9.9',
+                            GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+            setup = bash("""
+git init -q --bare origin.git
+git init -q -b gh-pages repo; cd repo
+mkdir webos flatpak; echo old > webos/repo.json; echo old > flatpak/repo; echo site > index.html
+git add -A; git commit -qm old; git remote add origin ../origin.git; git push -q origin gh-pages
+mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
+""", root, **identity)
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            run = bash(publish, root / 'repo', **identity)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            shown = bash('for f in webos/repo.json flatpak/repo index.html; do git -C origin.git show gh-pages:$f; done', root)
+            self.assertEqual(shown.stdout.split(), ['old', 'new', 'site'], shown.stderr)
+
+    def test_wayland_start_check_reports_without_stopping_a_release(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = release['jobs']['desktop-linux']['steps']
+        wayland = [s for s in steps if 'NIGHTJAR_CHECK_WAYLAND=1' in s.get('run', '')]
+        self.assertEqual(len(wayland), 1)
+        self.assertIs(wayland[0]['continue-on-error'], True)
+        self.assertIn(' weston\n', wayland[0]['run'])
+        self.assertIn('::warning::', wayland[0]['run'])
+        # weston's dependencies must not hide a missing library from the checks that do stop a release.
+        strict = next(s for s in steps if s.get('name') == 'Install, start and remove the packages')
+        self.assertNotIn('weston', strict['run'])
+        self.assertNotIn('continue-on-error', strict)
 
     def test_mirror_gate_watches_nextest_and_returns_from_function(self):
         mirror = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8'))
@@ -1240,6 +1344,35 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertIn('--out nightjar-source.json', generate['run'])
         self.assertIn('cp nightjar-source.json out/', publish_run)
         self.assertIn('sha256sum nightjar-*', publish_run)
+
+    def test_optional_apple_tv_package_is_released_and_survives_promotion(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        jobs = release['jobs']
+        tv = jobs['tvos']
+        self.assertTrue(tv['continue-on-error'])
+        self.assertEqual(tv['runs-on'], 'xcode-27')
+        self.assertEqual(tv['if'], jobs['ios']['if'])
+        ci_tv = yaml.safe_load((ci.ROOT / 'client/.github/workflows/ios.yml').read_text(encoding='utf-8'))['jobs']['tvos']
+        for key in ('TVOS_DEPLOYMENT_TARGET', 'NIGHTJAR_TVOS_TOOLCHAIN'):
+            self.assertEqual(tv['env'][key], ci_tv['env'][key])
+        runs = '\n'.join(s.get('run', '') for s in tv['steps'])
+        self.assertLess(runs.index('package-ios.py --tvos --ipa'), runs.index('verify_ios_bundle.py --platform tvos'))
+        self.assertIn('dist/nightjar-tvos-${VERSION}-arm64.ipa', runs)
+        self.assertIn('tvos', jobs['release']['needs'])
+        self.assertNotIn('needs.tvos.result', jobs['release']['if'])
+        steps = jobs['release']['steps']
+        fetch = next(s for s in steps if s.get('with', {}).get('name') == 'tvos-release')
+        self.assertIn("needs.tvos.outputs.package_id != ''", fetch['if'])
+        self.assertEqual(fetch['with']['path'], 'tvos')
+        preflight = '\n'.join(s.get('run', '') for s in jobs['preflight']['steps'])
+        self.assertIn('"tvos-release"', preflight.split('optional_files = {', 1)[1].split('all_known_files =', 1)[0])
+        runs = '\n'.join(s.get('run', '') for s in steps)
+        self.assertIn('"tvos-release": ["tvos"]', runs)
+        self.assertRegex(runs, r'\("tvos-release", "tvos", \[\n\s+f"nightjar-tvos-\{version\}-arm64\.ipa",\n\s+\], False\)')
+        publish = next(s['run'] for s in steps if s.get('id') == 'publish')
+        self.assertIn('ipa="tvos/nightjar-tvos-${VERSION}-arm64.ipa"', publish)
+        # The AltStore source is for iPhone and iPad only.
+        self.assertNotIn('tvos', next(s['run'] for s in steps if 'gen_ios_source.py' in s.get('run', '')))
 
     def test_optional_webos44_package_survives_promotion_without_replacing_the_tv_feed(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
