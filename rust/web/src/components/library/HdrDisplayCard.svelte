@@ -15,7 +15,7 @@
     onchanged: () => Promise<void>;
   } = $props();
 
-  interface View { state: 'ready' | 'play' | 'connect'; display?: string; hdr10?: boolean }
+  interface View { state: 'ready' | 'play' | 'connect'; display?: string; hdr10?: boolean; undo?: boolean }
   type Action = 'play' | 'undo' | 'hdr10' | 'windows';
   const view = $derived((app['hdr-display'] ?? null) as View | null);
   let busy = $state(false);
@@ -26,7 +26,7 @@
     const display = view?.display ?? 'the HDR display';
     const done = {
       play: `${app.name} plays on ${display} from its next start.`,
-      undo: `${app.name} uses the host's display settings again.`,
+      undo: `${app.name} uses its earlier display settings again.`,
       hdr10: `The picture of ${app.name} is read as HDR10.`,
       windows: `The picture of ${app.name} is read as Windows reports it.`,
     };
@@ -63,7 +63,9 @@
         <Button {busy} disabled={edited} title={unsaved} onclick={() => apply(view.hdr10 ? 'windows' : 'hdr10')}>
           {view.hdr10 ? 'Read as Windows reports it' : 'Read as HDR10'}
         </Button>
-        <Button {busy} disabled={edited} title={unsaved} onclick={() => apply('undo')}>Undo</Button>
+        {#if view.undo}
+          <Button {busy} disabled={edited} title={unsaved} onclick={() => apply('undo')}>Undo</Button>
+        {/if}
       {/snippet}
     </Banner>
   {:else if view.state === 'play'}

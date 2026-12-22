@@ -4,7 +4,8 @@
 //!
 //! The player chooses it: the `hdr_picture` setting, or the Stream Doctor's remedy for the
 //! running stream ([`Session::reads_hdr10`]). Only the game's own fullscreen picture is
-//! relabelled, never the desktop or a launcher, whose white would become 10000 nits. Without the
+//! relabelled, never the desktop or a launcher, whose white would become 10000 nits, and only
+//! from a real display in HDR: on any other the game's picture is ordinary. Without the
 //! choice, and for the known games only, a check looks at a few rows about once a second and
 //! suggests it. An SDR stream without the choice does none of this.
 use crate::state::{Session, Shared};
@@ -33,41 +34,61 @@ const DISPLAY_KEPT: Duration = Duration::from_secs(5);
 /// What is on the streamed display.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Scene {
+    /// The display this was looked up for, by its Windows name.
+    display: String,
     /// The fullscreen game in front: its program and process.
     front: Option<(String, u32)>,
     /// It, or the app the stream launched, is one of [`hdr_picture::GAMES`].
     known: bool,
-    /// The display is a real one. Asked of Windows for a known game only; `None` also while
-    /// Windows does not say.
+    /// The display is a real one. Asked of Windows only when [`Scene::asks_kind`]; `None` also
+    /// while Windows does not say.
     real_display: Option<bool>,
+}
+
+impl Scene {
+    /// Whether the display's kind matters: for a known game, and for any game the player has
+    /// read as HDR10, which only a real display can show.
+    fn asks_kind(&self, chosen: bool) -> bool {
+        self.known || (chosen && self.front.is_some())
+    }
+
+    /// This scene while the stream still shows its display, else nothing: a stream moves to
+    /// another display when its monitor is unplugged.
+    fn on(self, display: &str) -> Self {
+        if self.display == display {
+            self
+        } else {
+            Self::default()
+        }
+    }
 }
 
 /// Looks the scene up on a thread of its own: enumerating windows, programs and displays never
 /// runs on the encode thread.
 struct Scout {
-    requests: Option<mpsc::SyncSender<(Shared, Display)>>,
+    requests: Option<mpsc::SyncSender<(Shared, Display, bool)>>,
     scene: Arc<Mutex<Scene>>,
 }
 
 impl Scout {
     fn new() -> Self {
         let scene = Arc::new(Mutex::new(Scene::default()));
-        let (requests, receiver) = mpsc::sync_channel::<(Shared, Display)>(1);
+        let (requests, receiver) = mpsc::sync_channel::<(Shared, Display, bool)>(1);
         let shared = scene.clone();
         let started = std::thread::Builder::new()
             .name("hdr-picture".into())
             .spawn(move || {
                 let tracker = Tracker::default();
                 let mut kind: Option<(String, Instant, Option<bool>)> = None;
-                while let Ok((h, display)) = receiver.recv() {
+                while let Ok((h, display, chosen)) = receiver.recv() {
                     let Some(mut found) = look(&h, &tracker, &display) else {
                         continue;
                     };
-                    if found.known {
+                    if found.asks_kind(chosen) {
                         let name = &display.display_name;
-                        let fresh = kind
-                            .as_ref()
-                            .is_some_and(|(of, at, _)| of == name && at.elapsed() < DISPLAY_KEPT);
+                        let fresh = kind.as_ref().is_some_and(|(of, at, real)| {
+                            of == name && real.is_some() && at.elapsed() < DISPLAY_KEPT
+                        });
                         if !fresh {
                             let real = butterpollo_win_display::display::is_real(name);
                             kind = Some((name.clone(), Instant::now(), real));
@@ -84,9 +105,9 @@ impl Scout {
         }
     }
 
-    fn ask(&self, h: &Shared, display: &Display) {
+    fn ask(&self, h: &Shared, display: &Display, chosen: bool) {
         if let Some(requests) = &self.requests {
-            let _ = requests.try_send((h.clone(), display.clone()));
+            let _ = requests.try_send((h.clone(), display.clone(), chosen));
         }
     }
 
@@ -124,6 +145,7 @@ fn look(h: &Shared, tracker: &Tracker, display: &Display) -> Option<Scene> {
             .as_ref()
             .is_some_and(|(program, _)| hdr_picture::known(None, Some(program), "").is_some());
     Some(Scene {
+        display: display.display_name.clone(),
         front,
         known,
         real_display: None,
@@ -175,11 +197,16 @@ impl Picture {
             return;
         }
         let now = Instant::now();
+        let display = &image.gpu.display;
+        if !self.scene.display.is_empty() && self.scene.display != display.display_name {
+            self.scene = Scene::default();
+            self.due = None;
+        }
         if self.due.is_none_or(|due| now >= due) {
             self.due = Some(now + if chosen { FOLLOW } else { WATCH });
             let scout = self.scout.get_or_insert_with(Scout::new);
-            scout.ask(h, &image.gpu.display);
-            let scene = scout.scene();
+            scout.ask(h, display, chosen);
+            let scene = scout.scene().on(&display.display_name);
             if scene.front.as_ref().map(|(program, _)| program)
                 != self.scene.front.as_ref().map(|(program, _)| program)
                 && scene.front.is_some()
@@ -263,6 +290,8 @@ impl Picture {
             fp16: image.pixel == Pixel::RgbaF16,
             game_in_front: self.in_front,
             carries_hdr: s.hdr_active() || s.config.sdr_tone_map,
+            real_display: self.scene.real_display,
+            windows_hdr: image.gpu.display_in_hdr(),
         })
     }
 
@@ -308,6 +337,33 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The choice holds for games outside the list too, so their display has to be asked about:
+    /// without an answer nothing is relabelled.
+    #[test]
+    fn the_displays_kind_is_asked_for_known_and_for_chosen_games() {
+        let scene = |known, front: bool| Scene {
+            front: front.then(|| ("game.exe".into(), 7)),
+            known,
+            ..Scene::default()
+        };
+        assert!(scene(true, false).asks_kind(false));
+        assert!(scene(false, true).asks_kind(true));
+        assert!(!scene(false, true).asks_kind(false));
+        assert!(!scene(false, false).asks_kind(true), "the desktop");
+    }
+
+    #[test]
+    fn a_scene_ends_with_its_display() {
+        let tv = Scene {
+            display: r"\\.\DISPLAY1".into(),
+            front: Some(("game.exe".into(), 7)),
+            known: true,
+            real_display: Some(true),
+        };
+        assert_eq!(tv.clone().on(r"\\.\DISPLAY1"), tv);
+        assert_eq!(tv.on(r"\\.\DISPLAY9"), Scene::default());
+    }
 
     #[test]
     fn a_launcher_in_front_is_no_game() {

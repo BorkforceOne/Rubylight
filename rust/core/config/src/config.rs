@@ -507,18 +507,24 @@ impl Config {
     }
     /// [`Self::display_disconnect_delay`] for a device whose connection was lost: at least
     /// [`LOST_CONNECTION_HOLD`], so that it finds its game's display when it comes back. A
-    /// `dd_config_revert_delay` someone chose stays as it is.
+    /// `dd_config_revert_delay` someone chose stays as it is, and so does a shorter time for
+    /// paused displays where those are kept.
     pub fn display_lost_delay(&self, exclusive: bool) -> Option<std::time::Duration> {
         let delay = self.display_disconnect_delay(exclusive)?;
         let chosen = self
             .values
             .get("dd_config_revert_delay")
             .is_some_and(|value| !value.trim().is_empty());
-        Some(if chosen {
-            delay
+        if chosen {
+            return Some(delay);
+        }
+        let paused = if self.keeps_display_while_paused() {
+            self.display_disconnect_delay(false)
         } else {
-            delay.max(LOST_CONNECTION_HOLD)
-        })
+            None
+        };
+        let hold = paused.map_or(LOST_CONNECTION_HOLD, |time| time.min(LOST_CONNECTION_HOLD));
+        Some(delay.max(hold))
     }
     /// Packet pacing: `auto` (the default: adaptive pacing for a client that
     /// reports a Wi-Fi or cellular route on H.264, HEVC and AV1), `always`

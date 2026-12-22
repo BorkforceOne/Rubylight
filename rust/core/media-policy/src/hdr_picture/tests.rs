@@ -202,6 +202,8 @@ fn only_the_chosen_game_in_front_is_relabelled() {
         fp16: true,
         game_in_front: true,
         carries_hdr: true,
+        real_display: Some(true),
+        windows_hdr: Some(true),
     };
     assert!(reads_as_hdr10(all));
     for look in [
@@ -216,6 +218,24 @@ fn only_the_chosen_game_in_front_is_relabelled() {
         },
         Look {
             carries_hdr: false,
+            ..all
+        },
+        // A device that asks for a virtual display, and one Windows does not know.
+        Look {
+            real_display: Some(false),
+            ..all
+        },
+        Look {
+            real_display: None,
+            ..all
+        },
+        // The HDR monitor was unplugged and an SDR one took over.
+        Look {
+            windows_hdr: Some(false),
+            ..all
+        },
+        Look {
+            windows_hdr: None,
             ..all
         },
     ] {
