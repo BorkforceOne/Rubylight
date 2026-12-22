@@ -106,7 +106,7 @@ For the host power profile and virtual-display VSync, check the [NVAPI interface
 
 A volunteer ran 8.0.2-rc.82 as the portable host without administrator rights on an RTX 2070 SUPER (driver 621.24, Windows 11, SDR 1080p monitors) and sent the logs on 22 December 2026. This is one report on one GPU, not a test of ours, and does not make NVENC tested:
 
-- 48 streams in H.264 and HEVC, up to 1080p at 144 Hz, ran without a lost frame, an encoder reset or a fallback. The median encode took about 2.2 to 2.4 ms.
+- 47 streams in H.264 and HEVC, up to 1080p at 144 Hz, ran without a lost frame, an encoder reset or a fallback; a few used local builds with test switches. A request for AV1 was refused. With the default preset on an idle GPU the median encode took about 2.2 to 2.4 ms.
 - The D3D12 session with its fences and READBACK output, the D3D11 output events, reference invalidation after loss, bitrate changes in place, and native 4:4:4 including 10-bit HEVC worked.
 - With two synthetic loads holding the GPU at 99 %, pictures waited about 20 ms for the GPU and a 60 fps stream reached 52 fps (58 in Lowest latency).
 - The GPU has no AV1 encoder and no block statistics, and its HEVC locks count no slice until the picture is done; its H.264 locks count them with valid offsets.
