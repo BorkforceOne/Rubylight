@@ -136,9 +136,7 @@
   }
   .table-wrap {
     overflow-x: auto;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    margin-inline: calc(var(--inset) * -1);
   }
   .proc-name {
     display: flex;

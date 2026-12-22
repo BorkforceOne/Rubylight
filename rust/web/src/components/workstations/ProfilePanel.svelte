@@ -1,7 +1,8 @@
 <script lang="ts">
   import WorkSection from './WorkSection.svelte';
   import Button from '../Button.svelte';
-  import Icon, { type IconName } from '../Icon.svelte';
+  import Choices from '../Choices.svelte';
+  import type { IconName } from '../Icon.svelte';
   import {
     DEFAULT_CUSTOM_PROFILE,
     DEFAULT_PROFILE_CAPABILITIES,
@@ -39,7 +40,6 @@
   } = $props();
 
   const idPrefix = $props.id();
-  const groupName = `${idPrefix}-profile`;
   const fieldPrefix = `${idPrefix}-custom`;
   const customDirty = $derived(draft === 'custom' && !customProfilesEqual(customDraft, savedCustom));
   const customSupported = $derived(enabled || capabilities != null || saved === 'custom');
@@ -82,36 +82,15 @@
   </p>
 
   <form class="profile-form" onsubmit={handleSubmit}>
-    <fieldset class="profile-fieldset" disabled={saving || disabled}>
-      <legend class="visually-hidden">Future workstation resource profile</legend>
-      <div class="choices">
-        {#each availableOptions as option (option.id)}
-          <label class="choice" class:on={draft === option.id} class:locked={saving || disabled}>
-            <input
-              type="radio"
-              name={groupName}
-              value={option.id}
-              checked={draft === option.id}
-              disabled={saving || disabled}
-              onchange={() => (draft = option.id)}
-            />
-            <span class="well" aria-hidden="true">
-              <Icon name={ICONS[option.id]} size={20} />
-            </span>
-            <span class="text">
-              <span class="label">
-                {option.label}
-                {#if option.recommended}<span class="tag">Default</span>{/if}
-              </span>
-              <span class="hint">{option.hint}</span>
-            </span>
-            <span class="tick" aria-hidden="true">
-              <Icon name="check" size={14} />
-            </span>
-          </label>
-        {/each}
-      </div>
-    </fieldset>
+    <Choices
+      legend="Future workstation resource profile"
+      hideLegend
+      pairs
+      choices={availableOptions.map((option) => ({ ...option, icon: ICONS[option.id], tag: option.recommended ? 'Default' : undefined }))}
+      value={draft}
+      disabled={saving || disabled}
+      onchange={(next) => (draft = next)}
+    />
 
     {#if draft === 'custom'}
       <fieldset class="custom-panel" disabled={saving || disabled}>
@@ -205,8 +184,8 @@
       </fieldset>
     {/if}
 
-    <div class="footer">
-      {#if dirty}
+    {#if dirty}
+      <div class="footer">
         <p class="note">
           {#if draft !== saved}
             Change from <strong>{profileLabel(saved)}</strong> to <strong>{profileLabel(draft)}</strong> when saved.
@@ -214,133 +193,21 @@
             Updated custom workstation limits will apply when saved.
           {/if}
         </p>
-      {/if}
-      <div class="buttons">
-        <Button size="sm" variant="secondary" disabled={!dirty || saving} onclick={onreset}>
-          Reset
-        </Button>
-        <Button size="sm" variant="primary" type="submit" disabled={!dirty || disabled} busy={saving}>
-          Save preference
-        </Button>
+        <div class="buttons">
+          <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
+          <Button size="sm" variant="primary" type="submit" {disabled} busy={saving}>Save preference</Button>
+        </div>
       </div>
-    </div>
+    {/if}
   </form>
 </WorkSection>
 
 <style>
-  .intro { max-width: 70ch; color: var(--ink-2); margin-bottom: var(--space-4); }
+  .intro { max-width: 70ch; color: var(--ink-2); font-size: var(--text-sm); margin-bottom: var(--space-4); }
   .profile-form {
     display: grid;
     gap: var(--space-4);
     min-width: 0;
-  }
-  .profile-fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-    gap: var(--space-3);
-  }
-  .choice {
-    position: relative;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: start;
-    gap: var(--space-3);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    cursor: pointer;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard);
-  }
-  .choice:hover:not(.locked) {
-    border-color: var(--line-strong);
-  }
-  .choice.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .choice.locked {
-    cursor: default;
-    opacity: 0.72;
-  }
-  .choice input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: inherit;
-  }
-  .choice:has(input:focus-visible) {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
-  }
-  .well {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    color: var(--ink-2);
-  }
-  .on .well {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-  .text {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-  .label {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1) var(--space-2);
-    font-weight: var(--weight-semibold);
-    font-size: var(--text-sm);
-    color: var(--ink);
-  }
-  .tag {
-    padding: 1px var(--space-2);
-    border: 1px solid var(--ok-line);
-    border-radius: var(--radius-pill);
-    background: var(--ok-soft);
-    color: var(--ok);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-  }
-  .hint {
-    color: var(--ink-2);
-    font-size: var(--text-sm);
-    line-height: var(--leading-snug);
-  }
-  .tick {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border: 1px solid var(--line-strong);
-    border-radius: 50%;
-    background: var(--field);
-    color: transparent;
-  }
-  .on .tick {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-ink);
   }
   .footer {
     display: flex;
@@ -348,8 +215,6 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
   }
   .note {
     max-width: 70ch;
@@ -362,7 +227,6 @@
     font-weight: var(--weight-semibold);
   }
   .buttons {
-    margin-inline-start: auto;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -370,10 +234,8 @@
   }
   .custom-panel {
     margin: 0;
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--sunken);
+    padding: 0;
+    border: 0;
     display: grid;
     gap: var(--space-3);
     min-width: 0;
@@ -381,8 +243,8 @@
   .custom-panel legend {
     font-weight: var(--weight-semibold);
     font-size: var(--text-sm);
-    color: var(--ink);
-    padding-inline: var(--space-1);
+    padding: 0;
+    margin-bottom: var(--space-1);
   }
   .custom-note,
   .unsupported-note {
@@ -392,10 +254,6 @@
     max-width: 72ch;
   }
   .unsupported-note {
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
     color: var(--muted);
   }
   .custom-grid {
@@ -417,10 +275,5 @@
     font-size: var(--text-xs);
     color: var(--muted);
     line-height: var(--leading-snug);
-  }
-  @media (forced-colors: active) {
-    .choice.on {
-      outline: 2px solid Highlight;
-    }
   }
 </style>

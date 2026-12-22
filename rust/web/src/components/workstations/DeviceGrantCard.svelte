@@ -60,6 +60,17 @@
   const diff = $derived(diffGrants(saved, currentDraft));
   const needsConfirm = $derived(requiresGrantConfirmation(diff));
   const allowed = $derived(grantAllowedForDevice(device.enabled, saved, currentDraft));
+  /** The saved access in words; the ones that let a device in from outside or unasked stand out. */
+  const rights = $derived(
+    [
+      !device.enabled && { text: 'Disabled', risk: true },
+      { text: savedLevel === 'control' ? 'Control' : savedLevel === 'view' ? 'View only' : 'No access' },
+      saved.wan && { text: 'Internet', risk: true },
+      saved.require_approval
+        ? { text: 'Approval required' }
+        : saved.view && (temporaryApproval ? { text: 'Approval until restart' } : { text: 'No local approval', risk: true }),
+    ].filter((right): right is { text: string; risk?: boolean } => Boolean(right)),
+  );
   const readOnlyDisabled = $derived(!device.enabled && !hasAnyGrant(saved));
 
   function updateField(key: GrantKey, nextValue: boolean) {
@@ -109,9 +120,7 @@
           disabled={!canToggle}
           onchange={(next) => updateField(key, next)}
         />
-        {#if meta.sensitive === 'internet' && currentDraft.view}
-          <Badge tone="warn">Internet</Badge>
-        {:else if meta.sensitive === 'sensitive'}
+        {#if meta.sensitive === 'sensitive'}
           <Badge tone="warn">Sensitive</Badge>
         {/if}
       </div>
@@ -121,35 +130,16 @@
 
 <li class="device-item" class:open>
   <div class="device-head">
-    <span class="avatar" class:granted={savedLevel !== 'none'} aria-hidden="true">{initial}</span>
+    <span class="avatar" aria-hidden="true">{initial}</span>
 
     <div class="identity">
       <div class="title-row">
         <h3 class="name"><bdi>{displayName}</bdi></h3>
-        {#if !device.enabled}
-          <Badge tone="warn">Disabled</Badge>
-        {/if}
-        {#if savedLevel === 'control'}
-          <Badge tone="accent">Control</Badge>
-        {:else if savedLevel === 'view'}
-          <Badge tone="ok">View only</Badge>
-        {:else}
-          <Badge tone="neutral">No access</Badge>
-        {/if}
-        {#if saved.wan}
-          <Badge tone="warn">Internet</Badge>
-        {/if}
-        {#if saved.require_approval}
-          <Badge tone="neutral">Approval required</Badge>
-        {:else if saved.view && temporaryApproval}
-          <Badge tone="neutral">Approval until restart</Badge>
-        {:else if saved.view}
-          <Badge tone="warn">No local approval</Badge>
-        {/if}
-        {#if dirty}
-          <Badge tone="warn">Unsaved changes</Badge>
-        {/if}
+        {#if dirty}<Badge tone="warn">Unsaved changes</Badge>{/if}
       </div>
+      <p class="rights">
+        {#each rights as right, index (right.text)}{index ? ' · ' : ''}<span class:risk={right.risk}>{right.text}</span>{/each}
+      </p>
 
       {#if !device.enabled}
         <p class="summary">{saved.view ? 'Disabled in Devices. You can still remove saved access.' : 'Enable this device in Devices to grant Work access.'}</p>
@@ -220,7 +210,7 @@
       {#if dirty}
         <div class="review" role="region" aria-label="Changes review for {displayName}">
           <div class="review-head">
-            <span class="eyebrow">Changes review</span>
+            <h4>Changes review</h4>
             {#if needsConfirm}
               <Badge tone="warn">Confirmation required</Badge>
             {/if}
@@ -274,7 +264,7 @@
         </div>
       {/if}
 
-      {#if !readOnlyDisabled}
+      {#if !readOnlyDisabled && (dirty || hasAnyGrant(currentDraft))}
         <div class="form-footer">
           <div class="footer-left">
             {#if hasAnyGrant(currentDraft)}
@@ -288,20 +278,12 @@
               </Button>
             {/if}
           </div>
-          <div class="footer-right">
-            <Button size="sm" variant="secondary" disabled={!dirty || saving} onclick={onreset}>
-              Reset
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              type="submit"
-              disabled={!dirty || disabled || !allowed}
-              busy={saving}
-            >
-              Save access
-            </Button>
-          </div>
+          {#if dirty}
+            <div class="footer-right">
+              <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
+              <Button size="sm" variant="primary" type="submit" disabled={disabled || !allowed} busy={saving}>Save access</Button>
+            </div>
+          {/if}
         </div>
       {/if}
     </form>
@@ -323,32 +305,32 @@
     gap: var(--space-3) var(--space-4);
     padding-block: var(--space-4);
   }
-  .open .device-head {
-    border-bottom: 1px solid var(--line);
-  }
   .avatar {
     display: grid;
     place-items: center;
-    width: max(40px, 1.4em);
-    height: max(40px, 1.4em);
+    width: 42px;
+    height: 42px;
     line-height: 1;
     border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--sunken);
+    background: var(--control);
     color: var(--ink-2);
     font-family: var(--font-display);
     font-weight: var(--weight-bold);
     font-size: var(--text-md);
   }
-  .avatar.granted {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
   .identity {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
+  }
+  .rights {
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+  .risk {
+    color: var(--warn);
+    font-weight: var(--weight-medium);
   }
   .title-row {
     display: flex;
@@ -380,7 +362,7 @@
     display: grid;
     gap: var(--space-3);
     animation: console-fade var(--duration-base) var(--ease-enter);
-    padding-block: var(--space-4);
+    padding-block: var(--space-2) var(--space-5);
     min-width: 0;
   }
   .trust-note, .prerequisites {
@@ -413,7 +395,6 @@
     color: var(--muted);
   }
   .optional summary::after { margin-inline-end: var(--space-2); flex: none; }
-  .optional summary:hover { color: var(--accent-text); }
   .toggles {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
@@ -429,8 +410,10 @@
     gap: var(--space-2);
     min-width: 0;
   }
+  /* Rows of two line up on their names, however long each hint is. */
   .grant-row > :global(.toggle) {
     flex: 1 1 auto;
+    align-items: flex-start;
     min-width: 0;
   }
   .grant-row > :global(.badge) {
@@ -441,9 +424,8 @@
     display: grid;
     gap: var(--space-3);
     padding: var(--space-4);
-    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--sunken);
   }
   .review-head {
     display: flex;
@@ -451,6 +433,11 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+  }
+  h4 {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
   }
   .diff-columns {
     display: grid;
@@ -466,8 +453,6 @@
   .diff-title {
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .diff-title.added {
     color: var(--ok);
@@ -504,15 +489,13 @@
   .marker.added {
     background: var(--ok-soft);
     color: var(--ok);
-    border: 1px solid var(--ok-line);
   }
   .marker.removed {
     background: var(--danger-soft);
     color: var(--danger);
-    border: 1px solid var(--danger-line);
   }
   .review-note {
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     line-height: var(--leading-snug);
     color: var(--warn);
   }

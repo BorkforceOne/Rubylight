@@ -1,8 +1,7 @@
 <script lang="ts">
   import { settingLink } from '../../lib/quick-switch';
-  import { link } from '../../lib/router.svelte';
   import type { WorkstationStatus } from '../../lib/workstations';
-  import Icon from '../Icon.svelte';
+  import Button from '../Button.svelte';
   import WorkSection from './WorkSection.svelte';
 
   let { mode, enabled }: { mode: WorkstationStatus['background_mode']; enabled: boolean } = $props();
@@ -25,20 +24,10 @@
         Choose a valid mode and save before starting a background game.
       {/if}
     </p>
-    <a href={settingLink('background_mode')} use:link>Background game mode <Icon name="chevron" size={14} /></a>
+    <Button size="sm" href={settingLink('background_mode')}>Background game mode</Button>
   </WorkSection>
 {/if}
 
 <style>
-  p { max-width: 70ch; color: var(--ink-2); }
-  a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    color: var(--accent-text);
-    font-weight: var(--weight-semibold);
-    text-decoration: none;
-  }
-  a:hover { text-decoration: underline; }
+  p { max-width: 70ch; margin-bottom: var(--space-4); color: var(--ink-2); font-size: var(--text-sm); }
 </style>

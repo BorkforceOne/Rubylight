@@ -27,11 +27,10 @@
     padding-block: var(--space-4);
   }
   summary::after { margin-inline-end: var(--space-2); }
-  summary:hover h2 { color: var(--accent-text); }
-  h2 { font-size: var(--text); transition: color var(--duration-fast); }
-  span { color: var(--muted); font-variant-numeric: tabular-nums; }
+  h2 { font-size: var(--text); font-weight: var(--weight-semibold); letter-spacing: normal; line-height: var(--leading-snug); }
+  span { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .attention { color: var(--warn); }
-  .content { padding-bottom: var(--space-4); }
+  .content { padding-bottom: var(--space-5); }
   @container (max-width: 560px) {
     summary { grid-template-columns: minmax(0, 1fr) auto; }
     span { grid-column: 1; }
