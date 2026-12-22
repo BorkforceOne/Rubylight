@@ -940,6 +940,7 @@ impl Host {
             client_agents: Mutex::new(BTreeMap::new()),
             last_failures: Mutex::new(BTreeMap::new()),
             probed_encoder: Mutex::new(""),
+            rehearsal_note: Default::default(),
             codec_missing: Mutex::new(Vec::new()),
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),

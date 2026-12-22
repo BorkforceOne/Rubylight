@@ -370,22 +370,19 @@ fn failed_bitrate_reconfigure_keeps_the_config_and_a_rise_needs_no_keyframe() ->
     encoder.bitrate(10000)?;
     assert!(!encoder.force_idr);
     // A sub-5% rise right after a change is coalesced, not reconfigured;
-    // the next applied change (the 1.5 Gbit/s below) anchors the interval.
+    // the next applied change (the 700 Mbit/s below) anchors the interval.
     let reconfigures = state(|d| d.reconfigure_count);
     encoder.bitrate(10050)?;
     assert_eq!(encoder.stream.bitrate_kbps, 10000);
     assert_eq!(state(|d| d.reconfigure_count), reconfigures);
     assert!(encoder.bitrate(0).is_err());
-    // The reconfigure ceiling is the stream's own: 2 Gbit/s, not 800 Mbit/s.
-    encoder.bitrate(1_500_000)?;
-    assert_eq!(encoder.stream.bitrate_kbps, 1_500_000);
-    assert_eq!(encoder.config.rcParams.averageBitRate, 1_500_000_000);
+    // The ceiling is the highest level's of HEVC Main 10: 800 Mbit/s.
+    encoder.bitrate(700_000)?;
+    assert_eq!(encoder.stream.bitrate_kbps, 700_000);
+    assert_eq!(encoder.config.rcParams.averageBitRate, 700_000_000);
     encoder.bitrate(2_500_000)?;
-    assert_eq!(
-        encoder.stream.bitrate_kbps,
-        butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS
-    );
-    assert_eq!(encoder.config.rcParams.averageBitRate, 2_000_000_000);
+    assert_eq!(encoder.stream.bitrate_kbps, 800_000);
+    assert_eq!(encoder.config.rcParams.averageBitRate, 800_000_000);
     // The cap is applied before the stored rate is compared: a request above
     // the ceiling at the stream's current rate changes nothing.
     state(|d| d.reconfigured = None);

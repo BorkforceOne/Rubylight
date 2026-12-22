@@ -11,8 +11,8 @@ pub use desktop::other_account;
 pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
 pub use pending_renames::{prune_pending_renames, remove_file_later};
 pub use registry::{
-    Value, delete_key, delete_value, registry_dword, registry_string, registry_string_view,
-    subkeys, values, write_key,
+    Value, delete_empty_keys, delete_key, delete_value, registry_dword, registry_string,
+    registry_string_view, subkeys, values, write_key,
 };
 pub(crate) use security::other_writer;
 #[cfg(test)]

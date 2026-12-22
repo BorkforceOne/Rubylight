@@ -151,6 +151,30 @@ fn the_install_folder_goes_with_the_folders_an_earlier_version_left() {
     std::fs::remove_dir(&root).unwrap();
 }
 #[test]
+fn the_install_folder_goes_with_what_a_cut_off_update_left_half_written() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Rubylight");
+    package(&root);
+    let new = ".butterpollo-new-77-1700000000000000000";
+    write(&root.join(new), "half");
+    write(&root.join("assets\\web").join(new), "half");
+    write(
+        &root.join(".butterpollo-old-77-1700000000000000001-0"),
+        "old",
+    );
+    // A folder of the user's that a link leads to is not looked into.
+    let outside = temp.path().join("outside");
+    write(&outside.join(new), "not ours");
+    junction(&root.join("through"), &outside);
+    let mut touched = remove_package(&root);
+    touched.insert(root.join("through"));
+    touched.insert(outside.clone());
+    remove_leftover_folders(&root, &touched);
+    assert!(outside.join(new).exists());
+    // Nothing else is left, so the uninstaller's final rd removes it.
+    std::fs::remove_dir(&root).unwrap();
+}
+#[test]
 fn empty_folders_of_the_user_survive_the_uninstall() {
     // The install folder may be one the user chose, with empty folders of
     // their own in it, and not every folder in it is one of ours.

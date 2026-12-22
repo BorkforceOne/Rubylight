@@ -322,7 +322,10 @@ fn upgrades_and_reinstalls_are_allowed_but_downgrades_are_not() {
         ("2.1.0", "2.0.0"),
         ("2.0.0-rc.21", "2.0.0-rc.9"),
     ] {
-        assert!(check_version(installed, incoming).is_err());
+        // The way back is to remove the newer one first, and keeps the settings.
+        let refusal = check_version(installed, incoming).unwrap_err().to_string();
+        assert!(refusal.contains(&format!("go back to {incoming}, first remove Rubylight")));
+        assert!(refusal.contains("settings and paired devices stay"));
     }
 }
 #[test]

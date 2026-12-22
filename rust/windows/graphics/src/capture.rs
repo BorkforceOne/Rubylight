@@ -34,6 +34,7 @@ use windows::{
 };
 
 mod adapters;
+pub mod ahead;
 mod amd_direct;
 mod app_window;
 mod bridge;
@@ -45,6 +46,7 @@ pub mod idd_push;
 mod luid_resolve;
 mod output;
 mod pool;
+pub mod prepared;
 mod ten_bit;
 mod wgc;
 mod window;

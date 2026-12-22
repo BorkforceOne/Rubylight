@@ -48,6 +48,7 @@ impl Session {
                 .into());
             }
         }
+        self.limit_bitrate();
         // Slice delivery reads a frame while it encodes. The driver writes
         // each slice as it finishes only in synchronous mode, polled without
         // waiting; every other stream keeps completion events.

@@ -124,6 +124,8 @@ function Install-Package {
 
     $catalog = Join-Path $Package 'rubylight_vgamepad.cat'
     $status = (Get-AuthenticodeSignature -LiteralPath $catalog).Status
+    # The signer's root is not on this PC: Windows fetches it when it first needs it, which takes the internet.
+    if ($status -eq 'UnknownError') { throw 'Windows could not check who signed the driver. If this PC is offline, connect it to the internet, then run the Rubylight installer again.' }
     if ($status -notin 'NotSigned', 'Valid') { throw "$catalog has a signature Windows rejects ($status)" }
     $refusal = if ($status -eq 'NotSigned') { Get-Refusal }
     if ($refusal) {

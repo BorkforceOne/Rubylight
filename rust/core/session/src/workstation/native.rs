@@ -1367,6 +1367,7 @@ mod tests {
             multi_app: true,
             microphone: true,
             desktop_presentation: true,
+            window_end: true,
         };
         let projected = status_with_capabilities(&controller, &active(), &[], caps);
         assert_eq!(projected.capabilities, caps);

@@ -12,7 +12,7 @@ use super::scale::{
 };
 use super::turn::{Follow, PhysicalTurn, adjust_physical, plan_physical_turn};
 use super::virtual_dd::{
-    acquire_and_verify_layout, display_output_override, remembered_resolution,
+    VirtualSelection, acquire_and_verify_layout, display_output_override, remembered_resolution,
     resolve_virtual_identity, select_virtual_mode, should_skip_hotplug_settle,
 };
 use super::window_target::{configured_window, configured_window_open};
@@ -21,11 +21,12 @@ use crate::state::{Launch, Shared};
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
+    beside::beside,
     display_session_machine::{DisplaySessionMachine, should_retry_desktop_refused},
-    framegen::Rate,
+    framegen::{Policy, Rate},
     rtsp::Negotiated,
 };
-use butterpollo_session::session::Role;
+use butterpollo_session::{session::Role, state::App};
 use butterpollo_win_display::{
     display::{self, Guard},
     display_arrangement, hdr_profile,
@@ -89,6 +90,9 @@ pub fn prepare_stream(
     config: &Config,
 ) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
+    // No GPU device may be older than the display this makes, not even an earlier launch's.
+    // `create_display` waits for those that are still in the driver.
+    butterpollo_win_graphics::capture::prepared::release();
     if let Some(target) = configured_window(config)? {
         configured_window_open(&target)?;
         tracing::info!(target = %target, "streaming the configured window");
@@ -157,6 +161,26 @@ pub(super) fn retry_refused_layout<T>(attempt: impl FnMut() -> Result<T>) -> Res
     )
 }
 
+/// Disconnects a remote monitor this launch connected, unless the launch keeps it.
+struct RemoteMonitorRollback<'a> {
+    host: &'a Shared,
+    client: &'a str,
+    armed: bool,
+}
+impl Drop for RemoteMonitorRollback<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            crate::remote_display::disconnect(self.host, Some(self.client));
+        }
+    }
+}
+
+/// Whether preparing this stream can make a display arrive: a virtual one, a remote monitor, or a
+/// physical one that was off. A stream that joins a display, or shows one that is on, makes none.
+fn display_arrives(virtual_mode: bool, remote: bool, activates: bool, joined: bool) -> bool {
+    !joined && (virtual_mode || remote || activates)
+}
+
 impl Prepared {
     pub(super) fn create(
         h: &Shared,
@@ -191,13 +215,59 @@ impl Prepared {
         if virtual_mode {
             h.refresh_vdisplay_hardware_cursor();
         }
-        let output = selection.output.as_str();
         let (mut framegen, device_mode) =
             frame_policy(app.as_ref(), launch, stream, config, virtual_mode)?;
         if guest_room {
             framegen.enabled = false;
         }
-        let limiter = limiter::Lease::acquire(&h.directory, config, &framegen)?;
+        // The limiter and the display need nothing from each other, and either can take most of a
+        // second. Both are done when this returns, so games start under the cap.
+        let policy = framegen.clone();
+        let ((prepared, mut remote_rollback), limiter) = beside(
+            "frame-limiter",
+            || {
+                launch.timeline.step("frame limiter", || {
+                    limiter::Lease::acquire(&h.directory, config, &policy)
+                })
+            },
+            || {
+                Self::create_display(
+                    h,
+                    launch,
+                    stream,
+                    config,
+                    &app,
+                    &selection,
+                    joining_physical,
+                    (framegen, device_mode),
+                )
+            },
+        )?;
+        // Only now: a limiter that failed takes a new remote monitor away with the display.
+        remote_rollback.armed = false;
+        Ok((prepared, limiter))
+    }
+
+    /// The display of [`Self::create`], once which display and which frame policy are decided.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "what `create` decided before the limiter and the display part"
+    )]
+    fn create_display<'a>(
+        h: &'a Shared,
+        launch: &'a Launch,
+        stream: &Negotiated,
+        config: &Config,
+        app: &Option<App>,
+        selection: &VirtualSelection<'_>,
+        joining_physical: bool,
+        (framegen, device_mode): (Policy, Option<super::DeviceMode>),
+    ) -> Result<(Self, RemoteMonitorRollback<'a>)> {
+        let output_override = display_output_override(launch, app.as_ref());
+        let client_display = client_display(launch);
+        let background = butterpollo_session::background::enabled(config);
+        let virtual_mode = selection.virtual_mode;
+        let output = selection.output.as_str();
         let vulkan = if stream.hdr && config.boolean("vulkan_hdr_layer", true) {
             Some(vulkan::Lease::acquire()?)
         } else {
@@ -274,17 +344,20 @@ impl Prepared {
         };
         let ((width, height), rate, display_hdr) =
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
-        struct RemoteMonitorRollback<'a> {
-            host: &'a Shared,
-            client: &'a str,
-            armed: bool,
-        }
-        impl Drop for RemoteMonitorRollback<'_> {
-            fn drop(&mut self) {
-                if self.armed {
-                    crate::remote_display::disconnect(self.host, Some(self.client));
-                }
-            }
+        let activates = !virtual_mode
+            && !joining_physical
+            && launch.role != Role::RemoteMonitor
+            && matches!(
+                config.get("dd_configuration_option", "verify_only"),
+                "ensure_active" | "ensure_primary" | "ensure_only_display"
+            );
+        if display_arrives(
+            virtual_mode,
+            launch.role == Role::RemoteMonitor,
+            activates,
+            joined_any,
+        ) {
+            crate::stream::first_picture::wait_for_older_devices(h, launch);
         }
         let remote_before = if launch.role == Role::RemoteMonitor {
             display::Snapshot::capture()
@@ -307,18 +380,12 @@ impl Prepared {
         } else {
             (None, false)
         };
-        let mut remote_rollback = RemoteMonitorRollback {
+        let remote_rollback = RemoteMonitorRollback {
             host: h,
             client: &launch.client.uuid,
             armed: created_remote,
         };
-        let activation = if !virtual_mode
-            && !joining_physical
-            && retained.is_none()
-            && matches!(
-                config.get("dd_configuration_option", "verify_only"),
-                "ensure_active" | "ensure_primary" | "ensure_only_display"
-            ) {
+        let activation = if activates {
             display_arrangement::Activation::acquire(output)?
         } else {
             None
@@ -619,7 +686,37 @@ impl Prepared {
             .as_ref()
             .map(|p| hdr_profile::Lease::acquire(&prepared.output, p))
             .transpose()?;
-        remote_rollback.armed = false;
-        Ok((prepared, limiter))
+        Ok((prepared, remote_rollback))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_arrives;
+
+    #[test]
+    fn only_a_display_that_arrives_waits_for_older_devices() {
+        assert!(display_arrives(true, false, false, false));
+        assert!(display_arrives(false, true, false, false));
+        assert!(display_arrives(false, false, true, false));
+        assert!(!display_arrives(false, false, false, false));
+        assert!(!display_arrives(true, false, false, true));
+    }
+
+    #[test]
+    fn older_devices_go_before_any_way_a_display_arrives() {
+        let source = include_str!("apply.rs").replace("\r\n", "\n");
+        let source = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let released = source.find("prepared::release();").unwrap();
+        assert!(released < source.find("Prepared::create(h, launch").unwrap());
+        let create = &source[source.find("fn create_display<'a>(").unwrap()..];
+        let waits = create.find("wait_for_older_devices(h, launch)").unwrap();
+        for makes in [
+            "remote_display::activate(",
+            "Activation::acquire(",
+            "Guard::new_virtual_options(",
+        ] {
+            assert!(waits < create.find(makes).unwrap(), "{makes}");
+        }
     }
 }

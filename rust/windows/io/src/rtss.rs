@@ -34,6 +34,15 @@ fn step_timeout(step: &str) -> Duration {
         TIMEOUT
     }
 }
+/// Whether RTSS did not answer in time, rather than refuse: it would not answer the next call
+/// either.
+pub(crate) fn timed_out(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<HelperTimeout>().is_some()
+}
+#[cfg(test)]
+pub(crate) fn a_timeout() -> anyhow::Error {
+    HelperTimeout("RTSS helper timed out".into()).into()
+}
 pub fn root(config: &butterpollo_config::config::Config) -> PathBuf {
     let configured = config.get("rtss_install_path", "");
     let path = PathBuf::from(if configured.is_empty() {

@@ -358,7 +358,9 @@ impl InlineSender {
         let (frame_bytes, wire_bytes) =
             super::attempted_wire_bytes(sent_packets, packet_bytes, peer);
         crate::video_send::report_oversized(ctx.s, &self.batch, drops_before.oversized);
-        ctx.s.stats.frames.fetch_add(1, Ordering::Relaxed);
+        if ctx.s.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
+            crate::stream::first_picture::sent(ctx.s);
+        }
         let sent = Instant::now();
         crate::video_send::recovery::report(
             ctx.s,

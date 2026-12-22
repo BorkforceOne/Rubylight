@@ -926,3 +926,50 @@ fn app_package_and_capability_sids_are_not_treated_as_writers_or_parent_mutators
     assert!(trusted_parents(&folder.join("Rubylight")).is_err());
     Ok(())
 }
+/// A key of this test alone under the user's own, deleted when dropped.
+struct ScratchKey(String);
+impl Drop for ScratchKey {
+    fn drop(&mut self) {
+        delete_key(windows::Win32::System::Registry::HKEY_CURRENT_USER, &self.0);
+    }
+}
+#[test]
+fn only_empty_registry_keys_are_deleted_and_none_above_the_top() -> Result<()> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY};
+    let scratch = ScratchKey(format!(
+        "Software\\RubylightTest\\EmptyKeys_{}",
+        std::process::id()
+    ));
+    let there = |path: &str| {
+        registry::open_key(HKEY_CURRENT_USER, path, KEY_READ | KEY_WOW64_64KEY).is_some()
+    };
+    let top = format!("{}\\Khronos", scratch.0);
+    let vulkan = format!("{top}\\Vulkan");
+    let layers = format!("{vulkan}\\ImplicitLayers");
+
+    write_key(HKEY_CURRENT_USER, &layers, &[])?;
+    delete_empty_keys(HKEY_CURRENT_USER, &layers, &top);
+    assert!(!there(&top));
+    assert!(there(&scratch.0), "the key above the top stays");
+    // Nothing there: nothing happens, to the keys above it either.
+    delete_empty_keys(HKEY_CURRENT_USER, &layers, &top);
+    assert!(there(&scratch.0));
+
+    // Another program's layer, also one written as the key's default value.
+    for name in ["C:\\Other\\layer.json", ""] {
+        write_key(HKEY_CURRENT_USER, &layers, &[(name, Value::Number(0))])?;
+        delete_empty_keys(HKEY_CURRENT_USER, &layers, &top);
+        assert_eq!(values(HKEY_CURRENT_USER, &layers, KEY_WOW64_64KEY), [name]);
+        delete_value(HKEY_CURRENT_USER, &layers, name, KEY_WOW64_64KEY);
+    }
+    // Another program's key beside it: only the empty one goes.
+    let explicit = format!("{vulkan}\\ExplicitLayers");
+    write_key(HKEY_CURRENT_USER, &explicit, &[])?;
+    delete_empty_keys(HKEY_CURRENT_USER, &layers, &top);
+    assert!(!there(&layers));
+    assert!(there(&explicit));
+    // A key that holds only another key is not empty.
+    delete_empty_keys(HKEY_CURRENT_USER, &vulkan, &top);
+    assert!(there(&explicit));
+    Ok(())
+}

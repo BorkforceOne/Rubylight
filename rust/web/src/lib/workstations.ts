@@ -2164,7 +2164,7 @@ export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRep
       };
     case 'configure_virtual_audio':
       return {
-        note: 'Verify that Rubylight’s virtual audio playback device is installed and enabled in Windows Sound settings, then re-check PC readiness.',
+        note: 'Work plays its sound through Steam Streaming Speakers. Rubylight adds it from Steam the first time a stream needs it. Make sure Windows Sound settings list it as enabled and not as a default device, or turn off isolated playback, then re-check PC readiness.',
         actionLabel: 'Re-check PC',
         opensSetup: false,
       };
