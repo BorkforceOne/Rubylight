@@ -54,6 +54,27 @@ fn side_by_side_removing_drivers_keeps_what_another_host_may_use() {
     // whoever installs Rubylight again has not read it.
     assert!(code.contains("crate::install::forget_turned_off_told();"));
 }
+#[test]
+fn the_registry_keys_go_once_their_last_entry_is_gone() {
+    let code = include_str!("../uninstall.rs").replace("\r\n", "\n");
+    let place = |text: &str| {
+        code.find(text)
+            .unwrap_or_else(|| panic!("uninstall no longer has {text}"))
+    };
+    assert!(
+        place("remove_layers(&install);")
+            < place("delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, \"SOFTWARE\\\\Khronos\")")
+    );
+    // After the drivers' scripts, the service's record and the notes told once.
+    let own = place("delete_empty_keys(HKEY_LOCAL_MACHINE, host_service::KEY, host_service::KEY)");
+    for earlier in [
+        "crate::libvirtualgamepad::remove(",
+        "detect::forget_service();",
+        "crate::install::forget_turned_off_told();",
+    ] {
+        assert!(place(earlier) < own, "{earlier}");
+    }
+}
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
