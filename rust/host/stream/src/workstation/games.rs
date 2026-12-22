@@ -19,10 +19,11 @@ use butterpollo_session::{
     state::{Client, SECOND_SCREEN_SUFFIX},
     workstation::game::{
         Game,
-        pad::{Maker, Port},
+        pad::Port,
         play::{Since, Status},
         refusal::{End, Refusal},
     },
+    workstation::setup::WorkstationProvisioning,
 };
 use butterpollo_win_io::input::PrivatePads;
 use std::sync::Arc;
@@ -131,6 +132,7 @@ pub fn closed(h: &Shared) -> Option<Closed> {
         Ok(mode::Mode::Workstation) => facts = work_facts(h),
         Ok(mode::Mode::Nucleus) => {
             use crate::nucleus::Install;
+            facts.helper_runs = h.nucleus.unavailable().is_none();
             facts.helper = matches!(
                 h.nucleus.install(&folder),
                 Install::Installed(_) | Install::Configured(_)
@@ -148,17 +150,56 @@ fn work_facts(h: &Shared) -> Facts {
     if let Some(facts) = *h.work_setup.pretended.lock().unwrap() {
         return facts;
     }
-    let setup = super::services::provisioning(h).unwrap_or_default();
+    Facts {
+        windows_home: windows_edition() == Some(Edition::Home),
+        checking: super::services::checking(&h.directory),
+        ..setup_facts(super::services::provisioning(h).ok(), PrivatePads::lately)
+    }
+}
+
+/// What the saved setup chose, None if it can't be read: then nothing is said to be missing, and
+/// the page for Workstations tells what is wrong. `driver` is asked only once the rest is chosen.
+fn setup_facts(setup: Option<WorkstationProvisioning>, driver: fn() -> bool) -> Facts {
+    let Some(setup) = setup else {
+        return Facts {
+            workstation: true,
+            games: true,
+            driver: true,
+            ..Default::default()
+        };
+    };
     let games = setup.background_games && setup.playback;
     Facts {
-        helper: false,
-        windows_home: windows_edition() == Some(Edition::Home),
         workstation: setup.enabled,
         games,
-        // Windows is asked about the driver only once everything else is chosen.
-        driver: setup.enabled && games && PrivatePads.available().is_ok(),
-        checking: super::services::checking(&h.directory),
+        driver: setup.enabled && games && driver(),
+        ..Default::default()
     }
+}
+
+#[test]
+fn the_saved_setup_says_what_is_missing_and_an_unreadable_one_nothing() {
+    let setup = |enabled, background_games, playback| {
+        Some(WorkstationProvisioning {
+            enabled,
+            background_games,
+            playback,
+            ..Default::default()
+        })
+    };
+    let why = |setup, driver: fn() -> bool| {
+        Closed::of(&Ok(mode::Mode::Workstation), setup_facts(setup, driver)).unwrap()
+    };
+    let unasked = || panic!("the driver decides nothing here");
+    assert_eq!(
+        why(setup(false, true, true), unasked),
+        Closed::NoWorkstation
+    );
+    assert_eq!(why(setup(true, false, true), unasked), Closed::GamesOff);
+    assert_eq!(why(setup(true, true, false), unasked), Closed::GamesOff);
+    assert_eq!(why(setup(true, true, true), || false), Closed::NoDriver);
+    assert_eq!(why(setup(true, true, true), || true), Closed::NotReady);
+    assert_eq!(why(None, unasked), Closed::NotReady);
 }
 
 /// Let a test stand on a PC of another kind, with [`Facts`] of its own.

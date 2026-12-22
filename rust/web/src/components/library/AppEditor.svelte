@@ -527,7 +527,7 @@
                 backgroundSwitchLocked(host, draft.savedFlag('background-stream'), draft.flag('background-stream')),
               )}
               <div class="background-hint">
-                <BackgroundGameHint {host} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
+                <BackgroundGameHint {host} again={loadHost} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
               </div>
             </div>
           </div>

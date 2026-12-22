@@ -126,7 +126,7 @@ test('a button removed under the focus hands it on, and one the focus has left d
 test('a background switch says what the host says: how games run, or why none can and where to change it', async () => {
   const hint = (host, on) => body('BackgroundGameHint', { host, on, blocks: 'Nothing starts on this device while this is on' });
   const places = {
-    invalid_mode: 'setting=background_mode', windows_home: 'setting=background_mode', no_helper: 'setting=nucleus_path',
+    invalid_mode: 'setting=background_mode', helper_cant_run: 'setting=background_mode', windows_home: 'setting=background_mode', no_helper: 'setting=nucleus_path',
     no_workstation: 'workstations', games_off: 'workstations', no_driver: 'workstations', checking: 'workstations', not_ready: 'workstations',
   };
   const seen = new Set();

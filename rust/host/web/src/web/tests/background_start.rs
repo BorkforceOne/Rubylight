@@ -54,9 +54,15 @@ fn pc(case: &Value) -> (Fixture, Arc<Runs>) {
     } else {
         let facts: Facts = serde_json::from_value(case["facts"].clone()).unwrap();
         pretend(&f.host, facts);
-        if facts.helper {
-            f.host.nucleus.use_pc(Arc::new(fake::Pc::installed()));
+        let helper = if facts.helper_runs {
+            fake::Pc::installed()
+        } else {
+            fake::Pc::unavailable()
+        };
+        if !facts.helper {
+            *helper.installed.lock().unwrap() = None;
         }
+        f.host.nucleus.use_pc(Arc::new(helper));
     }
     (f, runs)
 }
@@ -151,8 +157,8 @@ async fn the_switch_opens_for_exactly_the_games_that_start() {
         let why: Closed = serde_json::from_value(offer["closed"].clone()).unwrap();
         closed.insert(why);
         match why {
-            // Refused by the helper itself, which knows more about its folder.
-            Closed::NoHelper => assert!(!refused.is_empty()),
+            // Refused by the helper itself, which knows more about it.
+            Closed::HelperCantRun | Closed::NoHelper => assert!(!refused.is_empty()),
             Closed::InvalidMode => assert_eq!(refused, why.reason()),
             _ => assert_eq!(refused, why.refusal(), "{name}"),
         }

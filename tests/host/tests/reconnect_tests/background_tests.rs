@@ -1,9 +1,12 @@
 //! Background stream, parked controller, and Nucleus launch integration tests.
 use super::*;
-use butterpollo_session::workstation::game::Game;
+use butterpollo_session::{
+    nucleus::mode::{Closed, Facts},
+    workstation::game::Game,
+};
 use butterpollo_stream::{
     state::{Host, Shared},
-    workstation::games::BackgroundGames,
+    workstation::games::{BackgroundGames, pretend},
 };
 
 async fn helper_harness() -> Result<(Harness, Arc<butterpollo_stream::nucleus::fake::Pc>, u32)> {
@@ -21,6 +24,14 @@ async fn default_background_refusal_preserves_the_host_and_never_uses_an_install
 -> Result<()> {
     for device_setting in [true, false] {
         let (h, pc, _) = coop_harness().await?;
+        // A PC whose owner has Work, but no games in it.
+        let work = Facts {
+            helper_runs: true,
+            helper: true,
+            workstation: true,
+            ..Default::default()
+        };
+        pretend(&h.h, work);
         let game = h.h.apps.read().unwrap().last().unwrap().id();
         if device_setting {
             h.h.paired.write().unwrap().clients[0]
@@ -46,10 +57,7 @@ async fn default_background_refusal_preserves_the_host_and_never_uses_an_install
         let refused = launch_app(&h, 0, game).await?;
         assert!(refused.contains("status_code=\"503\""), "{refused}");
         assert!(
-            refused.contains("run in the background with Workstation yet")
-                && refused.contains("select Co-op helper")
-                && refused.contains("Background game mode and save")
-                && !refused.contains("<sessionUrl0>"),
+            refused.contains(Closed::GamesOff.refusal()) && !refused.contains("<sessionUrl0>"),
             "{refused}"
         );
         assert!(pending_of(&h, 0).is_none());

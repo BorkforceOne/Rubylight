@@ -35,7 +35,9 @@ pub fn parse(text: &str) -> Result<Mode, String> {
 /// What this PC says about background games, for a mode that nothing runs yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Facts {
-    /// The co-op helper has a folder it can run from.
+    /// The co-op helper can run on this PC at all, whatever its folder.
+    pub helper_runs: bool,
+    /// It has a folder it can run from.
     pub helper: bool,
     pub windows_home: bool,
     /// Workstation Mode is on in its saved setup.
@@ -54,6 +56,7 @@ pub struct Facts {
 #[serde(rename_all = "snake_case")]
 pub enum Closed {
     InvalidMode,
+    HelperCantRun,
     NoHelper,
     WindowsHome,
     NoWorkstation,
@@ -65,8 +68,9 @@ pub enum Closed {
 }
 
 impl Closed {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::InvalidMode,
+        Self::HelperCantRun,
         Self::NoHelper,
         Self::WindowsHome,
         Self::NoWorkstation,
@@ -81,6 +85,7 @@ impl Closed {
     pub fn of(mode: &Result<Mode, String>, facts: Facts) -> Option<Self> {
         match mode {
             Err(_) => Some(Self::InvalidMode),
+            Ok(Mode::Nucleus) if !facts.helper_runs => Some(Self::HelperCantRun),
             Ok(Mode::Nucleus) => (!facts.helper).then_some(Self::NoHelper),
             Ok(Mode::Workstation) => Some(if facts.windows_home {
                 Self::WindowsHome
@@ -101,6 +106,9 @@ impl Closed {
     pub const fn reason(self) -> &'static str {
         match self {
             Self::InvalidMode => INVALID,
+            Self::HelperCantRun => {
+                "The co-op helper can’t run on this PC. It needs Windows 10 version 1903 or later and an installed Rubylight, not the portable one. You can choose Workstation instead under Settings › Games › Play together › Background game mode."
+            }
             Self::NoHelper => {
                 "The co-op helper runs the background games of this PC, and it is not set up. Choose its folder under Settings › Games › Play together, or choose Workstation there as Background game mode."
             }
@@ -111,16 +119,16 @@ impl Closed {
                 "Background games run with Workstation on this PC, and it is not set up. Turn on Workstation Mode and Games in the background under Workstations in Rubylight’s console."
             }
             Self::GamesOff => {
-                "Games in the background is off on this PC. Turn it on with Isolated audio playback under Workstations › Set up › Port, sound and view in Rubylight’s console."
+                "Games in the background is off on this PC. Turn it on with Isolated audio playback under Workstations › Edit setup › Port, sound and view in Rubylight’s console."
             }
             Self::NoDriver => {
-                "Rubylight’s gamepad driver on this PC is missing or too old to keep a device’s controller apart from the PC’s own. Run the setup of the current Rubylight with its gamepad driver, then press Check again under Workstations."
+                "Rubylight’s gamepad driver on this PC is missing or too old to keep a device’s controller apart from the PC’s own. Run the setup of the current Rubylight with its gamepad driver."
             }
             Self::Checking => {
                 "Rubylight is still checking whether this PC can run games in the background. Try again in a minute."
             }
             Self::NotReady => {
-                "Workstation did not pass its checks for background games on this PC. Open Workstations in Rubylight’s console, follow what it says and press Check again."
+                "Workstation did not pass its checks for background games on this PC. Open Workstations in Rubylight’s console, follow what it says and restart Rubylight."
             }
         }
     }

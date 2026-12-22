@@ -553,7 +553,7 @@
       bind:checked={draft.background_stream}
       disabled={backgroundSwitchLocked(hostConfig, saved.background_stream, draft.background_stream)}
     />
-    <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
+    <BackgroundGameHint host={hostConfig} again={loadHostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>
   </details>
 

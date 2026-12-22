@@ -1247,6 +1247,25 @@ test('a closed pairing panel opens at Play games again, whatever was chosen', as
   }
 });
 
+test('a background switch opens by itself once the PC has finished checking', async t => {
+  const offers = require('../core/session/src/nucleus/offers.json').map(one => one.offer);
+  let background_start = offers.find(offer => offer.closed === 'checking');
+  const clients = [{ uuid: 'first', name: 'TV', enabled: true, connected: false, perm: 0x071f1f00 }];
+  const { page } = await fixture(t, { clients, api: (method, path) => method === 'GET' && path === '/api/config'
+    ? { json: { sunshine_name: 'Fixture host', background_mode: 'workstation', background_start } } : null });
+  await page.clock.install();
+  await page.goto(base + '/devices');
+  await page.getByRole('button', { name: 'Settings TV', exact: true }).click();
+  await page.locator('summary', { hasText: 'Play in the background' }).click();
+  const background = page.getByLabel('Stream in the background');
+  await page.getByText(background_start.reason).waitFor();
+  assert(await background.isDisabled());
+  background_start = offers.find(offer => offer.open);
+  await page.clock.runFor(5_100);
+  await page.getByText(/^Workstation runs these games/).waitFor();
+  assert(await background.isEnabled());
+});
+
 test('game access recovery opens the paired list directly, and a real request can still arrive', async t => {
   const clients = [{ uuid: 'first', name: 'TV', enabled: true, connected: false, perm: 0x03000000 }];
   const pending = [];
