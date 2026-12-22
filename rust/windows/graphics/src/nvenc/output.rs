@@ -214,7 +214,15 @@ impl Session {
                     "unlock output",
                 )?;
                 let unit = unit?;
-                if streamed && size > sent && !consistent && !self.offsets_warned {
+                // A driver may count no slice until the picture is done (an
+                // RTX 2070 SUPER does for HEVC, driver 621.24): there is no
+                // offset to doubt then, and the frame leaves whole.
+                if streamed
+                    && lock.numSlices > 0
+                    && size > sent
+                    && !consistent
+                    && !self.offsets_warned
+                {
                     self.offsets_warned = true;
                     tracing::warn!(
                         slices = lock.numSlices,

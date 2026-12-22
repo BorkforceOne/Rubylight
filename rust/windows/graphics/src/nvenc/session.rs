@@ -302,10 +302,11 @@ impl Session {
             .iter()
             .any(|guid| same_guid(guid, &wanted))
         {
-            bail!(
+            return Err(crate::encoder::NotOnThisGpu(format!(
                 "this NVIDIA GPU's NVENC cannot encode {}. Select another codec on the device",
                 codec_name(self.stream.codec)
-            );
+            ))
+            .into());
         }
         Ok(())
     }

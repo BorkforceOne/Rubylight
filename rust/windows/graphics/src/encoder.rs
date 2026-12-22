@@ -12,7 +12,7 @@ use butterpollo_media_policy::{WarningSink, encoder_focus, recorded_warnings, rt
 mod types;
 #[cfg(test)]
 use types::require_encoding_among;
-pub use types::{Encoded, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot};
+pub use types::{Encoded, NotOnThisGpu, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot};
 use types::{
     amf_failed, attach_warnings, backend, nvenc_failed, qsv_failed, require_encoding_gpu,
     retries_on_graphics,

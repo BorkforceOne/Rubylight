@@ -41,10 +41,11 @@ impl Session {
                 bail!("NVENC on D3D12 does not support 10-bit 4:4:4; use D3D11 with CUDA");
             }
             if !self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_YUV444_ENCODE) {
-                bail!(
+                return Err(crate::encoder::NotOnThisGpu(format!(
                     "this NVIDIA GPU's NVENC reports no {} 4:4:4 encoding (NV_ENC_CAPS_SUPPORT_YUV444_ENCODE is 0). Turn off YUV 4:4:4 on the device to stream 4:2:0",
                     codec_name(self.stream.codec)
-                );
+                ))
+                .into());
             }
         }
         // Slice delivery reads a frame while it encodes. The driver writes

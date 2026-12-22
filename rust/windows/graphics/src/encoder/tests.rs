@@ -64,6 +64,24 @@ fn a_size_the_encoder_cannot_take_says_so_and_not_to_update_the_driver() {
     }
 }
 #[test]
+fn a_codec_the_gpu_lacks_says_so_once_and_not_to_update_the_driver() {
+    let message = format!(
+        "{:#}",
+        nvenc_failed(
+            anyhow::Error::new(NotOnThisGpu(
+                "this NVIDIA GPU's NVENC cannot encode AV1. Select another codec on the device"
+                    .into()
+            ))
+            .context("configure NVENC"),
+            "NVIDIA GeForce RTX 2070 SUPER"
+        )
+    );
+    assert_eq!(
+        message,
+        "NVENC could not start on NVIDIA GeForce RTX 2070 SUPER: this NVIDIA GPU's NVENC cannot encode AV1. Select another codec on the device"
+    );
+}
+#[test]
 fn a_size_the_encoder_cannot_take_is_not_retried_on_the_graphics_queue() {
     let size = SizeTooLarge {
         encoder: "AMF",

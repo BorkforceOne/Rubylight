@@ -96,6 +96,17 @@ impl std::fmt::Display for SizeTooLarge {
 }
 impl std::error::Error for SizeTooLarge {}
 
+/// A codec or picture format the GPU's encoder does not have, in words that
+/// say what to choose instead: no driver update or sign in adds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotOnThisGpu(pub String);
+impl std::fmt::Display for NotOnThisGpu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NotOnThisGpu {}
+
 /// The size error in `error`, said once with the adapter, in place of the
 /// driver and sign-in advice that does not apply to it.
 pub(super) fn size_failed(
@@ -129,6 +140,9 @@ pub(super) fn amf_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
 pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
     if let Some(size) = size_failed(&error, "NVENC", adapter) {
         return size;
+    }
+    if let Some(missing) = error.downcast_ref::<NotOnThisGpu>() {
+        return anyhow::anyhow!("NVENC could not start on {adapter}: {missing}");
     }
     // The cause names the apps holding the sessions; a driver update or
     // signing in frees none.
