@@ -42,7 +42,7 @@
       if (target.closest('dialog, .contents') || target === root) return;
       const field = target.getBoundingClientRect();
       const bottom = bar.getBoundingClientRect().top - 6;
-      const header = document.querySelector('aside');
+      const header = document.querySelector('.topbar');
       const sections = target.closest('.content') && root.querySelector('nav.contents');
       const top = Math.max(
         header && getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().bottom : 0,
@@ -106,7 +106,7 @@
 <style>
   .save-bar {
     position: sticky;
-    bottom: 0;
+    bottom: var(--dock-space, 0px);
     z-index: var(--z-bar);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -114,7 +114,6 @@
     justify-content: space-between;
     gap: var(--space-2) var(--space-4);
     padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     background: var(--panel-raised);
     box-shadow: var(--shadow-raised);

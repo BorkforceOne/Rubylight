@@ -247,7 +247,6 @@
     gap: var(--space-3);
     margin: 0 var(--space-5) var(--space-4);
     padding: var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     color: var(--ink);
@@ -282,19 +281,17 @@
   .hint {
     margin: 0;
     padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel);
     font-size: var(--text-xs);
     color: var(--ink-2);
   }
   .hint.unsaved {
-    border-color: var(--accent-line);
     background: var(--accent-soft);
     color: var(--accent-text);
   }
   .hint.warn {
-    border-color: var(--warn-line);
     background: var(--warn-soft);
     color: var(--warn);
   }
@@ -319,8 +316,6 @@
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     color: var(--muted);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .snippet {
     margin: 0;

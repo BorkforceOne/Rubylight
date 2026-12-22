@@ -1,4 +1,4 @@
-// Pure helpers, storage, scroll-spy and dialog guards for the All settings page.
+// Pure helpers, storage, scroll-spy and dialog guards for the Settings page.
 import type { Config, ConfigValue, Metadata } from '../../lib/api';
 import { confirm } from '../../lib/feedback.svelte';
 import { guardNavigation } from '../../lib/router.svelte';
@@ -92,6 +92,18 @@ export function buildTabSections(
     ...(tabId === 'picture' ? [names.integrations] : []),
     ...(tabId === 'advanced' ? [names.customKeys] : []),
   ];
+}
+
+/** The tab's parts in runs: folded ones that follow each other together, every other one alone. */
+export function foldRuns(groups: LayoutGroup[], folds: (name: string) => boolean): { folded: boolean; groups: LayoutGroup[] }[] {
+  const runs: { folded: boolean; groups: LayoutGroup[] }[] = [];
+  for (const group of groups) {
+    const folded = folds(group.name);
+    const last = runs.at(-1);
+    if (folded && last?.folded) last.groups.push(group);
+    else runs.push({ folded, groups: [group] });
+  }
+  return runs;
 }
 
 /** The NVIDIA components panel: on a PC with an NVIDIA graphics card, or wherever they are installed. */
@@ -368,8 +380,8 @@ export function installUnsavedGuard(getCount: () => number): () => void {
   const warn = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener('beforeunload', warn);
   const unguard = guardNavigation((to) => {
-    // Other tabs keep the edits; the Settings home is another page.
-    if (to.startsWith('/settings/')) return true;
+    // The essentials and every category share the edits.
+    if (/^\/settings(?:[/?#]|$)/.test(to)) return true;
     const count = getCount();
     return confirm({
       title: 'Leave without saving?',

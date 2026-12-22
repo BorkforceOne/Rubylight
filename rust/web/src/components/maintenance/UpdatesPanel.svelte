@@ -9,15 +9,11 @@
   import { api, type UpdatesState } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago, marked, when } from '../../lib/format';
-  import { link } from '../../lib/router.svelte';
   import { refreshMetadata, session } from '../../lib/session.svelte';
   import { localTime, reason } from './util';
 
-  /**
-   * `settings`: update settings shown above the status. `more`: where the
-   * other update settings are, for the Settings home.
-   */
-  let { title = 'Updates', id, settings, more }: { title?: string; id?: string; settings?: Snippet; more?: string } = $props();
+  /** `settings`: update settings shown above the status. */
+  let { title = 'Updates', id, settings }: { title?: string; id?: string; settings?: Snippet } = $props();
 
   let updates = $state<UpdatesState | null>(null);
   let loadError = $state('');
@@ -156,7 +152,6 @@
         </Disclosure>
         {#if latest && notes}<Disclosure variant="inline" title="Release notes for {latest.name || latest.tag_name}"><pre class="notes">{notes}</pre></Disclosure>{/if}
         <div class="row small">
-          {#if more}<a href={more} use:link>Update settings</a>{/if}
           {#if latest}<a class="release" href={latest.html_url} target="_blank" rel="noreferrer">Open the release page<Icon name="external" size={14} /></a>{/if}
         </div>
         </div>
@@ -168,7 +163,7 @@
 <style>
   /* Setting rows reach the panel's edges, above the status. */
   .settings {
-    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-4);
+    margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   .links {
@@ -183,7 +178,6 @@
   .notes {
     margin: 0;
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     max-height: 320px;

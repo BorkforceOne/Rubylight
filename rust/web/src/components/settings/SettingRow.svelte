@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte';
   import InfoTip from '../InfoTip.svelte';
   import DisplayLayoutPreview from './DisplayLayoutPreview.svelte';
   import SettingControl from './SettingControl.svelte';
@@ -133,9 +132,7 @@
         {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
-            aria-label="Reset to default for {setting.label}" onclick={onreset}>
-            <Icon name="refresh" size={16} />
-          </button>
+            aria-label="Reset to default for {setting.label}" onclick={onreset}>Reset</button>
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
@@ -189,9 +186,7 @@
     </div>
 
     {#if setting.key === 'virtual_display_layout' && !unavailable}
-      <div class="visual-preview">
-        <DisplayLayoutPreview value={String(value ?? 'exclusive')} {onchange} />
-      </div>
+      <div class="drawing"><DisplayLayoutPreview value={String(value ?? 'exclusive')} /></div>
     {/if}
 
     {#if hasMeta}
@@ -225,56 +220,61 @@
 
 <style>
   .fixed {
-    margin-top: 0.5rem;
+    margin-top: var(--space-2);
   }
-  .visual-preview {
+  .drawing {
     grid-column: 1 / -1;
-    max-width: 520px;
   }
   .setting {
     container: setting / inline-size;
+    position: relative;
     min-width: 0;
     scroll-margin-block: var(--sticky-offset, var(--space-4)) 144px;
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) 352px;
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .compact .layout {
-    padding-block: calc(var(--space-4) + var(--space-1));
+    padding-block: var(--space-4);
     grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
   }
   .compact .layout:not(.has-meta) { align-items: center; }
   .reset {
-    display: inline-grid;
-    place-items: center;
-    width: var(--control-height);
+    min-width: var(--control-height);
     height: var(--control-height);
     margin-block: calc((var(--space-5) - var(--control-height)) / 2);
-    border-radius: var(--radius);
-    background: transparent;
+    padding-inline: var(--space-2);
     border: 0;
+    background: none;
     color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
     cursor: pointer;
   }
-  .reset:hover { color: var(--ink); background: var(--sunken); }
+  .reset:hover { color: var(--ink); }
   .has-meta {
     grid-template-rows: auto 1fr;
     grid-template-areas:
       'text control'
       'meta control';
   }
-  .marked .layout {
-    box-shadow: var(--mark-accent);
+  /* What Save changes would save: a short mark at the start of the row. */
+  .marked::before {
+    position: absolute;
+    inset-block: var(--space-3);
+    inset-inline-start: 0;
+    inline-size: 3px;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    background: var(--accent);
+    content: '';
   }
   .previous bdi { color: var(--ink); font-weight: var(--weight-medium); }
-  .invalid .layout {
-    box-shadow: var(--mark-danger);
-  }
+  .invalid::before { background: var(--danger); }
   .text {
     grid-area: text;
     display: grid;
@@ -286,7 +286,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
+    gap: var(--space-1) var(--space-3);
     min-height: 22px;
   }
   .name {
@@ -301,26 +301,24 @@
     cursor: pointer;
   }
   .tag {
-    padding-inline-start: var(--space-2);
-    border-inline-start: 1px solid var(--line);
+    max-width: 100%;
+    color: var(--muted);
     font-size: var(--text-xs);
     line-height: 18px;
-    color: var(--muted);
-    max-width: 100%;
   }
   .description {
     font-size: var(--text-sm);
     color: var(--muted);
     line-height: 1.45;
     max-width: 68ch;
+    text-wrap: pretty;
   }
   .dependency {
     margin-top: 2px;
+    max-width: 68ch;
     color: var(--ink-2);
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     line-height: 1.45;
-    padding-left: var(--space-2);
-    border-left: 2px solid var(--line-strong);
   }
   .meta {
     grid-area: meta;
@@ -347,9 +345,11 @@
     color: var(--ink-2);
     overflow-wrap: anywhere;
   }
+  /* A full target that leaves its line its height. */
   .link {
     min-height: var(--control-height);
     min-width: var(--control-height);
+    margin-block: calc((20px - var(--control-height)) / 2);
     border: 0;
     padding: 0;
     background: none;
@@ -406,7 +406,6 @@
         'text'
         'control';
       gap: var(--space-2);
-      padding: var(--space-4);
     }
     .layout.has-meta {
       grid-template-areas:

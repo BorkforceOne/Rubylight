@@ -129,6 +129,7 @@
     display: none;
   }
   .track a {
+    position: relative;
     display: inline-flex;
     align-items: center;
     flex: none;
@@ -142,14 +143,18 @@
     white-space: nowrap;
     transition: background var(--duration-fast), color var(--duration-fast);
   }
-  .track a:hover {
-    background: var(--panel);
+  .track a:hover,
+  .track a[aria-current='location'] {
     color: var(--ink);
   }
-  .track a[aria-current='location'] {
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-weight: var(--weight-semibold);
+  .track a[aria-current='location']::after {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline: var(--space-3);
+    block-size: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--ink);
+    content: '';
   }
   .track a:focus-visible { outline-offset: -2px; }
   .back :global(svg) { transform: rotate(180deg); }
@@ -169,7 +174,7 @@
     transition: background var(--duration-fast), color var(--duration-fast);
   }
   .scroll-cue:hover {
-    background: var(--panel);
+    background: var(--sunken);
     color: var(--ink);
   }
   .scroll-cue:focus-visible {

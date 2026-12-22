@@ -211,7 +211,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   ul > li:last-child {
@@ -243,7 +243,7 @@
     font-size: var(--text-xs);
   }
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .off {
     margin: 0;
@@ -276,10 +276,4 @@
     margin-inline-end: var(--space-2);
   }
   /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
-  @media (max-width: 520px) {
-    ul > li,
-    .pad {
-      padding-inline: var(--space-4);
-    }
-  }
 </style>

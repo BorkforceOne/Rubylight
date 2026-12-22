@@ -134,7 +134,7 @@
   .unknown {
     display: grid;
     gap: var(--space-3);
-    padding: var(--space-5);
+    padding: var(--space-5) var(--inset);
     border-top: 1px solid var(--line);
     min-width: 0;
   }
@@ -247,11 +247,6 @@
     }
     .add-action {
       padding-top: 0;
-    }
-  }
-  @media (max-width: 520px) {
-    .unknown {
-      padding: var(--space-4);
     }
   }
 </style>

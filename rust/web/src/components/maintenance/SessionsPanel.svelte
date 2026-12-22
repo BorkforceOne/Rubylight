@@ -111,14 +111,14 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   li:last-child {
     border-bottom: 0;
   }
   .more {
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-2) var(--inset);
     border-top: 1px solid var(--line);
   }
   .who {
@@ -143,18 +143,9 @@
   }
   .empty,
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .empty {
     font-size: var(--text-sm);
-  }
-  /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
-  @media (max-width: 520px) {
-    li,
-    .empty,
-    .pad {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
-    }
   }
 </style>

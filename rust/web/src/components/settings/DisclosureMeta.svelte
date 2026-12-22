@@ -22,7 +22,6 @@
   }
   .pill {
     padding: 2px var(--space-2);
-    border: 1px solid var(--line);
     border-radius: var(--radius-pill);
     background: var(--sunken);
     color: var(--muted);
@@ -34,17 +33,14 @@
     white-space: nowrap;
   }
   .customized {
-    border-color: var(--accent-line);
     background: var(--accent-soft);
     color: var(--accent-text);
   }
   .unsaved {
-    border-color: var(--warn-line);
     background: var(--warn-soft);
     color: var(--warn);
   }
   .invalid {
-    border-color: var(--danger-line);
     background: var(--danger-soft);
     color: var(--danger);
   }

@@ -15,7 +15,8 @@
   }: {
     query: string;
     tabs: readonly SettingsTab[];
-    activeId: TabId;
+    /** The category shown, or empty for the essentials. */
+    activeId: TabId | '';
     browsingResults: boolean;
     changedIn: Partial<Record<TabId, number>>;
     filters: Snippet;
@@ -42,7 +43,8 @@
   <label class="picker">
     <span class="visually-hidden">Settings tab</span>
     <select aria-label="Settings tab" class="select" onchange={(event) => onopen(event.currentTarget.value)}>
-      {#if browsingResults}<option value="" disabled selected>All tabs</option>{/if}
+      {#if browsingResults}<option value="results" disabled selected>All tabs</option>{/if}
+      <option value="" selected={!browsingResults && activeId === ''}>Essentials</option>
       {#each tabs as tab (tab.id)}
         {@const count = changedIn[tab.id] ?? 0}
         <option value={tab.id} selected={!browsingResults && tab.id === activeId}>
@@ -54,6 +56,11 @@
 
   <nav class="tabs" aria-label="Settings tabs">
     <ul>
+      <li>
+        <a href="/settings" aria-current={!browsingResults && activeId === '' ? 'page' : undefined} onclick={(event) => onopen('', event)}>
+          <span class="name">Essentials</span>
+        </a>
+      </li>
       {#each tabs as tab (tab.id)}
         {@const count = changedIn[tab.id] ?? 0}
         <li>
@@ -74,7 +81,7 @@
       {/each}
     </ul>
   </nav>
-  <div class="filters">{@render filters()}</div>
+  <div class="filters" class:quiet={activeId === '' && !browsingResults}>{@render filters()}</div>
 </div>
 
 <style>
@@ -127,13 +134,12 @@
     text-decoration: none;
   }
   .tabs a:hover {
-    background: var(--panel);
+    background: var(--sunken);
     color: var(--ink);
   }
   .tabs a[aria-current='page'] {
-    background: var(--panel);
-    color: var(--accent-text);
-    box-shadow: var(--mark-accent);
+    background: var(--control);
+    color: var(--ink);
   }
   .filters {
     display: grid;
@@ -175,6 +181,10 @@
       display: flex;
       gap: var(--space-5);
       flex-wrap: wrap;
+    }
+    /* A short list needs no filters, and here they would sit above it. */
+    .filters.quiet {
+      display: none;
     }
   }
   @container (max-width: 500px) {

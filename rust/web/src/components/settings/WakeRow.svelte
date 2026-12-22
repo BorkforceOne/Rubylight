@@ -8,9 +8,9 @@
   import { checkPowerStatus, readiness } from '../../lib/power';
   import { reason, sleep } from '../maintenance/util';
 
-  // Wake-on-LAN on the Settings home: one row and one Turn on, which makes the
-  // adapter changes the detail panel (All settings › This PC › Sleep and wake)
-  // lists. It reads the status once; it polls only while its own change runs.
+  // Wake-on-LAN in Settings › Essentials: one row and one Turn on, which makes the adapter changes
+  // the detail panel (This PC › Sleep and wake) lists. It reads the status once; it polls only while
+  // its own change runs.
   let { details }: { details: string } = $props();
 
   let power = $state<PowerStatus | null>(null);
@@ -111,10 +111,10 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
+    align-items: center;
     gap: var(--space-1-5) var(--space-6);
-    padding: calc(var(--space-4) - 2px) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .text {
     display: grid;
@@ -123,7 +123,7 @@
   }
   .label {
     min-height: 22px;
-    font-weight: var(--weight-medium);
+    font-weight: var(--weight-semibold);
     font-size: var(--text);
     line-height: 1.35;
   }
@@ -131,13 +131,12 @@
     max-width: 68ch;
     font-size: var(--text-sm);
     line-height: 1.45;
+    text-wrap: pretty;
     color: var(--muted);
   }
+  /* Padding on inline text: a full target that leaves the line its height. */
   .description a {
-    display: inline-flex;
-    min-height: var(--control-height);
-    align-items: center;
-    margin-left: var(--space-1);
+    padding-block: calc((var(--control-height) - 1.4em) / 2);
     color: var(--ink-2);
     white-space: nowrap;
   }
@@ -154,7 +153,6 @@
     .layout {
       grid-template-columns: minmax(0, 1fr) auto;
       column-gap: var(--space-4);
-      padding: var(--space-3) var(--space-4);
     }
   }
 </style>

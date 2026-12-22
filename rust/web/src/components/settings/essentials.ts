@@ -1,24 +1,9 @@
-// The short list for everyday use, derived from MAIN_SECTIONS (settings.toml).
-// All settings and search still use the full catalog.
-import type { IconName } from '../Icon.svelte';
+// The settings Settings opens with, from MAIN_KEYS (settings.toml), worded for a short list. The
+// categories and search still use the full catalog.
+import type { ConfigValue } from '../../lib/api';
 import type { Setting } from '../../lib/settings-types';
 import { SETTING as PRESET } from '../../lib/stream-presets';
-import { MAIN_SECTIONS, presetOutcome } from '../../lib/schema/main';
-
-const SECTION_META: Readonly<Record<string, { short: string; icon: IconName }>> = {
-  pc: { short: 'PC', icon: 'drive' },
-  picture: { short: 'Display', icon: 'monitor' },
-  sound: { short: 'Audio', icon: 'sound' },
-  network: { short: 'Access', icon: 'devices' },
-};
-
-export const hostSections = MAIN_SECTIONS.map((section) => ({
-  id: section.id,
-  title: section.title,
-  short: SECTION_META[section.id]?.short ?? section.title,
-  icon: SECTION_META[section.id]?.icon ?? 'settings',
-  keys: section.keys,
-}));
+import { MAIN_KEYS, onHome, presetOutcome, type VirtualDisplayDriver } from '../../lib/schema/main';
 
 // Keep the catalog controls, host-specific display advice and details. Describe
 // the effect once, beside the control, instead of adding notes below the row.
@@ -41,4 +26,18 @@ export function conciseDefault(setting: Setting, preset: string): Setting {
     default:
       return setting;
   }
+}
+
+/** The rows of Settings › Essentials, as this PC and its saved values make them read. */
+export function essentialSettings(
+  defaults: ReadonlyMap<string, Setting>,
+  current: (setting: Setting) => ConfigValue,
+  values: Record<string, ConfigValue>,
+  preset: string,
+  driver: VirtualDisplayDriver | undefined,
+  applies: (key: string) => boolean,
+): Setting[] {
+  return MAIN_KEYS.map((key) => defaults.get(key))
+    .filter((setting): setting is Setting => !!setting && applies(setting.key))
+    .map((setting) => conciseDefault(onHome(setting, current(setting), values, driver), preset));
 }
