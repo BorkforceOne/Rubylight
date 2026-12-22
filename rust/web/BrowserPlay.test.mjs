@@ -18,12 +18,14 @@ const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts
 const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
 const typed = await server.ssrLoadModule('/src/lib/webrtc/type-text.ts');
 const touchpad = await server.ssrLoadModule('/src/lib/webrtc/trackpad.ts');
+const screen = await server.ssrLoadModule('/src/lib/webrtc/screen-pad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
 const picture = await server.ssrLoadModule('/src/play/play-picture.ts');
 const library = await server.ssrLoadModule('/src/play/play-library.ts');
 const { default: Library } = await server.ssrLoadModule('/src/play/PlayLibrary.svelte');
+const { default: ScreenPadView } = await server.ssrLoadModule('/src/play/PlayScreenPad.svelte');
 const { default: TypeText } = await server.ssrLoadModule('/src/play/PlayTypeText.svelte');
 const { default: Dock } = await server.ssrLoadModule('/src/play/PlayDock.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
@@ -936,4 +938,82 @@ test('the menu presses the keys a player’s own computer keeps, and full screen
   assert.equal(input.lockKeyboard(true), undefined, 'Firefox and Safari');
   // A guest who may not type keeps the keys on their own computer.
   assert.match(readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8'), /lockKeyboard\(typing\)/);
+});
+
+test('fingers on the on-screen controls make one standard pad', () => {
+  const pad = new screen.ScreenPad();
+  const box = { left: 100, top: 100, width: 100, height: 100 };
+  const pressed = () => pad.snapshot().buttons.flatMap((button, index) => (button.pressed ? [index] : []));
+  assert.deepEqual([pad.snapshot().buttons.length, pad.snapshot().axes.length, pad.snapshot().mapping], [17, 4, 'standard']);
+
+  // Thumbs on both sides at once, each finger its own.
+  pad.down(1, { stick: 'left' }, box, 150, 150, 0);
+  pad.down(2, { button: 0 }, box, 150, 150, 10);
+  pad.down(3, { button: 7 }, box, 150, 150, 20);
+  assert.equal(pad.move(1, 200, 150), true);
+  assert.deepEqual([pad.snapshot().axes, pressed()], [[1, 0, 0, 0], [0, 7]]);
+  // Past the rim it stays on the circle, whichever way.
+  pad.move(1, 450, 450);
+  const [x, y] = pad.snapshot().axes;
+  assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-9 && Math.abs(x - y) < 1e-9);
+  pad.up(2);
+  assert.deepEqual(pressed(), [7]);
+  pad.up(1);
+  assert.deepEqual(pad.snapshot().axes, [0, 0, 0, 0]);
+  assert.equal(pad.move(1, 0, 0), false, 'a lifted finger holds nothing');
+  pad.reset();
+  assert.deepEqual(pressed(), []);
+
+  // The D-pad has a dead middle, four ways and four diagonals, and follows a sliding thumb.
+  pad.down(4, { dpad: true }, box, 152, 150, 1000);
+  assert.deepEqual(pressed(), []);
+  for (const [px, py, ways] of [[150, 110, [12]], [185, 115, [12, 15]], [190, 150, [15]], [150, 190, [13]], [115, 185, [13, 14]]]) {
+    pad.move(4, px, py);
+    assert.deepEqual(pressed(), ways, `${px},${py}`);
+  }
+  pad.up(4);
+
+  // A second touch at once clicks the stick for as long as the finger stays.
+  for (const [at, clicked] of [[2000, []], [2200, [11]], [2300, []], [3000, []]]) {
+    pad.down(5, { stick: 'right' }, box, 150, 150, at);
+    assert.deepEqual(pressed(), clicked, `${at}`);
+    pad.up(5);
+  }
+});
+
+test('the on-screen controls are one more pad on the PC, whatever the real ones do', () => {
+  const stream = Object.create(play.PlayStream.prototype);
+  Object.assign(stream, { control: channel(), pad: channel(), pads: new gamepad.Pads(), screenPad: new gamepad.Pads() });
+  const fingers = new screen.ScreenPad();
+  const real = { index: 0, id: 'Xbox', mapping: 'standard', buttons: [], axes: [] };
+  stream.pollPads([real], 0);
+  stream.sendScreenPad(fingers.snapshot(), 0);
+  // The browser's own pads never unplug it, nor it them.
+  stream.pollPads([real], 10);
+  stream.sendScreenPad(fingers.snapshot(), 200);
+  assert.deepEqual(stream.control.sent.map((message) => [message.type, message.controllerId]), [['gamepad-connected', 0], ['gamepad-connected', screen.SCREEN_PAD_ID]]);
+  // A touch is a new state at once, and a still finger is told again before the host lets go.
+  const before = stream.pad.sent.length;
+  fingers.down(1, { button: 0 }, { left: 0, top: 0, width: 1, height: 1 }, 0, 0, 0);
+  stream.sendScreenPad(fingers.snapshot(), 210);
+  assert.equal(stream.pad.sent.at(-1).buttons, 1);
+  stream.sendScreenPad(fingers.snapshot(), 210 + 2 * screen.SCREEN_PAD_ALIVE_MS);
+  assert.equal(stream.pad.sent.length, before + 2);
+  stream.sendScreenPad(null, 1000);
+  assert.deepEqual([stream.control.sent.at(-1).type, stream.control.sent.at(-1).controllerId], ['gamepad-disconnected', screen.SCREEN_PAD_ID]);
+
+  // The guest page sends it only with an invite for a controller.
+  const visitor = Object.create(guest.GuestStream.prototype);
+  Object.assign(visitor, { control: channel(), pad: channel(), pads: new gamepad.Pads(), screenPad: new gamepad.Pads(), joined: { permission: 'view' } });
+  visitor.sendScreenPad(fingers.snapshot(), 0);
+  assert.equal(visitor.control.sent.length, 0);
+  visitor.joined = { permission: 'controller' };
+  visitor.sendScreenPad(fingers.snapshot(), 0);
+  assert.equal(visitor.control.sent[0].type, 'gamepad-connected');
+
+  const body = render(ScreenPadView, { props: { send() {} } }).body;
+  for (const name of ['LT', 'LB', 'RB', 'RT', 'A', 'B', 'X', 'Y', 'View', 'Menu']) assert.ok(body.includes(`>${name}<`), name);
+  assert.match(render(ScreenPadView, { props: { send() {}, paused: true } }).body, /class="pad[^"]*"[^>]*hidden/);
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch', onscreenpad() {} };
+  assert.match(render(Dock, { props: dock }).body, />On-screen controls</);
 });

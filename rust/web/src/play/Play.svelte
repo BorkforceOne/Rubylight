@@ -15,6 +15,7 @@
   import PlayLibrary from './PlayLibrary.svelte';
   import PlayPairCard from './PlayPairCard.svelte';
   import PlayReplaceCard from './PlayReplaceCard.svelte';
+  import PlayScreenPad from './PlayScreenPad.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import PlayTypeText from './PlayTypeText.svelte';
   import { loadRecent, recentFirst, savePlayed } from './play-library';
@@ -46,6 +47,7 @@
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, chordMessages, cropPadding, exitPointerLock, lockKeyboard, requestPointerLock, shownSize } from '../lib/webrtc/input';
+  import { savedScreenPad, saveScreenPad } from '../lib/webrtc/screen-pad';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -93,6 +95,8 @@
   let pointerLockPref = $state(false);
   let pointerLockNotice = $state('');
   let trackpad = $state(savedTrackpad());
+  let screenPad = $state(savedScreenPad());
+  let canTouch = $state(false);
   let statsOn = $state(savedStats());
   let stats = $state.raw<StreamStats | null>(null);
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
@@ -577,6 +581,11 @@
     saveTrackpad(trackpad);
   }
 
+  function toggleScreenPad() {
+    screenPad = !screenPad;
+    saveScreenPad(screenPad);
+  }
+
   function syncAudio() {
     if (!video) return;
     video.volume = volume;
@@ -969,6 +978,7 @@
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+    canTouch = navigator.maxTouchPoints > 0;
     source = firstSource(agent, matchMedia('(pointer: coarse)').matches);
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
@@ -1130,6 +1140,9 @@
       {/if}
       {#if statsOn}<PlayStatsCapsule {stats} codec={picture} oncopy={copyDiagnostics} />{/if}
     {/if}
+    {#if phase === 'stream' && screenPad && canTouch}
+      <PlayScreenPad send={(pad) => stream?.sendScreenPad(pad, performance.now())} paused={menu} />
+    {/if}
     {#if live && !menu}
       <!-- The pointer's way to the dock (during launch too); a key or a pad holds Back or Select instead. -->
       <button class="handle" class:peek={phase === 'starting' && pointing && !pointerLocked} tabindex="-1" aria-label="Stream menu" onclick={openMenu}>
@@ -1161,6 +1174,7 @@
         pointerLock={pointerLockPref}
         {canPointerLock}
         {trackpad}
+        {screenPad}
         {source}
         onresume={closeMenu}
         oncodec={switchCodec}
@@ -1173,6 +1187,7 @@
         onfullscreen={toggleFullscreen}
         onpointerlock={togglePointerLock}
         ontrackpad={toggleTrackpad}
+        onscreenpad={toggleScreenPad}
         onmute={toggleMute}
         onstats={toggleStats}
         ontype={phase === 'stream' ? () => (typing = true) : undefined}

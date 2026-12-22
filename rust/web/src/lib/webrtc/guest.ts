@@ -3,7 +3,7 @@
 // sound come as in the console's Stream page; what the guest may send follows the invite: a
 // view-only guest sends nothing, a controller guest its pads, and with keyboard and mouse also the
 // `input` channel. The host checks all of it again.
-import { Pads, rumble, stopRumble, type PadMessage, type PadSnapshot } from './gamepad';
+import { Pads, rumble, stopRumble, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { guestFailure, offeredAddress, watchConnection } from './reach';
@@ -173,6 +173,8 @@ export class GuestStream {
   private pad: RTCDataChannel | null = null;
   private held = new Held((message) => this.sendNow(message));
   private pads = new Pads();
+  /** The controller drawn over the picture, which comes and goes apart from the browser's own. */
+  private screenPad = new Pads();
   private moves = new MoveQueue(
     (message) => this.sendNow(message),
     () => this.input?.bufferedAmount ?? 0,
@@ -387,8 +389,17 @@ export class GuestStream {
 
   /** Sends what changed on this browser's pads, when the invite allows them; `idle` sends them released. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
+    this.sendPads(this.pads, pads, now, idle);
+  }
+
+  /** The on-screen controller as it is now; null takes it away. */
+  sendScreenPad(pad: PadSnapshot | null, now: number) {
+    this.sendPads(this.screenPad, [pad], now, false);
+  }
+
+  private sendPads(known: Pads, pads: readonly (PadSnapshot | null)[], now: number, idle: boolean) {
     if (!this.joined || !gamepads(this.joined.permission) || this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
-    const { control, gamepad } = this.pads.poll(pads, now, idle);
+    const { control, gamepad } = known.poll(pads, now, idle);
     for (const message of control) this.control.send(JSON.stringify(message));
     for (const message of gamepad) this.pad.send(JSON.stringify(message));
   }
@@ -409,7 +420,7 @@ export class GuestStream {
 
   private unplug() {
     if (this.control?.readyState !== 'open') return;
-    for (const message of this.pads.release() as PadMessage[]) this.control.send(JSON.stringify(message));
+    for (const message of [...this.pads.release(), ...this.screenPad.release()]) this.control.send(JSON.stringify(message));
   }
 
   /** Answers a host-initiated ICE-restart offer on the live guest peer connection. */
