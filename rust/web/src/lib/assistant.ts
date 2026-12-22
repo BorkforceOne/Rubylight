@@ -17,6 +17,8 @@ export interface AssistantCall {
   seconds_ago: number;
   call: string;
   ok: boolean;
+  /** How often in a row. */
+  times: number;
 }
 export type ProposalState = 'waiting' | 'applied' | 'declined' | 'undone' | 'lapsed';
 export interface AssistantProposal {
@@ -62,7 +64,7 @@ const CALLS: Record<string, string> = {
   streams: 'Read the last streams',
   live: 'Watched the running stream',
   doctor: 'Asked what limits a stream',
-  logs: 'Read the log, without names and addresses',
+  logs: 'Read the log, without the names and addresses Rubylight knows',
   settings: 'Read the streaming settings',
   propose: 'Suggested a settings change',
   proposals: 'Checked your answer to a suggestion',
@@ -90,13 +92,13 @@ export interface ActivityRow {
   seconds_ago: number;
   times: number;
 }
-/** A watch asks every second: the same call in a row is one line. */
+/** The same call in a row is one line, with how often it was made. */
 export function groupCalls(calls: readonly AssistantCall[]): ActivityRow[] {
   const rows: ActivityRow[] = [];
   for (const call of calls) {
     const last = rows.at(-1);
-    if (last && last.call === call.call && last.ok === call.ok) last.times += 1;
-    else rows.push({ ...call, times: 1 });
+    if (last && last.call === call.call && last.ok === call.ok) last.times += call.times;
+    else rows.push({ ...call });
   }
   return rows;
 }

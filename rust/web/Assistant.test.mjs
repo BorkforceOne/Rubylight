@@ -37,6 +37,7 @@ test('a request shows the assistant\'s own words, escaped, with Allow and Don\'t
   assert.match(html, /Allow for one hour/);
   assert.match(html, /Don't allow/);
   assert.match(html, /cannot see the screen, type, click or change a setting/);
+  assert.match(html, /It usually sends what it reads to its provider\./);
 });
 
 test('an access in force shows what is left and can be ended', () => {
@@ -63,8 +64,8 @@ test('a suggestion offers only the clicks its state allows', () => {
 });
 
 test('a watch is one line in the activity list', () => {
-  const live = seconds_ago => ({ call: 'live', ok: true, seconds_ago });
-  const rows = lib.groupCalls([live(1), live(2), live(3), { call: 'logs', ok: false, seconds_ago: 90 }, live(120)]);
+  const live = (seconds_ago, times = 1) => ({ call: 'live', ok: true, seconds_ago, times });
+  const rows = lib.groupCalls([live(1), live(2, 2), { call: 'logs', ok: false, seconds_ago: 90, times: 1 }, live(120)]);
   assert.deepEqual(rows.map(row => [row.call, row.times]), [['live', 3], ['logs', 1], ['live', 1]]);
   assert.equal(lib.callText('live'), 'Watched the running stream');
   assert.equal(lib.callText('from_a_newer_host'), 'from_a_newer_host');
@@ -82,5 +83,7 @@ test('the card sits under its switch, and the banner is on every other page', ()
   const src = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   assert.match(src('./src/pages/Settings.svelte'),
     /'mcp_troubleshooting_enabled' && flagOn\(values, 'mcp_troubleshooting_enabled', false\)\}\s*<AssistantCard/);
-  assert.match(src('./src/App.svelte'), /session\.assistantWaiting && route\.path !== '\/settings\/advanced'\}\s*<AssistantBanner/);
+  assert.match(src('./src/components/AssistantBanner.svelte'), /has access to your stream measurements/);
+  assert.match(src('./src/App.svelte'), /session\.assistantAccess/);
+  assert.match(src('./src/App.svelte'), /\(session\.assistantWaiting \|\| session\.assistantAccess\) && route\.path !== '\/settings\/advanced'\}\s*<AssistantBanner waiting=\{session\.assistantWaiting\}/);
 });

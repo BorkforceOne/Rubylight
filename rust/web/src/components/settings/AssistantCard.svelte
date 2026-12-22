@@ -101,7 +101,7 @@
       <div class="text">
         <h4>An AI assistant asks for access</h4>
         <p>It calls itself <q>{asked.client || 'nothing'}</q> and says: <q>{asked.reason || 'nothing'}</q></p>
-        <p class="sub">For one hour it could read stream measurements, settings and the log without names and addresses. It cannot see the screen, type, click or change a setting.</p>
+        <p class="sub">For one hour it could read stream measurements, settings and the log, with the names and addresses Rubylight knows removed. It usually sends what it reads to its provider. It cannot see the screen, type, click or change a setting.</p>
       </div>
       <div class="actions">
         <Button variant="primary" busy={busy === `allow:${asked.id}`} disabled={!!busy}

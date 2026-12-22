@@ -33,16 +33,16 @@ The assistant must run on the same computer as the Rubylight or Nightjar it asks
 | --- | --- |
 | Read the running stream's and the last streams' measurements | See the screen or a game's picture |
 | Read encoder, graphics card, displays, warnings and streaming settings | Type, click, or read the clipboard |
-| Read the log and known problems found in it | Change a setting, start or stop a stream |
+| Read the log, without window titles, programs and paths, and known problems found in it | Change a setting, start or stop a stream |
 | Suggest up to five settings at once, from a fixed list | Suggest permissions, encryption, ports, commands or folders |
 
 - **Suggestions.** You see the old and the new value and the assistant's reason. **Apply** saves it, **Undo** takes it back as long as you have not changed the setting since. A change counts from the next stream. Rubylight and Nightjar forget old suggestions when they restart; the settings stay as they are.
-- **Names stay here.** Devices and games are called `device-2` or `app-3`. Before an answer leaves, names, addresses, PINs, tokens and user folders are taken out of every text. The card shows you which device is which. A filter over free text such as a log cannot promise to know every name, so read what the assistant quotes before you share it.
+- **Names stay here.** Devices and games are called `device-2` or `app-3`. Before an answer leaves, PINs, tokens, addresses, paths and the names Rubylight knows are taken out of every text, and window titles and program names out of the log. The console shows you which device is which. A filter over free text such as a log cannot promise to know every name, so read what the assistant quotes before you share it.
 - **Your assistant's provider sees the answers.** Rubylight sends nothing to the internet for this. The assistant reads the answers on your computer and usually passes them to its own service.
 - **Nothing listens on the network.** The connection is a pipe on this computer that only your own user account and Windows itself can open. The access key is made for each assistant session, is kept in memory and ends after an hour, when you click **End access**, or when you turn the switch off.
-- **You see it.** The card lists what was read and when. A request also shows on every page of the console.
+- **You see it.** The console lists what was read and when, Nightjar what was read and how often. While an assistant waits or has access, every page of the console says so.
 
-It is separate from [MCP computer use](mcp-computer-use.md), where an assistant sees the screen and controls the PC. Turning on one does not turn on the other. While an assistant controls the PC's mouse, **Allow** and **Apply** are refused, so it cannot click them itself.
+It is separate from [MCP computer use](mcp-computer-use.md), where an assistant sees the screen and controls the PC. Turning on one does not turn on the other. While an assistant controls the PC's mouse through Rubylight, and for ten seconds after, **Allow** and **Apply** are refused. One that controls the mouse in another way, for example through a stream from another device, is not recognized: don't leave a signed-in console open for it.
 
 ## What the answers mean
 

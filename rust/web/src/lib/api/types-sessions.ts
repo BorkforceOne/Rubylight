@@ -238,6 +238,8 @@ export interface SessionStatus {
   app: { name: string; id: number; uuid?: string | null } | null;
   /** Only while an AI assistant waits for access or for an answer to its suggestion. */
   assistantWaiting?: true;
+  /** An AI assistant has access right now. */
+  assistantAccess?: true;
 }
 /**
  * Quick Suspend (`GET /api/session/suspend`): whether the running game can be paused, is paused,

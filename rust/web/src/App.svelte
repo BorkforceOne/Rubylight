@@ -385,8 +385,8 @@
         {#if session.pending.length && route.path !== '/devices' && route.path !== '/'}
           <PairingBanner requests={session.pending} />
         {/if}
-        {#if session.assistantWaiting && route.path !== '/settings/advanced'}
-          <AssistantBanner />
+        {#if (session.assistantWaiting || session.assistantAccess) && route.path !== '/settings/advanced'}
+          <AssistantBanner waiting={session.assistantWaiting} />
         {/if}
         {#if session.guestStatus?.waiting.length && route.path !== '/'}
           <GuestJoinBanner status={session.guestStatus} />
