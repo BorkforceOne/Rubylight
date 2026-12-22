@@ -38,6 +38,7 @@ mod net_adapter;
 mod payload;
 #[cfg(test)]
 mod profile_tests;
+mod questions;
 mod repair;
 mod system;
 mod ui;
@@ -511,6 +512,9 @@ fn run_install(args: &Arguments) -> i32 {
     // the re-probe after them); both stay false in a quiet run.
     let mut streaming = false;
     let mut previous_host = false;
+    // A quiet run applies the saved Wake-on-LAN choice; an update that did not ask leaves the
+    // adapters as they are, as an update from the console does.
+    let mut apply_wake = true;
     if !args.quiet {
         // A side-by-side installation is never converted without saying so.
         if found.installed_side_by_side() {
@@ -574,35 +578,46 @@ fn run_install(args: &Arguments) -> i32 {
             || (!side_by_side
                 && (!found.other_hosts().is_empty() || !found.other_services.is_empty()));
         let choosable = args.install_dir.is_none() && detect::folder_choosable(&found);
+        let every_page = questions::Pages::all(args.usbip_driver, args.wake_on_lan);
+        let mut updating;
+        let mut pages;
         loop {
-            let mut text = detect::summary(
-                &found,
-                &folder,
-                side_by_side,
-                install::updates_in_place(&found, &folder),
-            );
-            if streaming {
-                text.push_str("\n\nRubylight is streaming. Installing ends the stream and closes games started from Moonlight; connect again when setup has finished.");
-            } else if previous_host {
-                text.push_str("\n\nA streaming host is already installed on this PC. Setup stops it, so any stream it is serving ends and games started from it close; connect again when setup has finished.");
+            updating = install::updates_in_place(&found, &folder);
+            pages = if updating {
+                every_page.unanswered(&install::profile())
+            } else {
+                every_page
+            };
+            let mut text = detect::summary(&found, &folder, side_by_side, updating);
+            if let Some(streams) = questions::streams(streaming, updating, previous_host) {
+                text.push_str("\n\n");
+                text.push_str(streams);
             }
+            // One second button: an installation in place has no folder to change.
+            let options = !choosable && pages != every_page;
             let choice = ui::ask(
                 TITLE,
-                &format!("Install Rubylight {}", env!("CARGO_PKG_VERSION")),
+                &questions::heading(updating),
                 &text,
-                if args.usbip_driver.is_none() || args.wake_on_lan.is_none() {
+                if pages.any() {
                     "Next"
                 } else {
-                    "Install Rubylight"
+                    questions::start(updating)
                 },
-                choosable.then_some("Change folder…"),
+                if choosable {
+                    Some("Change folder…")
+                } else {
+                    options.then_some(questions::CHANGE_OPTIONS)
+                },
                 (!args.no_gamepad_driver).then_some((
                     "Install the virtual gamepad driver for controllers",
                     gamepad_driver,
                 )),
             );
             gamepad_driver = !args.no_gamepad_driver && choice.checked;
-            if choice.other {
+            if choice.other && options {
+                pages = every_page;
+            } else if choice.other {
                 if let Some(picked) = ui::pick_folder("Choose where to install Rubylight", &folder)
                 {
                     if system::local_drive(&picked) {
@@ -615,22 +630,21 @@ fn run_install(args: &Arguments) -> i32 {
                     }
                 }
                 continue;
-            }
-            if !choice.accepted {
+            } else if !choice.accepted {
                 return 1223;
             }
             end_streams |= streaming || previous_host;
             break;
         }
-        if args.usbip_driver.is_none() {
+        if pages.usbip {
             let choice = ui::ask(
                 TITLE,
                 "Steam Deck and DualSense USB audio and haptics",
                 "The bundled usbip-win2 driver enables native Steam Deck controllers and DualSense USB audio for waveform haptics. A compatible client is required.\n\nInstalling it can reconnect USB devices and require a Windows restart. Setup never restarts Windows automatically. Existing USB/IP installations are kept, and this shared driver remains installed when Rubylight is removed.",
-                if args.wake_on_lan.is_none() {
+                if pages.wake {
                     "Next"
                 } else {
-                    "Install Rubylight"
+                    questions::start(updating)
                 },
                 None,
                 Some(("Install USB audio and haptics support", usbip_driver)),
@@ -640,7 +654,8 @@ fn run_install(args: &Arguments) -> i32 {
             }
             usbip_driver = choice.checked;
         }
-        if args.wake_on_lan.is_none() {
+        apply_wake = pages.wake || args.wake_on_lan.is_some();
+        if pages.wake {
             let adapters = wake::adapters().unwrap_or_else(|error| {
                 log::line(format!(
                     "note: the network adapters could not be listed: {error:#}"
@@ -651,7 +666,7 @@ fn run_install(args: &Arguments) -> i32 {
                 TITLE,
                 "Wake this PC from a client",
                 &wake::question(&adapters),
-                "Install Rubylight",
+                questions::start(updating),
                 None,
                 Some(("Turn on Wake-on-LAN", wake_on_lan)),
             );
@@ -695,7 +710,7 @@ fn run_install(args: &Arguments) -> i32 {
     }
     match result {
         Ok(mut outcome) => {
-            if wake_on_lan {
+            if wake_on_lan && apply_wake {
                 wake_on_lan_notes(&outcome.install, &mut outcome.notes);
             }
             if let Err(error) = wake::remember(&install::profile(), wake_on_lan) {

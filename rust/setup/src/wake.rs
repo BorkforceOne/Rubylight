@@ -17,12 +17,12 @@ const APPLY_TIMEOUT: Duration = Duration::from_secs(300);
 const ADAPTERS_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn selected(profile: &Path, explicit: Option<bool>) -> bool {
-    explicit.unwrap_or_else(|| {
-        std::fs::read(profile.join(CHOICE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|choice| choice["enabled"] == true)
-    })
+    explicit.or_else(|| remembered(profile)).unwrap_or(false)
+}
+
+/// The answer an earlier run saved; `None` when there is none to read.
+pub fn remembered(profile: &Path) -> Option<bool> {
+    crate::usbip::remembered_choice(profile, CHOICE)
 }
 
 pub fn remember(profile: &Path, enabled: bool) -> Result<()> {
