@@ -34,6 +34,7 @@ use windows::{
 };
 
 mod adapters;
+pub mod ahead;
 mod amd_direct;
 mod app_window;
 mod bridge;

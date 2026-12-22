@@ -91,6 +91,7 @@ pub fn prepare_stream(
 ) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
     // No GPU device may be older than the display this makes, not even an earlier launch's.
+    // `create_display` waits for those that are still in the driver.
     butterpollo_win_graphics::capture::prepared::release();
     if let Some(target) = configured_window(config)? {
         configured_window_open(&target)?;
@@ -172,6 +173,12 @@ impl Drop for RemoteMonitorRollback<'_> {
             crate::remote_display::disconnect(self.host, Some(self.client));
         }
     }
+}
+
+/// Whether preparing this stream can make a display arrive: a virtual one, a remote monitor, or a
+/// physical one that was off. A stream that joins a display, or shows one that is on, makes none.
+fn display_arrives(virtual_mode: bool, remote: bool, activates: bool, joined: bool) -> bool {
+    !joined && (virtual_mode || remote || activates)
 }
 
 impl Prepared {
@@ -337,6 +344,21 @@ impl Prepared {
         };
         let ((width, height), rate, display_hdr) =
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
+        let activates = !virtual_mode
+            && !joining_physical
+            && launch.role != Role::RemoteMonitor
+            && matches!(
+                config.get("dd_configuration_option", "verify_only"),
+                "ensure_active" | "ensure_primary" | "ensure_only_display"
+            );
+        if display_arrives(
+            virtual_mode,
+            launch.role == Role::RemoteMonitor,
+            activates,
+            joined_any,
+        ) {
+            crate::stream::first_picture::wait_for_older_devices(h, launch);
+        }
         let remote_before = if launch.role == Role::RemoteMonitor {
             display::Snapshot::capture()
                 .inspect_err(|error| {
@@ -363,13 +385,7 @@ impl Prepared {
             client: &launch.client.uuid,
             armed: created_remote,
         };
-        let activation = if !virtual_mode
-            && !joining_physical
-            && retained.is_none()
-            && matches!(
-                config.get("dd_configuration_option", "verify_only"),
-                "ensure_active" | "ensure_primary" | "ensure_only_display"
-            ) {
+        let activation = if activates {
             display_arrangement::Activation::acquire(output)?
         } else {
             None
@@ -671,5 +687,36 @@ impl Prepared {
             .map(|p| hdr_profile::Lease::acquire(&prepared.output, p))
             .transpose()?;
         Ok((prepared, remote_rollback))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_arrives;
+
+    #[test]
+    fn only_a_display_that_arrives_waits_for_older_devices() {
+        assert!(display_arrives(true, false, false, false));
+        assert!(display_arrives(false, true, false, false));
+        assert!(display_arrives(false, false, true, false));
+        assert!(!display_arrives(false, false, false, false));
+        assert!(!display_arrives(true, false, false, true));
+    }
+
+    #[test]
+    fn older_devices_go_before_any_way_a_display_arrives() {
+        let source = include_str!("apply.rs").replace("\r\n", "\n");
+        let source = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let released = source.find("prepared::release();").unwrap();
+        assert!(released < source.find("Prepared::create(h, launch").unwrap());
+        let create = &source[source.find("fn create_display<'a>(").unwrap()..];
+        let waits = create.find("wait_for_older_devices(h, launch)").unwrap();
+        for makes in [
+            "remote_display::activate(",
+            "Activation::acquire(",
+            "Guard::new_virtual_options(",
+        ] {
+            assert!(waits < create.find(makes).unwrap(), "{makes}");
+        }
     }
 }
