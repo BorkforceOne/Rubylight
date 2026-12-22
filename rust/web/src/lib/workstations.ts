@@ -293,6 +293,8 @@ export interface WorkstationProvisioning {
   presentation_default: WorkstationPresentationDefault;
   applications: WorkstationApprovedApp[];
   shared_folders: WorkstationSharedFolder[];
+  /** Games in a Windows session of their own. The host leaves it out while it is off. */
+  background_games?: boolean;
   /** True when any host-returned application or shared folder ID exceeded 53-bit JS precision. */
   has_unsafe_ids?: boolean;
 }
@@ -1790,6 +1792,7 @@ export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | u
     presentation_default,
     applications,
     shared_folders,
+    ...(entry.background_games === true ? { background_games: true } : {}),
     ...(hasUnsafeIds || entry.has_unsafe_ids === true ? { has_unsafe_ids: true } : {}),
   };
 }
@@ -1808,6 +1811,7 @@ export function cloneProvisioning(source?: WorkstationProvisioning | null): Work
     presentation_default: base.presentation_default,
     applications: base.applications.map((app) => ({ ...app })),
     shared_folders: base.shared_folders.map((folder) => ({ ...folder })),
+    ...(base.background_games ? { background_games: true } : {}),
     ...(base.has_unsafe_ids ? { has_unsafe_ids: true } : {}),
   };
 }
@@ -1835,6 +1839,8 @@ export function serializeProvisioning(draft: WorkstationProvisioning): Workstati
       path: folder.path.trim(),
       read_only: folder.read_only === true,
     })),
+    // The game's sound needs the isolated output.
+    ...(draft.background_games === true && draft.playback === true ? { background_games: true } : {}),
   };
 }
 
@@ -1850,6 +1856,7 @@ export function provisioningEqual(a?: WorkstationProvisioning | null, b?: Workst
     left.port !== right.port ||
     left.playback !== right.playback ||
     left.microphone !== right.microphone ||
+    left.background_games !== right.background_games ||
     left.presentation_default !== right.presentation_default ||
     left.applications.length !== right.applications.length ||
     left.shared_folders.length !== right.shared_folders.length

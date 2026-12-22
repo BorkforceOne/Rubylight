@@ -417,6 +417,19 @@ test('Background games explain a blocked launch and show the saved helper choice
   }
 });
 
+test('Background games are off until chosen, survive a save and need isolated sound', () => {
+  const { normalizeStatus, cloneProvisioning, serializeProvisioning, provisioningEqual } = workstations;
+  const saved = (provisioning) =>
+    normalizeStatus({ enabled: true, provisioning, access: { revision: 1, profile: 'balanced', devices: [] } }).provisioning;
+  const off = saved({ enabled: true, port: 55421, playback: true });
+  assert.equal('background_games' in serializeProvisioning(off), false);
+  const on = saved({ enabled: true, port: 55421, playback: true, background_games: true });
+  assert.equal(serializeProvisioning(cloneProvisioning(on)).background_games, true);
+  assert.equal(provisioningEqual(on, off), false);
+  assert.equal('background_games' in serializeProvisioning({ ...on, playback: false }), false);
+  assert.equal(saved({ enabled: true, port: 55421, background_games: 'yes' }).background_games, undefined);
+});
+
 test('Background games show the PC owner who plays in the separate Windows session, and let them end it', () => {
   const panel = (raw) => {
     const status = workstations.normalizeStatus({
