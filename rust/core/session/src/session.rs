@@ -393,6 +393,8 @@ pub struct Session<P = (), A = ()> {
     /// Opt-in Wi-Fi radio keep-awake gap-fill interval in ms (0 = off, 2..=10 = active),
     /// initialized from RTSP ANNOUNCE and live-toggleable by Stream Doctor.
     wifi_keepawake_ms: AtomicU16,
+    /// The player has the game's picture read as HDR10 ([`Self::reads_hdr10`]).
+    reads_hdr10: AtomicBool,
     /// Wakes the active video/PyroWave transport thread immediately when `wifi_keepawake_ms`
     /// transitions from 0 to active mid-stream.
     keepawake_wake: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -546,6 +548,7 @@ impl<P, A> Session<P, A> {
             audio_redundancy_active: AtomicBool::new(audio_redundancy_active),
             audio_redundancy_sent_packets: AtomicU64::new(0),
             wifi_keepawake_ms: AtomicU16::new(wifi_keepawake_ms),
+            reads_hdr10: AtomicBool::new(false),
             keepawake_wake: std::sync::Mutex::new(None),
         })
     }

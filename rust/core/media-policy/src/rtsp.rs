@@ -129,6 +129,11 @@ pub struct Negotiated {
     /// that say so (`x-rl-video[0].dolbyVisionFullRange:1`).
     #[serde(default)]
     pub dolby_vision_full_range: bool,
+    /// The client asked for HDR10+ in its 10-bit packed 4:4:4 stream
+    /// (`x-rl-video[0].packed444Hdr10Plus:1`). Without it such a stream
+    /// carries static HDR10 only.
+    #[serde(default)]
+    pub packed_hdr10_plus: bool,
     /// The audio codec the client picked (`x-rl-audio.codec`, one
     /// `rubylight_protocol::audio_ext::CODEC_*` bit); 0 or 1 is Opus.
     #[serde(default)]
@@ -221,6 +226,7 @@ impl Default for Negotiated {
             mic_single_pkcs7: false,
             hdr_format: 0,
             dolby_vision_full_range: false,
+            packed_hdr10_plus: false,
             audio_codec: 0,
             ss_audio_codec_accept: None,
             audio_unchunked: false,
@@ -507,6 +513,10 @@ impl Negotiated {
         n.hdr_format = u8::try_from(get(rubylight_protocol::hdr::ANNOUNCE_ATTRIBUTE, 0)?)?;
         n.dolby_vision_full_range =
             get(rubylight_protocol::hdr::FULL_RANGE_ANNOUNCE_ATTRIBUTE, 0)? != 0;
+        n.packed_hdr10_plus = get(
+            rubylight_protocol::packed444::HDR10_PLUS_ANNOUNCE_ATTRIBUTE,
+            0,
+        )? != 0;
         n.audio_codec = u8::try_from(get(
             rubylight_protocol::audio_ext::CODEC_ANNOUNCE_ATTRIBUTE,
             0,

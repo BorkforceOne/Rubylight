@@ -11,6 +11,7 @@ pub mod audio_scope;
 pub mod auto_lock;
 pub mod background;
 pub mod browse;
+pub mod card_hdr;
 pub mod catalog;
 pub mod client_warnings;
 pub mod clipboard_image;

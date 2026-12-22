@@ -9,6 +9,7 @@ fn dolby_vision(t35: bool) -> Wanted {
         dolby_vision: true,
         hlg: false,
         full_range: false,
+        packed: None,
     }
 }
 
@@ -102,7 +103,7 @@ fn an_av1_dolby_vision_frame_omits_hdr10_plus_and_keeps_only_its_rpu_obu() {
     // Even if `Wanted::t35` is set manually alongside AV1 Dolby Vision, the
     // redundant HDR10+ T.35 OBU (0x003C) must never be prepended ahead of the
     // Dolby Vision RPU T.35 OBU (0x003B).
-    let mut slot = start(av1_dolby_vision(true), false, Some(&mut stats), &warnings);
+    let mut slot = start(av1_dolby_vision(true), Some(&mut stats), &warnings);
     sample(&mut slot, Some(&mut stats), &warnings);
     let dynamic = slot.as_deref_mut().unwrap();
     let measured = readout(6, 100, 700).frame_stats().unwrap();
@@ -233,6 +234,7 @@ fn hlg_streams_want_hdr_vivid_on_hevc_and_dolby_vision_8_4() {
         dolby_vision,
         hlg: true,
         full_range: false,
+        packed: None,
     };
     assert_eq!(wanted(&config(1, 2), &on), Some(hlg(true, false)));
     assert_eq!(wanted(&config(1, 2), &off), None);
@@ -261,7 +263,7 @@ fn a_dolby_vision_8_4_frame_carries_hdr_vivid_for_hlg_and_an_8_4_rpu() {
         full_range: false,
         ..dolby_vision(true)
     };
-    let mut slot = start(wanted, false, Some(&mut stats), &warnings);
+    let mut slot = start(wanted, Some(&mut stats), &warnings);
     sample(&mut slot, Some(&mut stats), &warnings);
     let dynamic = slot.as_deref_mut().unwrap();
     let measured = readout(6, 100, 700).frame_stats().unwrap();
@@ -355,7 +357,7 @@ fn dolby_vision_takes_each_sample_and_hdr10_plus_goes_first() {
         readout: Some(readout(6, 100, 700)),
         ..Default::default()
     };
-    let mut slot = start(dolby_vision(true), false, Some(&mut stats), &warnings);
+    let mut slot = start(dolby_vision(true), Some(&mut stats), &warnings);
     sample(&mut slot, Some(&mut stats), &warnings);
     let dynamic = slot.as_deref_mut().unwrap();
     let measured = readout(6, 100, 700).frame_stats().unwrap();
@@ -381,7 +383,7 @@ fn dolby_vision_without_statistics_goes_on_from_the_static_metadata_and_says_so(
     // An input without the statistics pass: HDR10+ off, RPUs from the
     // static values.
     let warnings = butterpollo_media_policy::RecordedWarnings::default();
-    let mut slot = start(dolby_vision(true), false, None::<&mut FakeStats>, &warnings);
+    let mut slot = start(dolby_vision(true), None::<&mut FakeStats>, &warnings);
     let dynamic = slot.as_deref_mut().expect("Dolby Vision went off");
     assert!(!dynamic.measuring && !dynamic.wanted.t35);
     let mut codes: Vec<_> = warnings.snapshot().into_iter().map(|w| w.code).collect();
@@ -398,7 +400,7 @@ fn dolby_vision_without_statistics_goes_on_from_the_static_metadata_and_says_so(
         readout: Some(readout(5, 200, 600)),
         ..Default::default()
     };
-    let mut slot = start(dolby_vision(true), false, Some(&mut stats), &warnings);
+    let mut slot = start(dolby_vision(true), Some(&mut stats), &warnings);
     sample(&mut slot, Some(&mut stats), &warnings);
     assert!(slot.as_ref().unwrap().dovi.as_ref().unwrap().measured());
     sample(&mut slot, Some(&mut stats), &warnings);
@@ -423,17 +425,27 @@ fn dolby_vision_without_statistics_goes_on_from_the_static_metadata_and_says_so(
 
 #[test]
 fn packed_444_never_carries_dolby_vision() {
-    let mut stats = FakeStats::default();
-    for t35 in [false, true] {
+    for (t35, packed, hdr10_plus) in [
+        (false, Packed::Static, false),
+        (true, Packed::Static, false),
+        (false, Packed::Hdr10Plus, false),
+        (true, Packed::Hdr10Plus, true),
+    ] {
+        let mut stats = FakeStats::default();
         let warnings = butterpollo_media_policy::RecordedWarnings::default();
-        let slot = start(dolby_vision(t35), true, Some(&mut stats), &warnings);
-        assert!(slot.is_none());
+        let wanted = Wanted {
+            packed: Some(packed),
+            ..dolby_vision(t35)
+        };
+        let slot = start(wanted, Some(&mut stats), &warnings);
+        assert_eq!(slot.is_some(), hdr10_plus);
+        assert!(slot.is_none_or(|dynamic| dynamic.dovi.is_none()));
+        assert_eq!(stats.enables, u32::from(hdr10_plus));
         let shown = warnings.snapshot();
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].code, "hdr_dolby_vision");
         assert!(shown[0].message.contains("packed 4:4:4"));
     }
-    assert_eq!(stats.enables, 0);
 }
 
 /// What the sender gets for one frame AMF returned as `units`
