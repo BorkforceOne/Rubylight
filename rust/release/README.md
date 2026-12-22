@@ -6,6 +6,7 @@ A release is a pushed tag:
 
 ```sh
 python rust/release/bump.py <version>   # versions, download links, a "## New in <version>" section
+python docs/media/wordmark.py            # the number in the logo of README.md, when it is a new 8.x
 # fill in "## New in <version>" in rust/RELEASE_NOTES.md, commit and push to main
 git push origin <commit>:refs/tags/v<version>   # the commit whose main run is green
 ```
