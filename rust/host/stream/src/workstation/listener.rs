@@ -361,7 +361,7 @@ fn finish_browser_driver(
     }
 }
 mod viewers;
-use viewers::{Audience, SharedFeeds, ViewerRelay, continue_viewers};
+use viewers::{Audience, SharedFeeds, ViewerBudget, ViewerRelay, continue_viewers};
 
 // A pending viewer can outlive its signaller. Until signalling has
 // resolved an exact, approved application there is no eligible track.
@@ -1704,6 +1704,7 @@ fn serve_loop_inner<
     let mut senders = Vec::<video::Sender>::new();
     let mut live_keys = Vec::<(u64, u64)>::new();
     let mut video_scratch = PacketScratch::default();
+    let mut viewer_budget = ViewerBudget::new(Instant::now());
     let mut deferred_input: VecDeque<(Route, Vec<u8>)> = VecDeque::new();
     let mut pending_input_bind = false;
     let mut transfer = None;
@@ -2345,22 +2346,6 @@ fn serve_loop_inner<
                 }
             }
             let ts = (start.elapsed().as_micros() * 90 / 1000) as u32;
-            let relay = ViewerRelay {
-                live: &engine.live,
-                auth_epoch: engine.auth_epoch.as_ref(),
-                owner_grant,
-                h,
-                services: services.as_ref(),
-                publisher: &m,
-            };
-            if let Some(feed) = workers[i].feed_mut()
-                && let Err(error) = relay.deliver(audience, feed, i, ts, &mut video_scratch)
-            {
-                if let Some(member) = member.as_mut() {
-                    keys.stop(member.transport(), CancelReason::Disconnected)?;
-                }
-                return Err(error);
-            }
             let auth_gate = VideoAuthGate::snapshot(engine.auth_epoch.as_ref(), owner_grant);
             {
                 let live = engine.live.lock().map_err(|_| Error::Unavailable)?;
@@ -2448,7 +2433,34 @@ fn serve_loop_inner<
                         return Err(Error::Denied);
                     }
                     tick.failed.push(i);
+                    // The window is retired below for the viewers too.
+                    continue;
                 }
+            }
+            // Viewers come after the owner and share a small allowance, so a slow
+            // viewer can't set the owner's pace.
+            let relay = ViewerRelay {
+                live: &engine.live,
+                auth_epoch: engine.auth_epoch.as_ref(),
+                owner_grant,
+                h,
+                services: services.as_ref(),
+                publisher: &m,
+            };
+            if let Some(feed) = workers[i].feed_mut()
+                && let Err(error) = relay.deliver(
+                    audience,
+                    feed,
+                    i,
+                    ts,
+                    &mut video_scratch,
+                    Some(&mut viewer_budget),
+                )
+            {
+                if let Some(member) = member.as_mut() {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                }
+                return Err(error);
             }
         }
         if !tick.failed.is_empty() {
