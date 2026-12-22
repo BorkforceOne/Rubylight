@@ -1085,6 +1085,10 @@ class Signing(unittest.TestCase):
         rollback = installer[installer.index('    } catch {\n        $failure = $_'):]
         for step in ("pnputil /remove-device", "Where-Object { $_ -notin $before }", "Remove-Trust $signer.Thumbprint", "Set-Problem"):
             self.assertIn(step, rollback)
+        # An update takes the pads' remembered devices off the old package before that package goes.
+        done = installer[installer.index('Set-ItemProperty $state Installed'):]
+        self.assertLess(done.index('if ($before | Where-Object { $_ -ne $ours }) { Remove-PadRecords }'),
+                        done.index('pnputil /delete-driver $other'))
         inx = (ROOT / 'rust/drivers/rubylight-vgamepad/rubylight_vgamepad.inx').read_text(encoding='utf-8')
         self.assertIn('$UMDFVERSION$', inx)
         self.assertNotIn('$UMDFCOINSTALLERVERSION$', inx)
