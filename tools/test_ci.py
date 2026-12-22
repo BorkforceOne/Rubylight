@@ -131,6 +131,34 @@ class Filters(unittest.TestCase):
                     for name in ('ios-deps.sh', *shared, *(ios_only if 'key: ios-' in line else ())):
                         self.assertIn(name, line, f'{wf_path}: {line}')
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the script with stand-ins for its tools')
+    def test_the_mac_media_libraries_answer_with_their_folder_alone_also_when_they_are_built(self):
+        # nightjar-macos.yml takes the folder from the script's output. Only a run without the cache builds here.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            tools = {name: 'echo "$0 $*"; echo progress >&2' for name in
+                     ('cmake', 'meson', 'ninja', 'pkg-config', 'make', 'patch', 'curl', 'clang')}
+            tools['shasum'] = 'cat >/dev/null; case "$*" in *--check*) ;; *) echo 0123456789abcdef ;; esac'
+            tools['tar'] = """echo unpacking
+while [ "$1" != -C ]; do shift; done
+for name in LICENSE.txt LICENSE.md COPYING COPYING.LGPLv2.1; do : > "$2/$name"; done
+printf '#!/bin/sh\necho configuring\n' > "$2/configure"
+chmod +x "$2"/configure"""
+            (tmp / 'bin').mkdir()
+            for name, body in tools.items():
+                (tmp / 'bin' / name).write_text(f'#!/bin/sh\n{body}\n', encoding='utf-8')
+                (tmp / 'bin' / name).chmod(0o755)
+            env = {**os.environ, 'PATH': f'{tmp / "bin"}{os.pathsep}{os.environ["PATH"]}', 'JOBS': '1'}
+            env.pop('NIGHTJAR_PYROWAVE_METAL', None)
+            script = ci.ROOT / 'client/protocol/desktop-media/macos-deps.sh'
+            run = lambda: subprocess.run(['bash', str(script), str(tmp / 'cache'), 'arm64'], env=env,
+                                         capture_output=True, text=True, check=True)
+            built, kept = run(), run()
+            self.assertIn('configuring', built.stderr)
+            self.assertEqual(kept.stderr, '')
+            for answer in (built, kept):
+                self.assertTrue((pathlib.Path(answer.stdout.removesuffix('\n')) / '.complete').is_file(), answer.stdout)
+
     def test_a_nightjar_release_shares_its_apple_library_caches(self):
         # Only a pull request, a manual run of ios.yml or macos.yml, and an earlier dry run fill these in
         # the nightjar repository. One key per library set lets release-apple.yml use what any of them built.
