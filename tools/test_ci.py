@@ -713,15 +713,16 @@ class Watch(unittest.TestCase):
         none = dict(name='DMG', conclusion='cancelled', steps=[])
         built = dict(name='gate', conclusion='success', steps=[{}])
 
-        def watch(lists, *jobs, name='Nightjar macOS'):
+        def watch(lists, *jobs, name='Nightjar macOS', heads=lambda: 'abc'):
             calls = []
 
             def gh(*args, check=True):
+                self.assertFalse(check and args[:2] == ('run', 'rerun'), 'a refused restart ends no wait')
                 calls.append(args)
                 if args[:2] == ('run', 'list'):
                     return (lists.pop(0) if len(lists) > 1 else lists[0]).replace('Nightjar macOS', name)
                 return json.dumps(dict(jobs=jobs)) if args[:2] == ('run', 'view') else ''
-            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
+            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', side_effect=lambda _: heads()), \
                     mock.patch.object(ci, 'branch_files', return_value=[]), mock.patch.object(ci.time, 'sleep'), \
                     contextlib.redirect_stdout(io.StringIO()):
                 code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--digest-lines', '0'])
@@ -732,6 +733,8 @@ class Watch(unittest.TestCase):
         self.assertEqual(watch([failed], none, dict(none, conclusion='failure', steps=[{}])), (1, 0))
         self.assertEqual(watch([failed], built, dict(none, steps=[{}])), (1, 0), 'stopped while it ran')
         self.assertEqual(watch([failed], built, none, name='Nightjar Windows'), (1, 0))
+        moved = iter(['abc', 'def'])
+        self.assertEqual(watch([failed], built, none, heads=lambda: next(moved)), (1, 0), "a newer commit's Macs go on")
 
     def test_a_question_outlives_a_short_outage_and_a_start_is_never_repeated(self):
         def answers(*items):

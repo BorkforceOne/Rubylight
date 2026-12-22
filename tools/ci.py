@@ -422,8 +422,12 @@ def main(argv=None):
         # main restarts such jobs by itself (retry-apple-runner.yml), a working branch does not.
         if latest and done and not args.no_wait and branch != 'main':
             lacking = [r for r in latest.values() if restarted.get(r['databaseId'], 0) < 3 and only_lacked_a_machine(r)]
+            # A branch has one Mac run at a time: an old commit's jobs would stop those of a newer one.
+            if lacking and remote_head(branch) != sha:
+                lacking = []
             for r in lacking:
-                gh('run', 'rerun', str(r['databaseId']), '--failed')
+                # Refused, or already waiting because somebody else asked: the next look tells.
+                gh('run', 'rerun', str(r['databaseId']), '--failed', check=False)
                 restarted[r['databaseId']] = restarted.get(r['databaseId'], 0) + 1
                 say(f'  {r["workflowName"]}: GitHub had no Mac for it; its jobs wait again', flush=True)
             if lacking and time.monotonic() - started < args.timeout:
