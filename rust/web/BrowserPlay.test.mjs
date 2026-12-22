@@ -435,7 +435,7 @@ test('a start that was stopped cannot fail the one after it', async (t) => {
   socket.protocol = signalling.PROTOCOL;
   socket.onopen();
   receive({ type: 'authenticated' });
-  receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }] });
+  receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }], extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } } });
   const stream = await opening;
   const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
   const begin = (app) => stream.start(app, choice, { play: async () => {}, srcObject: null }, () => {});
