@@ -119,7 +119,7 @@ pub struct Host {
     /// Shared network/port-mapping state for browser guests.
     pub guest_net: Arc<crate::webrtc_bridge::GuestNetworkState>,
     /// Installed WebRTC web-service implementation (`butterpollo_webrtc::WebRtcRuntime`).
-    webrtc_service: Mutex<Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>>>,
+    pub(crate) webrtc_service: Mutex<Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>>>,
     /// Paired devices joining another device's game as guests (`multiclient`).
     pub device_guests: crate::multiclient::DeviceGuests,
     /// Invites to play over the internet (`invites`).
