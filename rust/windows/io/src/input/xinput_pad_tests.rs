@@ -1,7 +1,7 @@
 //! The parts of an XInput pad that need no driver: what is sent, and which pads there may be.
 
 use super::*;
-use crate::input::gamepad_backend;
+use crate::input::{Event, gamepad_backend, gamepad_thread::GamepadThread, gamepads::Gamepads};
 
 #[test]
 fn moonlight_buttons_sticks_and_triggers_arrive_as_xinput_has_them() {
@@ -189,8 +189,122 @@ fn a_controller_that_leaves_while_its_pad_starts_frees_its_player() {
         client.unplug(slot);
     }
     for thread in client.leaving.drain(..) {
-        assert!(thread.join().unwrap().is_err());
+        thread.join().unwrap();
     }
+}
+
+/// A pad nobody took in must not stay plugged in and keep a player's number, whether it had
+/// started just before its controller left or just after.
+#[test]
+fn a_pad_whose_controller_left_is_unplugged_at_once() {
+    let _alone = players_alone();
+    let sent: Arc<Mutex<Vec<Submit>>> = Arc::default();
+    let late = Arc::new(AtomicBool::new(false));
+    let mut client = client({
+        let (sent, late) = (sent.clone(), late.clone());
+        move |_, cancelled| {
+            if late.load(Ordering::Acquire) {
+                // Its last look at `cancelled` came too early.
+                wait_until(Instant::now() + SOON, || {
+                    cancelled.load(Ordering::Acquire).then_some(())
+                });
+            }
+            Ok(Box::new(Recorded(sent.clone())))
+        }
+    });
+    // This test and `plug` hold the list, and each pad that is plugged in.
+    let plugged = || Arc::strong_count(&sent) - 2;
+    client.plug(0).unwrap();
+    let finished = wait_until(Instant::now() + SOON, || match client.pads.get(&0) {
+        Some(Place::Starting(starting)) if starting.thread.is_finished() => Some(()),
+        _ => None,
+    });
+    assert!(finished.is_some());
+    assert_eq!(plugged(), 1);
+    client.unplug(0);
+    assert_eq!(plugged(), 0, "started just before");
+
+    late.store(true, Ordering::Release);
+    client.plug(0).unwrap();
+    client.unplug(0);
+    // Nothing asks the client again.
+    let gone = wait_until(Instant::now() + SOON, || {
+        let ended = client.leaving.iter().all(JoinHandle::is_finished);
+        (ended && plugged() == 0).then_some(())
+    });
+    assert!(gone.is_some(), "started just after");
+}
+
+/// The gamepad thread over pads that start as `plug` says.
+fn thread(
+    plug: impl Fn(u8, &AtomicBool) -> Result<Box<dyn Device>> + Clone + Send + Sync + 'static,
+    warnings: Arc<butterpollo_session::session::Warnings>,
+) -> GamepadThread {
+    let open = move || Ok(Gamepads::on_xinput(client(plug.clone())));
+    GamepadThread::spawn_reported(open, warnings).unwrap()
+}
+
+fn arrival(id: u8) -> Event {
+    Event::Arrival {
+        id,
+        kind: 1,
+        capabilities: 0,
+        buttons: 0,
+    }
+}
+
+/// A game may look for controllers only once, as it starts.
+#[test]
+fn a_launch_waits_until_games_can_see_the_pad_and_no_other_pad_does() {
+    let _alone = players_alone();
+    let go = Arc::new(AtomicBool::new(false));
+    let pads = thread(
+        {
+            let go = go.clone();
+            move |player, cancelled| {
+                wait_until(Instant::now() + 4 * SOON, || {
+                    let done = player != 0
+                        || go.load(Ordering::Acquire)
+                        || cancelled.load(Ordering::Acquire);
+                    done.then_some(())
+                });
+                Ok(Box::new(Recorded(Arc::default())))
+            }
+        },
+        Default::default(),
+    );
+    pads.send(arrival(0));
+    pads.send(arrival(1));
+    assert!(pads.wait_ready(0b10, SOON), "the slow pad held it up");
+    assert!(!pads.wait_ready(0b01, Duration::from_millis(200)));
+    go.store(true, Ordering::Release);
+    assert!(pads.wait_ready(0b11, SOON));
+}
+
+#[test]
+fn a_launch_hears_why_a_pad_did_not_start() {
+    let _alone = players_alone();
+    let told = |warnings: &butterpollo_session::session::Warnings| {
+        wait_until(Instant::now() + SOON, || {
+            let warnings = warnings.snapshot();
+            let warning = warnings
+                .iter()
+                .find(|warning| warning.code == "input_gamepad_injection")?;
+            warning.message.contains("(Code 52)").then_some(())
+        })
+        .is_some()
+    };
+    let warnings: Arc<butterpollo_session::session::Warnings> = Arc::default();
+    let pads = thread(|_, _| bail!("no driver (Code 52)"), warnings.clone());
+    pads.send(arrival(0));
+    assert!(told(&warnings));
+    assert!(!pads.wait_ready(1, Duration::from_millis(100)));
+    // The next launch of the same client, while the pad isn't tried again.
+    let warnings: Arc<butterpollo_session::session::Warnings> = Arc::default();
+    pads.set_warnings(warnings.clone());
+    pads.send(arrival(0));
+    assert!(told(&warnings));
+    assert!(!pads.wait_ready(1, Duration::from_millis(100)));
 }
 
 /// The pads ask again for a device that is gone, so a failed start has to look like one: after

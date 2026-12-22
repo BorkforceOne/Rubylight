@@ -1,0 +1,1 @@
+- **Nintendo controllers in browser play can go by their letters.** The play page's menu has **Nintendo button layout** when you use one: it swaps A and B, and X and Y, as in Nightjar.

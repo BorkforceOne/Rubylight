@@ -23,6 +23,7 @@ function reserveFreePort() {
 async function startViteServer(root, extraPlugins = []) {
   const { createServer } = await import('vite');
   const { svelte } = await import('@sveltejs/vite-plugin-svelte');
+  const { texts } = await import('./i18n/plugin.mjs');
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rubylight-vite-'));
   let cleaned = false;
   const cleanup = () => {
@@ -41,7 +42,7 @@ async function startViteServer(root, extraPlugins = []) {
       root,
       configFile: false,
       cacheDir,
-      plugins: [svelte(), ...extraPlugins],
+      plugins: [texts(), svelte(), ...extraPlugins],
       server: { host: '127.0.0.1', port, strictPort: false, hmr: false },
     });
     await server.listen();

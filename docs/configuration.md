@@ -31,7 +31,7 @@ A game in **Games** and a device in **Devices** can override many of these setti
 
 ### Find and review settings
 
-Type in **Search settings**: the page shows the matching settings themselves, so you can change them right there. **Open** beside a tab's results goes to that tab. Search includes settings hidden by another choice and configuration keys. Each hidden result explains when it applies. For example, search `amd_quality` to change AMD quality while keeping **Video encoder** on **Automatic**; the value applies whenever Automatic selects AMF. Changing the encoder is not required just to find its options.
+Type in **Search settings**: the page shows the matching settings themselves, so you can change them right there. **Open** beside a tab's results goes to that tab. Search includes settings hidden by another choice, configuration keys and the words people use elsewhere, such as "dummy plug" or "turn off monitor". Each hidden result explains when it applies. For example, search `amd_quality` to change AMD quality while keeping **Video encoder** on **Automatic**; the value applies whenever Automatic selects AMF. Changing the encoder is not required just to find its options.
 
 Use **Review changes** to see pending edits across all tabs, including settings hidden after another edit. If saving is blocked by an invalid value, **Review errors** opens the fields to correct. Switching tabs or clearing the search keeps your edits. **Reset to default** removes the saved override when you save; **Undo** restores the value from before the edit. **Customized only**, beside the settings, lists only the settings that differ from their defaults.
 
@@ -1227,7 +1227,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | **Name and language: PC name** | `sunshine_name` | empty | Name your devices see. Leave empty to use the Windows computer name. |
-| Name and language: Couch menu language | `locale` | `en` (English) | Language of the couch menu you open during a stream. This console is in English only. |
+| Name and language: Couch menu language | `locale` | `en` (English) | Language of the couch menu you open during a stream. |
 | Updates: Automatic updates | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
 | Updates: Update check frequency | `update_check_interval` | `3600` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |

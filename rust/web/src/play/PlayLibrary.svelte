@@ -11,12 +11,15 @@
     apps,
     covers,
     loading,
+    locked = '',
     onstart,
   }: {
     apps: readonly AppEntry[];
     /** Covers loaded so far, by app id, as `data:` URLs. */
     covers: Readonly<Record<string, string>>;
     loading: boolean;
+    /** Why this device may start no game; empty when it may. */
+    locked?: string;
     onstart: (app: AppEntry, gesture?: boolean) => void;
   } = $props();
 
@@ -46,9 +49,13 @@
       <h1>No games yet</h1>
       <p class="state">Add them in the Rubylight console on your PC.</p>
     {:else}
-      <p class="state" class:running={focused.running}>
-        {#if focused.running}<span class="dot" aria-hidden="true"></span>Running on the PC{:else}Ready to play{/if}
-      </p>
+      {#if locked}
+        <p class="locked" role="status">{locked}</p>
+      {:else}
+        <p class="state" class:running={focused.running}>
+          {#if focused.running}<span class="dot" aria-hidden="true"></span>Running on the PC{:else}Ready to play{/if}
+        </p>
+      {/if}
       <h1>{focused.title}</h1>
     {/if}
   </header>
@@ -64,8 +71,9 @@
         <button
           class="tile"
           data-nav
+          aria-disabled={locked ? 'true' : undefined}
           aria-label={app.running ? `${app.title}, running` : app.title}
-          onclick={(event) => onstart(app, event.isTrusted)}
+          onclick={(event) => !locked && onstart(app, event.isTrusted)}
           onfocus={() => (focusedId = app.id)}
           onpointerenter={() => (focusedId = app.id)}
         >
@@ -144,6 +152,16 @@
     color: var(--media-idle);
     font-size: 0.8em;
     font-weight: var(--weight-semibold);
+  }
+  .locked {
+    max-width: 40em;
+    margin: 0;
+    color: var(--media-ink-2);
+    font-size: 0.85em;
+    line-height: var(--leading-snug);
+  }
+  .tile[aria-disabled='true'] {
+    cursor: default;
   }
   .running {
     color: var(--media-ok);

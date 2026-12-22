@@ -97,14 +97,17 @@ class Report(unittest.TestCase):
             self.assertEqual(report.finish(), 1)
             self.assertIn(r'a \| b', (report.folder / 'result.md').read_text(encoding='utf-8'))
 
-    def test_a_windows_without_xinput_fails_unless_a_run_by_hand_leaves_it_out(self):
+    def test_a_windows_without_xinput_fails_or_is_listed_as_not_tested(self):
         name = 'Update: XInput shows the controller to games'
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), patch('builtins.print') as said:
-            os.environ.pop('GITHUB_STEP_SUMMARY', None)
+            summary = pathlib.Path(folder) / 'summary.md'
+            os.environ['GITHUB_STEP_SUMMARY'] = str(summary)
             there, missing = pathlib.Path(folder) / 'xinputhid.inf', pathlib.Path(folder) / 'xinput1_4.dll'
             there.touch()
             for without, files, can, rows, code in (
                     (False, (there, there), True, [], 0),
+                    # The option hides nothing once the files are there.
+                    (True, (there, there), True, [], 0),
                     (False, (there, missing), False, [(name, False)], 1),
                     (True, (there, missing), False, [(name, None)], 0)):
                 report = du.Report(pathlib.Path(folder) / 'evidence')
@@ -115,6 +118,7 @@ class Report(unittest.TestCase):
                 self.assertTrue(all(str(missing) in row[2] and str(there) not in row[2] for row in report.rows))
                 if rows == [(name, None)]:
                     self.assertEqual(report.finish(), 1, 'a run that only left something out')
+                    self.assertIn(f'**{name}: NOT TESTED: this Windows lacks {missing}**', summary.read_text(encoding='utf-8'))
                     self.assertIn('| ⚠️ |', (report.folder / 'result.md').read_text(encoding='utf-8'))
                     self.assertTrue(any('::warning::NOT TESTED' in str(call) for call in said.call_args_list))
                 report.check('something else', True)
@@ -127,6 +131,16 @@ class Report(unittest.TestCase):
                                   env={**env, **extra}, capture_output=True, text=True)
             self.assertEqual(done.returncode, 2, done.stderr)
             self.assertIn('only a GitHub-hosted Windows runner', done.stderr)
+
+    def test_the_part_for_a_real_pc_only_reads_input_and_cannot_leave_xinput_out(self):
+        source = (ROOT / 'rust/release/driver_update.py').read_text(encoding='utf-8')
+        body = source.split('def input_only(test):')[1].split('\ndef ')[0]
+        for word in ('run_setup', 'pnputil', 'as_system', 'StandardUser', 'stand_in'):
+            self.assertNotIn(word, body)
+        done = subprocess.run([sys.executable, str(ROOT / 'rust/release/driver_update.py'), 'input', '--candidate', '.',
+                               '--without-xinput'], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn('XInput is what it is for', done.stderr)
 
 
 class CutOff(unittest.TestCase):
@@ -315,17 +329,13 @@ class Workflows(unittest.TestCase):
         self.assertIn('gh release download v${{ matrix.old }} ', runs)
         self.assertIn('--old old/rubylight-setup-${{ matrix.old }}.exe', runs)
 
-    def test_only_a_run_by_hand_can_leave_xinput_out(self):
-        flow = workflow(WORKFLOW)
-        inputs = flow[True]  # YAML reads the key `on` as true.
-        self.assertIs(inputs['workflow_dispatch']['inputs']['without_xinput']['default'], False)
-        self.assertNotIn('without_xinput', inputs['workflow_call']['inputs'])
-        call = workflow('.github/workflows/rust-windows.yml')['jobs']['driver-update']
-        self.assertEqual(list(call['with']), ['run'])
-        steps = [step['run'] for step in flow['jobs']['test']['steps'] if 'driver_update.py' in step.get('run', '')]
-        self.assertEqual(len(steps), 2)
+    def test_the_workflow_lists_xinput_as_not_tested_and_the_release_proves_it(self):
+        steps = [step['run'] for step in workflow(WORKFLOW)['jobs']['test']['steps'] if 'driver_update.py' in step.get('run', '')]
+        self.assertEqual([step.split()[2] for step in steps], ['update', 'fresh'])
         for step in steps:
-            self.assertIn("${{ inputs.without_xinput && '--without-xinput' || '' }}", step)
+            self.assertTrue(step.endswith(' --without-xinput'), step)
+        skill = (ROOT / '.agents/skills/release-prep/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('python rust/release/driver_update.py input --candidate candidate', skill)
 
     def test_a_run_whose_parts_were_skipped_does_not_end_green(self):
         job = workflow(WORKFLOW)['jobs']['result']

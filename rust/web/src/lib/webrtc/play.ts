@@ -179,7 +179,11 @@ async function opened(url: string): Promise<{ sig: Signalling; nonce: string }> 
 export class PlayStream extends ConsoleStream {
   gatewayName = '';
   private pad: RTCDataChannel | null = null;
-  private pads = new Pads();
+  /** Which pads, by id, send A for B and X for Y. */
+  flipsFaces: (id: string) => boolean = () => false;
+  private pads = new Pads((id) => this.flipsFaces(id));
+  /** The controller drawn over the picture, which comes and goes apart from the browser's own. */
+  private screenPad = new Pads();
 
   /** Signs in with saved credentials; rejects with the host's code, such as `authentication-failed`. */
   static async signIn(credentials: Credentials, url = playSignalUrl(location)): Promise<PlayStream> {
@@ -260,7 +264,8 @@ export class PlayStream extends ConsoleStream {
 
   protected override opened(pc: RTCPeerConnection) {
     this.pad = null;
-    this.pads = new Pads();
+    this.pads = new Pads((id) => this.flipsFaces(id));
+    this.screenPad = new Pads();
     super.opened(pc);
   }
 
@@ -274,7 +279,7 @@ export class PlayStream extends ConsoleStream {
 
   protected override releaseExtra() {
     if (this.control?.readyState !== 'open') return;
-    for (const message of this.pads.release()) this.control.send(JSON.stringify(message));
+    for (const message of [...this.pads.release(), ...this.screenPad.release()]) this.control.send(JSON.stringify(message));
   }
 
   /** An earlier pad state has not left the browser yet: another would only wait behind it. */
@@ -284,8 +289,17 @@ export class PlayStream extends ConsoleStream {
 
   /** Sends what changed on this browser's pads; `idle` sends them as let go, for the menu. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
+    this.sendPads(this.pads, pads, now, idle);
+  }
+
+  /** The on-screen controller as it is now; null takes it away. */
+  sendScreenPad(pad: PadSnapshot | null, now: number) {
+    this.sendPads(this.screenPad, [pad], now, false);
+  }
+
+  private sendPads(known: Pads, pads: readonly (PadSnapshot | null)[], now: number, idle: boolean) {
     if (this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
-    const { control, gamepad } = this.pads.poll(pads, now, idle);
+    const { control, gamepad } = known.poll(pads, now, idle);
     for (const message of control) this.control.send(JSON.stringify(message));
     for (const message of gamepad) this.pad.send(JSON.stringify(message));
   }

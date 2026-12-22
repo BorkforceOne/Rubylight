@@ -291,7 +291,7 @@
     }
   }
 
-  async function start(app: AppEntry, replace = false) {
+  async function start(app: AppEntry, quits?: string) {
     const current = stream;
     if (!current || !video || !choice || phase !== 'ready') return;
     error = '';
@@ -310,7 +310,7 @@
       current.requestCursorShapes(false, false);
     }
     // Called before the first await: `video.play()` needs the click's user gesture in Safari.
-    const started = current.start(app.id, choice, video, (text) => (status = text), replace);
+    const started = current.start(app.id, choice, video, (text) => (status = text), { quits });
     try {
       await started;
       if (stream !== current || phase !== 'starting') return;
@@ -325,13 +325,13 @@
       await refreshApps();
       const running = inTheWay(cause, apps, app);
       if (!running || gone || stream !== current || phase !== 'ready') return;
-      const quits = await confirm({
+      const agreed = await confirm({
         title: `Quit ${running.title} and start ${app.title}?`,
         message: 'The game quits on this PC and every stream ends. Unsaved progress may be lost.',
         confirm: 'Quit and start',
         danger: true,
       });
-      if (quits && !gone && stream === current) void start(app, true);
+      if (agreed && !gone && stream === current) void start(app, running.id);
     }
   }
 

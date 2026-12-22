@@ -160,7 +160,15 @@ pub(super) fn run<P: Pads>(
     // and the driver's recent refusals of the pads' handle (#138).
     let mut setup = Vec::new();
     let mut losses = Losses::default();
+    // Arrived controllers whose pad games can't see yet, and the failed start told last.
+    let mut waiting = 0u16;
+    let mut told = None;
     let stopping = || shared.stop.load(Ordering::Acquire);
+    let now_ready = |controllers: u16| {
+        shared.ready.fetch_or(controllers, Ordering::Release);
+        drop(shared.queue.lock());
+        shared.wake.notify_all();
+    };
     let sync_warnings = |pads_now: &mut P, synced: &mut u64| {
         if shared.warnings_version.load(Ordering::Acquire) != *synced {
             let current_warnings = {
@@ -464,6 +472,11 @@ pub(super) fn run<P: Pads>(
             match applied {
                 Err(error) => {
                     tracing::warn!(error = %format!("{error:#}"), "controller input failed");
+                    if let Some((at, why)) = pads_now.start_failure() {
+                        told = Some(at);
+                        tell_start_failure(shared, &why);
+                        continue;
+                    }
                     shared.warnings.lock().unwrap().event("input_gamepad_injection", "Controller input failed; some controls may not work. Check the selected gamepad profile and virtual driver.", butterpollo_session::session::EVENT_PERIOD);
                 }
                 Ok(()) => {
@@ -481,9 +494,16 @@ pub(super) fn run<P: Pads>(
                             shared
                                 .prepared_vhf_xbox
                                 .store(pads_now.vhf_xbox_pads(), Ordering::Release);
-                            shared.ready.fetch_or(1 << *id, Ordering::Release);
-                            drop(shared.queue.lock());
-                            shared.wake.notify_all();
+                            // A pad that starts aside is ready when games can see it.
+                            let bit = 1u16 << *id;
+                            if pads_now.unstarted() & bit != 0 {
+                                waiting |= bit;
+                                // A new launch hears of an older failure too.
+                                told = None;
+                            } else {
+                                waiting &= !bit;
+                                now_ready(bit);
+                            }
                         }
                         Event::Controller { id, active, .. } => {
                             let bit = if *id < 16 { 1u16 << *id } else { 0 };
@@ -566,6 +586,21 @@ pub(super) fn run<P: Pads>(
                 .store(pads.steam_pads(), Ordering::Release);
             let feedback = pads.feedback();
             let drained = pads.feedback_drained();
+            // The poll above took in the pads that started aside meanwhile.
+            waiting &= known_controllers;
+            if waiting != 0 {
+                let there = waiting & !pads.unstarted();
+                if there != 0 {
+                    waiting &= !there;
+                    now_ready(there);
+                }
+                if let Some((at, why)) = pads.start_failure()
+                    && told != Some(at)
+                {
+                    told = Some(at);
+                    tell_start_failure(shared, &why);
+                }
+            }
             // Anchor the next poll deadline after `refresh()` and `feedback()` finish so a
             // stalled driver call (e.g. WUDFHost under CPU load) cannot leave `poll_at`
             // already expired and trigger back-to-back blocking polls with no cooldown.
@@ -627,6 +662,11 @@ pub(super) fn run<P: Pads>(
             send_steam(&mut steam);
         }
     }
+}
+
+/// Says why a controller's pad did not start. A launch that waits for it passes this on.
+fn tell_start_failure(shared: &Shared, why: &str) {
+    shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("The virtual controller did not start: {why}. Check Rubylight's gamepad driver or choose another controller type."), butterpollo_session::session::EVENT_PERIOD);
 }
 
 /// Drains buffered DualSense speaker and haptics frames from `pads` into `shared`
