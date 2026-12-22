@@ -5,7 +5,7 @@ use super::playback::PlaybackServer;
 use super::*;
 use crate::workstation::{
     clipboard::bridge::Bridge,
-    controllers::ControllerWatch,
+    controllers::WorkerDevices,
     identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
 use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
@@ -24,7 +24,7 @@ use windows::{
 
 pub(super) struct Routes {
     pub display: ChildDisplayPin,
-    devices: ControllerWatch,
+    devices: WorkerDevices,
     device_readback: Option<Instant>,
     clipboard: Bridge,
     leases: [u64; 5],
@@ -112,8 +112,12 @@ fn measure(worker: &PrivateWorker, factory: &mut impl WindowFactory) -> Result<(
 }
 
 impl Routes {
-    fn acquire(worker: &PrivateWorker, factory: &mut impl WindowFactory) -> Result<Self> {
-        let devices = ControllerWatch::acquire()
+    fn acquire(
+        worker: &PrivateWorker,
+        factory: &mut impl WindowFactory,
+        game: bool,
+    ) -> Result<Self> {
+        let devices = WorkerDevices::acquire(game)
             .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
         let display = ChildDisplayPin::desktop(&worker.identity)?;
         let clipboard = Bridge::new(&worker.identity)?;
@@ -411,7 +415,7 @@ impl Server {
         }
         if self.routes.is_none() {
             ensure!(matches!(request.body, Operation::Observe));
-            self.routes = Some(Routes::acquire(worker, &mut video.factory)?);
+            self.routes = Some(Routes::acquire(worker, &mut video.factory, self.game)?);
         }
         let observing = matches!(request.body, Operation::Observe);
         let watched = matches!(request.body, Operation::Clipboard);

@@ -5,7 +5,7 @@
 //! Raw handles and device paths stay private to the observing worker.
 
 mod watch;
-pub use watch::ControllerWatch;
+pub use watch::{ControllerWatch, WorkerDevices};
 
 use crate::process::current_session;
 use std::collections::BTreeMap;

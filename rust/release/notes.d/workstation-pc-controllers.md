@@ -1,0 +1,1 @@
+- **A controller at the PC no longer keeps Work closed or ends it.** Work refused to start while a controller was connected, and plugging in a controller, mouse or keyboard ended the session. Work and a game stream of the same PC can now run side by side.
