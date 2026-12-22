@@ -9,7 +9,7 @@
 //! configuration, records audio or changes Windows settings, and its success
 //! is not an authorization claim or product enablement.
 
-mod adapter;
+pub(super) mod adapter;
 mod child;
 mod properties;
 mod readback;

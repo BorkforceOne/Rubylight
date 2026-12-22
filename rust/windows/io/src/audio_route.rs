@@ -11,6 +11,7 @@ use std::{
 };
 use windows::Win32::Media::Audio::{ERole, eCapture};
 
+mod controller;
 mod format;
 pub mod hooks;
 mod journal;
@@ -540,6 +541,7 @@ impl Route {
                 .map(|pending| pending.replaced.clone())
                 .unwrap_or_default(),
             applied: selected.id.clone(),
+            taken_at: Some(std::time::SystemTime::now()),
             format: seeded_format,
             retired_formats: seeded_retired,
             capture_before: seed_capture_before(
@@ -705,7 +707,8 @@ impl Route {
         let mut journal = read_journal(&self.directory)?;
         // A device the user picked is restored after the stream.
         let all = all_endpoints();
-        if journal.adopt(&current, &all, &self.sink) {
+        let plugged_in = |id: &str| controller::plugged_in_before(id, std::time::SystemTime::now());
+        if journal.adopt(&current, &all, &self.sink, plugged_in) {
             tracing::info!(
                 devices = %device_names(&all, &journal.before),
                 "audio defaults to restore after the stream (console | multimedia | communications)"
