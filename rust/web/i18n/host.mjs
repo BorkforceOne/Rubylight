@@ -5,12 +5,13 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const RUST = fileURLToPath(new URL('../../', import.meta.url));
+/** `rust/build.ps1` builds the console in a copy of this folder and says where the sources are. */
+const RUST = process.env.RUBYLIGHT_RUST_SOURCES || fileURLToPath(new URL('../../', import.meta.url));
 
 /** Where the words of the console's API come from. Nightjar's API and log lines are not shown here. */
 const PLACES = [
-  'host/web/src/web.rs', 'host/web/src/web', 'host/web/src/web_sessions.rs',
-  'host/webrtc/src/guests.rs', 'host/webrtc/src/guests', 'host/webrtc/src/workstation.rs', 'host/webrtc/src/workstation',
+  'host/web/src/web.rs', 'host/web/src/web', 'host/stream/src/web_sessions.rs',
+  'host/webrtc/src/guests.rs', 'host/webrtc/src/guests', 'host/webrtc/src/workstation.rs',
   'host/webrtc/src/session/actor.rs', 'host/webrtc/src/server',
   'host/stream/src/nucleus', 'host/stream/src/steam.rs', 'host/stream/src/playnite.rs', 'host/stream/src/playnite',
   'host/stream/src/updater.rs', 'host/stream/src/updater', 'host/stream/src/telemetry.rs', 'host/stream/src/stream/dvr.rs',
@@ -21,7 +22,7 @@ const PLACES = [
   'host/stream/src/invites.rs', 'host/stream/src/session_actions.rs', 'host/stream/src/nvidia_component.rs',
   'host/stream/src/radeon_session.rs', 'host/stream/src/settings_backup.rs', 'host/stream/src/wake_relay.rs',
   'host/stream/src/webhooks.rs', 'host/stream/src/dvr_store.rs', 'host/stream/src/dvr_store', 'host/stream/src/quick_suspend.rs',
-  'host/stream/src/workstation', 'host/stream/src/coop.rs', 'host/stream/src/coop', 'host/stream/src/updates.rs',
+  'host/stream/src/workstation',
   'host/web/src/card_hdr.rs', 'host/stream/src/stream_tips.rs', 'host/stream/src/state/graphics_check.rs',
   '../client/protocol/native-api/src/mcp_ipc/assist/proposals.rs',
   'windows/io/src/nucleus/session.rs', 'windows/io/src/nucleus/session/launch.rs',
@@ -36,7 +37,7 @@ const WARNINGS = [
   'core/media-policy/src/audio_dsp/mod.rs', 'core/media-policy/src/display_policy.rs', 'host/src/server.rs',
   'host/stream/src/controller_sessions.rs', 'host/stream/src/dsu.rs', 'host/stream/src/game_settings.rs', 'host/stream/src/hub_store.rs',
   'host/stream/src/mic.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
-  'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs',
+  'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs', 'host/stream/src/session_history.rs',
   'host/stream/src/state/codec_probe.rs', 'host/stream/src/steamgriddb.rs', 'host/stream/src/stream/app_window.rs',
   'host/stream/src/stream/audio.rs', 'host/stream/src/stream/audio_haptics.rs', 'host/stream/src/stream/audio_sink.rs',
   'host/stream/src/stream/background.rs', 'host/stream/src/stream/capture.rs', 'host/stream/src/stream/capture_worker.rs',
@@ -56,7 +57,7 @@ const PARTS = new RegExp(`^(${[
   /the Steam Controller|the controller with the on-screen Steam Controller controls/,
   /neither the Rubylight VHF input driver nor .*|(it|the virtual touchpad) could not be plugged in: \{error\}/,
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
-  /Audio capture interrupted .*|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
+  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
 ].map((part) => part.source).join('|')})$`);
 const SKIP = /nucleus\/fake\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */
@@ -65,14 +66,9 @@ const NAMES = /library\/battlenet\.rs$/;
 const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*|You stopped it\.|It made way for a stream\..*|Rubylight was checking this PC's encoders\..*|Mandatory ASLR|Player \{value\}'s game instance)$/;
 const LOGGED = /(?:tracing::|log::)?\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|expect|todo)!?\s*\($/;
 
+/** Throws where a listed file is gone: its sentences would stay English and nobody would notice. */
 function files(path) {
-  let info;
-  try {
-    info = statSync(path);
-  } catch {
-    return [];
-  }
-  if (info.isFile()) return [path];
+  if (statSync(path).isFile()) return [path];
   return readdirSync(path).sort().flatMap((name) => files(join(path, name)));
 }
 
