@@ -235,9 +235,15 @@ pub(super) fn launch_with_environment(
         app.extra
             .insert("state-cmd".into(), serde_json::to_value(global)?);
     }
+    let fallback_mode = h
+        .config
+        .read()
+        .unwrap()
+        .get("fallback_mode", "1920x1080x60")
+        .to_owned();
     let mode: Vec<_> = args
         .get("mode")
-        .map_or("1920x1080x60", String::as_str)
+        .unwrap_or(&fallback_mode)
         .split('x')
         .collect();
     let (render_width, render_height) = butterpollo_media_policy::display_policy::render_dimensions(

@@ -136,6 +136,23 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
             bail!("dd_manual_resolution width must be 320-7680 and height 200-4320");
         }
     }
+    if changed("fallback_mode") {
+        // As a launch reads it, by lowercase x: a device that asks for no mode would fail to start.
+        let mode = next.values["fallback_mode"].trim();
+        let parts: Vec<_> = mode.split('x').collect();
+        let side = |text: &str| {
+            text.parse::<u32>()
+                .is_ok_and(|side| (64..=16384).contains(&side))
+        };
+        let valid = matches!(parts[..], [width, height, fps] if side(width)
+            && side(height)
+            && framegen::Rate::parse(fps).is_ok_and(|rate| rate.0 >= 1000));
+        if !valid {
+            bail!(
+                "fallback_mode must be WIDTHxHEIGHTxFPS (for example 1920x1080x60), 64 to 16384 pixels and 1 to 1000 fps"
+            );
+        }
+    }
     if changed("key_repeat_frequency")
         && !unquote(next.values["key_repeat_frequency"].trim())
             .trim()
@@ -305,6 +322,7 @@ mod tests {
             json!({"dd_manual_rotation": 270}),
             json!({"dd_manual_resolution": "2560x1440"}),
             json!({"dd_manual_refresh_rate": 59.94}),
+            json!({"fallback_mode": "3840x2160x59.94"}),
             json!({"dd_hdr_option": "force_on"}),
             json!({"frame_limiter_enable": "auto"}),
             json!({"controller": true}),
@@ -359,6 +377,10 @@ mod tests {
             json!({"key_repeat_frequency": 5000}),
             json!({"key_repeat_frequency": "NaN"}),
             json!({"nvenc_preset": 9}),
+            json!({"fallback_mode": "1920x1080"}),
+            json!({"fallback_mode": "1920X1080X60"}),
+            json!({"fallback_mode": "10x10x60"}),
+            json!({"fallback_mode": "1920x1080x0"}),
             json!({"library_recent_max_age_days": -1}),
         ] {
             assert!(saved(bad.clone()).is_err(), "expected refusal: {bad}");
