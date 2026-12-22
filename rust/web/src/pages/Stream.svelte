@@ -464,7 +464,7 @@
     {/if}
     {#if phase === 'idle'}
       <Panel title="Games" description="Connect to list them. One tab or browser streams at a time: connecting here takes over from another.">
-        <div><Button icon="play" onclick={connect}>Connect</Button></div>
+        <div><Button variant="primary" icon="play" onclick={connect}>Connect</Button></div>
       </Panel>
     {:else if phase === 'ready'}
       {#if choice}
@@ -577,7 +577,7 @@
   }
   .failure ul {
     margin: 0;
-    padding-left: 1.2em;
+    padding-inline-start: var(--space-5);
   }
   .picture {
     display: grid;
@@ -593,7 +593,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--inset);
     border-top: 1px solid var(--line);
   }
   .apps li:first-child {
