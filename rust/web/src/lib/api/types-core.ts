@@ -5,7 +5,7 @@ export interface Ok {
 }
 /** One line of what restoring a settings backup changes. */
 export interface BackupChange {
-  item: 'settings' | 'apps' | 'covers' | 'game_settings' | 'devices' | 'pairing' | 'credentials' | 'webhooks';
+  item: 'settings' | 'apps' | 'covers' | 'game_settings' | 'devices' | 'pairing' | 'credentials' | 'webhooks' | 'assistants';
   detail: string;
 }
 /** `POST /api/backup/inspect`: the checked upload's token and what restoring it changes. */

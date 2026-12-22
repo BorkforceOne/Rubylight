@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "SDL 游戏的 Xbox 兼容性",
     "sdl_gamepad_compatibility_desc": "让仅能识别 LT 和 RT 的旧版 SDL 游戏恢复对按键和摇杆的支持。退出并重新启动游戏以应用更改。",
     "sdl_gamepad_compatibility_details": "在自动模式下，如果启动游戏时已连接 1–4 个虚拟 Xbox One 或 Xbox Series 手柄，Rubylight 会禁用 SDL Raw Input。开启此选项也会对稍后连接的手柄生效。关闭则保留游戏的默认设置。明确指定的 SDL 输入设置优先。XInput 最多支持四个手柄，按键映射可能会改变。",
+    "stream_tips": "串流提示",
+    "stream_tips_desc": "多次串流丢失画面后，起始页会为该设备建议较低的码率。除非您选择，否则不会有任何更改。",
     "capture_gpu_priority": "为捕获使用高 GPU 优先级",
     "capture_gpu_priority_desc": "让捕获和颜色转换先于占满 GPU 的游戏执行。如果串流静止桌面时 GPU 占用很高或画面闪烁，请关闭此项。"
   },
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "MCP 紧急接管快捷键",
   "mcp_human_takeover_cooldown_ms": "MCP 人工接管冷却时间",
   "mcp_max_actions_per_sec": "MCP 每秒最大操作数",
-  "mcp_spectator_virtual_display": "MCP 优先使用隔离的 Spectator 虚拟显示器"
+  "mcp_spectator_virtual_display": "MCP 优先使用隔离的 Spectator 虚拟显示器",
+  "stream_tip": {
+    "title": "串流提示",
+    "switch": "切换到 {rate}",
+    "try": "试用 {rate}",
+    "back": "恢复为 {rate}",
+    "keep": "保留 {rate}",
+    "no": "不用了",
+    "why": "为什么？",
+    "why_title": "为什么有此提示？",
+    "side": "{rate} · 串流：{streams} 次 · {minutes} 分钟",
+    "lossy": "{percent} % 的秒数内丢失画面",
+    "done": "从下次串流起，{device} 将使用 {rate}。",
+    "undo": "撤消",
+    "loss": "最近 {streams} 次以 {rate} 串流到 {device} 时，有 {lost} 次丢失了画面。",
+    "missed": "{rate} 在 {device} 上未达到预期效果。要恢复为 {before} 吗？",
+    "source": "由此电脑根据设备报告的数据测得。未向任何地方发送数据。",
+    "promise": "此更改将从下次串流起限制 {device} 的码率。再玩几个晚上后，Rubylight 会检查是否有帮助。"
+  },
+  "mcp_troubleshooting_enabled": "允许 AI 助手查找串流问题"
 }
