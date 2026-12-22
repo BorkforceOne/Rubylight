@@ -1,6 +1,6 @@
 //! Remote client virtual-display topology layout persistence, snapshots, and activation.
 
-use crate::state::Shared;
+use crate::state::{Launch, Session, Shared};
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::{
     rtsp::Negotiated,
@@ -511,6 +511,20 @@ fn remember_placements(h: &Shared, clients: &[String]) {
     if let Err(error) = snapshot.save(&h.paired_path) {
         tracing::warn!(%error, "saving remembered remote monitor placement failed");
     }
+}
+
+/// Whether the device of the Remote Monitor stream `ended` has a newer one, running or starting.
+/// The host gave `ended` up as stuck in a driver then, and the monitor is the newer one's.
+pub(crate) fn has_newer_stream(h: &Shared, ended: &Session) -> bool {
+    let of_device = |launch: &Launch| {
+        launch.role == Role::RemoteMonitor && launch.client.uuid == ended.launch.client.uuid
+    };
+    let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+    sessions.pending.values().any(|p| p.live() && of_device(p))
+        || sessions
+            .active
+            .values()
+            .any(|s| s.launch.id != ended.launch.id && !s.stopping() && of_device(&s.launch))
 }
 
 pub fn disconnect(h: &Shared, client: Option<&str>) {

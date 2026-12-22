@@ -122,7 +122,7 @@ impl SessionThread<'_> {
         // session's streaming scope ended above, after the encoder, capture and display leases.
         butterpollo_win_graphics::frame_pool::clear_after_stream();
         butterpollo_win_graphics::compute::drain_retained();
-        if s.launch.role == Role::RemoteMonitor {
+        if s.launch.role == Role::RemoteMonitor && !crate::remote_display::has_newer_stream(&h, &s) {
             if h.config
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -320,6 +320,58 @@ mod tests {
             "display preparation must drop strictly before audio route"
         );
         assert!(session.launch.audio_preparation.lock().unwrap().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stuck_remote_monitor_stream_that_ends_late_leaves_the_newer_ones_monitor() -> Result<()> {
+        let f = crate::state::test_support::Fixture::new();
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("remove_remote_monitor".into(), "stream_end".into());
+        let client = f.client(u32::MAX);
+        let stuck = f.session(client.clone(), Role::RemoteMonitor);
+        // The host gave it up, and the device opened its Remote Monitor again.
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .remove(&stuck.launch.id);
+        let newer = f.session(client.clone(), Role::RemoteMonitor);
+        f.host.monitors.lock().unwrap().insert(
+            client.uuid.clone(),
+            Arc::new(butterpollo_win_display::display::Retained::inert("newer")),
+        );
+        let media = Arc::new(Media {
+            video: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
+            audio: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
+            control_wake: Arc::new(UdpSocket::bind("127.0.0.1:0")?),
+            ping_wake: None,
+            mic_wake: None,
+            workers_stop: Arc::new(AtomicBool::new(false)),
+            mic: None,
+            peers: Mutex::default(),
+            captures: Mutex::new(HashMap::new()),
+            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_told: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_elapsed_ms: std::sync::atomic::AtomicU64::new(0),
+            shutdown_done: AtomicBool::new(false),
+            roam_seqs: Default::default(),
+            control_seqs: Default::default(),
+        });
+        let thread = SessionThread {
+            m: &media,
+            h: &f.host,
+            s: &stuck,
+        };
+        thread.teardown(Ok(()), Workers::new(&stuck), Leases::default());
+        assert!(!newer.stopping());
+        assert!(f.host.monitors.lock().unwrap().contains_key(&client.uuid));
         Ok(())
     }
 
