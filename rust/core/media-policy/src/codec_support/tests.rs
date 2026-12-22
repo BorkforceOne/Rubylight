@@ -327,3 +327,37 @@ fn quick_sync_refusals_do_not_apply_radeon_capability_tables() {
         assert!(!missing.reason.contains("AMD's multimedia table"));
     }
 }
+
+#[test]
+fn a_codec_turned_off_leaves_the_offer_in_every_mode() {
+    use butterpollo_config::config::Config;
+    let every = Codec::ALL
+        .into_iter()
+        .chain(Codec::NATIVE_444)
+        .fold(0x0380_0000, |bits, codec| bits | codec.bit());
+    // Enabled, unset and the retired 2 and 3 leave the offer alone.
+    for text in [
+        "",
+        "hevc_mode = 0\nav1_mode = 0",
+        "hevc_mode = 2\nav1_mode = 3",
+    ] {
+        assert_eq!(
+            allowed(every, &Config::parse(text).unwrap()),
+            every,
+            "{text}"
+        );
+    }
+    let no_hevc = Config::parse("hevc_mode = 1").unwrap();
+    assert_eq!(
+        every & !allowed(every, &no_hevc),
+        0x100 | 0x200 | 0x80000 | 0x100000
+    );
+    let no_av1 = Config::parse("av1_mode = 1").unwrap();
+    assert_eq!(
+        every & !allowed(every, &no_av1),
+        0x10000 | 0x20000 | 0x200000 | 0x400000
+    );
+    assert!(turned_off(&no_hevc, 1) && !turned_off(&no_hevc, 2));
+    assert!(!turned_off(&no_av1, 0) && !turned_off(&no_av1, 3));
+    assert!(turned_off_reason(2).starts_with("AV1 is turned off"));
+}

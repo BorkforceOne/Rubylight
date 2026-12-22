@@ -339,6 +339,16 @@ impl Actor {
             hdr: settings.hdr,
             yuv444: false,
         };
+        // The device's own HEVC or AV1 Off, which its launch would also stream by.
+        if codecs & codec.bit() != 0
+            && butterpollo_stream::stream::device_config(&self.h, &client).is_ok_and(|config| {
+                butterpollo_media_policy::codec_support::turned_off(&config, codec.id)
+            })
+        {
+            return Err(unsupported(
+                &butterpollo_media_policy::codec_support::turned_off_reason(codec.id),
+            ));
+        }
         if codecs & codec.bit() == 0 {
             let detail = butterpollo_media_policy::codec_support::refusal_for(
                 &self.h.codec_missing.lock().unwrap(),
