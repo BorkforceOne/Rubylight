@@ -221,8 +221,10 @@ test('the play build is its own: base /play/, its own entry, nothing of the cons
   assert.match(config, /base: '\/play\/'/);
   assert.match(config, /dist\/play/);
   const html = readFileSync(new URL('./play/index.html', import.meta.url), 'utf8');
-  assert.match(html, /src\/play\/main\.ts/);
-  for (const file of [...PLAY_FILES, './src/lib/webrtc/play.ts', './src/lib/webrtc/stats.ts']) {
+  // The entry loads the page's language, then the page.
+  assert.match(html, /src\/play\/boot\.ts/);
+  assert.match(readFileSync(new URL('./src/play/boot.ts', import.meta.url), 'utf8'), /import\('\.\/main'\)/);
+  for (const file of [...PLAY_FILES, './src/play/boot.ts', './src/lib/start.ts', './src/lib/i18n.ts', './src/lib/webrtc/play.ts', './src/lib/webrtc/stats.ts']) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /lib\/api|lib\/session|router|csrf/i, file);
   }
