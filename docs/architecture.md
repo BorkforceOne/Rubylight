@@ -148,7 +148,7 @@ These hold until the maintainer changes them. They come from the 3.0 plan and th
 
 Each is a trade-off that a review found and we kept.
 
-- **Connections:** each listener serves 512 connections, 64 per address. A peer with many addresses on the local network can fill them, which costs sockets and no data.
+- **Connections:** each web listener serves 512 connections, 64 per address, and the RTSP listener 64, 16 per address. A peer with many addresses on the local network can fill them, which costs sockets and no data.
 - **One-time pairing PIN:** five wrong answers refuse one address, and 32 wrong answers from all addresses together spend the PIN. That is 0.32 % of the four-digit PINs.
 - **Clipboard image uploads:** a body that stalls for 60 s fails, one that keeps sending has no time limit, because a deadline would fail large images on slow links. `clipboard_image_max_mb` limits the size.
 - **Removing a PC in Nightjar:** a status check that is already running can show it again for a moment.

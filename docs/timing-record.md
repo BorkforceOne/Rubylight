@@ -31,7 +31,7 @@ So the client stages already exist (`FrameLatencyStats.CSV_HEADER`). The missing
 ### Clock domains
 
 - **Host media clock**: µs since `media_epoch` (set when video starts, `stream.rs`). 0x5537 replies and RTP timestamps use it. All host columns are on this clock.
-- **Client clock**: Nightjar uses `System.nanoTime()` (CLOCK_MONOTONIC). The C probe already stamps CLOCK_MONOTONIC (`android_control.c`). Brief B checks that the Rust engine's probe uses the same base.
+- **Client clock**: Nightjar uses `System.nanoTime()` (CLOCK_MONOTONIC). The C probe already stamps CLOCK_MONOTONIC (`android_control.c`). The Rust engine's probe has to use the same base.
 - **Join**: `client = host + offset`, so host times map to `host_us + offset`. The report converts client times to the host clock.
 
 ### 0x5536 extension (rubylight-protocol, appended fields)
@@ -41,7 +41,7 @@ The v1 report has a header (`version, count, reserved, reserved`) followed by `c
 - Header byte 2 is `extra`, the bytes per record in a trailing block. It is `0` in v1 and `16` now. The version stays `1`.
 - After the v1 records, `count × extra` bytes follow. For each record: `presented_at_us` u64 (capture present on the media clock), `capture_us` u32 (presented to acquired), `convert_us` u32 (claimed to submitted). A decoder reads the first 16 bytes of each entry and skips the rest, so later fields can be appended.
 - It is valid only if `capture_us + convert_us ≤ queue_us`. If not, the client drops the extension and keeps the base records.
-- An extended report carries at most 17 records (616 bytes, `HOST_TIMING_EXTENDED_MAX_RECORDS` in the protocol crate). The Rust and Java decoders accept counts up to 32 and ignore trailing bytes, but older Nightjar builds' patched common-c (`host-timing.patch`) hands 0x5536 to Java only if the message is at most 644 bytes, and `4 + 36 × N` exceeds that from N = 18. The current patch accepts up to 1156 bytes (`4 + 36 × 32`), as brief B step 1a asked.
+- An extended report carries at most 17 records (616 bytes, `HOST_TIMING_EXTENDED_MAX_RECORDS` in the protocol crate). The Rust and Java decoders accept counts up to 32 and ignore trailing bytes, but older Nightjar builds' patched common-c (`host-timing.patch`) hands 0x5536 to Java only if the message is at most 644 bytes, and `4 + 36 × N` exceeds that from N = 18. The current patch accepts up to 1156 bytes (`4 + 36 × 32`), as Nightjar asked.
 - The API is additive: `HostTimingExtra`, `HostTiming::encode_report_with(&[(HostTiming, HostTimingExtra)])` and `decode_report_with(&[u8]) -> Option<Vec<(HostTiming, Option<HostTimingExtra>)>>`. `encode_report`/`decode_report` are unchanged, so existing callers keep compiling.
 
 The client derives these from the extension: capture present = `P`, acquired = `P + capture_us`, submit = `P + queue_us`, encoded = submit + `encode_us`, last sent = `P + host_us`, first sent = last sent − `send_us`. Hold + claim = `queue − capture − convert`, and packetize + pacing = `residual_us()`. Game present comes from the frame's RTP µs, which the client already has.
