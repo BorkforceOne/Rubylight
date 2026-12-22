@@ -1006,8 +1006,9 @@ def changed_since(base, commit):
 
 def passing(query):
     """The commits of Rubylight Windows' newest runs that passed this test."""
+    # A pull request brings its own workflow, whose jobs could have any name.
     runs = api(f'actions/workflows/rust-windows.yml/runs?status=success&{query}',
-               '.workflow_runs[] | {id, sha: .head_sha} | tojson')
+               '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {id, sha: .head_sha} | tojson')
     for found in runs[:20]:
         if tested(api(f"actions/runs/{found['id']}/jobs", '.jobs[] | {name, conclusion} | tojson')):
             yield found['sha']
