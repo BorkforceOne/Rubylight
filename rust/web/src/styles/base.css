@@ -25,6 +25,15 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Lines break between phrases in Japanese, which has no spaces, and between words in Korean. */
+:root:lang(ja) {
+  line-break: strict;
+  word-break: auto-phrase;
+}
+:root:lang(ko) {
+  word-break: keep-all;
+}
+
 #app {
   min-height: 100%;
 }

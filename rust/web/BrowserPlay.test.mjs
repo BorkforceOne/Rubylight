@@ -1,7 +1,7 @@
 // What a player notices in a browser stream that the wire alone does not show: keys that stay
 // down, rumble that lasts and input that waits for the next frame.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { WebIdlGamepad } from './test-gamepad.mjs';
 import { createTestServer } from './test-server.mjs';
@@ -10,6 +10,7 @@ globalThis.location ??= new URL('http://localhost/');
 const server = await createTestServer();
 const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
+const access = await server.ssrLoadModule('/src/lib/webrtc/access.ts');
 const signalling = await server.ssrLoadModule('/src/lib/webrtc/signalling.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
 const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
@@ -18,12 +19,14 @@ const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts
 const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
 const typed = await server.ssrLoadModule('/src/lib/webrtc/type-text.ts');
 const touchpad = await server.ssrLoadModule('/src/lib/webrtc/trackpad.ts');
+const screen = await server.ssrLoadModule('/src/lib/webrtc/screen-pad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
 const picture = await server.ssrLoadModule('/src/play/play-picture.ts');
 const library = await server.ssrLoadModule('/src/play/play-library.ts');
 const { default: Library } = await server.ssrLoadModule('/src/play/PlayLibrary.svelte');
+const { default: ScreenPadView } = await server.ssrLoadModule('/src/play/PlayScreenPad.svelte');
 const { default: TypeText } = await server.ssrLoadModule('/src/play/PlayTypeText.svelte');
 const { default: Dock } = await server.ssrLoadModule('/src/play/PlayDock.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
@@ -43,7 +46,7 @@ test('a page that holds a key or button says it is there, and stops once it lets
   // The host lets go of everything after two seconds of silence.
   assert.ok(input.HOLD_ALIVE_MS * 3 < 2000);
   const pages = {
-    console: new client.ConsoleStream({ onclose: null, closeReason: '' }),
+    console: new client.ConsoleStream({ on: () => () => {}, onclose: null, closeReason: '' }),
     guest: new guest.GuestStream({ send() {}, close() {} }),
   };
   for (const [name, stream] of Object.entries(pages)) {
@@ -445,8 +448,45 @@ async function connected(t) {
   receive({ type: 'authenticated' });
   receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }], extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } } });
   const stream = await opening;
+  // The socket goes with the test, or a request nobody answered keeps the process for its 60 seconds.
+  t.after(() => socket.onclose({ reason: '' }));
   return { stream, sent: socket.sent, receive };
 }
+
+test('the play page says what this device may do, and hears when the console changes it', async (t) => {
+  const { stream, receive } = await connected(t);
+  assert.deepEqual(stream.access, access.UNKNOWN_ACCESS, 'a host that says nothing refuses by itself');
+  const watching = { launch: false, keyboard: false, mouse: false, controllers: false };
+  const heard = [];
+  stream.onaccess = (now) => heard.push(now);
+  receive({ type: 'capabilities', extensions: { access: watching } });
+  assert.deepEqual([stream.access, heard], [watching, [watching]]);
+
+  assert.equal(access.droppedControls(access.UNKNOWN_ACCESS), '');
+  assert.match(access.droppedControls(watching), /^The PC takes no input from this device\. You can change that /);
+  assert.match(access.droppedControls({ ...watching, mouse: true, controllers: true }), /^The PC takes no keyboard input from this device\. You can change that /);
+
+  const app = { id: '1', title: 'Portal 2', artworkAvailable: false, running: false };
+  const show = (locked) => render(Library, { props: { apps: [app], covers: {}, loading: false, locked, onstart() {} } }).body;
+  assert.ok(show(access.HOW_TO_PLAY).includes(access.HOW_TO_PLAY));
+  assert.match(show(access.HOW_TO_PLAY), /aria-disabled="true"/);
+  assert.doesNotMatch(show(access.HOW_TO_PLAY), /Ready to play/);
+  assert.match(show(''), /Ready to play/);
+  assert.doesNotMatch(show(''), /aria-disabled/);
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch' };
+  const menu = (props) => render(Dock, { props: { ...dock, ...props } }).body;
+  const all = { ontrackpad() {}, onscreenpad() {} };
+  assert.match(menu(all), />Trackpad<[\s\S]*>On-screen controls</);
+  assert.doesNotMatch(menu({ dropped: access.droppedControls(watching) }), />Trackpad<|>On-screen controls</);
+  assert.ok(menu({ dropped: access.droppedControls(watching) }).includes('The PC takes no input from this device.'));
+
+  // The host's own words, and the name the console gives the choice.
+  assert.ok(rustText('webrtc/src/session/actor.rs').includes(`"${access.MAY_NOT_START}"`));
+  assert.match(readFileSync(new URL('./src/components/devices/access.ts', import.meta.url), 'utf8'), /label: 'Play games'/);
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  assert.match(page, /\|\| !access\.launch\) return;\n    streamAccess = access;/);
+});
 
 test('a start that was stopped cannot fail the one after it', async (t) => {
   const { stream, sent, receive } = await connected(t);
@@ -481,7 +521,7 @@ test('of two reconnect offers only the newest is answered', async () => {
   });
   const pages = {
     console: (pc, sent) => {
-      const stream = new client.ConsoleStream({ closed: false, closeReason: '', send: (type, fields) => sent.push({ type, ...fields }) });
+      const stream = new client.ConsoleStream({ on: () => () => {}, closed: false, closeReason: '', send: (type, fields) => sent.push({ type, ...fields }) });
       Object.assign(stream, { pc, sessionId: 7 });
       return (sdp) => stream.renegotiate(pc, 7, sdp);
     },
@@ -553,45 +593,154 @@ test('the press that closes the stream menu is not the game’s', () => {
   );
 });
 
-test('a game that is in the way quits only after the player agreed', async (t) => {
+/** The sentences of a Rust source file, to hold the pages to the host's own words. */
+const rustText = (path) => readFileSync(new URL(`../host/${path}`, import.meta.url), 'utf8');
+
+/** Starts game 2 on a made-up host, and answers what the start asks. */
+async function switching(t) {
   const { stream, sent, receive } = await connected(t);
   const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
   const said = [];
-  const begin = (replace) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), replace);
+  const game = (id, title, running = false) => ({ id, title, artworkAvailable: false, running });
+  return {
+    sent, receive, said, game,
+    begin: (quits) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), { quits }),
+    /** The host's list, and what the page asks for once it has read it. */
+    list: async (...apps) => {
+      assert.equal(sent.at(-1).type, 'get-apps');
+      receive({ type: 'apps', apps });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return sent.at(-1);
+    },
+    refuse: (requestType, message) => receive({ type: 'error', requestType, code: 'session-active', message }),
+  };
+}
+/** A start that waits for an answer it never gets fails at once, not after the page's two minutes. */
+const ANSWERED = { timeout: 5000 };
+const failure = (start) => start.then(() => assert.fail('it started'), (error) => error);
 
+test('a game that is in the way quits only after the player agreed', ANSWERED, async (t) => {
+  const { begin, list, refuse, receive, sent, said, game } = await switching(t);
   // The first try never quits anything: a co-op game may start beside the running one.
-  const plain = begin(false);
+  const plain = begin();
   assert.equal(sent.at(-1).type, 'start-session');
-  receive({ type: 'error', requestType: 'start-session', code: 'session-active', message: 'Another app is running' });
-  const refused = await plain.then(() => assert.fail('it started'), (error) => error);
-
-  const running = { id: '1', title: 'Portal 2', artworkAvailable: false, running: true };
-  const wanted = { ...running, id: '2', title: 'Skybound', running: false };
+  refuse('start-session', client.ANOTHER_GAME_RUNS);
+  const refused = await failure(plain);
+  const running = game('1', 'Portal 2', true);
+  const wanted = game('2', 'Skybound');
   assert.equal(client.inTheWay(refused, [wanted, running], wanted), running);
   // Another device streams the wanted game itself, nothing runs any more, or it failed for another reason.
   assert.equal(client.inTheWay(refused, [{ ...wanted, running: true }], wanted), null);
   assert.equal(client.inTheWay(refused, [wanted], wanted), null);
-  assert.equal(client.inTheWay(new signalling.SignallingError('The launch failed', 'internal-error'), [wanted, running], wanted), null);
+  assert.equal(client.inTheWay(new signalling.SignallingError(client.ANOTHER_GAME_RUNS, 'internal-error'), [wanted, running], wanted), null);
 
   // Agreed: the host quits the other game first, and says so when it could not.
-  const replaced = begin(true);
-  assert.deepEqual([sent.at(-1).type, sent.at(-1).appId], ['switch-session', '2']);
+  const replaced = begin('1');
+  const request = await list(running, wanted);
+  assert.deepEqual([request.type, request.appId], ['switch-session', '2']);
   assert.equal(said.at(-1), 'Quitting the running game…');
   receive({ type: 'host-session-status', state: 'switching' });
   receive({ type: 'host-session-status', state: 'starting' });
   assert.equal(said.at(-1), 'Starting the app…');
   receive({ type: 'host-session-status', state: 'failed', message: 'The previous stream did not stop in time' });
   await assert.rejects(replaced, /The previous stream did not stop in time/);
-  // The next start gets its own offer: here it goes on to the connection, which Node does not have.
-  const next = begin(true);
-  receive({ type: 'offer', sessionId: 's', sdp: 'v=0' });
-  await assert.rejects(next, /RTCPeerConnection/);
 
   const body = render(ReplaceCard, { props: { next: 'Skybound', running: 'Portal 2', onkeep() {}, onreplace() {} } }).body;
   assert.match(body, /Quit Portal 2 and start Skybound\?/);
   assert.match(body, /Unsaved progress may be lost/);
   // The focus goes to the first button, which must not be the one that quits a game.
   assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit and start</);
+});
+
+test('after a failed switch the next start gets its own offer', ANSWERED, async (t) => {
+  const { begin, list, receive, game } = await switching(t);
+  for (const quits of [undefined, '1']) {
+    const failed = begin('1');
+    assert.equal((await list(game('1', 'Portal 2', true))).type, 'switch-session');
+    receive({ type: 'host-session-status', state: 'failed', message: 'The host is busy; try again shortly' });
+    await assert.rejects(failed, /The host is busy/);
+    const next = begin(quits);
+    if (quits) await list(game('1', 'Portal 2', true));
+    // The offer reaches this start: it goes on to the connection, which Node does not have.
+    receive({ type: 'offer', sessionId: 's', sdp: 'v=0' });
+    await assert.rejects(next, /RTCPeerConnection/);
+  }
+});
+
+test('the page asks about quitting only where quitting helps, and shows every other refusal', ANSWERED, async (t) => {
+  const { begin, list, refuse, game } = await switching(t);
+  const running = game('1', 'Portal 2', true);
+  const wanted = game('2', 'Skybound');
+  const launch = rustText('stream/src/nvhttp/launch.rs');
+  assert.ok(launch.includes(`"${client.ANOTHER_GAME_RUNS}"`), 'the host still says it in these words');
+  const actor = rustText('webrtc/src/session/actor.rs');
+
+  // The host refuses the switch itself: the same question again would lead nowhere.
+  const others = "Another device's game is running";
+  assert.ok(actor.includes(`"${others}"`));
+  const switched = begin('1');
+  await list(running, wanted);
+  refuse('switch-session', others);
+  const refused = await failure(switched);
+  assert.equal(refused.message, others, 'the player reads why');
+  assert.equal(client.inTheWay(refused, [wanted, running], wanted), null);
+
+  // Quitting the PC's game does not end a co-op session or another device's stream.
+  const device = 'Another device is streaming over WebRTC';
+  assert.ok(launch.includes(`"${device}"`));
+  for (const words of [device, 'The co-op helper is running Racer for a co-op session; it runs one game at a time. End it in the web console first']) {
+    assert.equal(client.inTheWay(new signalling.SignallingError(words, 'session-active'), [wanted, running], wanted), null, words);
+  }
+
+  // Once the pages translate what the host says, the comparison needs the host's English back.
+  if (existsSync(new URL('./src/lib/i18n.ts', import.meta.url))) {
+    assert.match(readFileSync(new URL('./src/lib/webrtc/client.ts', import.meta.url), 'utf8'), /sourceText\(error\.message\) !== ANOTHER_GAME_RUNS/);
+  }
+});
+
+test('yes quits the game the question named, never one that was started since', ANSWERED, async (t) => {
+  const { begin, list, refuse, sent, game } = await switching(t);
+  const portal = game('1', 'Portal 2');
+  const wanted = game('2', 'Skybound');
+  const racer = game('3', 'Racer', true);
+  const start = begin('1');
+  // Portal 2 was quit long ago and Racer runs: nothing quits, and the next question names Racer.
+  assert.equal((await list(portal, wanted, racer)).type, 'start-session');
+  refuse('start-session', client.ANOTHER_GAME_RUNS);
+  assert.equal(client.inTheWay(await failure(start), [portal, wanted, racer], wanted), racer);
+
+  // Nothing runs any more: a plain start.
+  const free = begin('1');
+  assert.equal((await list(portal, wanted)).type, 'start-session');
+  refuse('start-session', 'Another device is streaming over WebRTC');
+  await failure(free);
+
+  // Without a list nothing quits either.
+  const blind = begin('1');
+  const before = sent.length;
+  refuse('get-apps', 'This device may not list applications');
+  await assert.rejects(blind, /may not list/);
+  assert.deepEqual(sent.slice(before).map((message) => message.type), ['stop-session']);
+
+  // Both pages say which game the player agreed to.
+  assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /start\(replacing\.app, true, gesture, replacing\.running\.id\)/);
+  assert.match(readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8'), /if \(agreed && [^)]*\) void start\(app, running\.id\);/);
+});
+
+test('a held Enter or OK presses Enter on the PC once', () => {
+  const pressed = (over, inField = true, text = '') => typed.panelKey({ key: 'Enter', keyCode: 13, isComposing: false, repeat: false, shiftKey: false, ...over }, inField, text);
+  assert.equal(pressed({}, true, 'hello'), 'send');
+  // The field is empty after the first press, or was from the start when OK opened it.
+  assert.equal(pressed({ repeat: true }), 'nothing');
+  assert.equal(pressed({}), 'enter', 'pressed anew');
+  // On a button the browser clicks for each repeat, so those are taken from it too.
+  assert.equal(pressed({}, false), null);
+  assert.equal(pressed({ repeat: true }, false), 'nothing');
+  assert.equal(pressed({ shiftKey: true }, true, 'a'), null, 'a new line in the field');
+  assert.equal(pressed({ isComposing: true }, true, 'a'), null);
+  assert.equal(pressed({ keyCode: 229 }, true, 'a'), null, 'Safari ends the composition first');
+  assert.equal(pressed({ key: 'Escape', keyCode: 27 }), 'close');
+  assert.equal(pressed({ key: 'a', keyCode: 65 }), null);
 });
 
 test('typed and pasted text reaches the PC in order, in parts the host takes', (t) => {
@@ -662,8 +811,8 @@ test('the player’s bitrate is what the host is asked for, and automatic follow
 
   const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'xbox' };
   const body = render(Dock, { props: { ...dock, bitrates: shown, bitrate: 30000, onbitrate() {} } }).body;
-  assert.match(body, /aria-label="Bitrate"/);
-  assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30 Mbps</);
+  assert.match(body, /aria-label="Bitrate in Mbps"/);
+  assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30</);
 });
 
 test('a finger on the trackpad moves, clicks, right-clicks, scrolls and drags', () => {
@@ -827,4 +976,122 @@ test('the menu presses the keys a player’s own computer keeps, and full screen
   assert.equal(input.lockKeyboard(true), undefined, 'Firefox and Safari');
   // A guest who may not type keeps the keys on their own computer.
   assert.match(readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8'), /lockKeyboard\(typing\)/);
+});
+
+test('fingers on the on-screen controls make one standard pad', () => {
+  const pad = new screen.ScreenPad();
+  const box = { left: 100, top: 100, width: 100, height: 100 };
+  const pressed = () => pad.snapshot().buttons.flatMap((button, index) => (button.pressed ? [index] : []));
+  assert.deepEqual([pad.snapshot().buttons.length, pad.snapshot().axes.length, pad.snapshot().mapping], [17, 4, 'standard']);
+
+  // Thumbs on both sides at once, each finger its own.
+  pad.down(1, { stick: 'left' }, box, 150, 150, 0);
+  pad.down(2, { button: 0 }, box, 150, 150, 10);
+  pad.down(3, { button: 7 }, box, 150, 150, 20);
+  assert.equal(pad.move(1, 200, 150), true);
+  assert.deepEqual([pad.snapshot().axes, pressed()], [[1, 0, 0, 0], [0, 7]]);
+  // Past the rim it stays on the circle, whichever way.
+  pad.move(1, 450, 450);
+  const [x, y] = pad.snapshot().axes;
+  assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-9 && Math.abs(x - y) < 1e-9);
+  pad.up(2);
+  assert.deepEqual(pressed(), [7]);
+  pad.up(1);
+  assert.deepEqual(pad.snapshot().axes, [0, 0, 0, 0]);
+  assert.equal(pad.move(1, 0, 0), false, 'a lifted finger holds nothing');
+  pad.reset();
+  assert.deepEqual(pressed(), []);
+
+  // The D-pad has a dead middle, four ways and four diagonals, and follows a sliding thumb.
+  pad.down(4, { dpad: true }, box, 152, 150, 1000);
+  assert.deepEqual(pressed(), []);
+  for (const [px, py, ways] of [[150, 110, [12]], [185, 115, [12, 15]], [190, 150, [15]], [150, 190, [13]], [115, 185, [13, 14]]]) {
+    pad.move(4, px, py);
+    assert.deepEqual(pressed(), ways, `${px},${py}`);
+  }
+  pad.up(4);
+
+  // A second touch at once clicks the stick for as long as the finger stays.
+  for (const [at, clicked] of [[2000, []], [2200, [11]], [2300, []], [3000, []]]) {
+    pad.down(5, { stick: 'right' }, box, 150, 150, at);
+    assert.deepEqual(pressed(), clicked, `${at}`);
+    pad.up(5);
+  }
+});
+
+test('the on-screen controls are one more pad on the PC, whatever the real ones do', () => {
+  const stream = Object.create(play.PlayStream.prototype);
+  Object.assign(stream, { control: channel(), pad: channel(), pads: new gamepad.Pads(), screenPad: new gamepad.Pads() });
+  const fingers = new screen.ScreenPad();
+  const real = { index: 0, id: 'Xbox', mapping: 'standard', buttons: [], axes: [] };
+  stream.pollPads([real], 0);
+  stream.sendScreenPad(fingers.snapshot(), 0);
+  // The browser's own pads never unplug it, nor it them.
+  stream.pollPads([real], 10);
+  stream.sendScreenPad(fingers.snapshot(), 200);
+  assert.deepEqual(stream.control.sent.map((message) => [message.type, message.controllerId]), [['gamepad-connected', 0], ['gamepad-connected', screen.SCREEN_PAD_ID]]);
+  // A touch is a new state at once, and a still finger is told again before the host lets go.
+  const before = stream.pad.sent.length;
+  fingers.down(1, { button: 0 }, { left: 0, top: 0, width: 1, height: 1 }, 0, 0, 0);
+  stream.sendScreenPad(fingers.snapshot(), 210);
+  assert.equal(stream.pad.sent.at(-1).buttons, 1);
+  stream.sendScreenPad(fingers.snapshot(), 210 + 2 * screen.SCREEN_PAD_ALIVE_MS);
+  assert.equal(stream.pad.sent.length, before + 2);
+  stream.sendScreenPad(null, 1000);
+  assert.deepEqual([stream.control.sent.at(-1).type, stream.control.sent.at(-1).controllerId], ['gamepad-disconnected', screen.SCREEN_PAD_ID]);
+
+  // The guest page sends it only with an invite for a controller.
+  const visitor = Object.create(guest.GuestStream.prototype);
+  Object.assign(visitor, { control: channel(), pad: channel(), pads: new gamepad.Pads(), screenPad: new gamepad.Pads(), joined: { permission: 'view' } });
+  visitor.sendScreenPad(fingers.snapshot(), 0);
+  assert.equal(visitor.control.sent.length, 0);
+  visitor.joined = { permission: 'controller' };
+  visitor.sendScreenPad(fingers.snapshot(), 0);
+  assert.equal(visitor.control.sent[0].type, 'gamepad-connected');
+
+  const body = render(ScreenPadView, { props: { send() {} } }).body;
+  for (const name of ['LT', 'LB', 'RB', 'RT', 'A', 'B', 'X', 'Y', 'View', 'Menu']) assert.ok(body.includes(`>${name}<`), name);
+  assert.match(render(ScreenPadView, { props: { send() {}, paused: true } }).body, /class="pad[^"]*"[^>]*hidden/);
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch', onscreenpad() {} };
+  assert.match(render(Dock, { props: dock }).body, />On-screen controls</);
+});
+
+test('the play page keeps the volume, but never comes back silent', () => {
+  const items = new Map();
+  const store = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v) };
+  assert.equal(picture.loadSavedVolume(store), 1);
+  picture.saveVolume(0.35, store);
+  assert.equal(picture.loadSavedVolume(store), 0.35);
+  picture.saveVolume(0, store);
+  assert.equal(picture.loadSavedVolume(store), 0.35, 'zero is a mute');
+  for (const broken of ['0', '-1', 'loud', '']) {
+    items.set(picture.VOLUME_KEY, broken);
+    assert.equal(picture.loadSavedVolume(store), 1, broken);
+  }
+  items.set(picture.VOLUME_KEY, '7');
+  assert.equal(picture.loadSavedVolume(store), 1);
+  assert.equal(picture.loadSavedVolume({ getItem() { throw new Error('blocked'); } }), 1);
+  assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /function setVolume[\s\S]*?saveVolume\(volume\);\s*syncAudio\(\);/);
+});
+
+test('a Nintendo pad presses the letters on its buttons once the player asks for it', () => {
+  const pads = [
+    { index: 0, id: 'Pro Controller (Vendor: 057e Product: 2009)', mapping: 'standard', axes: [] },
+    { index: 1, id: 'Xbox Wireless Controller', mapping: 'standard', axes: [] },
+  ];
+  const holding = (...held) => pads.map((pad) => ({ ...pad, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: held.includes(i), value: held.includes(i) ? 1 : 0 })) }));
+  let on = false;
+  const known = new gamepad.Pads((id) => on && /057e/.test(id));
+  let at = 0;
+  const sent = (...held) => known.poll(holding(...held), (at += 1000)).gamepad.map((message) => message.buttons);
+  assert.deepEqual(sent(0), [1, 1]);
+  on = true;
+  // A and B, X and Y change places, each alone and together; every other button stays.
+  for (const [held, bits] of [[[0], 2], [[1], 1], [[2], 8], [[3], 4], [[0, 3], 6], [[0, 1, 2, 3], 15], [[4, 9, 12], 16 | 128 | 1024], [[], 0]]) {
+    const plain = held.reduce((mask, index) => mask | [1, 2, 4, 8, 16, 32, 0, 0, 64, 128, 256, 512, 1024][index], 0);
+    assert.deepEqual(sent(...held), [bits, plain], `${held}`);
+  }
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, onnintendo() {} };
+  assert.match(render(Dock, { props: { ...dock, source: 'nintendo', nintendoLayout: true } }).body, /aria-pressed="true"[^>]*>(?:(?!<\/button>)[\s\S])*>Nintendo button layout</);
+  assert.doesNotMatch(render(Dock, { props: { ...dock, source: 'xbox' } }).body, /Nintendo/);
 });

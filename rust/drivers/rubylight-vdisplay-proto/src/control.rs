@@ -14,8 +14,10 @@ use crate::modes;
 #[cfg(test)]
 use crate::ring;
 
+mod add_pair;
 mod frame_ring;
 mod hardware_cursor;
+pub use add_pair::AddPairRequest;
 pub use frame_ring::{ClearFrameRingRequest, SetFenceRingRequest, SetFrameRingRequest};
 pub use hardware_cursor::{ClearHardwareCursorRequest, SetHardwareCursorRequest};
 
@@ -80,9 +82,13 @@ pub const IOCTL_SET_HARDWARE_CURSOR: u32 = ctl_code(0xB0D);
 /// returns to compositing the OS cursor into the swap chain. Input
 /// [`ClearHardwareCursorRequest`]. Present when the driver reports [`CAP_HARDWARE_CURSOR`].
 pub const IOCTL_CLEAR_HARDWARE_CURSOR: u32 = ctl_code(0xB0E);
+/// [`IOCTL_ADD`] for a monitor that lists a second size from the moment Windows sees it: the
+/// other screen of a foldable. Input [`AddPairRequest`], output [`AddReply`]. Present when the
+/// driver reports [`CAP_ADD_PAIR`].
+pub const IOCTL_ADD_PAIR: u32 = ctl_code(0xB0F);
 
 /// Every IOCTL this protocol defines, for the uniqueness test and the driver's dispatch.
-pub const ALL_IOCTLS: [u32; 15] = [
+pub const ALL_IOCTLS: [u32; 16] = [
     IOCTL_GET_INFO,
     IOCTL_ADD,
     IOCTL_REMOVE,
@@ -98,6 +104,7 @@ pub const ALL_IOCTLS: [u32; 15] = [
     IOCTL_SET_FENCE_RING,
     IOCTL_SET_HARDWARE_CURSOR,
     IOCTL_CLEAR_HARDWARE_CURSOR,
+    IOCTL_ADD_PAIR,
 ];
 
 /// NTSTATUS values the driver completes requests with, and the Win32 error each becomes in
@@ -231,6 +238,9 @@ pub const CAP_HARDWARE_CURSOR: u32 = 1 << 5;
 /// [`InfoReply::caps`]: the OS supports IddCx 1.11 D3D12 Copy Engine swap chains and
 /// [`ADD_FLAG_D3D12`] opts a monitor into them (monitors default to IddCx 1.10 D3D11).
 pub const CAP_D3D12_SWAP_CHAIN: u32 = 1 << 6;
+/// [`InfoReply::caps`]: [`IOCTL_ADD_PAIR`] creates a monitor that lists two sizes on arrival.
+/// Windows fixes what it can set then, so a host without this bit offers no change of size.
+pub const CAP_ADD_PAIR: u32 = 1 << 7;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

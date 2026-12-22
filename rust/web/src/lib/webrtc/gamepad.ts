@@ -75,6 +75,9 @@ function padButtons(pad: PadSnapshot): number {
   return mask;
 }
 
+/** A and B, and X and Y, change places. */
+const flipFaces = (buttons: number) => (buttons & ~15) | ((buttons & 5) << 1) | ((buttons & 10) >> 1);
+
 const sameNumber = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
 
 export function stateMessage(pad: PadSnapshot, seq: number): PadMessage {
@@ -172,6 +175,9 @@ export class Pads {
   private seq = 0;
   private tick = 0;
 
+  /** `flips` says which pads, by id, have A and B and X and Y the other way round. */
+  constructor(private flips?: (id: string) => boolean) {}
+
   poll(pads: readonly (PadSnapshot | null)[], now: number, idle = false): { control: PadMessage[]; gamepad: PadMessage[] } {
     const control: PadMessage[] = [];
     const gamepad: PadMessage[] = [];
@@ -215,7 +221,8 @@ export class Pads {
       }
       // A blurred page still announces the real pad, then emits neutral state
       // without manufacturing a second Gamepad and button array every frame.
-      const buttons = idle ? 0 : padButtons(pad);
+      const held = idle ? 0 : padButtons(pad);
+      const buttons = held && this.flips?.(id) ? flipFaces(held) : held;
       const padBtns = idle ? null : pad.buttons;
       const padAxes = idle ? null : pad.axes;
       const leftTrigger = padBtns?.[6]?.value ?? 0;

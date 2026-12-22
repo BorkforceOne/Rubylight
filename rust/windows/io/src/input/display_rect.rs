@@ -216,6 +216,9 @@ impl Injector {
     /// known, or when Windows refuses a read (another input desktop, such as UAC's): the
     /// caller keeps the last reading.
     pub fn os_cursor(&mut self) -> Option<OsCursorReading> {
+        if self.resizing {
+            return None;
+        }
         self.settle_lookup(false);
         let rect = self.rect?;
         let mut info = CURSORINFO {
@@ -283,6 +286,28 @@ impl Injector {
             self.look_up(output);
         }
     }
+    /// While the display changes its size, a position on it means nothing: lets go of the mouse
+    /// buttons, touches and pen, and drops what comes with a position until the change is over.
+    /// Keys, relative movement and controllers go on. Then the rectangle is read anew, as the
+    /// display keeps its name.
+    pub fn hold_positions(&mut self, hold: bool) {
+        if hold == self.resizing {
+            return;
+        }
+        if hold {
+            self.release_mouse();
+            self.resizing = true;
+            return;
+        }
+        self.resizing = false;
+        // A lookup from before may have read the earlier size.
+        if let Some(lookup) = self.lookup.take().filter(|l| l.thread.is_some()) {
+            self.look_up(&lookup.output);
+        }
+        self.rect_read = std::time::Instant::now();
+        self.rect = reread_rect(&self.output, self.rect, current_rect(&self.output));
+        self.virtual_screen = None;
+    }
     /// Look up a display that did not exist yet.
     pub(super) fn resolve_rect(&mut self) {
         self.rect_read = std::time::Instant::now();
@@ -342,6 +367,9 @@ impl Injector {
     /// The display's rectangle. Until the display exists, absolute mouse,
     /// touch and pen input is ignored, and that is reported now and then.
     pub(super) fn display(&mut self) -> Option<RECT> {
+        if self.resizing {
+            return None;
+        }
         // Wait only for the initial display lookup; once a display rectangle is
         // known, rename/refresh lookups settle asynchronously so they never block
         // the ENet control thread.

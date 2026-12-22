@@ -6,6 +6,7 @@
   import LoadState from '../LoadState.svelte';
   import StatusPill from '../StatusPill.svelte';
   import Toggle from '../Toggle.svelte';
+  import { hostText } from '../../lib/i18n';
   import { api, ApiError, type PowerStatus } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
   import { ago, marked } from '../../lib/format';
@@ -123,7 +124,7 @@
           <p class="notice danger" role="alert">Could not read the adapters' wake settings: {power.fix.error}</p>
         {:else if changes.length}
           <p class="lead">Applying these changes lets devices wake this PC:</p>
-          <ul class="changes">{#each changes as change (change)}<li>{change}</li>{/each}</ul>
+          <ul class="changes">{#each changes as change (change)}<li>{hostText(change)}</li>{/each}</ul>
         {:else if !pending && ready.tone !== 'ok'}
           <p class="muted lead">The wake settings need no changes.</p>
         {/if}

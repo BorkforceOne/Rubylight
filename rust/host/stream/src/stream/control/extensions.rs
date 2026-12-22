@@ -180,6 +180,13 @@ pub(super) fn handle_extension_packet(
         butterpollo_media_policy::rate_change::RATE_CHANGE_MESSAGE_TYPE => {
             handle_rate_change(h, p, s, payload);
         }
+        // A foldable shows its other screen (0x555E). Only a stream that negotiated it takes
+        // one; the display's worker carries it out and the pass below sends the answer.
+        butterpollo_media_policy::screen_change::SCREEN_CHANGE_MESSAGE_TYPE => {
+            if !encrypted || !s.screen_changes.on_payload(Instant::now(), payload) {
+                tracing::debug!(len = payload.len(), "unexpected screen change request");
+            }
+        }
         // Stream DVR (0x554A): the worker answers through the pass below.
         rubylight_protocol::stream_dvr::DVR_STATE_MESSAGE_TYPE => {
             crate::stream::dvr::handle_control(h, control_wake, s, payload, encrypted);
@@ -382,6 +389,26 @@ pub(super) fn send_extension_updates(
                 Err(e) => {
                     tracing::warn!(error = %format!("{e:#}"), serial = result.serial, "rate change answer not encrypted");
                 }
+            }
+        }
+    }
+    // Screen change answers (0x555E), reliable and in order.
+    if s.screen_changes.queued() {
+        while let Some(result) = s.screen_changes.take() {
+            tracing::info!(client = %s.launch.client.name, ?result, "screen change");
+            let sent = p
+                .encrypt(
+                    s,
+                    butterpollo_media_policy::screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
+                    &result.encode(),
+                )
+                .and_then(|message| {
+                    host.peer_mut(peer_id)
+                        .send(0, &Packet::new(message, PacketKind::Reliable))
+                        .map_err(|e| anyhow::anyhow!("{e}"))
+                });
+            if let Err(e) = sent {
+                tracing::warn!(error = %format!("{e:#}"), sequence = result.sequence, "screen change answer not sent");
             }
         }
     }

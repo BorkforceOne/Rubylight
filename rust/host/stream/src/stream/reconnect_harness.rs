@@ -19,8 +19,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub mod client;
 pub mod fixture;
+pub mod foldable;
 pub use client::{Client, FrameWarpMessages, LossySocket, Notices};
 pub use fixture::{Fixture, Slot, access_unit, audio_payload};
+pub use foldable::Foldable;
 
 pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 const TEST_HOST_CERT_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.pem");

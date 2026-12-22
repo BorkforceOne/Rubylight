@@ -6,6 +6,7 @@ import { fitChoice, optionFor, type Choice, type Codec, type StreamOption } from
 
 export const CHOICE_KEY = 'rubylight.play.picture';
 export const BITRATE_KEY = 'rubylight.play.bitrate';
+export const VOLUME_KEY = 'rubylight.play.volume';
 export const VOLUME_STEP = 0.05;
 
 export type SizeOption = { id: string; label: string; width: number; height: number };
@@ -63,7 +64,7 @@ export function bitrateOptionsFor(offered: readonly number[] | undefined, option
   if (!automatic || !shown.length) return [];
   return [
     { kbps: 0, label: `Automatic (${automatic / 1000} Mbps)` },
-    ...shown.map((kbps) => ({ kbps, label: `${kbps / 1000} Mbps` })),
+    ...shown.map((kbps) => ({ kbps, label: String(kbps / 1000) })),
   ];
 }
 
@@ -227,6 +228,25 @@ export function applyAutoplayUnmute(state: PlayAudioState): PlayAudioState {
 export function clampVolume(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+}
+
+/** The volume of the last visit, or full. A mute is not kept: a silent game would look broken. */
+export function loadSavedVolume(storage: Pick<Storage, 'getItem'> | null | undefined = safeStorage()): number {
+  try {
+    const volume = clampVolume(Number(storage?.getItem(VOLUME_KEY)));
+    return volume > 0 ? volume : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function saveVolume(volume: number, storage: Pick<Storage, 'setItem'> | null | undefined = safeStorage()): void {
+  if (!(volume > 0)) return;
+  try {
+    storage?.setItem(VOLUME_KEY, String(volume));
+  } catch {
+    // Storage unavailable or blocked.
+  }
 }
 
 export function stepVolume(current: number, delta: number): number {

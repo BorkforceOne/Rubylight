@@ -49,7 +49,9 @@ test('the path browser drops stale entries on error, offers Retry, and is a labe
   const picker = read('components/PathPicker.svelte');
   assert.match(picker, /listing = null;/);
   assert.match(picker, /\{#if !error && listing && listing\.entries\.length > 0\}/);
-  assert.match(picker, /aria-label="Choose a \{what\} on the host"/);
+  assert.match(picker, /aria-label=\{choose\}/);
+  // One whole sentence for each kind, so every language can write its own.
+  assert.match(picker, /kind === 'directory' \? 'Choose a folder on the host' : kind === 'executable' \? 'Choose a program on the host' : 'Choose a file on the host'/);
   assert.match(picker, />Retry<\/Button>/);
   assert.match(picker, /expanded=\{open\} controls=/);
 });

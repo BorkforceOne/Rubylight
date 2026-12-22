@@ -11,7 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod burst;
 mod congestion;
 pub mod dvr_tap;
 mod fec;
@@ -270,8 +269,6 @@ pub struct Session<P = (), A = ()> {
         std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::HostAdaptiveFec>>,
     /// Whether `host_fec` is active: fast-path lock skip when off.
     host_fec_on: AtomicBool,
-    /// Parity raised while a burst of loss lasts.
-    burst: burst::Burst,
     /// True when the peer is on an unmeasured remote/WAN path without a client link hint.
     remote_unknown_link: AtomicBool,
     /// Bumped whenever `client_fec` changes so whole-payload sizing caches outside the lock.
@@ -307,6 +304,10 @@ pub struct Session<P = (), A = ()> {
     /// Bitrate and rate changes for a client that launched with `rlRateChange=1` (0x553C):
     /// their switches and answers, sent by the control loop. Take after `reconfigure`.
     pub rate_changes: butterpollo_media_policy::rate_change::RateChanges,
+    /// A foldable's screens (0x555E): requests from the control loop, the picture and its
+    /// keyframe from the video loop, and answers from the display's worker. Shared with the
+    /// display while the stream shows it; takes nothing unless the stream negotiated it.
+    pub screen_changes: Arc<butterpollo_media_policy::screen_change::ScreenChanges>,
     pub stats: Stats,
     /// The stream doctor's session-only remedies (`native::doctor`), which end with the stream.
     pub doctor: std::sync::Mutex<crate::native::doctor::Trials>,
@@ -496,7 +497,6 @@ impl<P, A> Session<P, A> {
             client_fec_on: AtomicBool::new(false),
             host_fec: Default::default(),
             host_fec_on: AtomicBool::new(false),
-            burst: Default::default(),
             remote_unknown_link: AtomicBool::new(false),
             fec_revision: AtomicU64::new(1),
             last_fec_report_at: Default::default(),
@@ -510,6 +510,7 @@ impl<P, A> Session<P, A> {
             applied_mode: AtomicU64::new(applied_mode),
             chacha20_key,
             rate_changes: Default::default(),
+            screen_changes: Default::default(),
             stats: Stats::default(),
             doctor: Default::default(),
             started,
@@ -854,13 +855,7 @@ impl<P, A> Session<P, A> {
     ///
     /// The split follows Foundation Sunshine's `encoder_bitrate_from_total_bitrate`
     /// in `src/video.cpp` (AlkaidLab/foundation-sunshine 880f1ef, GPL-3).
-    ///
-    /// While a burst of loss raises the parity ([`Self::fec_raised`]), what it takes comes off
-    /// this rate as well, a controller's cut included.
     pub fn encoder_bitrate(&self, fence: bool) -> u32 {
-        self.burst_encoder_kbps(self.ordinary_encoder_bitrate(fence))
-    }
-    fn ordinary_encoder_bitrate(&self, fence: bool) -> u32 {
         if !self.fec_split_on.load(Ordering::Acquire) {
             return self.bitrate.load(Ordering::Acquire);
         }

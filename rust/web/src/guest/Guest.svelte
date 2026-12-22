@@ -7,6 +7,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
+  import PlayScreenPad from '../play/PlayScreenPad.svelte';
   import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
   import PlayTypeText from '../play/PlayTypeText.svelte';
   import { onTv } from '../play/play-input-source';
@@ -17,6 +18,7 @@
   import { GuestStream, Rejoins, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { CachedRect, cropPadding, exitPointerLock, lockKeyboard, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
+  import { savedScreenPad, saveScreenPad } from '../lib/webrtc/screen-pad';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
 
@@ -75,6 +77,7 @@
   let pointerLockPref = $state(false);
   let canTouch = $state(false);
   let trackpad = $state(savedTrackpad());
+  let screenPad = $state(savedScreenPad());
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
   const videoRect = new CachedRect();
   const surfaceRect = new CachedRect();
@@ -336,6 +339,12 @@
   function toggleTrackpad() {
     trackpad = !trackpad;
     saveTrackpad(trackpad);
+    surface?.focus();
+  }
+
+  function toggleScreenPad() {
+    screenPad = !screenPad;
+    saveScreenPad(screenPad);
     surface?.focus();
   }
 
@@ -654,12 +663,13 @@
           />
         {/if}
       </div>
-      {#if surfaceFocused && phase === 'streaming'}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+      {#if surfaceFocused && phase === 'streaming' && !(screenPad && canTouch)}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
       {#if paused}
         <div class="paused">
           <Button variant="primary" icon="play" onclick={() => video?.srcObject instanceof MediaStream && play(video.srcObject)}>Play</Button>
         </div>
       {/if}
+      {#if phase === 'streaming' && playing && screenPad && canTouch}<PlayScreenPad send={(pad) => stream?.sendScreenPad(pad, performance.now())} paused={writing} />{/if}
       {#if writing}<PlayTypeText send={(message) => stream?.send(message)} onclose={wrote} />{/if}
       {#if statsOn && phase === 'streaming'}
         <div class="stats-layer" class:below-bar={barShown || paused} style:--guest-bar-h="{barHeight}px">
@@ -692,6 +702,7 @@
               {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
             </Button>
           {/if}
+          {#if playing && canTouch}<Button icon="gamepad" pressed={screenPad} onclick={toggleScreenPad}>On-screen controls</Button>{/if}
           {#if typing && canTouch}<Button icon="trackpad" pressed={trackpad} onclick={toggleTrackpad}>Trackpad</Button>{/if}
           {#if typing}<Button icon="keyboard" onclick={write}>Type text</Button>{/if}
           {#if typeof player?.requestFullscreen === 'function'}

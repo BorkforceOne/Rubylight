@@ -134,3 +134,9 @@ button.copy:has(+ [role='status']:not(:empty)) {
     background: Highlight !important;
   }
 }
+
+/* Other languages say the same choice with longer words, so their menus get more of a setting's row. */
+:root:not(:lang(en)) {
+  --setting-control: 400px;
+  --setting-control-compact: 44%;
+}
