@@ -1899,7 +1899,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                                          temp_dir=normalized, app_build_dir=app_dir)
             if local:
                 # The unit tests run in three groups: one run shows every group's failures.
-                command = [*command, '--continue']
+                command = [*command, '--continue', '-PunitTestGroupsApart']
             if '--no-daemon' not in command and not _ensure_gradle_daemon(root, env, temp_dir=normalized):
                 prefix_len = 3 if sys.platform == 'win32' else 1
                 command = [*command[:prefix_len], '--no-daemon', *command[prefix_len:]]
