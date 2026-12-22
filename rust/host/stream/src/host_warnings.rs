@@ -264,6 +264,8 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
     let title = match only.code.as_str() {
         FIREWALL => "Windows Firewall blocks Rubylight",
         crate::updater::UPDATE_FAILED => "the automatic update failed",
+        crate::updater::DISPLAY_DRIVER => "the virtual display driver was not updated",
+        crate::updater::GAMEPAD_DRIVER => "the virtual gamepad driver was not updated",
         "video_encoder" => "the video encoder can't start",
         "webrtc_server" => "browser streaming can't start",
         GUEST_PORT => "guest links don't work",
@@ -518,6 +520,15 @@ mod tests {
             ))
         );
         warnings.clear(crate::updater::UPDATE_FAILED);
+        warnings.set(crate::updater::GAMEPAD_DRIVER, "Run setup again.");
+        assert_eq!(
+            now(),
+            Some((
+                "Needs a look: the virtual gamepad driver was not updated".into(),
+                PAGE_HOME
+            ))
+        );
+        warnings.clear(crate::updater::GAMEPAD_DRIVER);
         warnings.set("microphone", "It is in use.");
         assert_eq!(now(), Some(("Something needs a look".into(), PAGE_HOME)));
         Ok(())

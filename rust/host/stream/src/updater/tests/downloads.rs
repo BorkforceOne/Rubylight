@@ -95,6 +95,83 @@ fn the_failed_update_warning_goes_once_that_release_is_installed() -> Result<()>
     assert!(!shown(&f.host.warnings));
     Ok(())
 }
+/// Setup's record names a driver that did not come along (`installed_record` in
+/// rust/setup/src/update.rs): the console says so once, until it is repaired.
+#[test]
+fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Result<()> {
+    let f = Fixture::new();
+    let shown = || {
+        driver_warnings(&f.host);
+        crate::host_warnings::visible(&f.directory, &f.host.warnings)
+            .into_iter()
+            .filter(|warning| [DISPLAY_DRIVER, GAMEPAD_DRIVER].contains(&warning.code.as_str()))
+            .map(|warning| (warning.code, warning.message))
+            .collect::<Vec<_>>()
+    };
+    let record = |version: &str, phase: &str, failed: Value| {
+        butterpollo_session::state::write_json(
+            &f.directory.join("update-result.json"),
+            &json!({"version":version,"phase":phase,"error":null,"drivers_failed":failed}),
+        )
+    };
+    let both = || json!({"display":"older","gamepad":"missing"});
+    // No record, and an update that went well.
+    assert!(shown().is_empty());
+    record("8.1.0", "installed", Value::Null)?;
+    assert!(shown().is_empty());
+
+    record("8.1.0", "installed", both())?;
+    let told = shown();
+    let [(display, first), (gamepad, second)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((&**display, &**gamepad), (DISPLAY_DRIVER, GAMEPAD_DRIVER));
+    assert!(first.contains(
+        "could not be updated for Rubylight 8.1.0. Streams go on with the older driver."
+    ));
+    assert!(second.contains(
+        "could not be set up for Rubylight 8.1.0. Until it works, controllers may not work"
+    ));
+    assert!(
+        told.iter()
+            .all(|(_, text)| text.contains("Run Rubylight's setup again on this PC"))
+    );
+    let record_shown = status(&f.host)["last_install"].clone();
+    assert_eq!(
+        record_shown["drivers_failed"],
+        both(),
+        "the Updates panel reads it"
+    );
+
+    // Dismissed, it does not come back: not at the next look, not after a restart, and not when
+    // the same version is installed again with the same outcome.
+    crate::host_warnings::dismiss(&f.directory, &f.host.warnings, DISPLAY_DRIVER)?;
+    assert_eq!(shown(), told[1..]);
+    f.host.warnings.clear(DISPLAY_DRIVER);
+    f.host.warnings.clear(GAMEPAD_DRIVER);
+    record("8.1.0", "installed", both())?;
+    assert_eq!(shown(), told[1..]);
+    // Nothing is left that an older host would show after a way back.
+    let restored = butterpollo_session::session::Warnings::default();
+    crate::host_warnings::restore(&f.directory, &restored);
+    assert!(restored.snapshot().is_empty());
+
+    // The repair took the gamepad driver out of the record.
+    record("8.1.0", "installed", json!({"display":"older"}))?;
+    assert!(shown().is_empty());
+    // Another update that leaves a driver behind is news.
+    record("8.2.0", "installed", json!({"display":"older"}))?;
+    assert_eq!(shown().len(), 1);
+    // A failed update says so itself.
+    record("8.2.0", "rolled_back", both())?;
+    assert!(shown().is_empty());
+    // The person wanted the older version back.
+    let mut back = json!({"version":"8.1.0","phase":"installed","went_back":true});
+    back["drivers_failed"] = json!({"display":"missing","gamepad":"older"});
+    butterpollo_session::state::write_json(&f.directory.join("update-result.json"), &back)?;
+    assert!(shown().is_empty());
+    Ok(())
+}
 /// The service rolled back an update that was cut off in the driver step
 /// (`set_up_drivers` in rust/setup/src/update.rs).
 #[test]

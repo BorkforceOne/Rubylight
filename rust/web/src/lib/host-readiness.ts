@@ -235,6 +235,8 @@ const WARNING_TITLES: Record<string, string> = {
   firewall_blocked: 'Windows Firewall blocks Rubylight',
   webrtc_server: 'Browser streaming can’t start',
   update_failed: 'The automatic update failed',
+  display_driver_not_updated: 'The virtual display driver was not updated',
+  gamepad_driver_not_updated: 'The virtual gamepad driver was not updated',
   service_restart_limit: 'Rubylight had stopped',
   guest_port: 'Guest links don’t work',
 };

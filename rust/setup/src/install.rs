@@ -10,8 +10,8 @@ pub(crate) use driver_repair::{
     display_driver_declined, gamepad_driver_declined, repair_drivers_in, verify_drivers_tree,
 };
 pub(crate) use drivers::{
-    LIBVIRTUALDISPLAY, LIBVIRTUALGAMEPAD, RUBYLIGHT_DISPLAY_SCRIPT, RUBYLIGHT_GAMEPAD_SCRIPT,
-    forget_turned_off_told, install_drivers, notes_to_show,
+    FailedDriver, LIBVIRTUALDISPLAY, LIBVIRTUALGAMEPAD, RUBYLIGHT_DISPLAY_SCRIPT,
+    RUBYLIGHT_GAMEPAD_SCRIPT, forget_turned_off_told, install_drivers, notes_to_show,
 };
 pub(crate) use profile::{
     prepare_install, prepare_profile, trust_console, trust_console_or_warn, unrepairable,
@@ -352,7 +352,7 @@ fn install_with(
             options.end_streams,
             progress,
             &mut || {
-                restart_needed |= install_drivers(
+                let drivers = install_drivers(
                     &install,
                     options.display_driver,
                     options.gamepad_driver,
@@ -360,6 +360,8 @@ fn install_with(
                     progress,
                     &mut notes,
                 );
+                restart_needed |= drivers.restart;
+                drivers.failed
             },
         )?;
         remember_driver_choice(&profile, options.display_driver, options.gamepad_driver);
@@ -564,7 +566,7 @@ fn install_with(
     // A first installation has a profile only now: keep its log before the drivers, which can
     // stop Windows.
     crate::log::keep(&profile);
-    restart_needed |= install_drivers(
+    let drivers = install_drivers(
         &install,
         options.display_driver,
         options.gamepad_driver,
@@ -572,6 +574,7 @@ fn install_with(
         progress,
         &mut notes,
     );
+    restart_needed |= drivers.restart;
     if let Err(error) = crate::usbip::remember_answer(&profile, options.usbip_answer) {
         notes.push(format!(
             "The USB audio and haptics driver choice could not be saved: {error:#}"
@@ -643,7 +646,7 @@ fn install_with(
         secure_profile_deferred_retry(&profile, first, &mut warnings);
     }
     restart.services.clear();
-    crate::update::record_installed(&profile);
+    crate::update::record_installed(&profile, &drivers.failed);
     drop(staging);
     Ok(Outcome {
         install,
@@ -830,6 +833,7 @@ fn move_install(
         payload::packaged_stub(staging.path(), &entries)?.as_deref(),
     )?;
     let mut restart_needed = false;
+    let mut drivers_failed = Vec::new();
     let point_at = |folder: &Path| {
         system::install_service(
             service,
@@ -843,7 +847,7 @@ fn move_install(
         || point_at(install),
         || {
             // While the service is stopped, as an update does.
-            restart_needed |= install_drivers(
+            let drivers = install_drivers(
                 install,
                 options.display_driver,
                 options.gamepad_driver,
@@ -851,6 +855,8 @@ fn move_install(
                 progress,
                 &mut notes,
             );
+            restart_needed |= drivers.restart;
+            drivers_failed = drivers.failed;
             if options.start {
                 progress.set("Starting Rubylight…");
                 if system::start_service_unless_disabled(service)? {
@@ -899,7 +905,7 @@ fn move_install(
             "The USB audio and haptics driver choice could not be saved: {error:#}"
         ));
     }
-    crate::update::record_installed(profile);
+    crate::update::record_installed(profile, &drivers_failed);
     notes.push(format!(
         "Rubylight was moved from {} and nothing uses that folder any more. Delete it once you no longer need anything in it.",
         old.display()

@@ -113,7 +113,7 @@ fn libvirtualdisplay_goes_only_once_rubylights_device_runs() {
 fn side_by_side_never_replaces_libvirtualdisplay() {
     assert!(!libvirtualdisplay_replaced(true, false, false));
     let display_step = include_str!("../drivers.rs")
-        .split("fn display_step(")
+        .split("fn display_step_outcome(")
         .nth(1)
         .and_then(|rest| rest.split("/// The installer of").next())
         .unwrap();
@@ -774,6 +774,51 @@ fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
             RepairRun::Service
         ),
         Some("this version already tried today")
+    );
+    Ok(())
+}
+/// What the update record names, and what a repair takes out of it again.
+#[test]
+fn only_a_driver_that_should_have_been_set_up_counts_as_failed() -> Result<()> {
+    let step = |own_notes, unsupported, turned_off| DriverStepOutcome {
+        restart: false,
+        own_notes,
+        executed: true,
+        unsupported,
+        turned_off,
+    };
+    assert!(step(1, false, false).failed());
+    assert!(!step(0, false, false).failed(), "all went well");
+    assert!(!step(1, true, false).failed(), "this Windows has none");
+    let off = left_off(Driver::Gamepad, true, &mut Vec::new()).unwrap();
+    assert!(!off.failed(), "the user turned it off");
+    let old_windows = unsupported_display_step(&mut Vec::new(), Some(19045));
+    assert!(!old_windows.failed());
+
+    // The gamepad driver's repair fails again, the display driver's succeeds.
+    let profile = tempfile::tempdir()?;
+    let result = profile.path().join("update-result.json");
+    let named = serde_json::json!({"version":"8.1.0","phase":"installed","drivers_failed":{"display":"older","gamepad":"missing"}});
+    std::fs::write(&result, serde_json::to_vec(&named)?)?;
+    let repair = run_repair_steps(
+        &profile.path().join(REPAIR_RECORD),
+        &Driver::ALL,
+        serde_json::Value::default(),
+        "8.1.0",
+        1_700_000_000,
+        |driver, notes| {
+            let failed = driver == Driver::Gamepad;
+            if failed {
+                notes.push("The virtual gamepad driver could not be set up".into());
+            }
+            step(failed.into(), false, false)
+        },
+    );
+    assert!(repair.is_err());
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&result)?)?;
+    assert_eq!(
+        record["drivers_failed"],
+        serde_json::json!({"gamepad":"missing"})
     );
     Ok(())
 }

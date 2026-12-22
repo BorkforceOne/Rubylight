@@ -25,11 +25,11 @@ pub use release::{Installer, client, installer, releases};
 
 #[cfg(test)]
 use warnings::{AUTOMATIC_ATTEMPT, FAILED_VERSION, LAST_CHECK};
+pub use warnings::{DISPLAY_DRIVER, GAMEPAD_DRIVER, UPDATE_FAILED, remember_check};
 use warnings::{
-    NEXT_REPORT, raise_failed_install, remember_attempt, remembered_check, report_failed_install,
-    setup_failure, withdraw_installed_warning,
+    NEXT_REPORT, driver_warnings, raise_failed_install, remember_attempt, remembered_check,
+    report_failed_install, setup_failure, withdraw_installed_warning,
 };
-pub use warnings::{UPDATE_FAILED, remember_check};
 
 #[cfg(test)]
 use download::{
@@ -389,6 +389,7 @@ pub fn poll(h: &Shared) {
         NEXT_REPORT.store(now + 30, Ordering::Relaxed);
         withdraw_installed_warning(h);
         report_failed_install(h, None);
+        driver_warnings(h);
     }
     poll_with(h, None, &hash_installer)
 }
