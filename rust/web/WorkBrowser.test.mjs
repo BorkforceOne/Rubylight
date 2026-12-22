@@ -833,6 +833,8 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
     const progressStates = [];
     const sentOffset = hostControl.sent.length;
     let resolved = false;
+    let reachedVerifying;
+    const verifying = new Promise((r) => { reachedVerifying = r; });
     const sendPromise = live
       .sendFile(
         {
@@ -841,7 +843,10 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
           type: 'application/octet-stream',
           arrayBuffer: async () => payload.buffer,
         },
-        (p) => progressStates.push(`${p.state}:${p.bytesTransferred}`),
+        (p) => {
+          progressStates.push(`${p.state}:${p.bytesTransferred}`);
+          if (p.state === 'verifying') reachedVerifying();
+        },
         1024,
       )
       .then((res) => {
@@ -849,7 +854,9 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
         return res;
       });
 
-    await new Promise((r) => setTimeout(r, 10));
+    // Hashing runs off the main thread, so wait for the state instead of a fixed delay.
+    await Promise.race([verifying, sendPromise]);
+    await new Promise((r) => setTimeout(r, 0));
     assert.equal(resolved, false, 'upload must remain verifying until host sends file_transfer_complete');
     assert.deepEqual(progressStates, ['in_progress:1024', 'in_progress:2048', 'in_progress:2500', 'verifying:2500']);
 
