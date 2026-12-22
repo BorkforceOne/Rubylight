@@ -1248,6 +1248,20 @@ class GamepadDriverPolicy(unittest.TestCase):
         self.assertEqual(self.results['hvci_only'], 'NONE')
 
 
+class OfflineDriver(unittest.TestCase):
+    """A signed driver whose signer's root Windows cannot fetch without the internet."""
+
+    def test_both_drivers_say_to_connect_and_run_the_installer_again(self):
+        for driver in ('rubylight-vdisplay', 'rubylight-vgamepad'):
+            installer = (ROOT / 'rust/drivers' / driver / 'install-local.ps1').read_text(encoding='utf-8')
+            [offline] = re.findall(r"if \(\$status -eq 'UnknownError'\) \{ throw '([^']+)' \}", installer)
+            self.assertIn('connect it to the internet', offline)
+            self.assertIn('run the Rubylight installer again', offline)
+            # Before the general refusal, which would hide it, and before anything changes.
+            self.assertLess(installer.index(offline), installer.index('has a signature Windows rejects'))
+            self.assertLess(installer.index(offline), installer.index('$refusal = if'))
+
+
 class LinkCompare(unittest.TestCase):
     """The pure analysis of the link-speed harness (linkcompare.py): series, noise and the B8 verdicts."""
 
