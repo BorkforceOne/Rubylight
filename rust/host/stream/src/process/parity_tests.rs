@@ -880,7 +880,8 @@ fn natural_exit_leaves_foreign_game_running_while_explicit_stop_closes_it() {
     // Steam game runs with --no-quit-after, issue #197) leaves foreign alive.
     let fixture = Fixture::new();
     let (mut kept, pid, started) = spawn_foreign();
-    let app: App = serde_json::from_value(json!({"name": "MoonDeck"})).unwrap();
+    // The windowless stand-in cannot close by itself: each stop waits the whole timeout.
+    let app: App = serde_json::from_value(json!({"name": "MoonDeck", "exit-timeout": 1})).unwrap();
     let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
     running.foreign.insert(pid, started);
     *fixture.host.current_app.lock().unwrap() = Some(running);
