@@ -1437,7 +1437,7 @@
     "on": "オン",
     "off": "オフ",
     "hint": "Enter/A: 選択  Esc/B: 戻る",
-    "hint_first": "Chord: 終了  A: 選択  B: 戻る",
+    "close": "終了",
     "confirm_expired": "確認期限切れ - 再押下",
     "fail_not_paired": "未ペアリング - コンソールで再ペアリング",
     "fail_no_row": "その行はこのメニューにありません",

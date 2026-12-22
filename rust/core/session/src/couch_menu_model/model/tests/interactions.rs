@@ -1,6 +1,6 @@
 //! Tests for couch menu setting changes, busy/error states, pointer taps, scrolling, and PC commands.
 use super::super::*;
-use super::{Run, choice, preset, snapshot, toggle};
+use super::{Run, choice, hints, layout, preset, snapshot, toggle};
 use rubylight_native_api::radeon::{Choice, Range};
 
 #[test]
@@ -413,4 +413,61 @@ fn couch_menu_model_action_item_triggers_on_accept_without_chevrons() {
         run.reason().as_deref(),
         Some("Another clip is being saved.")
     );
+}
+
+#[test]
+fn couch_menu_model_shows_the_keys_that_close_it() {
+    let mut run = Run::new(snapshot());
+    // The first open says first how to leave, until the first press.
+    assert_eq!(hints(&run), ["L3+R3 close", "A select", "B back"]);
+    run.nav(Nav::Down);
+    assert_eq!(hints(&run), ["A select", "B back", "L3+R3 close"]);
+    // Whatever the host says closes it, and nothing when it says nothing.
+    run.snap.close = vec!["Ctrl", "Alt", "Backspace"];
+    assert_eq!(hints(&run)[2], "Ctrl+Alt+Backspace close");
+    run.snap.close.clear();
+    assert_eq!(hints(&run), ["A select", "B back"]);
+}
+
+#[test]
+fn couch_menu_model_a_mouse_moving_inside_a_row_changes_nothing() {
+    let mut run = Run::new(snapshot());
+    let panel = run.panel();
+    let at = |x: i32, y: i32| Nav::Hover {
+        x: (panel.rect.origin[0] as i32 + x) as f32 / 1920.,
+        y: (panel.rect.origin[1] as i32 + y) as f32 / 1080.,
+    };
+    let row = |label: &str| {
+        let row = panel.rows.iter().find(|row| row.label.starts_with(label));
+        row.unwrap().area
+    };
+    let digest = |run: &Run| run.menu.digest(&run.snap, &layout());
+    let still = digest(&run);
+    // Beside the rows, and over the one that has the focus: as before.
+    let [x, y, w, h] = row("Back to game");
+    for (px, py) in [(-50, 5), (30, 30), (x + 5, y + 5), (x + w - 5, y + h - 5)] {
+        assert_eq!(run.nav(at(px, py)), None);
+        assert_eq!(digest(&run), still, "at {px},{py}");
+    }
+    // Another row is marked once, wherever in it the mouse is.
+    let [x, y, w, h] = row("Night mode");
+    run.nav(at(x + 5, y + 5));
+    let marked = digest(&run);
+    assert_ne!(marked, still);
+    assert_eq!(run.view().hover, Some(3));
+    for (px, py) in [
+        (x + 6, y + 5),
+        (x + w / 2, y + h / 2),
+        (x + w - 1, y + h - 1),
+    ] {
+        run.nav(at(px, py));
+        assert_eq!(digest(&run), marked, "at {px},{py}");
+    }
+    assert!(run.focused().starts_with("Back to game"), "no focus");
+    run.nav(at(30, 30));
+    assert_eq!(digest(&run), still, "gone when the mouse leaves");
+    // A press on another device takes the mark away.
+    run.nav(at(x + 5, y + 5));
+    run.nav(Nav::Down);
+    assert_eq!(run.view().hover, None);
 }

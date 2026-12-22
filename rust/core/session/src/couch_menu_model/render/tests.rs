@@ -156,18 +156,8 @@ fn couch_menu_panel_keeps_everything_apart_in_every_state() {
             assert!(panel.footer - types.note.px > below, "{at}: footer");
             assert!(panel.footer + types.note.px < panel.size[1] as f32, "{at}");
             // The hints fit whole, and so does the title.
-            let mut wide = 0.;
-            for (keys, action) in hints(&panel.view.hint) {
-                let caps: f32 = keys
-                    .iter()
-                    .map(|key| (types.key.width(key) + 16. * layout.unit).max(27. * layout.unit))
-                    .sum();
-                wide += caps + types.note.width(&action) + 30. * layout.unit;
-            }
-            assert!(
-                wide > 0. && wide <= right - left + 22. * layout.unit,
-                "{at}"
-            );
+            assert_eq!(panel.hints, panel.view.hints, "{at}: a hint is missing");
+            assert!(!panel.hints.is_empty(), "{at}");
             assert!(types.title.width(&panel.view.title) < (right - left) * 0.7);
         }
     }
@@ -342,30 +332,39 @@ fn couch_menu_render_draws_focus_switches_sliders_and_messages() {
 }
 
 #[test]
-fn couch_menu_render_pointer_follows_the_mouse() {
+fn couch_menu_render_marks_the_row_under_the_mouse() {
     for target in [[1920, 1080], [3840, 2160], [7680, 4320]] {
         let mut run = open(target);
-        run.nav(Nav::Hover { x: 0.5, y: 0.5 });
+        let panel = run.panel();
+        let row = panel.rows.iter().find(|row| row.label == "Night mode");
+        let [x, y, w, h] = row.unwrap().area;
+        let middle = [x + w / 2, y + h / 2];
+        assert_eq!(colour(&run.frame(), middle[0], middle[1]), PANEL);
+        let at = [0, 1].map(|i| {
+            let inside = middle[i] as f32 * run.layout.scale as f32;
+            (panel.rect.origin[i] as f32 + inside) / target[i] as f32
+        });
+        run.nav(Nav::Hover { x: at[0], y: at[1] });
         let frame = run.frame();
-        let at = [0, 1].map(|i| ((target[i] / 2 - frame.origin[i]) / frame.scale) as i32);
-        assert_eq!(colour(&frame, at[0], at[1]), BRAND, "{target:?}");
+        assert_eq!(colour(&frame, middle[0], middle[1]), QUIET, "{target:?}");
+        assert_eq!(colour(&frame, middle[0], y - 1), PANEL, "{target:?}");
     }
 }
 
 #[test]
-fn couch_menu_render_reads_the_hints_of_every_language() {
-    let hint = |keys: &[&'static str], action: &str| (keys.to_vec(), action.to_owned());
-    assert_eq!(
-        hints("Chord: beenden A: wählen B: zurück"),
-        [
-            hint(&["Chord"], "beenden"),
-            hint(&["A"], "wählen"),
-            hint(&["B"], "zurück")
-        ]
-    );
-    assert_eq!(
-        hints("Enter/A: go on  Esc/B: back"),
-        [hint(&["Enter", "A"], "go on"), hint(&["Esc", "B"], "back")]
-    );
-    assert!(hints("press a key").is_empty());
+fn couch_menu_panel_drops_only_the_closing_hint_when_the_footer_is_full() {
+    let mut run = open([1920, 1080]);
+    let actions = |run: &Driver| -> Vec<String> {
+        let hints = run.panel().hints;
+        hints.into_iter().map(|hint| hint.action).collect()
+    };
+    for keys in [vec!["L3", "R3"], vec!["Ctrl", "Alt", "Backspace"]] {
+        run.snap.close = keys;
+        assert_eq!(actions(&run), ["close", "select", "back"]);
+    }
+    let wide = run.panel().hint_gaps;
+    run.snap.close = vec!["Touchpad", "Touchpad", "Touchpad"];
+    run.menu = Menu::new(strings(true));
+    assert_eq!(actions(&run), ["wählen", "zurück"]);
+    assert_eq!(run.panel().hint_gaps, wide, "room for all of them again");
 }

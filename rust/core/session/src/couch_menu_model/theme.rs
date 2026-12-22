@@ -39,11 +39,11 @@ pub const DANGER_SOFT: Rgb = hex(0x391b13);
 pub const WARN: Rgb = hex(0xf1bf4e);
 /// A confirmation's banner (`--warn-soft`).
 pub const WARN_SOFT: Rgb = hex(0x31250e);
-/// A plain message's banner (`--sunken`).
-pub const INFO_SOFT: Rgb = hex(0x1d1b21);
-/// The gem and the pointer's core (`--brand`).
+/// A plain message's banner and the row under the mouse (`--sunken`).
+pub const QUIET: Rgb = hex(0x1d1b21);
+/// The gem (`--brand`).
 pub const BRAND: Rgb = hex(0xc41242);
-/// The gem's light facets and the pointer (`--brand-ink`).
+/// The gem's light facets (`--brand-ink`).
 pub const GLINT: Rgb = hex(0xffffff);
 /// The gem's dark facets (`--mask-solid`).
 pub const SHADE: Rgb = hex(0x000000);
@@ -101,7 +101,7 @@ mod tests {
             ("danger-soft", DANGER_SOFT),
             ("warn", WARN),
             ("warn-soft", WARN_SOFT),
-            ("sunken", INFO_SOFT),
+            ("sunken", QUIET),
             ("brand", BRAND),
             ("brand-ink", GLINT),
         ] {
@@ -113,13 +113,13 @@ mod tests {
     #[test]
     fn couch_menu_theme_text_reaches_wcag_aa_on_everything_it_is_drawn_on() {
         for (name, ink, grounds) in [
-            ("a label", INK_2, &[PANEL][..]),
+            ("a label", INK_2, &[PANEL, QUIET][..]),
             ("the title and focused text", INK, &[PANEL, ROW_FOCUS]),
             ("a focused locked label", INK_2, &[ROW_FOCUS]),
-            ("values, notes and hints", MUTED, &[PANEL, ROW_FOCUS]),
+            ("values, notes and hints", MUTED, &[PANEL, QUIET, ROW_FOCUS]),
             ("a focused value", INK_2, &[ROW_FOCUS]),
-            ("an ending action", DANGER, &[PANEL, ROW_FOCUS]),
-            ("a banner", INK, &[WARN_SOFT, DANGER_SOFT, INFO_SOFT]),
+            ("an ending action", DANGER, &[PANEL, QUIET, ROW_FOCUS]),
+            ("a banner", INK, &[WARN_SOFT, DANGER_SOFT, QUIET]),
             ("a key cap", INK_2, &[KEYCAP]),
         ] {
             for ground in grounds {
@@ -133,11 +133,11 @@ mod tests {
     fn couch_menu_theme_controls_reach_three_to_one() {
         for (name, colour, grounds) in [
             ("the focus ring", FOCUS, &[PANEL, ROW_FOCUS][..]),
-            ("an off switch and a rail", OUTLINE, &[PANEL]),
+            ("an off switch and a rail", OUTLINE, &[PANEL, QUIET]),
             ("the same on the focused row", MUTED, &[ROW_FOCUS]),
             ("an off knob", INK_2, &[PANEL, ROW_FOCUS]),
             ("a locked knob", MUTED, &[PANEL, ROW_FOCUS, KEYCAP]),
-            ("what is on", ACCENT, &[PANEL]),
+            ("what is on", ACCENT, &[PANEL, QUIET]),
             // On the focused row the white knob carries the state.
             ("an on knob", ACCENT_INK, &[ACCENT, PANEL, ROW_FOCUS]),
             ("a confirmation's mark", WARN, &[WARN_SOFT]),

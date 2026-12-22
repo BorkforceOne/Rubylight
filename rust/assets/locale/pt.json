@@ -1437,7 +1437,7 @@
     "on": "Ativo",
     "off": "Inativo",
     "hint": "Enter/A: escolher  Esc/B: voltar",
-    "hint_first": "Chord: sair A: escolher B: voltar",
+    "close": "sair",
     "confirm_expired": "Expirada - prima de novo",
     "fail_not_paired": "Emparelhe de novo na consola",
     "fail_no_row": "Essa linha não está neste menu",

@@ -52,14 +52,10 @@ pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
     ("off", "Off", "Aus"),
     (
         "hint",
-        "A: select  B: back  Chord: close",
+        "A: select  B: back",
         "Enter/A: wählen  Esc/B: zurück",
     ),
-    (
-        "hint_first",
-        "Chord: close  A: select  B: back",
-        "Chord: close  A: select  B: back",
-    ),
+    ("close", "close", "schließen"),
     (
         "confirm_expired",
         "Confirm expired - press again",
@@ -215,6 +211,7 @@ pub(crate) fn snapshot() -> Snapshot {
         }),
         preset: Some(preset()),
         items: vec![toggle(items::AUDIO_NIGHT_MODE, "Night mode", false)],
+        close: vec!["L3", "R3"],
         commands: vec![],
     }
 }
@@ -230,6 +227,15 @@ fn words(row: &Line) -> String {
     } else {
         format!("{} | {}", row.label, row.value)
     }
+}
+
+/// The footer's hints in words, keys held together joined with "+".
+fn hints(run: &Run) -> Vec<String> {
+    let words = |hint: Hint| {
+        let keys = hint.keys.join(if hint.together { "+" } else { "/" });
+        format!("{keys} {}", hint.action)
+    };
+    run.view().hints.into_iter().map(words).collect()
 }
 
 struct Run {
@@ -328,7 +334,7 @@ fn couch_menu_strings_load_from_the_catalogue_and_fail_softly() {
     // One bad string must not refuse the whole menu: it falls back to English.
     let missing =
         Strings::from_lookup(|path| (path != "couch_menu/hint").then(|| "x".into())).unwrap();
-    assert_eq!(missing.hint, "A: select  B: back  Chord: close");
+    assert_eq!(missing.hint, "A: select  B: back");
     let cyrillic = Strings::from_lookup(|path| {
         Some(
             if path == "couch_menu/working" {
@@ -430,7 +436,7 @@ fn couch_menu_model_main_page_rows_in_order() {
         Some("Applies from the next stream")
     );
     assert_eq!(view.message, None);
-    assert_eq!(view.hint, "Chord: close  A: select  B: back");
+    assert_eq!(hints(&run), ["L3+R3 close", "A select", "B back"]);
     assert_eq!(run.focused(), "Back to game");
     // Only what ends the game or the stream looks like it, in its own group.
     let danger: Vec<_> = view.rows.iter().map(|row| row.danger).collect();

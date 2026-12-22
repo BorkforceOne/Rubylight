@@ -1442,7 +1442,7 @@
     "on": "On",
     "off": "Off",
     "hint": "Enter/A: select  Esc/B: back",
-    "hint_first": "Chord: close  A: select  B: back",
+    "close": "close",
     "confirm_expired": "Confirm expired - press again",
     "fail_not_paired": "Not paired - re-pair in console",
     "fail_no_row": "That row is not in this menu",

@@ -1,6 +1,6 @@
 //! Drawing primitives over the menu's canvas (anti-aliased rounded
 //! rectangles, lines and convex polygons, all from distances) and the widgets
-//! built from them: switch, slider, chevrons, gem, scroll bar and pointer.
+//! built from them: switch, slider, chevrons and gem.
 //! Lengths are panel pixels; `u` is the layout's unit.
 use super::theme::{
     ACCENT, ACCENT_INK, BRAND, EDGE, GLINT, INK, INK_2, KEYCAP, MUTED, OUTLINE, PANEL, Rgb, SHADE,
@@ -262,14 +262,4 @@ pub(super) fn gem(canvas: &mut Canvas, [x, y]: [f32; 2], size: f32) {
     facet(&[[16., 16.], [32., 16.], [16., 32.]], SHADE, 0.3);
     facet(&[[16., 32.], [20., 16.], [26., 16.]], SHADE, 0.24);
     facet(&[[16., 0.], [17., 16.], [16., 32.]], GLINT, 0.18);
-}
-
-/// The pointer where the relative mouse is over the open menu.
-pub(super) fn pointer(canvas: &mut Canvas, [x, y]: [f32; 2], u: f32) {
-    let mut diamond = |half: f32, colour| {
-        let points = [[x, y - half], [x + half, y], [x, y + half], [x - half, y]];
-        canvas.polygon(&points, colour, 1.);
-    };
-    diamond(10. * u, GLINT);
-    diamond(5.5 * u, BRAND);
 }

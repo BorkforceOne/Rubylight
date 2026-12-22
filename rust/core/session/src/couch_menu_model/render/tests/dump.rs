@@ -169,9 +169,16 @@ pub(super) fn states(layout: Layout) -> Vec<(String, Driver)> {
         add("list-end", at(snap, &text("close_game")));
 
         let mut run = open(usual(language));
-        run.nav(Nav::Hover { x: 0.55, y: 0.6 });
         run.nav(Nav::Down);
-        add("pointer", run);
+        run.nav(Nav::Hover { x: 0.5, y: 0.5 });
+        add("mouse", run);
+
+        // Opened with the keyboard, and by a hold in the corner.
+        let mut snap = usual(language);
+        snap.close = vec!["Ctrl", "Alt", "Backspace"];
+        add("keyboard", open(snap.clone()));
+        snap.close.clear();
+        add("corner", open(snap));
     }
     // The other languages the menu speaks.
     for language in ["es", "fr", "it", "pt", "pt_BR", "sv"] {

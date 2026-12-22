@@ -1437,7 +1437,7 @@
     "on": "På",
     "off": "Av",
     "hint": "Enter/A: välj  Esc/B: tillbaka",
-    "hint_first": "Chord: avsluta A: välj B: tillbaka",
+    "close": "avsluta",
     "confirm_expired": "Bekräftelse utgången - tryck igen",
     "fail_not_paired": "Parkoppla om i konsolen",
     "fail_no_row": "Raden finns inte i menyn",

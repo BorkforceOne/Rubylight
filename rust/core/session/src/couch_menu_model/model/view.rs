@@ -12,8 +12,48 @@ pub(crate) struct View {
     /// Every row, also those that will be scrolled out.
     pub rows: Vec<Line>,
     pub focus: usize,
+    /// The row under the mouse, unless it has the focus.
+    pub hover: Option<usize>,
     pub message: Option<(Tint, String)>,
-    pub hint: String,
+    /// The footer's key hints, in the order they are drawn.
+    pub hints: Vec<Hint>,
+}
+
+/// Keys and what they do.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Hint {
+    pub keys: Vec<String>,
+    /// The keys are held at once, not one or the other. It is the hint that
+    /// closes the menu, and the first to go when the footer is too narrow.
+    pub together: bool,
+    pub action: String,
+}
+
+/// `"Enter/A: select  Esc/B: back"` as hints; the languages put one or two
+/// spaces between the parts. Text of another shape is shown as it is.
+fn hints(raw: &str) -> Vec<Hint> {
+    let mut out: Vec<Hint> = Vec::new();
+    for word in raw.split_whitespace() {
+        if let Some(keys) = word.strip_suffix(':').filter(|keys| !keys.is_empty()) {
+            out.push(Hint {
+                keys: keys.split('/').map(str::to_owned).collect(),
+                together: false,
+                action: String::new(),
+            });
+        } else if let Some(hint) = out.last_mut() {
+            if !hint.action.is_empty() {
+                hint.action.push(' ');
+            }
+            hint.action.push_str(word);
+        } else {
+            return vec![Hint {
+                keys: Vec::new(),
+                together: false,
+                action: raw.to_owned(),
+            }];
+        }
+    }
+    out
 }
 
 /// One row.
@@ -159,16 +199,51 @@ pub(super) fn view(s: &Strings, state: &State, snap: &Snapshot, rows: &[Row]) ->
     } else {
         None
     };
+    let mut hints = hints(&s.hint);
+    if !snap.close.is_empty() {
+        let close = Hint {
+            keys: snap.close.iter().map(|key| (*key).to_owned()).collect(),
+            together: true,
+            action: s.close.clone(),
+        };
+        // The first open says first how to leave.
+        let at = if state.first_hint { 0 } else { hints.len() };
+        hints.insert(at, close);
+    }
+    let hover = state
+        .hover
+        .as_ref()
+        .and_then(|id| rows.iter().position(|row| row.id == *id))
+        .filter(|row| *row != focus);
     View {
         title: title.clone(),
         info,
         rows: rows.iter().map(|row| line(s, state, row)).collect(),
         focus,
+        hover,
         message,
-        hint: if state.first_hint {
-            s.hint_first.clone()
-        } else {
-            s.hint.clone()
-        },
+        hints,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn couch_menu_view_reads_the_hints_of_every_language() {
+        let hint = |keys: &[&str], action: &str| Hint {
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            together: false,
+            action: action.to_owned(),
+        };
+        for raw in ["Enter/A: go on  Esc/B: back", "Enter/A: go on Esc/B: back"] {
+            assert_eq!(
+                hints(raw),
+                [hint(&["Enter", "A"], "go on"), hint(&["Esc", "B"], "back")]
+            );
+        }
+        assert_eq!(hints("press a key"), [hint(&[], "press a key")]);
+        assert!(hints("").is_empty());
     }
 }

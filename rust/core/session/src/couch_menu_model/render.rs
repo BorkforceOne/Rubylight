@@ -6,11 +6,11 @@ use butterpollo_input_policy::couch_menu::{Frame, Layout, font::Type};
 
 use super::model::{Line, Menu, Snapshot, Tint, Widget};
 use super::panel::{
-    BANNER_LINE, BANNER_TEXT, CHEVRON, CHEVRON_GAP, FOOT, Panel, Placed, RAIL, Types,
+    BANNER_LINE, BANNER_TEXT, CHEVRON, CHEVRON_GAP, Panel, Placed, RAIL, Types, cap,
 };
 use super::theme::{
-    DANGER, DANGER_SOFT, FOCUS, INFO_SOFT, INK, INK_2, KEYCAP, MUTED, OUTLINE, ROW_FOCUS, Rgb,
-    WARN, WARN_SOFT,
+    DANGER, DANGER_SOFT, FOCUS, INK, INK_2, KEYCAP, MUTED, OUTLINE, QUIET, ROW_FOCUS, Rgb, WARN,
+    WARN_SOFT,
 };
 use super::widgets::{self, Canvas, Tone};
 
@@ -25,18 +25,16 @@ pub fn render(menu: &Menu, snap: &Snapshot, layout: &Layout) -> Frame {
     };
     pen.header(&panel);
     for row in &panel.rows {
-        pen.row(
-            row,
-            &panel.view.rows[row.index],
-            row.index == panel.view.focus,
-        );
+        let ground = match row.index {
+            index if index == panel.view.focus => Ground::Focus,
+            index if Some(index) == panel.view.hover => Ground::Hover,
+            _ => Ground::Panel,
+        };
+        pen.row(row, &panel.view.rows[row.index], ground);
     }
     pen.scroll_bar(&panel);
     pen.banner(&panel);
     pen.footer(&panel);
-    if let Some((x, y)) = menu.hover() {
-        widgets::pointer(&mut pen.canvas, panel.position([x, y]), pen.u);
-    }
     Frame {
         origin: panel.rect.origin,
         size: panel.rect.size,
@@ -50,6 +48,15 @@ pub fn render(menu: &Menu, snap: &Snapshot, layout: &Layout) -> Frame {
 fn baseline(style: Type, middle: f32) -> f32 {
     // Figtree's capitals are 0.7 em tall.
     (middle + 0.35 * style.px).round()
+}
+
+/// What a row stands on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ground {
+    Panel,
+    /// The mouse is over it.
+    Hover,
+    Focus,
 }
 
 struct Pen {
@@ -86,13 +93,18 @@ impl Pen {
         self.canvas.text(&facts, style, [x, line], MUTED);
     }
 
-    fn row(&mut self, placed: &Placed, row: &Line, focused: bool) {
+    fn row(&mut self, placed: &Placed, row: &Line, ground: Ground) {
         let u = self.u;
         let [x, y, w, h] = placed.area.map(|v| v as f32);
-        if focused {
-            let ring = (2. * u).round().max(2.);
-            self.canvas
-                .outlined([x, y, w, h], 12. * u, ring, FOCUS, ROW_FOCUS);
+        let focused = ground == Ground::Focus;
+        match ground {
+            Ground::Panel => {}
+            Ground::Hover => self.canvas.rounded([x, y, w, h], 12. * u, QUIET),
+            Ground::Focus => {
+                let ring = (2. * u).round().max(2.);
+                self.canvas
+                    .outlined([x, y, w, h], 12. * u, ring, FOCUS, ROW_FOCUS);
+            }
         }
         let tone = match (&row.locked, focused) {
             (Some(_), _) => Tone::Locked,
@@ -183,7 +195,7 @@ impl Pen {
         let (ground, mark): (Rgb, Rgb) = match banner.tint {
             Tint::Confirm => (WARN_SOFT, WARN),
             Tint::Error => (DANGER_SOFT, DANGER),
-            Tint::Info => (INFO_SOFT, MUTED),
+            Tint::Info => (QUIET, MUTED),
         };
         let [x, y, w, h] = banner.area.map(|v| v as f32);
         self.canvas.rounded([x, y, w, h], 12. * u, ground);
@@ -201,62 +213,32 @@ impl Pen {
         }
     }
 
-    /// The key hints: a cap for each key and what it does.
+    /// The key hints: a cap for each key, "+" between keys held together, and
+    /// what they do.
     fn footer(&mut self, panel: &Panel) {
-        let u = self.u;
         let middle = panel.footer;
-        let [left, right] = self.content;
-        let note = self.types.note;
-        let hints = hints(&panel.view.hint);
-        if hints.is_empty() {
-            let words = note.fit(&panel.view.hint, right - left);
-            self.canvas
-                .text(&words, note, [left, baseline(note, middle)], MUTED);
-            return;
-        }
-        let key = self.types.key;
-        let cap_height = (FOOT * u - 2. * u).round();
-        let cap = |name: &str| (key.width(name) + 16. * u).round().max(cap_height);
-        let (small, large) = ((8. * u).round(), (22. * u).round());
-        let mut x = left;
-        for (keys, action) in hints {
-            let caps: f32 = keys.iter().map(|name| cap(name) + small).sum();
-            if x + caps + note.width(&action) > right {
-                break;
-            }
-            for name in keys {
-                let area = [x, (middle - cap_height / 2.).round(), cap(name), cap_height];
-                self.canvas.rounded(area, 6. * u, KEYCAP);
-                let start = x + (area[2] - key.width(name)) / 2.;
+        let [small, large] = panel.hint_gaps;
+        let (note, key) = (self.types.note, self.types.key);
+        let words = baseline(note, middle);
+        let mut x = self.content[0];
+        for hint in &panel.hints {
+            for (index, name) in hint.keys.iter().enumerate() {
+                if hint.together && index > 0 {
+                    self.canvas.text("+", note, [x, words], MUTED);
+                    x += note.width("+") + small;
+                }
+                let [width, height] = cap(name, &self.types, &panel.layout);
+                let area = [x, (middle - height / 2.).round(), width, height];
+                self.canvas.rounded(area, 6. * self.u, KEYCAP);
+                let start = x + (width - key.width(name)) / 2.;
                 self.canvas
                     .text(name, key, [start, baseline(key, middle)], INK_2);
-                x += area[2] + small;
+                x += width + small;
             }
-            self.canvas
-                .text(&action, note, [x, baseline(note, middle)], MUTED);
-            x += note.width(&action) + large;
+            self.canvas.text(&hint.action, note, [x, words], MUTED);
+            x += note.width(&hint.action) + large;
         }
     }
-}
-
-/// `"Enter/A: select  Esc/B: back"` as keys and what they do; the languages
-/// put one or two spaces between the parts. Empty for text of another shape.
-fn hints(raw: &str) -> Vec<(Vec<&str>, String)> {
-    let mut parts: Vec<(Vec<&str>, String)> = Vec::new();
-    for word in raw.split_whitespace() {
-        if let Some(keys) = word.strip_suffix(':').filter(|keys| !keys.is_empty()) {
-            parts.push((keys.split('/').collect(), String::new()));
-        } else if let Some((_, action)) = parts.last_mut() {
-            if !action.is_empty() {
-                action.push(' ');
-            }
-            action.push_str(word);
-        } else {
-            return Vec::new();
-        }
-    }
-    parts.retain(|(_, action)| !action.is_empty());
-    parts
 }
 
 #[cfg(test)]

@@ -1437,7 +1437,7 @@
     "on": "Açık",
     "off": "Kapalı",
     "hint": "Enter/A: seç  Esc/B: geri",
-    "hint_first": "Chord: kapat  A: seç  B: geri",
+    "close": "kapat",
     "confirm_expired": "Onay süresi doldu - yeniden basın",
     "fail_not_paired": "Eşleştirilmedi - konsolda yeniden eşleştirin",
     "fail_no_row": "Bu satır bu menüde yok",

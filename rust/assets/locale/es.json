@@ -1437,7 +1437,7 @@
     "on": "Sí",
     "off": "No",
     "hint": "Enter/A: elegir  Esc/B: atrás",
-    "hint_first": "Chord: salir  A: elegir  B: atrás",
+    "close": "salir",
     "confirm_expired": "Caducada - pulsa otra vez",
     "fail_not_paired": "Sin emparejar: empareja en consola",
     "fail_no_row": "Esa fila no está en este menú",

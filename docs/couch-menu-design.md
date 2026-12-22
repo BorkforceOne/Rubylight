@@ -282,6 +282,8 @@ Every length is given in pixels of a 1080p picture and multiplied by one unit, w
 - It covers Latin-1, German quotes, dashes and "…". Text from outside the catalogue is mapped first (`ascii_name`), and what is still missing is drawn as "?".
 - Title 26, rows 20, messages 17, notes and hints 15, key caps 14, in units of section 6.4.
 - The look follows [the console's design guide](../rust/web/DESIGN.md): one calm panel with an 18-unit corner, no boxes around rows, space between groups.
+- The footer names keys as caps. The hint that closes the menu shows the configured pad chord by the names on the pad (L3 + R3), or the keyboard chord when that opened the menu (`OpenWith::close_keys`). A corner hold has no key, and more than three keys are no hint, so it is left out then, or when the footer is too narrow. Back leads out too.
+- The row under the mouse gets a quiet fill, without a pointer of its own. A mouse that moves inside one row draws and copies nothing.
 - The focused row gets a lighter fill, a 2-unit light ring and full ink. Ruby marks only what is switched on and a slider's filled part.
 - Colours live in `couch_menu_model/theme.rs`. A test keeps them equal to the console's dark tokens, others check every text pair for 4.5:1 and every control for 3:1.
 - The strings stay "..." and at most 34 characters, so nothing of the menu's own is ever cut. A test checks this in every language the menu speaks.

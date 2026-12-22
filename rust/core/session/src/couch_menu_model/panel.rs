@@ -6,7 +6,7 @@ use butterpollo_input_policy::couch_menu::{
     layout::{ALIGN, Layout, Rect},
 };
 
-use super::model::{Line, Tint, View, Widget};
+use super::model::{Hint, Line, Tint, View, Widget};
 use super::widgets::SWITCH;
 
 /// From the panel's edge to a row's box, and from there to its content.
@@ -28,7 +28,7 @@ const BANNER_LINES: usize = 3;
 pub(super) const BANNER_TEXT: f32 = 38.;
 /// The footer: the space above it, its height and the space below it.
 const FOOT_GAP: f32 = 18.;
-pub(super) const FOOT: f32 = 28.;
+const FOOT: f32 = 28.;
 const BOTTOM: f32 = 22.;
 /// The least space around the panel.
 const MARGIN: f32 = 16.;
@@ -113,6 +113,10 @@ pub(super) struct Panel {
     pub footer: f32,
     pub rows: Vec<Placed>,
     pub banner: Option<Banner>,
+    /// The hints that fit the footer.
+    pub hints: Vec<Hint>,
+    /// The space after a key cap and between two hints.
+    pub hint_gaps: [f32; 2],
     /// The scroll bar's track and thumb (top and height each), if rows are
     /// scrolled out.
     pub scroll: Option<[[i32; 2]; 2]>,
@@ -167,6 +171,43 @@ fn side(row: &Line, types: &Types, layout: &Layout, most: f32) -> (String, f32) 
             (value, width.max(NUMBER * u) + rail)
         }
     }
+}
+
+/// A key cap's width and height.
+pub(super) fn cap(name: &str, types: &Types, layout: &Layout) -> [f32; 2] {
+    let height = layout.px(FOOT - 2.) as f32;
+    let width = types.key.width(name) + 16. * layout.unit;
+    [width.round().max(height), height]
+}
+
+/// The hints for a footer of `room` pixels and their gaps: closer together
+/// when they need it, and without the one that closes the menu when that is
+/// not enough. Back leads out too.
+fn fitting(hints: &[Hint], types: &Types, layout: &Layout, room: f32) -> (Vec<Hint>, [f32; 2]) {
+    let width = |hint: &Hint, [small, _]: [f32; 2]| {
+        let caps = hint
+            .keys
+            .iter()
+            .map(|key| cap(key, types, layout)[0] + small);
+        let between = if hint.together {
+            hint.keys.len().saturating_sub(1) as f32 * (types.note.width("+") + small)
+        } else {
+            0.
+        };
+        caps.sum::<f32>() + between + types.note.width(&hint.action)
+    };
+    let [wide, tight] = [[8., 22.], [6., 14.]].map(|gaps| gaps.map(|v| layout.px(v) as f32));
+    let without: Vec<Hint> = hints.iter().filter(|h| !h.together).cloned().collect();
+    for shown in [hints, without.as_slice()] {
+        for gaps in [wide, tight] {
+            let between = shown.len().saturating_sub(1) as f32 * gaps[1];
+            let all: f32 = shown.iter().map(|hint| width(hint, gaps)).sum();
+            if all + between <= room {
+                return (shown.to_vec(), gaps);
+            }
+        }
+    }
+    (without, tight)
 }
 
 impl Panel {
@@ -275,6 +316,7 @@ impl Panel {
         // What rounding up to the alignment adds goes around the footer.
         let slack = size[1] - (around(layout) + bottom - top + content_height);
         let footer = size[1] - px(BOTTOM) - slack / 2 - px(FOOT);
+        let (hints, hint_gaps) = fitting(&view.hints, &types, layout, inner);
         let origin = [place((stage[0] - width) / 2), y];
         Self {
             rect: Rect {
@@ -287,21 +329,19 @@ impl Panel {
             footer: footer as f32 + px(FOOT) as f32 / 2.,
             rows,
             banner,
+            hints,
+            hint_gaps,
             scroll,
             view,
             layout: *layout,
         }
     }
-    /// A stream position (`0..=1` on each axis) in panel pixels.
-    pub fn position(&self, at: [f32; 2]) -> [f32; 2] {
-        [0, 1].map(|i| {
+    /// What a stream position (`0..=1` on each axis) hits.
+    pub fn hit(&self, at: [f32; 2]) -> Hit {
+        let [x, y] = [0, 1].map(|i| {
             let target = at[i] * self.layout.target[i] as f32 - self.rect.origin[i] as f32;
             target / self.layout.scale as f32
-        })
-    }
-    /// What a stream position hits.
-    pub fn hit(&self, at: [f32; 2]) -> Hit {
-        let [x, y] = self.position(at);
+        });
         let within = |[left, top, w, h]: [i32; 4]| {
             (left as f32..(left + w) as f32).contains(&x)
                 && (top as f32..(top + h) as f32).contains(&y)

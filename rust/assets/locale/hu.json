@@ -1437,7 +1437,7 @@
     "on": "Be",
     "off": "Ki",
     "hint": "Enter/A: kiválasztás  Esc/B: vissza",
-    "hint_first": "Chord: bezárás  A: kiválasztás  B: vissza",
+    "close": "bezárás",
     "confirm_expired": "A megerősítés lejárt - nyomja meg újra",
     "fail_not_paired": "Nincs párosítva - párosítsa újra a konzolban",
     "fail_no_row": "Ez a sor nincs ebben a menüben",

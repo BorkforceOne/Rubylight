@@ -1437,7 +1437,7 @@
     "on": "켬",
     "off": "끔",
     "hint": "Enter/A: 선택  Esc/B: 뒤로",
-    "hint_first": "Chord: 종료  A: 선택  B: 뒤로",
+    "close": "종료",
     "confirm_expired": "확인 만료 - 다시 누르세요",
     "fail_not_paired": "페어링되지 않음 - 콘솔에서 다시 페어링하세요",
     "fail_no_row": "해당 행이 이 메뉴에 없습니다",

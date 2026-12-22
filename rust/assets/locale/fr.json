@@ -1437,7 +1437,7 @@
     "on": "Oui",
     "off": "Non",
     "hint": "Enter/A: choisir  Esc/B: retour",
-    "hint_first": "Chord: fermer A: choisir B: retour",
+    "close": "fermer",
     "confirm_expired": "Confirmation expirée - rappuyer",
     "fail_not_paired": "Non associé: réassocier en console",
     "fail_no_row": "Cette ligne absente de ce menu",

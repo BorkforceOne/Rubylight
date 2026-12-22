@@ -1437,7 +1437,7 @@
     "on": "開",
     "off": "關",
     "hint": "Enter/A：選擇  Esc/B：返回",
-    "hint_first": "Chord：關閉  A：選擇  B：返回",
+    "close": "關閉",
     "confirm_expired": "確認已過期 - 再按一次",
     "fail_not_paired": "未配對 - 在主控台重新配對",
     "fail_no_row": "該列不在此選單中",

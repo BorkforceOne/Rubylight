@@ -781,10 +781,17 @@ impl Page {
         let effective = live_effective_config(h, s);
         let scale = effective.as_ref().and_then(text_scale);
         match Layout::for_stream_with_scale(mode.width, mode.height, scale) {
-            Ok(layout) => Some(Self {
-                snap: snapshot(h, s, items::ITEMS, locale, cache, effective.as_ref()),
-                layout,
-            }),
+            Ok(layout) => {
+                let mut snap = snapshot(h, s, items::ITEMS, locale, cache, effective.as_ref());
+                // The filter warns about values it refuses; here they are
+                // only read again for the hint.
+                let open_with = effective
+                    .as_ref()
+                    .map(|config| OpenWith::read(config, &mut |_, _, _| {}))
+                    .unwrap_or_default();
+                snap.close = open_with.close_keys(shared.opened_by());
+                Some(Self { snap, layout })
+            }
             Err(small) => {
                 tracing::warn!("{small}; closing the couch menu");
                 shared.refuse(Some(small.to_string()));
@@ -1195,6 +1202,7 @@ fn snapshot(
         radeon,
         preset: effective.and_then(preset_setting),
         items,
+        close: Vec::new(),
         commands,
     }
 }

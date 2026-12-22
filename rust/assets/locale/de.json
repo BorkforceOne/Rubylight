@@ -1440,7 +1440,7 @@
     "on": "Ein",
     "off": "Aus",
     "hint": "Enter/A: wählen  Esc/B: zurück",
-    "hint_first": "Chord: beenden A: wählen B: zurück",
+    "close": "schließen",
     "confirm_expired": "Abgelaufen - erneut drücken",
     "fail_not_paired": "Ungekoppelt - in Konsole koppeln",
     "fail_no_row": "Diese Zeile nicht in diesem Menü",

@@ -1437,7 +1437,7 @@
     "on": "On",
     "off": "Off",
     "hint": "Enter/A: scegli  Esc/B: indietro",
-    "hint_first": "Chord: esci A: scegli B: indietro",
+    "close": "esci",
     "confirm_expired": "Conferma scaduta - premi di nuovo",
     "fail_not_paired": "Non associato - associa in console",
     "fail_no_row": "Questa riga non è in questo menu",

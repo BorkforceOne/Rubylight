@@ -10,7 +10,7 @@ use rubylight_native_api::radeon::{self, Change, ControlState, Kind, Value};
 use super::panel::{Hit, Panel};
 
 mod view;
-pub(crate) use view::{Line, Tint, View, Widget};
+pub(crate) use view::{Hint, Line, Tint, View, Widget};
 
 /// How long End session and Close game wait for the second press.
 pub const CONFIRM: Duration = Duration::from_secs(5);
@@ -104,10 +104,10 @@ strings! {
     on,
     /// "Off"
     off,
-    /// "A: select  B: back  Chord: close"
+    /// "A: select  B: back": the keys, a colon and what they do.
     hint,
-    /// "Chord: close  A: select  B: back", shown on the first open only.
-    hint_first,
+    /// "close", after the keys of [`Snapshot::close`].
+    close,
     /// "Confirm expired - press again"
     confirm_expired,
     /// "Not paired - re-pair in console"
@@ -145,8 +145,8 @@ fn fallback_for(key: &str) -> &'static str {
         "needs_host_control" => "Needs host control",
         "on" => "On",
         "off" => "Off",
-        "hint" => "A: select  B: back  Chord: close",
-        "hint_first" => "Chord: close  A: select  B: back",
+        "hint" => "A: select  B: back",
+        "close" => "close",
         "confirm_expired" => "Confirm expired - press again",
         "fail_not_paired" => "Not paired - re-pair in console",
         "fail_no_row" => "That row is not in this menu",
@@ -294,6 +294,9 @@ pub struct Snapshot {
     pub preset: Option<Setting>,
     /// Extension rows, in registry order.
     pub items: Vec<Setting>,
+    /// The keys that close the menu, held together, as caps in the footer
+    /// (`OpenWith::close_keys`). Empty leaves that hint out.
+    pub close: Vec<&'static str>,
     /// The PC commands the device may run, by name, in the index order the
     /// device's own stream menu uses (`/serverinfo` `ServerCommand`). Empty
     /// without the PC commands permission.
@@ -382,8 +385,8 @@ struct State {
     confirm_expired: bool,
     /// The first open's hint footer, until the next navigation.
     first_hint: bool,
-    /// The relative-mouse cursor's stream position (`0..=1` per axis).
-    hover: Option<(f32, f32)>,
+    /// The row under the mouse.
+    hover: Option<RowId>,
     busy: Option<RowId>,
     error: Option<String>,
 }
@@ -402,10 +405,6 @@ impl Menu {
     /// Replace the strings (a locale change mid-stream), keeping the page.
     pub fn set_strings(&mut self, strings: Strings) {
         self.strings = strings;
-    }
-    /// The relative-mouse cursor's stream position, if the menu has one.
-    pub(crate) fn hover(&self) -> Option<(f32, f32)> {
-        self.state.hover
     }
     /// Back to the main page with nothing pending, as on open and close.
     pub fn reset(&mut self) {
@@ -428,10 +427,6 @@ impl Menu {
         layout.target.hash(&mut hasher);
         layout.unit.to_bits().hash(&mut hasher);
         layout.scale.hash(&mut hasher);
-        self.state
-            .hover
-            .map(|(x, y)| (x.to_bits(), y.to_bits()))
-            .hash(&mut hasher);
         self.view(snap).hash(&mut hasher);
         hasher.finish()
     }
@@ -471,6 +466,7 @@ impl Menu {
         let state = &mut self.state;
         if !matches!(nav, Nav::Hover { .. }) {
             state.first_hint = false;
+            state.hover = None;
         }
         if state.page == Page::Radeon && snap.radeon.is_none() {
             state.page = Page::Main;
@@ -482,7 +478,12 @@ impl Menu {
         let action = match nav {
             Nav::Opened | Nav::Closed => unreachable!("handled above"),
             Nav::Hover { x, y } => {
-                state.hover = Some((x, y));
+                // Only the row counts: moving inside one draws nothing.
+                let view = view::view(&self.strings, state, snap, &rows);
+                state.hover = match Panel::new(view, layout).hit([x, y]) {
+                    Hit::Row(row) => Some(rows[row].id.clone()),
+                    Hit::Panel | Hit::Outside => None,
+                };
                 None
             }
             Nav::Up => {

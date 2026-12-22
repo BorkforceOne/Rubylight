@@ -1437,7 +1437,7 @@
     "on": "Wł.",
     "off": "Wył.",
     "hint": "Enter/A: wybór  Esc/B: wstecz",
-    "hint_first": "Chord: zamknij  A: wybór  B: wstecz",
+    "close": "zamknij",
     "confirm_expired": "Potwierdzenie wygasło - naciśnij ponownie",
     "fail_not_paired": "Niesparowane - sparuj ponownie w konsoli",
     "fail_no_row": "Ten wiersz nie występuje w tym menu",
