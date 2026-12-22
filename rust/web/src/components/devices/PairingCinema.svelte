@@ -71,7 +71,7 @@
   .now .line { background: var(--ink); }
   .done { color: var(--ink-2); }
   .title { display: inline-flex; align-items: flex-start; gap: var(--space-1); }
-  .title :global(svg) { flex: none; margin-block-start: calc((1lh - 14px) / 2); color: var(--ok); }
+  .title :global(svg) { flex: none; height: 1lh; color: var(--ok); }
   .done .line { background: var(--ok); }
   .lead span { animation: console-fade var(--duration-base) var(--ease-enter); }
   .lead {

@@ -423,7 +423,7 @@
     /* It takes the focus when its step comes: a ring around the words, not across the panel. */
     justify-self: start;
     border-radius: var(--radius-xs);
-    outline-offset: 4px;
+    outline-offset: var(--space-1);
   }
   .welcome {
     display: flex;
