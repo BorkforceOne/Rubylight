@@ -6,8 +6,8 @@ use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::{
     input_latency::{DRIVER_CALLS, Device},
     input_policy::{
-        USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES, VIGEM_X360,
-        XINPUT_X360,
+        USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES,
+        VIGEM_X360, XINPUT_X360,
     },
 };
 use windows::{
