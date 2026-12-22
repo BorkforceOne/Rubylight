@@ -521,7 +521,7 @@
                 'background-stream',
                 'Stream in the background',
                 'Play this game while someone uses the PC.',
-                backgroundSwitchLocked(host, draft.flag('background-stream')),
+                backgroundSwitchLocked(host, draft.savedFlag('background-stream'), draft.flag('background-stream')),
               )}
               <div class="background-hint">
                 <BackgroundGameHint {host} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />

@@ -3,10 +3,11 @@
 
   /**
    * Whether the switch above can't be turned on: this PC's background game mode runs no games, so every normal start
-   * would be refused too. It can always be turned off, and stays usable while the host's settings are unknown.
+   * would be refused too. A switch that is saved as on moves freely until the change is saved, and it stays usable
+   * while the host's settings are unknown.
    */
-  export function backgroundSwitchLocked(host: HostSettings, on: boolean): boolean {
-    return !on && !!host && host.background_mode !== 'coop_helper';
+  export function backgroundSwitchLocked(host: HostSettings, saved: boolean, on: boolean): boolean {
+    return !saved && !on && !!host && host.background_mode !== 'coop_helper';
   }
 </script>
 

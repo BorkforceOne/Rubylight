@@ -140,14 +140,18 @@ test('a background switch says what it stops while no mode can run games, and on
 test('a background switch can’t be turned on while no mode runs games, and can always be turned off', async () => {
   const { backgroundSwitchLocked: locked } = await server.ssrLoadModule('/src/components/BackgroundGameHint.svelte');
   for (const host of [{ background_mode: 'workstation' }, {}]) {
-    assert.equal(locked(host, false), true);
-    assert.equal(locked(host, true), false);
+    assert.equal(locked(host, false, false), true);
+    assert.equal(locked(host, true, true), false);
+    // Turned off but not saved yet: turning it back on only undoes the edit.
+    assert.equal(locked(host, true, false), false);
+    // On in the draft before the host's mode was read: it has to come off.
+    assert.equal(locked(host, false, true), false);
   }
-  assert.equal(locked({ background_mode: 'coop_helper' }, false), false);
+  assert.equal(locked({ background_mode: 'coop_helper' }, false, false), false);
   // Settings that were not read must not lock a switch.
-  assert.equal(locked(null, false), false);
+  assert.equal(locked(null, false, false), false);
   for (const editor of ['devices/DeviceEditor', 'library/AppEditor']) {
     const source = await readFile(new URL(`./src/components/${editor}.svelte`, import.meta.url), 'utf8');
-    assert.match(source, /backgroundSwitchLocked\((?:hostConfig|host), draft\./, editor);
+    assert.match(source, /backgroundSwitchLocked\((?:hostConfig, saved\.|host, draft\.savedFlag\()/, editor);
   }
 });

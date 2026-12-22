@@ -548,7 +548,7 @@
       label="Stream in the background"
       hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
-      disabled={backgroundSwitchLocked(hostConfig, draft.background_stream)}
+      disabled={backgroundSwitchLocked(hostConfig, saved.background_stream, draft.background_stream)}
     />
     <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>
