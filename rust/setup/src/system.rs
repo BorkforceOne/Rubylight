@@ -1,12 +1,16 @@
 //! Windows facilities setup needs: elevation, commands, services, registry,
 //! processes, firewall rules, shortcuts and folder permissions.
 mod desktop;
+mod links;
 mod pending_renames;
 mod registry;
 mod security;
 mod services;
 
 pub use desktop::other_account;
+pub use links::followed;
+#[cfg(test)]
+pub(crate) use links::junction;
 #[cfg(test)]
 pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
 pub use pending_renames::{prune_pending_renames, remove_file_later};
@@ -14,12 +18,12 @@ pub use registry::{
     Value, delete_empty_keys, delete_key, delete_value, registry_dword, registry_string,
     registry_string_view, subkeys, values, write_key,
 };
-pub(crate) use security::other_writer;
+pub(crate) use security::ScopedPrivileges;
 #[cfg(test)]
-pub(crate) use security::{INHERIT_OPERATIONS, trusted_folder};
+pub(crate) use security::{INHERIT_OPERATIONS, set_permissions, trusted_folder};
 pub use security::{
-    Untrusted, create_restricted, inherit_contents, no_reparse_ancestors, no_reparse_points,
-    restrict, restrict_except, trusted_ancestors, trusted_parents, trusted_tree,
+    Untrusted, create_restricted, go_on, inherit_contents, no_reparse_ancestors, no_reparse_points,
+    real_folder, restrict, restrict_except, trusted_tree, unless_linked, unlinked,
 };
 pub use services::{
     delete_service, install_service, service_disabled, service_program, service_running,
@@ -239,17 +243,16 @@ impl std::error::Error for StillRunning {}
 /// with no non-admin writer or reparse points), otherwise an ephemeral random
 /// restricted directory created directly under `%ProgramData%` (never under an
 /// unverified `ProgramData\Butterpollo`).
-/// Whether `install` is an existing, administrators-only directory whose
-/// ancestors are also trusted (fails closed on missing folders or ACL errors).
+/// Whether `install` is an existing, administrators-only directory that no
+/// link leads to (fails closed on missing folders or ACL errors).
 fn install_task_root_usable(install: &Path) -> bool {
-    trusted_parents(install).is_ok() && trusted_dir_only(install).is_ok()
+    no_reparse_ancestors(install).is_ok() && trusted_dir_only(install).is_ok()
 }
 /// Create a fresh, administrators-only ephemeral task folder under
-/// `fallback_root` after checking `fallback_root` and its ancestors
-/// non-recursively (sibling junctions in `%ProgramData%` must not fail it).
+/// `fallback_root`. Only links on the way to it matter (sibling junctions in
+/// `%ProgramData%` must not fail it).
 fn create_ephemeral_task_root(fallback_root: &Path) -> Result<PathBuf> {
-    let ephemeral = fallback_root.join(random_task_id()?);
-    trusted_parents(&ephemeral)?;
+    let ephemeral = followed(fallback_root)?.join(random_task_id()?);
     create_restricted(&ephemeral, false)?;
     Ok(ephemeral)
 }
@@ -363,16 +366,13 @@ pub fn run_as_system(
 /// Non-recursive trust check for an existing directory: must be a real
 /// directory (no reparse point), owned by SYSTEM/Administrators/TrustedInstaller,
 /// and writable by no other account.
-pub(crate) fn trusted_dir_only(folder: &Path) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
+fn trusted_dir_only(folder: &Path) -> Result<()> {
     let metadata = std::fs::symlink_metadata(folder)?;
-    if metadata.file_attributes() & 0x400 != 0 {
-        return Err(Untrusted(format!("{} is a reparse point", folder.display())).into());
-    }
+    security::real_folder(folder)?;
     ensure!(metadata.is_dir(), "{} is not a directory", folder.display());
-    security::trusted_owner(folder, false)?;
+    security::trusted_owner(folder)?;
     if let Some(writer) = security::other_writer(folder)? {
-        return Err(Untrusted(format!(
+        return Err(Untrusted::Account(format!(
             "{} may be changed by {writer}, not only Administrators, SYSTEM or TrustedInstaller",
             folder.display()
         ))
@@ -1146,18 +1146,13 @@ pub fn program_files() -> PathBuf {
 }
 
 #[cfg(test)]
-use security::{
-    administrator_account, not_found, parent_mutator, system_drive_root, trusted_owner, vanished,
-};
+use security::{not_found, other_writer, trusted_owner, vanished};
 #[cfg(test)]
 use services::{StartupPlan, open_service, service_start_type, startup_plan};
 #[cfg(test)]
-use windows::Win32::{
-    Security::PSID,
-    System::Services::{
-        ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
-        SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_START_TYPE,
-    },
+use windows::Win32::System::Services::{
+    ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
+    SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_START_TYPE,
 };
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 //! Installation targeting, profile trust repair, migration checks and console CA trust.
-use super::{moved_aside, secure_install};
+use super::{
+    moved_aside,
+    staging::{own_entries, secure_install},
+};
 use crate::{detect, host_service, log::line, payload, system};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
@@ -15,7 +18,7 @@ pub(super) enum Target {
     Fresh,
     /// The installed service is updated in its folder, with a backup.
     InPlace,
-    /// The installed service's folder, here, cannot be made safe (see
+    /// The installed service's folder, here, has a link in it (see
     /// `unrepairable`), so the installation moves to another folder.
     Move(PathBuf),
 }
@@ -61,16 +64,15 @@ pub(super) fn target(found: &detect::Found, install: &Path) -> Result<Target> {
 pub(crate) fn updates_in_place(found: &detect::Found, install: &Path) -> bool {
     matches!(target(found, install), Ok(Target::InPlace))
 }
-/// Why the installed service's folder cannot be made safe where it is: a
-/// parent folder that is a link or that someone other than Administrators,
-/// SYSTEM or TrustedInstaller owns, or a link inside the folder. Whoever
-/// controls a parent can put another folder in its place, so locking this
-/// one down would not keep them from the programs the service runs.
+/// Why the installed service's folder cannot be updated where it is: a link
+/// on the way to it that isn't an administrator's, or one inside it. Setup
+/// would change files somewhere else.
 pub(crate) fn unrepairable(install: &Path) -> Option<anyhow::Error> {
-    system::trusted_parents(install)
-        .and_then(|()| match std::fs::symlink_metadata(install) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            _ => system::no_reparse_points(install),
+    super::install_path(install)
+        .and_then(|install| {
+            own_entries(&install)
+                .iter()
+                .try_for_each(|entry| system::unlinked(entry))
         })
         .err()
 }
@@ -79,26 +81,75 @@ pub(crate) fn unrepairable(install: &Path) -> Option<anyhow::Error> {
 /// as D:\Rubylight) but left that user its owner, who can change its
 /// permissions back at any time. Once the caller has identified the
 /// installed service, that owner is replaced, as `prepare_profile` does for
-/// the profile, but only when no parent lets another user swap the folder.
+/// the profile.
 pub(crate) fn prepare_install(install: &Path) -> Result<()> {
     if let Some(reason) = unrepairable(install) {
         bail!(
-            "Rubylight cannot be updated in {}: {reason:#}. Its service runs as SYSTEM from this folder, so only administrators may be allowed to change it. Run the Rubylight installer from the release page: it moves Rubylight to {} and keeps its settings and paired devices.",
-            install.display(),
-            detect::default_folder().display()
+            "Rubylight in {} was left as it is and keeps running. {reason:#}",
+            install.display()
         );
     }
-    match system::trusted_tree(install, &[]) {
-        Err(error) => {
-            line(format!(
-                "repairing permissions on {}: {error:#}",
-                install.display()
-            ));
-            secure_install(install)?;
-            system::trusted_tree(install, &[])
-        }
-        trusted => trusted,
+    lock_down(install)
+}
+fn denied(error: std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+}
+/// Takes the installed service's folder back if not even administrators may open it: setup would
+/// find nothing there, and install in full without a backup.
+pub(crate) fn reopen(install: &Path) {
+    if std::fs::read_dir(install).is_err_and(denied)
+        && let Err(error) = prepare_install(install)
+    {
+        line(format!("{error:#}"));
     }
+}
+/// The installation folder, or a file of the installed version in it, that setup still may not
+/// open after [`prepare_install`]. The installation can't be updated where it is then.
+pub(crate) fn closed(install: &Path) -> Option<PathBuf> {
+    if std::fs::read_dir(install).is_err_and(denied) {
+        return Some(install.to_owned());
+    }
+    payload::manifest(install)
+        .ok()?
+        .iter()
+        .filter_map(|entry| payload::safe_join(install, &entry.path).ok())
+        .find(|file| std::fs::File::open(file).is_err_and(denied))
+}
+/// Where Rubylight goes from `install` if that stays [`closed`]: to Program Files, as from behind
+/// somebody else's link. `None` if it can stay, or is there already.
+pub(super) fn way_out(install: &Path) -> Result<Option<PathBuf>> {
+    let Some(file) = closed(install) else {
+        return Ok(None);
+    };
+    let new = super::install_path(&detect::default_folder())?;
+    if new.as_os_str().eq_ignore_ascii_case(install.as_os_str()) {
+        return Ok(None);
+    }
+    line(format!(
+        "leaving {} for {}: Windows lets nobody open {}",
+        install.display(),
+        new.display(),
+        file.display()
+    ));
+    Ok(Some(new))
+}
+/// Gives `install`, or what is Rubylight's in it, back to administrators alone.
+/// Who may change it stops nobody (#331): what fails is in the log. A link
+/// inside does.
+pub(crate) fn lock_down(install: &Path) -> Result<()> {
+    let check = || {
+        own_entries(install)
+            .iter()
+            .try_for_each(|entry| system::trusted_tree(entry, &[]))
+    };
+    let Err(error) = check() else {
+        return Ok(());
+    };
+    line(format!(
+        "repairing permissions on {}: {error:#}",
+        install.display()
+    ));
+    system::unless_linked(install, secure_install(install).and_then(|()| check()))
 }
 /// Canonicalizes the deepest existing ancestor and appends the rest, so a
 /// folder that does not exist yet compares with canonical ones even when it
@@ -486,30 +537,36 @@ pub(super) fn import_error(output: &str) -> Option<String> {
 /// let each user write in their own.
 pub(super) fn secure_profile(profile: &Path) -> Result<()> {
     let root = profile.parent().context("profile has no parent")?;
-    let nucleus = nucleus_user_root(root);
-    let credentials = profile.join("credentials");
-    let backups = profile.join("backups");
-    let root_opaque = [nucleus, profile.to_path_buf()];
-    let profile_opaque = [credentials, backups];
-    let opaque_for = |folder: &Path| -> &[PathBuf] {
+    let kept = |folder: &Path| -> Vec<PathBuf> {
         if folder == root {
-            &root_opaque
+            vec![nucleus_user_root(root), profile.to_path_buf()]
         } else if folder == profile {
-            &profile_opaque
+            vec![profile.join("credentials"), profile.join("backups")]
         } else {
-            &[]
+            Vec::new()
         }
+    };
+    // Where an administrator moved a folder by a link, that is the one.
+    let real = |folder: &Path| -> Result<(PathBuf, Vec<PathBuf>)> {
+        let real = system::followed(folder)?;
+        let kept = kept(folder);
+        let kept = kept
+            .iter()
+            .filter_map(|kept| kept.strip_prefix(folder).ok());
+        let kept = kept.map(|kept| real.join(kept)).collect();
+        Ok((real, kept))
     };
     secure_profile_with(
         profile,
         |folder, users_read| {
-            if std::fs::symlink_metadata(folder).is_err() {
-                system::create_restricted(folder, users_read)
+            let (folder, kept) = real(folder)?;
+            if std::fs::symlink_metadata(&folder).is_err() {
+                system::create_restricted(&folder, users_read)
             } else {
-                system::restrict_except(folder, users_read, opaque_for(folder))
+                system::restrict_except(&folder, users_read, &kept)
             }
         },
-        |folder| system::inherit_contents(folder, opaque_for(folder)),
+        |folder| real(folder).and_then(|(folder, kept)| system::inherit_contents(&folder, &kept)),
     )
 }
 pub(super) fn secure_profile_with(
@@ -519,28 +576,24 @@ pub(super) fn secure_profile_with(
 ) -> Result<()> {
     let root = profile.parent().context("profile has no parent")?;
     std::fs::create_dir_all(root)?;
-    restrict(root, true)?;
-    restrict(profile, true)?;
-    let credentials = profile.join("credentials");
-    let backups = profile.join("backups");
+    let (credentials, backups) = (profile.join("credentials"), profile.join("backups"));
+    let (credentials, backups) = (credentials.as_path(), backups.as_path());
+    // The keys get their protection even if a step before fails.
+    let mut failed = None;
     // Lock private folders directly without ever resetting their ACLs to
     // inherit users' read access from `profile` or `root`.
-    restrict(&credentials, false)?;
-    restrict(&backups, false)?;
-    let mut result = Ok(());
-    for folder in [
-        &credentials,
-        &backups,
-        &profile.to_path_buf(),
-        &root.to_path_buf(),
+    for (folder, users_read) in [
+        (root, true),
+        (profile, true),
+        (credentials, false),
+        (backups, false),
     ] {
-        if let Err(error) = inherit(folder)
-            && result.is_ok()
-        {
-            result = Err(error);
-        }
+        system::go_on(&mut failed, restrict(folder, users_read))?;
     }
-    result
+    for folder in [credentials, backups, profile, root] {
+        system::go_on(&mut failed, inherit(folder))?;
+    }
+    failed.map_or(Ok(()), Err)
 }
 /// The name of the root the host makes for the console's certificate
 /// (`butterpollo_crypto::crypto::CONSOLE_ROOT_NAME`). certutil's `-delstore`
@@ -589,8 +642,15 @@ pub(super) fn nucleus_user_root(root: &Path) -> PathBuf {
 /// folder it could not trust was moved. `installed`: a Rubylight service is
 /// registered, which identifies the folder as Rubylight's.
 pub(crate) fn prepare_profile(profile: &Path, installed: bool) -> Result<Option<PathBuf>> {
-    let root = profile.parent().context("profile has no parent")?;
-    system::trusted_parents(root)?;
+    let given = profile.parent().context("profile has no parent")?;
+    let root = &match system::followed(given) {
+        // Somebody else's link in the folder's own place moves aside below.
+        Err(_) if !installed && given.parent().is_some_and(|p| system::followed(p).is_ok()) => {
+            given.to_path_buf()
+        }
+        followed => followed?,
+    };
+    let profile = &root.join(profile.file_name().context("profile has no name")?);
     // One look decides: users may create folders in ProgramData, so a
     // missing root is made here, locked down from the start, and fails if
     // someone made it meanwhile.
@@ -611,12 +671,18 @@ pub(crate) fn prepare_profile(profile: &Path, installed: bool) -> Result<Option<
     // the check either. Otherwise its settings and pairings are not adopted:
     // it moves aside unchanged (#61). The host checks the Nucleus copies it
     // lets users write itself.
-    let opaque = [nucleus_user_root(root)];
-    let error = match system::trusted_tree(root, &opaque) {
+    let error = match trusted_settings(profile) {
         Ok(()) => return Ok(None),
         Err(error) if error.downcast_ref::<system::Untrusted>().is_some() => error,
         Err(error) => return Err(error),
     };
+    // An empty one, such as a folder just made on another drive for a link to
+    // it, has nothing to keep: a new one takes its place.
+    if matches!(error.downcast_ref(), Some(system::Untrusted::Account(_)))
+        && std::fs::remove_dir(root).is_ok()
+    {
+        return system::create_restricted(root, true).map(|()| None);
+    }
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -640,41 +706,64 @@ pub(crate) fn prepare_profile(profile: &Path, installed: bool) -> Result<Option<
     ));
     crate::log::forget_copy();
     std::fs::rename(root, &aside)
-        .with_context(|| format!("{error:#}; moving it to {} failed", aside.display()))?;
+        .with_context(|| {
+            format!(
+                "Setup could not move the earlier Rubylight settings folder {} to {}; another program may have a file in it open",
+                root.display(),
+                aside.display()
+            )
+        })?;
     match system::create_restricted(root, true) {
         Ok(()) => Ok(Some(aside)),
         Err(error) => Err(moved_aside(error, &aside)),
     }
 }
+/// Whether everything in the settings folder is the service's, but for the
+/// users' Nucleus copies, which the host lets users write and checks itself.
+/// An administrator may have moved one of its folders elsewhere by a link.
+fn trusted_settings(profile: &Path) -> Result<()> {
+    let root = profile.parent().context("profile has no parent")?;
+    system::trusted_tree(root, &[nucleus_user_root(root)])?;
+    for folder in moved_folders(profile)? {
+        system::trusted_tree(&folder, &[])?;
+    }
+    Ok(())
+}
+/// Where the profile and its private folders are, if a link leads there.
+fn moved_folders(profile: &Path) -> Result<Vec<PathBuf>> {
+    let mut moved = Vec::new();
+    for folder in [
+        profile,
+        &profile.join("credentials"),
+        &profile.join("backups"),
+    ] {
+        let real = system::followed(folder)?;
+        if real != folder && real.is_dir() {
+            moved.push(real);
+        }
+    }
+    Ok(moved)
+}
 /// Makes the installed service's profile, which `prepare_profile` found a
 /// moment ago, all the service's. Earlier installers restricted its ACL but
 /// left its user owner, and a repair that fails partway leaves the rest, so
-/// every run repairs until nothing in it but the users' Nucleus copies
-/// (checked as a fresh install does) is anyone else's. Gone now, it is an
-/// error, not a folder to make with ProgramData's permissions.
+/// every run repairs until nothing in it but the users' Nucleus copies is
+/// anyone else's. What Windows does not let setup repair stops nobody (#331),
+/// only a link does. Gone now, it is an error, not a folder to make with
+/// ProgramData's permissions.
 pub(super) fn repair_profile(profile: &Path) -> Result<()> {
     let root = profile.parent().context("profile has no parent")?;
-    let opaque = [nucleus_user_root(root)];
-    match system::trusted_tree(root, &opaque) {
-        Ok(()) => Ok(()),
-        Err(error) if error.downcast_ref::<system::Untrusted>().is_some() => {
-            line(format!("repairing {}: {error:#}", root.display()));
-            secure_profile(profile)?;
-            // The repair leaves the Nucleus copies' folder as it is, even one
-            // setup can't trust: it doesn't adopt what may be a user's.
-            let nucleus = &opaque[0];
-            if let Err(error) = system::trusted_tree(nucleus, &opaque)
-                && error.downcast_ref::<system::Untrusted>().is_some()
-            {
-                return Err(error.context(format!(
-                    "an administrator can delete {} (Rubylight copies the co-op helper for each user again), then run setup again",
-                    nucleus.display()
-                )));
-            }
-            system::trusted_tree(root, &opaque).with_context(|| {
-                format!("{} is not the service's after its repair", root.display())
-            })
-        }
-        Err(error) => Err(error.context(format!("checking {}", root.display()))),
+    let Err(error) = trusted_settings(profile) else {
+        return Ok(());
+    };
+    if std::fs::symlink_metadata(root).is_err() {
+        return Err(error.context(format!("checking {}", root.display())));
     }
+    line(format!("repairing {}: {error:#}", root.display()));
+    // The repair leaves the Nucleus copies' folder as it is: it doesn't adopt
+    // what may be a user's, and the host checks it itself.
+    system::unless_linked(
+        root,
+        secure_profile(profile).and_then(|()| trusted_settings(profile)),
+    )
 }

@@ -3659,7 +3659,7 @@
 "Review repair": "Revisar reparo",
 "Review saved Work access": "Revise o acesso salvo ao Trabalho",
 "Review sensitive permissions and internet access before you confirm.": "Revise as permissões sensíveis e o acesso pela internet antes de confirmar.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "Revise as permissões do perfil do host. Somente SYSTEM e Administradores podem possuir ou modificar a configuração do Trabalho.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "O Trabalho não consegue usar suas configurações: há um link no caminho até a pasta de configurações do Rubylight. Coloque uma pasta normal ali e verifique de novo.",
 "Review this PC’s checks": "Revise as verificações deste PC",
 "Revoke": "Revogar",
 "Revoke access": "Revogar acesso",

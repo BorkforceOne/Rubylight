@@ -1,44 +1,4 @@
 use super::*;
-fn sid_of(text: &str) -> Result<PSID> {
-    let mut sid = PSID::default();
-    // SAFETY: the test leaks the SID; it lives as long as the test.
-    unsafe {
-        windows::Win32::Security::Authorization::ConvertStringSidToSidW(
-            &HSTRING::from(text),
-            &mut sid,
-        )?;
-    }
-    Ok(sid)
-}
-fn set_owner(path: &Path, sid: &str) -> Result<()> {
-    // A folder under a TEMP its creator doesn't own outright (C:\t: Users
-    // read, Authenticated Users modify, neither writes the owner) refuses
-    // /setowner even from its owner. First grant the new owner full control
-    // (the owner's implicit WRITE_DAC allows it), then set it.
-    let (code, output) = run(
-        &system32("icacls.exe"),
-        &[
-            &path.display().to_string(),
-            "/grant:r",
-            &format!("*{sid}:(F)"),
-            "/Q",
-        ],
-        Duration::from_secs(10),
-    )?;
-    assert_eq!(code, 0, "{output}");
-    let (code, output) = run(
-        &system32("icacls.exe"),
-        &[
-            &path.display().to_string(),
-            "/setowner",
-            &format!("*{sid}"),
-            "/Q",
-        ],
-        Duration::from_secs(10),
-    )?;
-    assert_eq!(code, 0, "{output}");
-    Ok(())
-}
 #[test]
 fn elevated_arguments_read_back_as_they_were_given() {
     use windows::Win32::UI::Shell::CommandLineToArgvW;
@@ -91,14 +51,17 @@ fn an_entry_removed_during_the_tree_check_is_told_from_other_errors() -> Result<
     for error in [
         anyhow::Error::from(std::fs::symlink_metadata(&gone).unwrap_err()),
         std::fs::read_dir(&gone).unwrap_err().into(),
-        trusted_owner(&gone, false).unwrap_err(),
+        trusted_owner(&gone).unwrap_err(),
         other_writer(&gone).unwrap_err(),
     ] {
         assert!(vanished(&gone, &error), "{error:#}");
     }
     let child = gone.join("child");
-    assert!(vanished(&child, &trusted_owner(&child, false).unwrap_err()));
-    assert!(!vanished(&gone, &Untrusted("planted".into()).into()));
+    assert!(vanished(&child, &trusted_owner(&child).unwrap_err()));
+    assert!(!vanished(
+        &gone,
+        &Untrusted::Account("planted".into()).into()
+    ));
     // Not-found about an entry that is still there (a path too long for
     // the permission calls) is no reason to skip it.
     std::fs::create_dir(temp.path().join("there"))?;
@@ -121,102 +84,13 @@ fn an_entry_removed_during_the_tree_check_is_told_from_other_errors() -> Result<
         Duration::from_secs(10),
     )?;
     assert_eq!(code, 0, "{output}");
-    if let Err(error) = trusted_owner(&swapped, false) {
+    if let Err(error) = trusted_owner(&swapped) {
         assert!(!not_found(&error), "{error:#}");
     }
     other_writer(&swapped)?;
     assert!(!vanished(&swapped, &not_found_error()));
     // The folder checked must be there.
     assert!(trusted_tree(&gone, &[]).is_err());
-    Ok(())
-}
-#[test]
-fn only_the_system_drive_root_may_belong_to_an_administrator_account() -> Result<()> {
-    // Issue 61: a C:\ owned by the PC's administrator refused every install.
-    let drive = std::env::var("SystemDrive")?;
-    assert!(system_drive_root(Path::new(&format!("{drive}\\"))));
-    assert!(system_drive_root(Path::new(&format!(
-        "\\\\?\\{}\\",
-        drive.to_lowercase()
-    ))));
-    assert!(!system_drive_root(Path::new(&format!("{drive}\\Games"))));
-    assert!(!system_drive_root(Path::new(&drive)));
-    let other = if drive.eq_ignore_ascii_case("C:") {
-        "D:\\"
-    } else {
-        "C:\\"
-    };
-    assert!(!system_drive_root(Path::new(other)));
-    assert!(!system_drive_root(Path::new("\\\\server\\share\\")));
-
-    let (_, identity) = run(
-        &system32("whoami.exe"),
-        &["/user", "/fo", "csv", "/nh"],
-        Duration::from_secs(10),
-    )?;
-    let mut fields = identity.trim().split(',').map(|f| f.trim_matches('"'));
-    let name = fields
-        .next()
-        .context("whoami omitted the name")?
-        .to_string();
-    let sid = fields.next().context("whoami omitted SID")?.to_string();
-    if sid == "S-1-5-18" {
-        return Ok(());
-    }
-    // Direct members, as Windows lists them, independently of netapi32.
-    let (code, listed) = run(
-        &system32("WindowsPowerShell\\v1.0\\powershell.exe"),
-        &[
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &format!(
-                "if ((Get-LocalGroupMember -SID S-1-5-32-544).SID.Value -contains '{sid}') {{ 'listed' }} else {{ 'not listed' }}"
-            ),
-        ],
-        Duration::from_secs(60),
-    )?;
-    // Get-LocalGroupMember throws on a member it cannot resolve (a
-    // deleted domain account); compare only when it answered.
-    let listed = match (code, listed.trim()) {
-        (0, "listed") => Some(true),
-        (0, "not listed") => Some(false),
-        _ => None,
-    };
-    // SAFETY: the SIDs are valid for the whole test.
-    unsafe {
-        if let Some(listed) = listed {
-            assert_eq!(administrator_account(sid_of(&sid)?)?, listed);
-        }
-        assert!(!administrator_account(sid_of("S-1-5-32-545")?)?);
-    }
-
-    let root = tempfile::tempdir()?;
-    let folder = root.path().join("drive");
-    std::fs::create_dir(&folder)?;
-    set_owner(&folder, &sid)?;
-    if let Some(listed) = listed {
-        assert_eq!(trusted_owner(&folder, true).is_ok(), listed);
-    }
-    let error = trusted_owner(&folder, false).unwrap_err().to_string();
-    assert!(
-        error.to_lowercase().ends_with(&format!(
-            "must be owned by administrators, system or trustedinstaller, not {}",
-            name.to_lowercase()
-        )),
-        "{error}"
-    );
-    // Below the root, nothing changes: the folder itself and D:\Games.
-    assert!(trusted_folder(&folder).is_err());
-    assert!(trusted_parents(&folder.join("Rubylight")).is_err());
-    if elevated() {
-        set_owner(&folder, "S-1-5-32-545")?;
-        let error = trusted_owner(&folder, true).unwrap_err().to_string();
-        assert!(
-            error.contains("or an administrator's account, not "),
-            "{error}"
-        );
-    }
     Ok(())
 }
 #[test]
@@ -548,7 +422,7 @@ fn system_tasks_use_random_ids_create_new_files_and_refuse_untrusted_roots() -> 
     )
     .unwrap_err();
     assert!(
-        err.downcast_ref::<Untrusted>().is_some() && err.to_string().contains("reparse point"),
+        err.downcast_ref::<Untrusted>().is_some() && err.to_string().contains(" is a link to "),
         "{err:#}"
     );
     assert_eq!(std::fs::read_dir(&target)?.count(), 0);
@@ -590,7 +464,7 @@ fn ephemeral_task_root_handles_missing_install_and_parent_sibling_junctions() ->
         &root.path().join("missing-install")
     ));
 
-    // A junction as install or fallback root is refused.
+    // A junction as install is refused, and somebody else's as fallback root.
     let target = root.path().join("target");
     std::fs::create_dir(&target)?;
     let junction = root.path().join("junction");
@@ -607,13 +481,24 @@ fn ephemeral_task_root_handles_missing_install_and_parent_sibling_junctions() ->
     )?;
     assert_eq!(code, 0, "{output}");
     assert!(!install_task_root_usable(&junction));
+    if elevated() {
+        std::fs::remove_dir(&junction)?;
+        links::junction(&junction, &target, "S-1-5-32-545")?;
+    }
     let err = create_ephemeral_task_root(&junction).unwrap_err();
-    assert!(err.to_string().contains("reparse point"), "{err:#}");
+    assert!(err.to_string().contains(" is a link to "), "{err:#}");
+    if elevated() {
+        // ProgramData moved to another drive by an administrator.
+        std::fs::remove_dir(&junction)?;
+        links::junction(&junction, &target, "S-1-5-32-544")?;
+        let moved = create_ephemeral_task_root(&junction)?;
+        assert_eq!(moved.parent().unwrap().file_name(), target.file_name());
+    }
 
     // Checking %ProgramData% as a parent non-recursively must succeed despite
     // Windows's built-in OS junctions inside %ProgramData%.
     let pd = program_data();
-    trusted_parents(&pd.join("ButterpolloSetup-probe"))?;
+    no_reparse_ancestors(&pd.join("ButterpolloSetup-probe"))?;
 
     if elevated() {
         let parent = pd.join(random_task_id()?);
@@ -634,9 +519,9 @@ fn ephemeral_task_root_handles_missing_install_and_parent_sibling_junctions() ->
                 Duration::from_secs(10),
             )?;
             assert_eq!(code, 0, "{output}");
-            // Confirm recursive trusted_ancestors would fail on the sibling junction,
-            // while non-recursive create_ephemeral_task_root succeeds cleanly.
-            assert!(trusted_ancestors(&parent).is_err());
+            // A look into the whole folder would fail on the sibling junction;
+            // create_ephemeral_task_root only looks at the way to it.
+            assert!(no_reparse_points(&parent).is_err());
             let ephemeral = create_ephemeral_task_root(&parent)?;
             assert!(ephemeral.is_dir());
             trusted_dir_only(&ephemeral)?;
@@ -876,10 +761,10 @@ fn a_session_is_gone_when_unlisted_or_down() {
 }
 
 #[test]
-fn app_package_and_capability_sids_are_not_treated_as_writers_or_parent_mutators() -> Result<()> {
+fn app_package_and_capability_sids_are_not_treated_as_writers() -> Result<()> {
     // Issue #331: Windows 11 places a capability SID (`S-1-15-3-65536-...`) on
     // `C:\`. AppContainer package (`S-1-15-2-*`) and capability (`S-1-15-3-*`)
-    // ACEs never grant access by themselves and must not block setup/updates.
+    // ACEs never grant access by themselves.
     if !elevated() {
         return Ok(());
     }
@@ -901,13 +786,10 @@ fn app_package_and_capability_sids_are_not_treated_as_writers_or_parent_mutators
         )?;
         assert_eq!(code, 0, "{grant}: {output}");
     }
-    assert_eq!(parent_mutator(&folder, true, false)?, None);
-    assert_eq!(parent_mutator(&folder, false, false)?, None);
     assert_eq!(other_writer(&folder)?, None);
     trusted_folder(&folder)?;
-    trusted_parents(&folder.join("Rubylight"))?;
 
-    // A real non-admin grant alongside those capability/package ACEs is still rejected.
+    // A real non-admin grant alongside those capability/package ACEs is still seen.
     let (code, output) = run(
         &system32("icacls.exe"),
         &[
@@ -919,11 +801,8 @@ fn app_package_and_capability_sids_are_not_treated_as_writers_or_parent_mutators
         Duration::from_secs(10),
     )?;
     assert_eq!(code, 0, "{output}");
-    assert!(parent_mutator(&folder, true, false)?.is_some());
-    assert!(parent_mutator(&folder, false, false)?.is_some());
     assert!(other_writer(&folder)?.is_some());
     assert!(trusted_folder(&folder).is_err());
-    assert!(trusted_parents(&folder.join("Rubylight")).is_err());
     Ok(())
 }
 /// A key of this test alone under the user's own, deleted when dropped.

@@ -29,7 +29,7 @@ const PORT_TAKEN: &str =
     "The configured Work TLS port is unavailable. Choose a free port in Setup.";
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
-const ACL: &str = "Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.";
+const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";

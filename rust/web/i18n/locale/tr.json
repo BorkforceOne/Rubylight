@@ -3735,7 +3735,7 @@
 "Review repair": "Onarımı incele",
 "Review saved Work access": "Kayıtlı iş istasyonu erişimini inceleyin",
 "Review sensitive permissions and internet access before you confirm.": "Onaylamadan önce hassas izinleri ve internet erişimini gözden geçirin.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "Ana bilgisayar profilinin izinlerini gözden geçirin. İş istasyonu kurulumunun sahibi yalnızca SYSTEM ve Administrators olabilir, onu yalnızca bunlar değiştirebilir.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "İş istasyonu ayarlarını kullanamıyor: Rubylight ayar klasörüne giden yolda bir bağlantı var. Oraya normal bir klasör koyun ve yeniden denetleyin.",
 "Review this PC’s checks": "Bu bilgisayarın denetimlerini inceleyin",
 "Revoke": "İptal et",
 "Revoke access": "Erişimi iptal et",

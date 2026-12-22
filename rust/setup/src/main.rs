@@ -452,7 +452,7 @@ fn main() {
                 match ui::progress(TITLE, "Updating Rubylight", true, move |progress| {
                     let mut notes = Vec::new();
                     let mut restart_needed = false;
-                    let folder = system::win32_path(&folder)?;
+                    let folder = install::install_path(&folder)?;
                     // A lost or malformed record heals here too, for the
                     // launcher and the scripts, as a reinstall's does.
                     detect::record_service(detect::side_by_side())?;
@@ -481,11 +481,8 @@ fn main() {
                     if let Err(error) = install::refresh_service_name() {
                         notes.push(format!("The service name could not be updated: {error:#}"));
                     }
-                    if let Err(error) = install::secure_install(&folder) {
-                        notes.push(format!(
-                            "The permissions of {} could not be restricted: {error:#}",
-                            folder.display()
-                        ));
+                    if let Err(error) = install::lock_down(&folder) {
+                        notes.push(format!("{error:#}"));
                     }
                     install::refresh_entries(&folder, &mut notes);
                     wake::after_update(&install::profile(), wake_on_lan, &mut notes, |notes| {
@@ -764,9 +761,6 @@ fn run_install(args: &Arguments) -> i32 {
             for note in outcome.not_ready.iter().chain(&outcome.notes) {
                 log::line(format!("note: {note}"));
             }
-            for warning in &outcome.warnings {
-                log::line(format!("warning: {warning}"));
-            }
             let side_by_side_text = outcome.side_by_side.then(|| {
                 install::side_by_side_result(
                     outcome.web_port,
@@ -801,10 +795,6 @@ fn run_install(args: &Arguments) -> i32 {
                 for note in install::notes_to_show(&outcome.notes) {
                     text.push_str("\n\n");
                     text.push_str(note);
-                }
-                for warning in &outcome.warnings {
-                    text.push_str("\n\n");
-                    text.push_str(warning);
                 }
                 // After the install committed: read-only, bounded, never an error.
                 finish_qr::show_if_interactive(

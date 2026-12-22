@@ -183,6 +183,57 @@ fn startup_failure_restores_files_before_restarting_the_previous_host() -> Resul
     Ok(())
 }
 #[test]
+fn an_update_and_its_rollback_leave_rubylights_files_locked_beside_others() -> Result<()> {
+    // Somebody installed straight into D:\Games, which every user may change: a file made there
+    // is open to all, and SYSTEM runs some of Rubylight's.
+    if !system::elevated() {
+        return Ok(());
+    }
+    let root = tempfile::tempdir_in(system::program_data())?;
+    let games = root.path().join("Games");
+    std::fs::create_dir(&games)?;
+    system::set_permissions(&games, "O:BUD:P(A;OICI;FA;;;WD)")?;
+    package(&games, "8.0.2", "old.dll")?;
+    std::fs::write(games.join("game.exe"), b"game")?;
+    let staged = root.path().join("package");
+    let entries = package(&staged, env!("CARGO_PKG_VERSION"), "new.dll")?;
+    let locked = |when: &str| -> Result<()> {
+        for entry in payload::manifest(&games)? {
+            system::trusted_folder(&payload::safe_join(&games, &entry.path)?)
+                .context(when.to_owned())?;
+        }
+        assert!(system::trusted_folder(&games.join("game.exe")).is_err());
+        assert!(system::trusted_folder(&games).is_err());
+        Ok(())
+    };
+    assert!(locked("before").is_err());
+    let paths = payload::manifest(&games)?
+        .iter()
+        .chain(&entries)
+        .map(|entry| entry.path.clone())
+        .chain(["manifest.json".into(), "uninstall.exe".into()])
+        .collect();
+    let backup = Backup::create(&games, &root.path().join("backup"), &paths)?;
+    let failure = attempt_install(
+        &backup,
+        &games,
+        || {
+            replace_package(&staged, &games, &entries)?;
+            locked("after the update")?;
+            bail!("new host failed its startup health check")
+        },
+        || Ok(()),
+        || locked("after the rollback"),
+    )
+    .unwrap_err();
+    assert!(
+        failure.error.to_string().contains("startup health check"),
+        "{:#}",
+        failure.error
+    );
+    failure.recovery
+}
+#[test]
 fn recovery_does_not_replace_files_if_the_service_cannot_be_stopped() -> Result<()> {
     let root = tempfile::tempdir()?;
     let installed = root.path().join("installed");
@@ -586,7 +637,7 @@ fn trusted_profile(root: &Path) -> Result<PathBuf> {
     Ok(profile)
 }
 #[test]
-fn early_failures_are_recorded_only_in_a_trusted_profile_no_other_setup_holds() -> Result<()> {
+fn early_failures_are_recorded_where_no_other_setup_holds_the_record() -> Result<()> {
     // The profile must be owned by Administrators, as setup leaves it.
     if !system::elevated() {
         return Ok(());
@@ -613,32 +664,28 @@ fn early_failures_are_recorded_only_in_a_trusted_profile_no_other_setup_holds() 
     assert_eq!(phase()?, "failed");
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&result)?)?;
     assert_eq!(written["error"], "Disconnect all streams");
-    // A profile another user could change is not written as SYSTEM.
+    // Also in a profile somebody else owns (#331), but not through their link.
     write_record(&result, &host)?;
-    let (_, identity) = system::run(
-        &system::system32("whoami.exe"),
-        &["/user", "/fo", "csv", "/nh"],
-        Duration::from_secs(10),
-    )?;
-    let sid = identity
-        .trim()
-        .split(',')
-        .nth(1)
-        .context("whoami omitted SID")?
-        .trim_matches('"');
+    let root = profile.parent().unwrap();
     let (code, output) = system::run(
         &system::system32("icacls.exe"),
         &[
-            &profile.parent().unwrap().display().to_string(),
+            &root.display().to_string(),
             "/setowner",
-            &format!("*{sid}"),
+            "*S-1-5-32-545",
             "/Q",
         ],
         Duration::from_secs(10),
     )?;
     assert_eq!(code, 0, "{output}");
     record_refusal(&profile, None, &error);
+    assert_eq!(phase()?, "failed");
+    write_record(&result, &host)?;
+    let link = temp.path().join("link");
+    system::junction(&link, root, "S-1-5-32-545")?;
+    record_refusal(&link.join("config"), None, &error);
     assert_eq!(phase()?, "installing");
+    std::fs::remove_dir(&link)?;
     Ok(())
 }
 #[test]

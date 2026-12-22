@@ -253,6 +253,39 @@ fn a_picked_folder_is_used_only_when_empty_or_already_rubylight() {
     assert_eq!(chosen_folder(&ours), ours);
     let drive = std::path::Path::new("C:\\");
     assert_eq!(chosen_folder(drive), drive.join("Rubylight"));
+    // By its name it is Rubylight's, whatever else is in it: asked twice, the
+    // answer stays the same.
+    let named = games.join("Rubylight");
+    std::fs::create_dir(&named).unwrap();
+    std::fs::write(named.join("notes.txt"), b"").unwrap();
+    assert_eq!(chosen_folder(&named), named);
+    // --install-dir means the same, but an installation is updated where it
+    // is, also straight in a folder with other files.
+    let mut found = Found::default();
+    for (given, used) in [
+        (&empty, &empty),
+        (&missing, &missing),
+        (&ours, &ours),
+        (&games, &named),
+    ] {
+        assert_eq!(&install_dir(&found, Some(given.clone())), used);
+    }
+    found.service_install = Some(games.clone());
+    assert_eq!(install_dir(&found, Some(games.clone())), games);
+}
+#[test]
+fn an_apps_entry_alone_also_says_the_settings_are_rubylights() {
+    // Its service is gone, and setup says it updates: the settings folder
+    // must not be set aside then.
+    let mut found = Found::default();
+    assert!(!found.installed());
+    found.butterpollo = Some(product("Rubylight", "Butterpollo"));
+    assert!(found.installed());
+    let service_only = Found {
+        service_install: Some("C:\\Rubylight".into()),
+        ..Default::default()
+    };
+    assert!(service_only.installed());
 }
 #[test]
 fn an_installation_that_cannot_stay_offers_program_files_instead() {
@@ -266,13 +299,13 @@ fn an_installation_that_cannot_stay_offers_program_files_instead() {
     assert_eq!(install_dir(&found, None), installed);
     assert!(!folder_choosable(&found));
     assert!(!summary(&found, &installed, false, false).contains("Rubylight moves out of"));
-    found.relocate = Some("Games must be owned by Administrators".into());
+    found.relocate = Some("Games is a link".into());
     assert_eq!(install_dir(&found, None), default_folder());
     assert!(folder_choosable(&found));
     let text = summary(&found, &default_folder(), false, false);
     assert!(
         text.contains(&format!(
-            "Rubylight moves out of {}: its service runs as SYSTEM",
+            "Rubylight moves out of {}: Games is a link. Settings",
             installed.display()
         )),
         "{text}"

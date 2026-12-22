@@ -3660,7 +3660,7 @@
 "Review repair": "Voir la réparation",
 "Review saved Work access": "Vérifier l’accès enregistré à Travail",
 "Review sensitive permissions and internet access before you confirm.": "Vérifiez les autorisations sensibles et l’accès par internet avant de confirmer.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "Vérifiez les droits du profil de l’hôte. Seuls SYSTEM et les administrateurs peuvent posséder ou modifier la configuration de Travail.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "Travail ne peut pas utiliser ses réglages : un lien se trouve sur le chemin du dossier de réglages de Rubylight. Mettez-y un dossier normal, puis relancez la vérification.",
 "Review this PC’s checks": "Voir les vérifications de ce PC",
 "Revoke": "Révoquer",
 "Revoke access": "Révoquer l’accès",

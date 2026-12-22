@@ -49,7 +49,7 @@ fn upgrades_repair_legacy_profile_ownership_and_preserve_settings() -> Result<()
         assert_eq!(code, 0, "{output}");
     }
     assert_eq!(prepare_profile(&profile, true)?, None);
-    system::trusted_ancestors(&root)?;
+    system::trusted_tree(&root, &[])?;
     system::trusted_folder(&settings)?;
     assert_eq!(std::fs::read(&settings)?, b"port=48123\n");
     let credentials = profile.join("credentials");
@@ -116,49 +116,140 @@ fn credentials_and_backups_are_restricted_directly_without_resetting_to_users_re
     Ok(())
 }
 #[test]
-fn legacy_profile_repair_rejects_reparse_points_and_untrusted_parents() -> Result<()> {
+fn a_failed_step_leaves_no_later_one_out_but_a_link_does() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("Butterpollo").join("config");
+    let root = profile.parent().unwrap();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let error = secure_profile_with(
+        &profile,
+        |folder, _| {
+            steps.borrow_mut().push(folder.to_owned());
+            bail!("restricting {}", folder.display())
+        },
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), format!("restricting {}", root.display()));
+    let keys = profile.join("credentials");
+    let backups = profile.join("backups");
+    assert_eq!(steps.take(), [root, &profile, &keys, &backups]);
+    if !system::elevated() {
+        return Ok(());
+    }
+    let link = temp.path().join("link");
+    system::junction(&link, temp.path(), USERS)?;
+    let error = secure_profile_with(
+        &profile,
+        |folder, _| {
+            steps.borrow_mut().push(folder.to_owned());
+            system::real_folder(&link)
+        },
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("link is a link to"), "{error}");
+    assert_eq!(steps.take(), [root]);
+    std::fs::remove_dir(&link)?;
+    Ok(())
+}
+/// Users, and an account since deleted from this PC.
+const USERS: &str = "S-1-5-32-545";
+const DELETED: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+#[test]
+fn an_installed_profile_is_repaired_where_it_is_whoever_may_change_it() -> Result<()> {
+    // #331: an update stopped, or offered to move Rubylight away.
+    if !system::elevated() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir_in(system::program_data())?;
+    let data = temp.path().join("ProgramData");
+    let root = data.join("Butterpollo");
+    let profile = root.join("config");
+    std::fs::create_dir_all(profile.join("credentials"))?;
+    let settings = profile.join("sunshine.conf");
+    std::fs::write(&settings, b"port=48123\n")?;
+    for (path, owner) in [(&data, USERS), (&root, USERS), (&profile, DELETED)] {
+        let open = format!("O:{owner}D:(A;OICI;FA;;;WD)(A;OICI;FA;;;{DELETED})");
+        system::set_permissions(path, &open)?;
+    }
+    icacls(&settings, &["/setowner", &format!("*{USERS}")])?;
+    let above = acl(&data)?;
+    assert_eq!(prepare_profile(&profile, true)?, None);
+    assert_eq!(std::fs::read(&settings)?, b"port=48123\n");
+    assert_eq!(std::fs::read_dir(&data)?.count(), 1, "nothing set aside");
+    system::trusted_tree(&root, &[])?;
+    // The folder above isn't Rubylight's.
+    assert_eq!(acl(&data)?, above);
+    // Nor does it stop a first installation.
+    let first = data.join("Another").join("config");
+    assert_eq!(prepare_profile(&first, false)?, None);
+    system::trusted_tree(first.parent().unwrap(), &[])
+}
+#[test]
+fn only_an_administrators_links_in_the_profile_are_followed() -> Result<()> {
     if !system::elevated() {
         return Ok(());
     }
     let temp = tempfile::tempdir_in(system::program_data())?;
     system::restrict(temp.path(), true)?;
-    let outside = temp.path().join("outside");
-    std::fs::create_dir(&outside)?;
-    let settings = outside.join("sunshine.conf");
-    std::fs::write(&settings, b"unchanged")?;
-    let linked = temp.path().join("linked");
-    std::os::windows::fs::symlink_dir(&outside, &linked)?;
-    for profile in [linked.join("config"), linked.join("Butterpollo/config")] {
-        let error = prepare_profile(&profile, true).unwrap_err();
-        assert!(error.to_string().contains("reparse point"), "{error:#}");
+    // Folders on a bigger drive.
+    let drive = temp.path().join("drive");
+    for folder in ["Clips", "Keys", "Settings"] {
+        std::fs::create_dir_all(drive.join(folder))?;
+        std::fs::write(drive.join(folder).join("file"), b"unchanged")?;
+        icacls(
+            &drive.join(folder),
+            &["/grant", "*S-1-5-32-545:(OI)(CI)(M)"],
+        )?;
     }
-    let profile = temp.path().join("Butterpollo/config");
-    std::fs::create_dir_all(&profile)?;
-    std::os::windows::fs::symlink_dir(&outside, profile.join("credentials"))?;
-    let error = prepare_profile(&profile, true).unwrap_err();
-    assert!(error.to_string().contains("reparse point"), "{error:#}");
-    assert_eq!(std::fs::read(&settings)?, b"unchanged");
-    assert!(!outside.join("config").exists());
-    assert!(!outside.join("Butterpollo").exists());
-    let untrusted = temp.path().join("untrusted");
-    std::fs::create_dir(&untrusted)?;
-    // Not an administrator's: an administrator's account may own a parent.
-    let (code, output) = system::run(
-        &system::system32("icacls.exe"),
-        &[
-            &untrusted.display().to_string(),
-            "/setowner",
-            "*S-1-5-32-545",
-            "/Q",
-        ],
-        Duration::from_secs(10),
+    let root = temp.path().join("Butterpollo");
+    let profile = root.join("config");
+    std::fs::create_dir_all(profile.join("media"))?;
+    std::fs::write(profile.join("media/theirs"), b"")?;
+    icacls(
+        &profile.join("media/theirs"),
+        &["/setowner", "*S-1-5-32-545"],
     )?;
-    assert_eq!(code, 0, "{output}");
-    for updating in [true, false] {
-        let error = prepare_profile(&untrusted.join("Butterpollo/config"), updating).unwrap_err();
-        assert!(error.to_string().contains("must be owned by"), "{error:#}");
-        assert!(!untrusted.join("Butterpollo").exists());
+    let clips = profile.join("media").join("clips");
+    let keys = profile.join("credentials");
+    for (link, to) in [(&clips, "Clips"), (&keys, "Keys")] {
+        system::junction(link, &drive.join(to), "S-1-5-32-544")?;
     }
+    let before = [acl(&drive.join("Clips"))?, acl(&drive.join("Clips/file"))?];
+    assert_eq!(prepare_profile(&profile, true)?, None);
+    system::trusted_folder(&profile.join("media/theirs"))?;
+    // The keys are Rubylight's wherever they are, the clips' folder is the user's.
+    system::trusted_tree(&drive.join("Keys"), &[])?;
+    assert!(!names(&drive.join("Keys"), "*S-1-5-32-545")?);
+    assert_eq!(
+        [acl(&drive.join("Clips"))?, acl(&drive.join("Clips/file"))?],
+        before
+    );
+    // The whole folder behind an administrator's link is used where it is.
+    std::fs::rename(&root, drive.join("Butterpollo"))?;
+    system::junction(&root, &drive.join("Butterpollo"), "S-1-5-32-544")?;
+    for installed in [true, false] {
+        assert_eq!(prepare_profile(&profile, installed)?, None);
+    }
+    // Anyone else's stops an update before it changes anything behind it.
+    std::fs::remove_dir(&clips)?;
+    system::junction(&clips, &drive.join("Settings"), "S-1-5-32-545")?;
+    let settings = acl(&drive.join("Settings"))?;
+    let error = format!("{:#}", prepare_profile(&profile, true).unwrap_err());
+    assert!(error.contains("clips is a link to "), "{error}");
+    assert!(error.contains("Make the link again"), "{error}");
+    std::fs::remove_dir(&root)?;
+    system::junction(&root, &drive.join("Settings"), "S-1-5-32-545")?;
+    assert!(prepare_profile(&profile, true).is_err());
+    let nested = root.join("Butterpollo/config");
+    for installed in [true, false] {
+        assert!(prepare_profile(&nested, installed).is_err());
+    }
+    assert_eq!(acl(&drive.join("Settings"))?, settings);
+    assert_eq!(std::fs::read(drive.join("Settings/file"))?, b"unchanged");
+    assert_eq!(std::fs::read_dir(drive.join("Settings"))?.count(), 1);
+    std::fs::remove_dir(&root)?;
     Ok(())
 }
 /// `icacls` on `path` with `args`, which must succeed.
@@ -301,33 +392,24 @@ fn reinstalls_leave_the_users_nucleus_copies_as_the_host_made_them() -> Result<(
     system::trusted_tree(&root, std::slice::from_ref(&nucleus))?;
     assert_eq!(std::fs::read(outside.join("sunshine.conf"))?, b"unchanged");
     assert_eq!(acls()?, before);
-    // The copies' folder itself is still checked: a link in its place
-    // is refused, and setup leaves it as it is.
+    // Somebody else's link in place of the copies' folder is refused, and
+    // setup leaves it as it is.
     std::fs::remove_dir_all(&nucleus)?;
-    std::os::windows::fs::symlink_dir(&outside, &nucleus)?;
+    system::junction(&nucleus, &outside, "S-1-5-32-545")?;
     for error in [
         secure_profile(&profile).unwrap_err(),
         prepare_profile(&profile, true).unwrap_err(),
     ] {
-        assert!(error.to_string().contains("reparse point"), "{error:#}");
+        assert!(error.to_string().contains(" is a link to "), "{error:#}");
     }
-    assert!(
-        std::fs::symlink_metadata(&nucleus)?
-            .file_type()
-            .is_symlink()
-    );
+    assert!(std::fs::read_link(&nucleus).is_ok());
     assert_eq!(acls()?, before);
     std::fs::remove_dir(&nucleus)?;
-    // So is one users may change: the repair leaves it, and fails.
+    // A folder there that users may change stays as it is and stops nobody
+    // (#331): the host checks each copy itself.
     std::fs::create_dir(&nucleus)?;
     icacls(&nucleus, &["/grant", "*S-1-5-32-545:(M)"])?;
-    let error = format!("{:#}", prepare_profile(&profile, true).unwrap_err());
-    for said in [
-        format!("an administrator can delete {}", nucleus.display()),
-        format!("{} may be changed by", nucleus.display()),
-    ] {
-        assert!(error.contains(&said), "{error}");
-    }
+    assert_eq!(prepare_profile(&profile, true)?, None);
     assert!(names(&nucleus, "*S-1-5-32-545")?);
     Ok(())
 }
@@ -366,7 +448,7 @@ fn a_legacy_repair_that_failed_partway_is_finished_by_the_next_run() -> Result<(
     .unwrap_err();
     assert!(format!("{error:#}").contains("resetting permissions failed"));
     // The root is the service's now, its settings still the user's.
-    system::trusted_parents(&profile)?;
+    system::trusted_folder(&profile)?;
     assert!(system::trusted_tree(&root, std::slice::from_ref(&nucleus)).is_err());
     // Every later run repairs until all of it is the service's, leaving
     // the Nucleus copies as they are.
@@ -450,6 +532,32 @@ fn an_installed_profile_gone_after_setup_looked_is_an_error() -> Result<()> {
         "{error:#}"
     );
     assert!(!root.exists());
+    Ok(())
+}
+#[test]
+fn an_empty_settings_folder_is_replaced_not_set_aside() -> Result<()> {
+    // Made on another drive for a link to it, where users may change it.
+    if !system::elevated() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir_in(system::program_data())?;
+    system::restrict(temp.path(), true)?;
+    let drive = temp.path().join("drive");
+    let settings = drive.join("Settings");
+    std::fs::create_dir_all(&settings)?;
+    icacls(&settings, &["/grant", "*S-1-5-32-545:(OI)(CI)(M)"])?;
+    icacls(&settings, &["/setowner", "*S-1-5-32-545"])?;
+    let root = temp.path().join("Butterpollo");
+    system::junction(&root, &settings, "S-1-5-32-544")?;
+    assert_eq!(prepare_profile(&root.join("config"), false)?, None);
+    system::trusted_tree(&settings, &[])?;
+    assert_eq!(std::fs::read_dir(&drive)?.count(), 1);
+    assert!(std::fs::read_link(&root).is_ok());
+    // Somebody else's link is not taken for the empty folder behind it.
+    std::fs::remove_dir(&root)?;
+    system::junction(&root, &settings, "S-1-5-32-545")?;
+    assert!(prepare_profile(&root.join("config"), false)?.is_some());
+    assert!(settings.is_dir());
     Ok(())
 }
 #[test]
@@ -599,10 +707,10 @@ fn fresh_installs_move_a_linked_profile_aside_not_its_target() -> Result<()> {
     std::fs::create_dir(&outside)?;
     std::fs::write(outside.join("sunshine.conf"), b"unchanged")?;
     let linked = temp.path().join("linked");
-    std::os::windows::fs::symlink_dir(&outside, &linked)?;
+    system::junction(&linked, &outside, "S-1-5-32-545")?;
     let aside = prepare_profile(&linked.join("config"), false)?.context("the link stayed")?;
-    assert!(std::fs::symlink_metadata(&aside)?.file_type().is_symlink());
-    assert!(!std::fs::symlink_metadata(&linked)?.file_type().is_symlink());
+    assert!(std::fs::read_link(&aside).is_ok());
+    assert!(std::fs::read_link(&linked).is_err());
     system::trusted_folder(&linked)?;
     assert_eq!(std::fs::read(outside.join("sunshine.conf"))?, b"unchanged");
     assert_eq!(std::fs::read_dir(&outside)?.count(), 1);

@@ -120,9 +120,9 @@ const KEPT: &str = "setup.log";
 /// The most of the log that is copied: its end.
 const KEPT_TAIL: u64 = 8 * 1024 * 1024;
 
-/// Copy this run's log to `<profile>\logs\setup.log`, only into folders that nobody but
-/// administrators can change. From then on each line goes there too; called again, it brings
-/// the copy up to date.
+/// Copy this run's log to `<profile>\logs\setup.log`, never through a link that isn't an
+/// administrator's. From then on each line goes there too; called again, it brings the copy up to
+/// date.
 pub fn keep(profile: &Path) {
     let kept = (|| -> Result<()> {
         let root = profile.parent().context("profile has no parent")?;
@@ -130,21 +130,18 @@ pub fn keep(profile: &Path) {
         if !profile.is_dir() {
             return Ok(());
         }
-        crate::system::trusted_parents(root)?;
-        crate::system::trusted_dir_only(root)?;
-        crate::system::trusted_dir_only(profile)?;
+        let profile = crate::system::followed(profile)?;
         // An empty profile takes another host's settings; a `logs` folder in it would not let it.
-        if std::fs::read_dir(profile)?.next().is_none() {
+        if std::fs::read_dir(&profile)?.next().is_none() {
             return Ok(());
         }
-        let logs = profile.join("logs");
+        let logs = crate::system::followed(&profile.join("logs"))?;
         match std::fs::create_dir(&logs) {
             Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
                 return Err(error.into());
             }
             _ => {}
         }
-        crate::system::trusted_dir_only(&logs)?;
         copy_to(&logs)?;
         // What a first installation that failed left there.
         for name in [KEPT.to_owned(), format!("{KEPT}.1")] {
@@ -158,7 +155,7 @@ pub fn keep(profile: &Path) {
         ));
     }
 }
-/// Copy the log into `folder`, which only administrators can change.
+/// Copy the log into `folder`, which is no link.
 fn copy_to(folder: &Path) -> Result<()> {
     let mut log = LOG.lock().unwrap();
     let Some(log) = log.as_mut() else {
@@ -212,13 +209,12 @@ pub fn readable_copy(profile: &Path) -> Option<PathBuf> {
     }
     let copied = (|| -> Result<()> {
         let root = profile.parent().context("profile has no parent")?;
-        crate::system::trusted_parents(root)?;
+        let root = &crate::system::followed(root)?;
         if std::fs::symlink_metadata(root)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
         {
             crate::system::create_restricted(root, true)?;
         }
-        crate::system::trusted_dir_only(root)?;
         copy_to(root)
     })();
     if let Err(error) = copied {

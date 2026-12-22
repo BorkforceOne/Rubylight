@@ -229,7 +229,9 @@ impl Setup {
         Self::with(ALL)
     }
     fn with(perm: u32) -> Self {
-        let f = Fixture::new();
+        Self::on(Fixture::new(), perm)
+    }
+    fn on(f: Fixture, perm: u32) -> Self {
         let client = f.client(perm);
         let connection = f.connection(true);
         Self {

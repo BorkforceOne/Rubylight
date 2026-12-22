@@ -246,6 +246,15 @@ pub(super) const USERS_READ: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;O
 pub fn restrict_to_administrators(folder: &Path) -> Result<()> {
     restrict(folder, ADMINISTRATORS_ONLY)
 }
+/// The error of [`restrict`] for a link at the folder or in it.
+#[derive(Debug)]
+pub struct ReparsePoint(std::path::PathBuf);
+impl std::fmt::Display for ReparsePoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is a reparse point", self.0.display())
+    }
+}
+impl std::error::Error for ReparsePoint {}
 /// The permissions `sddl` describes on `folder` and the files in it.
 ///
 /// Opens every file and directory once without following reparse points and
@@ -349,7 +358,7 @@ pub fn restrict(folder: &Path, sddl: &str) -> Result<()> {
             GetFileInformationByHandle(handle, &mut info)
                 .with_context(|| format!("reading attributes of {}", path.display()))?;
             if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                bail!("{} is a reparse point", path.display());
+                return Err(ReparsePoint(path.into()).into());
             }
             SetSecurityInfo(
                 handle,
@@ -393,7 +402,7 @@ pub fn restrict(folder: &Path, sddl: &str) -> Result<()> {
                 GetFileInformationByHandle(raw(&reopened), &mut info)
                     .with_context(|| format!("reading attributes of {}", folder.display()))?;
                 if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                    bail!("{} is a reparse point", folder.display());
+                    return Err(ReparsePoint(folder.into()).into());
                 }
                 let reopened_id = (
                     info.dwVolumeSerialNumber,
@@ -420,7 +429,7 @@ pub fn restrict(folder: &Path, sddl: &str) -> Result<()> {
             };
             let child_path = frame.dir.join(&name);
             if entry_attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                bail!("{} is a reparse point", child_path.display());
+                return Err(ReparsePoint(child_path).into());
             }
             let expect_dir = entry_attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
             let (child_handle, _) = open_node(&child_path, Some(expect_dir))?;
@@ -591,13 +600,8 @@ fn io_error(error: windows::core::Error) -> std::io::Error {
 pub fn open_file_writers(file: &std::fs::File) -> Result<Vec<String>> {
     open_file_allowed(file, WRITE)
 }
-/// Who may move or delete what the folder `file` has open holds (delete children), or change the
-/// folder's permissions or owner: as [`open_file_writers`], without those who may only add to it.
-pub fn open_file_child_movers(file: &std::fs::File) -> Result<Vec<String>> {
-    open_file_allowed(file, CHILD_MOVE)
-}
 /// Who may move or delete the file or folder `file` has open itself, or what a folder holds, or
-/// change its permissions or owner: as [`open_file_child_movers`], with those who may delete it.
+/// change its permissions or owner: as [`open_file_writers`], without those who may only add to it.
 pub fn open_file_movers(file: &std::fs::File) -> Result<Vec<String>> {
     open_file_allowed(file, CHILD_MOVE | 0x1_0000)
 }

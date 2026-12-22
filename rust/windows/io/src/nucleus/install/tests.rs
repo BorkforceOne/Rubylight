@@ -285,29 +285,17 @@ fn a_link_in_the_folder_or_on_its_way_is_refused_never_followed() {
 }
 
 #[test]
-fn a_folder_whose_parent_or_grandparent_others_can_move_is_refused() {
-    // Delete children on the grandparent, delete on the parent: either
-    // lets its user move the checked folder aside and put another there.
-    for (above, ace) in [("", "(A;;0x40;;;AU)"), ("Programs", "(A;;0x10000;;;AU)")] {
-        let tree = tree();
-        let movable = tree.top.join(above);
-        crate::process::restrict(&movable, &sddl(ace)).unwrap();
-        let below = if above.is_empty() {
-            tree.top.join("Programs")
-        } else {
-            tree.folder.clone()
-        };
-        crate::process::restrict(&below, &sddl("")).unwrap();
-        let (problem, error) = refused(&tree, &tree.folder);
-        assert_eq!(problem, Some(Problem::Untrusted), "{error}");
-        assert!(
-            error.contains(&format!(
-                "{} can be moved or renamed by S-1-5-11",
-                normal(movable.as_os_str())
-            )),
-            "{error}"
-        );
+fn who_may_change_the_folders_above_is_no_reason_to_refuse() {
+    // #331: C:\ open to every signed-in user, or a D:\Games of the user's.
+    let tree = tree();
+    for (path, ace) in [
+        (tree.top.clone(), "(A;;0x1f01ff;;;AU)"),
+        (tree.top.join("Programs"), "(A;;0x1f01ff;;;AU)"),
+        (tree.folder.clone(), ""),
+    ] {
+        crate::process::restrict(&path, &sddl(ace)).unwrap();
     }
+    assert_eq!(check(&tree, &tree.folder).unwrap(), tree.folder);
 }
 
 /// The capability Windows 11 gives an entry on `C:\` (RL56's PC and ours).
@@ -330,18 +318,15 @@ fn an_app_package_or_capability_entry_above_or_in_the_folder_is_no_refusal() {
     )
     .unwrap();
     assert_eq!(check(&tree, &tree.folder).unwrap(), tree.folder);
-    // A user's entry beside them still is.
+    // A user's entry beside them on the folder itself still is.
     crate::process::restrict(
-        &tree.top,
-        &sddl(&format!("(A;;0x1f01ff;;;{C_CAPABILITY})(A;;0x40;;;AU)")),
+        &tree.folder,
+        &sddl(&format!("(A;;0x1f01ff;;;{C_CAPABILITY})(A;;0x1301bf;;;AU)")),
     )
     .unwrap();
     let (problem, error) = refused(&tree, &tree.folder);
     assert_eq!(problem, Some(Problem::Untrusted), "{error}");
-    assert!(
-        error.contains("can be moved or renamed by S-1-5-11"),
-        "{error}"
-    );
+    assert!(error.contains("S-1-5-11"), "{error}");
 }
 
 /// What [`left_in_checked`] accepts, by path, or the first refusal.
@@ -443,23 +428,15 @@ fn a_network_folder_is_refused_before_it_is_reached() {
 }
 
 #[test]
-fn settings_are_never_put_back_from_a_folder_that_can_be_swapped() {
+fn settings_are_put_back_only_from_the_folder_itself() {
     let tree = tree();
     let release = manifest();
     let checks = checks(&release, &tree.top);
     let data = tree.top.join("none");
     let configured = tree.folder.to_string_lossy().into_owned();
-    // Its parent others can move: the folder could be moved aside and another
-    // put in its place after the check.
+    // Whoever may change the folder above it (#331).
     crate::process::restrict(&tree.top.join("Programs"), &sddl("(A;;0x40;;;AU)")).unwrap();
     crate::process::restrict(&tree.folder, &sddl("")).unwrap();
-    let folders = left(&data, &configured, &checks);
-    let error = folders[0].as_ref().unwrap_err();
-    assert!(
-        error.contains("can be moved or renamed by S-1-5-11"),
-        "{error}"
-    );
-    crate::process::restrict(&tree.top.join("Programs"), &sddl("")).unwrap();
     assert_eq!(left(&data, &configured, &checks), [Ok(tree.folder.clone())]);
     // A link, to a folder that would pass, or on the way to it.
     let link = tree.top.join("Link");

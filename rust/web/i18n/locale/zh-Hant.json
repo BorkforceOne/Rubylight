@@ -3675,7 +3675,7 @@
 "Review repair": "查看修復內容",
 "Review saved Work access": "查看已儲存的工作站存取權",
 "Review sensitive permissions and internet access before you confirm.": "確認前請先查看敏感權限和網際網路存取。",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "請檢查主機設定檔的權限。只有 SYSTEM 和 Administrators 可以擁有或修改工作站設定。",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "工作站無法使用其設定：通往 Rubylight 設定資料夾的路徑上有一個連結。請在那裡放一個一般資料夾，然後重新檢查。",
 "Review this PC’s checks": "查看這部電腦的檢查結果",
 "Revoke": "撤銷",
 "Revoke access": "撤銷存取權",

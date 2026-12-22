@@ -3684,7 +3684,7 @@
 "Review repair": "Просмотреть исправление",
 "Review saved Work access": "Проверьте сохранённый доступ к «Работа»",
 "Review sensitive permissions and internet access before you confirm.": "Прежде чем подтвердить, проверьте важные разрешения и доступ из интернета.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "Проверьте права на профиль хоста. Владеть настройкой «Работа» и менять её могут только SYSTEM и администраторы.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "«Работа» не может использовать свои настройки: на пути к папке настроек Rubylight есть ссылка. Поместите туда обычную папку и повторите проверку.",
 "Review this PC’s checks": "Просмотрите проверки этого ПК",
 "Revoke": "Отозвать",
 "Revoke access": "Отозвать доступ",

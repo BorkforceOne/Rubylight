@@ -3638,7 +3638,7 @@
 "Review repair": "Controlla riparazione",
 "Review saved Work access": "Rivedi l’accesso salvato a Lavoro",
 "Review sensitive permissions and internet access before you confirm.": "Prima di confermare controlla le autorizzazioni delicate e l’accesso via internet.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "Controlla le autorizzazioni del profilo host. Solo SYSTEM e Administrators possono possedere o modificare la configurazione di Lavoro.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "Lavoro non può usare le sue impostazioni: c'è un collegamento nel percorso della cartella delle impostazioni di Rubylight. Metti lì una cartella normale, poi ripeti il controllo.",
 "Review this PC’s checks": "Rivedi i controlli di questo PC",
 "Revoke": "Revoca",
 "Revoke access": "Revoca accesso",

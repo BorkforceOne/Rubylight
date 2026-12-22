@@ -137,15 +137,13 @@ fn administrators_hold(path: &Path, whole: bool) -> Result<(), String> {
     })
 }
 
-/// Refuse a folder that is not this host's own: a link on the way to it, or
-/// for an elevated host ([`elevated`]), a folder from it up to the host's
-/// data root that anyone but administrators may change, or one they don't
-/// own. Above the data root only the link check applies, and not because those
-/// folders are safe: `C:\ProgramData` itself lets other accounts move folders
-/// on a PC where it was opened up (issue #115), so a check there would refuse
-/// every install. [`component_for`] instead holds its own folder and every
-/// folder down to the components open, which is what keeps the paths it
-/// checked naming the files it loads.
+/// Refuse a folder that is not this host's own or behind a link. For an
+/// elevated host ([`elevated`]), a folder from it up to the host's data root
+/// that anyone but administrators may change, or one they don't own, is only
+/// noted. [`component_for`] holds its own folder and every folder down to the
+/// components open, which is what keeps the paths it checked naming the files
+/// it loads: other accounts may move folders in `C:\ProgramData` on a PC
+/// where it was opened up (issue #115).
 fn trusted(folder: &Path, data_root: &Path, elevated: bool) -> Result<()> {
     trusted_with(folder, data_root, elevated, administrators_hold)
 }
@@ -176,11 +174,13 @@ fn trusted_with(
             path.display()
         );
         if elevated && path.starts_with(data_root) {
-            hold(path, path == folder).map_err(|problem| {
-                anyhow!(
-                    "the NVIDIA components are kept only in Rubylight's own folders, which nobody but administrators may change: {problem}"
-                )
-            })?;
+            // Setup and its repair take these folders back. Until then that is no reason to
+            // stream without the component (#331).
+            if let Err(problem) = hold(path, path == folder) {
+                tracing::warn!(
+                    "an NVIDIA component's folder is not administrators' alone: {problem}"
+                );
+            }
         }
     }
     Ok(())

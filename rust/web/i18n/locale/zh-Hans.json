@@ -3672,7 +3672,7 @@
 "Review repair": "查看修复",
 "Review saved Work access": "请查看已保存的工作访问权限",
 "Review sensitive permissions and internet access before you confirm.": "确认之前，请查看敏感权限和互联网访问。",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "请检查主机配置的权限。只有 SYSTEM 和 Administrators 可以拥有或修改工作设置。",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "“工作”无法使用其设置：通往 Rubylight 设置文件夹的路径上有一个链接。请在那里放一个普通文件夹，然后重新检查。",
 "Review this PC’s checks": "查看此电脑的检查结果",
 "Revoke": "撤销",
 "Revoke access": "撤销权限",

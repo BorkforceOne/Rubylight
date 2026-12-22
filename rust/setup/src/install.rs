@@ -14,23 +14,23 @@ pub(crate) use drivers::{
     RUBYLIGHT_GAMEPAD_SCRIPT, forget_turned_off_told, install_drivers, notes_to_show,
 };
 pub(crate) use profile::{
-    prepare_install, prepare_profile, trust_console, trust_console_or_warn, unrepairable,
-    untrust_console, updates_in_place,
+    closed, lock_down, prepare_install, prepare_profile, reopen, trust_console,
+    trust_console_or_warn, unrepairable, untrust_console, updates_in_place,
 };
 pub(crate) use side_by_side::{
     Activity, SIDE_BY_SIDE_MARK, activity, ensure_idle, probe, rust_host_version, wait_ready,
 };
 pub use side_by_side::{pc_address, side_by_side_result, web_port};
 pub(crate) use staging::{
-    prepare_staging_root, register, remove_legacy_staging, replace_file, secure_install,
-    staging_root,
+    prepare_staging_root, register, remove_legacy_staging, replace_file, staging_root,
+    unlinked_names,
 };
 
 use driver_repair::remember_driver_choice;
 use profile::{
     Target, begin_import, clear_import_marker, import_error, migration_source,
     nvprefs_undo_pending, outside_other_hosts, recover_interrupted_import, refuse_foreign_service,
-    secure_profile, stop_running, target, undo_profile_on_error,
+    secure_profile, stop_running, target, undo_profile_on_error, way_out,
 };
 use side_by_side::{earlier_settings_moved, pc_name, port_free, prepare_side_by_side_profile};
 use staging::{SwitchFailure, copy_package, create_install, remove_legacy, switch_service, unpack};
@@ -74,58 +74,34 @@ pub struct Outcome {
     /// Why Rubylight does not answer although setup was to start it.
     pub not_ready: Option<String>,
     pub notes: Vec<String>,
-    /// Prominent warnings beside the notes (rendered by `main.rs`'s finished
-    /// dialog after the notes): a security-relevant failure the cosmetic
-    /// notes must not bury, currently only an unrestrictible profile folder.
-    pub warnings: Vec<String>,
 }
-/// The prominent warning for a profile folder whose permissions could not be
-/// restricted (credentials and pairing data live there).
-fn secure_profile_warning(profile: &Path, error: &anyhow::Error) -> String {
-    format!(
-        "Security warning: the permissions of {} could not be restricted to Administrators and the service account, even after retrying: {error:#}. Other local accounts may be able to read the credentials and pairing data stored there. Restrict that folder in its Properties > Security tab, or run setup again.",
-        profile.display()
-    )
+/// Restrict the profile, retrying once: a folder the just-started host is
+/// still creating can refuse the first attempt. A second failure stops and
+/// alarms nobody (#331), the log has it.
+fn secure_profile_retried(profile: &Path) {
+    secure_profile_retry_with(profile, secure_profile);
 }
-/// Restrict the profile, retrying once (a folder the just-started host is
-/// still creating can refuse the first attempt); a second failure becomes a
-/// prominent [`Outcome::warnings`] entry, not a cosmetic note.
-fn secure_profile_retried(profile: &Path, warnings: &mut Vec<String>) {
-    secure_profile_retry_with(profile, warnings, secure_profile);
-}
-fn secure_profile_retry_with(
-    profile: &Path,
-    warnings: &mut Vec<String>,
-    mut secure: impl FnMut(&Path) -> Result<()>,
-) {
+fn secure_profile_retry_with(profile: &Path, mut secure: impl FnMut(&Path) -> Result<()>) {
     if let Err(first) = secure(profile) {
-        match secure(profile) {
-            Ok(()) => line(format!(
-                "note: the permissions of {} were restricted on retry (first attempt: {first:#})",
-                profile.display()
-            )),
-            Err(error) => {
-                let warning = secure_profile_warning(profile, &error);
-                line(format!("warning: {warning} (first attempt: {first:#})"));
-                warnings.push(warning);
-            }
-        }
+        secure_profile_again(profile, first, secure);
     }
 }
 /// The one retry of an earlier [`secure_profile`] failure, run after the
 /// service started (the host may have created the folders since).
-fn secure_profile_deferred_retry(profile: &Path, first: anyhow::Error, warnings: &mut Vec<String>) {
-    match secure_profile(profile) {
-        Ok(()) => line(format!(
-            "note: the permissions of {} were restricted after the service started (first attempt: {first:#})",
-            profile.display()
-        )),
-        Err(error) => {
-            let warning = secure_profile_warning(profile, &error);
-            line(format!("warning: {warning} (first attempt: {first:#})"));
-            warnings.push(warning);
-        }
-    }
+fn secure_profile_again(
+    profile: &Path,
+    first: anyhow::Error,
+    mut secure: impl FnMut(&Path) -> Result<()>,
+) {
+    let folder = profile.display();
+    line(match secure(profile) {
+        Ok(()) => format!(
+            "note: the permissions of {folder} were restricted on retry (first attempt: {first:#})"
+        ),
+        Err(error) => format!(
+            "note: the permissions of {folder} could not be restricted: {error:#} (first attempt: {first:#})"
+        ),
+    });
 }
 /// Rubylight's own processes.
 pub const OWN_PROCESSES: [&str; 5] = [
@@ -152,7 +128,17 @@ pub const HOST_PROCESSES: [&str; 11] = [
 const SERVICE_DISPLAY_NAME: &str = "Rubylight";
 const SERVICE_DESCRIPTION: &str = "Streams games and the desktop to Moonlight and Artemis clients.";
 pub fn profile() -> PathBuf {
-    system::program_data().join("Butterpollo").join("config")
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = system::program_data().join("Butterpollo");
+        // `prepare_profile` says it when somebody else's link is on the way.
+        system::followed(&root).unwrap_or(root)
+    })
+    .join("config")
+}
+/// The installation folder `folder` really is, an administrator's links on the way followed.
+pub(crate) fn install_path(folder: &Path) -> Result<PathBuf> {
+    system::followed(&system::win32_path(folder)?)
 }
 /// The product was called Butterpollo before rc.30. Its firewall rule and
 /// Start menu entry carry the name, so setup replaces the old ones; the
@@ -248,7 +234,7 @@ pub fn install(options: &Options, progress: &Progress) -> Result<Outcome> {
 /// run no longer finds it to say so.
 fn moved_aside(error: anyhow::Error, aside: &Path) -> anyhow::Error {
     anyhow!(
-        "{error:#}\n\nAn earlier Rubylight settings folder could be changed by accounts other than Administrators, so setup moved it to {}.",
+        "{error:#}\n\nSetup moved an earlier Rubylight settings folder to {}.",
         aside.display()
     )
 }
@@ -294,28 +280,38 @@ fn install_with(
         host_service::DEFAULT
     };
     let plan = takeover(side_by_side);
-    let install = system::win32_path(&detect::install_dir(&found, options.install_dir.clone()))?;
+    let mut install = install_path(&detect::install_dir(&found, options.install_dir.clone()))?;
     let profile = profile();
-    let target = target(&found, &install)?;
-    let updating = target == Target::InPlace;
-    if updating {
+    if let Some(current) = &found.service_install {
+        reopen(current);
+    }
+    let mut target = target(&found, &install)?;
+    if target == Target::InPlace {
         prepare_install(&install)?;
-    } else {
-        system::trusted_ancestors(&install)
-            .map_err(|error| anyhow!("{error:#}; choose another installation folder"))?;
+    }
+    if found.service_install.is_some()
+        && !matches!(target, Target::Move(_))
+        && let Some(new) = way_out(&install)?
+    {
+        target = Target::Move(std::mem::replace(&mut install, new));
+    }
+    let updating = target == Target::InPlace;
+    if !updating {
+        if let Some(error) = unrepairable(&install) {
+            bail!("{error:#} You can also choose another installation folder.");
+        }
         // A new folder or a move alike would write over the other host's files.
         if side_by_side {
             outside_other_hosts(&found, &install)?;
         }
     }
-    // The installed service identifies Rubylight's profile, even when its
-    // folder is gone and setup installs in full.
-    *set_aside = prepare_profile(&profile, found.service_install.is_some())?;
+    // An installed Rubylight identifies its profile, even when its folder or
+    // service is gone and setup installs in full.
+    *set_aside = prepare_profile(&profile, found.installed())?;
     let mut notes = Vec::new();
-    let mut warnings = Vec::new();
     if let Some(aside) = set_aside {
         notes.push(format!(
-            "An earlier Rubylight settings folder could be changed by accounts other than Administrators, so setup moved it to {} and Rubylight starts with new settings. You can delete that folder.",
+            "Setup moved an earlier Rubylight settings folder to {}, and Rubylight starts with new settings. You can delete that folder.",
             aside.display()
         ));
     }
@@ -371,16 +367,11 @@ fn install_with(
             ));
         }
         // A reinstall also repairs the profile's permissions and the firewall
-        // rule, as it did before.
-        if let Err(error) = secure_install(&install) {
-            notes.push(format!(
-                "The permissions of {} could not be restricted: {error:#}",
-                install.display()
-            ));
+        // rule, as it did before. The driver scripts may have added files.
+        if let Err(error) = lock_down(&install) {
+            notes.push(format!("{error:#}"));
         }
-        // The update already started the service; a failure retries once,
-        // then warns prominently rather than as a cosmetic note.
-        secure_profile_retried(&profile, &mut warnings);
+        secure_profile_retried(&profile);
         refresh_entries(&install, &mut notes);
         return Ok(Outcome {
             web_port: web_port(&profile),
@@ -389,7 +380,6 @@ fn install_with(
             restart_needed,
             not_ready: left_disabled(options.start, service),
             notes,
-            warnings,
         });
     }
     if let Target::Move(old) = &target {
@@ -402,7 +392,6 @@ fn install_with(
             &mut payload,
             progress,
             notes,
-            warnings,
         );
     }
 
@@ -516,6 +505,8 @@ fn install_with(
         },
     )
     .inspect_err(|_| clear_import_marker(&profile))?;
+    // In a folder that also holds other files, the new ones got its permissions.
+    lock_down(&install)?;
     if let Some(aside) = earlier {
         notes.push(earlier_settings_moved(aside));
     }
@@ -643,7 +634,7 @@ fn install_with(
         }
     }
     if let Some(first) = profile_permissions.take() {
-        secure_profile_deferred_retry(&profile, first, &mut warnings);
+        secure_profile_again(&profile, first, secure_profile);
     }
     restart.services.clear();
     crate::update::record_installed(&profile, &drivers.failed);
@@ -655,7 +646,6 @@ fn install_with(
         restart_needed,
         not_ready,
         notes,
-        warnings,
     })
 }
 /// Before `register`, whose uninstall command depends on it. Losing the record only costs a hint.
@@ -801,7 +791,6 @@ fn move_install(
     payload: &mut Payload,
     progress: &Progress,
     mut notes: Vec<String>,
-    mut warnings: Vec<String>,
 ) -> Result<Outcome> {
     line(format!(
         "moving Rubylight from {} to {}",
@@ -822,7 +811,7 @@ fn move_install(
         system::stop_service,
         system::start_service,
     )?;
-    // Never restore files into the untrusted `old` folder; supersede any
+    // Never restore files into the `old` folder; supersede any
     // pending recovery record instead before installing into `install`.
     crate::update::supersede_pending(profile)?;
     progress.set("Installing files…");
@@ -832,6 +821,7 @@ fn move_install(
         &install.join("uninstall.exe"),
         payload::packaged_stub(staging.path(), &entries)?.as_deref(),
     )?;
+    lock_down(install)?;
     let mut restart_needed = false;
     let mut drivers_failed = Vec::new();
     let point_at = |folder: &Path| {
@@ -895,9 +885,7 @@ fn move_install(
     if let Err(error) = register(install, &entries) {
         notes.push(format!("Rubylight could not be listed in Apps: {error:#}"));
     }
-    // The service started from the new folder above; retry once, then warn
-    // prominently rather than as a cosmetic note.
-    secure_profile_retried(profile, &mut warnings);
+    secure_profile_retried(profile);
     refresh_entries(install, &mut notes);
     remember_driver_choice(profile, options.display_driver, options.gamepad_driver);
     if let Err(error) = crate::usbip::remember_answer(profile, options.usbip_answer) {
@@ -918,7 +906,6 @@ fn move_install(
         restart_needed,
         not_ready: left_disabled(options.start, service),
         notes,
-        warnings,
     })
 }
 
@@ -946,35 +933,18 @@ mod secure_profile_retry_tests {
     use std::cell::Cell;
 
     #[test]
-    fn a_profile_restriction_failure_retries_once_and_then_warns_prominently() {
-        let profile = Path::new("profile");
-        // Fails first, succeeds on the retry: no warning.
-        let attempts = Cell::new(0);
-        let mut warnings = Vec::new();
-        secure_profile_retry_with(profile, &mut warnings, |_| {
-            attempts.set(attempts.get() + 1);
-            if attempts.get() == 1 {
-                Err(anyhow!("denied"))
-            } else {
-                Ok(())
-            }
-        });
-        assert_eq!(attempts.get(), 2);
-        assert!(warnings.is_empty(), "{warnings:?}");
-
-        // Fails both attempts: one prominent security warning naming the folder.
-        let attempts = Cell::new(0);
-        secure_profile_retry_with(profile, &mut warnings, |_| {
-            attempts.set(attempts.get() + 1);
-            Err(anyhow!("denied"))
-        });
-        assert_eq!(attempts.get(), 2);
-        assert_eq!(warnings.len(), 1);
-        assert!(
-            warnings[0].starts_with("Security warning:"),
-            "{}",
-            warnings[0]
-        );
-        assert!(warnings[0].contains("profile"), "{}", warnings[0]);
+    fn a_profile_restriction_failure_retries_once_and_then_goes_on() {
+        for succeeds_at in [1, 2, 3] {
+            let attempts = Cell::new(0);
+            secure_profile_retry_with(Path::new("profile"), |_| {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == succeeds_at {
+                    Ok(())
+                } else {
+                    Err(anyhow!("denied"))
+                }
+            });
+            assert_eq!(attempts.get(), succeeds_at.min(2));
+        }
     }
 }

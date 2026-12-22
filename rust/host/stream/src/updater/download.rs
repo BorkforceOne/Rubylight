@@ -153,8 +153,14 @@ pub(super) fn prepare_download(install: &Path, id: &str) -> Result<PathBuf> {
         Err(error) => return Err(error.into()),
         Ok(_) => {}
     }
-    butterpollo_win_io::process::restrict_to_administrators(&staging)
-        .with_context(|| format!("securing {}", staging.display()))?;
+    if let Err(error) = butterpollo_win_io::process::restrict_to_administrators(&staging) {
+        // What Windows does not allow stops no update (#331); a link does, as the download would
+        // land somewhere else.
+        if error.is::<butterpollo_win_io::process::ReparsePoint>() {
+            return Err(error.context(format!("securing {}", staging.display())));
+        }
+        tracing::warn!("the updater's folder keeps its permissions: {error:#}");
+    }
     remove_downloads(&staging);
     // A UUID folder per download avoids partial downloads and overlapping
     // cancellation races; a new one, so nothing made before is inside it.

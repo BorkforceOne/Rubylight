@@ -1,5 +1,5 @@
 //! Folder trust verification, ownership checks and ACL helpers for Rubylight setup.
-use super::{run, system32};
+use super::{line, links::Link, run, system32};
 use anyhow::{Context, Result, ensure};
 use std::{
     path::{Path, PathBuf},
@@ -10,17 +10,52 @@ use windows::{
     core::{HSTRING, PCWSTR, PWSTR},
 };
 
-/// Why a folder fails [`trusted_folder`] when someone other than
-/// Administrators, SYSTEM or TrustedInstaller may have made or changed it: a
-/// link in it, or another owner. Errors reading the folder are not one.
+/// Why a folder is not Rubylight's alone. Errors reading the folder are not one.
 #[derive(Debug)]
-pub struct Untrusted(pub(super) String);
+pub enum Untrusted {
+    /// A link: what setup writes or deletes there would be somewhere else.
+    Link(Link),
+    /// Someone other than Administrators, SYSTEM or TrustedInstaller may have made or changed
+    /// it. Setup takes its own folders back, and that alone stops nobody (#331).
+    Account(String),
+}
 impl std::fmt::Display for Untrusted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::Link(link) => link.fmt(f),
+            Self::Account(why) => f.write_str(why),
+        }
     }
 }
 impl std::error::Error for Untrusted {}
+fn is_link(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(Untrusted::Link(_)))
+}
+/// Keeps the first error of several steps in `first`, so that the next ones still run. A link's
+/// is returned at once: setup writes nothing more there.
+pub fn go_on(first: &mut Option<anyhow::Error>, step: Result<()>) -> Result<()> {
+    match step {
+        Err(error) if is_link(&error) => return Err(error),
+        Err(error) => _ = first.get_or_insert(error),
+        Ok(()) => {}
+    }
+    Ok(())
+}
+/// What came of locking down `folder`, one of Rubylight's own. What Windows did not allow is only
+/// logged: who may change a folder stops nobody (#331). A link does, setup would write through it.
+pub fn unless_linked(folder: &Path, locked: Result<()>) -> Result<()> {
+    match locked {
+        Err(error) if !is_link(&error) => {
+            line(format!(
+                "note: {} keeps its permissions: {error:#}",
+                folder.display()
+            ));
+            Ok(())
+        }
+        locked => locked,
+    }
+}
+#[cfg(test)]
 pub fn trusted_folder(folder: &Path) -> Result<()> {
     if let Err(error) = std::fs::symlink_metadata(folder) {
         return if error.kind() == std::io::ErrorKind::NotFound {
@@ -30,9 +65,9 @@ pub fn trusted_folder(folder: &Path) -> Result<()> {
         };
     }
     no_reparse_points(folder)?;
-    trusted_owner(folder, false)?;
+    trusted_owner(folder)?;
     if let Some(writer) = other_writer(folder)? {
-        return Err(Untrusted(format!(
+        return Err(Untrusted::Account(format!(
             "{} may be changed by {writer}, not only Administrators, SYSTEM or TrustedInstaller",
             folder.display()
         ))
@@ -52,7 +87,7 @@ pub fn trusted_folder(folder: &Path) -> Result<()> {
 pub fn trusted_tree(folder: &Path, opaque: &[PathBuf]) -> Result<()> {
     let mut pending = vec![folder.to_path_buf()];
     while let Some(path) = pending.pop() {
-        match trusted_entry(&path, opaque) {
+        match trusted_entry(&path, path != folder, opaque) {
             Ok(entries) => pending.extend(entries),
             Err(error) if path != folder && vanished(&path, &error) => {}
             Err(error) => return Err(error),
@@ -61,17 +96,21 @@ pub fn trusted_tree(folder: &Path, opaque: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 /// One entry of [`trusted_tree`] checked, returning the entries in it to
-/// check next.
-fn trusted_entry(path: &Path, opaque: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    use std::os::windows::fs::MetadataExt;
+/// check next. A link of an administrator's `inside` it is fine: nobody else
+/// can turn it.
+fn trusted_entry(path: &Path, inside: bool, opaque: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_attributes() & 0x400 != 0 {
-        return Err(Untrusted(format!("{} is a reparse point", path.display())).into());
+    if let Some(link) = Link::at(path)? {
+        return if inside && link.trusted() {
+            Ok(Vec::new())
+        } else {
+            Err(Untrusted::Link(link).into())
+        };
     }
-    let checked = trusted_owner(path, false)
+    let checked = trusted_owner(path)
         .and_then(|()| other_writer(path))
         .and_then(|writer| match writer {
-            Some(writer) => Err(Untrusted(format!(
+            Some(writer) => Err(Untrusted::Account(format!(
                 "{} may be changed by {writer}, not only Administrators, SYSTEM or TrustedInstaller",
                 path.display()
             ))
@@ -79,16 +118,17 @@ fn trusted_entry(path: &Path, opaque: &[PathBuf]) -> Result<Vec<PathBuf>> {
             None => Ok(()),
         });
     match checked {
-        Ok(()) if metadata.is_dir() && !listed(path, opaque) => std::fs::read_dir(path)
-            .and_then(|entries| {
-                entries
-                    .map(|entry| entry.map(|entry| entry.path()))
-                    .collect::<std::io::Result<Vec<_>>>()
-            })
-            .map_err(|error| denied_is_untrusted(error.into(), path)),
+        Ok(()) if metadata.is_dir() && !listed(path, opaque) => {
+            entries(path).map_err(|error| denied_is_untrusted(error, path))
+        }
         Ok(()) => Ok(Vec::new()),
         Err(error) => Err(denied_is_untrusted(error, path)),
     }
+}
+/// What is directly in `folder`.
+fn entries(folder: &Path) -> Result<Vec<PathBuf>> {
+    let entries = std::fs::read_dir(folder)?.map(|entry| entry.map(|entry| entry.path()));
+    Ok(entries.collect::<std::io::Result<_>>()?)
 }
 /// Whether `path` is one of `folders`, by name as Windows compares them.
 fn listed(path: &Path, folders: &[PathBuf]) -> bool {
@@ -129,7 +169,7 @@ fn denied_is_untrusted(error: anyhow::Error, path: &Path) -> anyhow::Error {
                 .is_some_and(|e| e.code() == windows::Win32::Foundation::E_ACCESSDENIED)
     });
     if denied {
-        Untrusted(format!("{} may not be read: {error:#}", path.display())).into()
+        Untrusted::Account(format!("{} may not be read: {error:#}", path.display())).into()
     } else {
         error
     }
@@ -259,308 +299,66 @@ unsafe fn trusted_dacl_sid(sid: PSID) -> bool {
             })
     }
 }
-pub fn trusted_ancestors(folder: &Path) -> Result<()> {
-    trusted_parents(folder)?;
-    trusted_folder(folder)
-}
-pub fn trusted_parents(folder: &Path) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
-    for ancestor in folder
-        .ancestors()
-        .skip(1)
-        .filter(|p| !p.as_os_str().is_empty())
-    {
-        let metadata = match std::fs::symlink_metadata(ancestor) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        ensure!(
-            metadata.file_attributes() & 0x400 == 0,
-            "{} is a reparse point",
-            ancestor.display()
-        );
-        let drive_root = ancestor.parent().is_none();
-        let sys_root = system_drive_root(ancestor);
-        trusted_owner(ancestor, sys_root)?;
-        if let Some(writer) = parent_mutator(ancestor, drive_root, sys_root)? {
-            return Err(Untrusted(format!(
-                "{} may be renamed or modified by {writer}, not only Administrators, SYSTEM or TrustedInstaller",
-                ancestor.display()
-            ))
-            .into());
-        }
-    }
-    Ok(())
-}
-
-/// Checks whether a non-trusted principal holds effective rights on an ancestor
-/// directory that allow renaming/deleting the ancestor or its children, or
-/// taking over its ACL. Skips `INHERIT_ONLY_ACE` entries (such as `C:\`'s
-/// `(OI)(CI)(IO)(M)` for Authenticated Users, which do not apply to `C:\` itself),
-/// allows `C:\ProgramData`'s `FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY` grants, and
-/// skips AppContainer package/capability SIDs (`S-1-15-2-…`, `S-1-15-3-…`),
-/// which Windows 11 places on `C:\` and which never grant rights on their own.
-pub(super) fn parent_mutator(
-    path: &Path,
-    drive_root: bool,
-    administrator_accounts: bool,
-) -> Result<Option<String>> {
-    use windows::Win32::{
-        Foundation::{HLOCAL, LocalFree},
-        Security::{Authorization::*, *},
-    };
-    const FILE_DELETE_CHILD: u32 = 0x0000_0040;
-    const DELETE_RIGHT: u32 = 0x0001_0000;
-    const WRITE_DAC_RIGHT: u32 = 0x0004_0000;
-    const WRITE_OWNER_RIGHT: u32 = 0x0008_0000;
-    const GENERIC_WRITE_RIGHT: u32 = 0x4000_0000;
-    const GENERIC_ALL_RIGHT: u32 = 0x1000_0000;
-    let dangerous = if drive_root {
-        FILE_DELETE_CHILD | WRITE_DAC_RIGHT | WRITE_OWNER_RIGHT | GENERIC_ALL_RIGHT
-    } else {
-        DELETE_RIGHT
-            | FILE_DELETE_CHILD
-            | WRITE_DAC_RIGHT
-            | WRITE_OWNER_RIGHT
-            | GENERIC_WRITE_RIGHT
-            | GENERIC_ALL_RIGHT
-    };
-    let mut dacl: *mut ACL = std::ptr::null_mut();
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: `dacl` and its entries point into `descriptor` until `LocalFree` runs below.
-    unsafe {
-        GetNamedSecurityInfoW(
-            &HSTRING::from(path.as_os_str()),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            Some(&mut dacl),
-            None,
-            &mut descriptor,
-        )
-        .ok()?;
-        let result = (|| -> Result<Option<String>> {
-            if dacl.is_null() {
-                return Ok(Some("everyone (it has no permission list)".into()));
-            }
-            let mut size = ACL_SIZE_INFORMATION::default();
-            GetAclInformation(
-                dacl,
-                (&raw mut size).cast(),
-                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
-                AclSizeInformation,
-            )?;
-            for index in 0..size.AceCount {
-                let mut ace = std::ptr::null_mut();
-                GetAce(dacl, index, &mut ace)?;
-                let header = &*ace.cast::<ACE_HEADER>();
-                if header.AceFlags & (INHERIT_ONLY_ACE.0 as u8) != 0 {
-                    continue;
-                }
-                match header.AceType {
-                    // ACCESS_ALLOWED_ACE_TYPE
-                    0 => {}
-                    // Deny ACEs
-                    1 | 6 | 10 | 12 => continue,
-                    other => return Ok(Some(format!("an access entry of type {other}"))),
-                }
-                if usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>() {
-                    return Ok(Some("a truncated access entry".into()));
-                }
-                let mask = (&raw const (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask).read();
-                if mask & dangerous == 0 {
-                    continue;
-                }
-                let sid = PSID(
-                    ace.cast::<u8>()
-                        .add(std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart))
-                        .cast(),
-                );
-                let trusted = trusted_dacl_sid(sid)
-                    || (administrator_accounts && administrator_account(sid).unwrap_or(false));
-                if !trusted {
-                    return Ok(Some(account_name(sid)));
-                }
-            }
-            Ok(None)
-        })();
-        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        result.with_context(|| format!("reading the permissions of {}", path.display()))
+/// Whether no link is on the way to `folder` ([`super::followed`] took an administrator's out of
+/// it) or inside it. What administrators may
+/// not read yet is looked at once setup has taken the folder back ([`restrict_except`]).
+pub fn unlinked(folder: &Path) -> Result<()> {
+    no_reparse_ancestors(folder)?;
+    match no_reparse_points(folder) {
+        Err(error) if not_found(&error) || is_permission_denied(&error) => Ok(()),
+        checked => checked,
     }
 }
-/// Whether `folder` belongs to Administrators, SYSTEM or TrustedInstaller,
-/// or, with `administrator_accounts`, to an account in the local
-/// Administrators group: for the system drive's root, which a "take
-/// ownership" tweak can give to its administrator and setup must not change.
-pub(super) fn trusted_owner(folder: &Path, administrator_accounts: bool) -> Result<()> {
+/// Whose `path` is, unless Administrators', SYSTEM's or TrustedInstaller's. Of a link, whose the
+/// link itself is, not what it leads to.
+pub(super) fn stranger(path: &Path) -> Result<Option<String>> {
     use windows::Win32::{
-        Foundation::{HLOCAL, LocalFree},
+        Foundation::{CloseHandle, HLOCAL, LocalFree},
         Security::{Authorization::*, *},
+        Storage::FileSystem::*,
     };
     let mut owner = PSID::default();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: the owner SID points into descriptor until it is freed once below.
+    // SAFETY: the handle is closed and the descriptor, which the owner points into, freed once below.
     unsafe {
-        GetNamedSecurityInfoW(
-            &HSTRING::from(folder.as_os_str()),
+        let handle = CreateFileW(
+            &HSTRING::from(path.as_os_str()),
+            READ_CONTROL.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )?;
+        let read = GetSecurityInfo(
+            handle,
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION,
             Some(&mut owner),
             None,
             None,
             None,
-            &mut descriptor,
-        )
-        .ok()?;
+            Some(&mut descriptor),
+        );
+        let _ = CloseHandle(handle);
+        read.ok()?;
         let trusted = IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
             || IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
             || trusted_installer(owner);
-        let result = if trusted {
-            Ok(())
-        } else {
-            match administrator_accounts.then(|| administrator_account(owner)) {
-                Some(Ok(true)) => Ok(()),
-                Some(Err(error)) => Err(error.context(format!(
-                    "{} is owned by {}; reading the Administrators group",
-                    folder.display(),
-                    account_name(owner)
-                ))),
-                _ => Err(Untrusted(format!(
-                    "{} must be owned by Administrators, SYSTEM or TrustedInstaller{}, not {}",
-                    folder.display(),
-                    if administrator_accounts {
-                        " or an administrator's account"
-                    } else {
-                        ""
-                    },
-                    account_name(owner)
-                ))
-                .into()),
-            }
-        };
+        let stranger = (!trusted).then(|| account_name(owner));
         let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        result
+        Ok(stranger)
     }
 }
-/// Whether `folder` is the root of the drive Windows runs from (by
-/// GetSystemDirectoryW, not the environment). Whoever owns that root can
-/// already swap Program Files and every service in it, so trusting its owner
-/// adds nothing; another drive's owner would gain Rubylight's service alone.
-pub(super) fn system_drive_root(folder: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    fn letter(component: Option<Component>) -> Option<u8> {
-        match component {
-            Some(Component::Prefix(prefix)) => match prefix.kind() {
-                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-                    Some(letter.to_ascii_uppercase())
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-    let mut buffer = [0u16; 260];
-    // SAFETY: the buffer is live and writable for its whole length.
-    let length = unsafe {
-        windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buffer))
-    } as usize;
-    if length == 0 || length >= buffer.len() {
-        return false;
-    }
-    let system = PathBuf::from(String::from_utf16_lossy(&buffer[..length]));
-    let mut parts = folder.components();
-    let drive = letter(parts.next());
-    drive.is_some()
-        && drive == letter(system.components().next())
-        && parts.next() == Some(Component::RootDir)
-        && parts.next().is_none()
-}
-/// Whether `account` is listed in the local Administrators group.
-///
-/// netapi32 is loaded from System32 at run time: as an import, Windows would
-/// look for it beside setup.exe first (in Downloads), and run a planted copy
-/// as administrator.
-///
-/// # Safety
-/// `account` must point to a valid SID.
-pub(super) unsafe fn administrator_account(account: PSID) -> Result<bool> {
-    use windows::{
-        Win32::{
-            Foundation::{FreeLibrary, HLOCAL, LocalFree},
-            Security::{Authorization::ConvertStringSidToSidW, EqualSid},
-            System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
-        },
-        core::s,
-    };
-    type GetMembers = unsafe extern "system" fn(
-        PCWSTR,
-        PCWSTR,
-        u32,
-        *mut *mut u8,
-        u32,
-        *mut u32,
-        *mut u32,
-        *mut usize,
-    ) -> u32;
-    type BufferFree = unsafe extern "system" fn(*const std::ffi::c_void) -> u32;
-    // LOCALGROUP_MEMBERS_INFO_0
-    #[repr(C)]
-    struct Member {
-        sid: PSID,
-    }
-    // The group's name is translated ("Administratoren"); look it up by SID.
-    let mut group = PSID::default();
-    // SAFETY: `group` is freed once below, the member list once with
-    // NetApiBufferFree and the library once after both functions are done;
-    // the signatures are those of lmaccess.h and lmapibuf.h.
-    unsafe {
-        ConvertStringSidToSidW(&HSTRING::from("S-1-5-32-544"), &mut group)?;
-        let name = lookup_account(group);
-        let _ = LocalFree(Some(HLOCAL(group.0)));
-        let (_, name) = name.context("looking up the Administrators group")?;
-        let name = HSTRING::from(name);
-        let library = LoadLibraryExW(
-            &HSTRING::from("netapi32.dll"),
-            None,
-            LOAD_LIBRARY_SEARCH_SYSTEM32,
-        )
-        .context("loading netapi32.dll")?;
-        let result = (|| -> Result<bool> {
-            let get_members: GetMembers = std::mem::transmute(
-                GetProcAddress(library, s!("NetLocalGroupGetMembers"))
-                    .context("netapi32.dll has no NetLocalGroupGetMembers")?,
-            );
-            let free: BufferFree = std::mem::transmute(
-                GetProcAddress(library, s!("NetApiBufferFree"))
-                    .context("netapi32.dll has no NetApiBufferFree")?,
-            );
-            let mut members: *mut u8 = std::ptr::null_mut();
-            let (mut read, mut total) = (0u32, 0u32);
-            let status = get_members(
-                PCWSTR::null(),
-                PCWSTR(name.as_ptr()),
-                0,
-                &mut members,
-                u32::MAX,
-                &mut read,
-                &mut total,
-                std::ptr::null_mut(),
-            );
-            let listed = status == 0
-                && !members.is_null()
-                && std::slice::from_raw_parts(members.cast::<Member>(), read as usize)
-                    .iter()
-                    .any(|member| EqualSid(member.sid, account).is_ok());
-            if !members.is_null() {
-                free(members.cast());
-            }
-            ensure!(status == 0, "NetLocalGroupGetMembers failed ({status})");
-            Ok(listed)
-        })();
-        let _ = FreeLibrary(library);
-        result
+/// Whether `folder` belongs to Administrators, SYSTEM or TrustedInstaller.
+pub(super) fn trusted_owner(folder: &Path) -> Result<()> {
+    match stranger(folder)? {
+        None => Ok(()),
+        Some(owner) => Err(Untrusted::Account(format!(
+            "{} must be owned by Administrators, SYSTEM or TrustedInstaller, not {owner}",
+            folder.display()
+        ))
+        .into()),
     }
 }
 /// `DOMAIN\name` for an account, or its SID when it has none (an account
@@ -617,47 +415,89 @@ unsafe fn lookup_account(account: PSID) -> Result<(String, String)> {
         String::from_utf16_lossy(&name[..name_len as usize]),
     ))
 }
-pub fn no_reparse_points(folder: &Path) -> Result<()> {
-    no_reparse_points_except(folder, &[])
-}
-/// Ensure no existing ancestor directory of `path` is a reparse point.
+/// Ensure no existing ancestor directory of `path` is a link; a drive that an administrator mounted
+/// there is none, as its folders may have no other path. See [`super::followed`].
 pub fn no_reparse_ancestors(path: &Path) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
     for ancestor in path
         .ancestors()
         .skip(1)
         .filter(|p| !p.as_os_str().is_empty())
     {
-        match std::fs::symlink_metadata(ancestor) {
-            Ok(metadata) => {
-                if metadata.file_attributes() & 0x400 != 0 {
-                    return Err(
-                        Untrusted(format!("{} is a reparse point", ancestor.display())).into(),
-                    );
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
+        if let Some(link) = Link::at(ancestor)?
+            && !(link.trusted() && link.mounted_drive())
+        {
+            return Err(Untrusted::Link(link).into());
         }
     }
     Ok(())
 }
-/// [`no_reparse_points`], looking at each folder in `opaque` but not into it.
-fn no_reparse_points_except(folder: &Path, opaque: &[PathBuf]) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
+/// Ensure no link is at `folder` or inside it.
+pub fn no_reparse_points(folder: &Path) -> Result<()> {
+    links_in(folder, &[], Links::None, false).map(|_| ())
+}
+/// The links inside `folder`, all an administrator's: nobody else can turn them, and setup leaves
+/// them and what they lead to alone. An error for anyone else's, and for one at `folder`. Each
+/// folder in `opaque` is looked at, but not into. With `take_back`, a folder inside that not even
+/// administrators may open becomes theirs, or nobody could change what is in it any more.
+fn administrators_links(
+    folder: &Path,
+    opaque: &[PathBuf],
+    take_back: bool,
+) -> Result<Vec<PathBuf>> {
+    links_in(folder, opaque, Links::Administrators, take_back)
+}
+/// Which links [`links_in`] lets pass.
+#[derive(Clone, Copy, PartialEq)]
+enum Links {
+    None,
+    Administrators,
+}
+fn links_in(
+    folder: &Path,
+    opaque: &[PathBuf],
+    pass: Links,
+    take_back: bool,
+) -> Result<Vec<PathBuf>> {
+    let mut links = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
     while let Some(path) = pending.pop() {
-        let metadata = std::fs::symlink_metadata(&path)?;
-        if metadata.file_attributes() & 0x400 != 0 {
-            return Err(Untrusted(format!("{} is a reparse point", path.display())).into());
-        }
-        if metadata.is_dir() && !listed(&path, opaque) {
-            for entry in std::fs::read_dir(&path)? {
-                pending.push(entry?.path());
+        let mut look = || -> Result<Vec<PathBuf>> {
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if let Some(link) = Link::at(&path)? {
+                if pass == Links::None {
+                    return Err(Untrusted::Link(link.unwanted()).into());
+                }
+                if path == folder || !link.trusted() {
+                    return Err(Untrusted::Link(link).into());
+                }
+                links.push(path.clone());
+                return Ok(Vec::new());
             }
+            if !metadata.is_dir() || listed(&path, opaque) {
+                return Ok(Vec::new());
+            }
+            match entries(&path) {
+                Err(error) if take_back && path != folder && is_permission_denied(&error) => {
+                    match replace_permissions(&path, false, Some(folder)) {
+                        Ok(()) => entries(&path),
+                        Err(error) if is_link(&error) => Err(error),
+                        Err(error) => {
+                            line(format!("note: {} stays closed: {error:#}", path.display()));
+                            Ok(Vec::new())
+                        }
+                    }
+                }
+                entries => entries,
+            }
+        };
+        match look() {
+            Ok(entries) => pending.extend(entries),
+            // The running host replaces its files.
+            Err(error) if path != folder && vanished(&path, &error) => {}
+            Err(error) => return Err(error),
         }
     }
-    Ok(())
+    Ok(links)
 }
 /// Limit a folder to SYSTEM and Administrators (and, if `users_read`, read
 /// access for users), replacing the owner and the entire permission list.
@@ -668,13 +508,13 @@ pub fn restrict(folder: &Path, users_read: bool) -> Result<()> {
 /// on the current process token for the duration of this guard, restoring any
 /// privilege that transitioned from disabled to enabled on drop so child processes
 /// never inherit extra privileges.
-struct ScopedPrivileges {
+pub(crate) struct ScopedPrivileges {
     token: Option<windows::Win32::Foundation::HANDLE>,
     restore_disabled: Vec<windows::Win32::Foundation::LUID>,
 }
 
 impl ScopedPrivileges {
-    fn acquire() -> Self {
+    pub(crate) fn acquire() -> Self {
         use windows::Win32::{
             Foundation::{CloseHandle, HANDLE, LUID},
             Security::{
@@ -784,28 +624,47 @@ fn is_permission_denied(error: &anyhow::Error) -> bool {
     })
 }
 
+/// Whether `folder` is itself, not a link.
+pub fn real_folder(folder: &Path) -> Result<()> {
+    match Link::at(folder)? {
+        Some(link) => Err(Untrusted::Link(link).into()),
+        None => Ok(()),
+    }
+}
+/// The error for a `folder` whose open handle turned out to be a link.
+fn turned_into_link(folder: &Path) -> anyhow::Error {
+    real_folder(folder)
+        .err()
+        .unwrap_or_else(|| anyhow::anyhow!("{} changed while setup opened it", folder.display()))
+}
 /// [`restrict`] for a folder holding the folders in `opaque`, which the host
 /// lets users write into: links in them are no error, only a link in their
 /// place. The new permissions reach no further than a folder with its own,
 /// as the host gives these, and Windows carries them through no link either
 /// (measured on Windows 11 with junctions and folder symbolic links).
 pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
     let mut deferred_reparse_check = false;
-    if let Err(error) = no_reparse_points_except(folder, opaque) {
+    if let Err(error) = administrators_links(folder, opaque, false) {
         if is_permission_denied(&error) {
             // Administrators were removed from `folder`'s DACL: ensure `folder`
             // itself is not a reparse point before taking ownership and fixing
             // its DACL, then verify its children immediately afterwards.
-            let meta = std::fs::symlink_metadata(folder)?;
-            if meta.file_attributes() & 0x400 != 0 {
-                return Err(Untrusted(format!("{} is a reparse point", folder.display())).into());
-            }
+            real_folder(folder)?;
             deferred_reparse_check = true;
         } else {
             return Err(error);
         }
     }
+    replace_permissions(folder, users_read, None)?;
+    if deferred_reparse_check {
+        administrators_links(folder, opaque, true)?;
+    }
+    Ok(())
+}
+/// Gives `folder` itself the owner and permissions [`restrict`] does. A folder found inside
+/// another, `within`, must still be there once it is open: only that one is known to be
+/// Rubylight's, and until now others may have been able to put a link on the way.
+fn replace_permissions(folder: &Path, users_read: bool, within: Option<&Path>) -> Result<()> {
     use windows::Win32::{
         Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
         Security::{Authorization::*, *},
@@ -859,7 +718,14 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
             let mut owner_info = BY_HANDLE_FILE_INFORMATION::default();
             GetFileInformationByHandle(owner_handle.0, &mut owner_info)?;
             if owner_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                return Err(Untrusted(format!("{} is a reparse point", folder.display())).into());
+                return Err(turned_into_link(folder));
+            }
+            if let Some(within) = within {
+                ensure!(
+                    place_of(owner_handle.0)?.starts_with(within.canonicalize()?),
+                    "{} changed while setup opened it",
+                    folder.display()
+                );
             }
             let file_id = (
                 owner_info.dwVolumeSerialNumber,
@@ -896,7 +762,7 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
             let mut dacl_info = BY_HANDLE_FILE_INFORMATION::default();
             GetFileInformationByHandle(dacl_handle.0, &mut dacl_info)?;
             if dacl_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                return Err(Untrusted(format!("{} is a reparse point", folder.display())).into());
+                return Err(turned_into_link(folder));
             }
             let dacl_id = (
                 dacl_info.dwVolumeSerialNumber,
@@ -921,12 +787,24 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
             Ok(())
         })();
         let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        result.with_context(|| format!("setting permissions on {}", folder.display()))?;
+        result.with_context(|| format!("setting permissions on {}", folder.display()))
     }
-    if deferred_reparse_check {
-        no_reparse_points_except(folder, opaque)?;
-    }
-    Ok(())
+}
+/// Where the open file or folder is, by the name Windows finds for it.
+///
+/// # Safety
+/// `handle` must be an open file or folder.
+unsafe fn place_of(handle: windows::Win32::Foundation::HANDLE) -> Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW};
+    let mut name = vec![0; 32_768];
+    // SAFETY: the caller's handle is open, and the buffer lives through the call.
+    let length = unsafe { GetFinalPathNameByHandleW(handle, &mut name, FILE_NAME_NORMALIZED) };
+    let name = name
+        .get(..length as usize)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(windows::core::Error::from_thread)?;
+    Ok(std::ffi::OsString::from_wide(name).into())
 }
 fn restricted_sddl(users_read: bool) -> &'static str {
     if users_read {
@@ -963,6 +841,34 @@ pub fn create_restricted(folder: &Path, users_read: bool) -> Result<()> {
         result.with_context(|| format!("creating {}", folder.display()))
     }
 }
+/// Gives `path` alone the owner and permissions in `sddl`, for tests in an elevated run: icacls
+/// refuses an account that no longer exists.
+#[cfg(test)]
+pub(crate) fn set_permissions(path: &Path, sddl: &str) -> Result<()> {
+    use windows::Win32::{
+        Foundation::{HLOCAL, LocalFree},
+        Security::{Authorization::*, *},
+    };
+    let _privileges = ScopedPrivileges::acquire();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: descriptor stays alive until LocalFree after SetFileSecurityW.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            &HSTRING::from(sddl),
+            1,
+            &mut descriptor,
+            None,
+        )?;
+        let result = SetFileSecurityW(
+            &HSTRING::from(path.as_os_str()),
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            descriptor,
+        )
+        .ok();
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        result.with_context(|| format!("setting the permissions of {}", path.display()))
+    }
+}
 /// Operations `inherit_contents` runs on each target, in order: taking
 /// ownership first grants Administrators `WRITE_DAC` so `/reset` succeeds
 /// even when a non-admin owner stripped Administrators from the ACL.
@@ -974,26 +880,37 @@ pub(crate) const INHERIT_OPERATIONS: [(&[&str], &str); 2] = [
 /// to Administrators, except the folders in `opaque` directly in it, which
 /// keep their own and so does everything in them.
 pub fn inherit_contents(folder: &Path, opaque: &[PathBuf]) -> Result<()> {
-    no_reparse_points_except(folder, opaque)?;
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        if !listed(&entry.path(), opaque) {
-            entries.push((entry.path(), entry.file_type()?.is_dir()));
-        }
-    }
-    if entries.is_empty() {
+    let links = administrators_links(folder, opaque, true)?;
+    if std::fs::read_dir(folder)?.next().is_none() {
         return Ok(());
     }
-    // Everything in one pass, unless something may be kept, even one made
-    // only after the listing: then each entry on its own, recursing only
-    // into folders, as icacls looks for a file's name in every folder below
-    // it too.
-    let targets = if opaque.is_empty() {
-        vec![(folder.join("*"), true)]
+    // Everything in one pass, unless something is kept, even one made only
+    // after the listing: then each entry on its own, recursing only into
+    // folders without a link, as icacls looks for a file's name in every
+    // folder below it too.
+    let mut targets = Vec::new();
+    if opaque.is_empty() && links.is_empty() {
+        targets.push((folder.join("*"), true));
+    }
+    let mut pending = if targets.is_empty() {
+        vec![folder.to_path_buf()]
     } else {
-        entries
+        Vec::new()
     };
+    while let Some(parent) = pending.pop() {
+        for entry in std::fs::read_dir(parent)? {
+            let entry = entry?;
+            let path = entry.path();
+            if listed(&path, opaque) || links.contains(&path) {
+                continue;
+            }
+            let leads_on = links.iter().any(|link| link.starts_with(&path));
+            targets.push((path.clone(), entry.file_type()?.is_dir() && !leads_on));
+            if leads_on {
+                pending.push(path);
+            }
+        }
+    }
     // Each change on every entry, as icacls goes on past a file it can't
     // change (/C).
     let mut failures = Vec::new();

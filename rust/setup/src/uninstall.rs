@@ -56,6 +56,7 @@ pub fn install_location() -> Option<PathBuf> {
                 .and_then(|exe| exe.parent().map(Path::to_path_buf))
                 .filter(|folder| is_package(folder) && payload::verify(folder).is_ok())
         })
+        .map(|folder| crate::install::install_path(&folder).unwrap_or(folder))
 }
 
 /// Whether `folder` holds an installed Rubylight package.
@@ -129,21 +130,22 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())
     );
     let mut restart_needed = false;
-    // Verify folder ownership, ACLs, and absence of reparse points before running
+    // Take the folder back from anyone else, and refuse links, before running
     // any driver uninstall script from `install` as NT AUTHORITY\SYSTEM.
+    let own_folder = || match crate::install::unrepairable(&install) {
+        Some(error) => Err(error),
+        None => crate::install::lock_down(&install),
+    };
     let drivers_trusted = if options.remove_drivers {
-        match system::trusted_parents(&install)
-            .and_then(|()| system::trusted_tree(&install, &[]))
-            .and_then(|()| crate::install::verify_drivers_tree(&install))
-        {
+        match own_folder().and_then(|()| crate::install::verify_drivers_tree(&install)) {
             Ok(()) => true,
             Err(error) => {
                 line(format!(
-                    "warning: skipping driver uninstall scripts in untrusted folder {}: {error:#}",
+                    "warning: skipping the driver uninstall scripts in {}: {error:#}",
                     install.display()
                 ));
                 notes.push(format!(
-                    "Driver uninstall scripts in {} were not run because the folder is not trusted ({error:#}). Remove any virtual drivers manually if needed.",
+                    "Driver uninstall scripts in {} were not run: {error:#}. Remove any virtual drivers manually if needed.",
                     install.display()
                 ));
                 false
@@ -289,17 +291,15 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     detect::forget_installed_by();
     // Drivers that stay keep their records there, and the key with them.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, host_service::KEY, host_service::KEY);
-    let install_safe = match system::trusted_parents(&install)
-        .and_then(|()| system::trusted_tree(&install, &[]))
-    {
+    let install_safe = match own_folder() {
         Ok(()) => true,
         Err(error) => {
             line(format!(
-                "warning: leaving files in untrusted folder {} untouched: {error:#}",
+                "warning: leaving the files in {} untouched: {error:#}",
                 install.display()
             ));
             notes.push(format!(
-                "Files in {} were left untouched because the folder or a parent is not trusted ({error:#}). Delete it manually after inspecting it.",
+                "Files in {} were left untouched: {error:#}. Delete the folder yourself after looking into it.",
                 install.display()
             ));
             false

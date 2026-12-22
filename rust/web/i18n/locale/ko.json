@@ -3665,7 +3665,7 @@
 "Review repair": "복구 검토",
 "Review saved Work access": "저장된 업무 접근 권한을 검토하세요",
 "Review sensitive permissions and internet access before you confirm.": "확인하기 전에 민감한 권한과 인터넷 접근을 검토하세요.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "호스트 프로필의 권한을 검토하세요. SYSTEM과 Administrators만 업무 설정을 소유하거나 수정할 수 있습니다.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "업무 설정을 사용할 수 없습니다. Rubylight 설정 폴더로 가는 경로에 링크가 있습니다. 그 자리에 일반 폴더를 두고 다시 확인하세요.",
 "Review this PC’s checks": "이 PC의 확인 항목을 검토하세요",
 "Revoke": "폐기",
 "Revoke access": "권한 회수",

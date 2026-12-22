@@ -3664,7 +3664,7 @@
 "Review repair": "Xem lại việc sửa",
 "Review saved Work access": "Xem lại quyền Làm việc đã lưu",
 "Review sensitive permissions and internet access before you confirm.": "Hãy xem lại các quyền nhạy cảm và quyền truy cập qua internet trước khi xác nhận.",
-"Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.": "Hãy kiểm tra quyền trên hồ sơ của PC. Chỉ SYSTEM và Administrators được sở hữu hoặc sửa thiết lập Máy trạm.",
+"Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.": "Máy trạm không dùng được thiết lập của mình: có một liên kết trên đường dẫn tới thư mục thiết lập của Rubylight. Hãy đặt một thư mục bình thường ở đó rồi kiểm tra lại.",
 "Review this PC’s checks": "Xem kết quả kiểm tra PC này",
 "Revoke": "Thu hồi",
 "Revoke access": "Thu hồi quyền",
