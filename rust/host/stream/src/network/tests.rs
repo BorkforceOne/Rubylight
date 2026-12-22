@@ -142,6 +142,10 @@ fn a_browser_on_this_pc_gets_media_at_an_address_every_browser_sends_to() {
         assert_eq!(media_address(signalled, any_v4, || Some(lan)), lan);
         assert_eq!(media_address(signalled, any, || Some(lan)), lan);
     }
+    // Opened by the PC's name, which another Windows PC resolves to the link-local address first.
+    let by_name: IpAddr = "fe80::69".parse().unwrap();
+    assert_eq!(media_address(by_name, any, || Some(lan)), lan);
+    assert_eq!(media_address(by_name, any, || None), by_name);
     // No network: nothing better than loopback.
     let loopback = IpAddr::from([127, 0, 0, 1]);
     assert_eq!(media_address(loopback, any_v4, || None), loopback);

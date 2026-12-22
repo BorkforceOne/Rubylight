@@ -154,15 +154,18 @@ fn names_this_pc(host: &str, local: IpAddr, pc_name: Option<&str>) -> bool {
 /// reached, which is known to work from there. A browser on this PC that opened the page at
 /// `localhost` signals over loopback, and not every browser sends media there: Firefox makes no
 /// candidate pair with a loopback address, so its connection fails after 5 s without one check.
-/// That browser gets `lan`, this PC's own address, which it reaches without leaving the PC. A host
-/// bound to loopback stays there, and so does a PC with no network.
+/// That browser gets `lan`, this PC's own address, which it reaches without leaving the PC. So does
+/// one that opened the page by the PC's name and got its link-local IPv6 address: a candidate has no
+/// room for the adapter that address belongs to. A host bound to loopback stays there, and so does
+/// a PC with no network.
 pub fn media_address(
     signalled: IpAddr,
     bind: IpAddr,
     lan: impl FnOnce() -> Option<IpAddr>,
 ) -> IpAddr {
     let signalled = signalled.to_canonical();
-    if signalled.is_loopback() && bind.is_unspecified() {
+    let link_local = matches!(signalled, IpAddr::V6(ip) if ip.is_unicast_link_local());
+    if (signalled.is_loopback() || link_local) && bind.is_unspecified() {
         return lan().unwrap_or(signalled);
     }
     signalled
