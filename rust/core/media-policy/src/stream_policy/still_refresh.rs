@@ -118,7 +118,8 @@ impl StillRefresh {
     }
     /// Before each look at [`Self::due`]: while `wanted`, a steady game's latest
     /// picture is due again on each beat of the stream until the next new one's.
-    /// The new one is never held back for it.
+    /// The new one doesn't wait for its turn, at most for its encode if that has
+    /// just begun.
     pub fn repeat_steady_games(&mut self, now: Instant, wanted: bool) {
         self.between = if wanted && self.showing.is_none() {
             self.sent.and_then(|sent| self.steady.repeat(now, sent))
