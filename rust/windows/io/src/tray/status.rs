@@ -533,6 +533,19 @@ pub fn menu_with_work(
     items
 }
 
+/// Have the menu name the newer release `version` where it otherwise offers to
+/// look for one.
+pub fn name_update(items: &mut [Item], version: &str) {
+    for item in items {
+        if let Item::Entry { action, label, .. } = item
+            && *action == Action::CheckUpdates
+        {
+            *action = Action::ShowUpdate;
+            *label = format!("New version: Rubylight {version}...");
+        }
+    }
+}
+
 /// A label as a menu shows it: an ampersand would underline the next letter.
 pub fn menu_label(label: &str) -> String {
     label.replace('&', "&&")
