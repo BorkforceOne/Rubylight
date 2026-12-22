@@ -3,7 +3,7 @@
 // sound come as in the console's Stream page; what the guest may send follows the invite: a
 // view-only guest sends nothing, a controller guest its pads, and with keyboard and mouse also the
 // `input` channel. The host checks all of it again.
-import { Pads, rumble, type PadMessage, type PadSnapshot } from './gamepad';
+import { Pads, rumble, stopRumble, type PadMessage, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
 import { guestFailure, offeredAddress, watchConnection } from './reach';
@@ -273,7 +273,7 @@ export class GuestStream {
         event.channel.binaryType = 'arraybuffer';
         event.channel.onmessage = (message) => {
           if (typeof message.data === 'string') {
-            rumble(message.data);
+            rumble(message.data, () => pc.connectionState !== 'disconnected' && pc.connectionState !== 'failed');
           } else if (message.data instanceof ArrayBuffer) {
             this.oncursor?.(message.data);
           } else if (ArrayBuffer.isView(message.data)) {
@@ -414,6 +414,7 @@ export class GuestStream {
     clearTimeout(this.joinTimer);
     clearTimeout(this.inputTimer);
     this.inputTimer = undefined;
+    stopRumble();
     this.held.releaseAll();
     this.moves.clear();
     this.renegotiating = Promise.resolve();

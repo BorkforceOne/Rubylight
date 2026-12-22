@@ -265,7 +265,7 @@ export class PlayStream extends ConsoleStream {
   }
 
   protected override onControlText(text: string) {
-    rumble(text);
+    rumble(text, () => this.connected);
   }
 
   protected override onDataChannel(channel: RTCDataChannel) {

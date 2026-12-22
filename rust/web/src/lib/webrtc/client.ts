@@ -1,6 +1,7 @@
 // The Stream page's protocol v2 client: H.264, HEVC or AV1 and stereo Opus from the host's offer,
 // keyboard and mouse on the `input` channel. Ported from rust/tests/webrtc_client/client.js;
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
+import { stopRumble } from './gamepad';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
 import { consoleFailure, offeredAddress, watchConnection } from './reach';
 import { Signalling, SignallingError, signalUrl, type Message } from './signalling';
@@ -232,6 +233,11 @@ export class ConsoleStream {
 
   /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */
   protected onControlText(_text: string) {}
+
+  /** Whether the stream's connection is up, as far as the browser says. */
+  protected get connected(): boolean {
+    return this.pc !== null && this.pc.connectionState !== 'disconnected' && this.pc.connectionState !== 'failed';
+  }
 
   /** Non-`control` DataChannel offered by the host (e.g. `gamepad` in PlayStream). */
   protected onDataChannel(_channel: RTCDataChannel) {}
@@ -554,6 +560,7 @@ export class ConsoleStream {
   private teardown() {
     this.run = null;
     this.sessionId = null;
+    stopRumble();
     this.held.releaseAll();
     this.moves.clear();
     this.renegotiating = Promise.resolve();

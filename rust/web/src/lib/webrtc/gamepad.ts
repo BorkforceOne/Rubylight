@@ -90,8 +90,35 @@ export function stateMessage(pad: PadSnapshot, seq: number): PadMessage {
   };
 }
 
-/** Plays a `rumble` message from the host's `control` channel on this browser's pad. */
-export function rumble(text: string) {
+type Actuator = GamepadHapticActuator | null | undefined;
+const actuator = (controllerId: number): Actuator =>
+  (navigator.getGamepads?.()[controllerId] as (Gamepad & { vibrationActuator?: Actuator }) | null | undefined)?.vibrationActuator;
+
+/** How long one effect plays, and how soon it is played again while the rumble goes on. */
+const EFFECT_MS = 1000;
+const EFFECT_AGAIN_MS = 800;
+/** The pads that rumble now, by controller id. */
+const rumbling = new Map<number, ReturnType<typeof setTimeout>>();
+
+function hush(controllerId: number) {
+  clearTimeout(rumbling.get(controllerId));
+  rumbling.delete(controllerId);
+}
+
+/** Stops every pad's rumble: the stream it came from is over. */
+export function stopRumble() {
+  for (const controllerId of [...rumbling.keys()]) {
+    hush(controllerId);
+    void actuator(controllerId)?.reset?.().catch(() => {});
+  }
+}
+
+/**
+ * Plays a `rumble` message from the host's `control` channel on this browser's pad. The host says
+ * only when a rumble changes, so it goes on until then, except while the connection is not
+ * `connected`: its end could not arrive.
+ */
+export function rumble(text: string, connected: () => boolean = () => true) {
   let message: { type?: string; controllerId?: number; strongMagnitude?: number; weakMagnitude?: number };
   try {
     message = JSON.parse(text);
@@ -99,13 +126,21 @@ export function rumble(text: string) {
     return;
   }
   if (message.type !== 'rumble') return;
-  const pad = navigator.getGamepads?.()[message.controllerId ?? -1] as (Gamepad & { vibrationActuator?: GamepadHapticActuator | null }) | null | undefined;
-  const actuator = pad?.vibrationActuator;
-  if (!actuator) return;
+  const controllerId = message.controllerId ?? -1;
+  hush(controllerId);
   const strongMagnitude = Math.min(1, Math.max(0, Number(message.strongMagnitude) || 0));
   const weakMagnitude = Math.min(1, Math.max(0, Number(message.weakMagnitude) || 0));
-  if (!strongMagnitude && !weakMagnitude) void actuator.reset?.().catch(() => {});
-  else void actuator.playEffect('dual-rumble', { duration: 1000, strongMagnitude, weakMagnitude }).catch(() => {});
+  if (!strongMagnitude && !weakMagnitude) {
+    void actuator(controllerId)?.reset?.().catch(() => {});
+    return;
+  }
+  const play = () => {
+    const motors = actuator(controllerId);
+    if (!motors) return hush(controllerId);
+    rumbling.set(controllerId, setTimeout(play, EFFECT_AGAIN_MS));
+    if (connected()) void motors.playEffect('dual-rumble', { duration: EFFECT_MS, strongMagnitude, weakMagnitude }).catch(() => {});
+  };
+  play();
 }
 
 type KnownPad = {

@@ -1,5 +1,5 @@
 // What a player notices in a browser stream that the wire alone does not show: keys that stay
-// down, rumble that lasts, and starts that follow each other quickly.
+// down and rumble that lasts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
@@ -9,6 +9,7 @@ const server = await createTestServer();
 const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
+const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 /** A data channel that keeps what was sent. */
@@ -103,4 +104,51 @@ test('on a Mac, Command lets go of the keys macOS keeps quiet about, and Caps Lo
   other.press('MetaLeft', false);
   other.press('CapsLock', true);
   assert.deepEqual(other.sent, [['MetaLeft', true], ['KeyC', true], ['MetaLeft', false], ['CapsLock', true]]);
+});
+
+test('a rumble lasts until the host changes it, the pad goes or the stream ends', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const motors = () => ({ played: [], stopped: 0, async playEffect(_, effect) { this.played.push([effect.strongMagnitude, effect.duration]); }, async reset() { this.stopped++; } });
+  const pads = [{ vibrationActuator: motors() }, { vibrationActuator: motors() }];
+  const [first, second] = pads.map((pad) => pad.vibrationActuator);
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => pads } });
+  t.after(() => Object.defineProperty(globalThis, 'navigator', real));
+  let connected = true;
+  const say = (controllerId, strongMagnitude) => gamepad.rumble(JSON.stringify({ v: 2, type: 'rumble', controllerId, strongMagnitude, weakMagnitude: 0 }), () => connected);
+
+  // The host sends a rumble once; each effect is followed by the next before it ends.
+  say(0, 0.5);
+  pass(t, 4000);
+  assert.ok(first.played.length * first.played[0][1] > 4000, `${first.played.length} effects`);
+  assert.ok(first.played.every(([strong]) => strong === 0.5));
+
+  // A stronger one takes its place, and the other pad rumbles on its own.
+  first.played.length = 0;
+  say(0, 1);
+  say(1, 0.25);
+  pass(t, 2000);
+  assert.ok(first.played.every(([strong]) => strong === 1));
+  say(0, 0);
+  assert.equal(first.stopped, 1);
+  first.played.length = 0;
+  second.played.length = 0;
+  pass(t, 2000);
+  assert.deepEqual(first.played, []);
+  assert.ok(second.played.length >= 2);
+
+  // Nothing can end it while the connection is down.
+  connected = false;
+  second.played.length = 0;
+  pass(t, 2000);
+  assert.deepEqual(second.played, []);
+  connected = true;
+  pass(t, 1000);
+  assert.ok(second.played.length > 0);
+
+  gamepad.stopRumble();
+  assert.equal(second.stopped, 1);
+  second.played.length = 0;
+  pass(t, 2000);
+  assert.deepEqual(second.played, []);
 });
