@@ -183,13 +183,23 @@ const CONNECT_TIMEOUT_MS = 60_000;
 /** Quitting waits for the stream and the app to stop on the host. */
 const QUIT_TIMEOUT_MS = 60_000;
 /** The requests of a stream: an error about one of them ends it. */
-const STREAM_REQUESTS = ['start-session', 'answer'];
+const STREAM_REQUESTS = ['start-session', 'switch-session', 'answer'];
 function withTimeout<T>(promises: readonly Promise<T>[], ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new SignallingError(`${what} did not happen within ${ms / 1000} s.`)), ms);
   });
   return Promise.race([...promises, expired]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The running game that kept `wanted` from starting, from a list read after the host refused it:
+ * the player decides whether it quits. A co-op game may start beside another one, so the page
+ * tries first and asks only once it was refused.
+ */
+export function inTheWay(error: unknown, apps: readonly AppEntry[], wanted: AppEntry): AppEntry | null {
+  if (!(error instanceof SignallingError) || error.code !== 'session-active') return null;
+  return apps.find((app) => app.running && app.id !== wanted.id) ?? null;
 }
 
 /** Why the socket closed, with the host's reason when it gave one. */
@@ -319,9 +329,10 @@ export class ConsoleStream {
   /**
    * Starts `appId` and plays it in `video`; resolves once the input channel is open. A failure
    * stops the half-started session on the host before it rejects. Call it from the click: up to
-   * `video.play()` it runs within the user's gesture, which Safari needs to play sound.
+   * `video.play()` it runs within the user's gesture, which Safari needs to play sound. With
+   * `replace` the host quits the game that runs first.
    */
-  async start(appId: string, choice: Choice, video: HTMLVideoElement, status: (text: string) => void): Promise<void> {
+  async start(appId: string, choice: Choice, video: HTMLVideoElement, status: (text: string) => void, replace = false): Promise<void> {
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     const option = optionFor(streamOptions(this.capabilities, receivable), choice);
     if (!option) {
@@ -352,7 +363,7 @@ export class ConsoleStream {
       handlePlayError(error);
     });
     try {
-      await this.connectStream(appId, { ...choice, bitrateKbps: option.bitrateKbps }, media, status, failed, fail);
+      await this.connectStream(appId, { ...choice, bitrateKbps: option.bitrateKbps }, media, status, failed, fail, replace);
     } catch (error) {
       // stop() or end() has told the host already when they ended the start.
       if (this.abort === fail) {
@@ -372,12 +383,14 @@ export class ConsoleStream {
     status: (text: string) => void,
     failed: Promise<never>,
     fail: (error: Error) => void,
+    replace: boolean,
   ) {
+    const request = replace ? 'switch-session' : 'start-session';
     this.stopListening = this.sig.on((message: Message) => {
       if (message.type === 'error' && STREAM_REQUESTS.includes(String(message.requestType))) {
         // Before the offer it may be about the start before this one, stopped while the host was
         // still at it: `request` below hands each start its own answer.
-        if (message.requestType === 'start-session' && !this.pc) return;
+        if (message.requestType !== 'answer' && !this.pc) return;
         const error = new SignallingError(String(message.message ?? message.code), String(message.code ?? ''));
         fail(error);
         if (this.input) this.end(error.message, true);
@@ -388,6 +401,10 @@ export class ConsoleStream {
           this.end(`The host ended the stream${text}.`, false);
         } else if (message.state === 'idle' && this.input) this.end(`The stream ended${text}.`, false);
         else status(`Host: ${String(message.state)}${text}`);
+      } else if (replace && message.type === 'host-session-status') {
+        // Once the host began to quit the other game it no longer answers with an `error`.
+        if (message.state === 'failed') fail(new SignallingError(String(message.message ?? 'The host did not quit the app.')));
+        else if (message.state === 'starting') status('Starting the app…');
       } else if (message.type === 'candidate' && this.pc && this.sessionId !== null && message.sessionId === this.sessionId && typeof message.candidate === 'string') {
         // The host trickles almost never (its candidates ride in the offer), but a candidate
         // on a restarted pair is accepted the same way.
@@ -397,9 +414,9 @@ export class ConsoleStream {
       }
     });
     const { width, height, fps, codec, bitrateKbps } = choice;
-    status('Starting the app…');
+    status(replace ? 'Quitting the running game…' : 'Starting the app…');
     const video = { width, height, fps, codec, bitrateKbps, hdr: false };
-    const offer = await Promise.race([this.sig.request('start-session', { appId, video, audio: { channels: CHANNELS } }, 'offer', CONNECT_TIMEOUT_MS), failed]);
+    const offer = await Promise.race([this.sig.request(request, { appId, video, audio: { channels: CHANNELS } }, 'offer', CONNECT_TIMEOUT_MS), failed]);
     const sessionId = offer.sessionId;
     const pc = (this.pc = new RTCPeerConnection({ iceServers: [] }));
     this.opened(pc);

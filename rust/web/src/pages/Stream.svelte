@@ -12,7 +12,7 @@
   import { backAfterRestart, confirmRestart } from '../components/maintenance/host';
   import { confirmClose } from '../components/library/app';
   import { api, sessionCsrfToken } from '../lib/api';
-  import { failed } from '../lib/feedback.svelte';
+  import { confirm, failed } from '../lib/feedback.svelte';
   import { link } from '../lib/router.svelte';
   import { on } from '../lib/schema/basics';
   import {
@@ -22,6 +22,7 @@
     defaultChoice,
     fitChoice,
     hardwareCodecs,
+    inTheWay,
     receivableCodecs,
     streamOptions,
     type AppEntry,
@@ -290,7 +291,7 @@
     }
   }
 
-  async function start(app: AppEntry) {
+  async function start(app: AppEntry, replace = false) {
     const current = stream;
     if (!current || !video || !choice || phase !== 'ready') return;
     error = '';
@@ -309,7 +310,7 @@
       current.requestCursorShapes(false, false);
     }
     // Called before the first await: `video.play()` needs the click's user gesture in Safari.
-    const started = current.start(app.id, choice, video, (text) => (status = text));
+    const started = current.start(app.id, choice, video, (text) => (status = text), replace);
     try {
       await started;
       if (stream !== current || phase !== 'starting') return;
@@ -321,7 +322,16 @@
       error = message(cause);
       status = '';
       phase = 'ready';
-      void refreshApps();
+      await refreshApps();
+      const running = inTheWay(cause, apps, app);
+      if (!running || gone || stream !== current || phase !== 'ready') return;
+      const quits = await confirm({
+        title: `Quit ${running.title} and start ${app.title}?`,
+        message: 'The game quits on this PC and every stream ends. Unsaved progress may be lost.',
+        confirm: 'Quit and start',
+        danger: true,
+      });
+      if (quits && !gone && stream === current) void start(app, true);
     }
   }
 

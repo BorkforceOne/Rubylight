@@ -19,6 +19,7 @@ const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
+const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
 const { render } = await server.ssrLoadModule('svelte/server');
 
@@ -413,7 +414,8 @@ test('each page hears the mouse between frames, and each stream sends it so', ()
   }
 });
 
-test('a start that was stopped cannot fail the one after it', async (t) => {
+/** A signed-in stream to a made-up host: what the page `sent`, and `receive` for what the host says. */
+async function connected(t) {
   let socket;
   const globals = {
     WebSocket: class {
@@ -437,6 +439,11 @@ test('a start that was stopped cannot fail the one after it', async (t) => {
   receive({ type: 'authenticated' });
   receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }], extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } } });
   const stream = await opening;
+  return { stream, sent: socket.sent, receive };
+}
+
+test('a start that was stopped cannot fail the one after it', async (t) => {
+  const { stream, sent, receive } = await connected(t);
   const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
   const begin = (app) => stream.start(app, choice, { play: async () => {}, srcObject: null }, () => {});
   const refuse = (message) => receive({ type: 'error', requestType: 'start-session', code: 'internal-error', message });
@@ -448,10 +455,10 @@ test('a start that was stopped cannot fail the one after it', async (t) => {
   const second = begin('2');
   refuse('The first game did not start');
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(socket.sent.at(-1).type, 'start-session', 'the second start goes on');
+  assert.equal(sent.at(-1).type, 'start-session', 'the second start goes on');
   refuse('The second game did not start');
   await assert.rejects(second, /The second game did not start/);
-  assert.equal(socket.sent.at(-1).type, 'stop-session');
+  assert.equal(sent.at(-1).type, 'stop-session');
 });
 
 test('of two reconnect offers only the newest is answered', async () => {
@@ -544,7 +551,7 @@ test('a game goes on by itself after the network failed, and only then', () => {
   }
 
   const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
-  const ready = page.slice(page.indexOf('async function ready('), page.indexOf('async function library()'));
+  const ready = page.slice(page.indexOf('async function ready('), page.indexOf('async function library('));
   // The PC may have restarted meanwhile: only a game that still runs goes on, nothing is launched.
   assert.match(ready, /entry\.id === lost\.id && entry\.running[\s\S]*?return start\(app, false, true\);[\s\S]*?await library\(\);/);
   const connect = page.slice(page.indexOf('async function connect()'), page.indexOf('async function pair()'));
@@ -562,4 +569,41 @@ test('the press that closes the stream menu is not the game’s', () => {
     loop,
     /if \(menuPress\) menuPress = pads\.some\(\(p\) => p\?\.buttons\.some\(\(button\) => button\.pressed\)\);\s*if \(phase === 'stream'\) stream\.pollPads\(pads, now, paused \|\| menuPress\);/,
   );
+});
+
+test('a game that is in the way quits only after the player agreed', async (t) => {
+  const { stream, sent, receive } = await connected(t);
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
+  const said = [];
+  const begin = (replace) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), replace);
+
+  // The first try never quits anything: a co-op game may start beside the running one.
+  const plain = begin(false);
+  assert.equal(sent.at(-1).type, 'start-session');
+  receive({ type: 'error', requestType: 'start-session', code: 'session-active', message: 'Another app is running' });
+  const refused = await plain.then(() => assert.fail('it started'), (error) => error);
+
+  const running = { id: '1', title: 'Portal 2', artworkAvailable: false, running: true };
+  const wanted = { ...running, id: '2', title: 'Skybound', running: false };
+  assert.equal(client.inTheWay(refused, [wanted, running], wanted), running);
+  // Another device streams the wanted game itself, nothing runs any more, or it failed for another reason.
+  assert.equal(client.inTheWay(refused, [{ ...wanted, running: true }], wanted), null);
+  assert.equal(client.inTheWay(refused, [wanted], wanted), null);
+  assert.equal(client.inTheWay(new signalling.SignallingError('The launch failed', 'internal-error'), [wanted, running], wanted), null);
+
+  // Agreed: the host quits the other game first, and says so when it could not.
+  const replaced = begin(true);
+  assert.deepEqual([sent.at(-1).type, sent.at(-1).appId], ['switch-session', '2']);
+  assert.equal(said.at(-1), 'Quitting the running game…');
+  receive({ type: 'host-session-status', state: 'switching' });
+  receive({ type: 'host-session-status', state: 'starting' });
+  assert.equal(said.at(-1), 'Starting the app…');
+  receive({ type: 'host-session-status', state: 'failed', message: 'The previous stream did not stop in time' });
+  await assert.rejects(replaced, /The previous stream did not stop in time/);
+
+  const body = render(ReplaceCard, { props: { next: 'Skybound', running: 'Portal 2', onkeep() {}, onreplace() {} } }).body;
+  assert.match(body, /Quit Portal 2 and start Skybound\?/);
+  assert.match(body, /Unsaved progress may be lost/);
+  // The focus goes to the first button, which must not be the one that quits a game.
+  assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit and start</);
 });

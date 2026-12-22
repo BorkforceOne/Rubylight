@@ -10,7 +10,7 @@ import type { PadSnapshot } from '../lib/webrtc/gamepad';
 export type PadFamily = 'xbox' | 'playstation' | 'nintendo';
 export type InputSource = PadFamily | 'keyboard' | 'remote' | 'touch' | 'mouse';
 /** Where the page is: what a press does differs. */
-export type HintContext = 'pair-failed' | 'library' | 'stream' | 'dock' | 'error';
+export type HintContext = 'pair-failed' | 'library' | 'question' | 'stream' | 'dock' | 'error';
 
 export interface Hint {
   /** What is printed on the button or key. */
@@ -83,6 +83,12 @@ export function hints(source: InputSource, context: HintContext): Hint[] {
       return [
         { glyph: keys.move, label: 'Move' },
         { glyph: keys.select, label: 'Play' },
+      ];
+    case 'question':
+      return [
+        { glyph: keys.move, label: 'Move' },
+        { glyph: keys.select, label: 'Choose' },
+        { glyph: keys.back, label: 'Back to games' },
       ];
     case 'stream':
       return [{ glyph: keys.menu, label: 'Menu', hold: true }];

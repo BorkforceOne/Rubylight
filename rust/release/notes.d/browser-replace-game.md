@@ -1,0 +1,1 @@
+- **Browser play can switch games.** When you picked a game while another one was running, the play page and the console's Stream page only said that another app is running. They now ask whether to quit it and start the one you picked.

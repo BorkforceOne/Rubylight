@@ -14,6 +14,7 @@
   import PlayLaunchCurtain from './PlayLaunchCurtain.svelte';
   import PlayLibrary from './PlayLibrary.svelte';
   import PlayPairCard from './PlayPairCard.svelte';
+  import PlayReplaceCard from './PlayReplaceCard.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
@@ -36,7 +37,7 @@
     VOLUME_STEP,
   } from './play-picture';
   import { copyText } from '../lib/clipboard';
-  import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
+  import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, inTheWay, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
@@ -76,6 +77,8 @@
   let playing = $state('');
   let playingApp = $state.raw<AppEntry | null>(null);
   let playedFrom = 0;
+  /** The game to start once the player agrees that the running one quits. */
+  let replacing = $state.raw<{ app: AppEntry; running: AppEntry } | null>(null);
   /** The game the network failed in, to go on with when the PC answers in time. */
   let resume: { id: string; until: number } | null = null;
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -196,7 +199,7 @@
   const isRecommended = $derived(!hasSavedChoice && choicesEqual(choice, recommendedChoice));
   /** What a press does on the screen that shows, for the glyph bar; null where nothing can be pressed. */
   const hintContext = $derived<HintContext | null>(
-    phase === 'library' ? (apps.length ? 'library' : null) : phase === 'error' ? 'error' : phase === 'pair' && pairError ? 'pair-failed' : null,
+    phase === 'library' ? (replacing ? 'question' : apps.length ? 'library' : null) : phase === 'error' ? 'error' : phase === 'pair' && pairError ? 'pair-failed' : null,
   );
   const footHints = $derived(hintContext !== null && hints(source, hintContext).length > 0);
   /** Touch and mouse get no hint, so the handle shows itself for a moment instead. */
@@ -358,17 +361,26 @@
     await library();
   }
 
-  /** The library, with the running flags fresh, and the covers not loaded yet. */
-  async function library() {
+  /**
+   * The library, with the running flags fresh, and the covers not loaded yet. After a `refused`
+   * start it first asks about the game that stood in the way, if one did.
+   */
+  async function library(refused?: { app: AppEntry; error: unknown }) {
     const from = stream;
     if (!from) return;
     const run = ++libraryRun;
+    replacing = null;
     phase = 'library';
     loading = true;
     try {
       const list = await from.apps();
       if (gone || stream !== from || libraryRun !== run) return;
       apps = list;
+      const running = refused && inTheWay(refused.error, list, refused.app);
+      if (refused && running) {
+        notice = '';
+        replacing = { app: refused.app, running };
+      }
     } catch (error) {
       if (gone || stream !== from || libraryRun !== run) return;
       return failed(error);
@@ -471,10 +483,11 @@
     await renegotiate();
   }
 
-  async function start(app: AppEntry, fullscreen = true, gesture = false) {
+  async function start(app: AppEntry, fullscreen = true, gesture = false, replace = false) {
     if (!stream || !choice || !video) return;
     libraryRun++;
     const current = (attempt = {});
+    replacing = null;
     notice = '';
     status = 'Starting…';
     menu = false;
@@ -507,14 +520,14 @@
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
     try {
-      await stream.start(app.id, choice, video, (text) => (status = text || 'Starting…'));
+      await stream.start(app.id, choice, video, (text) => (status = text || 'Starting…'), replace);
     } catch (error) {
       if (gone || attempt !== current || phase !== 'starting') return;
       console.error('The stream did not start:', error);
       leaveFullscreen();
       if (stream?.closed) return failed(error);
       notice = `${app.title} did not start: ${errorText(error)}`;
-      return library();
+      return library({ app, error });
     }
     if (attempt !== current) return;
     phase = 'stream';
@@ -522,6 +535,11 @@
     status = '';
     surfaceInput.reset();
     surface?.focus();
+  }
+
+  function keepRunning() {
+    replacing = null;
+    void tick().then(focusFirst);
   }
 
   function leaveFullscreen() {
@@ -759,6 +777,7 @@
     if (action === 'menu') return;
     if (action === 'back') {
       if (menu) closeMenu();
+      else if (replacing) keepRunning();
       return;
     }
     if (menu && (action === 'left' || action === 'right')) {
@@ -1039,11 +1058,13 @@
     {#if notice && (phase === 'library' || phase === 'pair')}<p class="notice" role="alert">{notice}</p>{/if}
   {/if}
 
-  <section class="screen" class:centred={phase !== 'library'} bind:this={screen} hidden={live}>
+  <section class="screen" class:centred={phase !== 'library' || replacing !== null} bind:this={screen} hidden={live}>
     {#if phase === 'connecting'}
       <p class="connecting" role="status"><span class="pulse" aria-hidden="true"></span>Connecting…</p>
     {:else if phase === 'pair'}
       <PlayPairCard {pin} {name} error={pairError} onretry={pair} />
+    {:else if phase === 'library' && replacing}
+      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, true)} />
     {:else if phase === 'library'}
       <PlayLibrary {apps} {covers} {loading} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
