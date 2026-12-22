@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { returnFocus } from '../../lib/design/focus';
   import Button from '../Button.svelte';
+  import Choices from '../Choices.svelte';
   import Switch from '../settings/Switch.svelte';
   import WorkSection from './WorkSection.svelte';
   import {
@@ -28,7 +30,6 @@
   } = $props();
 
   const idPrefix = $props.id();
-  const groupName = `${idPrefix}-mode`;
   const timeoutId = `${idPrefix}-timeout`;
   const lockId = `${idPrefix}-lock`;
   const dirty = $derived(!idlePoliciesEqual(saved, draft));
@@ -65,33 +66,17 @@
   </p>
 
   <form class="idle-form" onsubmit={handleSubmit}>
-    <fieldset class="mode-fieldset" disabled={saving || disabled}>
-      <legend class="visually-hidden">Workstation idle behavior</legend>
-      <div class="modes">
-        {#each IDLE_MODE_OPTIONS as option (option.id)}
-          <label class="mode-card" class:on={draft.mode === option.id} class:locked={saving || disabled}>
-            <input
-              type="radio"
-              name={groupName}
-              value={option.id}
-              checked={draft.mode === option.id}
-              disabled={saving || disabled}
-              onchange={() => setMode(option.id)}
-            />
-            <span class="mode-text">
-              <span class="mode-label">
-                {option.label}
-                {#if option.recommended}<span class="tag">Default</span>{/if}
-              </span>
-              <span class="mode-hint">{option.hint}</span>
-            </span>
-          </label>
-        {/each}
-      </div>
-    </fieldset>
+    <Choices
+      legend="Workstation idle behavior"
+      hideLegend
+      choices={IDLE_MODE_OPTIONS.map((option) => ({ ...option, tag: option.recommended ? 'Default' : undefined }))}
+      value={draft.mode}
+      disabled={saving || disabled}
+      onchange={setMode}
+    />
 
     {#if draft.mode !== 'preserve'}
-      <div class="timeout-row">
+      <div class="row">
         <label for={timeoutId}>
           {draft.mode === 'auto_detach' ? 'Detach idle attachments after (minutes)' : 'End detached workstation after (minutes)'}
         </label>
@@ -110,11 +95,11 @@
       </div>
     {/if}
 
-    <div class="lock-row">
+    <div class="row">
       <div class="lock-copy">
         <label for={lockId}>Disconnect on PC lock</label>
         <p id="{lockId}-hint" class="lock-hint">
-          End remote attachments when the physical PC locks. Rubylight never unlocks Windows and always blocks if session isolation becomes uncertain.
+          Disconnects devices from the workstation when someone locks this PC.
         </p>
       </div>
       <Switch
@@ -126,19 +111,15 @@
       />
     </div>
 
-    <div class="footer">
-      {#if dirty}
+    {#if dirty}
+      <div class="footer">
         <p class="note">New policy: <strong>{idlePolicySummary(draft)}</strong></p>
-      {/if}
-      <div class="buttons">
-        <Button size="sm" variant="secondary" disabled={!dirty || saving} onclick={onreset}>
-          Reset
-        </Button>
-        <Button size="sm" variant="primary" type="submit" disabled={!dirty || disabled} busy={saving}>
-          Save idle policy
-        </Button>
+        <div class="buttons" use:returnFocus>
+          <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
+          <Button size="sm" variant="primary" type="submit" {disabled} busy={saving}>Save idle policy</Button>
+        </div>
       </div>
-    </div>
+    {/if}
   </form>
 </WorkSection>
 
@@ -146,6 +127,7 @@
   .intro {
     max-width: 70ch;
     color: var(--ink-2);
+    font-size: var(--text-sm);
     margin-bottom: var(--space-4);
   }
   .idle-form {
@@ -153,109 +135,23 @@
     gap: var(--space-4);
     min-width: 0;
   }
-  .mode-fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-  }
-  .modes {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-    gap: var(--space-3);
-  }
-  .mode-card {
-    position: relative;
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    cursor: pointer;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard);
-  }
-  .mode-card:hover:not(.locked) {
-    border-color: var(--line-strong);
-  }
-  .mode-card.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .mode-card.locked {
-    cursor: default;
-    opacity: 0.72;
-  }
-  .mode-card input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: inherit;
-  }
-  .mode-card:has(input:focus-visible) {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
-  }
-  .mode-text {
-    display: grid;
-    gap: var(--space-1);
-  }
-  .mode-label {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-  }
-  .tag {
-    padding: 1px var(--space-2);
-    border: 1px solid var(--ok-line);
-    border-radius: var(--radius-pill);
-    background: var(--ok-soft);
-    color: var(--ok);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-  }
-  .mode-hint {
-    font-size: var(--text-sm);
-    line-height: var(--leading-snug);
-    color: var(--ink-2);
-  }
-  .timeout-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-4);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-  }
-  .timeout-row label {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
-    color: var(--ink);
-  }
   .timeout-input {
-    max-width: 10rem;
+    width: 7rem;
+    text-align: end;
   }
-  .lock-row {
+  .row {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: var(--space-4);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    gap: var(--space-3) var(--space-5);
+    font-size: var(--text-sm);
+  }
+  /* The switch stays beside its text on a phone. */
+  .row:has(> .lock-copy) {
+    flex-wrap: nowrap;
+  }
+  .row > label {
+    font-weight: var(--weight-semibold);
   }
   .lock-copy {
     display: grid;
@@ -268,7 +164,6 @@
     color: var(--ink);
   }
   .lock-hint {
-    font-size: var(--text-xs);
     line-height: var(--leading-snug);
     color: var(--muted);
     max-width: 64ch;
@@ -279,8 +174,6 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
   }
   .note {
     font-size: var(--text-sm);
@@ -290,14 +183,8 @@
     color: var(--ink);
   }
   .buttons {
-    margin-inline-start: auto;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-  }
-  @media (forced-colors: active) {
-    .mode-card.on {
-      outline: 2px solid Highlight;
-    }
   }
 </style>

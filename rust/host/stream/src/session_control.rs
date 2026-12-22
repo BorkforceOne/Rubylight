@@ -36,18 +36,7 @@ use std::{
 pub const JOURNAL: &str = "session.json";
 /// How long End session and Close game wait for streams to release their
 /// resources before they report the session idle.
-const TEARDOWN_WAIT: Duration = if cfg!(test) {
-    Duration::from_millis(300)
-} else {
-    Duration::from_secs(5)
-};
-#[cfg(test)]
-thread_local! {
-    /// A longer wait for a test that must see the stream end it, not the
-    /// deadline: a busy PC can take 300 ms to run the stand-in worker.
-    static TEARDOWN_WAIT_OVERRIDE: std::cell::Cell<Option<Duration>> =
-        const { std::cell::Cell::new(None) };
-}
+const TEARDOWN_WAIT: Duration = Duration::from_secs(5);
 /// How long `Host::stop_launch` looks for a launch that holds the launch lock to name itself.
 const LAUNCH_NAME_WAIT: Duration = Duration::from_millis(250);
 /// How long `Host::stop_launch` waits for a stopped launch to let go of the lock: the undo
@@ -61,13 +50,6 @@ const LAUNCH_STOP_WAIT: Duration = Duration::from_secs(30);
 /// journal-heartbeat watchdog (service crate) remains the backstop for a
 /// teardown wedged so hard the tick itself stops running.
 const TEARDOWN_MAX_AGE: Duration = Duration::from_secs(60);
-fn teardown_wait() -> Duration {
-    #[cfg(test)]
-    if let Some(wait) = TEARDOWN_WAIT_OVERRIDE.get() {
-        return wait;
-    }
-    TEARDOWN_WAIT
-}
 
 /// A lock that a panic elsewhere poisoned still guards the same data, and the
 /// teardown and launch guards run while a panic may unwind: they must not
@@ -343,8 +325,13 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 fn session_app(apps: &[App], id: u32, name: &str) -> SessionApp {
+    // A new name or cover gave the app another id while its game runs.
+    let app = apps
+        .iter()
+        .find(|app| app.id() == id)
+        .or_else(|| apps.iter().find(|app| app.aliases.contains(&id)));
     SessionApp {
-        install_id: apps.iter().find(|app| app.id() == id).map_or_else(
+        install_id: app.map_or_else(
             || {
                 uuid::Uuid::new_v5(
                     &uuid::Uuid::NAMESPACE_URL,
@@ -354,7 +341,7 @@ fn session_app(apps: &[App], id: u32, name: &str) -> SessionApp {
             },
             native::install_id,
         ),
-        app_id: id,
+        app_id: app.map_or(id, App::id),
         title: name.to_owned(),
     }
 }
@@ -663,12 +650,14 @@ impl Host {
         drop(display);
         self.wait_for_streams(Some(&owner));
         // The route is shared by the streams of the game: a device that
-        // still streams keeps it.
+        // still streams keeps it. A stream that outlived the wait gives it
+        // back when it ends, instead of leaving it held while the game runs.
+        let streaming = locked(&self.sessions).has_stream_session();
         let audio = {
             let mut audio = locked(&self.app_audio);
             if audio
                 .as_ref()
-                .is_some_and(|route| std::sync::Arc::strong_count(route) == 1)
+                .is_some_and(|route| !streaming || std::sync::Arc::strong_count(route) == 1)
             {
                 audio.take()
             } else {
@@ -802,7 +791,11 @@ impl Host {
                 .chain(sessions.teardown.keys().cloned())
                 .collect()
         };
-        if !crate::nvhttp::wait_for_teardown(&self.sessions, &ids, teardown_wait()) {
+        #[cfg(any(test, feature = "test-support"))]
+        let wait = self.teardown_wait.lock().unwrap().unwrap_or(TEARDOWN_WAIT);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let wait = TEARDOWN_WAIT;
+        if !crate::nvhttp::wait_for_teardown(&self.sessions, &ids, wait) {
             tracing::warn!("streams are still stopping; the session is reported idle anyway");
         }
     }

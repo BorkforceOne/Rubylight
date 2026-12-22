@@ -57,6 +57,10 @@ impl FormatChange {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Journal {
     pub(super) before: [Option<String>; 3],
+    /// The device `before` named until the user first picked another one during the stream.
+    /// It goes back when the picked one is gone by the end (a headset that was unplugged).
+    #[serde(default)]
+    pub(super) replaced: [Option<String>; 3],
     pub(super) applied: String,
     pub(super) format: Option<FormatChange>,
     /// Unfinished format/speaker recoveries from previously targeted endpoints that must
@@ -86,6 +90,40 @@ impl Journal {
             || self.capture_before.iter().any(Option::is_some)
             || self.reenabled_endpoint.is_some()
     }
+
+    /// Saves the devices the user picked while the stream played on `sink`, to put back instead
+    /// of the earlier ones. A device Windows made default on its own is not one of them: Steam
+    /// Streaming Microphone when its driver arrives, or a forwarded controller's speaker.
+    /// Returns whether anything changed.
+    pub(super) fn adopt(
+        &mut self,
+        current: &[Option<String>; 3],
+        all: &[Endpoint],
+        sink: &str,
+    ) -> bool {
+        let earlier = self.before.clone();
+        let changed =
+            butterpollo_media_policy::audio_defaults::adopt(&mut self.before, current, |id| {
+                id.eq_ignore_ascii_case(sink) || host_owned(all, id) || controller_speaker(all, id)
+            });
+        for (index, earlier) in earlier.into_iter().enumerate() {
+            if self.before[index] != earlier && self.replaced[index].is_none() {
+                self.replaced[index] = earlier;
+            }
+        }
+        changed
+    }
+}
+
+/// Whether `id` is a PlayStation controller's speaker among `all`.
+fn controller_speaker(all: &[Endpoint], id: &str) -> bool {
+    all.iter().any(|endpoint| {
+        endpoint.id.eq_ignore_ascii_case(id)
+            && butterpollo_media_policy::audio_defaults::controller_speaker(
+                &endpoint.name,
+                &endpoint.adapter,
+            )
+    })
 }
 
 /// Leaf mutex protecting `audio-recovery.json` read-modify-write against concurrent route setup
@@ -481,7 +519,7 @@ fn restore_format_entry(
     }
 }
 
-fn restore_with_logging_lock_report(
+pub(super) fn restore_with_logging_lock_report(
     journal_file: &Mutex<()>,
     directory: &Path,
     all: &[Endpoint],
@@ -545,10 +583,29 @@ fn restore_with_logging_lock_report(
                 continue;
             }
         };
-        let targets = butterpollo_media_policy::audio_defaults::restore_targets(saved, steam);
+        let mut targets = butterpollo_media_policy::audio_defaults::restore_targets(saved, steam);
+        if flow == eRender {
+            let present = |id: &str| {
+                all.iter()
+                    .any(|endpoint| endpoint.id.eq_ignore_ascii_case(id))
+            };
+            for (target, replaced) in targets.iter_mut().zip(&journal.replaced) {
+                if let (Some(picked), Some(earlier)) = (target.as_deref(), replaced)
+                    && !present(picked)
+                    && present(earlier)
+                    && !steam(earlier)
+                {
+                    *target = Some(earlier.clone());
+                }
+            }
+        }
         let mut attempted = Vec::new();
         for (index, target) in
-            butterpollo_media_policy::audio_defaults::switches(&current, &targets, switchable)
+            butterpollo_media_policy::audio_defaults::switches(&current, &targets, |id| {
+                // A forwarded controller's speaker outlives the stream by a while. Left as the
+                // default, it would take the user's device with it when it goes.
+                switchable(id) || (flow == eRender && controller_speaker(all, id))
+            })
         {
             let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
             // An empty enumeration is a failed one, not proof every device
@@ -608,7 +665,13 @@ fn restore_with_logging_lock_report(
                     for (index, target) in attempted {
                         let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
                         let actual = after[index].as_deref();
-                        if actual.is_none() || actual.is_some_and(switchable) {
+                        let kept = |id: &str| {
+                            switchable(id)
+                                || (flow == eRender
+                                    && !id.eq_ignore_ascii_case(&target)
+                                    && controller_speaker(all, id))
+                        };
+                        if actual.is_none_or(kept) {
                             if quiet_retry {
                                 tracing::debug!(
                                     direction,

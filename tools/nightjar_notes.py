@@ -14,15 +14,19 @@ become the "What's new" draft in --out (the GitHub release text; add the
 android/en-US/changelogs/<versionCode>.txt, versionCode from
 client/app/build.gradle unless given. --changelog-en gives a hand-written
 store changelog instead, for a release whose bullets are too long together.
+The release also joins the version list software centers show for the Linux
+app (its metainfo), dated today, unless it is a pre-release; add a sentence
+there if one is worth it.
 The fragments are deleted afterwards unless --keep. Nothing is written
 when a fragment is malformed, a changelog would exceed Google Play's 500
 characters, or a changelog for that versionCode exists (unless --force).
 """
-import argparse, pathlib, re, sys
+import argparse, datetime, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NOTES_D = 'client/notes.d'
 CHANGELOGS = 'client/fastlane/metadata/android/{locale}/changelogs/{code}.txt'
+METAINFO = 'client/protocol/desktop/packaging/linux/io.github.ramazankara.nightjar.metainfo.xml'
 LANGUAGES = {'en': 'en-US'}
 # German release notes were dropped; fragments from before still parse.
 IGNORED = {'de'}
@@ -70,6 +74,19 @@ def version_code(root):
     return int(match[1])
 
 
+def with_release(metainfo, version, date):
+    """The metainfo with `version` first in its list of releases, unchanged where it is listed and
+    for a pre-release such as 9.1.0-rc.1, which is not in the list of stable versions."""
+    if '-' in version or f'<release version="{version}"' in metainfo:
+        return metainfo
+    before, start, after = metainfo.partition('  <releases>\n')
+    if not start:
+        raise SystemExit(f'no list of releases in {METAINFO}')
+    return (f'{before}{start}    <release version="{version}" date="{date}">\n'
+            f'      <url type="details">https://github.com/RamazanKara/nightjar/releases/tag/v{version}</url>\n'
+            f'    </release>\n{after}')
+
+
 def main(argv=None, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--out', required=True, type=pathlib.Path, help="the What's new draft")
@@ -100,11 +117,18 @@ def main(argv=None, root=ROOT):
         if path.exists() and not args.force:
             raise SystemExit(f'{path.relative_to(root)} exists; bump versionCode first or pass --force')
         changelogs[path] = text
+    gradle = (root / 'client/app/build.gradle').read_text(encoding='utf-8')
+    version = re.search(r'(?m)^\s*versionName\s*=?\s*"([^"]+)"', gradle)
+    if not version:
+        raise SystemExit('no versionName in client/app/build.gradle')
+    metainfo = root / METAINFO
+    listed = with_release(metainfo.read_text(encoding='utf-8'), version[1], datetime.date.today().isoformat())
     draft = "## What's new\n\n" + '\n'.join(f'- {b}' for b in bullets['en'] + bullets[DESKTOP]) + '\n\n**Tested.** \n'
     args.out.write_text(draft, encoding='utf-8', newline='\n')
     for path, text in changelogs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8', newline='\n')
+    metainfo.write_text(listed, encoding='utf-8', newline='\n')
     if not args.keep:
         for path in files:
             path.unlink()

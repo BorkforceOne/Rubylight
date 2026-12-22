@@ -10,16 +10,16 @@ Controller speaker and headset audio, microphone input and controller preparatio
 
 1. In the Windows installer, select **Install USB audio and haptics support** on the **Steam Deck and DualSense USB audio and haptics** page. Setup bundles the signed usbip-win2 0.9.8.1 installer; it is optional and off by default. Setup remembers your choice for updates and reuses an existing shared USB/IP installation. Installing it can reconnect USB devices and require a Windows restart; setup never restarts Windows automatically.
 2. Use a client that implements Nonary's PCM haptics extension. In [Nightjar](https://github.com/RamazanKara/nightjar/blob/main/docs/dualsense-haptics.md), turn on **USB DualSense audio and haptics** before reconnecting. On Android, connect the controller by USB and enable **USB DualSense driver** under **Settings → Controls → USB**. On Windows, Linux and macOS, you can also connect by Bluetooth. On Steam Deck, disable Steam Input for Nightjar so the app sees the DualSense directly. Bluetooth carries the speaker and haptics only. The headset jack and microphone need USB.
-3. Leave **All settings → Sound & controls → Controllers → Controller type** on **Automatic**, or choose **DualSense with waveform haptics (USB/IP)**. The same choice is available in an app's controller override.
+3. Leave **Settings → Sound & controls → Controllers → Virtual controller type** on **Automatic**, or choose **DualSense (USB/IP, waveform haptics)**. The same choice is available for one game on its page in **Games**, under **Video and input**.
 4. With Nightjar, controllers that are ready when the connection starts are attached before Rubylight launches the game. With other clients, connect to Desktop first and wait for the controller/audio device before starting the game. Disable host-side Steam Input for games that need native DualSense effects. For Steam gyro aiming and radial menus, enable Steam Input and configure those in the game’s controller layout; Rubylight forwards the controller motion and touchpad input.
 
 Automatic selects the composite controller only when the chosen profile is DualSense and the client controller advertises waveform playback. If USB/IP is unavailable or fails to attach, Automatic keeps the VHF controller and shows a warning; native waveform haptics are unavailable in that fallback. The explicit USB/IP choice requires usbip-win2 and reports an error if it cannot attach; it works with any client, and its Sony USB identity is why a game that reads controller names may need it even when the client has no waveform haptics.
 
-The host exposes Sony USB identity 054c:0ce6 with HID and audio interfaces in the same device. Rubylight does not change the Windows default audio device. If Windows selects the newly attached controller, switch game audio back to your normal output: the DualSense endpoint is for games' dedicated haptic output.
+The host exposes Sony USB identity 054c:0ce6 with HID and audio interfaces in the same device. Rubylight does not change the Windows default audio device. While **Keep virtual speakers default** is on, a stream moves the default back to its own speakers if Windows selects the newly attached controller, and your PC's earlier device returns when the stream ends. Otherwise switch game audio back to your normal output: the DualSense endpoint is for games' dedicated haptic output.
 
 ## Haptics strength
 
-**All settings → Sound & controls › Controllers → DualSense haptics strength** (`dualsense_haptics_gain`, 0 to 4 times, `1` by default) scales what a game sends to the two actuators: 0.5 is half as strong, 2 twice as strong, and above 1 loud effects clip at full scale. Ordinary rumble, the lightbar, adaptive triggers and the controller speaker and headset are not scaled. A device or an app can set its own under Devices or Games; the value applies from the next connection, and **Vibration** (`forward_rumble`) turns waveform haptics off entirely. The game's own volume still decides how strong its haptics are; this multiplies that result.
+What a game sends to the two actuators is passed on as it is, so the game's own volume decides how strong its haptics are. **Settings → Sound & controls → Controllers → Controller vibration** (`forward_rumble`) turned off stops waveform haptics entirely. The earlier **DualSense haptics strength** setting is retired.
 
 ## Reconnects
 
@@ -32,7 +32,7 @@ During an active connection, the host keeps the latest controller audio settings
 With a matching client such as Nightjar, the composite controller also carries the controller's speaker and headset audio and its microphone, alongside waveform haptics. These additions are separate from the Vibepollo waveform extension: a client that implements only that extension still receives haptics, with a silent virtual microphone.
 
 - **Headset and speaker.** Plugging a headset into the physical controller routes stream sound there, including a stereo mix of surround streams; unplugging it restores Android's usual output. With several controllers, the lowest numbered attached headset receives normal stream sound.
-- **Microphone.** It requires the paired device's **Controllers** permission, the host's **Use the device microphone** setting, and Android's microphone setting and recording permission. Select the virtual DualSense microphone in the game or voice application. The stream mute control and the DualSense mute button are synchronized; Android's global microphone mute and host mute commands also stop capture. Nightjar keeps the stream's mute state across reconnects and lock/resume.
+- **Microphone.** It requires the paired device's **Controllers** permission, the host's **Device microphone** setting, and Android's microphone setting and recording permission. Select the virtual DualSense microphone in the game or voice application. The stream mute control and the DualSense mute button are synchronized; Android's global microphone mute and host mute commands also stop capture. Nightjar keeps the stream's mute state across reconnects and lock/resume.
 - **Readiness and fallback.** The host acknowledges controller microphone support only after its USB audio endpoint is ready, and Android switches from its ordinary microphone only after that acknowledgement and a successful USB capture start. The client refreshes controller status once per second, so a successful attachment is acknowledged on the next refresh. During attachment, or when Automatic falls back to VHF, the ordinary [microphone](microphone.md) route remains available under the same permission and mute controls. Disconnecting a host-muted controller keeps the fallback muted until you unmute it in Nightjar's Control Center. Normal stream sound to a connected headset stays available throughout.
 - **Game-only audio.** With [Game-only audio](configuration.md#game-only-audio), dedicated USB speaker PCM is suppressed because the virtual endpoint cannot identify which application wrote it. Normal process-captured game sound still reaches a connected controller headset. Disabled stream audio and muted Remote Monitor sessions also suppress this speaker path. Actuator haptics and microphone permissions are independent of it.
 
@@ -40,9 +40,11 @@ With a matching client such as Nightjar, the composite controller also carries t
 
 See the [Android audio and fallback guide](https://github.com/RamazanKara/nightjar/blob/main/docs/dualsense-haptics.md) for client setup and limits.
 
-## Haptics from game audio
+<a id="haptics-from-game-audio"></a>
 
-Most games send a DualSense rumble at best and often nothing. With **All settings → Sound & controls → Controllers → Haptics from game audio** (`audio_haptics`, off by default) the host makes waveform haptics from the stream's own sound for each client DualSense that has waveform haptics but gets none from the game:
+## Host audio-to-haptics
+
+Most games send a DualSense rumble at best and often nothing. With **Settings → Sound & controls → Controllers → Host audio-to-haptics** (`audio_haptics`, off by default) the host makes waveform haptics from the stream's own sound for each client DualSense that has waveform haptics but gets none from the game:
 
 - The bass below 150 Hz drives the left and right actuators from the left and right channels; in 5.1 and 7.1 the LFE drives both, and the rear and side channels add to their side.
 - Sharp transients such as shots and impacts add a short 100 Hz thump on their side, as strong as the transient, even when they carry no bass.
@@ -50,7 +52,7 @@ Most games send a DualSense rumble at best and often nothing. With **All setting
 - It stops the moment the game sends that controller its own waveform haptics, rumble or trigger rumble, and resumes a minute after the game's last. Their 0x5601 sequence numbers continue from each other, so the client never discards the game's frames.
 - On Nightjar the hand-over is not instant on the controller: up to 20 ms of generated samples already queued still play, and the client's haptics queue stays in waveform mode for 100 ms after the last audible frame, so a game's rumble that follows generated haptics can start up to that late.
 - The analysis runs on the control thread from a copy of the audio already sent; the audio path only copies a packet into a lock-free ring while a controller wants it. Audio gains no latency, and silent stretches send no haptics packets.
-- It needs what waveform forwarding needs from the client (connection feature 0x04, capability 0x8000, encrypted control with channel 8), with **Vibration** on and the client's haptics toggle on. USB/IP is not needed: the frames do not pass through the virtual controller, so any controller profile works.
+- It needs what waveform forwarding needs from the client (connection feature 0x04, capability 0x8000, encrypted control with channel 8), with **Controller vibration** on and the client's haptics toggle on. USB/IP is not needed: the frames do not pass through the virtual controller, so any controller profile works.
 - A value outside these ranges in a hand-edited configuration turns the feature off for the stream with a warning on the stream card.
 
 ## Installer and portable packages

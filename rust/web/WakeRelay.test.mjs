@@ -1,4 +1,4 @@
-// Settings › Network › Away wake relay: the relay list, its staleness, the off and empty states,
+// Settings › Network › Remote wake relay: the relay list, its staleness, the off and empty states,
 // and the console routes it calls.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -47,8 +47,8 @@ test('a relay is named, and says when it last checked in', () => {
 
 test('off, the panel says what to turn on and lists no setup steps', () => {
   const out = html({ enabled: false, epoch: 1, relays: [] });
-  assert.match(out, /Away wake relay/);
-  assert.match(out, /Turn on Play over the internet, then Away wake relay/);
+  assert.match(out, /Remote wake relay/);
+  assert.match(out, /Turn on Play over the internet, then Remote wake relay/);
   assert.doesNotMatch(out, /No wake relay yet|Rotate keys|Remove/);
   assert.doesNotMatch(out, new RegExp(RELAY_COMMAND));
 });
@@ -119,7 +119,7 @@ test('Remove and Rotate keys post to the console routes, and a refusal keeps the
   }
 });
 
-test('Away wake relay is a Network setting beside Play over the internet, and Settings shows the panel there', () => {
+test('Remote wake relay is a Network setting beside Play over the internet, and Settings shows the panel there', () => {
   const setting = settings.find((entry) => entry.key === 'away_wake_relay');
   assert.equal(setting.category, 'network');
   assert.equal(setting.default, false);

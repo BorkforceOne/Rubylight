@@ -35,11 +35,13 @@
     align-items: center;
     gap: var(--space-2) var(--space-3);
     flex-wrap: wrap;
-    padding: var(--space-4);
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius-lg);
-    background: var(--accent-soft);
+    border-radius: var(--radius);
     animation: arrive var(--duration-slow) var(--ease-enter);
+  }
+  .request + :global(.request) {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line);
+    border-radius: 0;
   }
   /* A device arrives: its request slides into place once. */
   @keyframes arrive {

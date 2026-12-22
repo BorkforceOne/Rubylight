@@ -2,13 +2,13 @@
 
 [Rubylight docs](README.md) › [Controllers](README.md#controllers) · [Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor) · [DualSense haptics](dualsense-haptics.md)
 
-Rubylight can deliver mouse, keyboard, and touchpad input in two ways. **Injection** hands each move, click, and key to Windows (`SendInput`). The **first-party VHF virtual HID driver** (`rubylight-vgamepad`, installed by Rubylight setup) creates hardware-origin virtual HID keyboard (`1209:52B3`), relative/absolute mouse (`1209:52B1`), and Windows Precision Touchpad (`1209:52B2`) devices directly through Windows' inbox UMDF2 Virtual HID Framework (`kbdhid.sys`, `mouhid.sys`, and the Precision Touchpad HID stack) without requiring `usbip-win2` or any unsigned kernel-mode driver. If the VHF driver is unavailable or disabled, Rubylight automatically falls back to `usbip-win2` (if installed) and then `SendInput`.
+Rubylight can deliver mouse, keyboard, and touchpad input in two ways. **Windows injection** hands each move, click, and key to Windows (`SendInput`). The **first-party VHF virtual HID driver** (`rubylight-vgamepad`, installed by Rubylight setup) creates hardware-origin virtual HID keyboard (`1209:52B3`), relative/absolute mouse (`1209:52B1`), and Windows Precision Touchpad (`1209:52B2`) devices directly through Windows' inbox UMDF2 Virtual HID Framework (`kbdhid.sys`, `mouhid.sys`, and the Precision Touchpad HID stack) without requiring `usbip-win2` or any unsigned kernel-mode driver. If the VHF driver is unavailable or disabled, Rubylight automatically falls back to `usbip-win2` (if installed) and then `SendInput`.
 
 ## Setup
 
 1. Install Rubylight with its standard **Virtual controller and input driver** (selected by default; `usbip-win2` is no longer required for the virtual keyboard, mouse, or Precision Touchpad, and remains an optional fallback).
-2. Leave **Mouse input method** (`mouse_mode`) on **Automatic**: the virtual mouse is used when the VHF driver (or `usbip-win2`) is present, injection otherwise. **Virtual mouse** asks for it and says in the stream when it cannot be used; **Injection** never plugs it in. A game or device can choose its own method under **Games** or **Devices**.
-3. **Touchpad gestures from devices** (`native_touchpad`, on by default) offers devices the touchpad packets. Turn on **Touchpad gestures on the PC** in Nightjar; the touchpad's fingers then reach Windows' precision touchpad.
+2. Leave **Mouse driver mode** (`mouse_mode`) on **Automatic**: the virtual mouse is used when the VHF driver (or `usbip-win2`) is present, injection otherwise. **Virtual mouse (USB)** asks for it and says in the stream when it cannot be used; **Windows injection** never plugs it in. A game or device can choose its own method under **Games** or **Devices**.
+3. **Native touchpad gestures** (`native_touchpad`, on by default) offers devices the touchpad packets. Turn on **Touchpad gestures on the PC** in Nightjar; the touchpad's fingers then reach Windows' precision touchpad.
 
 ## What the devices are
 
@@ -24,7 +24,7 @@ Moves, clicks and scrolls keep their order with keys: each mouse event goes to t
 
 ## Does the virtual mouse beat injection?
 
-| | Injection | Virtual mouse |
+| | Windows injection | Virtual mouse |
 | --- | --- | --- |
 | Raw input (`WM_INPUT`) | Arrives with no device handle (`hDevice` 0) | Arrives from the device `VID_1209&PID_52B1`, like a physical mouse |
 | Low-level mouse hook | Flagged `LLMHF_INJECTED` | Not flagged |

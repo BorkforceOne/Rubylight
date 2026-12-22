@@ -113,12 +113,12 @@
   {#if starved || belowRecommended}
     <p class="note warn" class:danger={starved} role="status">
       {#if starved}
-        PyroWave is below the level where the project's test scenes kept detail: below <span class="num">{minimum}</span> Mbps, text and textures may lose detail.
+        The bitrate is too low for PyroWave: below <span class="num">{minimum}</span> Mbps, text and textures may lose detail.
       {:else}
         PyroWave bitrate is below recommended: text and textures may lose detail.
       {/if}
       Try <span class="num">{recommended}</span> Mbps or more at this resolution and frame rate, with spare network capacity.
-      Quality depends on the picture. Raise the bitrate in Moonlight, or use HEVC or AV1.
+      Quality depends on the picture. Raise the bitrate on the device, or use HEVC or AV1.
     </p>
   {/if}
 
@@ -136,7 +136,7 @@
       <dd class="sub">
         Target <span class="num">{stream.fps}</span>
         {#if stream.requested_fps && stream.requested_fps !== stream.fps}
-          (the device asked for <span class="num">{stream.requested_fps}</span>; Use the launch frame rate is on)
+          (the device asked for <span class="num">{stream.requested_fps}</span>; Lock to launch frame rate is on)
         {/if}
       </dd>
     </div>

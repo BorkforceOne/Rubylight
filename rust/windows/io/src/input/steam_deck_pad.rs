@@ -34,6 +34,14 @@ impl DeckPad {
             _slot: slot,
         }
     }
+    #[cfg(test)]
+    pub(super) fn unlinked(slot: Slot) -> Self {
+        Self {
+            usb: UsbPad::unlinked(SteamDeck::new(&serial(&slot)), REPORT_PERIOD),
+            last_rumble: None,
+            _slot: slot,
+        }
+    }
     pub(super) fn plug(exe: &Path, slot: Slot) -> Result<Self> {
         Ok(Self {
             usb: UsbPad::plug(exe, SteamDeck::new(&serial(&slot)), REPORT_PERIOD)?,
@@ -43,6 +51,10 @@ impl DeckPad {
     }
     pub(super) fn port(&self) -> u32 {
         self.usb.port()
+    }
+    /// See [`UsbPad::linked`].
+    pub(super) fn linked(&self) -> bool {
+        self.usb.linked()
     }
     /// Applies a controller, motion or touch event.
     pub(super) fn apply(&self, event: &Event) {

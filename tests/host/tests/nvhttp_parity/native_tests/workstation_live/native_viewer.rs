@@ -40,6 +40,7 @@ pub(super) struct SyntheticVideo {
     encoded: AtomicU64,
     closed: AtomicBool,
     still: bool,
+    picture_bytes: usize,
     buffered: Mutex<Option<Instant>>,
     pre_join_samples: AtomicUsize,
     refreshes: AtomicUsize,
@@ -54,6 +55,7 @@ impl SyntheticVideo {
             encoded: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             still: false,
+            picture_bytes: 2048,
             buffered: Mutex::new(None),
             pre_join_samples: AtomicUsize::new(0),
             refreshes: AtomicUsize::new(0),
@@ -189,7 +191,7 @@ impl WindowSource for SyntheticWindow {
         let mut bytes = vec![
             0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0x38, 0x80, 0, 0, 0, 1, 0x65,
         ];
-        bytes.resize(2048, 0xab);
+        bytes.resize(self.state.picture_bytes, 0xab);
         bytes[512..536].copy_from_slice(format!("rl-frame{number:016x}").as_bytes());
         Ok(Output::Whole {
             data: AccessUnit { bytes, idr: true },
@@ -703,6 +705,59 @@ async fn paired_native_viewer_receives_synthetic_frames_and_survives_controller_
         "{}",
         stale.text()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_viewer_that_stops_reading_cannot_hold_up_the_owner() {
+    let video = Arc::new(SyntheticVideo {
+        // Large enough to fill the viewer's socket buffers within a second or two.
+        picture_bytes: 64 * 1024,
+        ..SyntheticVideo::new(42)
+    });
+    let (s, _services) = setup_video_stub(vec![video.clone()]);
+    let ticket = start_video_controller(&s).await;
+    let mut controller = WorkClient::connect(s.host(), &ticket, &s.host().identity).unwrap();
+    controller.subscribe_video(1).unwrap();
+    controller.next_video(0, Duration::from_secs(5)).unwrap();
+    let controller = controller.keep_receiving();
+    let (mut viewer, _, _) = join_viewer(&s, &ticket).await;
+    viewer.subscribe_video(1).unwrap();
+    viewer.next_video(0, Duration::from_secs(5)).unwrap();
+
+    // From here on the viewer stays connected without reading anything.
+    let mut controller = controller.finish();
+    let (stop, signal) = std::sync::mpsc::channel::<()>();
+    let owner = std::thread::spawn(move || {
+        let mut last = Instant::now();
+        let mut longest = Duration::ZERO;
+        while matches!(signal.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+            if controller.poll_video().unwrap().is_some() {
+                longest = longest.max(last.elapsed());
+                last = Instant::now();
+            }
+        }
+        longest.max(last.elapsed())
+    });
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let status = call(&s, &s.connection, "GET", wire::STATUS_PATH, b"")
+                .await
+                .json();
+            if status["viewers"].as_array().is_some_and(Vec::is_empty) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the host dropped the viewer that stopped reading");
+    drop(stop);
+    let longest = owner.join().unwrap();
+    assert!(
+        longest < Duration::from_millis(1500),
+        "the owner waited {longest:?} for a picture"
+    );
+    drop(viewer);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

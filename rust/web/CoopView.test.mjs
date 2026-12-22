@@ -104,7 +104,7 @@ test('not set up: a link to the release’s page and its folder to choose, nothi
   assert.match(out, /Play together/);
   // The release page opens in a new tab; Rubylight downloads nothing itself.
   assert.ok(out.includes(`href="${PAGE}" target="_blank" rel="noreferrer">Download the co-op helper 2.4.2`), out);
-  assert.match(out, /Unpacked in a folder under C:\\Program Files, which only administrators can change\./);
+  assert.match(out, /Unpack it in a folder under C:\\Program Files, then choose that folder here\./);
   assert.match(out, /aria-label="Co-op helper folder"/);
   assert.match(out, /Use this folder/);
   assert.doesNotMatch(out, /Set up co-op|progressbar|\u00a0MB/);
@@ -448,7 +448,7 @@ test('on an account Windows doesn’t elevate, Open Nucleus Co-op says why befor
 
 test('a game a launcher starts says how to make co-op possible, with nothing to download or open', () => {
   const view = playTogether(fixtures.launcher, 'portal');
-  assert.equal(view.text, 'Co-op finds a game by its .exe, and Counter-Strike 2 starts through a launcher. To play it together, set the command above to the game’s .exe.');
+  assert.equal(view.text, 'Co-op finds a game by its .exe, and Counter-Strike 2 starts through a launcher. To play it together, put the game’s .exe in Program or command above and save.');
   const out = html(fixtures.launcher);
   assert.doesNotMatch(out, /Set up co-op|Open the co-op helper/);
 });
@@ -804,8 +804,8 @@ test('helper status cannot promise background delivery with the isolated default
   for (const mode of ['workstation', null, 'nucleus']) {
     const chosen = { mode: { mode, label: '', reason: '', setting: '' } };
     const setup = html({ ...fixtures.setup, ...chosen });
-    assert.match(setup, /Workstation is the default/);
-    assert.match(setup, /select Co-op helper in <a [^>]*background_mode/);
+    assert.match(setup, /choose Co-op helper/);
+    assert.match(setup, /choose Co-op helper in <a [^>]*background_mode/);
     assert.doesNotMatch(setup, /play it while someone uses this PC/);
     const handler = playTogether(status(chosen, { status: 'no_handler' }), 'portal');
     assert.equal(handler.kind, 'handler');

@@ -51,9 +51,7 @@ pub fn for_code(code: ErrorCode) -> Option<Explanation> {
         TemporarilyUnavailable => says("The PC can't do this right now", None),
         Internal => says(
             "Something went wrong on the PC",
-            Some(
-                "Try again. If it keeps failing, open Help & diagnostics in the Rubylight console on the PC.",
-            ),
+            Some("Try again. If it keeps failing, open Help in the Rubylight console on the PC."),
         ),
         FileTransferDisabled => says("File transfer is off on the PC", None),
         InvalidName => says(

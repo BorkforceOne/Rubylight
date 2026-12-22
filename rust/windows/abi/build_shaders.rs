@@ -35,6 +35,11 @@ const RTX_VIDEO_ENTRIES: [(&str, &str); 3] = [
 #[cfg(any(windows, test))]
 const CACHE_DIR_ENV: &str = "BUTTERPOLLO_SHADER_CACHE_DIR";
 
+/// Set to 1 for a build whose code never runs, such as Clippy's: every shader is a stand-in and
+/// the 10 minutes of a cold `D3DCompile` are skipped.
+#[cfg(any(windows, test))]
+const PLACEHOLDERS_ENV: &str = "BUTTERPOLLO_SHADER_PLACEHOLDERS";
+
 #[cfg(any(windows, test))]
 const CACHE_SCHEMA_VERSION: &[u8] = b"rl-dxbc-v1\0";
 
@@ -74,6 +79,14 @@ pub fn compile(out: &Path) {
     println!("cargo:rerun-if-changed=src/shaders/color.hlsl");
     println!("cargo:rerun-if-changed=src/shaders/rtx_video.hlsl");
     println!("cargo:rerun-if-env-changed={CACHE_DIR_ENV}");
+    println!("cargo:rerun-if-env-changed={PLACEHOLDERS_ENV}");
+    if placeholders_wanted(
+        std::env::var(PLACEHOLDERS_ENV).ok().as_deref(),
+        std::env::var("PROFILE").ok().as_deref(),
+    ) {
+        write_placeholders(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
+        return;
+    }
     let cache_dir = resolve_cache_dir();
     let compiler = d3dcompiler_identity();
     compile_entries(
@@ -99,6 +112,36 @@ pub fn compile(out: &Path) {
         );
     }
     write_shader_bindings_all(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
+}
+
+/// Whether to write stand-ins. Refuses them for anything but Cargo's `debug` profiles;
+/// `rust/build.ps1 -Package` refuses them for every profile, so no package lacks its shaders.
+#[cfg(any(windows, test))]
+fn placeholders_wanted(requested: Option<&str>, profile: Option<&str>) -> bool {
+    if requested != Some("1") {
+        return false;
+    }
+    assert!(
+        profile == Some("debug"),
+        "{PLACEHOLDERS_ENV} is for checks, not for a {} build",
+        profile.unwrap_or("nameless")
+    );
+    true
+}
+
+/// Stand-ins for every shader, never put in the cache.
+#[cfg(any(windows, test))]
+fn write_placeholders(out: &Path, entries: &[(&str, &str)], rtx_entries: &[(&str, &str)]) {
+    let names = entries.iter().map(|(entry, _)| (*entry).to_owned()).chain(
+        rtx_entries
+            .iter()
+            .map(|(entry, _)| format!("rtx_video_{entry}")),
+    );
+    for name in names {
+        std::fs::write(out.join(format!("{name}.dxbc")), b"placeholder")
+            .expect("write placeholder shader");
+    }
+    write_shader_bindings_all(out, entries, rtx_entries);
 }
 
 #[cfg(any(windows, test))]
@@ -711,6 +754,32 @@ mod tests {
                     "stray temp file left behind: {name}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn placeholders_are_only_for_debug_checks_and_name_every_shader() {
+        assert!(!placeholders_wanted(None, Some("release")));
+        assert!(!placeholders_wanted(Some("0"), Some("debug")));
+        assert!(!placeholders_wanted(Some(""), Some("release")));
+        assert!(placeholders_wanted(Some("1"), Some("debug")));
+        for profile in [Some("release"), None] {
+            assert!(
+                std::panic::catch_unwind(|| placeholders_wanted(Some("1"), profile)).is_err(),
+                "{profile:?}"
+            );
+        }
+
+        let root = TempDir::new("placeholders");
+        write_placeholders(root.path(), &ENTRIES, &[("vertex", "vs_5_0")]);
+        let bindings = std::fs::read_to_string(root.path().join("shader_bytecode.rs")).unwrap();
+        for name in ENTRIES
+            .iter()
+            .map(|(entry, _)| *entry)
+            .chain(["rtx_video_vertex"])
+        {
+            assert!(root.path().join(format!("{name}.dxbc")).is_file(), "{name}");
+            assert!(bindings.contains(&format!("/{name}.dxbc")), "{name}");
         }
     }
 

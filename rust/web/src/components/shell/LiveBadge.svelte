@@ -1,14 +1,14 @@
 <script lang="ts">
   /**
-   * What plays now, in the shell: a pill in the command bar that links to Home's live stage,
-   * or just its beating dot beside Home in the phone's menu.
+   * What plays now, in the shell: a card above the PC in the rail that links to Home's live stage,
+   * or just its beating dot on Home in the phone's tab bar.
    */
   import { link } from '../../lib/router.svelte';
   import type { LiveBadge } from '../../lib/shell';
 
   interface Props {
     badge: LiveBadge;
-    /** Only the dot: for the phone's menu, where the pill has no room. */
+    /** Only the dot: for the phone's tab bar, where the card has no room. */
     dot?: boolean;
   }
   let { badge, dot = false }: Props = $props();
@@ -25,37 +25,34 @@
 
 <style>
   .live-badge {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
+    gap: var(--space-3);
+    min-height: calc(var(--control-height) + var(--space-1));
     min-width: 0;
-    padding-inline: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
+    padding: var(--space-2) var(--space-3);
     border-radius: var(--radius);
     background: var(--panel);
-    color: var(--ink-2);
+    box-shadow: var(--edge), var(--shadow);
+    color: var(--ink);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
     text-decoration: none;
-    transition: border-color var(--duration-fast), color var(--duration-fast), background-color var(--duration-fast);
+    transition: background-color var(--duration-fast);
     animation: console-fade var(--duration-base) var(--ease-enter);
   }
   .live-badge:hover {
-    border-color: var(--line-strong);
+    background: var(--sunken);
   }
-  .live-badge.streaming {
-    border-color: var(--ok-line);
-    background: var(--ok-soft);
-    color: var(--ok);
-  }
-  /* A long game title gives way to the search field, never the other way round. */
+  /* Two lines of a long title, then an ellipsis; the tooltip has it in full. */
   .what {
     min-width: 0;
-    max-width: 32ch;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .live-dot {
     flex: none;

@@ -444,6 +444,30 @@ fn due_repeat_acquires_send_order_and_drops_held_before_send() {
     );
 }
 #[test]
+fn a_key_the_virtual_keyboard_refused_repeats_in_software() {
+    // F24, which no other test holds.
+    let (key, hid) = (keyboard_identity(0x87, 0), HidKey::Keyboard(0x73));
+    for (taken, repeats) in [(true, false), (false, true)] {
+        let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+        HELD_KEY_ROUTES.lock().unwrap().insert(hid, taken);
+        injector.hold(Press {
+            keyboard: true,
+            id: key,
+            source: key,
+            flags: 0,
+            counted: true,
+            repeat: Some(0),
+            virtual_key: Some(hid),
+        });
+        HELD_KEY_ROUTES.lock().unwrap().remove(&hid);
+        assert_eq!(
+            injector.repeat.is_some(),
+            repeats,
+            "taken by the virtual keyboard: {taken}"
+        );
+    }
+}
+#[test]
 fn releasing_the_repeating_key_promotes_the_previously_held_one() {
     let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
     let hold = |injector: &mut Injector, key: u32| {
@@ -454,6 +478,7 @@ fn releasing_the_repeating_key_promotes_the_previously_held_one() {
             flags: 0,
             counted: true,
             repeat: Some(0),
+            virtual_key: None,
         });
     };
     let (a, b, c) = (

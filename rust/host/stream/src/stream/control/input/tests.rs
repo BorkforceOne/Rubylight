@@ -2,6 +2,7 @@
 
 use super::*;
 use std::net::UdpSocket;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 
 fn loopback_wake_pair() -> (UdpSocket, Arc<UdpSocket>) {
@@ -21,14 +22,17 @@ fn async_controller_acquire_does_not_block_caller_holds_pad_input_and_wakes_on_c
     let (release_tx, release_rx) = sync_channel(1);
     let mut wait = PadsWait::default();
     let t0 = Instant::now();
+    let finished = Arc::new(AtomicBool::new(false));
+    let worker_finished = finished.clone();
 
     assert!(wait.start_with(t0, wake_tx.clone(), move || {
         let _ = started_tx.send(());
-        let _ = release_rx.recv();
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        worker_finished.store(true, Ordering::Release);
         anyhow::bail!("previous controller still unplugging")
     }));
-    // Caller returned immediately while the worker is still blocked.
-    assert!(t0.elapsed() < Duration::from_millis(250));
+    // The caller returned while the worker is still blocked.
+    assert!(!finished.load(Ordering::Acquire));
     started_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("background acquire started");

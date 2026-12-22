@@ -596,6 +596,9 @@ impl Drop for Harness {
         }
         let weak = self.media.as_ref().map(Arc::downgrade);
         self.media.take();
+        // A WebRTC server the test started left its own hold on the media with the host.
+        let service = self.h.webrtc_service.lock().unwrap().take();
+        drop(service);
         let deadline = Instant::now() + WAIT;
         while weak.as_ref().is_some_and(|w| w.upgrade().is_some()) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));

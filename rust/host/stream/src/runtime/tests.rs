@@ -395,6 +395,84 @@ fn global_close_on_disconnect_waits_for_the_last_streaming_device() {
     assert_eq!(application_finished(&fixture.host), Some(AppStop::Paused));
 }
 
+/// A reconnect ends the device's old stream while its new launch prepares, and the client then
+/// takes a moment to connect: the game is not closed in between.
+#[test]
+fn close_on_disconnect_waits_for_a_device_that_reconnects() {
+    let fixture = Fixture::new();
+    let host = &fixture.host;
+    host.config
+        .write()
+        .unwrap()
+        .values
+        .insert("terminate_on_pause".into(), "true".into());
+    let app = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    *host.current_app.lock().unwrap() =
+        Some(crate::process::launch(host, &app, &Default::default()).unwrap());
+    let client = fixture.client(u32::MAX);
+    let queue = || {
+        let launch = fixture.launch(client.clone(), Role::Stream);
+        drop(host.sessions.lock().unwrap().queue(launch.clone()).unwrap());
+        launch
+    };
+    // A first launch nobody has joined is no connection: when it expires the game stays.
+    let first = queue();
+    assert!(application_finished(host).is_none());
+    host.sessions.lock().unwrap().pending.remove(&first.id);
+    assert!(application_finished(host).is_none());
+
+    let old = fixture.session(client.clone(), Role::Stream);
+    assert!(application_finished(host).is_none());
+    // The new launch replaces the stream the host still had.
+    let next = queue();
+    assert!(old.stopping());
+    assert!(
+        application_finished(host).is_none(),
+        "the game outlives the gap between the two streams"
+    );
+    host.sessions.lock().unwrap().active.remove(&old.launch.id);
+    assert!(application_finished(host).is_none());
+    let stream = host
+        .sessions
+        .lock()
+        .unwrap()
+        .start(next, Default::default())
+        .unwrap();
+    assert!(application_finished(host).is_none());
+
+    // Reconnecting again, it never connects: once the launch is over, the last device has left.
+    let lost = queue();
+    assert!(stream.stopping());
+    assert!(application_finished(host).is_none());
+    host.sessions.lock().unwrap().pending.remove(&lost.id);
+    assert_eq!(application_finished(host), Some(AppStop::Paused));
+}
+
+/// The old stream can take longer to close than a launch waits. The device is told to try again in
+/// a few seconds, and has not left until it had the time to.
+#[test]
+fn close_on_disconnect_waits_for_a_launch_that_was_told_to_try_again() {
+    let fixture = Fixture::new();
+    let host = &fixture.host;
+    host.config
+        .write()
+        .unwrap()
+        .values
+        .insert("terminate_on_pause".into(), "true".into());
+    let app = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    *host.current_app.lock().unwrap() =
+        Some(crate::process::launch(host, &app, &Default::default()).unwrap());
+    let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+    assert!(application_finished(host).is_none());
+    session.stop();
+    let refusal = crate::nvhttp::still_closing(host);
+    assert_eq!(refusal.to_string(), crate::nvhttp::STILL_CLOSING);
+    assert!(application_finished(host).is_none());
+    // It never came back.
+    *host.retry_until.lock().unwrap() = Some(Instant::now());
+    assert_eq!(application_finished(host), Some(AppStop::Paused));
+}
+
 #[test]
 fn terminate_on_pause_does_not_close_a_quick_suspended_game_on_disconnect() {
     let fixture = Fixture::new();

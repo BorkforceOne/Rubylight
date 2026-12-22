@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
+  import SearchField from '../components/SearchField.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Toggle from '../components/Toggle.svelte';
   import LogView from '../components/logs/LogView.svelte';
@@ -81,7 +81,7 @@
     !loaded
       ? null
       : lines.length === 0
-        ? { title: 'The log is empty', text: 'Messages from the host show here as it writes them.' }
+        ? { title: 'The log is empty', text: 'Messages from Rubylight show here as it writes them.' }
         : visible.length === 0
           ? {
               title: filter === 'error' ? 'No errors' : 'No warnings or errors',
@@ -188,66 +188,41 @@
 </script>
 
 <div class="page">
-  <PageHeader title="Logs" subtitle="Messages from the host, updated every second. The latest {MAX_LINES} lines are kept.">
+  <PageHeader title="Logs" subtitle="Messages from Rubylight, updated every second. The latest {MAX_LINES} lines are kept.">
     {#snippet actions()}
       <Button href={api.logs.downloadUrl} icon="download">Download log</Button>
-      <Button href={api.logs.supportBundleUrl} icon="download">Download support bundle</Button>
+      <Button href={api.logs.supportBundleUrl} icon="download"><span class="lead">Download&nbsp;</span><span class="what">support bundle</span></Button>
     {/snippet}
   </PageHeader>
 
   <div class="toolbar">
-    <div class="find">
-      <div class="search">
-        <label class="visually-hidden" for="log-search">Search the log</label>
-        <span class="search-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
-        <input
-          id="log-search"
-          class="input"
-          type="search"
-          placeholder="Search the log"
-          autocomplete="off"
-          spellcheck="false"
-          bind:value={query}
-          oninput={() => (current = null)}
-          onkeydown={searchKeys}
-        />
-      </div>
-      <span class="count num" aria-live="polite">{matchLabel}</span>
+    <div class="search"><SearchField label="Search the log" bind:value={query} onsearch={() => (current = null)} onkeydown={searchKeys} /></div>
+    <!-- The count stays in the page, so the first result is read out too. -->
+    <span class="count num" class:visually-hidden={!pattern} aria-live="polite">{matchLabel}</span>
+    {#if pattern}
       <div class="steps">
         <button class="step" aria-label="Previous match" aria-keyshortcuts="Shift+Enter" title="Previous match (Shift+Enter)" disabled={!hits.total} onclick={() => go(-1)}>
-          <span class="up"><Icon name="chevron" size={15} /></span>
+          <span class="up"><Icon name="chevron" size={18} /></span>
         </button>
         <button class="step" aria-label="Next match" aria-keyshortcuts="Enter" title="Next match (Enter)" disabled={!hits.total} onclick={() => go(1)}>
-          <span class="down"><Icon name="chevron" size={15} /></span>
+          <span class="down"><Icon name="chevron" size={18} /></span>
         </button>
       </div>
-    </div>
-    <div class="level">
-      <label class="visually-hidden" for="log-level">Level</label>
-      <select id="log-level" class="select" bind:value={filter} onchange={() => (current = null)}>
-        <option value="all">All levels</option>
-        <option value="warn">Warnings and errors</option>
-        <option value="error">Errors</option>
-      </select>
-    </div>
-    <div class="live">
-      {#if paused}
-        <Badge>Paused</Badge>
-      {:else if error}
-        <Badge tone="danger">Not updating</Badge>
-      {:else if loaded}
-        <Badge tone="live">Live</Badge>
-      {/if}
-      <Toggle label="Follow latest" bind:checked={follow} />
-    </div>
+    {/if}
+    <select class="select" aria-label="Level" bind:value={filter} onchange={() => (current = null)}>
+      <option value="all">All levels</option>
+      <option value="warn">Warnings and errors</option>
+      <option value="error">Errors</option>
+    </select>
     <div class="controls">
-      <Button size="sm" icon={paused ? 'play' : 'pause'} onclick={() => (paused = !paused)}>{paused ? 'Resume' : 'Pause'}</Button>
-      <Button size="sm" icon={copied ? 'check' : 'copy'} disabled={!visible.length} onclick={copy}>{#if copied}<span>Copied</span>{:else}<span>Copy<span class="extra">{" "}visible lines</span></span>{/if}</Button>
+      <Toggle label="Follow latest" bind:checked={follow} />
+      <Button icon={paused ? 'play' : 'pause'} onclick={() => (paused = !paused)}>{paused ? 'Resume' : 'Pause'}</Button>
+      <Button icon={copied ? 'check' : 'copy'} disabled={!visible.length} title="Copy visible lines" onclick={copy}>{#if copied}<span>Copied</span>{:else}<span>Copy<span class="visually-hidden">{" "}visible lines</span></span>{/if}</Button>
     </div>
   </div>
 
   {#if error}
-    <p class="notice danger" role="alert">Could not read the log: {error}. {paused ? 'Resume updates to try again.' : 'Trying again every second.'}</p>
+    <p class="notice danger" role="alert">Could not read the log: {error.replace(/\.+$/, '')}. {paused ? 'Resume updates to try again.' : 'Trying again every second.'}</p>
   {/if}
 
   <LogView lines={visible} {pattern} {matched} {current} {placeholder} {empty} bind:follow />
@@ -256,81 +231,61 @@
 <style>
   .page {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
     min-width: 0;
   }
-  /* One line on wide screens: find and level on the left, live state and actions on the right.
-     On a phone: search first, then level with the actions, then live state. */
+  /* One line: what to find, how much of it, then what the view does. On a phone each is its own line. */
   .toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-3);
   }
-  .find,
-  .live,
+  .search {
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+  .select {
+    width: auto;
+  }
+  .steps,
   .controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    min-width: 0;
   }
-  .find {
-    flex: 1 1 260px;
-    max-width: 440px;
-  }
-  .live {
+  .controls {
     margin-inline-start: auto;
-    gap: var(--space-3);
   }
-  .search {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-  }
-  .search .input {
-    padding: var(--space-1-5) calc(var(--space-3) - 2px) var(--space-1-5) calc(var(--space-6) - 2px);
-    font-size: var(--text-sm);
-  }
-  .search-icon {
-    position: absolute;
-    left: 9px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    pointer-events: none;
-  }
-  .level .select {
-    width: auto;
-    padding-top: var(--space-1-5);
-    padding-bottom: var(--space-1-5);
-    font-size: var(--text-sm);
-  }
-  .count {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    white-space: nowrap;
+  .controls > :global(:first-child) {
+    margin-inline-end: var(--space-2);
   }
   .steps {
-    display: flex;
-    gap: 2px;
+    gap: 0;
+  }
+  .count {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    white-space: nowrap;
   }
   .step {
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid var(--line-strong);
+    padding: 0;
+    border: 0;
     border-radius: var(--radius);
-    background: var(--panel);
+    background: none;
     color: var(--ink-2);
     cursor: pointer;
   }
   .step:hover:not(:disabled) {
     background: var(--sunken);
+    color: var(--ink);
   }
   .step:disabled {
-    opacity: 0.45;
+    color: var(--muted);
+    opacity: 0.6;
     cursor: default;
   }
   .up {
@@ -339,37 +294,41 @@
   .down {
     transform: rotate(90deg);
   }
-  @media (max-width: 860px) {
-    .find {
-      flex-basis: 100%;
-      max-width: none;
+  .what {
+    display: inline-block;
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
+  @media (max-width: 600px) {
+    /* Both downloads on one line, so the log starts higher. The icon says what they do. */
+    .page > :global(.page-header .button) {
+      padding-inline: var(--space-3);
     }
-    .level {
-      order: 1;
-    }
-    .controls {
-      order: 2;
-    }
-    .live {
-      order: 3;
-      margin-left: 0;
-    }
-    .step {
-      width: 44px;
-      height: var(--control-height);
-    }
-    .search .input,
-    .level .select {
-      min-height: var(--control-height);
-    }
-    /* Read out in full, shown short so the level and both actions share a line. */
-    .extra {
+    .lead {
       position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
+      clip-path: inset(50%);
+    }
+    .what {
+      margin-inline-start: 0;
+    }
+    .what::first-letter {
+      text-transform: uppercase;
+    }
+    .search {
+      flex-basis: 100%;
+    }
+    .select {
+      flex: 1 1 0;
+    }
+    /* The level shares its line with Copy, Follow latest with Pause. */
+    .controls {
+      display: contents;
+    }
+    .controls > :global(:first-child) {
+      order: 1;
+      flex: 1 1 55%;
+    }
+    .controls > :global(:nth-child(2)) {
+      order: 2;
     }
   }
 </style>

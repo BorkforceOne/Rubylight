@@ -184,29 +184,43 @@ const coop = {
       { slot: 3, device: null, name: null, away: false },
     ] }],
 };
+// Wake-on-LAN set up, as Settings reports it, with no adapter address to show.
+const power = {
+  status: true,
+  wake: { revision: 1, primary: 'Ethernet', targets: [
+    // The console names an adapter by its MAC, and no picture shows one: its Windows name stands in its place.
+    { mac: 'Ethernet', kind: 'ethernet', connected: true, route: true, broadcasts: [], state: 'ready',
+      checks: [{ id: 'wake_enabled', state: 'ok' }, { id: 'magic_packet', state: 'ok' }, { id: 'magic_packet_only', state: 'ok' }] },
+  ], system: { sleep: 's3', modern_standby: false, hibernate: true, fast_startup: 'active', shutdown_wake: 'firmware_unknown' } },
+  idle_sleep: { state: 'off', minutes: 0, reason: '', remaining_seconds: 0 },
+  last_sleep: null,
+  fix: { running: false, changes: [], skipped: [], error: null, fast_startup_off_offered: false, last: null },
+};
+
 const coopStreams = [streamOf('tv', 'Living room TV', { width: 3840, height: 2160, fps: 60 }),
   streamOf('deck', 'Steam Deck', { width: 1280, height: 800, fps: 90, hdr: false }),
   streamOf('laptop', 'Laptop', { width: 1920, height: 1080, fps: 60, hdr: false })];
 
-const pairing = { path: '/devices', pending: [pixel], apps: library,
-  boxes: { panel: 'section.panel:has(.ways)', qr: '.way:has(#pair-qr)', ways: '.ways',
-    request: 'form.request', pin: 'form.request input.pin' } };
-const openPanel = (title) => async (page) => {
-  await page.locator(`details:has(> summary .title:text-is("${title}")) > summary`).click();
-};
+/** The smallest section that holds a heading, as a person finds it. */
+const part = (name) => (page) => page.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) }).last();
+const region = (name) => (page) => page.getByRole('region', { name, exact: true });
+/** Opens a fold of the game page by its name. */
+const unfold = (page, name) => page.locator('summary').filter({ has: page.getByRole('heading', { name, exact: true }) }).first().click();
+const unfocus = (page) => page.evaluate(() => document.activeElement?.blur());
+
+const pairing = { path: '/devices?pair=qr', pending: [pixel], apps: library, act: unfocus,
+  boxes: { panel: part('Pair a device'), qr: part('Scan with Nightjar'), ways: part('Pair a device'),
+    request: (page) => page.getByRole('list', { name: 'Waiting for a PIN' }), pin: (page) => page.getByLabel(`PIN shown on ${pixel.name}`) } };
 
 // Each picture: the console page, the mocked state, and the regions to record.
 const scenes = {
-  'home-ready': { path: '/', apps: library, fit: true, boxes: { hero: 'section.hero' } },
+  'home-ready': { path: '/', apps: library, fit: true, boxes: { hero: region('PC status') } },
   home: {
     path: '/', streams: [stream], app: playing, apps: library, fit: true,
-    act: async (page) => {
-      const btn = page.getByRole('button', { name: /Stream details/ });
-      if (await btn.count()) await btn.first().click();
-    },
-    boxes: { hero: 'section.stage, section.hero', shelf: 'section.games' },
+    act: (page) => page.getByRole('button', { name: 'Stream details' }).click(),
+    boxes: { hero: region('Live stream'), shelf: region('Games') },
   },
-  library: { path: '/library', app: playing, apps: library, boxes: { grid: 'ul.grid' } },
+  library: { path: '/library', app: playing, apps: library, boxes: { grid: (page) => page.locator('ul').filter({ has: page.getByRole('link', { name: /Ashen Crown/ }) }).last() } },
   'add-games': {
     path: '/library/import', apps: library, height: 1240,
     act: async (page) => {
@@ -215,30 +229,26 @@ const scenes = {
       }
       await page.evaluate(() => window.scrollTo(0, 0));
     },
-    boxes: { panel: 'section.panel:has(ul.games)', games: 'ul.games' },
+    boxes: { panel: (page) => page.getByRole('main'), games: (page) => page.getByRole('list', { name: 'Installed games' }) },
   },
   game: {
     path: '/library/ashen-crown', app: playing, apps: library, fit: true,
     act: async (page) => {
-      await openPanel('Display')(page);
-      await openPanel('Graphics driver')(page);
+      await unfold(page, 'Display');
+      await unfold(page, 'Graphics driver');
     },
-    boxes: {
-      display: 'section.panel:has(> details > summary .title:text-is("Display"))',
-      video: 'section.panel:has(> details > summary .title:text-is("Video and input"))',
-      radeon: 'section.panel:has(> details > summary .title:text-is("Graphics driver"))',
-      device: 'section.panel:has(> details > summary .title:text-is("Per device"))',
-    },
+    boxes: { display: part('Display'), video: part('Video and input'), radeon: part('Graphics driver'), device: part('Per device') },
   },
   // Pairing, before and after the PIN is typed.
   pair: { ...pairing },
   'pair-pin': {
     ...pairing,
-    act: async (page) => { await page.getByLabel(`PIN shown on ${pixel.name}`).fill('4821'); },
+    act: async (page) => { await page.getByLabel(`PIN shown on ${pixel.name}`).fill('4821'); await unfocus(page); },
   },
   coop: {
-    path: '/', streams: coopStreams, app: `${coopGame} (Co-op)`, apps: library, coop, fit: true,
-    boxes: { card: `section.panel:has(:text-is("${coopGame}"))` },
+    path: '/', streams: coopStreams, app: `${coopGame} (Co-op)`, coop, fit: true,
+    apps: [...library, { ...library.find((item) => item.name === coopGame), uuid: 'turbo-critters-coop', name: `${coopGame} (Co-op)` }],
+    boxes: { card: part(coopGame) },
   },
 };
 
@@ -261,6 +271,7 @@ function answer(scene) {
     if (p === '/api/apps') return { status: true, apps: scene.apps || [] };
     if (p === '/api/library/discovery') return discovery;
     if (p === '/api/radeon') return radeon;
+    if (p === '/api/power') return power;
     if (p === '/api/usb') return { status: true, devices: [] };
     if (p === '/api/coop/sessions') return { sessions: (scene.coop || { sessions: [] }).sessions };
     if (p === '/api/coop') return scene.coop || { ...coop, sessions: [] };
@@ -288,11 +299,10 @@ function answer(scene) {
   };
 }
 
-// The console shows the build version in two places; leave it out so the
-// pictures stay current across releases. The PC's address goes with it.
+// The console shows the build version and the PC's address behind the PC button, on Home and beside the pairing
+// code; leave them out so the pictures stay current across releases and show no address.
 const HIDE_VERSION = `
-  aside .host > .muted, aside .host > .address, aside .host > .version { display: none !important; }
-  .facts .host-address, .facts .host-version { display: none !important; }
+  aside .pc-address, aside .address, aside .version, .host-address, .host-version { display: none !important; }
 `;
 
 async function shoot(browser, base, name, { width, height: frame, scale, file }) {
@@ -321,7 +331,7 @@ async function shoot(browser, base, name, { width, height: frame, scale, file })
     }
     const cover = /^\/api\/apps\/([a-z0-9-]+)\/cover$/.exec(url.pathname);
     if (cover) {
-      const file = path.join(covers, `${cover[1]}.webp`);
+      const file = path.join(covers, `${cover[1].replace(/-coop$/, '')}.webp`);
       if (!fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
       return route.fulfill({ contentType: 'image/webp', body: fs.readFileSync(file) });
     }
@@ -347,9 +357,9 @@ async function shoot(browser, base, name, { width, height: frame, scale, file })
   // them sharp at a tenth of the PNG's size.
   await page.screenshot({ path: path.join(out, file), type: 'jpeg', quality: 92 });
   const boxes = {};
-  for (const [key, selector] of Object.entries(scene.boxes || {})) {
-    const box = await page.locator(selector).first().boundingBox();
-    if (!box) throw new Error(`${name}: ${selector} is not on the page`);
+  for (const [key, find] of Object.entries(scene.boxes || {})) {
+    const box = await find(page).first().boundingBox();
+    if (!box) throw new Error(`${name}: its ${key} is not on the page`);
     boxes[key] = [box.x, box.y, box.x + box.width, box.y + box.height].map((v) => Math.round(v * scale));
   }
   await context.close();
@@ -382,7 +392,8 @@ async function main() {
     // Twice the pixels, so a zoom stays sharp at 1080p.
     const film = { width: 1440, height: 900, scale: 2 };
     const boxes = { scale: film.scale };
-    for (const name of Object.keys(scenes)) {
+    // FILM_SCENES=home,pair takes only those again.
+    for (const name of process.env.FILM_SCENES?.split(',') ?? Object.keys(scenes)) {
       boxes[name] = await shoot(browser, base, name, { ...film, file: path.join('console', `${name}.jpg`) });
     }
     // Screenshot pixels, [left, top, right, bottom], one region per line.

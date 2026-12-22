@@ -213,7 +213,7 @@ pub(super) fn virtual_sink_warning(
     capture_only: bool,
     virtual_sink: bool,
 ) -> Option<&'static str> {
-    (!host_audio && !capture_only && !virtual_sink).then_some("Virtual audio sink unavailable; capturing a physical playback device. Sound may play on the host and surround channels may be lost. Select an installed virtual sink in Audio settings or enable host audio intentionally.")
+    (!host_audio && !capture_only && !virtual_sink).then_some("The virtual audio device is unavailable; capturing a physical playback device. Sound may play on the host and surround channels may be lost. Choose an installed device under Virtual audio device in Settings, Sound & controls on the PC, or let the sound play there on purpose.")
 }
 
 pub(super) fn desired_capture_only(config: &Config, host_audio: bool) -> bool {

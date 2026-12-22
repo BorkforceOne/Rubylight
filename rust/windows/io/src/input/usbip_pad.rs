@@ -173,6 +173,10 @@ impl<D: Device> UsbPad<D> {
     pub(super) fn port(&self) -> u32 {
         self.port
     }
+    /// Whether usbip-win2 still has the device. Nothing brings a broken connection back.
+    pub(super) fn linked(&self) -> bool {
+        self.export.as_ref().is_none_or(|export| export.imported())
+    }
 }
 impl<D: Device> Drop for UsbPad<D> {
     fn drop(&mut self) {
@@ -197,6 +201,15 @@ impl<D: Device> UsbPad<D> {
     pub(super) fn stub() -> Self {
         Self {
             export: None,
+            exe: PathBuf::new(),
+            tcp: String::new(),
+            port: 0,
+        }
+    }
+    /// A pad whose driver never connected or went away.
+    pub(super) fn unlinked(device: D, period: Duration) -> Self {
+        Self {
+            export: Some(Export::listen(device, period).unwrap()),
             exe: PathBuf::new(),
             tcp: String::new(),
             port: 0,

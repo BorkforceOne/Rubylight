@@ -73,13 +73,11 @@
   .check {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1-5);
+    gap: var(--space-2);
+    min-height: var(--control-height);
     font-size: var(--text-sm);
     white-space: nowrap;
     cursor: pointer;
-  }
-  .check input {
-    accent-color: var(--ink-2);
   }
   .remove {
     display: grid;

@@ -3,6 +3,7 @@
   import Field from '../Field.svelte';
   import Icon from '../Icon.svelte';
   import type { Config } from '../../lib/api';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { has, NOT_SETTINGS, toText, type Edits } from './values';
 
   let {
@@ -61,18 +62,19 @@
   }
 </script>
 
-<section class="unknown" aria-labelledby="{uid}-title">
+<section class="unknown" class:adding aria-labelledby="{uid}-title">
   <div class="intro">
-    <h3 id="{uid}-title">Custom settings</h3>
+    <!-- With the form, the fold around it already has this title. -->
+    <h3 id="{uid}-title" class:visually-hidden={adding}>Custom settings</h3>
     <p>Keys from Rubylight's settings file that have no control here. Values are saved as text without surrounding spaces; clear one to remove its key when you save.</p>
   </div>
 
   {#if keys.length}
-    <ul>
+    <ul {@attach keepRowFocus}>
       {#each keys as key, index (key)}
         {@const removed = edits[key] === null}
         {@const marked = has(changes, key)}
-        <li class:marked>
+        <li>
           <Field label="Configuration key" id="{uid}-{key}-key">
             <input id="{uid}-{key}-key" class="input mono" value={key} readonly />
           </Field>
@@ -111,8 +113,6 @@
         </li>
       {/each}
     </ul>
-  {:else if adding}
-    <p class="none">No custom settings.</p>
   {/if}
 
   {#if adding}
@@ -134,12 +134,16 @@
   .unknown {
     display: grid;
     gap: var(--space-3);
-    padding: var(--space-5);
+    padding: var(--space-5) var(--inset);
     border-top: 1px solid var(--line);
     min-width: 0;
   }
   .unknown:first-child {
     border-top: 0;
+  }
+  /* Under the fold's own title, which has its room already. */
+  .adding {
+    padding-top: var(--space-1);
   }
   .intro {
     display: grid;
@@ -156,7 +160,6 @@
     line-height: 1.45;
     max-width: 68ch;
   }
-  .none,
   .state {
     font-size: var(--text-xs);
     color: var(--muted);
@@ -166,22 +169,13 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    overflow: clip;
+    gap: var(--space-3);
   }
   li {
     display: grid;
     grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
     align-items: center;
     gap: var(--space-1) var(--space-3);
-    padding: var(--space-2) var(--space-3);
-  }
-  li + li {
-    border-top: 1px solid var(--line);
-  }
-  li.marked {
-    box-shadow: var(--mark-accent);
   }
   .value {
     display: flex;
@@ -235,7 +229,7 @@
   }
   .add-action {
     /* Line up with the inputs, below the labels. */
-    padding-top: var(--space-5);
+    padding-top: calc(var(--text-sm) * var(--leading) + var(--space-1-5));
   }
   @media (max-width: 620px) {
     li,
@@ -247,11 +241,6 @@
     }
     .add-action {
       padding-top: 0;
-    }
-  }
-  @media (max-width: 520px) {
-    .unknown {
-      padding: var(--space-4);
     }
   }
 </style>

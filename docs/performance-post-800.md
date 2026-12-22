@@ -50,6 +50,27 @@ These eight Windows release trials do **not** establish a latency or smoothness 
 
 Across all steady intervals, 13 of 4,972 (0.26%) for A and 24 of 4,980 (0.48%) for B exceeded one frame period by more than 3 ms. A repeated picture followed by a skipped picture occurred twice on A and 26 times on B. Trial 3B accounted for 25 of those 26 pairs and all 33 waits over 3 ms between acquisition and the host claiming a picture. The reversed block did not reproduce that cluster. Both blocks are included. Neither build needed another keyframe during the steady portion. These headless measurements end at decoder output and cannot establish what reached the viewer's screen.
 
+### Loss and requested keyframes
+
+Two further ABBA blocks used the same Windows builds, stream settings and receiver clock. The first block dropped all video datagrams for 100 ms at 5, 10, 15 and 20 seconds of each 24-second stream. The sender counted the datagrams as sent. The receiver missed seven wire pictures per outage and decoded all 5,622 pictures it received. The continuous-delivery check failed on all four runs for the expected gaps. No other check failed.
+
+| Recovery at decoder output | A | B |
+| --- | ---: | ---: |
+| Outages followed by a new picture on the first keyframe | 8 of 8 | 8 of 8 |
+| Steady keyframes | 8 | 8 |
+| Median gap between distinct pictures across the outage | 159.850 ms | 160.359 ms |
+| Longest such gap | 167.350 ms | 167.845 ms |
+| Steady output intervals over one period plus 3 ms | 13 of 2,447 | 13 of 2,447 |
+| Repeat followed by skip | 1 | 0 |
+
+The gap includes one normal frame period. It spans the last distinct decoded picture before the interruption and the next distinct one. The medians pool eight gaps per build. Recovery was similar on both builds.
+
+In the second block, each 14-second stream requested five keyframes at least 500 ms apart without injecting loss. Each request matched a separate decoded keyframe in its stream. Across all ten requests per build, including those during warm-up, the median and maximum times from request to decoded keyframe were 34.824 and 45.673 ms for A, and 33.730 and 43.930 ms for B.
+
+The host reported a new capture for every request. On A, eight of ten requested keyframes repeated the previous picture's motion barcode and render timestamp. On B, nine of ten did. In all 17 cases the next decoded output showed new motion 1.599 to 3.349 ms later. A successful keyframe request alone does not establish when motion resumed.
+
+Motion was less even for B in this block. After warm-up, A had 14 late intervals out of 1,295 and one repeat followed by a skip. B had 37 out of 1,300 and 32 such pairs. The third run (B) accounted for 29 pairs and 373 waits over 3 ms from acquisition to claim. The other runs had 49, 49 and 45 such waits, respectively. That third run also had the shortest claim-to-output p99 of the four at 11.689 ms. These trials cannot establish a change in display latency.
+
 ## How to repeat the checks
 
 Run these commands from the repository root in an idle checkout. Use pinned release builds, the same power mode and the same CPU set for both revisions. Keep the fixtures, benchmark and compiler options identical. Warm the caches, alternate which revision goes first and record individual runs. The ignored tests print their own units and sample counts.
@@ -65,6 +86,7 @@ python3 tools/dev.py cargo -- run --locked --release -p butterpollo-probes --bin
 * The Workstation test compares a full lookup with a picture-scoped recheck in the same build. Both exercise the temporary journal. The result excludes encoding, IPC and the socket write.
 * The packet probe compares first-frame SHA-256 values between contiguous and vector storage, then times seven batches of at least 250 ms each. Both GF16 paths use the same backend. Compare the fingerprint, packet count and wire bytes against the other revision too. Omit the argument for the original GF8 vector cases or use `--slab` for the GF8 slab cases. The timings exclude capture, the encoder, pacing and UDP.
 * For the loopback row, use isolated release builds, a separate work directory and port, and the [hardware validation procedure](../rust/release/README.md). Run `python rust/release/e2e.py --package <package> --work <isolated-directory> --client <nightjar-cli> --port <isolated-port> --name <run-name> --codec av1 --mode 1920x1080x60 --seconds 24 --skip-first 4 --record --bitrate 50000`. For both builds, set `NIGHTJAR_CLI_GF16=1` on the **test client** before starting to require the GF16 offer. The starting revision needs the same CLI opt-in backported for this comparison. Verify `FEC gf16` in the receiver log. The CLI stops on a missing offer. Unset the variable for its conventional profile. This option leaves the apps and the protocol version unchanged.
+* For the shared-baseline trials, use the same isolated loopback command with `--skip-first 3` and `--motion-at-rate`. Only the outage block sets `BUTTERPOLLO_TEST_SEND_OUTAGE=5000:100:air` on the isolated test host. For the separate request block use `--seconds 14 --recovery 5` in place of `--seconds 24 --motion-at-rate`. Match the request to the decoded picture by wire ID in `frames.csv.idr.csv`. The external timing probe samples the Windows performance counter after the decoder returns each picture and before checking the barcode. The stock CLI timing report alone cannot reproduce those output timestamps.
 * Use the [hardware validation procedure](../rust/release/README.md) for GPU and live-stream tests. Check the decoder's supported hardware before selecting ignored tests. The D3D12 AV1 pipeline probe checks NV12 and P010 plane digests and measures time per displayed frame with up to three in flight. Its seven whole-clip runs measure pipeline throughput. For latency use the joined timing record and identify the final stage actually observed by the receiver.
 * On supported Windows hardware, select `gpu_bench_av1_d3d12_pipeline` in the desktop media library. For AMF, set `BUTTERPOLLO_TEST_FFPROBE` to an independent FFprobe executable and select `changing_pq_metadata_reaches_the_bitstream` and `hlg_and_dolby_vision_8_4_reach_the_bitstream` in `butterpollo-win-graphics`. Run each hardware suite serially and in isolation.
 

@@ -1,6 +1,7 @@
 //! One-time pairing PINs, pending PIN requests, and pairing tray notice formatting.
 
 use anyhow::Result;
+use butterpollo_crypto::pairing::Offer;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -16,6 +17,8 @@ pub struct OneTimePin {
     pub misses: OtpMisses,
     /// The access the owner chose ([`butterpollo_session::state::pairing_access`]).
     pub permission: Option<u32>,
+    /// What it offered when it was shown. Its device never gets more.
+    pub offer: Offer,
 }
 
 /// Wrong one-time PIN answers by device address. Pairing needs no client
@@ -61,22 +64,57 @@ impl OneTimePin {
     pub fn live(&self) -> bool {
         self.created.elapsed() < ONE_TIME_PIN_LIFETIME
     }
+    /// Whether it gives no more than a code with `permission` and `offer`.
+    fn within(&self, permission: Option<u32>, offer: Offer) -> bool {
+        let choice = |chosen: Option<u32>| {
+            chosen.unwrap_or(butterpollo_session::state::LATER_DEVICE_PERMISSION)
+        };
+        choice(self.permission) & !choice(permission) == 0
+            && self.offer.permission & !offer.permission == 0
+            && (offer.approve || !self.offer.approve)
+    }
 }
 
-/// The two one-time PINs: the console's QR code and the PIN typed in Artemis.
-/// Making one never replaces the other, and pairing consumes only the one
-/// that matched.
+/// The one-time PINs: the console's QR code, those it showed before, and the
+/// PIN typed in Artemis. Making a typed one never replaces a QR code's, nor the
+/// other way round, and pairing consumes only the one that matched.
 #[derive(Default)]
 pub struct OneTimePins {
     pub qr: Option<OneTimePin>,
     pub typed: Option<OneTimePin>,
+    /// QR codes shown before `qr`, with fewer rights: their links may be on
+    /// their way to a device, and work until their own time ends.
+    pub earlier: Vec<OneTimePin>,
 }
 impl OneTimePins {
-    /// The live slot whose PIN and passphrase hash with `salt` to `auth`
-    /// (Artemis' `otpauth`), taken out of its slot. Slots that refuse `peer`
+    /// The QR code for a device with `permission` and `offer`: the live one
+    /// with just these while it has `reuse_left`, else one from `make`. A code's
+    /// rights never change, as its link may be sent already. One that gives more
+    /// than is asked for now is withdrawn, one that gives less keeps working.
+    pub fn show_qr(
+        &mut self,
+        permission: Option<u32>,
+        offer: Offer,
+        reuse_left: Duration,
+        make: impl FnOnce() -> OneTimePin,
+    ) -> &OneTimePin {
+        let mut codes = std::mem::take(&mut self.earlier);
+        codes.extend(self.qr.take());
+        codes.retain(OneTimePin::live);
+        let shown = codes
+            .iter()
+            .position(|otp| otp.permission == permission && otp.offer == offer)
+            .map(|at| codes.remove(at))
+            .filter(|otp| otp.created.elapsed() + reuse_left <= ONE_TIME_PIN_LIFETIME);
+        codes.retain(|otp| otp.within(permission, offer));
+        self.earlier = codes;
+        self.qr.insert(shown.unwrap_or_else(make))
+    }
+    /// The live PIN that with its passphrase and `salt` hashes to `auth`
+    /// (Artemis' `otpauth`), taken out. PINs that refuse `peer`
     /// ([`OtpMisses::refuses`]) are not tried. A miss counts a wrong answer
-    /// from `peer` against every slot tried and closes a slot once it is
-    /// spent. Fails when no slot is live or every live slot refuses `peer`.
+    /// from `peer` against every PIN tried and closes one once it is
+    /// spent. Fails when no PIN is live or every live one refuses `peer`.
     pub fn take_matching(
         &mut self,
         auth: &str,
@@ -85,25 +123,29 @@ impl OneTimePins {
     ) -> Result<Option<OneTimePin>> {
         let auth = hex::decode(auth).ok();
         let (mut live, mut tried) = (false, false);
-        for slot in [&mut self.qr, &mut self.typed] {
-            if slot.as_ref().is_some_and(|otp| !otp.live()) {
-                *slot = None;
-            }
-            let Some(otp) = slot.as_ref() else { continue };
+        let mut matches = |otp: &OneTimePin| {
             live = true;
             if otp.misses.refuses(peer) {
-                continue;
+                return false;
             }
             tried = true;
             let expected = butterpollo_crypto::crypto::hash(
                 format!("{}{salt}{}", otp.pin, otp.passphrase).as_bytes(),
             );
-            if auth
-                .as_deref()
+            auth.as_deref()
                 .is_some_and(|auth| butterpollo_crypto::crypto::equal(&expected, auth))
-            {
+        };
+        for slot in [&mut self.qr, &mut self.typed] {
+            if slot.as_ref().is_some_and(|otp| !otp.live()) {
+                *slot = None;
+            }
+            if slot.as_ref().is_some_and(&mut matches) {
                 return Ok(slot.take());
             }
+        }
+        self.earlier.retain(OneTimePin::live);
+        if let Some(at) = self.earlier.iter().position(&mut matches) {
+            return Ok(Some(self.earlier.remove(at)));
         }
         if !live {
             // Used, expired or never shown: `pair` answers 400, which clients
@@ -121,6 +163,8 @@ impl OneTimePins {
                 *slot = None;
             }
         }
+        self.earlier
+            .retain_mut(|otp| otp.misses.refuses(peer) || otp.misses.miss(peer));
         Ok(None)
     }
 }

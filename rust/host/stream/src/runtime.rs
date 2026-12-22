@@ -58,10 +58,19 @@ fn application_finished_with(
     // Asked even with a stream: that one closes the window of the device that came back.
     let awaited = h.game_awaited(streaming);
     let connected = streaming || awaited || h.quick_suspend.suspended();
+    // A device that reconnects ends its old stream before the new one starts. Its launch, prepared
+    // and waiting for it to connect, says it has not left; one that never connects expires. So does
+    // a launch refused for a moment because that old stream still closes.
+    let arriving = !connected
+        && (h.sessions.lock().unwrap().has_stream_session()
+            || h.retry_until
+                .lock()
+                .unwrap()
+                .is_some_and(|until| Instant::now() < until));
     let (scan_for, watch_target, adopted_target) = {
         let mut current = h.current_app.lock().unwrap();
         let app = current.as_mut()?;
-        if app.connection_state(connected) {
+        if !arriving && app.connection_state(connected) {
             return Some(AppStop::Paused);
         }
         (
@@ -210,8 +219,17 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 tracing::warn!(%error, "could not open the administration console");
             }
         }
-        Action::EnterPin | Action::PairDevice | Action::RestoreSettings => {
+        Action::EnterPin
+        | Action::PairDevice
+        | Action::RestoreSettings
+        | Action::CheckUpdates
+        | Action::ShowUpdate => {
+            // The page follows the check and shows its result.
+            if action == Action::CheckUpdates {
+                maintenance::trigger_update(h);
+            }
             let page = match action {
+                Action::CheckUpdates | Action::ShowUpdate => butterpollo_win_io::tray::PAGE_UPDATES,
                 Action::EnterPin => butterpollo_win_io::tray::PAGE_ENTER_PIN,
                 Action::RestoreSettings => butterpollo_win_io::tray::PAGE_BACKUP,
                 _ => butterpollo_win_io::tray::PAGE_PAIR_QR,
@@ -253,7 +271,6 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 butterpollo_win_io::tray::set_live_bitrate(Some(live));
             }
         }
-        Action::CheckUpdates => maintenance::trigger_update(h, true),
         Action::BackupSettings => {
             let h = h.clone();
             tokio::task::spawn_blocking(move || {
@@ -769,7 +786,7 @@ pub async fn maintain(
         {
             settings_version = h.config_version.load(Ordering::Acquire);
             if crate::updater::check_due(&h) {
-                maintenance::trigger_update(&h, false);
+                maintenance::trigger_update(&h);
             }
             update_at = crate::updater::next_deadline(&h);
         }

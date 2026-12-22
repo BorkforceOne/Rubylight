@@ -66,7 +66,7 @@
   .traces {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-3);
+    gap: var(--space-5) var(--space-6);
     margin: 0;
     min-width: 0;
   }
@@ -75,42 +75,24 @@
     align-content: start;
     gap: 2px;
     min-width: 0;
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg);
-    box-shadow: var(--edge);
-    transition: border-color var(--duration-fast) var(--ease-standard);
   }
-  .trace:hover {
-    border-color: var(--line-strong);
-  }
+  .network, .fps { --trace: var(--viz-4); }
+  .bitrate { --trace: var(--viz-1); }
+  .host { --trace: var(--viz-3); }
   dt {
     display: flex;
     align-items: center;
     gap: var(--space-1-5);
     color: var(--ink-2);
     font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
+    font-weight: var(--weight-medium);
   }
   .swatch {
     flex: none;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: var(--ink-2);
-  }
-  .network .swatch,
-  .fps .swatch {
-    background: var(--ok);
-  }
-  .bitrate .swatch {
-    background: var(--focus);
-  }
-  .host .swatch {
-    background: var(--accent-text);
+    background: var(--trace);
   }
   dd {
     margin: 0;
@@ -124,38 +106,24 @@
   }
   .figure strong {
     color: var(--ink);
-    font-family: var(--mono);
-    font-size: var(--text-lg);
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-tight);
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-display);
     line-height: var(--leading-tight);
   }
   .probe-ago {
     margin-inline-start: auto;
-    padding: 1px var(--space-1-5);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: var(--panel);
     color: var(--muted);
     font-size: var(--text-xs);
   }
   .sub {
-    color: var(--ink-2);
+    color: var(--muted);
     font-size: var(--text-xs);
   }
   /* Each trace in its own colour; the baseline stays quiet. */
   .spark {
-    margin-top: var(--space-2);
-  }
-  .network .spark,
-  .fps .spark {
-    --ink-2: var(--ok);
-  }
-  .bitrate .spark {
-    --ink-2: var(--focus);
-  }
-  .host .spark {
-    --ink-2: var(--accent-text);
+    margin-top: var(--space-3);
+    --ink-2: var(--trace);
   }
   /* Old figures step back until the next answer. */
   .stale .figure strong,
@@ -165,22 +133,11 @@
   @media (max-width: 700px) {
     .traces {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--space-2);
-    }
-    .trace {
-      padding: var(--space-3);
+      gap: var(--space-5) var(--space-4);
     }
     /* Three traces in two columns: the last takes the row. */
     .trace:last-child:nth-child(odd) {
       grid-column: 1 / -1;
-    }
-  }
-  @media (max-width: 480px) {
-    .traces {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .trace:last-child:nth-child(odd) {
-      grid-column: auto;
     }
   }
 </style>

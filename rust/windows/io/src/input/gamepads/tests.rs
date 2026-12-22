@@ -393,6 +393,7 @@ fn unchanged_controller_mask_retries_unplug_and_cleans_late_state() {
     pads.remember(PadMemory {
         steam_at_arrival: BTreeMap::from([(0, true)]),
         steam_fallbacks: BTreeSet::from([0]),
+        batteries: BTreeMap::from([(0, (2, 40))]),
     });
     pads.apply(&state(0, 0)).unwrap();
     assert_eq!(pads.memory(), PadMemory::default());
@@ -809,6 +810,147 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
     pads.apply(&state(0, 0)).unwrap();
     assert!(pads.initial_usb_state(0).is_none());
     pads.wait_detach(None);
+}
+
+/// Its connection to usbip-win2 breaks mid-stream: Windows unplugged the pad, and the controller
+/// did nothing until it arrived again.
+#[test]
+fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    pads.test_attach_hook = Some({
+        let asked = std::sync::Arc::clone(&asked);
+        std::sync::Arc::new(move |kind: attach::AttachKind, id: u16| {
+            assert_eq!((kind, id), (attach::AttachKind::Deck, 0));
+            asked.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("no usbip-win2 in a test")
+        })
+    });
+    let deck = butterpollo_input_policy::input_policy::CTYPE_STEAM;
+    pads.arrivals.insert(0, (deck, 0x608));
+    pads.arrivals.insert(1, (deck, 0x608));
+    let held = Event::Controller {
+        id: 0,
+        active: 3,
+        buttons: 0x1000,
+        left_trigger: 9,
+        right_trigger: 0,
+        sticks: [1, 2, 3, 4],
+    };
+    pads.states.insert(0, (held.clone(), Default::default()));
+    let unlinked = || steam_deck_pad::DeckPad::unlinked(Slot::reserve().unwrap());
+    pads.decks.insert(0, unlinked());
+    pads.decks
+        .insert(1, steam_deck_pad::DeckPad::stub(Slot::reserve().unwrap()));
+
+    let start = Instant::now();
+    let check = |n: u32| start + attach::USB_CHECK * n;
+    pads.replace_unlinked_usb_pads(check(0)).unwrap();
+    pads.replace_unlinked_usb_pads(check(1) - Duration::from_millis(1))
+        .unwrap();
+    assert!(pads.decks.contains_key(&0), "one look is not enough");
+    pads.replace_unlinked_usb_pads(check(1)).unwrap();
+    assert!(!pads.decks.contains_key(&0));
+    assert!(
+        pads.active.contains_key(&0),
+        "plays on a virtual pad meanwhile"
+    );
+    assert_eq!(pads.initial_usb_state(0), Some(held));
+    let stops = |pads: &mut Gamepads| {
+        let mut reports = pads.feedback();
+        reports.retain(|report| *report == (0, 4, vec![0; 8]));
+        reports.len()
+    };
+    assert_eq!((stops(&mut pads), stops(&mut pads)), (1, 0), "rumble stops");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !pads.attach_ready() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "asked to attach it again");
+    pads.finish_attaches().unwrap();
+
+    // Attached again, and lost again: like a failed attach until the controller arrives again.
+    pads.deck_failed.clear();
+    pads.retire_vhf_for_usbip(0);
+    pads.decks.insert(0, unlinked());
+    pads.replace_unlinked_usb_pads(check(2)).unwrap();
+    pads.replace_unlinked_usb_pads(check(3)).unwrap();
+    assert!(!pads.decks.contains_key(&0));
+    assert!(pads.deck_failed.contains(&0) && pads.active.contains_key(&0));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert!(pads.decks.contains_key(&1), "a linked pad is left alone");
+    pads.wait_detach(None);
+}
+
+/// Clients report the battery after the arrival and then only when it changes. A pad made after
+/// that report, over USB/IP or once the driver was gone, showed a full one.
+#[test]
+fn a_pad_made_later_shows_the_battery_the_client_reported() {
+    use butterpollo_input_policy::input_policy::VHF_DS4;
+    let _stranded = stranded_slots();
+    let ds4_pads = || {
+        let mut pads = scripted_pads();
+        pads.profile = VHF_DS4;
+        pads.available |= 1 << (VHF_DS4 - 1);
+        pads
+    };
+    let arrival = Event::Arrival {
+        id: 0,
+        kind: 2,
+        capabilities: 0,
+        buttons: 0,
+    };
+    let levels = |pads: &mut Gamepads| -> Vec<(u8, u8)> {
+        let calls = std::mem::take(&mut script(pads).battery_calls);
+        calls
+            .into_iter()
+            .map(|(_, state, level)| (state, level))
+            .collect()
+    };
+    let mut pads = ds4_pads();
+    pads.apply(&arrival).unwrap();
+    assert!(levels(&mut pads).is_empty());
+    pads.apply(&Event::Battery {
+        id: 0,
+        state: 2,
+        percent: 40,
+    })
+    .unwrap();
+    assert_eq!(levels(&mut pads), [(2, 40)]);
+    // After sleep the driver's pad is made again.
+    pads.recreate(0).unwrap();
+    assert_eq!(levels(&mut pads), [(2, 40)]);
+
+    // The driver refused its handle: other pads take over.
+    let mut reopened = ds4_pads();
+    reopened.remember(pads.memory());
+    reopened.apply(&arrival).unwrap();
+    assert_eq!(levels(&mut reopened), [(2, 40)]);
+    // The next controller in the slot does not inherit it.
+    reopened.apply(&state(0, 0)).unwrap();
+    reopened.apply(&arrival).unwrap();
+    assert!(levels(&mut reopened).is_empty());
+
+    // A DualSense finishes attaching over USB/IP.
+    let pad = dualsense_pad::DualSensePad::unlinked(Slot::reserve().unwrap());
+    assert_eq!(pad.battery(), 0x2a, "a new one is full");
+    pads.attaching.insert((attach::AttachKind::DualSense, 0), 1);
+    pads.attaches
+        .lock()
+        .unwrap()
+        .push_back(attach::CompletedAttach {
+            kind: attach::AttachKind::DualSense,
+            id: 0,
+            generation: 1,
+            outcome: attach::AttachOutcome::DualSense(Ok(pad)),
+        });
+    pads.attach_pending
+        .store(true, std::sync::atomic::Ordering::Release);
+    pads.finish_attaches().unwrap();
+    assert_eq!(pads.dualsenses[&0].battery(), 0x04);
 }
 
 #[test]

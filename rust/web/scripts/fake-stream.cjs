@@ -1,23 +1,30 @@
-// A fake host for the play and guest pages' screenshots (scripts/screenshots.cjs, SHOT_STREAM).
+// A fake host for the play and guest pages: their screenshots (scripts/screenshots.cjs, SHOT_STREAM) and
+// their browser tests (Players.browser.cjs).
 // `install` runs in the page before its scripts: it replaces WebSocket and RTCPeerConnection with
 // ones that answer as a host would, so each screen shows without a host, a stream or a network.
-// The picture is a canvas drawn in the page. Nothing here ships: only the screenshot script loads it.
+// The picture is a canvas drawn in the page. Nothing here ships: only those two load it.
 //
 // SHOT_STREAM for /play/: pair (the PIN waits), pair-failed, library, error, stream.
 // For /guest/#<token>: name, waiting, expired, stream.
 //
 // Both pages stop where a person acts, so a shot past that point needs the act:
-//   /play/   library and stream both open on the games. SHOT_KEYS=Enter,Enter plays the game in focus
-//            (the first press puts the keyboard on its tile, the second starts it); only then does
-//            `stream` show the picture. SHOT_SETTLE=3000 lets the stats capsule take its second look.
+//   /play/   library and stream both open on the games. SHOT_KEYS=Enter plays the game in focus; only
+//            then does `stream` show the picture. SHOT_SETTLE=3000 lets the stats capsule take its
+//            second look.
 //            For the dock, start a game by its tile instead, SHOT_CLICK="Hades II" SHOT_HOLD=Escape:
 //            the script clicks, then holds, then presses SHOT_KEYS, and a name with a comma in it
 //            ("Portal 2, running") cannot be clicked that way.
 //   /guest/  waiting and stream open on the name card with "Sam" filled in. SHOT_CLICK=Join sends
 //            the name; only then does the page wait for the host or show the stream.
 
-/** Runs in the page. `state` is SHOT_STREAM, `pad` SHOT_PAD, `stress` SHOT_STRESS. */
-function install({ state, pad, stress = '' }) {
+/**
+ * Runs in the page. `state` is SHOT_STREAM, `pad` SHOT_PAD, `stress` SHOT_STRESS.
+ *
+ * The README's pictures (docs/media/capture_readme.cjs) bring their own content: `games` ({ id, title, running,
+ * cover }, a cover as a data URL), `host` (the PC's name), `picture` (a data URL shown as the stream) in
+ * `size`, `stats` ({ fps, bytesPerSecond, codec }) and `decodes` (the video types the browser says it can play).
+ */
+function install({ state, pad, stress = '', games = null, host = '', picture = '', size = [1920, 1080], stats = {}, decodes = null }) {
   const later = (run, ms = 0) => setTimeout(run, ms);
   const stressTitles = {
     de: [
@@ -41,7 +48,7 @@ function install({ state, pad, stress = '' }) {
       '翡翠回路リマスター',
     ],
   }[stress];
-  const GAMES = [
+  const GAMES = games?.map((g) => ({ artworkAvailable: Boolean(g.cover), running: false, ...g })) ?? [
     { id: 'skybound', title: 'Skybound', artworkAvailable: true, running: true },
     { id: 'ashen', title: 'Ashen Crown', artworkAvailable: true, running: false },
     { id: 'frostline', title: 'Frostline', artworkAvailable: false, running: false },
@@ -55,7 +62,7 @@ function install({ state, pad, stress = '' }) {
     ? 'Wohnzimmer-Streamingrechner'
     : stress === 'cjk'
       ? 'リビングゲーム配信サーバー'
-      : 'Gaming PC';
+      : host || 'Gaming PC';
   const CAPABILITIES = {
     videoModes: [
       { width: 1280, height: 720, frameRates: [30, 60, 120], codecs: ['h264', 'hevc', 'av1'], defaultBitrateKbps: 10000 },
@@ -122,8 +129,8 @@ function install({ state, pad, stress = '' }) {
           return this.say({ type: 'apps', apps: GAMES });
         case 'get-app-artwork': {
           const game = GAMES.find((g) => g.id === message.appId);
-          const data = paint(300, 450, hueOf(game.title), '').toDataURL('image/png').split(',')[1];
-          return this.say({ type: 'app-artwork', appId: message.appId, available: true, mimeType: 'image/png', data });
+          const [head, data] = (game.cover || paint(300, 450, hueOf(game.title), '').toDataURL('image/png')).split(',');
+          return this.say({ type: 'app-artwork', appId: message.appId, available: true, mimeType: head.slice(5, head.indexOf(';')), data });
         }
         case 'start-session':
           if (state === 'starting') return;
@@ -162,9 +169,22 @@ function install({ state, pad, stress = '' }) {
     }
     async setRemoteDescription() {
       // The "game": a painted frame as a real video track, so the page plays a picture.
-      const canvas = paint(1920, 1080, 205, GAMES[0].title);
-      const track = canvas.captureStream(1).getVideoTracks()[0];
+      const canvas = paint(...size, 205, GAMES[0].title);
+      if (picture) await this.show(canvas, picture);
+      const track = canvas.captureStream(picture ? 10 : 1).getVideoTracks()[0];
       later(() => this.ontrack?.({ track, receiver: {} }));
+    }
+    /** Fills the canvas with an image, cropped to fit, and repeats it, because a still canvas sends no frames. */
+    async show(canvas, source) {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      const scale = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+      const width = image.naturalWidth * scale;
+      const height = image.naturalHeight * scale;
+      const draw = () => canvas.getContext('2d').drawImage(image, (canvas.width - width) / 2, (canvas.height - height) * 0.42, width, height);
+      draw();
+      this.repeat = setInterval(draw, 250);
     }
     async createAnswer() {
       return { type: 'answer', sdp: 'v=0\r\na=rtpmap:111 opus/48000/2\r\n' };
@@ -182,18 +202,23 @@ function install({ state, pad, stress = '' }) {
     async getStats() {
       const seconds = performance.now() / 1000;
       return new Map([
-        ['v', { type: 'inbound-rtp', kind: 'video', codecId: 'c', bytesReceived: Math.round(seconds * 2_350_000), framesDecoded: Math.round(seconds * 60), frameWidth: 1920, frameHeight: 1080 }],
-        ['c', { type: 'codec', id: 'c', mimeType: location.pathname.startsWith('/guest/') ? 'video/AV1' : 'video/H265' }],
+        ['v', { type: 'inbound-rtp', kind: 'video', codecId: 'c', bytesReceived: Math.round(seconds * (stats.bytesPerSecond ?? 2_350_000)), framesDecoded: Math.round(seconds * (stats.fps ?? 60)), frameWidth: size[0], frameHeight: size[1] }],
+        ['c', { type: 'codec', id: 'c', mimeType: stats.codec ?? (location.pathname.startsWith('/guest/') ? 'video/AV1' : 'video/H265') }],
         ['p', { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.004, responsesReceived: 3 }],
       ]);
     }
     close() {
+      clearInterval(this.repeat);
       this.connectionState = 'closed';
     }
   }
 
   window.WebSocket = FakeSocket;
   window.RTCPeerConnection = FakePeer;
+  if (decodes) {
+    const real = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
+    RTCRtpReceiver.getCapabilities = (kind) => (kind === 'video' ? { codecs: decodes.map((mimeType) => ({ mimeType })), headerExtensions: [] } : real(kind));
+  }
   // An expired link: the guest port answers 404 to the page's own address.
   if (state === 'expired') window.fetch = async () => ({ status: 404 });
   // A pad in the player's hands: its right stick rests off centre, which moves nothing on the page.

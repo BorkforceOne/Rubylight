@@ -128,9 +128,10 @@
   /** The host's settings, the layer under this device's on the cascade cards; null until they are read. */
   let hostConfig = $state<Record<string, unknown> | null>(null);
   let hostConfigError = $state('');
+  // Open where it is on: it decides whether anything starts on this device.
+  let backgroundOpen = $state(untrack(() => draft.background_stream));
   // Open while the device holds a grant; choosing No access must not snap it shut.
   let foldersOpen = $state(untrack(() => Object.keys(draft.shared_folders).length > 0));
-
 
   function loadHostConfig() {
     hostConfigError = '';
@@ -283,7 +284,14 @@
       failed('Saving the device failed', error, 'danger');
     } finally {
       saving = false;
+      void keepFocus();
     }
+  }
+
+  /** Save and Discard leave with the bar they sit in; the keyboard stays with this device. */
+  async function keepFocus() {
+    await tick();
+    if (document.activeElement === document.body) editorForm?.focus({ preventScroll: true });
   }
 
   async function discard() {
@@ -299,6 +307,7 @@
     cascadeInvalid = false;
     cascadeReset += 1;
     draft = $state.snapshot(saved);
+    void keepFocus();
   }
 
   /** Why Save is off, counted where the user can see it instead of a silently disabled button. */
@@ -315,7 +324,7 @@
   }
 </script>
 
-<form class="editor" bind:this={editorForm} onsubmit={save} aria-label="Edit {client.name}">
+<form class="editor" tabindex="-1" bind:this={editorForm} onsubmit={save} aria-label="Edit {client.name}">
   <section>
     <h3>General</h3>
     <div class="form-grid">
@@ -325,7 +334,7 @@
       <div class="toggle-cell">
         <Toggle
           label="Allow this device to connect"
-          hint="When off, this device cannot connect. Saving with it off disconnects the device."
+          hint="Saving with it off ends this device’s stream. The device stays paired."
           bind:checked={draft.enabled}
         />
       </div>
@@ -533,16 +542,14 @@
   </section>
   </details>
 
-  <details class="override"><summary>Play in the background</summary>
+  <details class="override" bind:open={backgroundOpen}><summary>Play in the background</summary>
   <section>
     <Toggle
       label="Stream in the background"
       hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
     />
-    <p class="note">
-      <BackgroundGameHint />
-    </p>
+    <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>
   </details>
 
@@ -598,6 +605,8 @@
   </section>
   </details>
 
+  <!-- Nothing to save, no bar, as on a game's page. -->
+  {#if hasEdits || saving}
   <footer>
     <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
     <Button disabled={!hasEdits || saving} onclick={discard}>Discard</Button>
@@ -611,26 +620,41 @@
       {/if}
     </span>
   </footer>
+  {/if}
 </form>
 
 <style>
-  .override > summary { padding: var(--space-4) var(--space-5); font-weight: var(--weight-semibold); border-bottom: 1px solid var(--line); }
-  .override[open] > summary { border-bottom: 0; }
   .editor {
     animation: console-fade var(--duration-base) var(--ease-enter);
     display: grid;
     border-top: 1px solid var(--line);
-    background: var(--sunken);
   }
+  .editor:focus { outline: none; }
+  /* The device list, or the save bar, draws the line under the last part. */
+  .override:last-child { border-bottom: 0; }
+  /* Folded parts are rows: the name at the start, the chevron at the end. */
+  .override { border-bottom: 1px solid var(--line); }
+  .override > summary {
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    padding-inline: var(--inset) calc(var(--inset) + var(--space-1));
+    font-weight: var(--weight-semibold);
+    border-radius: 0;
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+  .override > summary::after { margin-inline-start: auto; }
+  .override > summary:hover { background: var(--sunken); }
   section {
     display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4) var(--space-5);
-    border-bottom: 1px solid var(--line);
+    gap: var(--space-4);
+    padding: var(--space-5) var(--inset);
     min-width: 0;
   }
+  .editor > section { border-bottom: 1px solid var(--line); }
+  .override > section { padding-block-start: var(--space-2); }
   h3 {
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
   }
   .note {
     font-size: var(--text-xs);
@@ -650,12 +674,12 @@
   }
   footer {
     position: sticky;
-    bottom: 0;
+    bottom: var(--dock-space, 0px);
     display: flex;
     align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     background: var(--panel);
     /* Sits on the last section's rule; stays visible when the footer sticks. */
     box-shadow: var(--rule-above);
@@ -685,13 +709,6 @@
   @media (max-width: 900px) {
     .command-lists {
       grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @media (max-width: 520px) {
-    section,
-    footer {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
     }
   }
 </style>

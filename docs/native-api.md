@@ -66,7 +66,7 @@ GET /api/native/v1/capabilities
 | `clipboard.image` | while `clipboard_image` is on (the default) | [Image clipboard](#image-clipboard) |
 | `folders` | while the host shares at least one folder | [Shared folders](#shared-folders) |
 | `stream.dvr` | always on a host with Stream DVR (whether the replay buffer runs is in `GET /dvr`) | [Stream DVR](#stream-dvr-streamdvr) |
-| `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Away wake relay](#away-wake-relay-wakerelay) |
+| `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Remote wake relay](#away-wake-relay-wakerelay) |
 | `workstation.workspaces.v1` | only for the verified controller with View streams and an explicit Work control grant | [Workstation workspaces](#workstation-workspaces) |
 | `workstation.control.v1` | only while a real, verified Work provider is registered, for the paired device with a live Work grant (view or control) on its access path; never from a gaming grant or a second screen | [Workstation control](#workstation-control) |
 | `workstation_agent` | for a device with View, Launch or Host control | [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent) |
@@ -92,7 +92,7 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/workstation/apps` | a live Work grant; control for `launch`, `transfer`, `close_window` | Apps |
 | POST | `/workstation/manage` | a live Work grant; control, and `terminal` for `open_terminal` | Manage (processes, peripherals, terminal) |
 | POST | `/workstation/browser` | a live Work control grant | Browser attach grants; the issued token is answered once |
-| GET | `/workstation/agent` | View, Launch or **host control** | `WorkstationAgentStatus` (feature `workstation_agent`, see [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent)) |
+| GET | `/workstation/agent` | View, Launch or **host control**; 403 `forbidden` for a device paired from an invite | `WorkstationAgentStatus` (feature `workstation_agent`, see [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent)) |
 | POST | `/workstation/agent` `{"action": "approve" \| "deny" \| "pause" \| "takeover" \| "reset"}` | Launch + **host control** | Updated `WorkstationAgentStatus`; 400 `invalid_request`, 403 `permission_required` / `host_control_required`, 409 `no_session` / `session_busy`, 503 `temporarily_unavailable` when bridge is not active |
 | GET | `/session` | paired | Session. Details need View or Launch |
 | POST | `/session/disconnect` | View or Launch, owner | Session (now `suspended`) |
@@ -320,7 +320,7 @@ Only asking for the game shares: `/resume`, or a `/launch` of a Resume tile. Any
 
 GuestInvites is `{"links": [{"id", "permission", "created", "expires"}], "friends": [{"uuid", "name", "permission", "until"}], "max_links", "default_seconds"}`; the link itself is answered only once, when it is made. A device paired from an invite holds List and View plus its permission's input, never Launch; its `/launch` or `/resume` may only join a game another device plays, always asks the player, and otherwise fails with "You can only join a game someone is playing on this PC".
 
-SessionGuests is `{"policy", "default_permission", "manage", "you", "owner", "max_guests", "version", "keyboard_mouse", "guests": [{"id", "name", "permission", "streaming", "since", "expires"}], "waiting": [{"id", "name", "seconds_left"}]}`. A permission is `view`, `controller` or `controller-keyboard-mouse`; any other is 422 `invalid_value`. `you` is the caller's own guest id, `keyboard_mouse` the guest holding them (null: the owner), `version` changes with every change, and `since` and `expires` are Unix seconds. An id no longer there is 404 `not_found`. Clients poll it about every 2 s while streaming, only while the feature is listed. When the host ends a guest's stream (kick, block, expiry, the game ending), the device's `/serverinfo` `RustHostLastFailure` says why, for example "The player removed you from the game".
+SessionGuests is `{"policy", "default_permission", "manage", "you", "asking"?, "owner", "max_guests", "version", "keyboard_mouse", "guests": [{"id", "name", "permission", "streaming", "since", "expires"}], "waiting": [{"id", "name", "seconds_left"}]}`. A permission is `view`, `controller` or `controller-keyboard-mouse`; any other is 422 `invalid_value`. `you` is the caller's own guest id, `asking` its own join request while that waits for an answer (host 8.0.2 and later), `keyboard_mouse` the guest holding them (null: the owner), `version` changes with every change, and `since` and `expires` are Unix seconds. An id no longer there is 404 `not_found`. Clients poll it about every 2 s while streaming, only while the feature is listed. When the host ends a guest's stream (kick, block, expiry, the game ending), the device's `/serverinfo` `RustHostLastFailure` says why, for example "The player removed you from the game".
 
 **Couch menu (`session.couch_menu`).** `POST /session/couch-menu` with `{"open": true}` opens the menu the host draws into the caller's own live stream, and `{"open": false}` closes it ([Couch menu](configuration.md#couch-menu)). It is idempotent and answers `{"open"}`, whether the menu is open now. The body takes no other field. Without a live stream of its own the caller gets 409 `no_session`; a stream that can't show the menu (the menu off for it, a stream too small, or its control stream not connected yet) gets 503 `temporarily_unavailable` with the reason. The feature is listed only to a device with View or Launch whose `couch_menu` setting, the host's or its own, is on.
 
@@ -545,7 +545,9 @@ GET /api/native/v1/wake
 - Clients send to every target's MAC and every `broadcasts` address, on top of the serverinfo MAC and their own interfaces' broadcasts. Unknown fields are ignored, and unknown `kind`, `state`, `sleep`, `fast_startup` and `shutdown_wake` values decode as `Unknown`. A client shows a check id it doesn't know by its `state`.
 - The endpoint only reads. NIC settings are changed only with consent, from the installer or the admin console, never through this API.
 
-## Away wake relay (`wake.relay`)
+<a id="away-wake-relay-wakerelay"></a>
+
+## Remote wake relay (`wake.relay`)
 
 Status: served since 6.5 ([design](designs/15-away-wake-relay.md)). Types in `rubylight_native_api::wake_relay`, fixtures `wake_relay.json` and `wake_relay_enrolled.json`. Serverinfo carries `<AwayWakeRelayVersion>1</AwayWakeRelayVersion>` while it is on; a client offers the relay only with both.
 
@@ -753,7 +755,7 @@ The image clipboard is `type=png` on Vibepollo's `/actions/clipboard`, beside `t
 
 Shared folders let a paired device browse folders of the PC, download from them and, with a `write` grant, upload to them. The host's `shared_folders` setting names the folders: a JSON list of `{"id": "games", "name": "Games", "path": "D:\\Games"}`, where `id` is 1 to 64 ASCII letters, digits, `-` or `_` and `path` is a folder on a drive of this PC (no network share, `\\?\` or `\\.\` path, `.`, `..` or stream name). The host lists the feature `folders` while it shares at least one; `folders.mount` (WebDAV) is not served.
 
-A device sees a folder only with a grant for it: `"shared_folders": {"<folder id>": "read" | "write"}` in its `extra` map, set in the console. No `perm` bit or Full control grants a folder, and the File transfer setting isn't needed. `permissions.shared_folders` is `true` when the device holds at least one grant; it is missing from older hosts and then `false`. `/api/clients/update` refuses any other grant value, and `null` clears them; a hand-edited grant it would refuse, such as `"../x"`, grants nothing. Taking a grant away, or a `write` grant back to `read`, disconnects the device, as removing `perm` bits does. The setting and the grant are read on every request and every 250 ms while a transfer runs: dropping either, or pointing the folder's id at another path, ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte.
+A device sees a folder only with a grant for it: `"shared_folders": {"<folder id>": "read" | "write"}` in its `extra` map, set in the console. No `perm` bit, and so no access level such as Everything, grants a folder, and the File transfer setting isn't needed. `permissions.shared_folders` is `true` when the device holds at least one grant; it is missing from older hosts and then `false`. `/api/clients/update` refuses any other grant value, and `null` clears them; a hand-edited grant it would refuse, such as `"../x"`, grants nothing. Taking a grant away, or a `write` grant back to `read`, disconnects the device, as removing `perm` bits does. The setting and the grant are read on every request and every 250 ms while a transfer runs: dropping either, or pointing the folder's id at another path, ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte.
 
 | Method | Path | Needs | Result |
 |---|---|---|---|
@@ -785,7 +787,7 @@ A device sees a folder only with a grant for it: `"shared_folders": {"<folder id
 
 - It is stored per device as `"host_control": true` in that client's `extra` map in the paired state, like `allow_client_commands`. The host reads `true` and `"true"` as on, like the other boolean keys in `extra`; a missing key or anything else means off. That covers new pairings, migrated Vibepollo or Apollo state and old backups, so the flag is off by default.
 - Why not a `perm` bit: bits 24 to 31 are the Apollo-family action group, `Permission` is sent to Artemis, `/api/clients/update` masks `perm` with `0x071f1f00`, and test fixtures and imports use `perm = u32::MAX`. A separate key can't collide with an upstream bit, and an all-ones permission value can't switch it on.
-- Only the admin console can grant it: Devices → device → Other → "Host control: change graphics driver settings, close games, install a Rubylight update and manage guests from this device". `/api/clients/update` accepts only `true`, `false` or `null` for it. Nothing in the pairing flow or on the streaming port can set it.
+- Only the admin console can grant it: Devices → (device) → Settings → Custom permissions → "Host control: change graphics driver settings, quit games, install a Rubylight update and manage guests from this device". `/api/clients/update` accepts only `true`, `false` or `null` for it. Nothing in the pairing flow or on the streaming port can set it.
 - It is required for every `POST /radeon/*` and for `close_game`. Reads never need it.
 - Revoking it takes effect on the next request and doesn't stop the stream (unlike removing `perm` bits). Pending Radeon changes are still restored at session end.
 
@@ -904,7 +906,7 @@ A device with **Approve new devices** or Host control approves a new one from th
 
 Feature `usb` is listed while the host's USB forwarding setting (`usb_forwarding`, off by default) is on and its USB/IP driver (usbip-win2) is installed. The device needs the `usb` permission.
 
-`usb` is a boolean in `permissions`, missing from older hosts and then `false`. Like host control, it is not a `perm` bit, and only the admin console sets it. Unlike host control, turning `allow_usb` off disconnects the device, as removing `perm` bits does. It is `"allow_usb": true` in the device's `extra` map: only a JSON `true`, never a string, a number, a `perm` bit or Full control. `/api/clients/update` accepts `true`, `false` or `null` for it.
+`usb` is a boolean in `permissions`, missing from older hosts and then `false`. Like host control, it is not a `perm` bit, and only the admin console sets it. Unlike host control, turning `allow_usb` off disconnects the device, as removing `perm` bits does. It is `"allow_usb": true` in the device's `extra` map: only a JSON `true`, never a string, a number, a `perm` bit or an access level. `/api/clients/update` accepts `true`, `false` or `null` for it.
 
 | Method | Path | Needs | Result |
 |---|---|---|---|
@@ -927,7 +929,8 @@ Instant replay and recording on the host, without re-encoding: while `dvr_enable
 | GET | `/dvr` | View or Launch | `DvrStatus` |
 | POST | `/dvr/clip` | Launch, the stream's owner | `{}` or `{"duration_secs": 60}`; 200 `ClipSaved` once the file is written, or 409 `dvr_refused` |
 | POST | `/dvr/record` | Launch, the stream's owner | `{"action": "start"}` or `{"action": "stop"}`; 200 `RecordResult` (with `clip` after a stop), or 409 `dvr_refused` |
-| GET | `/dvr/clips?limit=50&cursor=` | View or Launch | `ClipList`, newest first |
+| GET | `/dvr/clips?limit=50&cursor=` | View or Launch; 403 `forbidden` for a device paired from an invite | `ClipList`, newest first |
+| GET | `/dvr/clips/{id}/content` | View or Launch; 403 `forbidden` for a device paired from an invite | The clip's MP4, with `Range` support (feature `stream.dvr.download`); 404 `not_found` for an unknown id |
 | DELETE | `/dvr/clips/{id}` | Host control | 204; 404 `not_found` for an unknown id |
 
 ```json
@@ -941,7 +944,7 @@ Instant replay and recording on the host, without re-encoding: while `dvr_enable
 
 ## Stream Doctor (`stream.doctor_v2`)
 
-Which stage of the host lost the caller's stream time, and the remedies the host can try for this stream only. Nightjar fuses it with its own network, decode and display measurements into one plain-language finding; it reads `GET /stream/doctor` about once a second while its Stream Doctor card is open, and never otherwise. The host computes nothing new for it: `host_stages` is the stutter report the console shows (`stutter`), over the last `window_seconds` (30), and `pipeline_rates` are the console's frame rates of the last second.
+Which stage of the host lost the caller's stream time, and the remedies the host can try for this stream only. Nightjar fuses it with its own network, decode and display measurements into one plain-language finding; it reads `GET /stream/doctor` about once a second while its Stream Doctor card is open, every three seconds while the first page of its Control Center is, and never otherwise. The host computes nothing new for it: `host_stages` is the stutter report the console shows (`stutter`), over the last `window_seconds` (30), and `pipeline_rates` are the console's frame rates of the last second.
 
 ```json
 { "schema_version": 1, "session_active": true, "caller_is_owner": true, "window_seconds": 30,
@@ -954,10 +957,26 @@ Which stage of the host lost the caller's stream time, and the remedies the host
   "active_trials": [ { "trial_id": "t-3", "remedy": "bitrate_stepdown", "applied_value": 36000,
                        "previous_value": 45000, "can_undo": true } ],
   "eligible_remedies": [ { "id": "bitrate_stepdown", "configurable": false, "target_kbps": null,
-                           "reason": "trial_active", "message": "A lower bitrate is already being tried. Undo it first." } ] }
+                           "reason": "trial_active", "message": "A lower bitrate is already being tried. Undo it first." } ],
+  "problems": [ "sound_unavailable" ] }
 ```
 
 The caller's stream is the one its device plays or watches; without one, `session_active` is false and `encoder`, `host_stages` and both lists are empty. `host_stages` is null before the first measured picture, and `dominant_stage` null when too little time was lost to name a stage. A stage is `capture`, `convert`, `encode`, `packetize` or `send` (clients read an unknown one as `unknown`).
+
+`problems` names what the host knows is wrong with this stream right now, the most disruptive first; each is there while its cause lasts, from the same session warnings the console shows, and never carries their text. A host that predates the field leaves it out, and clients ignore a name they do not know.
+
+| `problems` | What is wrong |
+| --- | --- |
+| `picture_stopped` | The capture or the encoder failed and is being restarted |
+| `display_lost` | The display the stream shows went away |
+| `sound_stopped` | The audio worker ended; only a new stream brings sound back |
+| `sound_unavailable` | The host cannot capture its sound, sends silence and retries |
+| `sound_not_connected` | The client's audio ping never reached the host |
+| `controller_driver` | The virtual gamepad driver is missing or refuses the host |
+| `input_not_ready` | The host has no input path for the stream, or not for its controllers yet |
+| `input_blocked` | Windows refuses the injected input (the lock screen, a permission prompt) |
+| `input_not_allowed` | The device sends input its permissions do not allow |
+| `games_on_monitor` | Windows keeps another display as the main one, so games open there |
 
 The remedies are `bitrate_stepdown` and `wifi_keep_awake`. `bitrate_stepdown` lowers the stream's live bitrate by a fifth, never below 500 kbps, capped where a client's `/bitrate` request would be (`max_bitrate`, and the codec's runtime cap: 2 Gbps for PyroWave, 500 Mbps otherwise), so `target_kbps` is what the host applies. The step keeps the launch's FEC share inside the bitrate, so the encoder's own rate moves by the same fifth and an undo gives it back exactly. As a manual change does, the client's bitrate takes over from the host's own bitrate controllers for the rest of the stream, undo included. `wifi_keep_awake` turns on gap-only 4-byte (`RLKA`) video-port keep-awake datagrams at the default 2 ms interval for this stream so aggressive Wi-Fi power saving does not batch frames into stutters; its trial runs independently of `bitrate_stepdown` and refuses with `already_active` when keep-awake is already enabled. `POST /stream/doctor/apply` with `{"action": "apply", "remedy": "bitrate_stepdown"}` (or `"wifi_keep_awake"`) applies it; `{"action": "undo", "remedy": "bitrate_stepdown", "trial_id": "t-3"}` returns to `previous_value`. Trials live in the stream and end with it; nothing is saved. A trial whose bitrate something else changed since (the player, or another client request) has `can_undo` false, and its undo is refused with 422 `not_writable` so that change stays. An undo the host's limit now holds below `previous_value` is refused with 422 `not_writable` (`capped`) and the trial stays; a bitrate that moved between the host reading and setting it is refused the same way (`bitrate_changed`), with nothing changed. Only the stream's owner applies a remedy: a guest reads the snapshot with `caller_is_owner` false and each remedy's `reason` `not_owner`, and a device without Launch reads `permission_required`. Other refusals name `at_minimum`, `trial_active`, `already_active`, `bitrate_unknown`, `no_trial` (422 `invalid_value`) and `unknown_remedy` (422 `invalid_value`).
 
@@ -985,7 +1004,7 @@ Every non-2xx answer has the same body:
 
 | HTTP | `code` | When |
 |---|---|---|
-| 403 | `not_paired` | No TLS client certificate, or the device is unknown or disabled |
+| 403 | `not_paired` | No TLS client certificate, or the device is unknown, switched off, has no permission at all, or was paired from an invite whose time ended. `message` says which; only an unknown device is told to pair |
 | 403 | `permission_required` | List, View or Launch missing, or Approve new devices on a `/pairing` route. `message` names the permission, as `authenticated()` does for the Moonlight endpoints |
 | 403 | `host_control_required` | Radeon write or restore, Close game or Install update without host control |
 | 403 | `file_transfer_disabled` / `forbidden` | Files: the host's File transfer setting is off / the device lacks Upload files or Download files |
@@ -1058,7 +1077,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 | `dvr` | `DvrStatus`, `DvrState`, `DvrReason`, `ClipRequest`, `ClipSaved`, `RecordRequest`, `RecordAction`, `RecordResult`, `ClipSummary`, `ClipKind`, `ClipList` |
 | `power` | `Power`, `Availability`, `PowerRequest`, `PowerAccepted`, `Update` |
 | `pairing` | `PairingRequests`, `PairingRequest`, `PairingApprove`, `PairingDeny`, `PairingApproved` |
-| `doctor` | `DoctorSnapshot`, `EncoderFacts`, `HostStages`, `HostStage`, `StageTimes`, `PipelineRates`, `ActiveTrial`, `EligibleRemedy`, `RemedyId`, `DoctorApplyRequest`, `DoctorAction` |
+| `doctor` | `DoctorSnapshot`, `EncoderFacts`, `HostStages`, `HostStage`, `StageTimes`, `PipelineRates`, `ActiveTrial`, `EligibleRemedy`, `RemedyId`, `HostProblem`, `DoctorApplyRequest`, `DoctorAction` |
 | `quick_suspend` | `QuickSuspendStatus`, `SuspendState`, `QuickSuspendRequest` |
 | `curtain` | `LaunchCurtainSnapshot`, `CurtainPhase`, `CurtainPrompt`, `CurtainDismissRequest` |
 | `hub` | `HubSnapshot`, `HubCapabilitiesSnapshot`, `CoverEntry`, `SyncProfile`, `ProfileScope`, `NetworkMatcher`, `StreamProfileSpec`, `DisplayMatcher`, `InputDeckSummary`, `HostOverrideSummary`, `ProfileWrite`, `ProfileDeleteResult` |

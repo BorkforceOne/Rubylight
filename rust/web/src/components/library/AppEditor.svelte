@@ -33,7 +33,7 @@
   import { session } from '../../lib/session.svelte';
   import { guardNavigation, link, query } from '../../lib/router.svelte';
   import { commandFor, coverKey } from '../../lib/paths';
-  import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
+  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName } from './app';
   import { AppDraft, FLAGS, type FlagKey, type NumberKey } from './draft.svelte';
   import { LAUNCHER_NAMES, deleteMessage, launcherOf } from './selection.svelte';
 
@@ -61,7 +61,7 @@
   } = $props();
 
   const uid = $props.id();
-  /** Where every app's behavior defaults are: All settings › Games, App behavior. */
+  /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
   const draft = new AppDraft(untrack(() => app));
 
@@ -186,7 +186,14 @@
       failed('Saving the app failed', error, 'danger');
     } finally {
       saving = false;
+      void keepFocus();
     }
+  }
+
+  /** Save and Discard leave with the bar they sit in; the keyboard stays with this game. */
+  async function keepFocus() {
+    await tick();
+    if (document.activeElement === document.body) formEl?.focus({ preventScroll: true });
   }
 
   async function discard() {
@@ -200,6 +207,7 @@
     if (!ok) return;
     attemptedSave = false;
     draft.reset(draft.saved);
+    void keepFocus();
   }
 
   // Panels holding a problem open themselves, so a collapsed panel never hides why Save is off.
@@ -287,6 +295,15 @@
     panel?.querySelector<HTMLElement>('button, input, [href]')?.focus({ preventScroll: true });
   }
 
+  /** A cover chosen in this visit: the stage shows it before it is saved. */
+  let coverPreview = $state<string>();
+  // The stage shows the cover being edited. The saved image is all the host can serve.
+  const stageApp = $derived({
+    ...draft.saved,
+    'image-path': draft.cover() === coverPath(draft.saved) ? draft.saved['image-path'] : '',
+    'cover-style': draft.text('cover-style'),
+  } as App);
+
   async function launch() {
     busy = 'launch';
     await launchApp(draft.saved);
@@ -339,7 +356,8 @@
 {/snippet}
 
 {#snippet foldMeta(count: number, invalid = 0)}
-  {#if count > 0 || invalid > 0}<DisclosureMeta customized={count} invalid={invalid} />{/if}
+  {#if count > 0}<span class="own">{count} customized</span>{/if}
+  {#if invalid > 0}<DisclosureMeta invalid={invalid} />{/if}
 {/snippet}
 
 <div class="editor">
@@ -353,9 +371,8 @@
   {:else}
     <GameStudioHeader
       name={savedName || 'Unnamed app'}
-      uuid={draft.saved.uuid}
-      cover={coverPath(draft.saved)}
-      coverStyle={coverStyle(draft.saved)}
+      app={stageApp}
+      src={coverPreview}
       launcher={launcherName}
       status={isRunning ? (status?.paused ? 'paused' : 'running') : null}
       facts={studioFacts(draft.saved)}
@@ -374,31 +391,16 @@
             title={running ? `Quit ${running} first` : draft.changed ? 'Starts on this PC with the saved settings' : 'Starts on this PC (does not start a stream)'}
             onclick={launch}
           >
-            Start on PC
+            Launch on PC
           </Button>
         {/if}
         <Button icon="image" onclick={editCover}>Edit cover</Button>
-      {/snippet}
-      {#snippet aside()}
-        {#if position}
-          <span class="position num" role="status">{reordering ? 'Saving the library order…' : `${position.index + 1} of ${position.count}`}</span>
-          <Button size="sm" disabled={position.index === 0 || busy === 'move' || reordering} onclick={() => move(-1)}>
-            Move earlier
-          </Button>
-          <Button
-            size="sm"
-            disabled={position.index >= position.count - 1 || busy === 'move' || reordering}
-            onclick={() => move(1)}
-          >
-            Move later
-          </Button>
-        {/if}
       {/snippet}
     </GameStudioHeader>
   {/if}
 
 
-  <form class="sections" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
+  <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
     <Panel collapsible id="game-overrides" title="Stream overrides" description={overrides.label} bind:open={overridesOpen}>
       {#if overridesOpen || overridesVisited}
         <GameOverrides {draft} {overrides} {host} {hostError} {loadHost} />
@@ -453,7 +455,7 @@
       </Panel>
 
       <Panel id="cover" title="Cover">
-        <CoverPicker {draft} />
+        <CoverPicker {draft} bind:preview={coverPreview} />
       </Panel>
     </div>
 
@@ -480,7 +482,7 @@
           <CouchSettings {draft} />
         </Panel>
 
-        <Panel collapsible bind:open={devicesOpen} title="Per device" description="This game’s settings on one device: stream preset, frame limit, what to stream, driver preset and game files.">
+        <Panel collapsible bind:open={devicesOpen} title="Per device" description="This game’s settings on one device, such as 60 fps on the TV and 120 on a handheld.">
           {#snippet facts()}{@render foldMeta(customized.devices, devicesProblems)}{/snippet}
           <DeviceOverrides {draft} {host} {hostError} {loadHost} />
         </Panel>
@@ -490,7 +492,7 @@
     <section class="more-group" aria-labelledby="{uid}-advanced-group">
       <h2 class="group-heading" id="{uid}-advanced-group">Commands &amp; advanced</h2>
       <div class="group-list">
-        <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the PC manages this app’s lifecycle and commands.">
+        <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the game starts, keeps running and closes.">
           {#snippet facts()}{@render foldMeta(customized.behavior, behaviorProblems)}{/snippet}
           <div class="toggles">
             {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
@@ -514,9 +516,11 @@
               'Skip global pause and resume commands',
               'Skips the host-wide pause and resume commands configured in Settings.',
             )}
-            <div class="background-game">
+            <div>
               {@render flag('background-stream', 'Stream in the background', 'Play this game while someone uses the PC.')}
-              <p class="note"><BackgroundGameHint /></p>
+              <div class="background-hint">
+                <BackgroundGameHint {host} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
+              </div>
             </div>
           </div>
           <div class="form-grid behaviour-numbers">
@@ -527,21 +531,21 @@
                 aria-describedby="{uid}-terminate-hint"
                 bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
               >
-                <option value="">Use global default</option>
+                <option value="">Use the host setting</option>
                 <option value="on">On</option>
                 <option value="off">Off</option>
               </select>
               <p class="hint" id="{uid}-terminate-hint">
                 On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to
-                resume later. Global default:
-                <a href={APP_BEHAVIOR} use:link>All settings › Games</a>.
+                resume later. Host setting:
+                <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
             </Field>
             <NumberField
               {draft}
               key="exit-timeout"
               label="App shutdown timeout"
-              hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the global default under All settings › Games › App behavior."
+              hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the default in Settings › Games › App behavior."
               placeholder="Default"
               unit="s"
             />
@@ -570,7 +574,7 @@
           collapsible
           bind:open={menuOpen}
           title="Stream menu commands"
-          description="Commands devices can run on this PC from their stream menu and the host menu while this app runs. Each undo runs when the app closes, if its command ran."
+          description="Commands devices can run on this PC from their stream menu or the couch menu while this app runs. Each undo runs when the app closes, if its command ran."
         >
           {#snippet facts()}{@render foldMeta(customized.menu, draft.menuError ? 1 : 0)}{/snippet}
           <div class="prep">
@@ -621,22 +625,20 @@
     {#if !isNew}
       <!-- What happens to the game itself sits in the page; the bar below is only for unsaved changes. -->
       <div class="game-actions">
-        {#if isRunning}
-          <Button variant="danger" icon="power" busy={busy === 'close'} onclick={close}>Quit game</Button>
-        {:else}
-          <Button
-            icon="play"
-            busy={busy === 'launch'}
-            disabled={running !== '' || busy !== ''}
-            title={running
-              ? `Quit ${running} first`
-              : draft.changed
-                ? 'Starts it with the saved settings'
-                : undefined}
-            onclick={launch}
-          >
-            Launch on PC
-          </Button>
+        {#if position}
+          <div class="order">
+            <span class="num" role="status">{reordering ? 'Saving the library order…' : `${position.index + 1} of ${position.count} in the library`}</span>
+            <Button size="sm" disabled={position.index === 0 || busy === 'move' || reordering} onclick={() => move(-1)}>
+              Move earlier
+            </Button>
+            <Button
+              size="sm"
+              disabled={position.index >= position.count - 1 || busy === 'move' || reordering}
+              onclick={() => move(1)}
+            >
+              Move later
+            </Button>
+          </div>
         {/if}
         <Button variant="danger" icon="trash" busy={busy === 'delete'} disabled={saving} onclick={remove}>
           Delete
@@ -663,11 +665,13 @@
   .launch-options > :global(.field), .launch-options > :global(.detached) { margin-top: var(--space-4); }
   .editor {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-6);
     min-width: 0;
   }
   .back {
     justify-self: start;
+    /* Close to the stage it belongs to. */
+    margin-block: calc(var(--space-3) * -1) calc(var(--space-5) * -1);
     min-height: var(--control-height);
     display: inline-flex;
     align-items: center;
@@ -678,71 +682,69 @@
   }
   .back:hover {
     color: var(--ink);
-    text-decoration: underline;
   }
   .back-icon {
     display: inline-flex;
+    /* The chevron's own stroke, not its box, starts at the page's edge. */
+    margin-inline-start: calc(-1 * var(--space-1));
     transform: rotate(180deg);
-  }
-  .position {
-    color: var(--muted);
-    font-size: var(--text-xs);
-    margin-inline-end: 2px;
   }
   .sections :global(#game-overrides > summary) { scroll-margin-block-start: calc(var(--bar-height) + var(--space-3)); }
   .sections {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-6);
     min-width: 0;
+  }
+  .sections:focus {
+    outline: none;
   }
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-    gap: var(--space-4);
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr) max(240px, 31%);
+    gap: var(--space-6) var(--space-5);
   }
-  /* The folded sections sit calmly on the neutral surface with subtle hairline dividers. */
+  /* Side by side, both surfaces end on one line. */
+  .top > :global(.panel) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
   .more {
     display: grid;
-    gap: var(--space-5);
+    gap: var(--space-6);
     min-width: 0;
-    margin-top: var(--space-2);
   }
   .more-group {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-3);
     min-width: 0;
   }
-  .group-heading {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
-    color: var(--muted);
-    padding-bottom: var(--space-1);
-  }
+  /* The folded sections are the rows of one surface. */
   .group-list {
     display: grid;
-    border-top: 1px solid var(--line);
     min-width: 0;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
   }
-  .group-list :global(.disclosure.card) {
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--line);
+  .group-list > :global(.disclosure.card) {
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .group-list > :global(.disclosure.card + .disclosure.card) {
+    border-top: 1px solid var(--line);
+  }
+  .group-list > :global(.disclosure.card:not(:first-child, :last-child) > summary) {
     border-radius: 0;
   }
-  .group-list :global(.disclosure.card > summary) {
-    padding-inline: var(--space-2);
-    margin-inline: calc(-1 * var(--space-2));
-    border-radius: var(--radius);
+  .group-list > :global(.disclosure.card:first-child:not(:last-child) > summary),
+  .group-list > :global(.disclosure.card[open]:first-child > summary) {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
-  .group-list :global(.disclosure.card[open] > summary) {
-    border-bottom-color: transparent;
-    border-radius: var(--radius);
+  .group-list > :global(.disclosure.card:last-child:not(:first-child, [open]) > summary) {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
-  .group-list :global(.disclosure.card > .padded) {
-    padding: var(--space-2) 0 var(--space-5);
+  .own {
+    color: var(--muted);
   }
   .fields {
     display: grid;
@@ -754,10 +756,9 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: var(--space-4) var(--space-5);
   }
-  .background-game .note {
+  .background-hint {
     /* Align the link with the switch hint while keeping it outside the label. */
-    margin-inline-start: calc(var(--space-6) + var(--space-2) + var(--space-3));
-    margin-block-start: var(--space-1);
+    margin-inline-start: calc(44px + var(--space-3));
   }
   .behaviour-numbers {
     margin-top: var(--space-5);
@@ -785,7 +786,21 @@
     justify-content: space-between;
     gap: var(--space-2);
     flex-wrap: wrap;
-    padding-block: var(--space-2);
+  }
+  .order {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--muted);
+  }
+  .order span { margin-inline-end: var(--space-2); }
+  /* A phone: where it stands on a line of its own, then the two moves side by side. */
+  @media (max-width: 520px) {
+    .game-actions { gap: var(--space-4); }
+    .order { width: 100%; }
+    .order span { flex-basis: 100%; margin: 0; }
+    .order > :global(.button) { flex: 1; }
   }
   .bar {
     display: flex;
@@ -793,17 +808,16 @@
     gap: var(--space-2);
     flex-wrap: wrap;
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-lg);
     background: var(--panel);
   }
   .bar.dirty {
     position: sticky;
-    bottom: var(--space-3);
+    bottom: calc(var(--dock-space, 0px) + var(--space-3));
     z-index: var(--z-bar);
-    border-color: var(--line-strong);
     background: var(--panel-raised);
-    box-shadow: var(--shadow-pop);
+    box-shadow: var(--edge), var(--shadow-pop);
   }
   .status {
     font-size: var(--text-xs);
@@ -829,12 +843,11 @@
     }
   }
   @media (max-width: 520px) {
-    .bar,
-    .game-actions {
+    .bar {
       padding: var(--space-3);
     }
     .bar.dirty {
-      bottom: var(--space-2);
+      bottom: calc(var(--dock-space, 0px) + var(--space-2));
     }
   }
 </style>

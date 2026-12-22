@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Rubylight's social card and poster from the local landing page.
+"""Render Rubylight's social card from the local landing page.
 
 Run python3 tools/render_site_og.py [--check]. Requires Node and Playwright
 in rust/web or PLAYWRIGHT_MODULE pointing to a local installation. Use
@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
-OUTPUTS = ("og.png", "poster.jpg")
+CARD = "og.png"
 
 # Use the same Chromium rendering path as tools/site_review.mjs. Only the
 # composition and the short caption differ from the homepage.
@@ -35,8 +35,6 @@ async function render() {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_EXECUTABLE});
   try {
     const page = await browser.newPage({offline: true, colorScheme: 'dark', deviceScaleFactor: 1});
-    const failed = [];
-    page.on('requestfailed', request => failed.push(request.url()));
     await page.goto(pathToFileURL(join(directory, 'index.html')).href);
     await page.evaluate(() => {
       const pick = selector => {
@@ -44,53 +42,38 @@ async function render() {
         if (!element) throw new Error('Missing landing page element: ' + selector);
         return element;
       };
-      const caption = pick('.intro .lead');
-      caption.textContent = 'A free, open-source Windows host for Nightjar and Moonlight.';
       const copy = document.createElement('section');
-      copy.append(pick('.brand'), pick('.intro h1'), caption);
-      document.body.replaceChildren(copy, pick('.devices'));
+      copy.append(pick('.brand'), pick('.hero h1'), pick('.hero .lead'));
+      const photo = pick('.photo');
+      photo.querySelector('img').loading = 'eager';
+      document.body.replaceChildren(copy, photo);
     });
     await page.addStyleTag({content: `
       body {
-        background: var(--studio);
-        width: 100vw;
-        height: 100vh;
+        width: 1200px;
+        height: 630px;
         display: grid;
-        grid-template-columns: 1fr 1.07fr;
+        grid-template-columns: 490px 580px;
         align-items: center;
-        padding: 0 5.5vw;
-        gap: 4vw;
+        gap: 26px;
+        padding-left: 52px;
+        overflow: hidden;
       }
-      .brand { font-size: 3vw; gap: 1.2vw; text-decoration: none; }
-      .brand img { width: 4vw; height: 4vw; }
-      h1 {
-        font-size: 5.85vw;
-        line-height: 1.07;
-        letter-spacing: -.04em;
-        margin-block: 3.4vw 1.6vw;
-        text-wrap: pretty;
-      }
-      .lead { font-size: 2.08vw; line-height: 1.36; max-width: 31ch; }
-      .devices { width: 111%; max-width: none; }
+      .brand { gap: 14px; margin-bottom: 44px; font-size: 34px; text-decoration: none; }
+      .brand img { width: 44px; height: 44px; }
+      h1 { font-size: 58px; line-height: 1.04; letter-spacing: -.04em; }
+      .lead { margin-block: 24px 0; font-size: 24px; line-height: 1.4; }
     `});
-    const [card, poster] = process.argv.slice(3);
-    for (const [width, height, file] of [[1200, 630, card], [1280, 720, poster]]) {
-      await page.setViewportSize({width, height});
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        if (![...document.fonts].some(font => font.family === 'Figtree' && font.status === 'loaded'))
-          throw new Error('The landing page did not load Figtree');
-        await document.querySelector('.brand img').decode();
-        await document.querySelector('.devices').decode();
-        if (document.body.scrollWidth > innerWidth || document.body.scrollHeight > innerHeight)
-          throw new Error('Social card content exceeds the viewport');
-      });
-      if (failed.length) throw new Error('Missing social card assets: ' + failed.join(', '));
-      await page.screenshot({
-        path: join(directory, file),
-        quality: file.endsWith('.jpg') ? 94 : undefined,
-      });
-    }
+    await page.setViewportSize({width: 1200, height: 630});
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      if (![...document.fonts].some(font => font.family === 'Figtree' && font.status === 'loaded'))
+        throw new Error('The landing page did not load Figtree');
+      for (const image of document.images) await image.decode();
+      const copy = document.querySelector('section').getBoundingClientRect();
+      if (copy.top < 0 || copy.bottom > innerHeight) throw new Error('The words do not fit the card');
+    });
+    await page.screenshot({path: join(directory, process.argv[3])});
   } finally {
     await browser.close();
   }
@@ -105,10 +88,9 @@ def render(directory: Path) -> None:
     # overwriting _site. No download links or release data appear on the card.
     for name in ("index.html", "style.css", "tokens.css", "favicon.svg", "redline.webp"):
         shutil.copyfile(SITE / name, directory / name)
-    for font in (ROOT / "client/site/assets").glob("Figtree-*"):
-        shutil.copyfile(font, directory / font.name)
+    shutil.copyfile(ROOT / "rust/web/src/assets/fonts/Figtree.woff2", directory / "Figtree.woff2")
     result = subprocess.run(
-        ["node", "-", str(directory), *OUTPUTS], input=RENDER, text=True, cwd=ROOT / "rust/web"
+        ["node", "-", str(directory), CARD], input=RENDER, text=True, cwd=ROOT / "rust/web"
     )
     if result.returncode:
         raise SystemExit(result.returncode)
@@ -116,23 +98,19 @@ def render(directory: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="compare both files without writing")
+    parser.add_argument("--check", action="store_true", help="compare the card without writing")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="rubylight-social-") as path:
         directory = Path(path)
         render(directory)
-        stale = []
-        for name in OUTPUTS:
-            source, target = directory / name, SITE / name
-            if target.is_file() and source.read_bytes() == target.read_bytes():
-                print(f"site/{name} is current")
-            elif args.check:
-                stale.append(f"site/{name}")
-            else:
-                shutil.copyfile(source, target)
-                print(f"Rendered site/{name}")
-        if stale:
-            raise SystemExit("Out of date: " + ", ".join(stale))
+        source, target = directory / CARD, SITE / CARD
+        if target.is_file() and source.read_bytes() == target.read_bytes():
+            print(f"site/{CARD} is current")
+        elif args.check:
+            raise SystemExit(f"Out of date: site/{CARD}")
+        else:
+            shutil.copyfile(source, target)
+            print(f"Rendered site/{CARD}")
 
 
 if __name__ == "__main__":

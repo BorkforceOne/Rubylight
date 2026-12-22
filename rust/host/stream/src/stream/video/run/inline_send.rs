@@ -260,7 +260,9 @@ impl InlineSender {
                 }
             }
         };
-        let crate::video_send::recovery::Pace { bps, needed, safe } = if recovery_frame {
+        let crate::video_send::recovery::Pace {
+            bps, needed, safe, ..
+        } = if recovery_frame {
             crate::video_send::recovery::recovery_pace_with(
                 ctx.s,
                 self.pacing_config,

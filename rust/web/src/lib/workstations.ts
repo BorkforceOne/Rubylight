@@ -2137,12 +2137,23 @@ export function isOptionalWorkstationCheck(
   return false;
 }
 
+/** What a repair asks of the person at the PC, in one line; empty when it asks nothing. */
+export function repairNeeds(repair: WorkstationRepairAction): string {
+  const needs = [
+    repair.requires_elevation && 'administrator confirmation',
+    repair.requires_sign_out && 'signing out of Windows',
+    repair.requires_restart && 'a Windows restart',
+  ].filter((need): need is string => Boolean(need));
+  const listed = needs.length ? `Needs ${needs.join(needs.length > 2 ? ', ' : ' and ').replace(/, (?=[^,]*$)/, ' and ')}.` : '';
+  return repair.automated === false ? `A manual step. ${listed}`.trim() : listed;
+}
+
 export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRepairGuidance {
   switch (repair.id) {
     case 'configure_applications':
       return {
         note: 'Add at least one approved local Windows .exe application in Rubylight’s Workstation setup below, then save.',
-        actionLabel: 'Open Rubylight Setup',
+        actionLabel: 'Open setup',
         opensSetup: true,
       };
     case 'verify_rdp_listener':

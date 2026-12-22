@@ -41,15 +41,15 @@
     position: relative;
     display: inline-grid;
     flex: none;
-    width: 40px;
-    height: 22px;
+    width: 44px;
+    height: 26px;
   }
   input {
     /* Covers the track (and a larger touch target) so taps reach it. */
     position: absolute;
-    inset: -11px -2px;
-    width: calc(100% + 4px);
-    height: calc(100% + 22px);
+    inset: -9px 0;
+    width: 100%;
+    height: calc(100% + 18px);
     margin: 0;
     opacity: 0;
     cursor: pointer;
@@ -58,8 +58,8 @@
   .track {
     position: relative;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--muted);
-    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    background: var(--control);
     transition:
       background var(--duration-fast),
       border-color var(--duration-fast);
@@ -68,8 +68,8 @@
     position: absolute;
     top: 4px;
     inset-inline-start: 4px;
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: var(--ink-2);
     transition:
@@ -100,5 +100,11 @@
   input:focus-visible + .track {
     outline: var(--focus-width) solid var(--focus);
     outline-offset: 2px;
+  }
+  /* Forced colours take the fills away: the knob and what is on are drawn again. */
+  @media (forced-colors: active) {
+    .thumb { background: ButtonText; }
+    input:checked + .track { background: Highlight; }
+    input:checked + .track .thumb { background: HighlightText; }
   }
 </style>

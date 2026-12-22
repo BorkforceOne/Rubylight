@@ -1,1 +1,1 @@
-- **Clearer Workstation PC checks (#332).** When Windows refuses to open the private desktop, Setup now identifies the failed step and suggests what to check. The host log records a short reason code without account names or file paths.
+- **Workstation checks say what failed.** When Windows refuses to open the private desktop, **Workstations** in the console names the failed step and suggests what to check. The host log records a short reason code without account names or file paths. A missing microphone and a failed audio connection are reported separately.

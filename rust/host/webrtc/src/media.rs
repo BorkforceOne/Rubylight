@@ -91,9 +91,6 @@ impl Pacing {
 #[derive(Clone, Copy, Debug)]
 pub struct TransportOptions {
     pub pacing: Pacing,
-    /// Whether host bitrate adaptation (`bitrate_adaptation != off`) is enabled; when off,
-    /// WebRTC BWE updates leave both the encoded bitrate and automatic WAN pacing unchanged.
-    pub bitrate_adaptation: bool,
     pub video_queue: usize,
     pub audio_queue: usize,
     pub datagram_queue: usize,
@@ -106,7 +103,6 @@ impl Default for TransportOptions {
     fn default() -> Self {
         Self {
             pacing: Pacing::DEFAULT,
-            bitrate_adaptation: true,
             video_queue: DEFAULT_VIDEO_QUEUE,
             audio_queue: DEFAULT_AUDIO_QUEUE,
             datagram_queue: DEFAULT_DATAGRAM_QUEUE,

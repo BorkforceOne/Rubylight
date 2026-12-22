@@ -78,8 +78,7 @@
 
 <div class="devices">
   <p class="hint">
-    Settings for this game on one device, such as 60 fps on the TV and 120 on a handheld. They win over the game’s own
-    settings and the device’s.
+    These win over the game’s own settings and the device’s.
   </p>
 
   {#each listed as device (device)}
@@ -184,7 +183,7 @@
       </div>
       <div class="more">
         <h4>More stream settings</h4>
-        <p class="note">Each card shows who decides: this game on this device, the game, the device, then the host.</p>
+        <p class="note">Left on “Inherit”, a setting follows this game, then the device, then the host.</p>
         {#key draft.resetCount}
           <OverrideCascadeCards
             id="{uid}-{device}-cascade"
@@ -232,16 +231,18 @@
 <style>
   .devices {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
     min-width: 0;
   }
   .device {
     display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    gap: var(--space-4);
     min-width: 0;
+  }
+  /* The fold is the surface: devices are parts of it with a line between them. */
+  .device + .device {
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
   }
   header {
     display: flex;
@@ -250,12 +251,14 @@
     gap: var(--space-2);
   }
   h3 {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
+    font-size: var(--text-md);
+    overflow-wrap: anywhere;
   }
   h4 {
+    margin: 0;
     font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0;
   }
   .files,
   .more {

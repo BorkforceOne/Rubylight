@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
-// Rubylight 7.0's shell: the rail, the command bar above the page, and its live badge.
+// The shell: the rail with Search and this PC, the live badge, and the phone's bars.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
 const server = await createTestServer();
@@ -36,17 +36,20 @@ test('the badge is fed by the shell’s poll, marked so an open console lets the
   assert.match(session, /session\.pending = \[\];\s*session\.live = null;/, 'signing out clears it');
 });
 
-test('Search, the live badge and the theme sit in the command bar, and in the menu on a phone', () => {
+test('Search, the live badge and this PC sit in the rail, and a phone gets a top bar, tabs and a menu', () => {
   const app = source('App.svelte');
-  // One Search and one theme switch at a time: no hidden duplicate for a screen reader or a test to find.
-  assert.match(app, /\{#if compact\}\{@render search\(\)\}\{\/if\}/);
-  assert.match(app, /\{#if compact\}<ThemeSwitch \{theme\} onchange=\{setTheme\} \/>\{\/if\}/);
-  assert.match(app, /\{#if !compact\}[\s\S]*?<div class="bar" role="toolbar" aria-label="Console">[\s\S]*?\{@render search\(\)\}[\s\S]*?<LiveBadge \{badge\} \/>[\s\S]*?<ThemeSwitch/);
   assert.match(app, /matchMedia\('\(max-width: 860px\)'\)/);
-  assert.match(app, /@media \(max-width: 860px\)/, 'the same width as the stylesheet');
-  // The bar scrolls with the page, so a page's own sticky parts keep their offsets.
-  const bar = app.match(/\n  \.bar \{[^}]*\}/)[0];
-  assert.doesNotMatch(bar, /position:/);
+  assert.match(app, /<div class="shell" class:compact /, 'the stylesheet follows the same switch');
+  // One Search at a time, and one place each for the theme and Sign out: no hidden duplicate for
+  // a screen reader or a test to find.
+  assert.equal((app.match(/\{@render search\(\)\}/g) ?? []).length, 2);
+  assert.match(app, /\{#if compact\}\s*<header class="topbar">\s*\{@render brand\(\)\}\s*\{@render search\(\)\}/);
+  assert.match(app, /\{#if !compact\}\s*<div class="brand-row">\{@render brand\(\)\}<\/div>\s*\{@render search\(\)\}/);
+  assert.equal((app.match(/<ThemeSwitch /g) ?? []).length, 1);
+  assert.match(app, /\{#if compact\}\s*<div class="pc-sheet">[^]*?\{@render pcActions\(\)\}[^]*?\{:else\}[^]*?\{#if pcOpen\}<div class="pc-menu" id="pc-menu">\{@render pcActions\(\)\}/);
+  // Home shows the stream itself, so the badge is for every other page.
+  assert.match(app, /\{#if badge && !compact && route\.path !== '\/'\}<LiveBadge \{badge\} \/>\{\/if\}/);
+  assert.match(app, /<nav class="dock" aria-label="Tabs">/);
   const theme = source('components/shell/ThemeSwitch.svelte');
   assert.match(theme, /role="group" aria-label="Theme"/);
   assert.match(theme, /aria-pressed=\{theme === option\.value\}/);

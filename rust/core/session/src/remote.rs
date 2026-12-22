@@ -161,20 +161,6 @@ pub fn project(
         entries,
     }
 }
-pub fn ordered_title(title: &str, count: usize, index: usize) -> String {
-    let bits = (usize::BITS - count.saturating_sub(1).leading_zeros()).max(1);
-    let prefix = (0..bits)
-        .rev()
-        .map(|bit| {
-            if index & (1usize << bit) == 0 {
-                '\u{200b}'
-            } else {
-                '\u{200c}'
-            }
-        })
-        .collect::<String>();
-    format!("{prefix}{title}")
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Confirmation {
@@ -314,14 +300,6 @@ mod tests {
             input.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
             [73, 2147483505]
         );
-        let titles: Vec<_> = ["Z", "A", "M"]
-            .iter()
-            .enumerate()
-            .map(|(i, t)| ordered_title(t, 3, i))
-            .collect();
-        let mut sorted = titles.clone();
-        sorted.sort();
-        assert_eq!(sorted, titles);
     }
     #[test]
     fn confirmations_are_scoped_to_client_action_generation_target_and_expiry() {

@@ -73,12 +73,14 @@ export function readiness(power: PowerStatus): Readiness {
     const text = `${why}, so it cannot tell which adapter devices reach. Open this page from another device to see which adapter it uses.`;
     return { status: 'idle', label: 'Check from another device', tone: 'neutral', text };
   }
-  const name = `the ${adapterKind(target).toLowerCase()} adapter ${target.mac}`;
+  // The address says which one is meant only where this PC has two of a kind.
+  const twin = targets.some((other) => other !== target && other.kind === target.kind);
+  const name = `the ${adapterKind(target).toLowerCase()} adapter${twin ? ` ${target.mac}` : ''}`;
   switch (target.state) {
     case 'ready':
       return { status: 'ready', label: 'Ready', tone: 'ok', text: `Devices can wake this PC through ${name}.` };
     case 'needs_setup':
-      return { status: 'warning', label: 'Needs setup', tone: 'warn', text: `A wake setting of ${name} is off. Apply the changes below to turn it on.` };
+      return { status: 'warning', label: 'Needs setup', tone: 'warn', text: `A wake setting of ${name} is off.` };
     case 'experimental':
       return { status: 'idle', label: 'Depends on Wi-Fi', tone: 'neutral', text: `Devices wake this PC through ${name}. Waking through Wi-Fi depends on the adapter and the access point.` };
     default:

@@ -73,10 +73,9 @@ fn release_metadata(mut release: Value) -> Value {
     release
 }
 
-/// Look for a newer release. `tell` (the tray's "Check for updates")
-/// also reports the result in a notification, even an update already
-/// announced.
-pub fn trigger_update(h: &Shared, tell: bool) {
+/// Look for a newer release. The console's Updates and the tray's menu show the
+/// result; no check puts up a notification.
+pub fn trigger_update(h: &Shared) {
     let support_dir = h.directory.clone();
     tokio::task::spawn_blocking(move || sweep_support_bundles_once(&support_dir));
     let mut state = h.updates.lock().unwrap();
@@ -135,11 +134,11 @@ pub fn trigger_update(h: &Shared, tell: bool) {
                     drop(state);
                     crate::updater::remember_check(&h);
                     tracing::info!(current, latest = ?latest, "release check succeeded");
+                    butterpollo_win_io::tray::show_update(
+                        latest.as_deref().map(|tag| tag.trim_start_matches('v')),
+                    );
                     if let Some(latest) = latest {
                         announce(&h, &latest);
-                        if should_notify_tray_update(tell) {
-                            notify_update(&latest);
-                        }
                         let automatic = h.config.read().unwrap().updates()
                             == butterpollo_config::config::UpdatesMode::Install;
                         if automatic
@@ -151,12 +150,6 @@ pub fn trigger_update(h: &Shared, tell: bool) {
                 }
                 Err(error) => {
                     tracing::warn!(error = %format!("{error:#}"), "release check failed");
-                    if tell {
-                        butterpollo_win_io::tray::notify(
-                            "Update check failed",
-                            "GitHub could not be reached. See Maintenance in the console.",
-                        );
-                    }
                 }
             }
         })
@@ -185,8 +178,7 @@ fn record_check(state: &mut Value, result: &Result<Vec<Value>>) {
         Err(error) => json!(format!("{error:#}")),
     };
 }
-/// Record a newly seen version once and log it; never shows an unsolicited Windows tray balloon
-/// on background checks (the Web Console Maintenance page still shows `update_available` silently).
+/// Record a newly seen version once and log it.
 fn announce(h: &Shared, version: &str) -> bool {
     let mut aliases = h.aliases.lock().unwrap();
     if aliases["root"]["last_notified_version"].as_str() == Some(version) {
@@ -203,19 +195,6 @@ fn announce(h: &Shared, version: &str) -> bool {
     drop(aliases);
     tracing::info!(version, "a newer Rubylight is available");
     true
-}
-/// Only show a Windows tray update balloon on explicit user clicks ("Check for updates").
-fn should_notify_tray_update(tell: bool) -> bool {
-    tell
-}
-fn notify_update(version: &str) {
-    butterpollo_win_io::tray::notify(
-        "Rubylight update",
-        &format!(
-            "Version {} is available. See Maintenance in the console.",
-            version.trim_start_matches('v')
-        ),
-    );
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -321,25 +300,25 @@ fn ensure_display_idle<'a>(h: &'a Shared, verb: &str) -> Result<std::sync::Mutex
     match crate::power_action::idle_or_busy(h) {
         Ok(transition) => Ok(transition),
         Err(Busy::Transition) => {
-            bail!("a stream is starting or stopping; wait before {verb} a baseline")
+            bail!("a stream is starting or stopping; wait before {verb} the display layout")
         }
         Err(Busy::Ending) if crate::display_session::displays_settling() => {
             bail!(DISPLAYS_SETTLING)
         }
         Err(Busy::Work) => {
-            bail!("disconnect Work sessions before {verb} a baseline")
+            bail!("disconnect Work sessions before {verb} the display layout")
         }
         Err(Busy::App(name)) => {
-            bail!("close {name} before {verb} a baseline")
+            bail!("close {name} before {verb} the display layout")
         }
         Err(_) => {
-            bail!("disconnect all streams and remote monitors before {verb} a baseline")
+            bail!("disconnect all streams and remote monitors before {verb} the display layout")
         }
     }
 }
 
 pub fn capture_golden(h: &Shared) -> Result<Value> {
-    let _transition = ensure_display_idle(h, "capturing")?;
+    let _transition = ensure_display_idle(h, "saving")?;
     if butterpollo_win_display::display_recovery::has_pending() {
         bail!(DISPLAYS_SETTLING);
     }
@@ -355,7 +334,7 @@ pub fn capture_golden(h: &Shared) -> Result<Value> {
 }
 pub fn restore_golden(h: &Shared) -> Result<Value> {
     let _transition = ensure_display_idle(h, "restoring")?;
-    let snapshot = baseline(h)?.context("saved display baseline is unavailable")?;
+    let snapshot = baseline(h)?.context("there is no saved display layout; save one first")?;
     snapshot.restore_excluding(&display_exclusions(&h.config.read().unwrap())?)?;
     Ok(json!({"status":true}))
 }
@@ -554,10 +533,8 @@ mod tests {
     }
 
     #[test]
-    fn background_update_checks_record_without_tray_balloon_unless_user_requested() {
+    fn a_newer_release_is_recorded_once() {
         let f = crate::state::test_support::Fixture::new();
-        assert!(!should_notify_tray_update(false));
-        assert!(should_notify_tray_update(true));
         assert!(announce(&f.host, "v8.0.1"));
         assert!(!announce(&f.host, "v8.0.1"));
         assert_eq!(

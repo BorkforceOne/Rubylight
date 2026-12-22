@@ -46,8 +46,8 @@ export function gameStep(access: GameAccess | null, apps: App[] | null): GameSte
       };
     case 'disabled':
       return {
-        heading: 'Your devices are disabled',
-        copy: 'Enable a trusted device in Devices, then check its game access.',
+        heading: 'Your devices are switched off',
+        copy: 'In Devices, open the settings of a device you trust and turn on Allow this device to connect.',
         action: 'Open Devices', href: '/devices?view=paired',
       };
     case 'restricted':
@@ -66,7 +66,7 @@ export function gameStep(access: GameAccess | null, apps: App[] | null): GameSte
   if (apps && !apps.some((app) => !app['not-installed'])) {
     return {
       heading: apps.length ? 'No installed games' : 'Your library is empty',
-      copy: 'Check your launchers or add an app to appear on your paired device.',
+      copy: 'Install a game on this PC or add one in Games. It then shows on your paired device.',
       action: 'Open Games', href: '/library',
     };
   }

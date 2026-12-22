@@ -9,7 +9,7 @@
   let includeDump = $state(false);
 </script>
 
-<Panel title="Support bundle" level={3} description="Rubylight’s logs and diagnostics in one file, for a bug report. Addresses, user and device names and game titles are replaced by marks such as [lan-ip] or [app-1].">
+<Panel id="support" title="Support bundle" description="Rubylight’s logs, setup’s log and diagnostics in one file, for a bug report. Addresses, user and device names and game titles are replaced by marks such as [lan‑ip] or [app‑1].">
   <div class="stack">
     <Toggle
       label="Include the crash memory dump"

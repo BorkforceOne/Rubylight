@@ -691,7 +691,8 @@ Copyright (c) 2023-2024, VideoLAN, dav1d authors, and Internet Security Research
 BSD 2-Clause; the full license text is third-party/licenses/rav1d-COPYING.txt.
 On 2026-12-22 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight)
 vendored the 1.1.0 production sources in client/protocol/vendor/rav1d. The portable
-CDEF filter borrows only the top and bottom pixels it uses at the left picture edge.
+CDEF filter borrows only the top and bottom pixels it uses at the left picture edge. On
+iPhone, iPad and Apple TV its functions keep no C names, so FFmpeg runs the dav1d linked beside it.
 
 libde265
 
@@ -744,7 +745,8 @@ These components ship with their license texts beside them:
 - AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): text in
   client/app/src/main/assets/NOTICE-FSR1.txt.
 - Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors):
-  text in client/app/src/main/assets/Figtree-OFL.txt.
+  text in client/app/src/main/assets/Figtree-OFL.txt and, for the web console and the browser
+  players, in rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them.
 - dav1d (BSD-2-Clause), linked by the desktop FFmpeg builds: its COPYING is copied into
   desktop packages as licenses-dav1d/COPYING by
   client/protocol/desktop-media/ffmpeg-decode-only.sh, and as licenses/dav1d/COPYING by

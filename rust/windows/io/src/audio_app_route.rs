@@ -40,8 +40,8 @@ mod watcher;
 use policy::{App, Apps, Journal, Windows, journal_generation, load, same_program, save};
 #[cfg(test)]
 use policy::{FactoryVtbl, Starts, path, refusal};
-pub use sessions::OnThePc;
 use sessions::{MMDEVAPI, RENDER_INTERFACE, active_sessions, endpoint_id, plays_elsewhere};
+pub use sessions::{OnThePc, Player, players_on};
 use watcher::watch;
 #[cfg(test)]
 use watcher::{Reported, SILENT_FOR, SWEEP, WATCH, waits_still, watch_starts};
@@ -508,11 +508,12 @@ impl AppRoute {
         let configured = config.get("virtual_sink", "");
         let sink = if configured.is_empty() {
             available.iter().find(|endpoint| endpoint.virtual_sink).context(
-                "there is no virtual playback device: install Steam Streaming Speakers or set a virtual sink in Audio settings",
+                "there is no virtual playback device: install Steam Streaming Speakers or choose a Virtual audio device in Settings, Sound & controls",
             )?
         } else {
-            crate::audio_route::find(&available, configured)
-                .context("the virtual sink set in Audio settings is unavailable")?
+            crate::audio_route::find(&available, configured).context(
+                "the Virtual audio device chosen in Settings, Sound & controls is unavailable",
+            )?
         };
         let exe = crate::process::image_path(pid)
             .context("the game's program can't be read")?

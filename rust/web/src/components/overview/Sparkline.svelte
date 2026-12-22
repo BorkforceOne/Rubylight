@@ -121,6 +121,12 @@
   onDestroy(clearScrub);
 </script>
 
+<!-- Two round caps, not a circle: the drawing is stretched to its box, and only strokes keep their shape. -->
+{#snippet tip([x, y]: readonly [number, number])}
+  <path class="tip" d="M{x} {y}h0.01" vector-effect="non-scaling-stroke" />
+  <path class="tip hole" d="M{x} {y}h0.01" vector-effect="non-scaling-stroke" />
+{/snippet}
+
 <svg
   viewBox="0 0 {width} {height}"
   preserveAspectRatio="none"
@@ -150,9 +156,9 @@
       y2={height - 1}
       vector-effect="non-scaling-stroke"
     />
-    <circle class="tip" cx={hoveredPoint[0]} cy={hoveredPoint[1]} r="2.8" vector-effect="non-scaling-stroke" />
+    {@render tip(hoveredPoint)}
   {:else if lastPoint}
-    <circle class="tip" cx={lastPoint[0]} cy={lastPoint[1]} r="2.4" vector-effect="non-scaling-stroke" />
+    {@render tip(lastPoint)}
   {/if}
 </svg>
 
@@ -196,9 +202,14 @@
     stroke-linejoin: round;
     stroke-linecap: round;
   }
-  circle.tip {
-    fill: var(--panel);
+  .tip {
+    fill: none;
     stroke: var(--ink-2);
-    stroke-width: 2;
+    stroke-width: 8;
+    stroke-linecap: round;
+  }
+  .hole {
+    stroke: var(--panel);
+    stroke-width: 4;
   }
 </style>

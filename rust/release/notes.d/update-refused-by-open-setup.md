@@ -1,0 +1,1 @@
+- **An update that another setup window blocks now says so.** The console names the reason. It used to show only an exit code and that the earlier update didn't report completion.

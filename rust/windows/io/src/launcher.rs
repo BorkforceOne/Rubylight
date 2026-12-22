@@ -190,7 +190,7 @@ fn service_profile() -> Result<Option<PathBuf>> {
         let stopped = || {
             // Windows refuses to start a disabled service.
             anyhow::anyhow!(if config.start_type == ServiceStartType::Disabled {
-                "The Rubylight service is disabled. In Windows Services, open Rubylight, set its startup type to Automatic and choose Start. Then open Rubylight again."
+                "The Rubylight service is disabled. In Windows Services, open Rubylight, set its startup type to Automatic, choose Apply, then Start. Then open Rubylight again."
             } else {
                 "The Rubylight service is stopped. Start Rubylight in Windows Services, then open Rubylight again."
             })

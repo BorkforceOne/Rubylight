@@ -236,11 +236,6 @@ impl Engine {
         std::mem::take(&mut self.frame_wire_bytes)
     }
 
-    /// Current bounded video bitrate target (kbps) from the TWCC BWE controller.
-    pub fn bwe_target_kbps(&self) -> u32 {
-        self.bwe.target_kbps()
-    }
-
     /// Remote address of the selected ICE media path, once outbound media has used it.
     pub fn media_destination(&self) -> Option<SocketAddr> {
         self.media_destination

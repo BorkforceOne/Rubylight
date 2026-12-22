@@ -47,6 +47,9 @@ pub struct GuestView {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct WaitingView {
     pub id: u32,
+    /// The asking device's uuid, to tell a device which request is its own; never sent.
+    #[serde(skip)]
+    pub device: String,
     pub name: String,
     pub seconds_left: u64,
 }

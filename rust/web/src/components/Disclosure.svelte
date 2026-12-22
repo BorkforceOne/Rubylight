@@ -70,7 +70,7 @@
   }
   .card {
     background: var(--panel);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-lg);
   }
   .card > summary {
@@ -79,7 +79,7 @@
     align-items: center;
     column-gap: var(--space-4);
     row-gap: 3px;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-4) var(--inset);
     border-radius: var(--radius-lg);
     transition: background var(--duration-fast);
   }
@@ -92,8 +92,14 @@
     grid-row: 1 / span 2;
     margin-inline-end: var(--space-1);
   }
+  /* A fold inside another surface is a row of it, not a card on a card. */
+  :global(.surface) .card,
+  :global(.disclosure.card) .card {
+    border-radius: var(--radius);
+    background: var(--sunken);
+    box-shadow: none;
+  }
   .card[open] > summary {
-    border-bottom: 1px solid var(--line);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
   .head {
@@ -107,7 +113,7 @@
   /* The same heading as a panel's title, whatever the level. */
   .title {
     font-family: var(--font-display);
-    font-size: var(--text);
+    font-size: var(--text-md);
     font-weight: var(--weight-bold);
     letter-spacing: var(--tracking-tight);
     line-height: var(--leading-tight);
@@ -120,11 +126,13 @@
   }
   .description {
     grid-column: 1;
+    max-width: 70ch;
     font-size: var(--text-sm);
     color: var(--muted);
+    text-wrap: pretty;
   }
   .padded {
-    padding: var(--space-4);
+    padding: var(--space-1) var(--inset) var(--inset);
   }
   /* A short fold in running content: its label and chevron, a 44 px target
      that takes no more room than its line. */

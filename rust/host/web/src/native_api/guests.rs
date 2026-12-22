@@ -35,11 +35,17 @@ pub(crate) fn project(view: View, client: &Client, manage: bool) -> SessionGuest
         .iter()
         .find(|g| g.device == device)
         .map(|g| g.id);
+    let asking = view
+        .waiting
+        .iter()
+        .find(|r| r.device == device)
+        .map(|r| r.id);
     SessionGuests {
         policy: view.policy.as_str().into(),
         default_permission: view.default_permission.as_str().into(),
         manage,
         you,
+        asking,
         owner: view.owner_name,
         max_guests: u32::try_from(view.max_guests).unwrap_or(u32::MAX),
         version: view.version,
@@ -350,4 +356,47 @@ pub async fn revoke_invite(
     .await
     .map_err(|_| Failure::new(ErrorCode::Internal, "Taking the invite back failed."))??;
     Ok(json(StatusCode::OK, &view))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_session::multiclient::JoinPolicy;
+    use butterpollo_stream::multiclient::WaitingView;
+
+    #[test]
+    fn a_device_that_asked_to_join_learns_which_request_is_its_own() {
+        let view = View {
+            policy: JoinPolicy::Ask,
+            default_permission: Permission::Controller,
+            owner: Some("TV".into()),
+            owner_name: Some("Living room TV".into()),
+            max_guests: 4,
+            version: 1,
+            keyboard_mouse: None,
+            guests: Vec::new(),
+            waiting: vec![WaitingView {
+                id: 3,
+                device: "TABLET".into(),
+                name: "Tablet".into(),
+                seconds_left: 40,
+            }],
+        };
+        let seen_by = |uuid: &str| {
+            let client = Client {
+                name: String::new(),
+                cert: String::new(),
+                uuid: uuid.into(),
+                perm: 0,
+                enabled: true,
+                extra: Default::default(),
+            };
+            project(view.clone(), &client, false)
+        };
+        assert_eq!(seen_by("TABLET").asking, Some(3));
+        let other = seen_by("PHONE");
+        assert_eq!((other.asking, other.waiting.len()), (None, 1));
+        let sent = serde_json::to_string(&seen_by("TABLET")).unwrap();
+        assert!(!sent.contains("TABLET"), "the uuid stays here: {sent}");
+    }
 }

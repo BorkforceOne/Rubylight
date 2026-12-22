@@ -105,12 +105,6 @@ pub fn game_grids_url(game: u64) -> String {
     format!("{API}/grids/game/{game}?{GRID_FILTER}")
 }
 
-/// Broader portrait/square grids (`660x930`, `342x482`, `512x512`) of a SteamGridDB game when
-/// 600x900 returns empty.
-pub fn game_grids_fallback_url(game: u64) -> String {
-    format!("{API}/grids/game/{game}?{FALLBACK_GRID_FILTER}")
-}
-
 /// Unfiltered static grids of a SteamGridDB game (caller selects portrait/square grids via
 /// [`best_portrait_grid`]).
 pub fn game_grids_any_url(game: u64) -> String {
@@ -552,7 +546,6 @@ mod tests {
 
     #[test]
     fn fallback_grid_urls_and_portrait_filter_work_for_non_600x900_covers() {
-        assert!(game_grids_fallback_url(42).contains("dimensions=660x930,342x482,512x512&"));
         assert!(steam_grids_fallback_url(570).contains("dimensions=660x930,342x482,512x512&"));
         assert!(!game_grids_any_url(42).contains("dimensions="));
         let body = br#"{"success":true,"data":[
