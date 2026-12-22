@@ -141,7 +141,8 @@ Add `pub const RUBYLIGHT_71_CONTROL_IDS: RangeInclusive<u16> = 0x5550..=0x555F;`
 | `0x5555` | `copilot::COPILOT_MESSAGE_TYPE` | W3 co-pilot | Bidirectional | Reliable | Join, leave and state of a co-pilot: a second device's controller merged into an existing player slot. |
 | `0x5556` | `access::ACCESS_UPDATE_MESSAGE_TYPE` | W5 expiring access | Host → Client | Reliable | `{remaining_s: u32 (0 = permanent), grants: u32, warning: u8 (none, five_minutes, one_minute, ended)}`. |
 | `0x5557` | `glass_clock::GLASS_CLOCK_MESSAGE_TYPE` | W4 glass clock | Client → Host | Unreliable, 1 Hz | Client on-glass present samples (p50/p95 decode-to-glass, unshown count, estimate flag) so host statistics show the whole path. |
-| `0x5558..=0x555F` | *(Reserved in `RESERVED_CONTROL_IDS`)* | Headroom | — | — | Asserted unused in `ids.rs::tests::reserved_ids_stay_free`. |
+| `0x5559` *(in code)* | `motion_cover::MOTION_COVER_MESSAGE_TYPE` | Motion cover | Bidirectional | Request reliable, moves unreliable | One camera move (a homography, 16 bytes) per picture, the last six with every frame, so a client that lost pictures keeps the last whole one moving. |
+| `0x5558`, `0x555A..=0x555F` | *(no message yet)* | Headroom | — | — | `ids.rs::tests::rubylight_71_ids_stay_in_their_range` names the ids in use. |
 
 ### 10.2 Video Header Bits & Input Magics
 
@@ -172,6 +173,7 @@ All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`
 | W4 all monitors | `AllMonitorsVersion` | `1` | *(none)* | Launch `rlCaptureAll=1` (desktop streams only; refused with an app) |
 | W4 match window | *(reuses `0x5532` reconfigure + `DisplayScaleVersion`)* | — | — | None |
 | W5 expiring access | *(via native `session.access`)* | — | `a=x-rl-control:0x5556` | Launch `rlAccessNotice=1` |
+| Motion cover | `MotionCoverVersion` *(in code)* | `1` | `a=x-rl-control:0x5559` *(in code)* | Launch `rlMotionCover=1` *(in code)* |
 | W5 Request Access | `RequestAccessVersion` | `1` | *(none)* | HTTPS routes in §10.5 |
 
 ### 10.4 Native API v1 Features & Routes (`client/protocol/native-api/src/`, `rust/host/web/src/native_api/`)
