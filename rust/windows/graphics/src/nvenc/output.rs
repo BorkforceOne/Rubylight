@@ -586,7 +586,13 @@ impl Session {
     /// output fence, through `drain_event` set when the fence reaches the
     /// frame's value, or on the completion event the driver signals for its
     /// slot. A slot whose event an earlier wait consumed has no handle left.
+    /// A completion event of a lost D3D11 device never comes, so one wait ends
+    /// after [`LOSS_CHECK`] and the caller's next collect sees the loss.
     pub(super) fn wait_oldest(&mut self, timeout: Duration) -> Result<drain::DrainWait> {
+        let timeout = match self.probe {
+            Some(_) => timeout.min(lost::LOSS_CHECK),
+            None => timeout,
+        };
         let Some(pending) = self.pending.front() else {
             return Ok(drain::DrainWait::Unavailable);
         };

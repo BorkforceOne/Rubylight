@@ -300,6 +300,7 @@ impl Encoder {
             config.chroma_packing,
             &tuning,
         )?;
+        session.watch_device(lost::probe(converter.as_deref(), &gpu));
         // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
         // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
         let actual_av1_8_to_10 = session.av1_nv12.is_some();
@@ -345,6 +346,7 @@ impl Encoder {
             source: None,
             luminance: [100., 1.],
             overlay: None,
+            limit_notice: Default::default(),
             warnings: warnings.clone(),
             dynamic: None,
             stats: None,
@@ -722,7 +724,13 @@ impl Encoder {
         if !self.session.pending.is_empty() {
             self.session.collect()?;
         }
-        let clamped = bitrate.min(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS);
+        let clamped = bitrate.min(self.session.rate_limit);
+        self.limit_notice.update(
+            bitrate,
+            self.session.rate_limit,
+            self.config.codec,
+            self.warnings.as_ref(),
+        );
         match self.session.apply_bitrate(bitrate, true)? {
             BitrateOutcome::Applied => {
                 if !self.session.cap_refused && std::mem::take(&mut self.cap_warned) {

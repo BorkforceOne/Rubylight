@@ -110,11 +110,12 @@ pub(super) fn configure_rate_control(
     }
 
     let rate_control = session.rate_control;
+    let limit = session.rate_limit;
     let frame_interval_p = session.config.frameIntervalP;
     let rc = &mut session.config.rcParams;
     rc.version = session.api.structure(1, false);
     rc.averageBitRate = session.stream.bitrate_kbps * 1000;
-    rc.maxBitRate = rate_control.max_bitrate(rc.averageBitRate);
+    rc.maxBitRate = peak_bitrate(rate_control, rc.averageBitRate, limit);
     // Target quality is VBR-only and the console specifies whole QP steps.
     // Clear both parts of any fractional target inherited from the preset.
     (rc.rateControlMode, rc.targetQuality) = match rate_control {
@@ -173,6 +174,15 @@ pub(super) fn configure_rate_control(
     }
 }
 
+/// The peak of an `average` in bits per second, never above the most the codec
+/// allows (`limit`, in Kbps), which the average is within already.
+fn peak_bitrate(rate_control: RateControl, average: u32, limit: u32) -> u32 {
+    rate_control
+        .max_bitrate(average)
+        .min(limit.saturating_mul(1000))
+        .max(average)
+}
+
 /// Update rate-control fields in `config` for a bitrate/VBV reconfigure while
 /// preserving single-frame low-latency invariants (`vbvInitialDelay ==
 /// vbvBufferSize`, `lowDelayKeyFrameScale == 1`, zero lookahead, zero reorder).
@@ -180,11 +190,12 @@ pub(super) fn apply_rc_reconfigure(
     config: &mut NV_ENC_CONFIG,
     rate_control: RateControl,
     bitrate: u32,
+    limit: u32,
     vbv: u32,
 ) {
     let rc = &mut config.rcParams;
     rc.averageBitRate = bitrate;
-    rc.maxBitRate = rate_control.max_bitrate(bitrate);
+    rc.maxBitRate = peak_bitrate(rate_control, bitrate, limit);
     rc.vbvBufferSize = vbv;
     if vbv > 0 {
         rc.vbvInitialDelay = vbv;

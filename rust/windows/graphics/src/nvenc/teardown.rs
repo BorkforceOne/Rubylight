@@ -98,7 +98,7 @@ impl Session {
     /// accepted submission before unregistering resources and destroying the
     /// encoder. Returns `true` once idle (or if the device is already removed)
     /// and `false` if GPU work may still be in flight.
-    fn wait_d3d12_idle(&mut self, budget: Duration) -> bool {
+    pub(super) fn wait_d3d12_idle(&mut self, budget: Duration) -> bool {
         let Some(target) = self.d3d12.as_ref().map(|d3d12| d3d12.submitted) else {
             return true;
         };
@@ -181,6 +181,9 @@ impl Session {
             }
             return true;
         }
+        if self.device_lost().is_some() {
+            return self.close_lost(wait);
+        }
         // Drain pending frames through the output worker if present, then stop
         // and join it before EOS or any resource teardown touches `self.raw`.
         let mut output_worker_failed = false;
@@ -193,7 +196,11 @@ impl Session {
                 worker.stop();
             }
         }
-        let _guard = match self.guard() {
+        // The device may have gone during that drain.
+        if self.device_lost().is_some() {
+            return self.close_lost(wait);
+        }
+        let _guard = match self.enter() {
             Ok(guard) => guard,
             Err(error) => {
                 tracing::warn!(%error, "CUDA device lost during NVENC teardown; attempting driver cleanup");
@@ -359,18 +366,7 @@ impl Session {
                     "NVENC D3D12 output fence did not finish before teardown; retaining session resources until host exit"
                 );
             }
-            std::mem::forget(std::mem::take(&mut self.slots));
-            std::mem::forget(std::mem::take(&mut self.pending));
-            std::mem::forget(self._runtime.clone());
-            if let Some(context) = self.cuda.take() {
-                std::mem::forget(context);
-            }
-            if let Some(d3d12) = self.d3d12.take() {
-                std::mem::forget(d3d12);
-            }
-            if let Some(event) = self.drain_event.take() {
-                std::mem::forget(event);
-            }
+            self.retain();
         }
         self.raw = ptr::null_mut();
         // Drop CUDA allocations/textures only after the driver destroys the
@@ -378,6 +374,22 @@ impl Session {
         self.slots.clear();
         self.pending.clear();
         clean
+    }
+
+    /// Leave everything the driver may still use in place until the host exits.
+    pub(super) fn retain(&mut self) {
+        std::mem::forget(std::mem::take(&mut self.slots));
+        std::mem::forget(std::mem::take(&mut self.pending));
+        std::mem::forget(self._runtime.clone());
+        if let Some(context) = self.cuda.take() {
+            std::mem::forget(context);
+        }
+        if let Some(d3d12) = self.d3d12.take() {
+            std::mem::forget(d3d12);
+        }
+        if let Some(event) = self.drain_event.take() {
+            std::mem::forget(event);
+        }
     }
 }
 

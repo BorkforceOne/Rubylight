@@ -754,3 +754,18 @@ fn dpb_tracker_ignores_stale_rfi_after_later_non_adjacent_invalidation_replaces_
         }
     );
 }
+
+#[test]
+fn the_reported_level_reads_each_codecs_own_numbers() {
+    // What GeForce drivers from API 11 on answer.
+    assert_eq!(reported_level(0, 62), Some(Level(6, 2)));
+    assert_eq!(reported_level(1, 186), Some(Level(6, 2)));
+    assert_eq!(reported_level(2, 23), Some(Level(7, 3)));
+    assert_eq!(reported_level(0, 51), Some(Level(5, 1)));
+    assert_eq!(reported_level(1, 153), Some(Level(5, 1)));
+    assert_eq!(reported_level(2, 19), Some(Level(6, 3)));
+    // An older driver's 6.2 for HEVC, no answer, and nonsense.
+    for (codec, value) in [(1, 62), (0, 0), (1, 0), (2, 0), (0, -1), (1, 9000), (3, 62)] {
+        assert_eq!(reported_level(codec, value), None, "{codec} {value}");
+    }
+}
