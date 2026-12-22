@@ -20,7 +20,6 @@ const typed = await server.ssrLoadModule('/src/lib/webrtc/type-text.ts');
 const touchpad = await server.ssrLoadModule('/src/lib/webrtc/trackpad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
-const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
 const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
 const picture = await server.ssrLoadModule('/src/play/play-picture.ts');
 const library = await server.ssrLoadModule('/src/play/play-library.ts');
@@ -540,30 +539,6 @@ test('two Shift keys held together do not leave one down', () => {
   assert.deepEqual(press('ShiftRight', false, true), [['ShiftRight', false]]);
   assert.deepEqual(press('KeyA', true, true), [['KeyA', true]]);
   assert.deepEqual(press('ShiftLeft', false, false), [['ShiftLeft', false]]);
-});
-
-test('a game goes on by itself after the network failed, and only then', () => {
-  assert.equal(goesOnAfterLoss(true, true, 60_000), true);
-  assert.equal(goesOnAfterLoss(false, true, 60_000), false, 'the host or the player ended it');
-  assert.equal(goesOnAfterLoss(true, false, 60_000), false, 'no game played yet');
-  assert.equal(goesOnAfterLoss(true, true, 100), false, 'it fails again and again');
-
-  // A socket that goes away is the network's doing, unless the host says why it closed it.
-  for (const [closeReason, lost] of [['', true], ['Opened in another tab or browser', false], ['The host stopped the WebRTC server', false]]) {
-    const socket = { closed: true, closeReason: '' };
-    const stream = new client.ConsoleStream(socket);
-    socket.closeReason = closeReason;
-    socket.onclose();
-    assert.equal(stream.lost, lost, closeReason);
-  }
-
-  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
-  const ready = page.slice(page.indexOf('async function ready('), page.indexOf('async function library('));
-  // The PC may have restarted meanwhile: only a game that still runs goes on, nothing is launched.
-  assert.match(ready, /entry\.id === lost\.id && entry\.running[\s\S]*?return start\(app, false, true\);[\s\S]*?await library\(\);/);
-  const connect = page.slice(page.indexOf('async function connect()'), page.indexOf('async function pair()'));
-  assert.match(connect, /performance\.now\(\) < resume\.until[\s\S]*?setTimeout\(connect, RESUME_EVERY_MS\);\s*return;/);
-  assert.match(page.slice(page.indexOf('onDestroy(() => {')), /clearTimeout\(resumeTimer\);/);
 });
 
 test('the press that closes the stream menu is not the game’s', () => {

@@ -56,9 +56,6 @@
   /** Whether the stats capsule shows: this browser's choice, never a host setting. */
   const STATS_KEY = 'rubylight.play.stats';
   const STATS_MS = 1000;
-  /** How long the page looks for the PC again after the network failed in a game, and how often. */
-  const RESUME_FOR_MS = 30_000;
-  const RESUME_EVERY_MS = 2000;
 
   let phase = $state<Phase>('connecting');
   let message = $state('');
@@ -87,12 +84,8 @@
   /** The game that plays, for the dock and live codec switch. */
   let playing = $state('');
   let playingApp = $state.raw<AppEntry | null>(null);
-  let playedFrom = 0;
   /** The game to start once the player agrees that the running one quits. */
   let replacing = $state.raw<{ app: AppEntry; running: AppEntry } | null>(null);
-  /** The game the network failed in, to go on with when the PC answers in time. */
-  let resume: { id: string; until: number } | null = null;
-  let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let fullscreen = $state(false);
   let canFullscreen = $state(false);
   let canPointerLock = $state(false);
@@ -243,7 +236,6 @@
   }
 
   async function connect() {
-    clearTimeout(resumeTimer);
     phase = 'connecting';
     message = '';
     const saved = loadCredentials();
@@ -251,12 +243,6 @@
     try {
       await ready(await PlayStream.signIn(saved));
     } catch (error) {
-      // An answer with a code is the PC's own; without one it is not reached yet.
-      if (!gone && resume && performance.now() < resume.until && !(error instanceof SignallingError && error.code)) {
-        resumeTimer = setTimeout(connect, RESUME_EVERY_MS);
-        return;
-      }
-      resume = null;
       if (error instanceof SignallingError && error.code === 'authentication-failed') {
         forgetCredentials();
         notice = 'This device is no longer paired with the PC.';
@@ -364,17 +350,6 @@
     hasSavedChoice = saved !== null;
     choice = defaultChoice(options, preferred, saved);
     if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
-    const lost = resume;
-    resume = null;
-    if (lost) {
-      const list = await opened.apps().catch(() => []);
-      if (gone || stream !== opened) return;
-      const app = list.find((entry) => entry.id === lost.id && entry.running);
-      if (app) {
-        apps = list;
-        return start(app, false, true);
-      }
-    }
     await library();
   }
 
@@ -558,7 +533,6 @@
     if (attempt !== current) return;
     phase = 'stream';
     savePlayed(app.id);
-    playedFrom = performance.now();
     status = '';
     surfaceInput.reset();
     surface?.focus();
@@ -690,8 +664,6 @@
 
   function ended(from: PlayStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
-    const goesOn = goesOnAfterLoss(from.lost, phase === 'stream', performance.now() - playedFrom);
-    resume = goesOn && playingApp ? { id: playingApp.id, until: performance.now() + RESUME_FOR_MS } : null;
     clearTimeout(closeMenuTimer);
     exitPointerLock();
     pointerLocked = false;
@@ -707,10 +679,8 @@
     leaveFullscreen();
     if (closed && /another tab/i.test(from.closeReason)) return failed(new Error(reason));
     notice = reason;
-    // The network that failed the stream may leave its socket hanging, so that one is given up too.
-    if (resume) from.close();
     // A closed socket signs in again: a device unpaired on the PC pairs anew.
-    if (closed || resume) void connect();
+    if (closed) void connect();
     else void library();
   }
 
@@ -1017,7 +987,6 @@
       frame = 0;
     }
     clearTimeout(closeMenuTimer);
-    clearTimeout(resumeTimer);
     cancelPairing?.();
     stream?.close();
   });
@@ -1030,14 +999,6 @@
     return typeof document !== 'undefined' && typeof document.hasFocus === 'function'
       ? document.hasFocus()
       : true;
-  }
-
-  /**
-   * Whether the page goes back into the game by itself: only when the network took the stream,
-   * and not when it failed right after the start, which would go round in circles.
-   */
-  export function goesOnAfterLoss(lost: boolean, streaming: boolean, playedMs: number): boolean {
-    return lost && streaming && playedMs >= 5000;
   }
 
   export function isPlayGamepadPaused(hidden: boolean, windowFocused: boolean): boolean {

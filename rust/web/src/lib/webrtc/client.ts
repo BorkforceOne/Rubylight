@@ -237,18 +237,13 @@ export class ConsoleStream {
    * closed (`closed`, and the page must connect again).
    */
   onended: ((reason: string, closed: boolean) => void) | null = null;
-  /** The network ended the stream. A host that closes the socket on purpose says why. */
-  lost = false;
   /** Binary host cursor frames (`0x5541` shapes, `0x5542` positions) on the `control` channel. */
   oncursor: ((data: ArrayBuffer) => void) | null = null;
   /** The browser blocked unmuted autoplay (`NotAllowedError`), so playback retried muted. */
   onmuted: (() => void) | null = null;
 
   protected constructor(protected sig: Signalling) {
-    sig.onclose = () => {
-      this.lost = !sig.closeReason;
-      this.end(closedMessage(sig.closeReason), false);
-    };
+    sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
   }
 
   /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */
@@ -341,7 +336,6 @@ export class ConsoleStream {
     if (!option) {
       throw new SignallingError(`This browser and the host cannot stream ${codecName(choice.codec)} at ${choice.width}×${choice.height} and ${choice.fps} fps.`);
     }
-    this.lost = false;
     const run = (this.run = {});
     let fail: (error: Error) => void = () => {};
     const failed = new Promise<never>((_, reject) => (fail = reject));
@@ -467,7 +461,6 @@ export class ConsoleStream {
           this.sig.send('client-log', { lines: [`connection failed: ${why}, offered ${offered?.address}:${offered?.port}, ${navigator.userAgent}`] });
         }
         fail(new SignallingError(message));
-        this.lost = why === 'lost';
         this.end(message, true);
       });
     });
