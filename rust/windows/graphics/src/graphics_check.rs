@@ -282,12 +282,15 @@ mod tests {
 
     /// Every stream the check tries, on this PC's real driver.
     #[test]
-    #[ignore = "needs a hardware encoder and takes about half a minute"]
+    #[ignore = "needs a hardware encoder and takes one to two minutes"]
     fn hardware_graphics_check() {
         use butterpollo_media_policy::graphics_check::{Outcome, Report, cases};
         let _com = crate::capture::ComGuard::new().unwrap();
         let mut report = Report::default();
         for case in cases(u32::MAX) {
+            // Said before and after each: a stream that never ends is the last line.
+            println!("{} ...", case.label());
+            let started = Instant::now();
             let outcome = match measure(case, "", &Config::default()) {
                 Ok(measured) => Outcome::Measured(Box::new(measured)),
                 Err(error) if DeviceLost::from_error(&error).is_some() => {
@@ -295,6 +298,13 @@ mod tests {
                 }
                 Err(error) => Outcome::Refused(format!("{error:#}")),
             };
+            let said = match &outcome {
+                Outcome::Measured(found) => {
+                    format!("{} of {} pictures", found.returned, found.sent)
+                }
+                other => format!("{other:?}"),
+            };
+            println!("  {:.1} s: {said}", started.elapsed().as_secs_f32());
             let goes_on = outcome.goes_on();
             report.tries.push((case, outcome));
             if !goes_on {
