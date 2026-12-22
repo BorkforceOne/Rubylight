@@ -199,7 +199,8 @@ fn hook_thread(ready: mpsc::Sender<Result<u32>>) {
     }
 }
 
-/// One key release and one move by nothing, for the hooks to catch.
+/// One key release, and one move by a pixel and back, for the hooks to catch. Windows need not show a
+/// hook a move by nothing. Were the hooks gone, the pointer would still end where it was.
 fn beat() {
     let key = INPUT {
         r#type: INPUT_KEYBOARD,
@@ -212,18 +213,19 @@ fn beat() {
             },
         },
     };
-    let mouse = INPUT {
+    let mouse = |dx| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
+                dx,
                 dwFlags: MOUSEEVENTF_MOVE,
                 dwExtraInfo: BEAT,
                 ..Default::default()
             },
         },
     };
-    // SAFETY: two complete INPUTs of the size given.
-    unsafe { SendInput(&[key, mouse], size_of::<INPUT>() as i32) };
+    // SAFETY: three complete INPUTs of the size given.
+    unsafe { SendInput(&[key, mouse(1), mouse(-1)], size_of::<INPUT>() as i32) };
 }
 
 const TEXT: PCWSTR = w!("Rubylight test is running. Hold Esc for 2 seconds to stop.");
