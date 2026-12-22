@@ -1526,5 +1526,6 @@
     "missed": "{rate} không mang lại kết quả như mong đợi trên {device}. Quay lại {before}?",
     "source": "PC này đo dựa trên những gì thiết bị báo về. Không có gì được gửi đi.",
     "promise": "Thay đổi này giới hạn bitrate cho {device} từ lần stream tiếp theo. Sau vài buổi tối nữa, Rubylight kiểm tra xem nó có giúp ích không."
-  }
+  },
+  "mcp_troubleshooting_enabled": "Cho phép trợ lý AI tìm sự cố phát trực tuyến"
 }

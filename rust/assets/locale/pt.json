@@ -1526,5 +1526,6 @@
     "missed": "{rate} não trouxe o resultado esperado em {device}. Voltar a {before}?",
     "source": "Medido por este PC com base no que o dispositivo comunicou. Nada foi enviado.",
     "promise": "A alteração limita a taxa de bits de {device} a partir da próxima transmissão. Após mais algumas noites, o Rubylight verifica se ajudou."
-  }
+  },
+  "mcp_troubleshooting_enabled": "Permitir que um assistente de IA procure problemas de transmissão"
 }

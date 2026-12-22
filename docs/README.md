@@ -118,6 +118,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | A controller does nothing | [A controller or other input does nothing](troubleshooting.md#a-controller-or-other-input-does-nothing) |
 | The service is stopped or a driver is missing | [A driver is missing or out of date](troubleshooting.md#a-driver-is-missing-or-out-of-date) |
 | Monitors stay off after a stream | [Monitors stay on, or the display layout does not return](troubleshooting.md#monitors-stay-on-or-the-display-layout-does-not-return) |
+| Let my AI assistant look for the cause | [AI troubleshooting](ai-troubleshooting.md) |
 | Report a problem | [Logs and a useful report](troubleshooting.md#logs-and-a-useful-report) |
 
 ## Reference

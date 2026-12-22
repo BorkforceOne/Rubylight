@@ -1575,5 +1575,6 @@
     "missed": "{rate} did not bring what was expected on {device}. Go back to {before}?",
     "source": "Measured by this PC from what the device reported. Nothing was sent anywhere.",
     "promise": "The change sets a bitrate limit for {device} from the next stream. After a few more evenings, Rubylight checks whether it helped."
-  }
+  },
+  "mcp_troubleshooting_enabled": "Let an AI assistant find stream problems"
 }

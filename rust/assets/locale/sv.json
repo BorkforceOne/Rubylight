@@ -1526,5 +1526,6 @@
     "missed": "{rate} gav inte det väntade resultatet på {device}. Gå tillbaka till {before}?",
     "source": "Uppmätt av den här datorn utifrån det enheten rapporterade. Inget har skickats någonstans.",
     "promise": "Ändringen begränsar bithastigheten för {device} från nästa ström. Efter ytterligare några kvällar kontrollerar Rubylight om den hjälpte."
-  }
+  },
+  "mcp_troubleshooting_enabled": "Låt en AI-assistent söka efter strömningsproblem"
 }

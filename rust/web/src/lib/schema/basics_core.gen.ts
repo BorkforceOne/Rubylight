@@ -533,6 +533,17 @@ export const settings: Setting[] = [
     default: 604800,
   },
   {
+    key: 'mcp_troubleshooting_enabled',
+    label: 'Let an AI assistant find stream problems',
+    description: 'An assistant on this PC may ask to read stream measurements and suggest settings. You allow each request here for one hour and apply every change yourself.',
+    details: 'Off by default. The assistant never sees the screen, types or clicks. PINs, tokens and the names and addresses Rubylight knows are left out of what it reads, and it usually sends the rest to its provider. No port is opened.',
+    category: 'advanced',
+    group: 'AI troubleshooting',
+    control: { kind: 'toggle' },
+    default: false,
+    advanced: true,
+  },
+  {
     key: 'mcp_computer_use_enabled',
     label: 'Allow MCP Computer Use',
     description: 'Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one.',

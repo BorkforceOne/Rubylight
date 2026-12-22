@@ -361,6 +361,7 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 | Installing, pairing, and the first stream | [Getting started](docs/getting-started.md) |
 | Streaming isolated Windows apps | [Workstation Mode](docs/workstation-mode.md) |
 | Remote AI control, guardrails, and standalone `rubylight-mcp` server | [MCP Computer Use](docs/mcp-computer-use.md) |
+| Letting an AI assistant find the cause of a stream problem | [AI troubleshooting](docs/ai-troubleshooting.md) |
 | Displays, HDR, codecs, audio, controllers, per-game settings, and every configuration key | [Configuration](docs/configuration.md) |
 | Pairing, picture, colour, smoothness, and update problems | [Troubleshooting](docs/troubleshooting.md) |
 | Complete feature list | [Features](docs/features.md) |

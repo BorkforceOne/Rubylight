@@ -2,9 +2,9 @@
 use crate::service_tasks;
 use anyhow::{Context, Result};
 use butterpollo_stream::{
-    dsu, game_files, game_settings, host_warnings, internet_play, invites, library, logging,
-    mcp_bridge, multiclient, network, nvhttp, nvidia_component, radeon_session, remote_display,
-    rtsp_server, runtime, session_end, state, steamgriddb, stream, tls,
+    assist, dsu, game_files, game_settings, host_warnings, internet_play, invites, library,
+    logging, mcp_bridge, multiclient, network, nvhttp, nvidia_component, radeon_session,
+    remote_display, rtsp_server, runtime, session_end, state, steamgriddb, stream, tls,
     webrtc_bridge::WebRtcWebService, win_bridge,
 };
 use butterpollo_web::{native_api, web};
@@ -634,7 +634,9 @@ async fn run_logged(
         let allow_dev = args.mcp_allow_dev;
         let endpoint_override = args.mcp_socket.clone();
         let initial_cfg = read_guard_cfg(&h, force_control);
-        if (force_start || initial_cfg.enabled)
+        // AI troubleshooting has a switch of its own and needs the bridge too.
+        let troubleshoot = |host: &state::Shared| assist::enabled(&host.config.read().unwrap());
+        if (force_start || initial_cfg.enabled || troubleshoot(&h))
             && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
                 h.clone(),
                 initial_cfg,
@@ -660,7 +662,8 @@ async fn run_logged(
                 let next_cfg = read_guard_cfg(&host_watch, force_control);
                 if let Some(bridge) = mcp_bridge::active_bridge(&host_watch) {
                     let _ = bridge.update_config(next_cfg);
-                } else if next_cfg.enabled
+                    bridge.assist().set_enabled(troubleshoot(&host_watch));
+                } else if (next_cfg.enabled || troubleshoot(&host_watch))
                     && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
                         host_watch.clone(),
                         next_cfg,

@@ -75,6 +75,7 @@ import type {
 } from './api/types-network';
 import { parseWorkstationsJson, workstationsEndpoints } from './workstations';
 import { dvrEndpoints } from './api/dvr';
+import { assistantEndpoints } from './assistant';
 
 import { neutral } from './neutral';
 
@@ -647,6 +648,8 @@ export const api = {
   /** Stream DVR: instant replay, recording and the saved clips (`lib/api/dvr.ts`). */
   dvr: dvrEndpoints(json),
   workstations: workstationsEndpoints(workstationsJson),
+  /** AI troubleshooting: who asks, what was read and suggested (`lib/assistant.ts`). */
+  assistant: assistantEndpoints(json),
   updates: {
     state: () => get<UpdatesState>('/api/updates'),
     check: () => post<Ok>('/api/updates/check'),

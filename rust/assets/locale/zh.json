@@ -1526,5 +1526,6 @@
     "missed": "{rate} 在 {device} 上未达到预期效果。要恢复为 {before} 吗？",
     "source": "由此电脑根据设备报告的数据测得。未向任何地方发送数据。",
     "promise": "此更改将从下次串流起限制 {device} 的码率。再玩几个晚上后，Rubylight 会检查是否有帮助。"
-  }
+  },
+  "mcp_troubleshooting_enabled": "允许 AI 助手查找串流问题"
 }

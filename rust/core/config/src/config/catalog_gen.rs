@@ -367,6 +367,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("wan_encryption_mode must be between 0 and 2");
     }
+    if changed("mcp_troubleshooting_enabled")
+        && parse_boolean(&next.values["mcp_troubleshooting_enabled"]).is_none()
+    {
+        bail!("mcp_troubleshooting_enabled must be true or false");
+    }
     if changed("mcp_computer_use_enabled")
         && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
     {

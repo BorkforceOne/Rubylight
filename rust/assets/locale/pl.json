@@ -1526,5 +1526,6 @@
     "missed": "{rate} nie dało oczekiwanego efektu na {device}. Wrócić do {before}?",
     "source": "Zmierzone przez ten komputer na podstawie zgłoszeń urządzenia. Nic nigdzie nie wysłano.",
     "promise": "Zmiana ogranicza bitrate dla {device} od następnej transmisji. Po kilku kolejnych wieczorach Rubylight sprawdzi, czy pomogła."
-  }
+  },
+  "mcp_troubleshooting_enabled": "Pozwól asystentowi AI szukać problemów ze strumieniem"
 }
