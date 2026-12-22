@@ -182,8 +182,9 @@ impl<P, A> Sessions<P, A> {
             .insert(session.launch.id.clone(), Instant::now());
     }
     /// Forget teardowns older than `max_age` and return their session ids. A stream told to stop
-    /// whose thread does not get as far as its teardown, stuck in a driver call, counts too, from
-    /// when this first saw it stopping.
+    /// whose thread does not get as far as its teardown, stuck in a driver call, is forgotten too,
+    /// `max_age` after this first saw it stopping, but not returned: its game stays open, for its
+    /// device could not come back to it until now.
     ///
     /// A teardown normally leaves this map when its stream thread finishes
     /// (`stream/video/teardown.rs`); one wedged forever would otherwise
@@ -200,14 +201,15 @@ impl<P, A> Sessions<P, A> {
                 self.stopping.insert(id.clone(), now);
             }
         }
-        let stuck: Vec<String> = self
-            .teardown
-            .iter()
-            .chain(&self.stopping)
-            .filter(|(_, since)| now.duration_since(**since) > max_age)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in &stuck {
+        let older = |since: &BTreeMap<String, Instant>| -> Vec<String> {
+            since
+                .iter()
+                .filter(|(_, since)| now.duration_since(**since) > max_age)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let stuck = older(&self.teardown);
+        for id in stuck.iter().chain(&older(&self.stopping)) {
             self.teardown.remove(id);
             self.active.remove(id);
             tracing::error!(
@@ -583,7 +585,8 @@ mod tests {
         assert!(sessions.reap_stuck_teardown(bound, told).is_empty());
         assert!(sessions.reap_stuck_teardown(bound, told + bound).is_empty());
         let after = told + bound + Duration::from_secs(1);
-        assert_eq!(sessions.reap_stuck_teardown(bound, after), ["stuck"]);
+        // Not returned, or the caller would close the game the device wants to come back to.
+        assert!(sessions.reap_stuck_teardown(bound, after).is_empty());
         assert!(sessions.active.contains_key("streaming"));
         assert!(!sessions.active.contains_key("stuck"));
         // Should its thread go on after all, launches wait for its teardown again.
