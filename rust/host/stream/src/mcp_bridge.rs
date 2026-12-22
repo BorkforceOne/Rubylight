@@ -103,19 +103,36 @@ pub fn note_stream_input(host: &Arc<Host>, events: &[butterpollo_input_policy::i
     };
 }
 
-/// Whether a stream's `event` presses something (`true`) or only moves or lets go (`false`).
-/// `None` for what isn't a person's keyboard, mouse, touch or pen.
+/// Whether a stream's `event` presses something (`true`) or only moves, hovers or lets go
+/// (`false`). `None` for what isn't a person's keyboard, mouse, touch or pen.
 fn presses(event: &butterpollo_input_policy::input::Input) -> Option<bool> {
     use butterpollo_input_policy::input::Input;
+    /// `LI_TOUCH_EVENT_DOWN`: a finger or pen comes down.
+    const DOWN: u8 = 1;
+    /// `LI_TOUCH_EVENT_BUTTON_ONLY`: a pen's buttons changed.
+    const BUTTON_ONLY: u8 = 5;
     match event {
         Input::Relative { x: 0, y: 0 } => None,
         Input::Relative { .. } | Input::Absolute { .. } => Some(false),
         Input::MouseButton { down, .. } | Input::Keyboard { down, .. } => Some(*down),
-        Input::Scroll { .. }
-        | Input::Text(_)
-        | Input::Touch { .. }
-        | Input::Pen { .. }
-        | Input::Touchpad { .. } => Some(true),
+        Input::Scroll { .. } | Input::Text(_) => Some(true),
+        Input::Touch { event, .. } => Some(*event == DOWN),
+        Input::Pen { event, buttons, .. } => {
+            Some(*event == DOWN || (*event == BUTTON_ONLY && *buttons != 0))
+        }
+        // Bit 0 of `buttons` is the click.
+        Input::Touchpad {
+            buttons,
+            contacts,
+            contacts_len,
+            ..
+        } => Some(
+            buttons & 1 != 0
+                || contacts
+                    .iter()
+                    .take(usize::from(*contacts_len))
+                    .any(|contact| contact.event == DOWN),
+        ),
         Input::Controller { .. }
         | Input::Arrival { .. }
         | Input::ControllerTouch { .. }
@@ -5417,7 +5434,7 @@ mod tests {
 
     #[test]
     fn a_person_on_a_stream_takes_over_from_the_agent() {
-        use butterpollo_input_policy::input::Input;
+        use butterpollo_input_policy::input::{Contact, Input, MAX_CONTACTS};
         let key = |down| Input::Keyboard {
             key: 0x41,
             modifiers: 0,
@@ -5478,6 +5495,60 @@ mod tests {
         // Right after an approval, movement and letting go are part of the click.
         assert_eq!(presses(&key(false)), Some(false));
         assert_eq!(presses(&key(true)), Some(true));
+        let touch = |event| Input::Touch {
+            event,
+            id: 0,
+            x: 0.5,
+            y: 0.5,
+            pressure: 0.0,
+            major: 0.0,
+            minor: 0.0,
+            rotation: 0,
+        };
+        let pen = |event, buttons| Input::Pen {
+            event,
+            tool: 1,
+            buttons,
+            x: 0.5,
+            y: 0.5,
+            pressure: 0.0,
+            rotation: 0,
+            tilt: 0,
+            roll: u16::MAX,
+        };
+        // The second contact is not part of the frame.
+        let touchpad = |event, buttons| {
+            let mut contacts = [Contact {
+                event: 1,
+                id: 0,
+                x: 0.5,
+                y: 0.5,
+            }; MAX_CONTACTS];
+            contacts[0].event = event;
+            Input::Touchpad {
+                frame: true,
+                buttons,
+                width_mm: 0,
+                height_mm: 0,
+                contacts,
+                contacts_len: 1,
+            }
+        };
+        // Hovering, lifting and moving.
+        for event in [0, 2, 3] {
+            assert_eq!(presses(&touch(event)), Some(false), "{event}");
+            assert_eq!(presses(&pen(event, 0)), Some(false), "{event}");
+            assert_eq!(presses(&touchpad(event, 0)), Some(false), "{event}");
+        }
+        for event in [
+            touch(1),
+            pen(1, 0),
+            pen(5, 1),
+            touchpad(1, 0),
+            touchpad(3, 1),
+        ] {
+            assert_eq!(presses(&event), Some(true), "{event:?}");
+        }
     }
 
     #[test]
