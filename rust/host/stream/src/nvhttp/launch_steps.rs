@@ -352,6 +352,7 @@ pub fn build_launch(
         roaming_offered: Default::default(),
         claimed_until: None,
         nucleus: None,
+        isolated: false,
         held: None,
         warnings: Default::default(),
     }
@@ -400,7 +401,7 @@ pub(super) fn replace_launch_app(
             let stopped: Vec<_> = sessions
                 .active
                 .values()
-                .filter(|s| s.launch.role == Role::Stream && s.launch.nucleus.is_none())
+                .filter(|s| s.launch.role == Role::Stream && !s.launch.runs_apart())
                 .map(|s| s.launch.id.clone())
                 .chain(sessions.teardown.keys().cloned())
                 .collect();

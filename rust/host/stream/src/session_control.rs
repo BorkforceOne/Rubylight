@@ -738,6 +738,7 @@ impl Host {
     /// without waiting for it, so it never starts its game after the host closed the running app.
     /// A launch that takes the lock later is stopped as it starts (`launch_started`).
     pub fn stop_launch_for_shutdown(&self) {
+        self.stop_isolated_start(&|_| true);
         if let Some(cancel) = self.launch_cancellation()
             && let Err(error) = cancel.cancel()
         {
@@ -751,13 +752,14 @@ impl Host {
     /// no such launch runs: the caller goes on as it always did.
     pub(crate) fn stop_launch(&self, device_may: impl Fn(&str) -> bool) -> bool {
         let started = std::time::Instant::now();
+        let game = self.stop_isolated_start(&device_may);
         let mut stopped = false;
         loop {
             if !matches!(
                 self.launch_transition.try_lock(),
                 Err(TryLockError::WouldBlock)
             ) {
-                return stopped;
+                return stopped || game;
             }
             if !stopped
                 && let Some((device, cancel)) = locked(&self.launch_cancel).as_ref()
@@ -773,10 +775,17 @@ impl Host {
             // for longer is something else, which the caller waits for as before.
             let waited = started.elapsed();
             if (!stopped && waited > LAUNCH_NAME_WAIT) || waited > LAUNCH_STOP_WAIT {
-                return stopped;
+                return stopped || game;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+    /// The start of a game in a Windows session of its own runs without `launch_transition`,
+    /// so it is told here. It cleans up behind itself; nobody waits for that.
+    fn stop_isolated_start(&self, device_may: &dyn Fn(&str) -> bool) -> bool {
+        self.background_games
+            .get()
+            .is_some_and(|games| games.stop_start(device_may))
     }
     /// Wait for the streams being stopped (the owner's, or all) to release
     /// their resources.

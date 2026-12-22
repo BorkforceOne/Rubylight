@@ -289,6 +289,20 @@ impl WindowFactory for WindowOffers {
         self.remove(id);
     }
 
+    fn enter_game(
+        &mut self,
+        worker: &WorkerIdentity,
+        game: u32,
+        private: Box<dyn Fn() -> bool>,
+    ) -> Result<()> {
+        ensure!(
+            self.game.is_none() && self.approved.is_empty(),
+            "this worker already serves something else"
+        );
+        self.game = Some(Rc::new(game_audio::Route::new(worker, game, private)?));
+        Ok(())
+    }
+
     fn prove_capture(&self, w: &WorkerIdentity, hwnd: usize, size: (u32, u32)) -> Result<()> {
         self.prove(w, hwnd, size)
     }
