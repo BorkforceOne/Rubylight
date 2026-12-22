@@ -2,3 +2,4 @@
 - **A paused game stays yours after you edit your library.** You can resume it when its app got a new name or cover, or was removed, instead of being asked to close it or told the app was not found.
 - **End session gives the PC its sound back** also when the stream takes long to close. Before, the PC could stay on the virtual speakers until the game ended.
 - **Your PC's speakers come back after Desktop.** Disconnecting from Desktop left the PC silent until the session ended. It now gets its own speakers back within a few seconds, unless a program is playing sound: then the virtual speakers stay until that program closes, so a game you started by hand still has its sound when you reconnect.
+- **RTX HDR can be switched during a stream.** Turning **RTX HDR** on or off now changes the streamed display between SDR and HDR right away. Before, nothing happened until the next connection. It also works on a Remote Monitor now.

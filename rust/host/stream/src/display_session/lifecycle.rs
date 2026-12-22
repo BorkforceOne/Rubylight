@@ -130,7 +130,10 @@ pub struct Ready {
     framegen_rate: std::sync::atomic::AtomicU32,
     /// Per-display generation token for asynchronous live FPS retiming.
     live_retime_gen: AtomicU64,
-    display_hdr: Option<bool>,
+    /// The latest of the HDR changes [`Self::switch_hdr_live`] was asked for.
+    live_hdr_gen: AtomicU64,
+    /// The HDR state asked of the display last, which a resume compares.
+    display_hdr: Mutex<Option<bool>>,
     virtual_mode: bool,
     headless_fallback: bool,
     client_display: Option<HostDisplay>,
@@ -253,7 +256,8 @@ impl Ready {
             effective_rate: std::sync::atomic::AtomicU32::new(mode.2),
             framegen_rate: std::sync::atomic::AtomicU32::new(mode.2),
             live_retime_gen: AtomicU64::new(0),
-            display_hdr,
+            live_hdr_gen: AtomicU64::new(0),
+            display_hdr: Mutex::new(display_hdr),
             virtual_mode,
             headless_fallback,
             client_display,
@@ -347,7 +351,8 @@ impl Ready {
             effective_rate: std::sync::atomic::AtomicU32::new(mode.2),
             framegen_rate: std::sync::atomic::AtomicU32::new(mode.2),
             live_retime_gen: AtomicU64::new(0),
-            display_hdr,
+            live_hdr_gen: AtomicU64::new(0),
+            display_hdr: Mutex::new(display_hdr),
             virtual_mode: false,
             headless_fallback: false,
             client_display: None,
@@ -545,7 +550,7 @@ impl Ready {
     }
 
     fn matches_display_hdr(&self, stream: &Negotiated, config: &Config) -> bool {
-        self.display_hdr
+        *self.display_hdr.lock().unwrap()
             == butterpollo_media_policy::display_policy::requested_display_hdr(
                 config,
                 stream.hdr,
@@ -884,6 +889,68 @@ impl Ready {
             self.effective_rate.store(stream_rate, Ordering::Release);
         }
         applied
+    }
+
+    /// What this stream asks its display for when its settings change from `before` to `after`
+    /// ([`butterpollo_media_policy::display_policy::rtx_hdr_display_change`]).
+    pub fn rtx_hdr_change(
+        &self,
+        before: &Config,
+        after: &Config,
+        stream_hdr: bool,
+    ) -> Option<Option<bool>> {
+        if self.joined || self.game_window {
+            return None;
+        }
+        butterpollo_media_policy::display_policy::rtx_hdr_display_change(
+            before,
+            after,
+            stream_hdr,
+            self.virtual_mode || self.retained.is_some(),
+        )
+    }
+
+    pub fn next_live_hdr_gen(&self) -> u64 {
+        self.live_hdr_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Changes the HDR state of this stream's own display while it streams, and says on its card
+    /// how that went. `generation` is from [`Self::next_live_hdr_gen`]: a later change wins.
+    /// None when there was one; false when the display kept its state.
+    pub fn switch_hdr_live(
+        &self,
+        generation: u64,
+        requested: Option<bool>,
+    ) -> Result<Option<bool>> {
+        let mut prepared = self._state.lock().unwrap();
+        if self.live_hdr_gen.load(Ordering::Acquire) != generation {
+            return Ok(None);
+        }
+        let switched = match (&mut prepared.display, &self.retained) {
+            (Some(guard), _) => guard.switch_hdr(requested),
+            (None, Some(retained)) => retained.switch_hdr(requested),
+            (None, None) => Ok(false),
+        };
+        self.note_hdr_switch(
+            requested,
+            matches!(switched, Ok(true)),
+            applied_mode(&prepared.output),
+        );
+        switched.map(Some)
+    }
+
+    /// `requested` is what the display shows from now on when it `switched`: a resume expects it.
+    pub(super) fn note_hdr_switch(
+        &self,
+        requested: Option<bool>,
+        switched: bool,
+        actual: Result<super::AppliedMode>,
+    ) {
+        if switched {
+            *self.display_hdr.lock().unwrap() = requested;
+        }
+        self.mode_report.request_hdr(requested);
+        self.mode_report.publish(actual);
     }
 }
 

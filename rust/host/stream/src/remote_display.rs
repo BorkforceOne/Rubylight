@@ -229,6 +229,8 @@ pub fn activate(
     h: &Shared,
     client: &str,
     config: &Negotiated,
+    // The display's own HDR state, off for an HDR stream whose picture RTX HDR makes.
+    display_hdr: bool,
     warnings: &Warnings,
 ) -> Result<(Arc<Retained>, bool)> {
     let (display_width, display_height) = config.display_size();
@@ -239,7 +241,11 @@ pub fn activate(
         config.hdr,
     );
     let slot = match reserve(h, client, mode)? {
-        Reserved::Existing(existing) => return Ok((existing, false)),
+        Reserved::Existing(existing) => {
+            // RTX HDR may have been switched since its last stream.
+            existing.switch_hdr(Some(display_hdr))?;
+            return Ok((existing, false));
+        }
         Reserved::Slot(slot) => slot,
     };
     let identity = h
@@ -284,7 +290,7 @@ pub fn activate(
         display_width,
         display_height,
         butterpollo_media_policy::framegen::Rate(config.fps_millihz()),
-        config.hdr,
+        display_hdr,
         &options,
         Some(Box::new(move || {
             if let Some(h) = host.upgrade() {
