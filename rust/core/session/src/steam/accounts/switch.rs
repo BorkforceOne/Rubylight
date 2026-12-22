@@ -64,8 +64,8 @@ pub trait Pc {
     /// The text of Steam's account list, none when it can't be read.
     fn list(&mut self) -> Option<String>;
     fn choice(&mut self) -> Choice;
-    /// Set the automatic sign-in and, when given, the account list's text. Only with Steam closed.
-    fn set(&mut self, choice: &Choice, list: Option<&str>) -> bool;
+    /// Set the automatic sign-in and the account list's text. Only with Steam closed.
+    fn set(&mut self, choice: &Choice, list: &str) -> bool;
     /// Ask Steam to close, as its own menu does. Returns at once.
     fn close(&mut self) -> bool;
     /// Start Steam without a window. Returns at once.
@@ -294,7 +294,7 @@ pub fn play_as(pc: &mut impl Pc, wanted: u64, earlier: Option<Note>) -> Result<R
             });
         }
     }
-    set(pc, &account)?;
+    set(pc, Some(&account))?;
     if !pc.start() {
         return Err(Refusal::NotWritten);
     }
@@ -337,16 +337,17 @@ fn came_through(pc: &mut impl Pc, note: Note) {
     }
 }
 
-/// Chooses `account` for Steam's next start, from the list as Steam left it when it closed.
-fn set(pc: &mut impl Pc, account: &Account) -> Result<(), Refusal> {
+/// Chooses `account`, or none, for Steam's next start, from the list as Steam left it when it
+/// closed.
+fn set(pc: &mut impl Pc, account: Option<&Account>) -> Result<(), Refusal> {
     let list = pc
         .list()
-        .and_then(|text| choose(&text, account.id).ok())
+        .and_then(|text| choose(&text, account.map(|account| account.id)).ok())
         .ok_or(Refusal::ListUnreadable)?;
     let choice = Choice {
-        login: account.login.clone(),
+        login: account.map_or_else(String::new, |account| account.login.clone()),
     };
-    if pc.set(&choice, Some(&list)) {
+    if pc.set(&choice, &list) {
         Ok(())
     } else {
         Err(Refusal::NotWritten)
@@ -355,7 +356,8 @@ fn set(pc: &mut impl Pc, account: &Account) -> Result<(), Refusal> {
 
 /// Puts the account from before `note` back. An error leaves the note, for a later try.
 pub fn put_back(pc: &mut impl Pc, note: &Note) -> Result<Returned, Refusal> {
-    let look = pc.look();
+    let look =
+        until(pc, SETTLE, |look| look.client != Client::Starting).map_err(|_| Refusal::Busy)?;
     let list = read(pc)?;
     let theirs = match look.client {
         Client::Starting => return Err(Refusal::Busy),
@@ -400,15 +402,8 @@ pub fn put_back(pc: &mut impl Pc, note: &Note) -> Result<Returned, Refusal> {
     {
         return Err(Refusal::StaysOpen);
     }
-    match &before {
-        Some(account) => set(pc, account)?,
-        // Steam signed nobody in by itself: it asks again.
-        None => {
-            if !pc.set(&Choice::default(), None) {
-                return Err(Refusal::NotWritten);
-            }
-        }
-    }
+    // Where Steam signed nobody in by itself, it asks again.
+    set(pc, before.as_ref())?;
     // Steam runs again where it ran before, unless the player closed it in the meantime.
     if note.ran && (was_open || note.failed) && !pc.start() {
         return Err(Refusal::NotWritten);

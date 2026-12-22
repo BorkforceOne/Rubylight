@@ -111,7 +111,7 @@ impl Pc for Fake {
     fn choice(&mut self) -> Choice {
         self.choice.clone()
     }
-    fn set(&mut self, choice: &Choice, list: Option<&str>) -> bool {
+    fn set(&mut self, choice: &Choice, list: &str) -> bool {
         self.follow();
         assert_eq!(self.client, Client::Closed, "only with Steam closed");
         if !self.writes {
@@ -119,9 +119,7 @@ impl Pc for Fake {
         }
         self.did.push("set");
         self.choice = choice.clone();
-        if let Some(list) = list {
-            self.list = Some(list.into());
-        }
+        self.list = Some(list.into());
         true
     }
     fn close(&mut self) -> bool {
@@ -450,6 +448,7 @@ fn a_pc_that_signed_nobody_in_does_so_again() {
     assert_eq!(pc.note.clone().unwrap().before, None);
     assert_eq!(back(&mut pc), Ok(Returned::Done));
     assert_eq!(pc.choice.login, "");
+    assert!(!pc.list.unwrap().contains("\"AutoLogin\"\t\t\"1\""));
 }
 
 #[test]

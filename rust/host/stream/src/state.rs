@@ -261,6 +261,8 @@ pub struct Host {
     pub game_files: crate::game_files::GameFiles,
     /// The Radeon profile applied for the owner's game and a launcher prompt, for the session.
     pub notes: crate::session_notes::SessionNotes,
+    /// The Steam account to put back after a device played with its own.
+    pub steam_account: crate::steam_account::Keeper,
     pub moves: crate::continue_here::Moves,
     /// Wake-on-LAN readiness, the console's fix and sleep after idle.
     pub wake: crate::wake::Wake,

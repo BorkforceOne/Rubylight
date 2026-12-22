@@ -99,7 +99,11 @@ fn a_damaged_file_is_refused_and_never_half_read() {
     let last = good.rfind('}').unwrap();
     for end in 0..=last {
         assert_eq!(accounts(&good[..end]), Err(Damaged), "cut at {end}");
-        assert_eq!(choose(&good[..end], MIA), Err(Damaged), "cut at {end}");
+        assert_eq!(
+            choose(&good[..end], Some(MIA)),
+            Err(Damaged),
+            "cut at {end}"
+        );
     }
     for bad in [
         "",
@@ -122,7 +126,7 @@ fn a_damaged_file_is_refused_and_never_half_read() {
 #[test]
 fn choosing_moves_only_the_flag_of_the_choice() {
     let text = two();
-    let chosen = choose(&text, MIA).unwrap();
+    let chosen = choose(&text, Some(MIA)).unwrap();
     assert_eq!(chosen.len(), text.len());
     let changed = text
         .bytes()
@@ -132,10 +136,13 @@ fn choosing_moves_only_the_flag_of_the_choice() {
     assert_eq!(changed, 2, "Mia's flag on, Dad's off");
     assert_eq!(accounts(&chosen), accounts(&text));
     // And back again: the file is what it was.
-    assert_eq!(choose(&chosen, DAD).unwrap(), text);
-    assert_eq!(choose(&text, DAD).unwrap(), text, "already chosen");
+    assert_eq!(choose(&chosen, Some(DAD)).unwrap(), text);
+    assert_eq!(choose(&text, Some(DAD)).unwrap(), text, "already chosen");
+    let nobody = choose(&text, None).unwrap();
+    assert!(!nobody.contains("\"AutoLogin\"\t\t\"1\""));
+    assert_eq!(choose(&nobody, Some(DAD)).unwrap(), text);
     assert_eq!(
-        choose(&text, FIRST_ID + 77),
+        choose(&text, Some(FIRST_ID + 77)),
         Err(Damaged),
         "not in the list"
     );
@@ -155,7 +162,7 @@ fn earlier_clients_flags_and_windows_line_ends_are_kept() {
         row(DAD, "dad_login", "Dad", true, &old(false, true)),
     ])
     .replace('\n', "\r\n");
-    assert_eq!(choose(&text, MIA).unwrap(), expected);
+    assert_eq!(choose(&text, Some(MIA)).unwrap(), expected);
 }
 
 #[test]
@@ -164,14 +171,14 @@ fn a_chosen_account_without_the_flag_gets_the_one_this_file_uses() {
         row(MIA, "mia_login", "Mia", true, ""),
         row(DAD, "dad_login", "Dad", true, &flag("AutoLogin", true)),
     ]);
-    let chosen = choose(&text, MIA).unwrap();
+    let chosen = choose(&text, Some(MIA)).unwrap();
     let rows = rows(&chosen).unwrap();
     assert_eq!(rows[0].value("AutoLogin"), Some("1"));
     assert_eq!(rows[0].value("MostRecent"), None);
     assert_eq!(rows[1].value("AutoLogin"), Some("0"));
     // No flag anywhere: the registry value alone decides, and nothing is made up.
     let none = file(&[row(MIA, "mia_login", "Mia", true, "")]);
-    assert_eq!(choose(&none, MIA).unwrap(), none);
+    assert_eq!(choose(&none, Some(MIA)).unwrap(), none);
 }
 
 #[test]
@@ -179,6 +186,20 @@ fn only_a_persons_steam_id_is_an_id() {
     assert_eq!(parse_id(&MIA.to_string()), Some(MIA));
     assert_eq!(parse_id(&format!(" {MIA} ")), Some(MIA));
     assert_eq!(number(MIA), 1001);
+    let stored = setting(MIA);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&stored).is_err(),
+        "no number"
+    );
+    for good in ["", NONE, " none ", &stored, &format!("\"{stored}\"")] {
+        assert_eq!(check_setting(good), Ok(()), "{good}");
+    }
+    assert_eq!(parse_setting(&stored), Some(MIA));
+    for bad in ["mia_login", "steam:1001", "steam:", &MIA.to_string()] {
+        assert!(check_setting(bad).is_err(), "{bad}");
+        assert_eq!(parse_setting(bad), None, "{bad}");
+    }
+    assert_eq!(parse_setting(NONE), None);
     for bad in [
         "",
         "1001",

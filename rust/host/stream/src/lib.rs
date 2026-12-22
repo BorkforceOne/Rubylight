@@ -56,6 +56,7 @@ mod soak_fault;
 pub mod stall_watch;
 pub mod state;
 pub mod steam;
+pub mod steam_account;
 pub mod steamgriddb;
 pub mod stream;
 pub mod stream_focus;

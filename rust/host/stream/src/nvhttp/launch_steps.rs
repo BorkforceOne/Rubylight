@@ -682,6 +682,7 @@ pub(super) fn prepare_launch_app(
     let mut background = false;
     let mut steam_big_picture = false;
     let mut sdl_gamepad = false;
+    let mut steam_account = String::new();
     let mut effective_host_audio = launch.host_audio;
     if launch.role != Role::InputOnly {
         let config = timed("app configuration", || {
@@ -689,6 +690,7 @@ pub(super) fn prepare_launch_app(
         })?;
         background = butterpollo_session::background::enabled(&config);
         steam_big_picture = config.steam_big_picture();
+        steam_account = config.get("steam_account", "").to_owned();
         sdl_gamepad = launch
             .client
             .allows(butterpollo_input_policy::input::CONTROLLER_PERMISSION)
@@ -762,6 +764,7 @@ pub(super) fn prepare_launch_app(
         // The host decides this, never the client's launch query. Always write an explicit
         // `"1"` or `"0"` so a per-device/per-app `false` override or Nucleus Co-op launch
         // overrides a global `steam_big_picture = true` cleanly.
+        process_args.insert(crate::steam_account::ARG.into(), steam_account);
         process_args.remove(crate::process::BACKGROUND_ARG);
         process_args.remove(crate::process::STEAM_BIG_PICTURE_ARG);
         if background {

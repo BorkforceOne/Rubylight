@@ -67,6 +67,8 @@ static BEARER: LazyLock<Regex> =
 /// (`S-1-5-18`, `S-1-5-32-544`) say nothing about anyone and stay.
 static ACCOUNT_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-(?:5-21|12-1)(?:-[0-9]+)+").unwrap());
+/// The SteamID64 of a person's Steam account.
+static STEAM_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b7656119[0-9]{10}\b").unwrap());
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}").unwrap()
 });
@@ -488,6 +490,7 @@ impl Redactor {
         // After the names: a known name with a space goes whole before the path takes a word.
         text = apply_cow(text, |s| USER_PATH.replace_all(s, "${1}[user]${2}"));
         text = apply_cow(text, |s| ACCOUNT_SID.replace_all(s, "[sid]"));
+        text = apply_cow(text, |s| STEAM_ID.replace_all(s, "[steam-id]"));
         text = apply_cow(text, |s| MAC_COLONS.replace_all(s, "[mac]"));
         text = apply_cow(text, |s| MAC_DASHES.replace_all(s, "[mac]"));
         text = apply_cow(text, |s| {
@@ -537,6 +540,14 @@ mod tests {
         r.app("Cyberpunk 2077");
         r.app("Desktop");
         r
+    }
+
+    #[test]
+    fn a_steam_account_leaves_and_an_app_id_stays() {
+        assert_eq!(
+            redactor().line("steam_account = steam:76561197960266729 steam-id=1086940"),
+            "steam_account = steam:[steam-id] steam-id=1086940"
+        );
     }
 
     #[test]

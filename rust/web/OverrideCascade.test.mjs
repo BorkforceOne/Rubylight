@@ -40,16 +40,41 @@ test('every row is a setting the catalog lets a layer override, and the #140 key
     assert.match(catalog, new RegExp(`key = "${key}"`));
   }
   assert.equal(new Set(lib.CASCADE_KEYS).size, lib.CASCADE_KEYS.length);
-  assert.deepEqual(lib.CASCADE_GROUPS.map(group => group.title), ['Display', 'HDR and RTX HDR', 'Stream and codec', 'Sound', 'Input']);
+  assert.deepEqual(lib.CASCADE_GROUPS.map(group => group.title), ['Display', 'HDR and RTX HDR', 'Stream and codec', 'Sound', 'Input', 'Steam']);
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_refresh', 'dd_activate_virtual_display',
     'hdr_peak_brightness', 'rtx_hdr', 'rtx_hdr_sdr_brightness', 'rtx_hdr_contrast', 'rtx_hdr_saturation', 'rtx_hdr_middle_gray',
     'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_fps_limit',
-    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'sdl_gamepad_compatibility']) {
+    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'sdl_gamepad_compatibility', 'steam_account']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
   // A host-wide key gets no row, whatever a page asks for.
   assert.equal(lib.cascadeSetting('sunshine_name'), undefined);
   assert.equal(allowed.includes('sunshine_name'), false);
+});
+
+test('a Steam account reads as its name, and one device can leave Steam as it is', async () => {
+  const { steamAccounts, accountLabel } = await server.ssrLoadModule('/src/lib/steam-accounts.svelte.ts');
+  const account = lib.cascadeSetting('steam_account');
+  const accounts = [
+    { id: 'steam:76561197960266729', name: 'Mia', login: 'mia_login', remembered: true, signed_in: false },
+    { id: 'steam:76561197960266730', name: 'Player', login: 'dad_login', remembered: true, signed_in: true },
+    { id: 'steam:76561197960266731', name: 'Player', login: 'tom_login', remembered: false, signed_in: false },
+  ];
+  steamAccounts.list = accounts;
+  try {
+    assert.equal(lib.shown(account, accounts[0].id), 'Mia');
+    assert.equal(accountLabel(accounts[1], accounts), 'Player (dad_login)');
+    assert.equal(accountLabel(accounts[2], accounts), 'Player (tom_login) · needs a new sign-in on the PC');
+    assert.equal(lib.shown(account, 'none'), 'Leave Steam as it is');
+    assert.equal(lib.shown(account, 'steam:76561197960266799'), 'An account this PC no longer knows');
+    const group = lib.CASCADE_GROUPS.filter(({ id }) => id === 'steam');
+    const html = render(Cards, { props: { id: 'x', groups: group, onset: () => {},
+      layers: layers({ device: { steam_account: 'none' }, host: { steam_account: accounts[0].id } }).slice(2) } }).body;
+    assert.match(html, /Inherit: Mia/);
+    assert.match(html, /<option value="none" selected[^>]*>Leave Steam as it is/);
+  } finally {
+    steamAccounts.list = null;
+  }
 });
 
 test('Desktop on one TV can set a still-picture rate or return to automatic pacing', () => {

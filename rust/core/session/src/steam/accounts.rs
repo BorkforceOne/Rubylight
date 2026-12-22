@@ -26,6 +26,34 @@ pub fn parse_id(text: &str) -> Option<u64> {
     (id > FIRST_ID && id - FIRST_ID <= u64::from(u32::MAX)).then_some(id)
 }
 
+/// What `steam_account` says for a device or game that leaves Steam as it is where the PC or the
+/// device has an account set. An empty value inherits.
+pub const NONE: &str = "none";
+/// What an account's SteamID64 follows in `steam_account`. The console reads a value of digits as
+/// a number, and rounds one this long to another account's.
+const PREFIX: &str = "steam:";
+
+/// `id` as `steam_account` stores it.
+pub fn setting(id: u64) -> String {
+    format!("{PREFIX}{id}")
+}
+
+/// The account `steam_account` names, if any.
+pub fn parse_setting(value: &str) -> Option<u64> {
+    let value = value.trim().trim_matches('"').trim();
+    parse_id(value.strip_prefix(PREFIX)?)
+}
+
+/// Whether `value` is one `steam_account` takes: [`setting`], [`NONE`] or nothing.
+pub fn check_setting(value: &str) -> Result<(), &'static str> {
+    let plain = value.trim().trim_matches('"').trim();
+    if plain.is_empty() || plain == NONE || parse_setting(value).is_some() {
+        Ok(())
+    } else {
+        Err("steam_account must be an account from the list, none or empty")
+    }
+}
+
 /// The account number Steam reports for `id` while it is signed in.
 pub fn number(id: u64) -> u32 {
     (id.saturating_sub(FIRST_ID)) as u32
@@ -85,10 +113,11 @@ pub fn accounts(text: &str) -> Result<Vec<Account>, Damaged> {
         .collect())
 }
 
-/// `text` with `id` as the account Steam signs in with. Only the flags of the choice change.
-pub fn choose(text: &str, id: u64) -> Result<String, Damaged> {
+/// `text` with `id` as the account Steam signs in with, or none. Only the flags of the choice
+/// change.
+pub fn choose(text: &str, id: Option<u64>) -> Result<String, Damaged> {
     let rows = rows(text)?;
-    if !rows.iter().any(|row| row.id == id) {
+    if id.is_some_and(|id| !rows.iter().any(|row| row.id == id)) {
         return Err(Damaged);
     }
     // A client writes one of the two flags. The chosen account gets the one this file uses.
@@ -98,7 +127,7 @@ pub fn choose(text: &str, id: u64) -> Result<String, Damaged> {
         .collect();
     let mut edits: Vec<(Range<usize>, String)> = vec![];
     for row in &rows {
-        let chosen = row.id == id;
+        let chosen = Some(row.id) == id;
         for flag in &used {
             match row.field(flag) {
                 Some(field) => {

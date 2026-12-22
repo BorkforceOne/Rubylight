@@ -297,6 +297,10 @@ pub(super) async fn steam(
             let id = query.get("appid").and_then(|v| v.parse().ok());
             tokio::task::spawn_blocking(move || butterpollo_stream::steam::games(&h, id)).await
         }
+        // Names of people: for the signed-in console, and in no API token's reach (`tokens.rs`).
+        ("GET", "accounts") => {
+            tokio::task::spawn_blocking(|| Ok(butterpollo_stream::steam_account::list())).await
+        }
         ("POST", "force_sync") => {
             tokio::task::spawn_blocking(move || {
                 butterpollo_stream::steam::sync(&h).map(|outcome| {

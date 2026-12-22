@@ -939,6 +939,17 @@ the PC user keeps the physical desktop.
 
 Games with anti-cheat that refuses virtual machines will not start in the VM.
 
+## Steam account per device
+
+Several people can play on one PC, each with their own Steam account. Choose it under **Devices → the device → Stream settings → Steam**, or for one game, or for one game on one device. When that device starts a Steam game or Steam itself, the PC closes Steam, starts it signed in with that account and then starts the game. If the account is signed in already, nothing restarts. It works with every Moonlight client; Nightjar also says what it waits for.
+
+- **Sign in once.** The list holds the accounts Steam remembers on the PC. Sign in to each once in Steam there, with **Remember me** on. Rubylight never asks for, reads or stores a password or a sign-in token. It sets what Steam's own account list sets: the account for the next start.
+- **Turn off the question.** If Steam asks which account to use each time it starts, turn that off in Steam under **Settings → Interface**. Otherwise Steam waits for an answer and the launch ends with a message that says so.
+- **Nobody is interrupted.** While Steam runs a game, downloads or is used at the PC, the launch is refused with the reason. Steam is never forced to close.
+- **Going back.** With **Bring back the earlier Steam account** (Settings → Games) on, Steam returns to the account from before two minutes after the last stream. A change that failed always goes back.
+
+Background games, Nucleus Co-op and games that Playnite starts keep the account that is signed in. Steam's family rules apply as always. Valve does not document how Steam stores this choice, so a Steam update can break it: the game is then not started, rather than started in another account.
+
 ## Covers from SteamGridDB
 
 **Settings → Games → Covers → SteamGridDB API key** (`steamgriddb_api_key`, unset by default) fetches a 600x900 cover from [SteamGridDB](https://www.steamgriddb.com/) for each app that has none. The cover becomes the app's own, so Moonlight, Nightjar, the browser player and the console all show it through the host's usual cover path. Create the key in your SteamGridDB account's preferences and paste it here; the key is yours, and SteamGridDB's terms of use apply to your use of it and of its images.
@@ -1414,6 +1425,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | App behavior: Quick Suspend | `quick_suspend` | `off` (Off) | Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected. |
 | App behavior: Launch curtain | `launch_curtain` | `false` | Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front. |
 | App behavior: Open Steam Big Picture for Steam games | `steam_big_picture` | `false` | Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam. |
+| App behavior: Steam account | `steam_account` | empty | Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game. |
+| App behavior: Bring back the earlier Steam account | `steam_account_return` | `false` | Two minutes after the last stream, Steam restarts with the account it had before a device changed it. Off keeps the device's account signed in. |
 | Library sync: Auto-sync libraries | `library_auto_sync` | `true` | Automatically check enabled game launchers and folders for new or removed games. When off, update manually with Sync now. |
 | Library sync: Remove uninstalled games | `library_autosync_remove_uninstalled` | `true` | Automatically remove synced entries when a game is uninstalled. Games you added or edited yourself are never removed. |
 | Library sync: Sync all installed games | `library_sync_all_installed` | `true` | Import every installed game from supported launchers. Turn off to sync only your most recently played games. |
