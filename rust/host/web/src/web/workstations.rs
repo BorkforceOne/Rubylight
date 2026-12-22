@@ -9,7 +9,7 @@ use axum::{
 use butterpollo_session::nucleus::mode::{self, Mode};
 use butterpollo_session::workstation::access::{AccessChange, AccessError, Update};
 use butterpollo_session::workstation::setup::{
-    MAX_POLICY_BYTES, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
+    MAX_POLICY_BYTES, PresentationMode, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
 };
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
@@ -196,7 +196,7 @@ impl Discovery {
         let (playback, output) = match self.routes.playback {
             Ok(()) => (
                 Pending,
-                "A separate virtual output is available. Playback and device removal still need testing. This check does not require a microphone.",
+                "Steam Streaming Speakers is available as a separate output. Playback and device removal still need testing. This check does not require a microphone.",
             ),
             Err(
                 PinRefusal::SharedEndpoint
@@ -213,48 +213,11 @@ impl Discovery {
             Err(PinRefusal::DefaultOutput) => (Blocked, default_output),
             Err(PinRefusal::RenderCandidate) => (
                 Blocked,
-                "Work needs one identifiable virtual output separate from the PC’s default speakers.",
+                "Work plays its sound through Steam Streaming Speakers, and Windows lists no such device that Work could use. Install Steam and stream to a device once so Rubylight adds it, or turn off playback.",
             ),
             Err(_) => (
                 Unknown,
                 "Windows could not confirm a separate virtual output. Playback stays off.",
-            ),
-        };
-        let (audio, route) = match self.routes.duplex {
-            Ok(()) => (
-                Pending,
-                "A separate virtual output and microphone are available. Routing and device removal still need verification.",
-            ),
-            Err(PinRefusal::SharedContainer | PinRefusal::SharedEndpoint) => (
-                Blocked,
-                "A virtual audio device shares hardware or an endpoint with another audio route. Work needs two independent devices.",
-            ),
-            Err(PinRefusal::DefaultContainer) => (
-                Blocked,
-                "A virtual audio device also serves the local desktop. Work needs devices separate from the PC’s defaults.",
-            ),
-            Err(PinRefusal::DefaultOutput) => (Blocked, default_output),
-            Err(PinRefusal::DefaultMicrophone) => (
-                Blocked,
-                "Windows uses the virtual microphone as a default recording or communications device. Work needs a dedicated microphone. Check the Windows recording defaults after other sessions end, then refresh.",
-            ),
-            Err(PinRefusal::RenderCandidate) => (
-                Blocked,
-                "Work needs one identifiable virtual output separate from the PC’s default speakers.",
-            ),
-            Err(PinRefusal::CaptureCandidate) => (
-                Blocked,
-                "Work needs one identifiable virtual microphone separate from the PC’s default microphone.",
-            ),
-            Err(PinRefusal::Notification | PinRefusal::UnstableInventory) => (
-                Blocked,
-                "Audio devices changed during the check. Refresh after Windows finishes switching devices.",
-            ),
-            Err(
-                PinRefusal::Com | PinRefusal::Watch | PinRefusal::Inventory | PinRefusal::Unknown,
-            ) => (
-                Blocked,
-                "A dedicated pair of virtual audio devices could not be confirmed. Work will never switch to the PC’s speakers or microphone.",
             ),
         };
         let (controllers, guidance) = match self.controllers {
@@ -324,7 +287,12 @@ impl Discovery {
             Check::new("provider", provider, "Independent desktop", reason),
             Check::new("encoder", gpu, "Hardware encoding", codec),
             Check::new("playback", playback, "Playback only", output),
-            Check::new("audio", audio, "Isolated microphone", route),
+            Check::new(
+                "audio",
+                Pending,
+                "Isolated microphone",
+                "Work gives the control its own private recording device, so this PC needs no virtual microphone. The route is checked when Work starts.",
+            ),
             Check::new(
                 "controllers",
                 controllers,
@@ -467,16 +435,32 @@ fn repair(kind: SetupRepairKind) -> Value {
     use SetupRepairKind::*;
     let action = SetupRepairAction::for_kind(kind);
     let summary = match kind {
-        EnableChildSessions => "Enable Windows child sessions. Save work and sign out and back in for automatic child sign-in.".to_owned(),
+        EnableChildSessions => "Enable Windows child sessions. Save your work, sign out of Windows and sign in again with your password.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
-        ConfigureVirtualAudio => "Select a dedicated non-default virtual playback device for Work or turn off playback. Isolated microphone forwarding needs no separate virtual device.".to_owned(),
+        ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
         _ => action.detail,
     };
     json!({"id":kind,"label":action.title,"summary":summary,
         "requires_elevation":action.requires_elevation,"requires_restart":false,
         "requires_sign_out":kind==EnableChildSessions,
         "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
+}
+
+/// Open Setup only while something in it has to change: it is off, nothing is
+/// approved, or the last start refused the saved setup itself (an application
+/// that was moved, a taken port). Otherwise a new check can clear the refusal.
+fn after_refused_start(
+    policy: &WorkstationProvisioning,
+    blocker: Option<StartupBlocker>,
+) -> SetupRepairKind {
+    let nothing_to_open =
+        policy.applications.is_empty() && policy.presentation_default == PresentationMode::Apps;
+    if !policy.enabled || nothing_to_open || blocker == Some(StartupBlocker::Setup) {
+        SetupRepairKind::ConfigureApplications
+    } else {
+        SetupRepairKind::RevalidatePolicy
+    }
 }
 
 fn enrich(
@@ -507,6 +491,7 @@ fn enrich(
         message = "Work stopped because a session isolation check failed. Verify the child session and its devices.";
     }
     let policy = configured.unwrap_or_default();
+    let blocker = services::blocker(&h.directory);
     let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
@@ -558,7 +543,7 @@ fn enrich(
                     continue;
                 }
                 Some("provider") if runtime.is_none() && row["state"] != json!("pass") => {
-                    ConfigureApplications
+                    after_refused_start(&policy, blocker)
                 }
                 Some("provider") => continue,
                 Some("playback") if !policy.playback => {
@@ -578,11 +563,6 @@ fn enrich(
                     } else if state == "ready" {
                         row["state"] = json!("pass");
                         row["detail"] = json!("Work verified its isolated microphone route.");
-                    } else if row["state"] != json!("blocked") {
-                        row["state"] = json!("pending");
-                        row["detail"] = json!(
-                            "Microphone forwarding is enabled and will be verified when Work starts."
-                        );
                     }
                     continue;
                 }
@@ -593,8 +573,8 @@ fn enrich(
                     continue;
                 }
                 Some("clipboard") => DisableClipboardSync,
-                Some("isolation") if !policy.enabled => ConfigureApplications,
-                Some("isolation" | "encoder") => RevalidatePolicy,
+                Some("isolation") => after_refused_start(&policy, blocker),
+                Some("encoder") => RevalidatePolicy,
                 _ => continue,
             };
             row["repair"] = repair(kind);
@@ -811,7 +791,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                         row.detail = readiness_msg.to_owned();
                     }
                 }
-                Some(StartupBlocker::Provider) => {
+                Some(StartupBlocker::Provider | StartupBlocker::Setup) => {
                     if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
                         provider.state = State::Blocked;
                         provider.detail = format!("{} {}", readiness_msg, provider.detail);
@@ -879,7 +859,6 @@ mod tests {
             listener: None,
             routes: RouteChecks {
                 playback: Err(PinRefusal::Unknown),
-                duplex: Err(PinRefusal::Unknown),
             },
             controllers: Exposure::Unknown,
             encoder: None,
@@ -966,67 +945,88 @@ mod tests {
     }
 
     #[test]
-    fn shared_or_uncertain_audio_blocks_work_with_specific_guidance() {
+    fn a_blocked_output_names_the_device_or_its_conflict() {
         let mut d = unavailable();
-        for (refusal, guidance) in [
-            (PinRefusal::SharedContainer, "independent devices"),
-            (PinRefusal::SharedEndpoint, "independent devices"),
-            (PinRefusal::DefaultContainer, "local desktop"),
+        for (result, state, guidance) in [
+            (Ok(()), State::Pending, "Steam Streaming Speakers"),
             (
-                PinRefusal::DefaultOutput,
+                Err(PinRefusal::RenderCandidate),
+                State::Blocked,
+                "Steam Streaming Speakers",
+            ),
+            (
+                Err(PinRefusal::SharedContainer),
+                State::Blocked,
+                "dedicated output",
+            ),
+            (
+                Err(PinRefusal::SharedEndpoint),
+                State::Blocked,
+                "dedicated output",
+            ),
+            (
+                Err(PinRefusal::DefaultOutput),
+                State::Blocked,
                 "default sound or communications device",
             ),
-            (
-                PinRefusal::DefaultMicrophone,
-                "default recording or communications device",
-            ),
-            (PinRefusal::RenderCandidate, "virtual output"),
-            (PinRefusal::CaptureCandidate, "virtual microphone"),
-            (PinRefusal::Notification, "Refresh"),
-            (PinRefusal::UnstableInventory, "Refresh"),
-            (PinRefusal::Unknown, "could not be confirmed"),
+            (Err(PinRefusal::Notification), State::Blocked, "Refresh"),
+            (Err(PinRefusal::Inventory), State::Unknown, "stays off"),
         ] {
-            d.routes.duplex = Err(refusal);
+            d.routes.playback = result;
             let checks = d.checks();
-            let audio = checks.iter().find(|c| c.id == "audio").unwrap();
-            assert_eq!(audio.state, State::Blocked);
-            assert!(audio.detail.contains(guidance));
-            assert!(!audio.detail.contains(&format!("{refusal:?}")));
+            let row = checks.iter().find(|row| row.id == "playback").unwrap();
+            assert_eq!(row.state, state);
+            assert!(row.detail.contains(guidance), "{}", row.detail);
         }
     }
 
     #[test]
-    fn a_default_output_explains_both_blocked_routes_without_changing_the_device() {
+    fn local_audio_devices_never_block_the_private_microphone() {
         let mut d = unavailable();
-        d.routes.playback = Err(PinRefusal::DefaultOutput);
-        d.routes.duplex = Err(PinRefusal::DefaultOutput);
-        let checks = d.checks();
-        for id in ["playback", "audio"] {
-            let row = checks.iter().find(|row| row.id == id).unwrap();
-            assert_eq!(row.state, State::Blocked);
-            assert!(row.detail.contains("Windows uses the virtual output"));
-            assert!(row.detail.contains("refresh"));
-        }
-    }
-
-    #[test]
-    fn output_only_is_independent_of_microphone_and_never_approves_routing() {
-        let mut d = unavailable();
-        d.routes.duplex = Err(PinRefusal::CaptureCandidate);
-        for (result, state) in [
-            (Ok(()), State::Pending),
-            (Err(PinRefusal::SharedContainer), State::Blocked),
-            (Err(PinRefusal::Notification), State::Blocked),
-            (Err(PinRefusal::Inventory), State::Unknown),
+        for result in [
+            Ok(()),
+            Err(PinRefusal::SharedContainer),
+            Err(PinRefusal::DefaultMicrophone),
+            Err(PinRefusal::Unknown),
         ] {
             d.routes.playback = result;
             let checks = d.checks();
             let check = |id| checks.iter().find(|row| row.id == id).unwrap();
-            assert_eq!(check("playback").state, state);
-            assert_eq!(check("audio").state, State::Blocked);
+            // Pending, never passed: only a started Work session proves it.
+            assert_eq!(check("audio").state, State::Pending);
+            assert!(check("audio").detail.contains("no virtual microphone"));
             assert_eq!(check("clipboard").state, State::Pending);
             assert!(check("clipboard").detail.contains("settings only"));
         }
+    }
+
+    #[test]
+    fn a_refused_start_opens_setup_only_when_setup_has_to_change() {
+        use SetupRepairKind::{ConfigureApplications, RevalidatePolicy};
+        let mut policy = WorkstationProvisioning::default();
+        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
+        policy.enabled = true;
+        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
+        policy.presentation_default = PresentationMode::Desktop;
+        assert_eq!(after_refused_start(&policy, None), RevalidatePolicy);
+        policy.presentation_default = PresentationMode::Apps;
+        policy.applications.push(
+            serde_json::from_value(json!({"id":1,"name":"Editor","path":"C:\\Editor.exe"}))
+                .unwrap(),
+        );
+        for blocker in [StartupBlocker::Provider, StartupBlocker::Isolation] {
+            assert_eq!(
+                after_refused_start(&policy, Some(blocker)),
+                RevalidatePolicy
+            );
+        }
+        // Editor.exe was moved, or another program took the Work port.
+        assert_eq!(
+            after_refused_start(&policy, Some(StartupBlocker::Setup)),
+            ConfigureApplications
+        );
+        policy.enabled = false;
+        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
     }
 
     #[test]
@@ -1055,10 +1055,7 @@ mod tests {
                 children: Some(true),
                 child_busy: Some(false),
                 listener: Some(true),
-                routes: RouteChecks {
-                    playback: Ok(()),
-                    duplex: Ok(()),
-                },
+                routes: RouteChecks { playback: Ok(()) },
                 controllers: Exposure::NoneVisible,
                 encoder: Some(encoder),
                 clipboard: ClipboardPreflight::Clear,

@@ -31,6 +31,7 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
              a=fmtp:97 surround-params=660014523\r\n\
              a=fmtp:97 surround-params=88001672345\r\n\
              a=x-ss-video.captureTiming:1\r\n\
+             a=x-rl-rtsp-parallel:1\r\n\
              a=x-rl-video.hdrFormats:79\r\n\
              a=x-rl-audio.codecs:3\r\n\
              a=x-rl-audio.layout714:12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
@@ -54,6 +55,79 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
     assert_eq!(body.matches("a=x-rl-control:").count(), 2, "{body}");
     assert!(body.contains(butterpollo_media_policy::rtsp::CONTROL_MESSAGES));
     let (session, client) = h.play(&launch).await?;
+    h.end(&session, client).await?;
+    h.finish().await
+}
+
+/// Numbered input: serverinfo names it, and only the DESCRIBE of a launch that asked lists its
+/// message, last on the second line. Nothing else changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn numbered_input_is_offered_only_to_a_launch_that_asks() -> Result<()> {
+    use rubylight_protocol::input_repeat::{LAUNCH_PARAMETER, SERVERINFO_FIELD};
+    let mut control_lines = Vec::new();
+    for (asks, offered) in [(None, false), (Some("2"), false), (Some("1"), true)] {
+        let h = Harness::new(10_000, 1).await?;
+        let config = h.h.config.read().unwrap().clone();
+        let fields = butterpollo_stream::extensions::offered(&h.h, &config).serverinfo_fields();
+        assert!(
+            fields
+                .iter()
+                .any(|(field, value)| *field == SERVERINFO_FIELD && value == "1")
+        );
+        let extra: Vec<_> = asks
+            .map(|value| (LAUNCH_PARAMETER, value))
+            .into_iter()
+            .collect();
+        let launch = h.launch_with(0, false, None, &extra).await?;
+        let describe = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+        assert_eq!(describe.contains("0x5554"), offered, "{asks:?}: {describe}");
+        control_lines.push(
+            describe
+                .lines()
+                .filter(|line| line.starts_with("a=x-rl-control:"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let (session, client) = h.play(&launch).await?;
+        h.end(&session, client).await?;
+        h.finish().await?;
+    }
+    assert_eq!(control_lines[0], control_lines[1]);
+    assert_eq!(control_lines[2], format!("{},0x5554", control_lines[0]));
+    Ok(())
+}
+
+/// A client that reads `x-rl-rtsp-parallel` sends its SETUP requests at the same time. They reach
+/// the host in any order, and each gets the answer to its own request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn setups_sent_together_each_get_their_own_answer() -> Result<()> {
+    let h = Harness::new(10_000, 1).await?;
+    let launch = h.launch(0, false).await?;
+    h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+    let setup =
+        |sequence: u32, target: &'static str| h.rtsp_at(&launch, sequence, "SETUP", target, "");
+    // Numbered against the order they are sent in, so that later ones may arrive first.
+    let (audio, video, control, microphone) = tokio::try_join!(
+        setup(14, "streamid=audio/0/0"),
+        setup(13, "streamid=video/0/0"),
+        setup(12, "streamid=control/13/0"),
+        setup(11, "streamid=mic/0/0"),
+    )?;
+    for (answer, sequence, port) in [
+        (audio, 14, h.ports.audio),
+        (video, 13, h.ports.video),
+        (control, 12, h.ports.control),
+        (microphone, 11, h.ports.mic),
+    ] {
+        for line in [
+            format!("CSeq: {sequence}\r\n"),
+            format!("Transport: server_port={port}\r\n"),
+        ] {
+            assert!(answer.contains(&line), "{line} missing from {answer}");
+        }
+    }
+    let (session, client) = h.play_encrypted(&launch, mic::ENCRYPTION).await?;
+    assert!(session.config.mic, "the microphone's SETUP counted too");
     h.end(&session, client).await?;
     h.finish().await
 }
@@ -117,6 +191,7 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=x-rl-video.packed444Modes:15\r\n\
              a=x-rl-video.packed444LayeredModes:10\r\n\
              a=x-ss-video.captureTiming:1\r\n\
+             a=x-rl-rtsp-parallel:1\r\n\
              a=x-rl-video.hdrFormats:79\r\n\
              a=x-rl-video.packed444Hdr10Plus:1\r\n\
              a=x-rl-audio.codecs:3\r\n\

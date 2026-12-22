@@ -459,6 +459,10 @@ export class AppDraft {
   flag(key: FlagKey): boolean {
     return flagValue(this.app[key], FLAGS[key]);
   }
+  /** The flag as the host has it, before this draft's edits. */
+  savedFlag(key: FlagKey): boolean {
+    return flagValue(this.#saved[key], FLAGS[key]);
+  }
   setFlag(key: FlagKey, value: boolean) {
     // The host's default needs no key, unless the record already spelled it out.
     if (value === FLAGS[key] && !(key in this.#saved)) delete this.app[key];

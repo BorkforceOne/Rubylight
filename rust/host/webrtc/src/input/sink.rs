@@ -133,7 +133,7 @@ impl Sink for NativeSink {
         self.injector.due()
     }
     fn game_suspended(&self) -> bool {
-        self.can_suspend && self.h.quick_suspend.suspended()
+        self.can_suspend && self.h.quick_suspend.suspended_now()
     }
     fn release_all(&mut self) {
         self.injector.release_all();

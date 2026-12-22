@@ -102,8 +102,17 @@ struct Driver {
     register_fence_points: Vec<Option<(usize, u64)>>,
     /// Each output fence value an event was armed for.
     notified: Vec<u64>,
-    /// Reading the output fence fails, as on a removed device.
+    /// The device is removed: reading the output fence fails.
     removed: bool,
+    /// A refused reconfigure takes the device with it: the one in place, or
+    /// (true) only the one with a reset.
+    remove_on_refusal: Option<bool>,
+    /// The driver calls made once the device was removed.
+    after_removal: Vec<&'static str>,
+    /// `nvEncLockBitstream` does not return while this is set.
+    stuck: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// NV_ENC_CAPS_LEVEL_MAX; without one the driver gives no usable answer.
+    level_max: Option<i32>,
     /// Each picture's QP delta map.
     maps: Vec<Option<Vec<i8>>>,
     /// Each picture submission's parameters, as passed.
@@ -322,6 +331,7 @@ fn state_codec(driver: &Driver) -> u8 {
 mod d3d12_444;
 mod d3d12_focus_tests;
 mod d3d12_teardown;
+mod device_loss_tests;
 pub(super) mod fake_driver;
 mod hdr_tests;
 pub(super) mod layouts;

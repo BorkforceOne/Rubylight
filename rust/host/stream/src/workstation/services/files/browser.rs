@@ -435,7 +435,7 @@ impl BrowserChannel {
             "clipboard_write" | "clipboard_write_image" => {
                 ensure!(rights.clipboard_write);
                 let rev = p.revision(&s).ok().context("clipboard unavailable")?;
-                let item = if kind == "clipboard_write" {
+                let mut item = if kind == "clipboard_write" {
                     clipboard::Item::Text(msg["text"].as_str().context("missing text")?.into())
                 } else {
                     ensure!(number(msg, "byte_length")? == bytes.len() as u64);
@@ -469,7 +469,8 @@ impl BrowserChannel {
                 };
                 ensure!(
                     item.validate().is_ok()
-                        && p.paste(&s, rev, item, &allowed).is_ok_and(|v| v.is_ok())
+                        && p.paste(&s, rev, &mut item, &allowed)
+                            .is_ok_and(|v| v.is_ok())
                 );
                 json!({"type":"clipboard_written"})
             }

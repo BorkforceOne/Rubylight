@@ -32,6 +32,12 @@ pub(in crate::nvenc) unsafe extern "C" fn create(
     table.nvEncDestroyEncoder = Some(destroy);
     SUCCESS
 }
+/// Remember a call made on a removed device.
+fn note(d: &mut Driver, call: &'static str) {
+    if d.removed {
+        d.after_removal.push(call);
+    }
+}
 unsafe extern "C" fn open(
     parameters: *mut NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS,
     raw: *mut *mut c_void,
@@ -66,6 +72,7 @@ unsafe extern "C" fn destroy(raw: *mut c_void) -> NVENCSTATUS {
     let api = unsafe { handle(raw) };
     let status = state(|d| {
         assert!(d.active.remove(&(raw as usize)));
+        note(d, "destroy session");
         if d.destroy_busy {
             assert!(!d.mapped.is_empty());
             assert!(!d.resources.is_empty());
@@ -114,6 +121,7 @@ unsafe extern "C" fn caps(
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE => i32::from(!d.no_dynamic_bitrate),
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_YUV444_ENCODE => i32::from(!d.no_yuv444),
             _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_10BIT_ENCODE => i32::from(!d.no_10bit),
+            _NV_ENC_CAPS_NV_ENC_CAPS_LEVEL_MAX => d.level_max.unwrap_or(0),
             _ => 1,
         });
     }
@@ -270,6 +278,7 @@ unsafe extern "C" fn register(
     SUCCESS
 }
 unsafe extern "C" fn unregister(_: *mut c_void, resource: NV_ENC_REGISTERED_PTR) -> NVENCSTATUS {
+    state(|d| note(d, "unregister input"));
     if state(|d| d.reject_unregister) {
         return _NVENCSTATUS_NV_ENC_ERR_GENERIC;
     }
@@ -296,6 +305,7 @@ unsafe extern "C" fn map(
     assert_eq!(p.version, unsafe { handle(raw) }.structure(4, false));
     p.mappedResource = p.registeredResource;
     state(|d| {
+        note(d, "map input");
         p.mappedBufferFmt = d.resources[&(p.registeredResource as usize)];
         assert!(d.mapped.insert(p.mappedResource as usize));
         d.calls.push("map input");
@@ -304,6 +314,7 @@ unsafe extern "C" fn map(
 }
 unsafe extern "C" fn unmap(_: *mut c_void, resource: NV_ENC_INPUT_PTR) -> NVENCSTATUS {
     state(|d| {
+        note(d, "unmap input");
         assert!(d.mapped.contains(&(resource as usize)));
         d.calls.push("unmap input");
         if d.reject_unmap {
@@ -339,6 +350,7 @@ unsafe extern "C" fn output(
 }
 unsafe extern "C" fn destroy_output(_: *mut c_void, output: NV_ENC_OUTPUT_PTR) -> NVENCSTATUS {
     state(|d| {
+        note(d, "destroy output");
         if let Some(signaled) = &d.eos_signaled {
             assert!(
                 signaled.load(std::sync::atomic::Ordering::Acquire),
@@ -395,6 +407,7 @@ unsafe extern "C" fn encode(raw: *mut c_void, parameters: *mut NV_ENC_PIC_PARAMS
         let eos = unsafe { std::ptr::read(p) };
         return state(|d| {
             d.eos_pictures.push(eos);
+            note(d, "eos");
             d.calls.push("eos");
             let status = d.eos_status.unwrap_or(SUCCESS);
             if status == SUCCESS && !p.completionEvent.is_null() {
@@ -433,6 +446,7 @@ unsafe extern "C" fn encode(raw: *mut c_void, parameters: *mut NV_ENC_PIC_PARAMS
     state(|d| {
         // SAFETY: The parameters are plain old data; this copy outlives the call.
         d.pictures.push(unsafe { std::ptr::read(p) });
+        note(d, "encode");
         let mut input = p.inputBuffer;
         let mut signal = None;
         if d.d3d12 {
@@ -547,8 +561,16 @@ unsafe extern "C" fn lock(raw: *mut c_void, parameters: *mut NV_ENC_LOCK_BITSTRE
     assert_eq!(p.version, api.lock());
     // SAFETY: `raw` is a live handle shared between the session and its output thread.
     let driver = unsafe { driver_for(raw) };
+    let stuck = driver.lock().unwrap().stuck.clone();
+    while stuck
+        .as_ref()
+        .is_some_and(|stuck| stuck.load(std::sync::atomic::Ordering::Acquire))
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let mut d = driver.lock().unwrap();
     let d = &mut *d;
+    note(d, "lock output");
     {
         d.lock_do_not_wait.push(p.doNotWait());
         if let Some(status) = d.lock_status {
@@ -660,8 +682,12 @@ unsafe extern "C" fn reconfigure(
     let config = unsafe { *p.reInitEncodeParams.encodeConfig };
     state(|d| {
         d.reconfigure_count += 1;
+        note(d, "reconfigure");
         d.reconfigured = Some((p, config));
         if d.reject_reconfigure || (d.reject_in_place && p.resetEncoder() == 0) {
+            if d.remove_on_refusal == Some(p.resetEncoder() != 0) {
+                d.removed = true;
+            }
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
         } else {
             SUCCESS

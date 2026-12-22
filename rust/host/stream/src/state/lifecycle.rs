@@ -842,6 +842,7 @@ impl Host {
             apps_path,
             aliases_path,
             aliases: Mutex::new(aliases),
+            started_config: config.clone(),
             config: RwLock::new(config),
             config_snapshot: Mutex::new(None),
             config_version: std::sync::atomic::AtomicU64::new(0),

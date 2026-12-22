@@ -294,7 +294,9 @@ fn a_codec_the_gpu_lacks_is_refused_by_name_before_the_session_configures() -> R
         codec: 2,
         ..Default::default()
     };
-    let error = format!("{:#}", session(&av1, ApiVersion(13, 0)).err().unwrap());
+    let error = session(&av1, ApiVersion(13, 0)).err().unwrap();
+    assert!(error.is::<crate::encoder::NotOnThisGpu>(), "{error:#}");
+    let error = format!("{error:#}");
     assert!(error.contains("cannot encode AV1"), "{error}");
     assert!(error.contains("Select another codec"), "{error}");
     state(|d| assert!(d.initialized.is_none()));
@@ -456,7 +458,9 @@ fn a_gpu_without_444_refuses_the_stream_by_name_and_never_codes_4_2_0() -> Resul
         reset();
         state(|d| d.no_yuv444 = true);
         let stream = native_444(codec, hdr);
-        let error = format!("{:#}", session(&stream, ApiVersion(13, 0)).err().unwrap());
+        let error = session(&stream, ApiVersion(13, 0)).err().unwrap();
+        assert!(error.is::<crate::encoder::NotOnThisGpu>(), "{error:#}");
+        let error = format!("{error:#}");
         assert!(error.contains("reports no"), "{error}");
         assert!(error.contains("4:4:4 encoding"), "{error}");
         assert!(error.contains(codec_name(codec)), "{error}");

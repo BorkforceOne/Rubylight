@@ -1286,3 +1286,12 @@ mod sign_in_tests {
         assert!(state.message.contains("RTSS did not confirm"));
     }
 }
+
+#[test]
+fn an_rtss_that_does_not_answer_is_restored_at_the_streams_end() {
+    let silent = rtss::a_timeout().context("give RTSS the stream's frame limit");
+    assert!(restores_later(&silent, false));
+    // The host's own RTSS is closed at once, and a refusal can be undone at once.
+    assert!(!restores_later(&silent, true));
+    assert!(!restores_later(&anyhow::anyhow!("RTSS refused"), false));
+}

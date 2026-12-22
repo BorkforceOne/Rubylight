@@ -1,7 +1,9 @@
 //! Check the local Windows RDP service before opening the child desktop ActiveX control.
 //! The client uses the default loopback port. A different port or unknown owner is a refusal.
 
+use super::refusal::at;
 use anyhow::{Context, Result, bail, ensure};
+use butterpollo_session::workstation::supervisor::RefusalStep;
 use std::mem::{offset_of, size_of};
 use windows::{
     Win32::{
@@ -142,19 +144,31 @@ pub fn check() -> Result<()> {
         setting(
             w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server"),
             w!("fDenyTSConnections")
-        )? == 0,
-        "Remote Desktop is disabled"
+        )
+        .context(RefusalStep::RemoteDesktopOff)?
+            == 0,
+        at(RefusalStep::RemoteDesktopOff, "Remote Desktop is disabled")
     );
     let key = w!(r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp");
     ensure!(
-        setting(key, w!("PortNumber"))? == u32::from(PORT),
-        "the child desktop requires the standard Remote Desktop port"
+        setting(key, w!("PortNumber")).context(RefusalStep::RemoteDesktopPort)? == u32::from(PORT),
+        at(
+            RefusalStep::RemoteDesktopPort,
+            "the child desktop requires the standard Remote Desktop port"
+        )
     );
     ensure!(
-        setting(key, w!("UserAuthentication"))? == 1,
-        "network level authentication is required"
+        setting(key, w!("UserAuthentication")).context(RefusalStep::RemoteDesktopNla)? == 1,
+        at(
+            RefusalStep::RemoteDesktopNla,
+            "network level authentication is required"
+        )
     );
-    let pid = service_pid()?;
+    let pid = service_pid().context(RefusalStep::RemoteDesktopService)?;
+    listener(pid).context(RefusalStep::RemoteDesktopListener)
+}
+
+fn listener(pid: u32) -> Result<()> {
     macro_rules! check_table {
         ($udp:expr, $v6:expr, $row:ty, $address:expr) => {
             inspect(

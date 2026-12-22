@@ -45,6 +45,7 @@ pub mod idd_push;
 mod luid_resolve;
 mod output;
 mod pool;
+pub mod prepared;
 mod rows;
 mod ten_bit;
 mod wgc;

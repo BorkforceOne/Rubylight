@@ -15,6 +15,8 @@ use std::sync::{Arc, atomic::Ordering};
 /// The session warning naming an enhancement that was asked for and does
 /// not run.
 const WARNING: &str = "nvidia_enhancement";
+/// The session warning naming an enhancement that failed on this capture.
+const FAILED: &str = "nvidia_enhancement_failed";
 /// Prefix framing the single JSON payload line emitted by `--nvidia-probe` so
 /// unrelated stdout noise from DXGI/Vulkan layers or overlays is ignored.
 const PROBE_PREFIX: &str = "NVIDIA-PROBE ";
@@ -451,8 +453,12 @@ impl Enhancer {
         self.inner.tune(h, image, base)
     }
 
-    /// Drops the filters: the capture is recreated, possibly on a new device.
-    pub(crate) fn reset(&mut self) {
+    /// Drops the filters: the capture is recreated, possibly on a new device. An enhancement
+    /// that failed is tried again there, so its warning goes; failing again sets it anew.
+    pub(crate) fn reset(&mut self, warnings: &butterpollo_session::session::Warnings) {
+        if self.inner.failed.is_some() {
+            warnings.clear(FAILED);
+        }
         self.inner = active::Inner::default();
         self.picture.release();
     }
@@ -748,7 +754,7 @@ mod active {
                     };
                     tracing::warn!(client = %s.launch.client.name, error = %format!("{error:#}"), "{name} failed; streaming the picture without it");
                     s.launch.warnings.set(
-                        "nvidia_enhancement_failed",
+                        FAILED,
                         format!("{name} failed ({error:#}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app."),
                     );
                     self.failed = Some(wanted);

@@ -12,11 +12,14 @@ on:
   # publishes: pre-releases are workflow_dispatch-only in the client original.
   pull_request:
     paths: ['client/**', '!client/**/*.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', '!client/.github/**', '.config/nextest.toml', '.github/workflows/nightjar-android.yml']
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
+  schedule:
+    - cron: '7 2 * * 1'
   workflow_dispatch:
 
 # A newer push to the same branch (including main and wip/**) supersedes any in-flight run.
 concurrency:
-  group: nightjar-android-${{ github.ref }}
+  group: nightjar-android-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -39,7 +42,26 @@ defaults:
     working-directory: client
 
 jobs:
+  # Seconds: whether this commit already passed here (.github/actions/already-green).
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+
   docs:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -59,6 +81,8 @@ jobs:
           node scripts/check-doc-links.mjs
           node scripts/device-docs.mjs --check
   desktop:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     # The Windows/Linux client: Linux build and unit tests (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
@@ -128,6 +152,8 @@ jobs:
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
   # Clippy over the whole workspace beside the tests, so its result doesn't wait for them.
   desktop-lint:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -153,6 +179,8 @@ jobs:
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
   build:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -228,7 +256,8 @@ jobs:
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       - name: Test and rebuild the shipped Rust protocol
         env:
-          FULL_ANDROID_BUILD: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+          # A branch builds everything too: main takes its result over (already-green).
+          FULL_ANDROID_BUILD: ${{ github.event_name != 'pull_request' }}
         run: |
           if [ "$FULL_ANDROID_BUILD" = "true" ]; then
             rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
@@ -246,7 +275,7 @@ jobs:
           fi
           bash protocol/build-android.sh
       - name: Configure a disposable signing key for minified build validation
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
             -alias validation -keyalg RSA -keysize 3072 -validity 2 \
@@ -256,13 +285,13 @@ jobs:
           echo 'BP_KEY_ALIAS=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       - name: Build debug and release APKs
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PrustProfile=android-ci :app:assembleDebug :app:assembleRelease
           -x lintVitalRelease -x lintVitalAnalyzeRelease
       - name: Build single-ABI debug APK
-        if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PabiFilters=arm64-v8a -PrustProfile=android-dev
@@ -310,6 +339,8 @@ jobs:
               | .[] | select(.createdAt and .createdAt < $newest.createdAt and .key != env.SAVED_KEY) | .id | numbers' |
             while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
   lint:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -334,7 +365,7 @@ jobs:
             gradle-build-${{ hashFiles('client/gradle/wrapper/gradle-wrapper.properties') }}-
       - *restore-gradle-buildcache
       - name: Configure a disposable signing key for the release variants
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/validation.p12" -storetype PKCS12 \
             -alias validation -keyalg RSA -keysize 3072 -validity 2 \
@@ -345,12 +376,12 @@ jobs:
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
       # The release variant lints as the release scripts build it; debug is the dev build.
       - name: Lint debug and release
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:lintDebug :app:lintRelease
       - name: Lint debug
-        if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           :app:lintDebug
@@ -358,6 +389,8 @@ jobs:
         if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         with: *save-gradle-dependencies
   unit-tests:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: unit-tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -406,6 +439,8 @@ jobs:
           path: *robolectric-path
           key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
   native:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

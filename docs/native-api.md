@@ -979,6 +979,7 @@ The caller's stream is the one its device plays or watches; without one, `sessio
 | `input_blocked` | Windows refuses the injected input (mostly the lock screen or a permission prompt) |
 | `input_not_allowed` | The device sends input its permissions do not allow |
 | `games_on_monitor` | Windows keeps another display as the main one, so games open there |
+| `xbox_controllers_full` | Windows' four XInput players are taken, so a controller of this stream plays as a DualShock 4 |
 | `hdr_picture_unlabelled` | The game's picture looks like HDR10, but Windows reports an ordinary one, so its colors are washed out. A guess from the picture, made only for games known to ask the graphics card for HDR |
 | `hdr_needs_real_display` | The running game offers HDR only on a display connected to the graphics card, and the stream shows a virtual one |
 

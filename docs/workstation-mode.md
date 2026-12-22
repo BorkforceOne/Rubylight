@@ -13,6 +13,7 @@ Rubylight checks every requirement locally before opening the Workstation listen
 - **Windows edition:** verified **Windows Pro**, **Windows Education**, or **Windows Enterprise**. Home editions are not supported.
 - **Installed service and local sign-in:** Rubylight must run as the installed Windows service (`SYSTEM`) while a user is signed in to the local console session. The unelevated portable host does not start Workstation Mode.
 - **Windows child sessions:** child sessions must be enabled before local sign-in, with no leftover child session active.
+- **Password sign-in:** sign in to Windows with your password. After a sign-in with a PIN, face, fingerprint or smart card, Windows may not be able to open the child session.
 - **Loopback RDP listener:** Windows Remote Desktop must own the loopback RDP listener.
 - **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access.
 - **Dedicated free TCP port:** choose an unused port outside Rubylight's streaming range (`47984–48010` by default). The guided setup defaults to **`55421`**.
@@ -49,6 +50,10 @@ Shared-folder edits apply live while a workstation is running with an incremente
 The default **Preserve indefinitely** keeps applications and background jobs running after the last device disconnects. **Auto-detach idle attachments** disconnects remote devices after the chosen period of inactivity and leaves those applications running.
 
 **End workstation after idle timeout** signs out the child session. Its timer starts when the last controller or viewer leaves. Reconnecting stops the timer and the next disconnect starts a new one. Save your work before disconnecting if you enable this option.
+
+### Copy text and pictures
+
+With **Read clipboard** or **Write clipboard** granted and clipboard sync on in Nightjar, what you copy on one side can be pasted on the other. Nightjar shares the clipboard only while a Work window is in front. Something you copy in another app on your device goes to the workstation when you return to Work. When you leave Work, Nightjar removes text and pictures that came from the workstation from your device's clipboard.
 
 ### Send a file through the clipboard
 
@@ -106,9 +111,11 @@ No. It streams approved applications (or, when explicitly enabled and confirmed,
 No. Configure Workstation Mode under **Workstations → Set up** in the Rubylight web console. Saving applies atomically and starts the Workstation listener without restarting the service.
 
 **Why do isolation checks fail?**
-Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the repair buttons beside the checks in **Workstations** where offered, then **Check again**.
+Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with your password and with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the repair buttons beside the checks in **Workstations** where offered, then **Check again**.
 
-If a check stays blocked, record the check name and the message beside it. If the host log contains a `Workstation helper refused command` entry with `stage="open_err"`, include its `role` and `reason` with your report. For example, `owner_sign_in` points to Windows child sign-in, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
+If the message says that Windows could not sign in to the child session, save your work, sign out of Windows and sign in again with your password, not with a PIN, face or fingerprint. If the sign-in screen offers no password, open **Windows Settings → Accounts → Sign-in options** and turn off **For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device**, then sign out. The same message appears if child sessions were enabled after you signed in, and signing out and in again solves that too. Workstation Mode does not work yet for an account that has no password.
+
+If a check stays blocked, record the check name and the message beside it. If the host log contains a `Workstation helper refused command` entry with `stage="open_err"`, include its `role` and `reason` with your report. For example, `owner_sign_in` means that Windows could not sign in to the child session, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
 
 **Does background gaming use Workstation Mode?**
 Not in this version. To let a device play a game while someone else uses the PC, choose **Co-op helper** under **Settings → Games → Play together → Background game mode**; it works with the games the helper supports, with controllers only ([background streams](nucleus-coop.md#background-streams)). With **Workstation**, the default, these games stay closed, whether Workstation Mode is on or not: Rubylight can't keep a game's sound and controllers separate from the PC's own yet.

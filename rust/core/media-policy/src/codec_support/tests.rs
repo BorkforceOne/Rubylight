@@ -329,6 +329,39 @@ fn quick_sync_refusals_do_not_apply_radeon_capability_tables() {
 }
 
 #[test]
+fn a_gpu_without_the_encoder_is_not_reported_as_a_driver_fault() {
+    let outcomes = [
+        (H264, Outcome::Available),
+        (Codec::new(2, false, false), Outcome::NoEncoder),
+        (Codec::new(2, true, false), Outcome::NoEncoder),
+    ];
+    let missing = explain_all_with_backend("Intel(R) UHD Graphics 620", "qsv", &outcomes);
+    assert_eq!(missing.len(), 2);
+    // Said once for 8 and 10 bit, without advice that cannot help.
+    assert_eq!(
+        warning(&missing).unwrap(),
+        "AV1 encoding is not available: Intel(R) UHD Graphics 620 has no encoder for it. Nothing is wrong with the driver, and streams use another codec."
+    );
+    // Two different faults are still both named.
+    let faults = explain_all_with_backend(
+        "Intel(R) UHD Graphics 620",
+        "qsv",
+        &[
+            (
+                Codec::new(2, false, false),
+                Outcome::Failed("no runtime".into()),
+            ),
+            (Codec::new(2, true, false), Outcome::NoEncoder),
+        ],
+    );
+    let text = warning(&faults).unwrap();
+    assert!(
+        text.contains("no runtime") && text.contains("has no encoder"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_codec_turned_off_leaves_the_offer_in_every_mode() {
     use butterpollo_config::config::Config;
     let every = Codec::ALL

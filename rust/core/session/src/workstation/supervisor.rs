@@ -23,10 +23,12 @@ mod endpoint;
 pub mod handshake;
 mod launch;
 mod provision;
+mod refusal;
 pub use endpoint::{Endpoint, HelperPlatform, WorkerHandler};
 pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchTicket};
 use provision::Approvals;
 pub use provision::{ApprovalKey, Provision};
+pub use refusal::{Refusal, RefusalReason, RefusalStep};
 pub use rubylight_native_api::workspace::{Application, MAX_APPLICATIONS};
 
 type Result<T> = std::result::Result<T, ProviderError>;
@@ -128,86 +130,6 @@ pub enum Command {
     End {},
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RefusalReason {
-    OwnerConsole,
-    OwnerControl,
-    OwnerSignIn,
-    OwnerIdentity,
-    OwnerRedirection,
-    OwnerPlayback,
-    OwnerMicrophone,
-    OwnerSecurityKey,
-    ChildDesktop,
-    ClipboardHistory,
-    ClipboardRoaming,
-    ClipboardPrivacy,
-    ChildAudio,
-    ChildMicrophone,
-    WorkerCheck,
-}
-
-impl std::fmt::Display for RefusalReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.code())
-    }
-}
-
-impl RefusalReason {
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::OwnerConsole => "owner_console",
-            Self::OwnerControl => "owner_control",
-            Self::OwnerSignIn => "owner_sign_in",
-            Self::OwnerIdentity => "owner_identity",
-            Self::OwnerRedirection => "owner_redirection",
-            Self::OwnerPlayback => "owner_playback",
-            Self::OwnerMicrophone => "owner_microphone",
-            Self::OwnerSecurityKey => "owner_security_key",
-            Self::ChildDesktop => "child_desktop",
-            Self::ClipboardHistory => "clipboard_history",
-            Self::ClipboardRoaming => "clipboard_roaming",
-            Self::ClipboardPrivacy => "clipboard_privacy",
-            Self::ChildAudio => "child_audio",
-            Self::ChildMicrophone => "child_microphone",
-            Self::WorkerCheck => "worker_check",
-        }
-    }
-
-    pub fn from_code(code: &str) -> Option<Self> {
-        match code {
-            "owner_console" => Some(Self::OwnerConsole),
-            "owner_control" => Some(Self::OwnerControl),
-            "owner_sign_in" => Some(Self::OwnerSignIn),
-            "owner_identity" => Some(Self::OwnerIdentity),
-            "owner_redirection" => Some(Self::OwnerRedirection),
-            "owner_playback" => Some(Self::OwnerPlayback),
-            "owner_microphone" => Some(Self::OwnerMicrophone),
-            "owner_security_key" => Some(Self::OwnerSecurityKey),
-            "child_desktop" => Some(Self::ChildDesktop),
-            "clipboard_history" => Some(Self::ClipboardHistory),
-            "clipboard_roaming" => Some(Self::ClipboardRoaming),
-            "clipboard_privacy" => Some(Self::ClipboardPrivacy),
-            "child_audio" => Some(Self::ChildAudio),
-            "child_microphone" => Some(Self::ChildMicrophone),
-            "worker_check" => Some(Self::WorkerCheck),
-            _ => None,
-        }
-    }
-
-    pub fn from_error(error: &ProviderError) -> Option<Self> {
-        match error {
-            ProviderError::Failed(code) => Self::from_code(code),
-            ProviderError::Unavailable => None,
-        }
-    }
-
-    pub fn into_error(self) -> ProviderError {
-        ProviderError::failed(self.code())
-    }
-}
-
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, tag = "status", rename_all = "snake_case")]
 pub enum Status {
@@ -238,7 +160,7 @@ pub enum Status {
     Ended {},
     Refused {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        reason: Option<RefusalReason>,
+        reason: Option<Refusal>,
     },
 }
 
@@ -263,7 +185,7 @@ impl Reply {
         matches!(self.status, Status::Refused { .. })
     }
 
-    pub fn refusal_reason(&self) -> Option<RefusalReason> {
+    pub fn refusal(&self) -> Option<Refusal> {
         match self.status {
             Status::Refused { reason } => reason,
             _ => None,
@@ -406,7 +328,7 @@ impl Responder {
         let status = match run(generation, command.clone()) {
             Ok(status) => status,
             Err(err) => Status::Refused {
-                reason: RefusalReason::from_error(&err),
+                reason: Refusal::from_error(&err),
             },
         };
         self.phase = phase_after(generation, command, status)?;
@@ -533,7 +455,7 @@ impl<H: Channel> Link<H> {
         phase_after(self.generation, command, reply.status)?;
         self.lost = false;
         if let Status::Refused { reason } = reply.status {
-            return Err(reason.map_or(ProviderError::Unavailable, RefusalReason::into_error));
+            return Err(reason.map_or(ProviderError::Unavailable, Refusal::into_error));
         }
         Ok(reply.status)
     }

@@ -232,7 +232,7 @@ pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
     ("origin_web_ui_allowed", false, &["pc", "lan", "wan"]),
     ("audio_capture_mode", false, &["system", "game", "display"]),
     ("mouse_mode", false, &["auto", "virtual_mouse", "injection", "vmouse", "sendinput"]),
-    ("gamepad", false, &["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "vigem_x360", "vigem_ds4", "x360", "ds4", "ds5", "vhf"]),
+    ("gamepad", false, &["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "xinput_x360", "vigem_x360", "vigem_ds4", "x360", "ds4", "ds5", "vhf"]),
     ("sdl_gamepad_compatibility", false, &["auto", "on", "off"]),
     ("couch_menu_text_scale", false, &["auto", "small", "normal", "large"]),
     ("steam_deck_controller", false, &["auto", "steam_deck", "virtual_pad"]),

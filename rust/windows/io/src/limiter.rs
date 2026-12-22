@@ -552,6 +552,14 @@ fn warning_for_state(state: &State, policy: &Policy, explicit: bool) -> Option<S
     )
 }
 
+/// Whether a cap that failed with `error` is taken back when the stream ends instead of at once.
+/// An RTSS that does not answer cannot confirm the restoration either: asking it again cost the
+/// launch another 5 s. The recovery journal keeps the originals meanwhile. An RTSS this host
+/// started (`owned`) is closed at once instead, which needs no answer.
+fn restores_later(error: &anyhow::Error, owned: bool) -> bool {
+    !owned && rtss::timed_out(error)
+}
+
 pub struct Lease;
 impl Lease {
     pub fn warning(&self, policy: &Policy, explicit: bool) -> Option<String> {
@@ -709,13 +717,14 @@ impl Lease {
                 }
                 Err(error) => {
                     let restore_failed = journal.rtss.is_some()
-                        && match restore(directory, &mut process, true) {
-                            Ok(()) => false,
-                            Err(restore_error) => {
-                                tracing::warn!(error = %format!("{restore_error:#}"), "RTSS frame limiter could not be restored after the failure");
-                                true
-                            }
-                        };
+                        && (restores_later(&error, process.is_some())
+                            || match restore(directory, &mut process, true) {
+                                Ok(()) => false,
+                                Err(restore_error) => {
+                                    tracing::warn!(error = %format!("{restore_error:#}"), "RTSS frame limiter could not be restored after the failure");
+                                    true
+                                }
+                            });
                     if !restore_failed && crate::process::is_no_signed_in_user(&error) {
                         pending_sign_in = Some(PendingSignIn::new(
                             root.clone(),

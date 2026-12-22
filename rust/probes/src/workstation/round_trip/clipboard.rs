@@ -87,7 +87,7 @@ impl ClipboardWorker for Worker {
         &mut self,
         session: &ProviderSession,
         expected: Revision,
-        item: Item,
+        item: &mut Item,
         authorized: &dyn Fn() -> bool,
     ) -> Result<Result<Revision, Error>, ProviderError> {
         assert_eq!(session.identity.worker_pid, STAMP.pid);
@@ -99,7 +99,7 @@ impl ClipboardWorker for Worker {
             return Ok(Err(Error::Stale));
         }
         b.writes += 1;
-        Ok(Ok(b.put(item)))
+        Ok(Ok(b.put(std::mem::replace(item, text()))))
     }
 }
 

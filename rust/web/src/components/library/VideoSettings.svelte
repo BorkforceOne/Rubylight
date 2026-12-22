@@ -29,6 +29,7 @@
     { value: 'usbip_switch2', label: 'Switch 2 Pro (USB/IP)', hint: 'Requires usbip-win2 on the host. Start the game after connecting the controller.' },
     { value: 'vhf_switch', label: 'Switch Pro' },
     { value: 'vhf_steam', label: 'Steam Controller', hint: 'Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.' },
+    { value: 'xinput_x360', label: 'Xbox 360 (works without focus)', hint: 'Keeps working while another window is in front. Every open XInput game on this PC receives its input. Only XInput games see it. Requires the current gamepad driver; re-run Rubylight setup if unavailable.' },
     { value: 'vigem_x360', label: 'Xbox 360 (ViGEmBus)', hint: 'Requires ViGEmBus on the host for tools such as reWASD.' },
     { value: 'vigem_ds4', label: 'DualShock 4 (ViGEmBus)', hint: 'Requires ViGEmBus on the host for tools such as reWASD. Keeps touchpad, motion, and lightbar.' },
   ];

@@ -154,15 +154,18 @@ fn names_this_pc(host: &str, local: IpAddr, pc_name: Option<&str>) -> bool {
 /// reached, which is known to work from there. A browser on this PC that opened the page at
 /// `localhost` signals over loopback, and not every browser sends media there: Firefox makes no
 /// candidate pair with a loopback address, so its connection fails after 5 s without one check.
-/// That browser gets `lan`, this PC's own address, which it reaches without leaving the PC. A host
-/// bound to loopback stays there, and so does a PC with no network.
+/// That browser gets `lan`, this PC's own address, which it reaches without leaving the PC. So does
+/// one that opened the page by the PC's name and got its link-local IPv6 address: a candidate has no
+/// room for the adapter that address belongs to. A host bound to loopback stays there, and so does
+/// a PC with no network.
 pub fn media_address(
     signalled: IpAddr,
     bind: IpAddr,
     lan: impl FnOnce() -> Option<IpAddr>,
 ) -> IpAddr {
     let signalled = signalled.to_canonical();
-    if signalled.is_loopback() && bind.is_unspecified() {
+    let link_local = matches!(signalled, IpAddr::V6(ip) if ip.is_unicast_link_local());
+    if (signalled.is_loopback() || link_local) && bind.is_unspecified() {
         return lan().unwrap_or(signalled);
     }
     signalled
@@ -194,6 +197,51 @@ pub fn this_pc_address() -> Option<IpAddr> {
                     )
                 })
         })
+}
+
+/// The addresses other devices reach this PC at, best first: what the console shows and puts into
+/// pairing codes and guest links. Only addresses the host listens on count ([`listened_on`]).
+pub fn device_addresses(config: &Config) -> Result<Vec<IpAddr>> {
+    let (bind, only_v6) = resolve_bind_address(config, None);
+    let ipv4 = butterpollo_win_io::net::lan_interfaces()?
+        .into_iter()
+        .map(|interface| interface.address.into())
+        .collect();
+    Ok(listened_on(bind, only_v6, ipv4, || {
+        butterpollo_win_io::net::advertise_addresses()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(IpAddr::is_ipv6)
+            .collect()
+    }))
+}
+
+/// The addresses of a host bound to `bind`: the one it is bound to, none for loopback, and for a
+/// host listening everywhere this PC's `ipv4` ones, or its `ipv6` ones when it listens on IPv6 and
+/// takes no IPv4 (`only_v6`) or has none.
+fn listened_on(
+    bind: IpAddr,
+    only_v6: bool,
+    ipv4: Vec<IpAddr>,
+    ipv6: impl FnOnce() -> Vec<IpAddr>,
+) -> Vec<IpAddr> {
+    if bind.is_loopback() {
+        Vec::new()
+    } else if !bind.is_unspecified() {
+        vec![bind]
+    } else if bind.is_ipv6() && (only_v6 || ipv4.is_empty()) {
+        ipv6()
+    } else {
+        ipv4
+    }
+}
+
+/// `address` as it stands before a port or in a link: IPv6 in brackets.
+pub fn url_host(address: &IpAddr) -> String {
+    match address {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
+    }
 }
 
 /// Where a peer is, by address, as Vibepollo classifies it.

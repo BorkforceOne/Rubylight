@@ -19,6 +19,7 @@
     place = '',
     showKey = false,
     inactive = false,
+    awaitsRestart = false,
     unavailable,
     reason,
     missing = false,
@@ -54,6 +55,8 @@
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
     inactive?: boolean;
+    /** Saved, but the host still runs with the value it started with. */
+    awaitsRestart?: boolean;
     /** What this host lacks to run it (Setting.hostGated), as its tag: the row explains, and has no control. */
     unavailable?: string;
     /** Why, when the host knows (Setting.hostReason): shown in place of the setting's inactiveHint. */
@@ -138,13 +141,18 @@
         </span>
         {#if place && place !== setting.label}<span class="tag">{place}</span>{/if}
         {#if unavailable}<span class="tag" data-unavailable>{unavailable}</span>{/if}
-        {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
+        {#if setting.restart}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
             aria-label="Reset to default for {setting.label}" onclick={onreset} use:returnFocus={toControl}>Reset</button>
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
+      {#if setting.restart && (marked || resetting)}
+        <p class="restart" data-restart>Save it, then restart Rubylight: until then the old value stays in use.</p>
+      {:else if awaitsRestart}
+        <p class="restart" data-restart>Saved, but not in use yet: restart Rubylight.</p>
+      {/if}
       {#if inactive}
         <p class="dependency">{reason ?? setting.inactiveHint ?? 'This has no effect with the current settings on this PC.'}</p>
       {/if}
@@ -332,6 +340,11 @@
     line-height: 1.45;
     max-width: 68ch;
     text-wrap: pretty;
+  }
+  .restart {
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
   }
   .dependency {
     margin-top: 2px;

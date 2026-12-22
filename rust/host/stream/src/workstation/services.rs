@@ -606,10 +606,18 @@ impl WindowsServices {
         op: Operation,
         allowed: &dyn Fn() -> bool,
     ) -> Result<Answer> {
+        self.rpc_ref(s, &op, allowed)
+    }
+    fn rpc_ref(
+        &self,
+        s: &ProviderSession,
+        op: &Operation,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Answer> {
         require(&self.session(s.generation)? == s)?;
         let epoch = self.epoch.load(Ordering::Acquire);
         self.worker
-            .call(s, op, &|| {
+            .call_ref(s, op, &|| {
                 self.active() && self.epoch.load(Ordering::Acquire) == epoch && allowed()
             })
             .map_err(|_| Unavailable)
@@ -747,6 +755,7 @@ fn windows_capabilities(
         clipboard_image: true,
         files_download: true,
         file_cancel: true,
+        window_end: true,
         ..Default::default()
     }
 }
@@ -1484,20 +1493,25 @@ impl Services for WindowsServices {
         &self,
         s: &ProviderSession,
         revision: clipboard::Revision,
-        item: clipboard::Item,
+        item: &mut clipboard::Item,
         allowed: &dyn Fn() -> bool,
     ) -> Result<std::result::Result<clipboard::Revision, clipboard::Error>> {
         let n = revision.get().try_into().map_err(|_| Unavailable)?;
-        let mut item = item;
-        let op = Operation::Write(n, Payload::from_item(&mut item).map_err(|_| Unavailable)?);
-        let Answer::Revision(now, _) = self.rpc(s, op, allowed)? else {
+        let op = Operation::Write(n, Payload::from_item(item).map_err(|_| Unavailable)?);
+        let Answer::Revision(now, _) = self.rpc_ref(s, &op, allowed)? else {
+            // The payload took the contents over. Give them back for another try.
+            if let Operation::Write(_, data) = op
+                && !matches!(item, clipboard::Item::Files(_))
+            {
+                *item = data.into_item().map_err(|_| Unavailable)?;
+            }
             return Ok(Err(clipboard::Error::Conflict));
         };
         require(now > n)?;
         self.uploads
             .lock()
             .map_err(|_| Unavailable)?
-            .remember(now, &item);
+            .remember(now, item);
         Ok(Ok(clipboard::Revision::new(now.into()).ok_or(Unavailable)?))
     }
     fn expire_files(&self) {

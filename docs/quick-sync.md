@@ -18,6 +18,10 @@ The [Intel runtime matrix](https://github.com/intel/libvpl#hardware-support) lis
 
 The current implementation uses hardware encoding with system-memory input. It converts frames to NV12 or P010 on the GPU, then copies the active picture into aligned input surfaces. It requires a complete output frame per submission. Drivers that require buffered input, return partial acceleration or change the requested format fail the probe. The driver must confirm a requested keyframe before Rubylight can use it to start or recover a stream. Rubylight checks the applied bitrate, frame rate, reference limit and low-delay settings. If a bitrate reset is unavailable or changes the stream format, Rubylight reopens the encoder on the same GPU and verifies the settings again.
 
+## A slow first picture
+
+Quick Sync's colour conversion is a D3D11 shader that Intel's driver translates for the GPU. On a UHD 620 this took over ten seconds, again for every stream, and clients give up after ten seconds without a picture. The host therefore has the driver translate it while it still answers the launch, for which clients wait longer, and one device and its shader serve all the codecs of the startup check. The host log has the line `colour conversion made ready before the client connects` with the time of each call, the driver version and whether the driver keeps translated shaders. `Quick Sync's first colour conversion was slow` means that a stream still had to wait for it.
+
 ## Verify the Windows encoder
 
 Use an idle test PC and a release build. The synthetic performance probe does not need a capture of the user's desktop. For hybrid hardware pass `--config` with the path to a profile that selects the Intel adapter.

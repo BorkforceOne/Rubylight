@@ -8,7 +8,7 @@ use super::{
     runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
     surface::AlignedBuffer,
 };
-use crate::capture::Device;
+use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_win_abi::qsv::*;
@@ -95,6 +95,7 @@ impl Session {
             );
         }
         let mut errors = Vec::new();
+        let mut lacking = true;
         for path in candidates {
             match Self::open_path(
                 &path,
@@ -111,9 +112,14 @@ impl Session {
                         error = %format!("{error:#}"),
                         "Intel Quick Sync runtime candidate unavailable"
                     );
+                    lacking &= error.is::<NotOnThisGpu>();
                     errors.push(format!("{}: {error:#}", path.display()));
                 }
             }
+        }
+        // Every installed runtime opened and has no such encoder: nothing is wrong with the driver.
+        if lacking {
+            return Err(no_av1().into());
         }
         bail!(
             "no usable Intel Quick Sync runtime could be opened ({})",
@@ -225,10 +231,11 @@ impl Session {
     }
 
     fn configure(&mut self, coded: &Negotiated, bitrate_kbps: u32) -> Result<()> {
-        ensure!(
-            coded.codec != 2 || self.uses_vpl(),
-            "AV1 encoding requires Intel VPL 2.x"
-        );
+        // Intel's GPUs with an AV1 encoder all come with a VPL 2.x runtime. The older Media SDK
+        // does not know the codec.
+        if coded.codec == 2 && !self.uses_vpl() {
+            return Err(no_av1().into());
+        }
         ensure!(
             !coded.ten_bit() || self.supports_p010(),
             "10-bit Quick Sync encoding requires Intel Media SDK 1.{LEGACY_MEMTYPE_API_MINOR} or VPL 2.x (this driver provides {}.{})",
@@ -295,6 +302,9 @@ impl Session {
                     continue;
                 }
             }
+            if coded.codec == 2 && status < OK && self.lacks_codec(coded.codec) {
+                return Err(no_av1().into());
+            }
             self.check_status(status, "MFXVideoENCODE_Query")?;
             break (ptrs, ext_count, query_out);
         };
@@ -325,6 +335,20 @@ impl Session {
 
         let applied = self.working_parameters()?;
         self.accept_parameters(applied, bitrate_kbps)
+    }
+
+    /// Whether the runtime has no encoder at all for `codec`: Query without an input
+    /// answers for the codec alone, whatever size, rate or options were refused before.
+    fn lacks_codec(&self, codec: u8) -> bool {
+        let Ok(id) = config::codec_id(codec) else {
+            return true;
+        };
+        // SAFETY: plain C structure; zero is every field's "not asked about".
+        let mut answer: mfxVideoParam = unsafe { zeroed() };
+        answer.__bindgen_anon_1.mfx.CodecId = id;
+        // SAFETY: a null input selects this mode, and `answer` is live for the call.
+        let status = unsafe { (self.api.encode_query)(self.raw, ptr::null_mut(), &mut answer) };
+        status == mfxStatus_MFX_ERR_UNSUPPORTED
     }
 
     /// Init and Reset take input parameters. Only GetVideoParam describes
@@ -735,6 +759,10 @@ impl Session {
             "Intel Quick Sync stall snapshot"
         );
     }
+}
+
+fn no_av1() -> NotOnThisGpu {
+    NotOnThisGpu("this Intel GPU has no AV1 encoder. Select another codec on the device".into())
 }
 
 fn ext_buffer_refused(status: mfxStatus) -> bool {

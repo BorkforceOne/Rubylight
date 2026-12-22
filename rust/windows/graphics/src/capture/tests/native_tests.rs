@@ -75,6 +75,8 @@ fn pointer_only_snapshots_reuse_pixels_and_missed_desktop_updates_invalidate_the
     let first = pool
         .desktop_snapshot(&gpu, &first_source.texture, &mut cached, true)?
         .unwrap();
+    // The capture keeps what it published for the pointer's next move.
+    cached = Some(std::sync::Arc::new(first.clone()));
     let pointer = pool
         .desktop_snapshot(&gpu, &second_source.texture, &mut cached, false)?
         .unwrap();
@@ -86,7 +88,8 @@ fn pointer_only_snapshots_reuse_pixels_and_missed_desktop_updates_invalidate_the
     assert_eq!(first.readback(&mut None)?.bytes, vec![32; 64]);
     assert_eq!(second.readback(&mut None)?.bytes, vec![128; 64]);
     let mut held = vec![first, pointer, second];
-    for _ in 0..6 {
+    // Two textures are held; the pool has no more once the rest are.
+    for _ in 2..GPU_SNAPSHOT_CAPACITY {
         held.push(
             pool.desktop_snapshot(&gpu, &second_source.texture, &mut cached, true)?
                 .unwrap(),

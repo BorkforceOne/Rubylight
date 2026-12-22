@@ -250,12 +250,43 @@ class Repository(unittest.TestCase):
             all_paths = [row[2] for row in code_map._hot_rows(history, include_deleted=True, root=root)]
             self.assertIn('client/protocol/desktop-config/src/strings/*.rs', all_paths)
 
+    def test_words_split_names_and_drop_endings(self):
+        self.assertEqual(code_map.words('How does wakeSleepingPc retry a held_key?'), ['wak', 'sleep', 'pc', 'retr', 'held', 'key'])
+        for forms in ('retry retries retried', 'release releases released releasing', 'drop drops dropped dropping', 'press presses pressed'):
+            with self.subTest(forms=forms):
+                self.assertEqual(len(set(code_map.words(forms))), 1, code_map.words(forms))
+
+    def test_find_puts_the_code_before_its_tests_and_leaves_out_foreign_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve()
+            code_map.git('init', '-q', root=root)
+            for name, text in {
+                'host/power.rs': '//! Wakes a sleeping PC before a stream starts.\npub fn wake() {}\n',
+                'host/power/tests.rs': '//! Wakes a sleeping PC before a stream starts.\nfn wake() {}\n',
+                'host/audio.rs': '//! Mixes sound.\nfn mix() {}\n// wake a sleeping PC\n',
+                'host/list.rs': '//! Lists the saved PCs.\nfn wake_all() {}\n',
+                'vendor/wake.rs': '//! Wakes a sleeping PC.\n',
+            }.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding='utf-8')
+            found = [path for _, path in code_map.find('wake a sleeping PC', root=root)]
+            self.assertEqual(found[0], 'host/power.rs')
+            self.assertEqual(set(found), {'host/power.rs', 'host/power/tests.rs', 'host/list.rs', 'host/audio.rs'})
+            self.assertEqual([path for _, path in code_map.find('sound', ['host/power'], root=root)], [])
+
+    def test_find_reads_the_header_after_attributes_and_the_package_line(self):
+        for path, text in (('a.rs', '#![cfg(windows)]\n//! Retries input.\nfn f() {}\n'),
+                           ('A.java', 'package a;\n\nimport b.C;\n/** Retries input. */\nclass A {}\n'),
+                           ('a.py', '"""Retries input."""\n'), ('A.svelte', '<script lang="ts">\n// Retries input.\nlet a;\n')):
+            with self.subTest(path=path):
+                self.assertGreaterEqual(code_map.terms(path, text)['retr'], 3)
+
     def test_command_line(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(code_map.main(['index', 'tools', '--dirs']), 0)
         self.assertIn('tools', out.getvalue())
-        for bad in (['index'], ['with']):
+        for bad in (['index'], ['with'], ['find', 'the']):
             with self.subTest(bad=bad), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 code_map.main(bad)
 

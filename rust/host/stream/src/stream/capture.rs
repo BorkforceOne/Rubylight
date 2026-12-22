@@ -285,6 +285,24 @@ impl<T> Latest<T> {
             tracing::info!("GPU recovery completed; encoded output resumed");
         }
     }
+    /// [`Self::device_recovered`] for a stream that encodes nothing while nobody watches it. No
+    /// output will end the recovery there, and its deadline would end a stream whose GPU is
+    /// back, so the new capture's picture does. With another stream on this capture, only
+    /// encoded output tells that the GPU encodes again.
+    pub(super) fn device_recovered_unwatched(
+        &self,
+        warnings: &butterpollo_session::session::Warnings,
+    ) {
+        if !self.recovering.load(Ordering::Acquire) {
+            return;
+        }
+        let streams = self.changed.lock().unwrap();
+        let alone = streams.iter().filter(|s| s.strong_count() > 0).count() == 1;
+        drop(streams);
+        if alone {
+            self.device_recovered(warnings);
+        }
+    }
     fn needs_release_locked(state: &State<T>, consumer: &Consumer) -> bool {
         state.image.is_none() && consumer.released.load(Ordering::Acquire) != state.generation
     }

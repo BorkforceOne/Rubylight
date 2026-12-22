@@ -440,7 +440,8 @@ impl TimingsWindow {
             // The longest pass of the control worker, which all clients' input shares, and
             // the longest single call into a virtual device's driver by any client's input:
             // keyboard/mouse/touchpad/gamepad ms. Gamepads have threads of their own, so
-            // their calls don't hold the pass up.
+            // their calls don't hold the pass up. ENet clients only: a browser stream's line
+            // reads 0, though its driver calls count in the lines of others.
             control_pass_max_ms = stalls.pass_ms,
             input_driver_max_ms = %stalls,
             cc_state = %cc["state"].as_str().unwrap_or("off"),

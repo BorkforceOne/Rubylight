@@ -16,10 +16,12 @@ PnpLockdown = 1
 ; Windows 10 (19041+): predates inbox WUDFRD filter sections, so adds WUDFRd upper filter directly.
 [Rubylight.NT$ARCH$.10.0...19041]
 %DeviceDesc% = RubylightVhfGamepad_Install_Win10, Root\RubylightVirtualGamepad
+%XInputDeviceDesc% = RubylightXInputPad_Install, Rubylight\XInputPad
 
 ; Windows 11 (22000+): includes WUDFRD_UpperFilter alongside hidvhf.inf.
 [Rubylight.NT$ARCH$.10.0...22000]
 %DeviceDesc% = RubylightVhfGamepad_Install_Win11, Root\RubylightVirtualGamepad
+%XInputDeviceDesc% = RubylightXInputPad_Install, Rubylight\XInputPad
 
 ; ================= Windows 10 19041 through Windows 10 ========================
 
@@ -93,6 +95,37 @@ UmdfHostProcessSharing     = ProcessSharingDisabled
 UmdfFileObjectPolicy       = AllowNullAndUnknownFileObjects
 UmdfFsContextUsePolicy     = CannotUseFsContexts
 
+; ================================ XInput pad =================================
+; Added 2026-12-22 by RamazanKara (#224). One software device per pad, which the host creates
+; with SwDeviceCreate and which answers XInput itself: WUDFRd is the function driver, without
+; VHF, HID or Windows' own Xbox drivers. Never put xinputhid into UpperFilters here: it brings
+; back the rule that only the window in front gets input.
+
+[RubylightXInputPad_Install.NT]
+CopyFiles = UMDriverCopy
+
+[RubylightXInputPad_Install.NT.HW]
+AddReg = RubylightXInputPad_Install.AddReg
+
+[RubylightXInputPad_Install.NT.Services]
+AddService = WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[RubylightXInputPad_Install.NT.Wdf]
+UmdfService            = rubylight_vgamepad,rubylight_vgamepad_Install
+UmdfServiceOrder       = rubylight_vgamepad
+; The driver only looks at a caller's identity. Both devices share the service, so the level is
+; the one above.
+UmdfImpersonationLevel = Impersonation
+; A pad that fails takes no other with it. Kernel clients and requests without a file are
+; refused, which is the default.
+UmdfHostProcessSharing = ProcessSharingDisabled
+UmdfFsContextUsePolicy = CannotUseFsContexts
+
+[RubylightXInputPad_Install.AddReg]
+; Programs of signed-in users may read the pad, as with a real one. The driver itself decides
+; who may feed it, and refuses other sessions when the pad belongs to one.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)(A;;GA;;;UD)"
+
 ; ================================ Shared ======================================
 
 [RubylightVhfGamepad_Install.AddReg]
@@ -120,5 +153,6 @@ rubylight_vgamepad.dll = 1,,
 ProviderName      = "Rubylight"
 ManufacturerName  = "Rubylight"
 DeviceDesc        = "Rubylight Virtual Gamepad"
+XInputDeviceDesc  = "Rubylight Xbox 360 Controller (XInput)"
 DiskName          = "Rubylight Virtual Gamepad Driver Installation Disk"
 WudfRdDisplayName = "Windows Driver Foundation - User-mode Driver Framework Reflector"

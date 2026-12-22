@@ -393,12 +393,7 @@ impl Converter {
                 (false, Layout::Ayuv) => b"yuv444_ayuv_cs\0",
                 (false, Layout::Planes444) => b"yuv444_planes_cs\0",
             };
-            let mut compute = None;
-            gpu.device.CreateComputeShader(
-                &compile(compute_entry, b"cs_5_0\0")?,
-                None,
-                Some(&mut compute),
-            )?;
+            let compute = gpu.shaders.compute(&gpu.device, compute_entry)?;
             let values = constants(config, source, [100., 1.], None);
             let mut constants = None;
             gpu.device.CreateBuffer(
@@ -417,7 +412,7 @@ impl Converter {
             Ok(Self {
                 gpu: gpu.clone(),
                 lock: windows::core::Interface::cast(&gpu.context)?,
-                compute: compute.context("no compute shader")?,
+                compute,
                 constants: [Some(constants.unwrap())],
                 luminance: [100., 1.],
                 values,
@@ -591,7 +586,9 @@ mod hdr_stats;
 mod menu;
 mod planar;
 mod view_cache;
+mod warm;
 pub(crate) use hdr_stats::HdrStats;
 pub(crate) use planar::{PlanarConverter, planar_textures};
+pub(crate) use warm::{Shaders, shader_cache, warm};
 #[cfg(test)]
 mod tests;

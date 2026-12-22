@@ -249,7 +249,9 @@ class MirrorGatePathspecTests(unittest.TestCase):
             self.assertEqual(tokens[0], 'check', tokens)
             calls[tokens[1]] = tokens[2:]
 
-        for wf_name in ('nightjar-macos.yml', 'nightjar-ios.yml', 'nightjar-webos.yml', 'nightjar-windows.yml'):
+        # The mirror never waits for a Mac: nightjar-apple.yml reports those runs afterwards.
+        self.assertEqual(set(calls), {'nightjar-android.yml', 'nightjar-webos.yml', 'nightjar-windows.yml'})
+        for wf_name in ('nightjar-webos.yml', 'nightjar-windows.yml'):
             wf = yaml.safe_load((root / '.github/workflows' / wf_name).read_text(encoding='utf-8'))
             on_cfg = wf.get('on') or wf.get(True)
             push_paths = on_cfg['push']['paths']

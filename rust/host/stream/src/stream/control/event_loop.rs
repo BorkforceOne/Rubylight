@@ -11,13 +11,15 @@ use super::input::{
     apply_guest_release, apply_input, ensure_input_ready, follow_session, handle_input_packet,
     inject_pending_inputs,
 };
+use super::input_repeat::{PeerRepeat, send_confirmations, take_datagram, take_message};
 use super::peer::{ControlPeer, ReceiveScratch};
 use super::qos::{handle_qos_packet, send_clock_syncs, tick_and_send_qos};
 use super::socket::{
-    CONTROL_EVENT_LIMIT, ControlLoopConfig, ControlSocket, NOTICE_ACK_WAIT, UnattendedSweep,
-    control_wait_timeout, end_unattended_sessions, expire_controllers, follow_roam,
-    tell_client_stopping,
+    CONTROL_EVENT_LIMIT, ControlLoopConfig, ControlSocket, DirectInput, NOTICE_ACK_WAIT,
+    UnattendedSweep, control_wait_timeout, end_unattended_sessions, expire_controllers,
+    follow_roam, tell_client_stopping,
 };
+use butterpollo_input_policy::pad_taps::PadTaps;
 
 impl Media {
     pub(in crate::stream) fn run_control(
@@ -96,11 +98,7 @@ impl Media {
             .roaming
             .set_enabled(loop_config.client_roaming);
         let mut injected_peers: Vec<PeerID> = Vec::new();
-        let mut direct_inputs: Vec<(
-            PeerID,
-            [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
-            usize,
-        )> = Vec::new();
+        let mut direct_inputs: Vec<DirectInput> = Vec::new();
         let mut enet_packet: Vec<u8> = Vec::new();
         while !h.stop.load(Ordering::Acquire) {
             let pass_started = Instant::now();
@@ -172,7 +170,7 @@ impl Media {
                         }
                         let sock = host.socket_mut();
                         sock.direct_input.remove(peer_id);
-                        sock.direct_inputs.retain(|(id, _, _)| *id != peer_id);
+                        sock.direct_inputs.retain(|input| input.peer != peer_id);
                     }
                     Event::Receive { peer, packet, .. } => {
                         // Copy the ENet payload out so we can drop the mutable borrow on `host`
@@ -211,6 +209,10 @@ impl Media {
                 &mut direct_inputs,
                 &mut scratch.2,
             );
+            let now = Instant::now();
+            for p in peers.values_mut() {
+                p.pass_due_taps(now);
+            }
             // Input first, for every peer: none waits for periodic feedback, QoS, clipboard,
             // extension, or sweep work below.
             let received = host.socket().first_received;
@@ -235,6 +237,7 @@ impl Media {
             if poll_feedback {
                 feedback_at = now + Duration::from_millis(8);
             }
+            send_confirmations(&mut host, &mut peers, poll_feedback);
             let mut remove = vec![];
             for (peer_id, p) in &mut peers {
                 let already_injected = injected_peers.contains(peer_id);
@@ -272,7 +275,7 @@ impl Media {
                 }
                 let sock = host.socket_mut();
                 sock.direct_input.remove(peer);
-                sock.direct_inputs.retain(|(id, _, _)| *id != peer);
+                sock.direct_inputs.retain(|input| input.peer != peer);
             }
             // Haptics from game audio, for the waveform controllers the game
             // leaves without haptics or rumble: after the input was applied
@@ -385,6 +388,7 @@ impl Media {
                                 p.pads_wait.retry_at(),
                                 p.couch.next_due(),
                                 p.audio_haptics.arbiter.next_due(),
+                                p.pad_taps.as_ref().and_then(PadTaps::next_due),
                                 p.session.as_ref().and_then(|s| s.client_cursor.next_due()),
                             ]
                         })
@@ -487,7 +491,7 @@ fn handle_connect(
     // queued plaintext even if the new connection will be refused.
     let sock = host.socket_mut();
     sock.direct_input.remove(peer_id);
-    sock.direct_inputs.retain(|(id, _, _)| *id != peer_id);
+    sock.direct_inputs.retain(|input| input.peer != peer_id);
     let socket = sock.socket.clone();
     let peer = host.peer_mut(peer_id);
     let Some(address) = peer.address() else {
@@ -589,6 +593,13 @@ fn register_direct_input(
     peer_id: PeerID,
     p: &mut ControlPeer,
 ) {
+    if !p.direct_input
+        && p.repeat.is_none()
+        && let Some(s) = &p.session
+    {
+        p.repeat = PeerRepeat::offered(s);
+        p.pad_taps = p.repeat.is_some().then(PadTaps::default);
+    }
     if !p.direct_input
         && let Some(s) = &p.session
         && !s.stopping()
@@ -824,6 +835,7 @@ fn poll_peer(
         if let Some(player) = &p.coop {
             player.release_all();
         }
+        p.let_go();
         p.monitor_switch.reset();
         p.input_released = true;
     }
@@ -860,6 +872,7 @@ fn poll_peer(
         && let Some(i) = &mut p.injector
     {
         i.release_all();
+        p.let_go();
         p.monitor_switch.reset();
     }
     if !poll_feedback
@@ -961,6 +974,9 @@ fn handle_control_packet(
                 s.stop();
             }
         }
+        rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE if encrypted => {
+            take_message(h, peer_channels, p, s, payload);
+        }
         0x0206 => {
             if let Some(notice) =
                 handle_input_packet(h, peer_channels, p, s, payload, encrypted, &mut scratch.2)
@@ -991,11 +1007,7 @@ fn drain_direct_inputs(
     h: &Shared,
     host: &mut Host<ControlSocket>,
     peers: &mut HashMap<PeerID, ControlPeer>,
-    direct_inputs: &mut Vec<(
-        PeerID,
-        [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
-        usize,
-    )>,
+    direct_inputs: &mut Vec<DirectInput>,
     legacy_buf: &mut Vec<u8>,
 ) {
     if host.socket().direct_inputs.is_empty() {
@@ -1003,22 +1015,20 @@ fn drain_direct_inputs(
     }
     direct_inputs.clear();
     std::mem::swap(&mut host.socket_mut().direct_inputs, direct_inputs);
-    for &(peer_id, ref payload, len) in direct_inputs.iter() {
-        if let Some(p) = peers.get_mut(&peer_id)
+    for input in direct_inputs.iter() {
+        if let Some(p) = peers.get_mut(&input.peer)
             && let Some(s) = p.session.clone()
             && !s.stopping()
         {
             p.seen = Instant::now();
             p.input_released = false;
-            let _ = handle_input_packet(
-                h,
-                host.peer(peer_id).channel_count(),
-                p,
-                &s,
-                &payload[..len],
-                true,
-                legacy_buf,
-            );
+            let channels = host.peer(input.peer).channel_count();
+            let payload = input.payload();
+            if let Some(seq) = input.repeat {
+                take_datagram(h, channels, p, &s, seq, payload);
+            } else {
+                let _ = handle_input_packet(h, channels, p, &s, payload, true, legacy_buf);
+            }
         }
     }
 }
@@ -1145,6 +1155,121 @@ mod direct_input_tests {
         );
     }
 
+    fn pad(buttons: u8, x: i8) -> [u8; 34] {
+        let mut packet = [0; 34];
+        packet[..5].copy_from_slice(&[0, 0, 0, 30, 12]);
+        packet[12] = 1;
+        packet[16] = buttons;
+        packet[21] = x as u8;
+        packet
+    }
+
+    /// A press and its release that were lost come with the next datagram, once, whatever ENet
+    /// delivers later; the client hears which datagram that was. Without the launch parameter
+    /// the same bytes do nothing.
+    #[test]
+    fn numbered_input_is_applied_once_and_confirmed() {
+        use rubylight_protocol::input_repeat::{
+            INPUT_REPEAT_MESSAGE_TYPE, LAUNCH_PARAMETER, Sender, decode_confirmed,
+        };
+        let fixture = crate::state::test_support::Fixture::new();
+        for asked in [true, false] {
+            let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+            if asked {
+                launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+            }
+            // The first control encryption, whose nonce names no direction, so the host's own
+            // ciphers open what the host sealed.
+            let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+                encryption: 0,
+                ..Default::default()
+            };
+            let session = Session::new(launch, negotiated);
+            let mut p = ControlPeer::new(
+                &fixture.host,
+                &session.launch,
+                PeerID(0),
+                Some(session.clone()),
+                &ControlSeqMemory::default(),
+            );
+            p.repeat = PeerRepeat::offered(&session);
+            p.pad_taps = p.repeat.is_some().then(PadTaps::default);
+            assert_eq!(p.repeat.is_some(), asked);
+
+            let (mut sender, mut messages, mut body) = (Sender::default(), Vec::new(), Vec::new());
+            for buttons in [1, 0] {
+                let mut message = Vec::new();
+                assert!(sender.transition(0x10, &pad(buttons, 0), &mut message));
+                messages.push(message);
+            }
+            assert!(sender.state(0x10, &pad(0, 40), true));
+            assert!(sender.write(7, &mut body));
+            take_datagram(&fixture.host, 0x30, &mut p, &session, 7, &body);
+            for message in &messages {
+                take_message(&fixture.host, 0x30, &mut p, &session, message);
+            }
+            let states: Vec<_> = p
+                .inputs
+                .iter()
+                .map(|event| match event {
+                    input::Input::Controller {
+                        buttons, sticks, ..
+                    } => (*buttons, sticks[0]),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            if !asked {
+                assert_eq!(states, []);
+                continue;
+            }
+            // The release waits until a game has seen the press; the stick does not.
+            assert_eq!(states, [(1, 40 << 8)]);
+            p.inputs.clear();
+            p.pass_due_taps(Instant::now() + butterpollo_input_policy::pad_taps::TAP_HOLD);
+            assert!(matches!(
+                p.inputs.as_slice(),
+                [input::Input::Controller { buttons: 0, .. }]
+            ));
+
+            // The confirmation reaches the client, sealed as every control message.
+            let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+            let address = socket.local_addr().unwrap();
+            let settings = || HostSettings {
+                peer_limit: 1,
+                channel_limit: 1,
+                ..Default::default()
+            };
+            let mut host = Host::new(ControlSocket::new(socket), settings()).unwrap();
+            let mut client =
+                Host::new(UdpSocket::bind("127.0.0.1:0").unwrap(), settings()).unwrap();
+            client.connect(address, 1, 0).unwrap();
+            let mut peers = HashMap::from([(PeerID(0), p)]);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut connected = false;
+            let confirmed = loop {
+                assert!(Instant::now() < deadline, "no confirmation arrived");
+                if let Some(Event::Connect { .. }) = host.service().unwrap() {
+                    connected = true;
+                }
+                if connected {
+                    send_confirmations(&mut host, &mut peers, false);
+                }
+                if let Some(Event::Receive { packet, .. }) = client.service().unwrap() {
+                    let mut plain = Vec::new();
+                    let mut ciphers = butterpollo_media_policy::packet::ControlCiphers::default();
+                    let (_, kind, payload) = ciphers
+                        .get_with_chacha(&session.launch.key, false, None)
+                        .open_into(packet.data(), &mut plain)
+                        .unwrap();
+                    assert_eq!(kind, INPUT_REPEAT_MESSAGE_TYPE);
+                    break decode_confirmed(payload).unwrap();
+                }
+                thread::yield_now();
+            };
+            assert_eq!(confirmed, 7);
+        }
+    }
+
     #[test]
     fn direct_input_replay_guard_persists_across_enet_reconnect_for_same_launch() {
         let fixture = crate::state::test_support::Fixture::new();
@@ -1245,7 +1370,7 @@ mod direct_input_tests {
         host.socket_mut().direct_input.remove(peer1);
         host.socket_mut()
             .direct_inputs
-            .retain(|(id, _, _)| *id != peer1);
+            .retain(|input| input.peer != peer1);
         drop(client1);
 
         // Reconnect ENet control under the same live launch (same rikey).

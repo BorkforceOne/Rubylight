@@ -265,6 +265,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PairingPakeVersion", Reading::Read),
     ("SessionCiphers", Reading::Read),
     ("LtrAckVersion", Reading::Read),
+    ("InputRepeatVersion", Reading::Read),
     ("HdrCalibrationVersion", Reading::Read),
     ("GamepadOverrideVersion", Reading::Read),
     ("WifiKeepAwakeVersion", Reading::Read),
@@ -393,6 +394,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::FrameWarp => Supported,
         // Always listed; a stream gets it only when its launch asks (`rlMotionCover`).
         Feature::MotionCover => Supported,
+        // Always listed; a stream gets it only when its launch asks (`rlInputRepeat`).
+        Feature::InputRepeat => Supported,
         // Keyboard follows focus, the device's layout and pen barrel roll are on by default.
         Feature::TextInput | Feature::ClientKeyboardLayout | Feature::PenBarrelRoll | Feature::ControllerIdentity => Supported,
         Feature::ServerCommands => Unsupported(Some(Reason::NoCommands)),
