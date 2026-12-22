@@ -562,10 +562,18 @@ async function shootBrowser(browser, base) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'en-US' });
     await context.addInitScript(fakeStream.install, install);
     const page = await context.newPage();
-    page.setDefaultTimeout(90000);
+    page.setDefaultTimeout(30000);
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
     await page.goto(base + address);
     await page.waitForLoadState('networkidle');
-    await act(page);
+    try {
+      await act(page);
+    } catch (error) {
+      const words = (await page.locator('body').innerText()).slice(0, 400);
+      throw new Error(`${name}: ${error.message}\nThe page says: ${words}\n${errors.join('\n')}`);
+    }
     const file = path.join(dir, `browser-${name}.png`);
     await page.screenshot({ path: file });
     await context.close();
