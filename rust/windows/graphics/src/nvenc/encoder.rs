@@ -290,16 +290,27 @@ impl Encoder {
         };
         // Only the compute conversion makes maps.
         tuning.qp_map &= converter.is_some() && config.chroma_packing == 0;
-        let mut session = Session::open(
-            runtime,
-            device,
-            kind,
-            cuda,
-            fence,
-            &coded,
-            config.chroma_packing,
-            &tuning,
-        )?;
+        let mut session = if converter.is_some() {
+            Session::open_on_compute(
+                runtime,
+                device,
+                fence,
+                &coded,
+                config.chroma_packing,
+                &tuning,
+            )?
+        } else {
+            Session::open(
+                runtime,
+                device,
+                kind,
+                cuda,
+                fence,
+                &coded,
+                config.chroma_packing,
+                &tuning,
+            )?
+        };
         session.watch_device(lost::probe(converter.as_deref(), &gpu));
         // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
         // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
@@ -1241,7 +1252,7 @@ mod repeat_dynamic_tests {
             .expect("fake NVENC encoder")
         };
         let settings = crate::compute::FocusSettings {
-            mode: encoder_focus::Mode::Centre,
+            mode: butterpollo_media_policy::encoder_focus::Mode::Centre,
             levels: Default::default(),
             cursor: None,
         };

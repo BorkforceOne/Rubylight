@@ -123,6 +123,19 @@ fn focus_left_out() -> butterpollo_media_policy::encoder_focus::Support {
     }
 }
 
+/// The stream an encoder is rehearsed for.
+fn rehearsed_stream(codec: u8, hdr: bool) -> butterpollo_media_policy::rtsp::Negotiated {
+    butterpollo_media_policy::rtsp::Negotiated {
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        bitrate_kbps: 20_000,
+        codec,
+        hdr,
+        ..Default::default()
+    }
+}
+
 /// What an encoder that did not open says about its codec.
 fn failed_outcome(error: &anyhow::Error) -> butterpollo_media_policy::codec_support::Outcome {
     use butterpollo_media_policy::codec_support::Outcome;
@@ -248,7 +261,6 @@ impl Host {
             use std::sync::atomic::Ordering;
             let mut retry = CodecRetry::new(Instant::now());
             let mut retrying = false;
-            h.encoder_starts.warn(&h.warnings);
             loop {
                 if h.stop.load(Ordering::Acquire) {
                     return;
@@ -322,15 +334,16 @@ impl Host {
         });
     }
 
-    /// Uses again what was left out after the graphics driver crashed: checked once no stream
-    /// runs, and left out again if the host dies of it.
-    pub fn retry_encoder_starts(self: &Arc<Self>) {
-        use super::encoder_starts::{CODEC_LEFT_OUT, FOCUS_LEFT_OUT};
-        if !self.encoder_starts.forget_failures() {
-            return;
-        }
-        for code in [FOCUS_LEFT_OUT, CODEC_LEFT_OUT] {
-            crate::host_warnings::withdraw(&self.directory, &self.warnings, code);
+    /// Uses again what the warning `code` says is left out since the graphics driver crashed:
+    /// checked once no stream runs, and left out again if the host dies of it.
+    pub fn retry_encoder_starts(self: &Arc<Self>, code: &str) -> Result<()> {
+        let forgotten = self
+            .encoder_starts
+            .try_again(code)
+            .with_context(|| format!("there is nothing to try again for {code:?}"))?;
+        self.warnings.clear(code);
+        if !forgotten {
+            return Ok(());
         }
         let host = self.clone();
         std::thread::spawn(move || {
@@ -338,6 +351,7 @@ impl Host {
                 host.probe_codecs();
             }
         });
+        Ok(())
     }
 
     /// A launch is being prepared, or a stream runs or closes.
@@ -365,11 +379,13 @@ impl Host {
         if stop() {
             return;
         }
-        if self.encoder_starts.codec_failed() {
+        let gpu = self.encoder_starts.checked();
+        if self.encoder_starts.codec_failed(&gpu) {
             tracing::info!("no encoder rehearsal: the graphics driver crashed in an encoder");
             return;
         }
-        let key = super::encoder_starts::driver_key();
+        // The card the encoder runs on, not the one Windows lists first.
+        let key = format!("{} {} {}", env!("CARGO_PKG_VERSION"), gpu.card, gpu.driver);
         let path = self.directory.join("encoder-rehearsal.txt");
         match self.rehearsal_note.begin(&path, &key) {
             Ok(true) => {}
@@ -392,18 +408,10 @@ impl Host {
                 tracing::debug!("the encoder rehearsal leaves the GPU to a stream");
                 break;
             }
-            let stream = butterpollo_media_policy::rtsp::Negotiated {
-                width: 1920,
-                height: 1080,
-                fps: 60,
-                bitrate_kbps: 20_000,
-                codec,
-                hdr,
-                ..Default::default()
-            };
+            let stream = rehearsed_stream(codec, hdr);
             let began = Instant::now();
             // A crash here is one for every stream with this codec.
-            let start = self.encoder_starts.begin(codec, false);
+            let start = self.encoder_starts.begin(&gpu, codec, false);
             let rehearsed = butterpollo_win_graphics::capture::ComGuard::new().and_then(|_com| {
                 butterpollo_win_graphics::encoder::Encoder::rehearse(&stream, config, &stop)
             });
@@ -446,6 +454,57 @@ impl Host {
             }
         }
         self.rehearsal_note.end(last);
+        if last == Ended::Encoded {
+            self.check_stream_focus(config, flags, &gpu, &stop);
+        }
+    }
+
+    /// Where focus is on in the settings, NVENC's maps once more the way streams use them
+    /// ([`butterpollo_win_graphics::encoder::Encoder::check_stream_focus`]): if the driver
+    /// crashes with them, it does so here, before anybody streams.
+    fn check_stream_focus(
+        &self,
+        config: &Config,
+        flags: u32,
+        gpu: &butterpollo_media_policy::encoder_start::Gpu,
+        stop: &dyn Fn() -> bool,
+    ) {
+        use butterpollo_media_policy::encoder_focus::{Support, support_index};
+        if *self.probed_encoder.lock().unwrap() != "nvenc"
+            || self.config.read().unwrap().get("encoder_focus", "off") == "off"
+        {
+            return;
+        }
+        for (codec, hdr) in butterpollo_media_policy::rehearsal::streams(flags) {
+            let Some(index) = support_index(codec, hdr) else {
+                continue;
+            };
+            if stop() {
+                return;
+            }
+            if !matches!(self.focus_support(codec, hdr), Support::Verified { .. }) {
+                continue;
+            }
+            let start = self.encoder_starts.begin(gpu, codec, true);
+            let checked = butterpollo_win_graphics::capture::ComGuard::new().and_then(|_com| {
+                butterpollo_win_graphics::encoder::Encoder::check_stream_focus(
+                    &rehearsed_stream(codec, hdr),
+                    config,
+                    stop,
+                )
+            });
+            drop(start);
+            if let Some(support) = checked.transpose() {
+                let support = focus_verdict(support);
+                tracing::info!(
+                    codec,
+                    hdr,
+                    support = %support.summary(),
+                    "encoder focus check on the streams' D3D12 session"
+                );
+                self.focus_support.lock().unwrap()[index] = support;
+            }
+        }
     }
 
     /// The encoder focus check's verdict for a codec and bit depth.
@@ -540,6 +599,7 @@ impl Host {
         // for it.
         use butterpollo_media_policy::codec_support::{Codec, Outcome};
         let mut shared = butterpollo_win_graphics::encoder::SharedDevice::default();
+        let mut checked = None;
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
@@ -547,7 +607,15 @@ impl Host {
                 outcomes.push((probed, Outcome::Disabled));
                 continue;
             }
-            if self.encoder_starts.left_out(codec, false) {
+            // A device that doesn't open fails again below, and says why.
+            let gpu = shared
+                .next_gpu(config.get("output_name", ""), config)
+                .unwrap_or_default();
+            if checked.as_ref() != Some(&gpu) {
+                self.encoder_starts.checks(&gpu, &self.warnings);
+                checked = Some(gpu.clone());
+            }
+            if self.encoder_starts.left_out(&gpu, codec, false) {
                 outcomes.push((probed, Outcome::LeftOut));
                 continue;
             }
@@ -578,7 +646,7 @@ impl Host {
                 yuv444: probed.yuv444,
                 ..Default::default()
             };
-            let start = self.encoder_starts.begin(codec, false);
+            let start = self.encoder_starts.begin(&gpu, codec, false);
             match butterpollo_win_graphics::encoder::Encoder::new_checking(
                 &negotiated,
                 config.get("output_name", ""),
@@ -632,10 +700,10 @@ impl Host {
                         && let Some(index) =
                             butterpollo_media_policy::encoder_focus::support_index(codec, hdr)
                     {
-                        focus[index] = if self.encoder_starts.left_out(codec, true) {
+                        focus[index] = if self.encoder_starts.left_out(&gpu, codec, true) {
                             focus_left_out()
                         } else {
-                            let _start = self.encoder_starts.begin(codec, true);
+                            let _start = self.encoder_starts.begin(&gpu, codec, true);
                             focus_verdict(encoder.probe_focus())
                         };
                     }

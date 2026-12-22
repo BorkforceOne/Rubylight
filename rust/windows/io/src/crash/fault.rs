@@ -12,10 +12,12 @@ use std::{
 pub enum Fault {
     /// No dump: the process was ended, the power went, or the fault bypassed the reporter.
     NoReport,
-    /// It crashed outside any module, or the dump doesn't say where.
+    /// A panic of its own, or the dump doesn't say where it crashed.
     Unknown,
-    /// The file name of the module whose code failed, such as `nvEncodeAPI64.dll`.
-    Module(String),
+    /// The file name of the module whose code failed, such as `nvEncodeAPI64.dll`, then those of
+    /// the modules that had called it, nearest first, up to the program itself. Read off the
+    /// stack without unwinding it, so a value left there by an earlier call can name one too many.
+    Modules(Vec<String>),
 }
 
 /// The crash of process `pid` reported at `since_ms` (Unix time) or later in the profile
@@ -37,8 +39,8 @@ pub fn fault(directory: &Path, pid: u32, since_ms: u64) -> Fault {
     };
     File::open(path)
         .ok()
-        .and_then(|mut dump| module(&mut dump))
-        .map_or(Fault::Unknown, Fault::Module)
+        .and_then(|mut dump| modules(&mut dump))
+        .map_or(Fault::Unknown, Fault::Modules)
 }
 
 /// When `butterpollo.<pid>.<stamp>.dmp` was written, if `pid` wrote it.
@@ -50,14 +52,18 @@ fn stamp(name: &str, pid: u32) -> Option<u64> {
     (written.parse() == Ok(pid)).then(|| stamp.parse().ok())?
 }
 
-const EXCEPTION_STREAM: u32 = 6;
+const THREAD_LIST_STREAM: u32 = 3;
 const MODULE_LIST_STREAM: u32 = 4;
-/// `MINIDUMP_MODULE` (minidumpapiset.h, packed to 4 bytes).
+const EXCEPTION_STREAM: u32 = 6;
+/// `MINIDUMP_THREAD` and `MINIDUMP_MODULE` (minidumpapiset.h, packed to 4 bytes).
+const THREAD_SIZE: usize = 48;
 const MODULE_SIZE: usize = 108;
 /// More than any dump holds; a damaged count must not ask for gigabytes.
 const MOST: u32 = 4096;
+/// How much of the stack is searched for callers.
+const STACK: u32 = 256 * 1024;
 
-fn module<R: Read + Seek>(dump: &mut R) -> Option<String> {
+fn modules<R: Read + Seek>(dump: &mut R) -> Option<Vec<String>> {
     let header = read(dump, 0, 16)?;
     if &header[..4] != b"MDMP" {
         return None;
@@ -65,27 +71,72 @@ fn module<R: Read + Seek>(dump: &mut R) -> Option<String> {
     let streams = u32_at(&header, 8)?.min(MOST);
     let directory = read(dump, u32_at(&header, 12)?, streams as usize * 12)?;
     let stream = |wanted: u32| {
-        directory
-            .chunks_exact(12)
-            .find(|entry| u32_at(entry, 0) == Some(wanted))
+        entries::<12>(&directory)
+            .find(|entry| u32_at(*entry, 0) == Some(wanted))
             .and_then(|entry| u32_at(entry, 8))
     };
-    // ThreadId and its alignment, then EXCEPTION_RECORD64 with the address at 16.
-    let exception = read(dump, stream(EXCEPTION_STREAM)?, 32)?;
+    // ThreadId and its alignment, EXCEPTION_RECORD64 (152 bytes) with the address at 16, then
+    // where the thread's CONTEXT is.
+    let exception = read(dump, stream(EXCEPTION_STREAM)?, 8 + 152 + 8)?;
     let address = u64_at(&exception, 8 + 16)?;
     let list = stream(MODULE_LIST_STREAM)?;
     let count = u32_at(&read(dump, list, 4)?, 0)?.min(MOST);
-    let modules = read(dump, list.checked_add(4)?, count as usize * MODULE_SIZE)?;
-    let name = modules.chunks_exact(MODULE_SIZE).find_map(|module| {
-        let (base, size) = (u64_at(module, 0)?, u32_at(module, 8)?);
-        (address.checked_sub(base)? < u64::from(size)).then(|| u32_at(module, 20))?
-    })?;
-    let length = u32_at(&read(dump, name, 4)?, 0)?.min(64 * 1024);
-    let path = read(dump, name.checked_add(4)?, length as usize)?;
+    let list = read(dump, list.checked_add(4)?, count as usize * MODULE_SIZE)?;
+    let within = |address: u64| {
+        entries::<MODULE_SIZE>(&list).position(|module| {
+            u64_at(module, 0)
+                .and_then(|base| address.checked_sub(base))
+                .zip(u32_at(module, 8))
+                .is_some_and(|(offset, size)| offset < u64::from(size))
+        })
+    };
+    let mut found = vec![within(address)?];
+    if let Some(stack) = stream(THREAD_LIST_STREAM)
+        .and_then(|threads| stack(dump, threads, &exception))
+        .filter(|_| found != [PROGRAM])
+    {
+        for value in entries::<8>(&stack).map(|value| u64::from_le_bytes(*value)) {
+            match within(value) {
+                Some(PROGRAM) => break,
+                Some(module) if !found.contains(&module) => found.push(module),
+                _ => {}
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|module| name(dump, u32_at(&list, module * MODULE_SIZE + 20)?))
+        .collect()
+}
+
+/// Windows lists the program itself as the first of its modules.
+const PROGRAM: usize = 0;
+
+/// The failed thread's stack from where it stood at the fault.
+fn stack<R: Read + Seek>(dump: &mut R, threads: u32, exception: &[u8]) -> Option<Vec<u8>> {
+    // `CONTEXT::Rsp`. The dump's own idea of the stack can begin in the crash reporter's call.
+    let context = u32_at(exception, 8 + 152 + 4)?;
+    let top = u64_at(&read(dump, context.checked_add(0x98)?, 8)?, 0)?;
+    let count = u32_at(&read(dump, threads, 4)?, 0)?.min(MOST);
+    let threads = read(dump, threads.checked_add(4)?, count as usize * THREAD_SIZE)?;
+    let thread = entries::<THREAD_SIZE>(&threads)
+        .find(|thread| u32_at(*thread, 0) == u32_at(exception, 0))?;
+    let (start, size, at) = (
+        u64_at(thread, 24)?,
+        u32_at(thread, 32)?,
+        u32_at(thread, 36)?,
+    );
+    let skip = u32::try_from(top.checked_sub(start)?).ok()?;
+    let size = size.checked_sub(skip)?.min(STACK);
+    read(dump, at.checked_add(skip)?, size as usize)
+}
+
+fn name<R: Read + Seek>(dump: &mut R, at: u32) -> Option<String> {
+    let length = u32_at(&read(dump, at, 4)?, 0)?.min(64 * 1024);
+    let path = read(dump, at.checked_add(4)?, length as usize)?;
     let path = String::from_utf16_lossy(
-        &path
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+        &entries::<2>(&path)
+            .map(|unit| u16::from_le_bytes(*unit))
             .collect::<Vec<_>>(),
     );
     path.rsplit(['\\', '/'])
@@ -94,6 +145,9 @@ fn module<R: Read + Seek>(dump: &mut R) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn entries<const N: usize>(bytes: &[u8]) -> impl Iterator<Item = &[u8; N]> {
+    bytes.as_chunks::<N>().0.iter()
+}
 fn read<R: Read + Seek>(dump: &mut R, at: u32, length: usize) -> Option<Vec<u8>> {
     dump.seek(SeekFrom::Start(at.into())).ok()?;
     let mut bytes = vec![0; length];
@@ -112,39 +166,73 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    /// A dump with an exception at `address` and two modules of 0x1000 bytes each.
-    fn dump(address: u64) -> Vec<u8> {
+    const PATHS: [&str; 4] = [
+        r"C:\Rubylight\butterpollo.exe",
+        r"C:\Windows\nvEncodeAPI64.dll",
+        r"C:\Windows\nvwgf2umx.dll",
+        r"C:\Windows\ntdll.dll",
+    ];
+    /// Where the module `index` of [`PATHS`] is loaded, 0x1000 bytes each.
+    fn base(index: u64) -> u64 {
+        0x1_0000 * (index + 1)
+    }
+
+    /// A dump of thread 5 with an exception at `address`. Its stack begins with a value of the
+    /// crash reporter's own call and goes on with `stack` from where the fault happened.
+    fn dump(address: u64, stack: &[u64]) -> Vec<u8> {
+        const STACK_AT: u64 = 0x9000;
+        let exception = 32 + 3 * 12;
+        let context = exception + 8 + 152 + 8;
+        let threads = context + 0x98 + 8;
+        let memory = threads + 4 + 2 * THREAD_SIZE as u32;
+        let list = memory + 8 * (stack.len() as u32 + 1);
+        let mut name = list + 4 + (PATHS.len() * MODULE_SIZE) as u32;
         let mut out = b"MDMP".to_vec();
         let mut put = |bytes: &[u8]| out.extend_from_slice(bytes);
-        put(&0u32.to_le_bytes());
-        put(&2u32.to_le_bytes());
-        put(&32u32.to_le_bytes());
-        put(&[0; 16]);
-        let exception = 32 + 24;
-        let list = exception + 32;
-        let names = list + 4 + 2 * MODULE_SIZE as u32;
-        for (kind, at) in [(EXCEPTION_STREAM, exception), (MODULE_LIST_STREAM, list)] {
+        for value in [0u32, 3, 32, 0, 0, 0, 0] {
+            put(&value.to_le_bytes());
+        }
+        for (kind, at) in [
+            (THREAD_LIST_STREAM, threads),
+            (EXCEPTION_STREAM, exception),
+            (MODULE_LIST_STREAM, list),
+        ] {
             for value in [kind, 0, at] {
                 put(&value.to_le_bytes());
             }
         }
-        put(&[0; 24]);
+        put(&5u64.to_le_bytes());
+        put(&[0; 16]);
         put(&address.to_le_bytes());
+        put(&[0; 152 - 24]);
+        for value in [0, context] {
+            put(&value.to_le_bytes());
+        }
+        put(&[0; 0x98]);
+        put(&(STACK_AT + 8).to_le_bytes());
         put(&2u32.to_le_bytes());
-        let paths = [
-            r"C:\Rubylight\butterpollo.exe",
-            r"C:\Windows\nvEncodeAPI64.dll",
-        ];
-        let mut name = names;
-        for (index, path) in paths.iter().enumerate() {
-            put(&(0x1_0000u64 * (index as u64 + 1)).to_le_bytes());
+        for thread in [4u32, 5] {
+            put(&thread.to_le_bytes());
+            put(&[0; 20]);
+            put(&STACK_AT.to_le_bytes());
+            put(&(8 * (stack.len() as u32 + 1)).to_le_bytes());
+            put(&memory.to_le_bytes());
+            put(&[0; 8]);
+        }
+        put(&base(0).to_le_bytes());
+        for value in stack {
+            put(&value.to_le_bytes());
+        }
+        put(&(PATHS.len() as u32).to_le_bytes());
+        for (index, path) in PATHS.iter().enumerate() {
+            put(&base(index as u64).to_le_bytes());
             put(&0x1000u32.to_le_bytes());
             put(&[0; 8]);
             put(&name.to_le_bytes());
             put(&[0; MODULE_SIZE - 24]);
             name += 4 + path.len() as u32 * 2;
         }
-        for path in paths {
+        for path in PATHS {
             put(&(path.len() as u32 * 2).to_le_bytes());
             for unit in path.encode_utf16() {
                 put(&unit.to_le_bytes());
@@ -152,21 +240,35 @@ mod tests {
         }
         out
     }
+    fn of(address: u64, stack: &[u64]) -> Option<Vec<String>> {
+        modules(&mut Cursor::new(dump(address, stack)))
+    }
 
     #[test]
     fn a_dump_names_the_module_whose_code_failed() {
-        let of = |address| module(&mut Cursor::new(dump(address)));
-        assert_eq!(of(0x2_0d17).as_deref(), Some("nvEncodeAPI64.dll"));
-        assert_eq!(of(0x1_0000).as_deref(), Some("butterpollo.exe"));
+        assert_eq!(of(base(1) + 0xd17, &[]).unwrap(), ["nvEncodeAPI64.dll"]);
+        // The program's own fault has no callers of interest.
+        assert_eq!(of(base(0), &[base(1)]).unwrap(), ["butterpollo.exe"]);
         // Between, before and after the modules.
-        for address in [0x1_1000, 0, u64::MAX] {
-            assert_eq!(of(address), None, "{address:#x}");
+        for address in [base(0) + 0x1000, 0, u64::MAX] {
+            assert_eq!(of(address, &[base(1)]), None, "{address:#x}");
         }
-        // A dump cut short names nothing and does not panic.
-        let whole = dump(0x2_0d17);
+        // A dump cut short does not panic, and names nothing it can't.
+        let whole = dump(base(1), &[base(3)]);
         for end in 0..whole.len() {
-            assert_eq!(module(&mut Cursor::new(&whole[..end])), None, "{end}");
+            assert_eq!(modules(&mut Cursor::new(&whole[..end])), None, "{end}");
         }
+    }
+
+    #[test]
+    fn the_callers_follow_up_to_the_program_itself() {
+        let (own, encoder, direct3d, windows) = (base(0) + 1, base(1) + 1, base(2) + 1, base(3));
+        assert_eq!(
+            of(windows, &[7, direct3d, windows, direct3d, encoder, own]).unwrap(),
+            ["ntdll.dll", "nvwgf2umx.dll", "nvEncodeAPI64.dll"]
+        );
+        // The program called Direct3D itself; the encoder is an older call's.
+        assert_eq!(of(direct3d, &[own, encoder]).unwrap(), ["nvwgf2umx.dll"]);
     }
 
     #[test]
@@ -175,10 +277,10 @@ mod tests {
         let crashes = folder.path().join("crashes");
         assert_eq!(fault(folder.path(), 7, 0), Fault::NoReport);
         std::fs::create_dir_all(&crashes).unwrap();
-        std::fs::write(crashes.join("butterpollo.7.500.dmp"), dump(0x2_0000)).unwrap();
-        std::fs::write(crashes.join("butterpollo.8.900.dmp"), dump(0x1_0000)).unwrap();
+        std::fs::write(crashes.join("butterpollo.7.500.dmp"), dump(base(1), &[])).unwrap();
+        std::fs::write(crashes.join("butterpollo.8.900.dmp"), dump(base(0), &[])).unwrap();
         std::fs::write(crashes.join("butterpollo.7.950.error.txt"), "no").unwrap();
-        let driver = Fault::Module("nvEncodeAPI64.dll".into());
+        let driver = Fault::Modules(vec!["nvEncodeAPI64.dll".into()]);
         assert_eq!(fault(folder.path(), 7, 400), driver);
         assert_eq!(fault(folder.path(), 7, 501), Fault::NoReport);
         std::fs::write(crashes.join("butterpollo.7.700.dmp"), "MDMP").unwrap();

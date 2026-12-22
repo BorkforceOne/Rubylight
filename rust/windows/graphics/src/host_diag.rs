@@ -1,11 +1,16 @@
 //! Cached host OS, primary GPU adapter, and GPU driver version diagnostics for Native API
 //! `/capabilities` and support telemetry.
 
+use butterpollo_media_policy::encoder_start::Gpu;
 use std::sync::OnceLock;
 use windows::{
     Win32::{
-        Graphics::Dxgi::{
-            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIDevice, IDXGIFactory1,
+        Graphics::{
+            Direct3D11::ID3D11Device,
+            Dxgi::{
+                CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIDevice,
+                IDXGIFactory1,
+            },
         },
         System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
     },
@@ -165,6 +170,46 @@ pub(crate) fn format_umd_version(raw: i64) -> Option<String> {
     Some(format!("{a}.{b}.{c}.{d}"))
 }
 
+fn card_name(description: &[u16]) -> String {
+    let len = description
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(description.len());
+    String::from_utf16_lossy(&description[..len])
+        .trim()
+        .to_owned()
+}
+
+fn driver_version(adapter: &IDXGIAdapter) -> Option<String> {
+    // SAFETY: `IDXGIDevice::IID` is a valid COM interface GUID for `CheckInterfaceSupport`.
+    unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }
+        .ok()
+        .and_then(format_umd_version)
+}
+
+/// The graphics card `device` is on and its driver, whichever Windows lists first. Empty where
+/// Windows doesn't say.
+pub fn gpu_of(device: &ID3D11Device) -> Gpu {
+    let read = || -> windows::core::Result<Gpu> {
+        // SAFETY: `device` is live, and each call returns an owned adapter or descriptor.
+        let (adapter, desc) = unsafe {
+            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
+            let desc = adapter.GetDesc()?;
+            (adapter, desc)
+        };
+        Ok(Gpu {
+            card: format!(
+                "{} ({:04x}:{:04x})",
+                card_name(&desc.Description),
+                desc.VendorId,
+                desc.DeviceId
+            ),
+            driver: driver_version(&adapter).unwrap_or_default(),
+        })
+    };
+    read().unwrap_or_default()
+}
+
 fn read_primary_gpu() -> (Option<String>, Option<String>) {
     // SAFETY: `CreateDXGIFactory1` creates a new factory with no borrowed pointers.
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
@@ -184,21 +229,11 @@ fn read_primary_gpu() -> (Option<String>, Option<String>) {
         if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
             continue;
         }
-        let len = desc
-            .Description
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(desc.Description.len());
-        let name = String::from_utf16_lossy(&desc.Description[..len])
-            .trim()
-            .to_owned();
+        let name = card_name(&desc.Description);
         if name.is_empty() {
             continue;
         }
-        // SAFETY: `IDXGIDevice::IID` is a valid COM interface GUID for `CheckInterfaceSupport`.
-        let driver = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }
-            .ok()
-            .and_then(format_umd_version);
+        let driver = driver_version(&adapter);
         return (Some(name), driver);
     }
     (None, None)

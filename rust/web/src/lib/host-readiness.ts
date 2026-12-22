@@ -241,6 +241,7 @@ const WARNING_TITLES: Record<string, string> = {
   guest_port: 'Guest links don’t work',
   encoder_crash_focus: 'Static area sharpening is off',
   encoder_crash_codec: 'A codec is left out',
+  encoder_start_crash: 'Rubylight had stopped',
 };
 
 /** Where a warning's setting is. */
@@ -281,12 +282,22 @@ export function problems(metadata: Metadata, power?: PowerStatus | null, dismiss
       state: 'Warning',
       headline: warning.title,
       text: warning.message,
-      warning: warning.code,
+      // Hidden, nothing would lead back to what is left out: such a warning has only its fix.
+      ...(warning.code.startsWith('encoder_crash_')
+        ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix }
+        : { warning: warning.code }),
       ...WARNING_LINKS[warning.code],
-      ...(warning.code.startsWith('encoder_crash_') ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix } : {}),
     }));
   // Array sort is stable: equal ranks keep the checks' order.
   return [...hostChecks(metadata, power).filter(isProblem), ...warnings].sort((a, b) => rank(a) - rank(b));
+}
+
+/** The warning that `key` or its codec is left out since the graphics driver crashed, for the setting's own row. */
+export function leftOut(metadata: Metadata | null | undefined, key: string): Check | undefined {
+  const codec = { hevc_mode: 'HEVC', av1_mode: 'AV1' }[key];
+  if (!metadata || (!codec && key !== 'encoder_focus')) return undefined;
+  const id = `warning:encoder_crash_${codec ? 'codec' : 'focus'}`;
+  return problems(metadata).find((check) => check.id === id && (!codec || check.text.includes(codec)));
 }
 
 /** Whether Home lists the checks on its own: a check that warns, or a host warning not yet dismissed. */

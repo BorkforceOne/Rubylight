@@ -405,7 +405,7 @@ export const api = {
   metadata: () => get<Metadata>('/api/metadata'),
   /** Hide a host warning (`Metadata.warnings`) until its text changes. */
   dismissWarning: (code: string) => post<Ok>('/api/warnings/dismiss', { code }),
-  /** Uses again what the warning says is left out, instead of hiding it. */
+  /** Uses again what the warning says is left out; it can't be hidden. */
   retryWarning: (code: string) => post<Ok>('/api/warnings/dismiss', { code, retry: true }),
   /** List a folder of the host; an empty path lists the drives. */
   browse: (path: string, type: BrowseType) =>

@@ -404,7 +404,8 @@ impl SessionThread<'_> {
             &s.launch.warnings,
         );
         focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
-        let c = focus.encoder_starts(&h.encoder_starts, &c);
+        let gpu = butterpollo_win_graphics::host_diag::gpu_of(&first_for_encoder.gpu.device);
+        let c = focus.encoder_starts(&h.encoder_starts, gpu, &c);
         m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
             .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;
         drop(first_for_encoder);

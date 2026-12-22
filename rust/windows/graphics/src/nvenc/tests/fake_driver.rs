@@ -236,6 +236,10 @@ unsafe extern "C" fn initialize(
             // extent is below the picture with `NV_ENC_ERR_INVALID_PARAM`
             // (Rubylight #190).
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
+        } else if d.reject_map
+            && config.rcParams.qpMapMode != _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DISABLED
+        {
+            _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
         } else if d.d3d12 && d.reject_d3d12_format == Some(p.bufferFormat) {
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
         } else {
@@ -495,7 +499,7 @@ unsafe extern "C" fn encode(raw: *mut c_void, parameters: *mut NV_ENC_PIC_PARAMS
             let (_, config) = d.initialized.unwrap();
             assert_eq!(
                 config.rcParams.qpMapMode, _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA,
-                "the driver makes the map's state when the encoder is initialized; without it, a map reads a null pointer (Rubylight #340)"
+                "a map goes only to an encoder initialized with the map's mode, stricter than NVIDIA's documents: likely what crashed in Rubylight #340"
             );
             let (columns, rows) =
                 butterpollo_media_policy::nvenc::delta_grid(codec, p.inputWidth, p.inputHeight);

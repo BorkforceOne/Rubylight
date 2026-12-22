@@ -246,6 +246,16 @@ impl Session {
             let mut done = std::mem::replace(&mut self.slots[slot].deltas, map);
             done.clear();
             self.map_scratch = done;
+            if !std::mem::replace(&mut self.map_sent, true) {
+                // Before the driver sees it: a crash there is told apart from one without maps.
+                tracing::info!(
+                    codec = self.stream.codec,
+                    d3d12 = self.d3d12.is_some(),
+                    picture = self.next,
+                    blocks = self.slots[slot].deltas.len(),
+                    "NVENC gets this session's first QP delta map"
+                );
+            }
             self.picture.qpDeltaMap = self.slots[slot].deltas.as_mut_ptr();
             self.picture.qpDeltaMapSize = self.slots[slot].deltas.len() as u32;
         }

@@ -2,7 +2,8 @@
 //! dismisses it there. One-time notices, such as the settings an upgrade replaced,
 //! are saved, so a host restarted before anyone opened the console still shows
 //! them; a dismissed warning stays hidden until its text changes.
-use anyhow::{Context, Result};
+use crate::state::encoder_starts::{CODEC_LEFT_OUT, FOCUS_LEFT_OUT};
+use anyhow::{Context, Result, ensure};
 use butterpollo_session::session::{Warning, Warnings};
 use butterpollo_win_io::tray::{PAGE_HOME, PAGE_UPDATES};
 use serde::{Deserialize, Serialize};
@@ -234,7 +235,9 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
 
 /// Warnings that report a change Rubylight made or what the graphics card can do. The console
 /// lists them; with nothing broken, the tray stays "Ready".
-const FOR_INFORMATION: [&str; 5] = [
+const FOR_INFORMATION: [&str; 7] = [
+    FOCUS_LEFT_OUT,
+    CODEC_LEFT_OUT,
     "settings_retired",
     "nvidia_limiter_retired",
     "display_layout_learned",
@@ -284,8 +287,14 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
     })
 }
 
-/// Hides the current warning `code`, and forgets it if it was a one-time notice.
+/// Hides the current warning `code`, and forgets it if it was a one-time notice. What is left
+/// out after a driver crash stays told: hidden, nothing would say why a codec is missing, and
+/// its "Try again" would be gone.
 pub fn dismiss(directory: &Path, warnings: &Warnings, code: &str) -> Result<()> {
+    ensure!(
+        ![FOCUS_LEFT_OUT, CODEC_LEFT_OUT].contains(&code),
+        "this warning goes away with Try again or a new graphics driver"
+    );
     let current = warnings
         .snapshot()
         .into_iter()
@@ -405,6 +414,19 @@ mod tests {
             std::env::temp_dir().join(format!("rubylight-warnings-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path)?;
         Ok(Temp(path))
+    }
+
+    #[test]
+    fn what_a_driver_crash_left_out_cannot_be_hidden_with_its_try_again() -> Result<()> {
+        let directory = tempdir()?;
+        let warnings = Warnings::default();
+        for code in [FOCUS_LEFT_OUT, CODEC_LEFT_OUT] {
+            warnings.set(code, "left out");
+            assert!(dismiss(directory.path(), &warnings, code).is_err());
+        }
+        assert_eq!(visible(directory.path(), &warnings).len(), 2);
+        assert_eq!(problem(directory.path(), &warnings), None);
+        Ok(())
     }
 
     #[test]

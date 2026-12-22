@@ -671,7 +671,7 @@ pub(super) fn encode_frame(
                 EncodeOutcome::Shed => Ok(EncodeStep::Shed { output, begin }),
                 EncodeOutcome::Accepted => {
                     share.sent(begin);
-                    focus.encoded(begin);
+                    focus.encoded(begin, || active.focus_stats().map_or(0, |stats| stats.maps));
                     Ok(EncodeStep::Encoded {
                         output,
                         begin,

@@ -113,6 +113,8 @@ struct Driver {
     stuck: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// NV_ENC_CAPS_LEVEL_MAX; without one the driver gives no usable answer.
     level_max: Option<i32>,
+    /// Refuse a session with the QP delta map.
+    reject_map: bool,
     /// Each picture's QP delta map.
     maps: Vec<Option<Vec<i8>>>,
     /// Each picture submission's parameters, as passed.

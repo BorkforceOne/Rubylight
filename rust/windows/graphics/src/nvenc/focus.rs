@@ -3,9 +3,10 @@
 
 use super::*;
 
-/// A map's mode belongs to the session's first configuration (docs/nvenc.md,
-/// "Encoder focus"): switched on by a reconfigure, the driver took it and died
-/// on the first picture with a map (Rubylight #340).
+/// A map's mode belongs to the session's first configuration, as in OBS. With
+/// the mode switched on by a reconfigure, one PC's driver crashed around the
+/// first pictures with a map (Rubylight #340): likely the cause, not proven
+/// (docs/nvenc.md, "Encoder focus").
 pub(super) const NO_MAP_SESSION: &str =
     "encoder focus: this NVENC session was opened without the QP delta map";
 
@@ -200,7 +201,8 @@ impl Encoder {
     /// an error; a driver that ignores the map, or returns no statistics, is
     /// `Unsupported`.
     ///
-    /// Only for the startup check's encoder (`state.rs`): the session that
+    /// Only for an encoder no stream uses, the startup check's or
+    /// [`crate::encoder::Encoder::check_stream_focus`]'s: the session that
     /// opens again keeps the HDR metadata, but not what a stream sets on it
     /// (frame cap, scene-cut limit, joined slices, the delta map), so an
     /// encoder with any of those is refused.

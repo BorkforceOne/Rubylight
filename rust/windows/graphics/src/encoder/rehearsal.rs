@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{recorded_warnings, rtsp::Negotiated};
+use butterpollo_media_policy::{encoder_focus, recorded_warnings, rtsp::Negotiated};
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
@@ -41,30 +41,42 @@ impl Encoder {
         config: &Config,
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Rehearsed>> {
-        let open = || {
-            Device::for_probe(
-                config.get("output_name", ""),
-                config.get("adapter_name", ""),
-                config.get("adapter_pnp_id", ""),
-                config.get("capture", "auto"),
-            )
-        };
-        Self::rehearse_with(open, stream, config, stop)
+        let open = || super::types::probe_device(config.get("output_name", ""), config);
+        Self::ahead_of_streams(open, |gpu| Self::rehearse_on(gpu, stream, config, stop))
     }
 
-    /// [`Self::rehearse`] on the device `open` makes. A launch that makes a display meanwhile
-    /// waits until it is gone ([`ahead`]).
-    fn rehearse_with(
-        open: impl FnOnce() -> Result<Device>,
+    /// The focus check ([`Self::probe_focus`]) on NVENC the way a stream runs it: with maps in a
+    /// session on the conversion's D3D12 device, where the startup check's is on D3D11. Making
+    /// that conversion takes too long for the startup check, so it comes after the rehearsal.
+    /// `None` when `stop` ended it, or where the startup check says as much.
+    pub fn check_stream_focus(
         stream: &Negotiated,
         config: &Config,
         stop: &dyn Fn() -> bool,
-    ) -> Result<Option<Rehearsed>> {
+    ) -> Result<Option<encoder_focus::Support>> {
+        let open = || super::types::probe_device(config.get("output_name", ""), config);
+        Self::ahead_of_streams(open, |gpu| {
+            let Some((mut encoder, ..)) = Self::like_a_stream(gpu, stream, config, stop)? else {
+                return Ok(None);
+            };
+            if stop() || !matches!(&encoder, Self::Nvenc(e) if e.converts_on_compute()) {
+                return Ok(None);
+            }
+            encoder.probe_focus().map(Some)
+        })
+    }
+
+    /// Runs `act` on the device `open` makes. A launch that makes a display meanwhile waits until
+    /// it is gone ([`ahead`]).
+    fn ahead_of_streams<T>(
+        open: impl FnOnce() -> Result<Device>,
+        act: impl FnOnce(Device) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
         // Before the device, so that it goes after it.
         let _early = ahead::early();
         let gpu = open()?;
         let device = gpu.device.clone();
-        let result = Self::rehearse_on(gpu, stream, config, stop);
+        let result = act(gpu);
         match (DeviceLost::d3d11(&device), result) {
             (Some(lost), Ok(_)) => Err(lost.into()),
             (Some(lost), Err(error)) => Err(error.context(lost)),
@@ -72,12 +84,13 @@ impl Encoder {
         }
     }
 
-    fn rehearse_on(
+    /// An encoder made as a stream makes its own, a grey picture for it, and how long it took.
+    fn like_a_stream(
         gpu: Device,
         stream: &Negotiated,
         config: &Config,
         stop: &dyn Fn() -> bool,
-    ) -> Result<Option<Rehearsed>> {
+    ) -> Result<Option<(Self, GpuImage, Duration)>> {
         if stop() {
             return Ok(None);
         }
@@ -91,14 +104,26 @@ impl Encoder {
             return Ok(None);
         }
         let began = Instant::now();
-        let mut encoder = Self::new_gpu_reported_with_compute(
+        let encoder = Self::new_gpu_reported_with_compute(
             stream,
             &image,
             config,
             &recorded_warnings(),
             true,
         )?;
-        let total = began.elapsed();
+        Ok(Some((encoder, image, began.elapsed())))
+    }
+
+    fn rehearse_on(
+        gpu: Device,
+        stream: &Negotiated,
+        config: &Config,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Rehearsed>> {
+        let Some((mut encoder, image, total)) = Self::like_a_stream(gpu, stream, config, stop)?
+        else {
+            return Ok(None);
+        };
         if stop() {
             return Ok(None);
         }
@@ -135,12 +160,9 @@ mod tests {
             seen.set(Some(gone()));
             true
         };
-        let rehearsed = Encoder::rehearse_with(
-            Device::warp_for_test,
-            &Negotiated::default(),
-            &Config::default(),
-            &stop,
-        )?;
+        let rehearsed = Encoder::ahead_of_streams(Device::warp_for_test, |gpu| {
+            Encoder::rehearse_on(gpu, &Negotiated::default(), &Config::default(), &stop)
+        })?;
         assert!(rehearsed.is_none());
         assert_eq!(seen.get(), Some(false));
         assert!(gone());

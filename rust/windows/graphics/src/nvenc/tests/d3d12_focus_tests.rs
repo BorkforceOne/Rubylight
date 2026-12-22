@@ -292,6 +292,37 @@ fn deltas(codec: u8) -> Vec<i8> {
         .map(|block| if block % 2 == 0 { -3 } else { 3 })
         .collect()
 }
+/// [`Session::open_on_compute`] as a stream with focus on opens it.
+fn open_on_compute() -> Result<Session> {
+    let stream = Negotiated::default();
+    state(|d| d.d3d12 = true);
+    Session::open_on_compute(
+        Arc::new(Runtime {
+            _library: None,
+            create,
+            maximum: ApiVersion(13, 0),
+        }),
+        ptr::dangling_mut::<c_void>(),
+        Some(Rc::new(FakeFence)),
+        &stream,
+        0,
+        &Tuning::new(&Config::parse(FOCUS)?, &stream)?,
+    )
+}
+#[test]
+fn a_driver_that_refuses_the_map_keeps_the_d3d12_session() -> Result<()> {
+    reset();
+    let encoder = open_on_compute()?;
+    assert!(encoder.qp_map && encoder.d3d12.is_some());
+    drop(encoder);
+    reset();
+    state(|d| d.reject_map = true);
+    let encoder = open_on_compute()?;
+    assert!(!encoder.qp_map && encoder.d3d12.is_some());
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
 #[test]
 fn a_focus_map_rides_on_inter_frames_of_a_session_opened_for_it() -> Result<()> {
     reset();

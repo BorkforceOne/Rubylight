@@ -474,7 +474,8 @@ pub(super) fn rebuild_encoder_now(
         );
     }
     progress.mark(crate::stall_watch::Phase::EncoderCreate);
-    let encoder_config = focus.encoder_starts(&thread.h.encoder_starts, runtime_config);
+    let gpu = butterpollo_win_graphics::host_diag::gpu_of(&image.gpu.device);
+    let encoder_config = focus.encoder_starts(&thread.h.encoder_starts, gpu, runtime_config);
     match crate::win_bridge::new_encoder_gpu(
         stream,
         image,

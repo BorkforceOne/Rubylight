@@ -649,10 +649,13 @@ mod tests {
                 name.split('.').nth(1)?.parse::<u32>().ok()
             })
             .unwrap();
-        let Fault::Module(module) = fault(directory.path(), crashed, 0) else {
+        let Fault::Modules(modules) = fault(directory.path(), crashed, 0) else {
             panic!("the dump names no module");
         };
-        assert!(module.eq_ignore_ascii_case("KernelBase.dll"), "{module}");
+        assert!(
+            modules[0].eq_ignore_ascii_case("KernelBase.dll"),
+            "{modules:?}"
+        );
     }
 
     #[test]
@@ -660,6 +663,15 @@ mod tests {
         let (directory, _) = report("panic");
         let panic = std::fs::read_to_string(directory.path().join("crashes/panic.txt")).unwrap();
         assert!(panic.contains("crash report regression"));
+        // A panic is no module's fault.
+        let crashed = std::fs::read_dir(directory.path().join("crashes"))
+            .unwrap()
+            .find_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.split('.').nth(1)?.parse::<u32>().ok()
+            })
+            .unwrap();
+        assert_eq!(fault(directory.path(), crashed, 0), Fault::Unknown);
     }
 
     #[test]

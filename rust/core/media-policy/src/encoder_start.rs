@@ -2,21 +2,20 @@
 //! graphics driver ends the whole host, and the next stream would run into it again: one PC
 //! lost its host 18 times in an evening (Rubylight #340). So each start is noted on disk before
 //! the driver is asked and taken back once pictures have flowed for [`PROVEN`]. A note that is
-//! still there when the host starts is a death, and what was tried then is left out until the
-//! driver, the graphics card or Rubylight changes, or the person asks for another try.
+//! still there when the host starts is a death. What was tried then is left out on that graphics
+//! card until its driver or Rubylight changes, or the person asks for another try.
 //!
-//! A crash inside the graphics driver counts at once. An end nobody can explain (the power
-//! went, the host was ended) counts only when the same start ends that way [`UNEXPLAINED`]
-//! times in a row, and a crash in another module says nothing about the encoder.
+//! Only a crash dump that shows the driver's encoder at fault ([`encoder_at_fault`]) leaves
+//! anything out. An end without one (the power went, the host was ended) and a crash in any
+//! other code take nothing from anyone, however often they come: going without HEVC, and so
+//! perhaps without HDR, is worse than one more restart.
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// How long pictures must flow before a start counts as good. The crashes of #340 came within
-/// 0.7 s of it.
+/// 2.8 s of it.
 pub const PROVEN: Duration = Duration::from_secs(10);
-/// Unexplained ends in a row before they count like a crash.
-const UNEXPLAINED: u32 = 2;
 
 /// What a start tried, and what is left out after it failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,48 +36,36 @@ impl Tried {
             _ => None,
         }
     }
-    /// Whether streams go on without it. Nothing replaces H.264.
-    fn can_be_left_out(self) -> bool {
-        self != Self::Codec(0)
-    }
 }
 
-/// How the host that left a note ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Death {
-    /// It crashed in the graphics driver.
-    Driver,
-    /// It crashed in other code.
-    Elsewhere,
-    /// Nothing says how.
-    Unexplained,
+/// The graphics card an encoder is made on, and its driver's version.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gpu {
+    pub card: String,
+    pub driver: String,
 }
 
-impl Death {
-    /// From the file name of the module whose code failed.
-    pub fn in_module(name: &str) -> Self {
+/// Whether a crash was the driver's encoder's: `modules` is the module at fault and then those
+/// that had called it, nearest first, up to the host's own program
+/// (`butterpollo_win_io::crash::Fault`). The encoder calls the rest of the driver and Windows,
+/// so a fault there counts when the encoder was the caller. Direct3D called by the host itself,
+/// the driver's settings libraries and overlays never do.
+pub fn encoder_at_fault(modules: &[String]) -> bool {
+    modules.iter().any(|name| {
         let name = name.to_ascii_lowercase();
-        // NVIDIA's encoder, Direct3D and CUDA drivers; AMD's encoder and drivers; Intel's; and
-        // Windows' Direct3D, which runs their code. Not NVIDIA's NGX: RTX HDR and RTX Video
-        // run before the encoder.
-        let driver = [
-            "nv", "amf", "amd", "ati", "igd", "igc", "igx", "mfx", "libmfx", "libvpl", "d3d",
-            "dxgi",
+        // NVIDIA's encoder and its video engine, AMD's AMF, Intel's Quick Sync.
+        [
+            "nvencodeapi",
+            "nvcuvid",
+            "amfrt",
+            "amfenc",
+            "libmfx",
+            "mfx",
+            "libvpl",
         ]
         .iter()
-        .any(|start| name.starts_with(start));
-        // Windows' own libraries fail for whoever called them.
-        let shared = ["ntdll", "kernel", "ucrt", "vcruntime", "msvc"]
-            .iter()
-            .any(|start| name.starts_with(start));
-        if driver && !name.starts_with("nvngx") {
-            Self::Driver
-        } else if shared {
-            Self::Unexplained
-        } else {
-            Self::Elsewhere
-        }
-    }
+        .any(|encoder| name.starts_with(encoder))
+    })
 }
 
 /// A start that has not proven itself.
@@ -86,6 +73,7 @@ impl Death {
 struct Running {
     id: u64,
     tried: Tried,
+    gpu: Gpu,
     /// Unix time in milliseconds.
     began_ms: u64,
 }
@@ -93,112 +81,89 @@ struct Running {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Failed {
     tried: Tried,
-    crashed: bool,
-    /// Unexplained ends in a row.
-    unexplained: u32,
-}
-
-impl Failed {
-    fn left_out(&self) -> bool {
-        self.tried.can_be_left_out() && (self.crashed || self.unexplained >= UNEXPLAINED)
-    }
+    gpu: Gpu,
 }
 
 /// The note on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Starts {
-    /// Host version, graphics card and driver version. Another key starts afresh.
-    key: String,
-    /// The host that wrote it.
+    /// Host version. Another one starts afresh.
+    host: String,
+    /// The process that wrote it.
     pid: u32,
     running: Vec<Running>,
     failed: Vec<Failed>,
 }
 
 impl Starts {
-    /// The note a host with `key` and `pid` goes on with, from what an earlier one left.
-    /// `death` says how process `pid` ended, if at `since_ms` or later. A note that cannot be
-    /// read says nothing: only a power cut tears it, and the driver is asked again.
+    /// The note a host of version `host` and process `pid` goes on with, from what an earlier one
+    /// left. `encoder_failed` says whether process `pid` crashed in the encoder at `since_ms` or
+    /// later. A note that cannot be read says nothing: only a power cut tears it, and the driver
+    /// is asked again.
     pub fn open(
         found: Option<&[u8]>,
-        key: &str,
+        host: &str,
         pid: u32,
-        death: impl FnOnce(u32, u64) -> Death,
+        encoder_failed: impl FnOnce(u32, u64) -> bool,
     ) -> Self {
         let mut starts = found
             .and_then(|bytes| serde_json::from_slice::<Self>(bytes).ok())
-            .filter(|starts| starts.key == key)
+            .filter(|starts| starts.host == host)
             .unwrap_or_default();
-        // With two streams starting at once, the later one asked the driver last.
-        if let Some(last) = std::mem::take(&mut starts.running).pop() {
-            let death = death(starts.pid, last.began_ms);
-            if death != Death::Elsewhere {
-                let failed = starts.failed_mut(last.tried);
-                match death {
-                    Death::Driver => failed.crashed = true,
-                    _ => failed.unexplained += 1,
-                }
-            }
+        let running = std::mem::take(&mut starts.running);
+        if let Some(since) = running.iter().map(|start| start.began_ms).min()
+            && encoder_failed(starts.pid, since)
+            && let Some(Running { tried, gpu, .. }) = to_blame(running)
+        {
+            starts.failed.push(Failed { tried, gpu });
         }
-        starts.key = key.into();
+        starts.host = host.into();
         starts.pid = pid;
         starts
     }
-    fn failed_mut(&mut self, tried: Tried) -> &mut Failed {
-        let at = self
-            .failed
-            .iter()
-            .position(|failed| failed.tried == tried)
-            .unwrap_or_else(|| {
-                self.failed.push(Failed {
-                    tried,
-                    crashed: false,
-                    unexplained: 0,
-                });
-                self.failed.len() - 1
-            });
-        &mut self.failed[at]
-    }
-    /// Start `id` is about to ask the driver.
-    pub fn begin(&mut self, id: u64, tried: Tried, now_ms: u64) {
+    /// Start `id` is about to ask the driver of `gpu`.
+    pub fn begin(&mut self, id: u64, tried: Tried, gpu: &Gpu, now_ms: u64) {
         self.running.push(Running {
             id,
             tried,
+            gpu: gpu.clone(),
             began_ms: now_ms,
         });
     }
-    /// Start `id` is over. `proven` when its pictures flowed long enough.
-    pub fn end(&mut self, id: u64, proven: bool) {
-        let Some(at) = self.running.iter().position(|running| running.id == id) else {
-            return;
-        };
-        let tried = self.running.remove(at).tried;
-        if proven {
-            // A crash stays: whoever ran past it once can still meet it.
-            self.failed
-                .retain(|failed| failed.tried != tried || failed.crashed);
-        }
+    /// Start `id` is over: its pictures flowed long enough, or its encoder is gone.
+    pub fn end(&mut self, id: u64) {
+        self.running.retain(|running| running.id != id);
     }
     /// The host stops in good order.
     pub fn stop(&mut self) {
         self.running.clear();
     }
-    /// Whether streams go on without `tried`.
-    pub fn left_out(&self, tried: Tried) -> bool {
+    /// An encoder is made on `gpu`: what failed with another driver of that card is forgotten.
+    pub fn uses(&mut self, gpu: &Gpu) {
         self.failed
-            .iter()
-            .any(|failed| failed.tried == tried && failed.left_out())
+            .retain(|failed| failed.gpu.card != gpu.card || failed.gpu == *gpu);
+    }
+    /// Whether streams on `gpu` go on without `tried`. Nothing replaces H.264.
+    pub fn left_out(&self, gpu: &Gpu, tried: Tried) -> bool {
+        tried != Tried::Codec(0) && self.failed_on(gpu).any(|failed| failed == tried)
     }
     /// Whether the driver failed at an encoder without focus, H.264's included, which stays in
     /// use. It is then asked for nothing that no stream needs.
-    pub fn codec_failed(&self) -> bool {
-        self.failed.iter().any(|failed| {
-            failed.tried != Tried::Focus && (failed.crashed || failed.unexplained >= UNEXPLAINED)
-        })
+    pub fn codec_failed(&self, gpu: &Gpu) -> bool {
+        self.failed_on(gpu).any(|failed| failed != Tried::Focus)
     }
-    /// The person asks for another try. Whether there was anything to try.
-    pub fn forget_failures(&mut self) -> bool {
-        !std::mem::take(&mut self.failed).is_empty()
+    fn failed_on(&self, gpu: &Gpu) -> impl Iterator<Item = Tried> {
+        self.failed
+            .iter()
+            .filter(move |failed| failed.gpu == *gpu)
+            .map(|failed| failed.tried)
+    }
+    /// The person asks for another try of focus, or of the codecs. Whether there was one to try.
+    pub fn forget_failures(&mut self, focus: bool) -> bool {
+        let before = self.failed.len();
+        self.failed
+            .retain(|failed| (failed.tried == Tried::Focus) != focus);
+        self.failed.len() < before
     }
     /// Whether there is nothing to keep on disk.
     pub fn is_empty(&self) -> bool {
@@ -206,103 +171,166 @@ impl Starts {
     }
 }
 
+/// Which of the starts under way the encoder crashed in. With several, focus is the likelier one
+/// and the one streams miss least; between codecs nobody can tell.
+fn to_blame(mut running: Vec<Running>) -> Option<Running> {
+    if let Some(focus) = running.iter().position(|start| start.tried == Tried::Focus) {
+        return Some(running.swap_remove(focus));
+    }
+    let last = running.pop()?;
+    running
+        .iter()
+        .all(|start| (start.tried, &start.gpu) == (last.tried, &last.gpu))
+        .then_some(last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const KEY: &str = "8.1.0 GPU 1.2";
+    const HOST: &str = "8.1.0";
     const HEVC: Tried = Tried::Codec(1);
+    const AV1: Tried = Tried::Codec(2);
 
-    /// The note a host leaves that starts `tried` and dies, after `before`.
-    fn dies(before: &Starts, tried: Tried) -> Vec<u8> {
-        let mut starts = before.clone();
-        starts.begin(1, tried, 5_000);
-        serde_json::to_vec(&starts).unwrap()
+    fn gpu(card: &str, driver: &str) -> Gpu {
+        Gpu {
+            card: card.into(),
+            driver: driver.into(),
+        }
     }
-    fn next(left: &[u8], death: Death) -> Starts {
-        Starts::open(Some(left), KEY, 8, |_, _| death)
+    fn nvidia() -> Gpu {
+        gpu("RTX", "1.2")
     }
     fn first() -> Starts {
-        Starts::open(None, KEY, 7, |_, _| unreachable!())
+        Starts::open(None, HOST, 7, |_, _| unreachable!())
+    }
+    /// The next host after one that began `tried` together and died; whether `in_encoder`.
+    fn dies(before: &Starts, tried: &[Tried], in_encoder: bool) -> Starts {
+        let mut starts = before.clone();
+        for (id, tried) in tried.iter().enumerate() {
+            starts.begin(id as u64, *tried, &nvidia(), 5_000 + id as u64);
+        }
+        let left = serde_json::to_vec(&starts).unwrap();
+        Starts::open(Some(&left), HOST, 8, |pid, since| {
+            assert_eq!((pid, since), (before.pid, 5_000));
+            in_encoder
+        })
+    }
+    fn reopened(starts: &Starts, host: &str) -> Starts {
+        let kept = serde_json::to_vec(starts).unwrap();
+        Starts::open(Some(&kept), host, 9, |_, _| unreachable!())
     }
 
     #[test]
-    fn one_crash_in_the_driver_leaves_out_what_was_tried_and_nothing_else() {
-        let left = dies(&first(), Tried::Focus);
-        let starts = Starts::open(Some(&left), KEY, 8, |pid, since| {
-            assert_eq!((pid, since), (7, 5_000));
-            Death::Driver
-        });
-        assert!(starts.left_out(Tried::Focus) && !starts.codec_failed());
-        assert!(!starts.left_out(HEVC) && !starts.left_out(Tried::Codec(2)));
-        // It stays so at every later start with this driver and host.
-        let kept = serde_json::to_vec(&starts).unwrap();
-        let later = Starts::open(Some(&kept), KEY, 9, |_, _| unreachable!());
-        assert!(later.left_out(Tried::Focus));
-        // The driver is updated, or Rubylight.
-        for other in ["8.1.0 GPU 1.3", "8.1.1 GPU 1.2"] {
-            assert!(Starts::open(Some(&kept), other, 9, |_, _| unreachable!()).is_empty());
+    fn one_crash_in_the_encoder_leaves_out_what_was_tried_and_nothing_else() {
+        let starts = dies(&first(), &[Tried::Focus], true);
+        assert!(starts.left_out(&nvidia(), Tried::Focus) && !starts.codec_failed(&nvidia()));
+        assert!(!starts.left_out(&nvidia(), HEVC) && !starts.left_out(&nvidia(), AV1));
+        // It stays so at every later start of this Rubylight.
+        assert!(reopened(&starts, HOST).left_out(&nvidia(), Tried::Focus));
+        assert!(reopened(&starts, "8.1.1").is_empty());
+    }
+
+    #[test]
+    fn a_note_belongs_to_the_card_and_driver_that_crashed() {
+        let mut starts = dies(&first(), &[HEVC], true);
+        // Another card encodes for a while.
+        let amd = gpu("Radeon", "9");
+        starts.uses(&amd);
+        assert!(!starts.left_out(&amd, HEVC) && !starts.codec_failed(&amd));
+        starts.uses(&nvidia());
+        assert!(starts.left_out(&nvidia(), HEVC) && starts.codec_failed(&nvidia()));
+        // Its driver is updated.
+        let updated = gpu("RTX", "1.3");
+        assert!(!starts.left_out(&updated, HEVC));
+        starts.uses(&updated);
+        assert!(starts.is_empty());
+    }
+
+    #[test]
+    fn ends_without_a_crash_in_the_encoder_take_nothing_away_however_often_they_come() {
+        let mut starts = first();
+        for _ in 0..5 {
+            starts = dies(&starts, &[HEVC], false);
+            assert!(starts.is_empty());
         }
     }
 
     #[test]
-    fn an_unexplained_end_counts_only_twice_in_a_row() {
-        let once = next(&dies(&first(), HEVC), Death::Unexplained);
-        assert!(!once.left_out(HEVC) && !once.codec_failed());
-        let twice = next(&dies(&once, HEVC), Death::Unexplained);
-        assert!(twice.left_out(HEVC) && twice.codec_failed());
-        // A good start between them.
-        let mut good = once;
-        good.begin(2, HEVC, 0);
-        good.end(2, true);
-        assert!(good.is_empty());
-        assert!(!next(&dies(&good, HEVC), Death::Unexplained).left_out(HEVC));
-    }
-
-    #[test]
-    fn a_crash_in_other_code_says_nothing_about_the_encoder() {
-        assert!(next(&dies(&first(), HEVC), Death::Elsewhere).is_empty());
-        for (module, death) in [
-            ("nvEncodeAPI64.dll", Death::Driver),
-            ("nvwgf2umx.dll", Death::Driver),
-            ("amfrt64.dll", Death::Driver),
-            ("D3D12Core.dll", Death::Driver),
-            ("butterpollo.exe", Death::Elsewhere),
-            ("ntdll.dll", Death::Unexplained),
-            ("nvngx_truehdr.dll", Death::Elsewhere),
+    fn only_the_encoder_or_what_it_called_is_at_fault() {
+        let at_fault = |modules: &[&str]| {
+            encoder_at_fault(&modules.iter().map(|&name| name.into()).collect::<Vec<_>>())
+        };
+        for modules in [
+            &["nvEncodeAPI64.dll"][..],
+            &["nvwgf2umx.dll", "nvEncodeAPI64.dll"],
+            &["ntdll.dll", "KERNELBASE.dll", "amfrt64.dll"],
+            &["libmfxhw64.dll"],
         ] {
-            assert_eq!(Death::in_module(module), death, "{module}");
+            assert!(at_fault(modules), "{modules:?}");
         }
+        for modules in [
+            &[][..],
+            &["butterpollo.exe"],
+            &["d3d11.dll"],
+            &["d3d11.dll", "nvwgf2umx.dll"],
+            &["nvapi64.dll"],
+            &["amdadlx64.dll"],
+            &["nvspcap64.dll"],
+            &["nvngx_truehdr.dll"],
+            &["ntdll.dll"],
+        ] {
+            assert!(!at_fault(modules), "{modules:?}");
+        }
+    }
+
+    #[test]
+    fn of_two_streams_that_start_focus_is_blamed_and_no_codec_by_guess() {
+        let left_out = |tried: &[Tried]| {
+            let starts = dies(&first(), tried, true);
+            [Tried::Focus, HEVC, AV1].map(|tried| starts.left_out(&nvidia(), tried))
+        };
+        assert_eq!(left_out(&[Tried::Focus, AV1]), [true, false, false]);
+        assert_eq!(left_out(&[AV1, Tried::Focus]), [true, false, false]);
+        assert_eq!(left_out(&[HEVC, HEVC]), [false, true, false]);
+        assert_eq!(left_out(&[HEVC, AV1]), [false; 3]);
     }
 
     #[test]
     fn a_start_that_went_well_or_was_stopped_leaves_no_note() {
         let mut starts = first();
-        starts.begin(1, HEVC, 0);
-        starts.begin(2, Tried::Focus, 0);
+        starts.begin(1, HEVC, &nvidia(), 0);
+        starts.begin(2, Tried::Focus, &nvidia(), 0);
+        starts.end(1);
+        starts.end(1);
         assert!(!starts.is_empty());
-        starts.end(1, true);
-        starts.end(1, true);
-        starts.end(2, false);
+        starts.end(2);
         assert!(starts.is_empty());
-        starts.begin(3, HEVC, 0);
+        starts.begin(3, HEVC, &nvidia(), 0);
         starts.stop();
         assert!(starts.is_empty());
     }
 
     #[test]
-    fn h264_is_never_left_out_and_another_try_can_be_asked_for() {
-        let mut starts = next(&dies(&first(), Tried::Codec(0)), Death::Driver);
-        assert!(!starts.left_out(Tried::Codec(0)));
-        assert!(starts.codec_failed());
-        assert!(starts.forget_failures() && !starts.forget_failures());
-        assert!(!starts.codec_failed() && starts.is_empty());
+    fn h264_is_never_left_out() {
+        let starts = dies(&first(), &[Tried::Codec(0)], true);
+        assert!(!starts.left_out(&nvidia(), Tried::Codec(0)));
+        assert!(starts.codec_failed(&nvidia()));
+    }
+
+    #[test]
+    fn another_try_of_the_one_leaves_the_other_out() {
+        let mut starts = dies(&dies(&first(), &[Tried::Focus], true), &[HEVC], true);
+        assert!(starts.forget_failures(true) && !starts.forget_failures(true));
+        assert!(!starts.left_out(&nvidia(), Tried::Focus));
+        assert!(starts.left_out(&nvidia(), HEVC));
+        assert!(starts.forget_failures(false) && starts.is_empty());
     }
 
     #[test]
     fn a_note_that_cannot_be_read_blocks_nothing() {
-        for torn in [&b""[..], b"\0\0\0", b"{\"key\":"] {
-            assert!(Starts::open(Some(torn), KEY, 8, |_, _| unreachable!()).is_empty());
+        for torn in [&b""[..], b"\0\0\0", b"{\"host\":"] {
+            assert!(Starts::open(Some(torn), HOST, 8, |_, _| unreachable!()).is_empty());
         }
     }
 
@@ -310,6 +338,6 @@ mod tests {
     fn pyrowave_runs_no_encoder_of_the_driver() {
         assert_eq!(Tried::of(3, false), None);
         assert_eq!(Tried::of(2, true), Some(Tried::Focus));
-        assert_eq!(Tried::of(2, false), Some(Tried::Codec(2)));
+        assert_eq!(Tried::of(2, false), Some(AV1));
     }
 }
