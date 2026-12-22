@@ -37,7 +37,7 @@ The installer sets up the host, the Windows service, Rubylight's virtual display
 
 | Option | Effect |
 | --- | --- |
-| `--quiet` | Installs without the setup window. A quiet install refuses to stop a stream unless you add `--end-streams`, and replaces another host unless you add `--side-by-side`. |
+| `--quiet` | Installs without the setup window. A quiet install refuses to stop a stream, or a game or Work that is still open, unless you add `--end-streams`, and replaces another host unless you add `--side-by-side`. |
 | `--install-dir <folder>` | The folder for a new installation. |
 | `--side-by-side`, `--replace-host` | Keeps another streaming host, or replaces it. |
 | `--installed-by winget`, `--installed-by chocolatey` | For their packages; see [Install with a package manager](#install-with-a-package-manager). |
@@ -77,7 +77,7 @@ Rubylight is not in winget or Chocolatey yet. Its setup is ready for them, and s
 
 - **Another streaming host is never replaced unasked.** With Sunshine, Apollo or Vibepollo on the PC, setup changes nothing and ends with exit code 4 until you say what you want: `--side-by-side` keeps that host and installs Rubylight [alongside it](#keep-another-host-and-install-alongside), `--replace-host` uninstalls it and imports its settings and paired devices. In winget, options go into `--custom "…"`; the Chocolatey package has a parameter for each.
 - **Everything else has the setup window's defaults:** service, firewall rule, virtual display and gamepad driver on; USB audio and Wake-on-LAN off. The options below change them, and updates keep your choices.
-- **A stream is never ended.** While Rubylight streams, setup changes nothing and ends with exit code 5. Exit code 6 means that no graphics card with a video encoder was found.
+- **A stream is never ended.** While Rubylight streams, or a game or Work is still open, setup changes nothing and ends with exit code 5. If nothing is open, restart Windows and try again, or add `--end-streams`. Exit code 6 means that no graphics card with a video encoder was found.
 - **Both ways of updating work.** Rubylight's own updates change the version Windows lists, which the package managers go by. **Settings → This PC → Updates** names the command.
 - **Uninstalling with the package manager** also removes Rubylight's drivers. Settings and paired devices stay ([Upgrading](#upgrading)); usbip-win2 stays too, as other programs may use it.
 

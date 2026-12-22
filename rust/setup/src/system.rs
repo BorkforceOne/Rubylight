@@ -37,7 +37,14 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    Win32::{Foundation::CloseHandle, System::Threading::*, UI::Shell::*},
+    Win32::{
+        Foundation::CloseHandle,
+        System::{
+            RemoteDesktop::{WTS_CONNECTSTATE_CLASS, WTSDown, WTSListen},
+            Threading::*,
+        },
+        UI::Shell::*,
+    },
     core::{HSTRING, PCWSTR},
 };
 
@@ -904,16 +911,32 @@ pub(crate) fn live_process_listed(output: &str, name: &str, gone: impl Fn(u32) -
     })
 }
 /// Whether Windows no longer lists this session (or lists it as down). A list
-/// that cannot be read says the session is still there. Loads `wtsapi32.dll`
+/// that cannot be read says the session is still there.
+fn session_gone(session: u32) -> bool {
+    sessions().is_some_and(|sessions| sessions_lack(&sessions, session, WTSDown))
+}
+/// Whether at most one person's desktop is signed in or waits for a sign-in. Work's programs run
+/// in a session of their own. A list that cannot be read says no.
+pub(crate) fn one_desktop() -> bool {
+    sessions().is_some_and(|sessions| desktops(&sessions, &[WTSListen, WTSDown]) <= 1)
+}
+/// How many sessions have a desktop: all but the services' (0) and those in `other` states.
+pub(crate) fn desktops<S: PartialEq>(sessions: &[(u32, S)], other: &[S]) -> usize {
+    sessions
+        .iter()
+        .filter(|(id, state)| *id != 0 && !other.contains(state))
+        .count()
+}
+/// Windows' sessions and their states. Loads `wtsapi32.dll`
 /// strictly from System32 so a planted DLL beside setup.exe in Downloads is
 /// never loaded elevated (`wtsapi32.dll` is not a KnownDLL).
-fn session_gone(session: u32) -> bool {
+fn sessions() -> Option<Vec<(u32, WTS_CONNECTSTATE_CLASS)>> {
     use windows::{
         Win32::{
             Foundation::{FreeLibrary, HANDLE},
             System::{
                 LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
-                RemoteDesktop::{WTS_SESSION_INFOW, WTSDown},
+                RemoteDesktop::WTS_SESSION_INFOW,
             },
         },
         core::{BOOL, s, w},
@@ -925,11 +948,8 @@ fn session_gone(session: u32) -> bool {
     let mut count = 0u32;
     // SAFETY: `wtsapi32.dll` is loaded from System32; WTS allocates `info` with `count`
     // entries which are copied out and freed once before freeing the library handle.
-    let sessions = unsafe {
-        let Ok(wtsapi) = LoadLibraryExW(w!("wtsapi32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
-        else {
-            return false;
-        };
+    unsafe {
+        let wtsapi = LoadLibraryExW(w!("wtsapi32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let result = (|| {
             let enumerate = std::mem::transmute::<
                 unsafe extern "system" fn() -> isize,
@@ -953,12 +973,8 @@ fn session_gone(session: u32) -> bool {
             Some(sessions)
         })();
         let _ = FreeLibrary(wtsapi);
-        match result {
-            Some(sessions) => sessions,
-            None => return false,
-        }
-    };
-    sessions_lack(&sessions, session, WTSDown)
+        result
+    }
 }
 pub(crate) fn sessions_lack<S: PartialEq>(sessions: &[(u32, S)], session: u32, down: S) -> bool {
     !sessions

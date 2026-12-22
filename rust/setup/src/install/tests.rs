@@ -555,6 +555,11 @@ fn setup_refuses_streams_pending_connections_and_apps() {
 fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {
     // Windows refuses a closed loopback port only after about two seconds.
     let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let ensure_idle = |address, end_streams| {
+        ensure_idle_at(address, end_streams, |response| {
+            super::leftover::activity_in(response, || false)
+        })
+    };
     ensure_idle(closed, false)?;
     let silent = std::net::TcpListener::bind("127.0.0.1:0")?;
     ensure_idle(silent.local_addr()?, false)?;

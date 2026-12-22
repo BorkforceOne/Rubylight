@@ -873,6 +873,13 @@ fn a_session_is_gone_when_unlisted_or_down() {
     assert!(!sessions_lack(&sessions, 1, 9));
     assert!(sessions_lack(&sessions, 2, 9));
     assert!(sessions_lack(&sessions, 3, 9));
+    // Services, the console and the listener for remote sessions: one desktop.
+    let (down, listening) = (9, 6);
+    let mut signed_in = vec![(0, 4), (1, 0), (65536, listening), (3, down)];
+    assert_eq!(desktops(&signed_in, &[listening, down]), 1);
+    // Work's own session, or another person's that is only disconnected.
+    signed_in.push((4, 4));
+    assert_eq!(desktops(&signed_in, &[listening, down]), 2);
 }
 
 #[test]

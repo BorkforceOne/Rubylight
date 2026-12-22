@@ -1,6 +1,7 @@
 //! Installing, upgrading and replacing a previous Vibepollo-family host.
 mod driver_repair;
 mod drivers;
+mod leftover;
 mod profile;
 mod side_by_side;
 mod staging;
@@ -13,12 +14,13 @@ pub(crate) use drivers::{
     FailedDriver, LIBVIRTUALDISPLAY, LIBVIRTUALGAMEPAD, RUBYLIGHT_DISPLAY_SCRIPT,
     RUBYLIGHT_GAMEPAD_SCRIPT, forget_turned_off_told, install_drivers, notes_to_show,
 };
+pub(crate) use leftover::Activity;
 pub(crate) use profile::{
     prepare_install, prepare_profile, trust_console, trust_console_or_warn, unrepairable,
     untrust_console, updates_in_place,
 };
 pub(crate) use side_by_side::{
-    SIDE_BY_SIDE_MARK, ensure_idle, probe, rust_host_version, streaming, wait_ready,
+    SIDE_BY_SIDE_MARK, activity, ensure_idle, probe, rust_host_version, wait_ready,
 };
 pub use side_by_side::{pc_address, side_by_side_result, web_port};
 pub(crate) use staging::{
@@ -332,7 +334,7 @@ fn install_with(
         let update_lock =
             open_update_lock(&profile).context("Another update is already running")?;
         // Before changing the service; update::run checks again before stopping.
-        ensure_idle(probe(&profile), options.end_streams)?;
+        ensure_idle(&profile, options.end_streams)?;
         // The launcher and the scripts read the record, should it be lost.
         detect::record_service(side_by_side)?;
         remember_package_manager(options, &mut notes);
@@ -429,7 +431,7 @@ fn install_with(
             }
         })
         .unwrap_or_else(|| profile.clone());
-    ensure_idle(probe(&active_profile), options.end_streams)?;
+    ensure_idle(&active_profile, options.end_streams)?;
     progress.set("Stopping the streaming host…");
     // Until the previous host is removed, a failure starts again exactly the
     // services that were running.
@@ -812,7 +814,7 @@ fn move_install(
     // owner check.
     let created = create_install(install)?;
     let (staging, entries) = unpack(payload, install, created, progress)?;
-    ensure_idle(probe(profile), options.end_streams)?;
+    ensure_idle(profile, options.end_streams)?;
     progress.set("Stopping Rubylight…");
     // Until the service has started from `install`, a failure starts it
     // again from the old folder.

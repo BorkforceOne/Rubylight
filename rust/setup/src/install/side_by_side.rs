@@ -1,6 +1,9 @@
 //! Side-by-side port allocation, profile creation and host health probing.
-use super::profile::profile_empty;
-use crate::{detect, host_service, log::line};
+use super::{
+    leftover::{Activity, activity_in, nothing_open},
+    profile::profile_empty,
+};
+use crate::{detect, host_service, log::line, system};
 use anyhow::{Context, Result, bail};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -518,17 +521,19 @@ pub fn web_port(profile: &Path) -> u16 {
         .unwrap_or(47989);
     base + 1
 }
+/// The first value of `name` that is not empty, as the host reads it.
+pub(super) fn conf_value<'a>(conf: &'a str, name: &str) -> Option<&'a str> {
+    conf.lines().find_map(|line| {
+        let (key, value) = line.split('#').next()?.split_once('=')?;
+        let value = value.trim().trim_matches('"').trim();
+        (key.trim() == name && !value.is_empty()).then_some(value)
+    })
+}
 /// Where the host answers serverinfo: its bind_address, or this PC when
 /// that is blank, all interfaces or not an address (the host then listens
-/// on all of them or only on this PC). The first value that is not empty
-/// counts, as the host reads it.
+/// on all of them or only on this PC).
 pub(super) fn probe_address(conf: &str) -> IpAddr {
-    conf.lines()
-        .find_map(|line| {
-            let (key, value) = line.split('#').next()?.split_once('=')?;
-            let value = value.trim().trim_matches('"').trim();
-            (key.trim() == "bind_address" && !value.is_empty()).then_some(value)
-        })
+    conf_value(conf, "bind_address")
         .and_then(|value| value.parse::<IpAddr>().ok())
         .filter(|address| !address.is_unspecified())
         .unwrap_or(IpAddr::from([127, 0, 0, 1]))
@@ -538,10 +543,18 @@ pub(crate) fn probe(profile: &Path) -> SocketAddr {
     SocketAddr::new(probe_address(&conf_text(profile)), web_port(profile) - 1)
 }
 
-/// Whether the host at `profile`'s address reports a stream, a queued
-/// launch or a running app.
-pub(crate) fn streaming(profile: &Path) -> bool {
-    serverinfo(probe(profile)).is_ok_and(|response| check_idle(&response).is_err())
+/// What the host at `profile`'s address is busy with; one that doesn't answer is idle.
+pub(crate) fn activity(profile: &Path) -> Activity {
+    serverinfo(probe(profile)).map_or(Activity::Idle, |response| activity_of(profile, &response))
+}
+fn activity_of(profile: &Path, response: &str) -> Activity {
+    activity_in(response, || {
+        let nothing = nothing_open(profile, response, web_port(profile), system::one_desktop);
+        if nothing {
+            line("the host reports an active app, but nothing is open: a Work check left its note");
+        }
+        nothing
+    })
 }
 /// Refuse to stop a host that reports a stream, a queued launch or a running
 /// app, unless the user chose to end them (`end_streams`). A host that cannot
@@ -549,14 +562,25 @@ pub(crate) fn streaming(profile: &Path) -> bool {
 /// none is running (Windows refuses a closed loopback port only after about
 /// two seconds), or it is Vibepollo, Apollo or Sunshine. A Rust host whose
 /// counts are blank (a LAN bind_address) may be streaming and is refused.
-pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> {
+pub(crate) fn ensure_idle(profile: &Path, end_streams: bool) -> Result<()> {
+    ensure_idle_at(probe(profile), end_streams, |response| {
+        activity_of(profile, response)
+    })
+}
+pub(super) fn ensure_idle_at(
+    address: SocketAddr,
+    end_streams: bool,
+    activity: impl FnOnce(&str) -> Activity,
+) -> Result<()> {
     match serverinfo(address) {
-        Ok(response) => match check_idle(&response) {
-            Err(_) if end_streams => {
-                line("the host is streaming; ending the stream as asked");
+        Ok(response) => match activity(&response) {
+            Activity::Idle => Ok(()),
+            busy if end_streams => {
+                line(format!("the host is busy ({busy:?}); ending that as asked"));
                 Ok(())
             }
-            result => result,
+            Activity::Streaming => Err(crate::exit::streaming()),
+            Activity::Open => Err(crate::exit::still_open()),
         },
         Err(error) => {
             line(format!("no host status at {address} ({error}); continuing"));

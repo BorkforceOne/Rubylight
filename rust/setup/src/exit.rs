@@ -3,7 +3,7 @@
 
 /// Another streaming host is installed and nobody chose what happens to it.
 pub const OTHER_HOST: i32 = 4;
-/// Rubylight is streaming, or cannot say that it is not.
+/// Rubylight is streaming or cannot say that it is not, or a game or Work is still open.
 pub const STREAMING: i32 = 5;
 /// No graphics card here can encode a stream.
 pub const NO_ENCODER: i32 = 6;
@@ -25,6 +25,13 @@ pub fn streaming() -> anyhow::Error {
     anyhow::Error::new(Refused {
         code: STREAMING,
         text: "Disconnect all streams and close games started from Moonlight before installing, then run setup again. Nothing has been changed.".into(),
+    })
+}
+/// No device streams, but the host reports that something is open.
+pub fn still_open() -> anyhow::Error {
+    anyhow::Error::new(Refused {
+        code: STREAMING,
+        text: "No device is streaming, but Rubylight reports that a game or Work is still open on this PC. Save your work and close it, then run setup again. If nothing is open, restart Windows first, or run setup with --end-streams, which closes whatever is open. Nothing has been changed.".into(),
     })
 }
 pub fn other_host(names: &str) -> anyhow::Error {
@@ -60,6 +67,7 @@ mod tests {
     #[test]
     fn a_refusal_keeps_its_code_through_added_context() {
         assert_eq!(code(&streaming()), STREAMING);
+        assert_eq!(code(&still_open()), STREAMING);
         assert_eq!(code(&other_host("Sunshine")), OTHER_HOST);
         let wrapped = Err::<(), _>(streaming()).context("installing").unwrap_err();
         assert_eq!(code(&wrapped), STREAMING);

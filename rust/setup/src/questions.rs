@@ -1,5 +1,6 @@
 //! What the setup window asks. An installed Rubylight already has its answers: running setup over
 //! it asks one question, not the optional pages of a first installation again.
+use crate::install::Activity;
 use std::path::Path;
 
 /// The button that brings the optional pages back.
@@ -47,10 +48,14 @@ pub fn start(updating: bool) -> &'static str {
     }
 }
 
-/// What happens to streams. `updating`: only Rubylight's own service stops. `previous_host`:
+/// What happens to streams and open games. `updating`: only Rubylight's own service stops. `previous_host`:
 /// setup stops a host, which can't always say whether it streams.
-pub fn streams(streaming: bool, updating: bool, previous_host: bool) -> Option<&'static str> {
-    if streaming {
+pub fn streams(activity: Activity, updating: bool, previous_host: bool) -> Option<&'static str> {
+    if activity == Activity::Open {
+        Some(
+            "No device is streaming, but Rubylight reports that a game or Work is still open on this PC. If so, save your work first: installing closes it. If nothing is open, go on.",
+        )
+    } else if activity == Activity::Streaming {
         Some(
             "Rubylight is streaming. Installing ends the stream and closes games started from Moonlight; connect again when setup has finished.",
         )
@@ -103,14 +108,17 @@ mod tests {
         assert!(heading(true).starts_with("Update Rubylight to "));
         assert!(heading(false).starts_with("Install Rubylight "));
         assert_eq!(start(true), "Update Rubylight");
-        let update = streams(false, true, true).unwrap();
+        let update = streams(Activity::Idle, true, true).unwrap();
         assert!(update.contains("Rubylight restarts"), "{update}");
-        let replaced = streams(false, false, true).unwrap();
+        let replaced = streams(Activity::Idle, false, true).unwrap();
         assert!(replaced.contains("Setup stops it"), "{replaced}");
         for updating in [true, false] {
-            let live = streams(true, updating, true).unwrap();
+            let live = streams(Activity::Streaming, updating, true).unwrap();
             assert!(live.contains("ends the stream"), "{live}");
         }
-        assert_eq!(streams(false, false, false), None);
+        assert_eq!(streams(Activity::Idle, false, false), None);
+        // Nobody streams: that is not what the window says, but that work may be lost.
+        let open = streams(Activity::Open, true, true).unwrap();
+        assert!(open.contains("save your work first") && !open.contains("ends the stream"));
     }
 }
