@@ -73,6 +73,9 @@ pub type Sessions = butterpollo_session::session::Sessions<
 pub struct Host {
     #[cfg(any(test, feature = "test-support"))]
     reconnect_fixture: std::sync::OnceLock<Arc<crate::stream::reconnect_harness::Fixture>>,
+    /// How long End session and Close game wait for stand-in streams.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) teardown_wait: Mutex<Option<std::time::Duration>>,
     pub directory: PathBuf,
     pub config_path: PathBuf,
     pub paired_path: PathBuf,

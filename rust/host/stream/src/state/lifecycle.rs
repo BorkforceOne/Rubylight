@@ -748,6 +748,8 @@ impl Host {
         let host = Arc::new(Self {
             #[cfg(any(test, feature = "test-support"))]
             reconnect_fixture: std::sync::OnceLock::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            teardown_wait: Mutex::new(None),
             directory,
             config_path,
             paired_path,

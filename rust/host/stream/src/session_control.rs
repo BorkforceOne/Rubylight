@@ -36,18 +36,7 @@ use std::{
 pub const JOURNAL: &str = "session.json";
 /// How long End session and Close game wait for streams to release their
 /// resources before they report the session idle.
-const TEARDOWN_WAIT: Duration = if cfg!(test) {
-    Duration::from_millis(300)
-} else {
-    Duration::from_secs(5)
-};
-#[cfg(test)]
-thread_local! {
-    /// A longer wait for a test that must see the stream end it, not the
-    /// deadline: a busy PC can take 300 ms to run the stand-in worker.
-    static TEARDOWN_WAIT_OVERRIDE: std::cell::Cell<Option<Duration>> =
-        const { std::cell::Cell::new(None) };
-}
+const TEARDOWN_WAIT: Duration = Duration::from_secs(5);
 /// How long `Host::stop_launch` looks for a launch that holds the launch lock to name itself.
 const LAUNCH_NAME_WAIT: Duration = Duration::from_millis(250);
 /// How long `Host::stop_launch` waits for a stopped launch to let go of the lock: the undo
@@ -61,13 +50,6 @@ const LAUNCH_STOP_WAIT: Duration = Duration::from_secs(30);
 /// journal-heartbeat watchdog (service crate) remains the backstop for a
 /// teardown wedged so hard the tick itself stops running.
 const TEARDOWN_MAX_AGE: Duration = Duration::from_secs(60);
-fn teardown_wait() -> Duration {
-    #[cfg(test)]
-    if let Some(wait) = TEARDOWN_WAIT_OVERRIDE.get() {
-        return wait;
-    }
-    TEARDOWN_WAIT
-}
 
 /// A lock that a panic elsewhere poisoned still guards the same data, and the
 /// teardown and launch guards run while a panic may unwind: they must not
@@ -802,7 +784,11 @@ impl Host {
                 .chain(sessions.teardown.keys().cloned())
                 .collect()
         };
-        if !crate::nvhttp::wait_for_teardown(&self.sessions, &ids, teardown_wait()) {
+        #[cfg(any(test, feature = "test-support"))]
+        let wait = self.teardown_wait.lock().unwrap().unwrap_or(TEARDOWN_WAIT);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let wait = TEARDOWN_WAIT;
+        if !crate::nvhttp::wait_for_teardown(&self.sessions, &ids, wait) {
             tracing::warn!("streams are still stopping; the session is reported idle anyway");
         }
     }
