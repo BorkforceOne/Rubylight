@@ -105,6 +105,7 @@ impl Gamepads {
         self.active.remove(&id);
         self.arrivals.remove(&id);
         self.identities.remove(&id);
+        self.batteries.remove(&id);
         self.steam_attributes.remove(&id);
         self.pending_steam_attributes.remove(&id);
         self.steam_at_arrival.remove(&id);
@@ -157,6 +158,7 @@ impl Gamepads {
             // The new slot starts from the driver's captured firmware details.
             self.send_steam_attributes(id);
         }
+        self.restore_battery(id);
         tracing::info!(
             controller = id,
             slot = global,
@@ -164,6 +166,52 @@ impl Gamepads {
             "virtual controller re-created after the gamepad driver's device was removed"
         );
         Ok(())
+    }
+    /// Shows the battery controller `id`'s client last reported on its pad.
+    pub(super) fn battery(&mut self, id: u16) -> Result<()> {
+        let Some(&(state, percent)) = self.batteries.get(&id) else {
+            return Ok(());
+        };
+        let event = Event::Battery {
+            id: id as u8,
+            state,
+            percent,
+        };
+        if let Some(pad) = self.dualsenses.get(&id) {
+            pad.apply(&event);
+            return Ok(());
+        }
+        if let Some(pad) = self.switch2s.get(&id) {
+            pad.apply(&event);
+            return Ok(());
+        }
+        // Only the PlayStation, Switch (Pro and Joy-Con L/R) and Steam Controller
+        // profiles have a battery.
+        if !matches!(
+            self.profiles.get(&id).copied(),
+            Some(
+                5..=7
+                    | VHF_STEAM_CONTROLLER
+                    | VHF_SWITCH_JOYCON_LEFT
+                    | VHF_SWITCH_JOYCON_RIGHT
+                    | VIGEM_DS4
+            )
+        ) {
+            return Ok(());
+        }
+        let slot = self.slot(id)?;
+        self.backend.battery(slot, state, percent)
+    }
+    /// [`Self::battery`] for a pad just made, which plays without it too.
+    pub(super) fn restore_battery(&mut self, id: u16) {
+        if let Err(error) = self.battery(id) {
+            self.lost |= gamepad_backend::driver_lost(&error);
+            tracing::debug!(
+                controller = id,
+                error = format!("{error:#}"),
+                "a new virtual controller did not take the battery level"
+            );
+        }
     }
     /// The buttons as the pad's profile takes them: a Steam Controller's
     /// own, and on a ViGEmBus DualShock 4 Back also clicking the touchpad

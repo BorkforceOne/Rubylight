@@ -21,6 +21,32 @@ pub(super) struct DualSensePad {
     _slot: Slot,
 }
 impl DualSensePad {
+    #[cfg(test)]
+    pub(super) fn unlinked(slot: Slot) -> Self {
+        let device = DualSense::new(slot.id() as u8, 0);
+        let audio_ready = device.audio_ready_flag();
+        Self {
+            usb: UsbPad::unlinked(device, REPORT_PERIOD),
+            audio_ready,
+            _slot: slot,
+        }
+    }
+    /// The battery byte of the report Windows reads, asked for as its HID driver does.
+    #[cfg(test)]
+    pub(super) fn battery(&self) -> u8 {
+        use butterpollo_input_policy::usbip::{Device, Setup};
+        let get_input_report = Setup {
+            request_type: 0xa1,
+            request: 1,
+            value: 0x0101,
+            index: 3,
+            length: 64,
+        };
+        let export = self.usb.export.as_ref().unwrap();
+        export
+            .with(|device| device.control(&get_input_report, &[]))
+            .unwrap()[53]
+    }
     pub(super) fn plug(
         exe: &Path,
         slot: Slot,

@@ -293,6 +293,7 @@ impl Gamepads {
                     if let Some(old) = self.switch2s.insert(id, pad) {
                         self.detach_usb_pad(id, old);
                     }
+                    self.restore_battery(id);
                     self.queue_motion_request(id);
                 }
                 AttachOutcome::Switch2(Err(error)) => {
@@ -329,6 +330,7 @@ impl Gamepads {
                     if let Some(old) = self.dualsenses.insert(id, pad) {
                         self.detach_usb_pad(id, old);
                     }
+                    self.restore_battery(id);
                     self.queue_motion_request(id);
                     self.warnings.clear("input_dualsense");
                     tracing::info!(
@@ -795,6 +797,7 @@ impl Gamepads {
             );
             self.send_steam_attributes(id);
         }
+        self.restore_battery(id);
         if replaced
             && seed_replaced
             && let Some(Event::Controller {
