@@ -29,6 +29,18 @@ The console follows Windows' light or dark theme, or the one you choose. **Ctrl+
 2. Select the health row to open **Stream details**. Compare frame rate, bitrate and host frame time over the last two minutes. The timing breakdown shows where the PC spent time capturing, converting, encoding and sending frames.
 3. Choose **Copy diagnostics** while the problem is happening. After the stream ends, check **Advanced → Sessions** for the device and end reason. For ongoing issues, open **Help** to review the log and create a support bundle.
 
+### Stream tips
+
+When a device keeps losing pictures at its bitrate, **Home** shows one card after a stream: "Pictures were lost in 4 of the last 5 streams at 80 Mbps to Living room TV." It never appears while a device streams, and nothing changes unless you choose it.
+
+- **Try 55 Mbps** sets that bitrate as the limit of this one device (`max_bitrate` in its settings) from its next stream. **Undo** puts back exactly what the device had before. If you changed the limit yourself in the meantime, yours stays.
+- After three more streams, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
+- **Not now** asks again in two weeks at the earliest. **Why?** shows the numbers and has **Never suggest this again**.
+
+A tip needs at least four streams of five minutes or more, three of them with lost pictures. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.2 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
+
+The measurements and your answers stay on this PC in `stream-tips.json`, without device names. If that file is lost, the tips start over; a limit you accepted stays in the device's settings. **All settings → This PC › Stream tips** (`stream_tips`) turns the tips off and deletes the file.
+
 ## Games and apps
 
 Rubylight finds the games your launchers have installed: Steam, Playnite, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox and Microsoft Store, and game folders such as `D:\Games`. They appear on **Games** with their covers, and every Moonlight client sees them as apps. **Sync now** reads the launchers again; each launcher can sync by itself and leave out games you name (**All settings → Games**). A game you remove stays out until you restore it.

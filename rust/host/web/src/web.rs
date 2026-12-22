@@ -1,4 +1,5 @@
 //! Web console router, security guard middleware, and `/api/*` request dispatcher.
+mod advice;
 mod apps;
 mod auth;
 mod backup;
@@ -217,7 +218,7 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     if api_token && method == Method::POST && tokens::SESSION_ONLY.contains(&path) {
         return error(
             StatusCode::FORBIDDEN,
-            "pairing decisions need a signed-in console session",
+            "pairing decisions and stream tips need a signed-in console session",
         );
     }
     // The first password is set from a browser on this PC. A reverse proxy or tunnel on this PC
@@ -568,6 +569,9 @@ pub(crate) async fn api(
                 session::handle(&h, method.as_str(), path)?
             }
             ("GET", "/api/sessions/history") => session::handle(&h, method.as_str(), path)?,
+            ("GET", "/api/advice") | ("POST", "/api/advice/answer" | "/api/advice/undo") => {
+                advice::handle(&h, method.as_str(), path, &data)?
+            }
             ("GET", "/api/health/vulkan-hdr-layer")
             | ("POST", "/api/health/vulkan-hdr-layer/register") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?

@@ -612,6 +612,10 @@ impl Config {
             }
         }
     }
+    /// Stream tips on the console's start page (`stream_tips`, on unless turned off).
+    pub fn stream_tips(&self) -> bool {
+        self.boolean("stream_tips", true)
+    }
     /// Physical monitor privacy curtain mode: `off` (default), `blank`, or `poster`.
     pub fn privacy_curtain_mode(&self) -> PrivacyCurtainMode {
         let value = self.get("privacy_curtain_mode", "off");

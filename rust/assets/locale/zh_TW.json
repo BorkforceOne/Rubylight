@@ -781,7 +781,9 @@
     "nvidia_virtual_display_vsync_desc": "選用（預設關閉）。在虛擬顯示器串流期間暫時開啟 NVIDIA 全域 VSync，以修復掉影格（例如 DLSS 影格生成）。串流結束時恢復原設定；單遊戲設定檔與自訂值保持不變。請重新啟動執行中的遊戲。",
     "sdl_gamepad_compatibility": "SDL 遊戲的 Xbox 相容性",
     "sdl_gamepad_compatibility_desc": "讓只能辨識 LT 和 RT 的舊版 SDL 遊戲恢復對按鈕和搖桿的支援。請結束並重新啟動遊戲以套用變更。",
-    "sdl_gamepad_compatibility_details": "在自動模式下，如果啟動遊戲時已連接 1–4 支虛擬 Xbox One 或 Xbox Series 控制器，Rubylight 會停用 SDL Raw Input。開啟此選項也會套用到稍後連接的控制器。關閉則保留遊戲的預設值。明確指定的 SDL 輸入設定優先。XInput 最多支援四支控制器，按鈕對應可能會改變。"
+    "sdl_gamepad_compatibility_details": "在自動模式下，如果啟動遊戲時已連接 1–4 支虛擬 Xbox One 或 Xbox Series 控制器，Rubylight 會停用 SDL Raw Input。開啟此選項也會套用到稍後連接的控制器。關閉則保留遊戲的預設值。明確指定的 SDL 輸入設定優先。XInput 最多支援四支控制器，按鈕對應可能會改變。",
+    "stream_tips": "串流提示",
+    "stream_tips_desc": "多次串流遺失畫面後，起始頁會為該裝置建議較低的位元率。除非您選擇，否則不會有任何變更。"
   },
   "index": {
     "description": "Rubylight 是 Moonlight 的自架遊戲串流主機。",
@@ -1504,5 +1506,24 @@
   "mcp_panic_hotkey": "MCP 緊急接管快速鍵",
   "mcp_human_takeover_cooldown_ms": "MCP 人工接管冷卻時間",
   "mcp_max_actions_per_sec": "MCP 每秒最大操作數",
-  "mcp_spectator_virtual_display": "MCP 優先使用隔離的 Spectator 虛擬顯示器"
+  "mcp_spectator_virtual_display": "MCP 優先使用隔離的 Spectator 虛擬顯示器",
+  "stream_tip": {
+    "title": "串流提示",
+    "switch": "切換到 {rate}",
+    "try": "試用 {rate}",
+    "back": "恢復為 {rate}",
+    "keep": "保留 {rate}",
+    "not_now": "以後再說",
+    "why": "為什麼？",
+    "why_title": "為什麼有此提示？",
+    "side": "{rate} · 串流：{streams} 次 · {minutes} 分鐘",
+    "lossy": "{percent} % 的秒數內遺失畫面",
+    "never": "不再建議此項",
+    "done": "從下次串流起，{device} 將使用 {rate}。",
+    "undo": "復原",
+    "loss": "最近 {streams} 次以 {rate} 串流到 {device} 時，有 {lost} 次遺失了畫面。",
+    "missed": "{rate} 在 {device} 上未達到預期效果。要恢復為 {before} 嗎？",
+    "source": "由此電腦根據裝置回報的資料測得。未向任何地方傳送資料。",
+    "promise": "此變更將從下次串流起限制 {device} 的位元率。再串流三次後，Rubylight 會檢查是否有幫助。"
+  }
 }
