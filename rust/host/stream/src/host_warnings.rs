@@ -329,6 +329,43 @@ pub fn withdraw(directory: &Path, warnings: &Warnings, code: &str) {
     }
 }
 
+/// Checks Windows Firewall, and goes on while something blocks the host: the tray and the console
+/// say so all the time, and the player who has just removed the rule must see that it worked.
+/// `again` waits for the next check, false once the host stops.
+pub fn watch_firewall(
+    warnings: &Warnings,
+    mut problems: impl FnMut() -> Result<Vec<String>>,
+    mut again: impl FnMut() -> bool,
+) {
+    let mut blocked = false;
+    loop {
+        match problems() {
+            Ok(problems) => match firewall(&problems) {
+                Some(warning) => {
+                    blocked = true;
+                    warnings.set(FIREWALL, warning);
+                }
+                None => {
+                    if blocked {
+                        tracing::info!("Windows Firewall no longer blocks the host");
+                    }
+                    warnings.clear(FIREWALL);
+                    return;
+                }
+            },
+            Err(error) => {
+                tracing::debug!(error = %format!("{error:#}"), "Windows Firewall rules could not be read");
+                if !blocked {
+                    return;
+                }
+            }
+        }
+        if !again() {
+            return;
+        }
+    }
+}
+
 /// The warning for the Windows Firewall problems the host found, if any.
 pub fn firewall(problems: &[String]) -> Option<String> {
     // Rules that share a name read the same: say each once.
@@ -564,6 +601,34 @@ mod tests {
             1,
             "{warning}"
         );
+    }
+
+    #[test]
+    fn a_firewall_warning_goes_once_the_rule_is_gone() {
+        let warnings = Warnings::default();
+        let mut found = vec![
+            Ok(Vec::new()),
+            Err(anyhow::anyhow!("the rules could not be read")),
+            Ok(vec!["the rule \"butterpollo.exe\" blocks".to_owned()]),
+        ];
+        let mut waits = 0;
+        watch_firewall(
+            &warnings,
+            || found.pop().expect("no check after the all-clear"),
+            || {
+                waits += 1;
+                assert_eq!(warnings.snapshot()[0].code, FIREWALL, "still blocked");
+                true
+            },
+        );
+        assert_eq!(waits, 2);
+        assert!(warnings.snapshot().is_empty());
+        // Nothing blocks it at the start: one check, as before.
+        watch_firewall(&warnings, || Ok(Vec::new()), || panic!("checked again"));
+        // The host stops while it is blocked.
+        let blocked = || Ok(vec!["a rule blocks".to_owned()]);
+        watch_firewall(&warnings, blocked, || false);
+        assert_eq!(warnings.snapshot().len(), 1);
     }
 
     #[test]
