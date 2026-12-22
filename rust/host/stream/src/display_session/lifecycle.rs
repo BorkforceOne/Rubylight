@@ -59,8 +59,9 @@ impl StreamPreparation {
             return;
         };
         let worker = worker.thread().clone();
-        changes.open(screens, Arc::new(move || worker.unpark()));
+        // Attached first: a request that comes at once then finds the worker looking at it.
         self.display.screens.attach(changes.clone());
+        changes.open(screens, Arc::new(move || worker.unpark()));
         self.screen_changes = Some(changes.clone());
     }
 
