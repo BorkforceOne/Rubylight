@@ -2,7 +2,7 @@
 
 `rubylight-mcp` is a standalone dual-mode Model Context Protocol (MCP) server for **Nightjar Desktop** and **Rubylight Host**. It lives in its own workspace crate (`rust/mcp`) so neither `butterpollo` nor `nightjar-desktop` depends on `rmcp`.
 
-All communication with the running streaming host or desktop client uses the shared, `serde`-only localhost IPC wire protocol in `client/protocol/native-api/src/mcp_ipc.rs` (`MAX_IPC_REQUEST_BYTES = 64 KiB`, `MAX_IPC_RESPONSE_BYTES = 16 MiB`, 5 s capture timeout, 2 s control timeout).
+All communication with the running streaming host or desktop client uses the shared, `serde`-only localhost IPC wire protocol in `client/protocol/native-api/src/mcp_ipc.rs` (`MAX_IPC_REQUEST_BYTES = 64 KiB`, `MAX_IPC_RESPONSE_BYTES = 16 MiB`, the bridge answers a capture within 5 s and a control action within 2 s; the client waits 1 s longer, and up to 20 s for `request_control`, `select_spectator_display` and `keyboard_type`).
 
 ## Build & Stage
 
