@@ -124,6 +124,19 @@ cargo +1.98.1-x86_64-pc-windows-gnu clippy --workspace --all-targets --locked --
 
 The service is a separate workspace: `rust/build.ps1` runs the same three commands for it with `--manifest-path rust/service/Cargo.toml`.
 
+### Check the Windows code on Linux or a Mac
+
+```sh
+python3 tools/dev.py wincheck                       # what CI's Windows Clippy checks
+python3 tools/dev.py wincheck -p butterpollo-host   # one package; other Clippy arguments work too
+```
+
+[wincheck.py](../tools/wincheck.py) type-checks the host workspace and the service for `x86_64-pc-windows-gnu`, tests included, and runs Clippy with warnings denied. It needs no Windows SDK, only libclang (Linux: `libclang-dev`, Mac: Xcode's tools). The first run adds the Rust target and downloads the pinned Vulkan headers. On an eight-thread build that takes 2.5 minutes cold, 40 to 60 seconds after a change to a core crate and 2 seconds when nothing changed.
+
+It checks and builds nothing. Clippy never links, so empty stand-ins replace the C compiler, windres, the linker and the shaders, and bindgen reads the vendored encoder headers with `rust/windows/abi/include/check` in place of the Windows SDK. The build script accepts them only with `BUTTERPOLLO_SHADER_PLACEHOLDERS=1` in the debug profile, `rust/build.ps1 -Package` refuses that variable, and the results stay in a target folder of their own. Tests, linking, C code, resources and the drivers still need a Windows PC, and so does Nightjar's desktop: its FFmpeg bindings need the real Direct3D headers and Windows packages.
+
+On GitHub the `wincheck` job runs first in `rust-windows.yml`, and no Windows runner starts before it is green. The Windows `lint` job stays: it also sees the real bindings and the build scripts' Windows parts.
+
 ### Faster local builds
 
 From the repository root, preview the checks for your changes, run them, or focus on a few files and directories.
