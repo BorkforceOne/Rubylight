@@ -64,6 +64,8 @@ codes! {
         LimitedUser = "limited_user",
         InputDesktop = "input_desktop",
         ConsoleSignIn = "console_sign_in",
+        ChildSessionsOff = "child_sessions_off",
+        /// A child session is open already, or somebody else is signed in.
         ChildSlot = "child_slot",
         RemoteDesktopOff = "remote_desktop_off",
         RemoteDesktopPort = "remote_desktop_port",
@@ -80,8 +82,11 @@ codes! {
         CompanionRegister = "companion_register",
         CompanionChannel = "companion_channel",
         Connect = "connect",
-        /// The number is the control's disconnect reason.
+        /// The number is the reason in the control's disconnect event.
         Disconnected = "disconnected",
+        /// The event never came. The number is the control's extended
+        /// disconnect reason, which counts differently.
+        ExtendedDisconnect = "extended_disconnect",
         /// The number is the control's last connection state.
         ConnectTimeout = "connect_timeout",
         ConnectionLost = "connection_lost",
@@ -94,6 +99,8 @@ codes! {
         PlaybackChanged = "playback_changed",
         PlaybackWatch = "playback_watch",
         OpenTimeout = "open_timeout",
+        /// The desktop thread ended without an answer.
+        DesktopThread = "desktop_thread",
     }
 }
 

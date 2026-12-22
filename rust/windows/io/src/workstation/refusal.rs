@@ -21,7 +21,7 @@ pub(super) fn at(step: RefusalStep, detail: &'static str) -> anyhow::Error {
 }
 
 /// The number named by the code, otherwise the first Windows error.
-pub(super) fn status(error: &anyhow::Error) -> Option<i32> {
+pub fn status(error: &anyhow::Error) -> Option<i32> {
     if let Some(number) = error.downcast_ref::<Number>() {
         return Some(number.0);
     }
@@ -34,7 +34,7 @@ pub(super) fn status(error: &anyhow::Error) -> Option<i32> {
 }
 
 /// `fallback` applies only if the error names no reason of its own.
-pub(super) fn classify(error: &anyhow::Error, fallback: RefusalReason) -> Refusal {
+pub fn classify(error: &anyhow::Error, fallback: RefusalReason) -> Refusal {
     if let Some(refusal) = error.downcast_ref::<Refusal>() {
         return *refusal;
     }

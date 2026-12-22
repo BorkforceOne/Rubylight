@@ -36,7 +36,7 @@ use butterpollo_session::workstation::{
     child::ChildSessions,
     provider::ProviderError,
     retained::{DesktopOwner, RetainedDesktop},
-    supervisor::{RefusalReason, RefusalStep},
+    supervisor::{Refusal, RefusalReason, RefusalStep},
 };
 use resize::DisplayPipe;
 use std::{
@@ -559,9 +559,10 @@ impl Rdp {
             .and_then(|value| value.as_i32())
             .ok()
     }
-    /// Why the control disconnected, for the log. Its event can arrive a few
-    /// messages after the state change.
-    fn disconnect_status(&self) -> Number {
+    /// Add why the control disconnected, for the log. Its event can arrive a
+    /// few messages after the state change. Without one the extended reason
+    /// counts, under a step of its own: the two numbers are not comparable.
+    fn disconnected(&self, step: RefusalStep, detail: anyhow::Error) -> anyhow::Error {
         for _ in 0..5 {
             if self
                 .events
@@ -573,13 +574,8 @@ impl Rdp {
             }
             std::thread::sleep(POLL_INTERVAL);
         }
-        Number(
-            self.events
-                .as_ref()
-                .and_then(events::Events::disconnected)
-                .or_else(|| self.disconnect_reason())
-                .unwrap_or(0),
-        )
+        let event = self.events.as_ref().and_then(events::Events::disconnected);
+        disconnect_step(step, event, self.disconnect_reason(), detail)
     }
     /// Configure the connection without credentials or weakened authentication.
     fn configure(&self, allow_prompt: bool) -> Result<()> {
@@ -611,6 +607,21 @@ impl Rdp {
     }
     fn disconnect(&self) -> Result<()> {
         call(&self.control, "Disconnect").context("calling the RDP client's Disconnect")
+    }
+}
+
+fn disconnect_step(
+    step: RefusalStep,
+    event: Option<i32>,
+    extended: Option<i32>,
+    detail: anyhow::Error,
+) -> anyhow::Error {
+    match (event, extended.filter(|&reason| reason != 0)) {
+        (Some(reason), _) => detail.context(Number(reason)).context(step),
+        (None, Some(reason)) => detail
+            .context(Number(reason))
+            .context(RefusalStep::ExtendedDisconnect),
+        (None, None) => detail.context(step),
     }
 }
 
@@ -824,9 +835,7 @@ fn interactive_window_station_and_desktop() -> Result<(String, String)> {
 fn preflight() -> Result<ProbeLogon> {
     let parent = interactive_console()?;
     let snapshot = inventory()?;
-    snapshot
-        .check_child_parent()
-        .context(RefusalStep::ChildSlot)?;
+    snapshot.check_child_parent()?;
     super::rdp::check()?;
     ensure!(
         console_active(&snapshot, parent),
@@ -1008,11 +1017,12 @@ fn wait_for_connected(rdp: &Rdp, timeout: Duration, allow_prompt: bool) -> Resul
                 saw_connecting || (!allow_prompt && started.elapsed() >= Duration::from_secs(3));
             if settled {
                 let reason = rdp.disconnect_reason().unwrap_or(0);
-                return Err(anyhow::anyhow!(
-                    "the RDP client disconnected before the child session connected (extended reason {reason})"
-                )
-                .context(rdp.disconnect_status())
-                .context(RefusalStep::Disconnected));
+                return Err(rdp.disconnected(
+                    RefusalStep::Disconnected,
+                    anyhow::anyhow!(
+                        "the RDP client disconnected before the child session connected (extended reason {reason})"
+                    ),
+                ));
             }
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -1031,8 +1041,10 @@ fn connected_child(rdp: &Rdp, parent: ProbeLogon, before_connect: u64) -> Result
             at(RefusalStep::ConsoleChanged, "physical console changed")
         );
         if rdp.state()? != 1 {
-            return Err(at(RefusalStep::ConnectionLost, "child connection was lost")
-                .context(rdp.disconnect_status()));
+            return Err(rdp.disconnected(
+                RefusalStep::ConnectionLost,
+                anyhow::anyhow!("child connection was lost"),
+            ));
         }
         if let Some(id) = snapshot.child_session_id {
             ensure!(
@@ -1496,11 +1508,10 @@ impl Owner {
             )
         );
         if connection.rdp.state()? != 1 {
-            return Err(at(
+            return Err(connection.rdp.disconnected(
                 RefusalStep::ConnectionLost,
-                "workstation connection was lost",
-            )
-            .context(connection.rdp.disconnect_status()));
+                anyhow::anyhow!("workstation connection was lost"),
+            ));
         }
         connection.window.check_background()?;
         // Only a supervised desktop has a display pipe. Its SYSTEM launcher
@@ -1578,6 +1589,14 @@ impl Owner {
     }
 }
 
+fn key_refusal(error: &anyhow::Error) -> Refusal {
+    let mut refusal = classify(error, RefusalReason::OwnerSecurityKey);
+    if refusal.reason == RefusalReason::OwnerSecurityKey {
+        refusal.step.get_or_insert(RefusalStep::CompanionChannel);
+    }
+    refusal
+}
+
 pub(super) fn owner_refusal(error: &anyhow::Error) -> ProviderError {
     classify(error, RefusalReason::OwnerControl).into_error()
 }
@@ -1636,12 +1655,10 @@ impl DesktopOwner for Owner {
                     connection.parent,
                     connection.child.context("missing child")?,
                 )
+                // A changed sign-in is not a fault of the key channel.
+                .context(RefusalReason::OwnerIdentity)
             })
-            .map_err(|error| {
-                let mut refusal = classify(&error, RefusalReason::OwnerSecurityKey);
-                refusal.step.get_or_insert(RefusalStep::CompanionChannel);
-                refusal.into_error()
-            })?;
+            .map_err(|error| key_refusal(&error).into_error())?;
         }
         self.service_display()
             .map_err(|error| owner_refusal(&error))
@@ -1713,6 +1730,41 @@ mod tests {
             owner_refusal(&nested),
             RefusalReason::OwnerSignIn.into_error()
         );
+    }
+
+    #[test]
+    fn a_changed_sign_in_is_not_blamed_on_the_key_channel() {
+        let changed = at(RefusalStep::ChildLogon, "changed").context(RefusalReason::OwnerIdentity);
+        assert_eq!(
+            key_refusal(&changed),
+            RefusalReason::OwnerIdentity.at(RefusalStep::ChildLogon)
+        );
+        assert_eq!(
+            key_refusal(&anyhow::anyhow!("closed")),
+            RefusalReason::OwnerSecurityKey.at(RefusalStep::CompanionChannel)
+        );
+    }
+
+    #[test]
+    fn the_two_disconnect_numbers_never_share_a_step() {
+        let refusal = |event, extended| {
+            let error = disconnect_step(
+                RefusalStep::Disconnected,
+                event,
+                extended,
+                anyhow::anyhow!("detail"),
+            );
+            let refusal = classify(&error, RefusalReason::OwnerSignIn);
+            (refusal.step, refusal.status)
+        };
+        let event = Some(RefusalStep::Disconnected);
+        assert_eq!(refusal(Some(2055), Some(5)), (event, Some(2055)));
+        assert_eq!(
+            refusal(None, Some(5)),
+            (Some(RefusalStep::ExtendedDisconnect), Some(5))
+        );
+        assert_eq!(refusal(None, Some(0)), (event, None));
+        assert_eq!(refusal(None, None), (event, None));
     }
 
     #[test]

@@ -447,12 +447,16 @@ fn repair(kind: SetupRepairKind) -> Value {
         "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
 }
 
-/// Ask for applications only while one is missing. With a complete setup,
-/// approving another cannot clear a refused start, but a new check can.
-fn after_refused_start(policy: &WorkstationProvisioning) -> SetupRepairKind {
+/// Open Setup only while something in it has to change: it is off, nothing is
+/// approved, or the last start refused the saved setup itself (an application
+/// that was moved, a taken port). Otherwise a new check can clear the refusal.
+fn after_refused_start(
+    policy: &WorkstationProvisioning,
+    blocker: Option<StartupBlocker>,
+) -> SetupRepairKind {
     let nothing_to_open =
         policy.applications.is_empty() && policy.presentation_default == PresentationMode::Apps;
-    if !policy.enabled || nothing_to_open {
+    if !policy.enabled || nothing_to_open || blocker == Some(StartupBlocker::Setup) {
         SetupRepairKind::ConfigureApplications
     } else {
         SetupRepairKind::RevalidatePolicy
@@ -487,6 +491,7 @@ fn enrich(
         message = "Work stopped because a session isolation check failed. Verify the child session and its devices.";
     }
     let policy = configured.unwrap_or_default();
+    let blocker = services::blocker(&h.directory);
     let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
@@ -538,7 +543,7 @@ fn enrich(
                     continue;
                 }
                 Some("provider") if runtime.is_none() && row["state"] != json!("pass") => {
-                    after_refused_start(&policy)
+                    after_refused_start(&policy, blocker)
                 }
                 Some("provider") => continue,
                 Some("playback") if !policy.playback => {
@@ -558,11 +563,6 @@ fn enrich(
                     } else if state == "ready" {
                         row["state"] = json!("pass");
                         row["detail"] = json!("Work verified its isolated microphone route.");
-                    } else if row["state"] != json!("blocked") {
-                        row["state"] = json!("pending");
-                        row["detail"] = json!(
-                            "Microphone forwarding is enabled and will be verified when Work starts."
-                        );
                     }
                     continue;
                 }
@@ -573,7 +573,7 @@ fn enrich(
                     continue;
                 }
                 Some("clipboard") => DisableClipboardSync,
-                Some("isolation") => after_refused_start(&policy),
+                Some("isolation") => after_refused_start(&policy, blocker),
                 Some("encoder") => RevalidatePolicy,
                 _ => continue,
             };
@@ -791,7 +791,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                         row.detail = readiness_msg.to_owned();
                     }
                 }
-                Some(StartupBlocker::Provider) => {
+                Some(StartupBlocker::Provider | StartupBlocker::Setup) => {
                     if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
                         provider.state = State::Blocked;
                         provider.detail = format!("{} {}", readiness_msg, provider.detail);
@@ -1001,22 +1001,32 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_start_asks_for_applications_only_while_one_is_missing() {
+    fn a_refused_start_opens_setup_only_when_setup_has_to_change() {
         use SetupRepairKind::{ConfigureApplications, RevalidatePolicy};
         let mut policy = WorkstationProvisioning::default();
-        assert_eq!(after_refused_start(&policy), ConfigureApplications);
+        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
         policy.enabled = true;
-        assert_eq!(after_refused_start(&policy), ConfigureApplications);
+        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
         policy.presentation_default = PresentationMode::Desktop;
-        assert_eq!(after_refused_start(&policy), RevalidatePolicy);
+        assert_eq!(after_refused_start(&policy, None), RevalidatePolicy);
         policy.presentation_default = PresentationMode::Apps;
         policy.applications.push(
             serde_json::from_value(json!({"id":1,"name":"Editor","path":"C:\\Editor.exe"}))
                 .unwrap(),
         );
-        assert_eq!(after_refused_start(&policy), RevalidatePolicy);
+        for blocker in [StartupBlocker::Provider, StartupBlocker::Isolation] {
+            assert_eq!(
+                after_refused_start(&policy, Some(blocker)),
+                RevalidatePolicy
+            );
+        }
+        // Editor.exe was moved, or another program took the Work port.
+        assert_eq!(
+            after_refused_start(&policy, Some(StartupBlocker::Setup)),
+            ConfigureApplications
+        );
         policy.enabled = false;
-        assert_eq!(after_refused_start(&policy), ConfigureApplications);
+        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
     }
 
     #[test]

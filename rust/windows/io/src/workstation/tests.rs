@@ -1,6 +1,7 @@
 //! Deterministic tests for workstation discovery helpers.
 
 use super::*;
+use butterpollo_session::workstation::supervisor::RefusalReason;
 
 #[test]
 fn edition_families_do_not_guess_support_from_the_build() {
@@ -236,29 +237,38 @@ fn child_connection_requires_one_active_local_parent() {
         ),
     };
     snapshot.check_child_parent().unwrap();
+    let step = |snapshot: &Inventory| {
+        let error = snapshot.check_child_parent().unwrap_err();
+        refusal::classify(&error, RefusalReason::OwnerConsole)
+            .step
+            .unwrap()
+    };
+    snapshot.child_sessions_enabled = Some(false);
+    assert_eq!(step(&snapshot), RefusalStep::ChildSessionsOff);
+    snapshot.child_sessions_enabled = Some(true);
     snapshot.child_session_id_known = false;
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ChildSlot);
     snapshot.child_session_id_known = true;
     snapshot.sessions[0].protocol_type = None;
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ConsoleSignIn);
     snapshot.sessions[0].protocol_type = Some(PROTOCOL_CONSOLE);
     snapshot.current_session_id = 0;
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ConsoleSignIn);
     snapshot.current_session_id = 1;
     snapshot.child_session_id = Some(2);
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ChildSlot);
     snapshot.child_session_id = None;
     snapshot.sessions.push(snapshot.sessions[0].clone());
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ChildSlot);
     snapshot.sessions.pop();
     snapshot.sessions[0].connection_status = ConnectionStatus::Disconnected;
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ConsoleSignIn);
     snapshot.sessions[0].connection_status = ConnectionStatus::Active;
     snapshot.sessions[0].protocol = SessionProtocol::RemoteDesktop;
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ConsoleSignIn);
     snapshot.sessions[0].protocol = SessionProtocol::Console;
     snapshot.child_sessions_enabled = None;
-    assert!(snapshot.check_child_parent().is_err());
+    assert_eq!(step(&snapshot), RefusalStep::ChildSessionsOff);
 }
 
 #[test]

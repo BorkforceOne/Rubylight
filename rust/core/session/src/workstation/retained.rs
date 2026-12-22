@@ -175,9 +175,12 @@ impl ChildDesktop for RetainedDesktop {
         });
         opened
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| {
+            .map_err(|error| {
                 RefusalReason::OwnerControl
-                    .at(RefusalStep::OpenTimeout)
+                    .at(match error {
+                        RecvTimeoutError::Timeout => RefusalStep::OpenTimeout,
+                        RecvTimeoutError::Disconnected => RefusalStep::DesktopThread,
+                    })
                     .into_error()
             })??;
         running.fenced = false;
@@ -440,6 +443,20 @@ mod tests {
         dropped.try_recv().unwrap();
         assert_eq!(seen.opens.load(SeqCst), 0);
         assert_eq!(seen.verifies.load(SeqCst), 0);
+    }
+
+    #[test]
+    fn a_crashed_desktop_thread_is_not_reported_as_a_timeout() {
+        let mut owner = RetainedDesktop::new(|| panic!("test: the desktop crashes"), WAIT, WAIT);
+        let started = Instant::now();
+        assert_eq!(
+            owner.connect(1),
+            Err(RefusalReason::OwnerControl
+                .at(RefusalStep::DesktopThread)
+                .into_error())
+        );
+        assert!(started.elapsed() < WAIT);
+        assert!(owner.connect(2).is_err());
     }
 
     #[test]

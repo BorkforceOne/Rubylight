@@ -534,16 +534,18 @@ impl Channel for Helper {
     fn exchange(&mut self, request: Request) -> ProviderResult<Reply> {
         let stage = command_stage(&request.command());
         let started = Instant::now();
-        let reply = self.request(request);
-        if reply.is_err() {
-            // A broken pipe can precede the exit by a moment.
+        let reply = self.request(request).map_err(|error| {
+            // Only numbers. The text can hold paths or identities. A helper
+            // that crashed breaks its pipe a moment before it exits.
             tracing::warn!(
                 stage,
-                exit_code = self.process.wait(Duration::from_millis(200)).ok(),
+                status = super::refusal::status(&error),
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                exit_code = self.process.wait(Duration::from_millis(20)).ok(),
                 "Workstation helper gave no answer"
             );
-        }
-        let reply = private_stage(stage, started, reply)?;
+            ProviderError::Unavailable
+        })?;
         if reply.is_refused() {
             let refusal = reply.refusal();
             tracing::warn!(
