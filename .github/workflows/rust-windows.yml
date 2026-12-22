@@ -936,6 +936,20 @@ jobs:
           elif [[ $VERSION == *-* ]]; then flags+=(--prerelease); else flags+=(--latest); fi
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Rubylight $VERSION" --notes-file body.md "${flags[@]}" out/*
           echo "::notice::published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+      # For the maintainer to submit (client/packaging/README.md); nothing here sends them anywhere.
+      # A release signed at home gets other checksums, so its files are made after that by hand.
+      - name: Write the package descriptions
+        id: packages
+        if: ${{ env.LOCAL_SIGNING != 'true' && !contains(env.VERSION, '-') && hashFiles('out/SHA256SUMS') != '' }}
+        continue-on-error: true
+        run: python3 rust/release/packages.py --version "$VERSION" --sha256sums out/SHA256SUMS --out packages
+      - name: Keep the package descriptions
+        if: ${{ steps.packages.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: packages
+          path: packages
   # Attaches the NVIDIA files to the release publish made. The release never
   # waits on them or fails with them: an NGC outage or a failed NVIDIA job only
   # delays them, and running this job again attaches them.
