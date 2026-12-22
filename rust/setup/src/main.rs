@@ -273,11 +273,7 @@ fn main() {
         })
     };
     if let Some((heading, error)) = &preflight {
-        if args.update {
-            // The console shows the update record, so it says why there.
-            update::record_refusal(&install::profile(), None, error);
-        }
-        std::process::exit(failed(args.quiet, heading, error));
+        std::process::exit(refused(&args, heading, error));
     }
     if !system::elevated() {
         let code = match system::relaunch_elevated() {
@@ -323,8 +319,8 @@ fn main() {
             if args.repair_drivers && !args.now {
                 std::process::exit(0);
             }
-            std::process::exit(failed(
-                args.quiet,
+            std::process::exit(refused(
+                &args,
                 "Another Rubylight setup is running",
                 &anyhow::anyhow!(
                     "Another Rubylight setup is running on this PC. Close it, then run setup again. Nothing has been changed."
@@ -344,8 +340,8 @@ fn main() {
             if args.repair_drivers && !args.now {
                 std::process::exit(0);
             }
-            std::process::exit(failed(
-                args.quiet,
+            std::process::exit(refused(
+                &args,
                 "The setup-wide lock could not be taken",
                 &anyhow::anyhow!(
                     "Rubylight setup could not take its lock ({error}), so nothing has been changed. Check the Rubylight folder permissions, then run setup again."
@@ -795,6 +791,14 @@ fn wake_on_lan_notes(install: &std::path::Path, notes: &mut Vec<String>) {
         )),
     }
 }
+/// Setup ends before it starts any work. An in-app update has no window, and
+/// the console shows the update record, so it says why there.
+fn refused(args: &Arguments, heading: &str, error: &anyhow::Error) -> i32 {
+    if args.update {
+        update::record_refusal(&install::profile(), None, error);
+    }
+    failed(args.quiet, heading, error)
+}
 fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     log::line(format!("error: {error:#}"));
     if !quiet {
@@ -1003,6 +1007,23 @@ mod tests {
         assert!(!main.contains(concat!("continuing without ", "it")));
         assert!(main.contains("args.repair_drivers && !args.now"));
         assert!(main.contains("system::sweep_stale_setup_tasks()"));
+    }
+    #[test]
+    fn every_refusal_before_an_update_starts_reaches_the_console() {
+        // An in-app update with setup's window open elsewhere: without the
+        // record the console knows only an exit code, and shows the update
+        // as still installing.
+        let main = include_str!("main.rs");
+        let before_work = main
+            .split("fn main() {")
+            .nth(1)
+            .and_then(|rest| rest.split("let code = if args.repair_drivers {").next())
+            .unwrap();
+        assert_eq!(before_work.matches("exit(refused(").count(), 3);
+        assert!(!before_work.contains("exit(failed("));
+        let refused = main.split("fn refused(").nth(1).unwrap();
+        let record = refused.find("update::record_refusal(").unwrap();
+        assert!(record < refused.find("failed(args.quiet").unwrap());
     }
     #[test]
     fn upgrades_preserve_declined_driver_choices_and_respect_cli_flags() {
