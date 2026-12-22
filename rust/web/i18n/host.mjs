@@ -123,9 +123,16 @@ const unescape = (text) => text
 
 /** `format!`'s placeholders under plain names: `{gpu:?}` is `{gpu}`, the first `{}` is `{value}`. */
 function pattern(text) {
+  const named = new Set([...text.matchAll(/\{([a-z_]\w*)/gi)].map((match) => camel(match[1])));
   let n = 0;
+  const next = () => {
+    for (;;) {
+      const name = `value${n++ ? n : ''}`;
+      if (!named.has(name)) return name;
+    }
+  };
   return text.replace(/\{\{|\}\}/g, (pair) => (pair === '{{' ? '\u0001' : '\u0002'))
-    .replace(/\{(\w*)(?::[^}]*)?\}/g, (_, name) => (/^[a-z_]\w*$/i.test(name) ? `{${camel(name)}}` : `{value${n++ ? n : ''}}`))
+    .replace(/\{(\w*)(?::[^}]*)?\}/g, (_, name) => (/^[a-z_]\w*$/i.test(name) ? `{${camel(name)}}` : `{${next()}}`))
     .replaceAll('\u0001', '{').replaceAll('\u0002', '}');
 }
 
@@ -136,6 +143,8 @@ export function isSentence(text) {
   const value = text.trim();
   if (!/^[“"{]?[\p{Lu}{]/u.test(value) || /\\0$|^[A-Z]:\\|\.pdf$|[<>]\w|::|=>|\b\w+=\S|;\s*$|^[A-Z0-9_ ]+$|\\\\|^SELECT |^HK|\{$/.test(value) || /\n\s*\n/.test(value)) return false;
   const plain = value.replace(/\{[^}]*\}/g, ' ');
+  // "{adapter}: wake on magic packet": a change the host names for a device.
+  if (/^\{\w+\}: \p{Ll}/u.test(value)) return true;
   const count = plain.match(/\p{L}[\p{L}’'-]+/gu)?.length ?? 0;
   if (!/^[“"]?\p{Lu}/u.test(value) && !/[.!?]$/.test(value)) return false;
   return count >= 3 || (count === 2 && /^[\p{L} ’'-]+[.!?]?$/u.test(plain));

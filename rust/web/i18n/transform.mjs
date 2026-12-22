@@ -384,6 +384,10 @@ export function transform(source, { file, runtime }) {
         if (node.operator === '+' && hasWords(node) && template(node, parent, edits)) return;
         if (['===', '!==', '==', '!='].includes(node.operator)) {
           for (const [side, other] of [[node.left, node.right], [node.right, node.left]]) {
+            if (side.type === 'Literal' && other.type === 'MemberExpression' && other.property.name === 'unit' && typeof side.value === 'string') {
+              edits.push({ start: side.start, end: side.end, text: `${helper('t')}(${JSON.stringify(side.value)})` });
+              continue;
+            }
             if (side.type === 'Literal' && other.type === 'MemberExpression' && ['key', 'code', 'type', 'state', 'level'].includes(other.property.name)) continue;
             if (!follow(side, edits)) visit(side, node, null, edits);
           }
@@ -395,6 +399,7 @@ export function transform(source, { file, runtime }) {
         visitAll(node.consequent, node, 'consequent', edits);
         return;
       case 'Property':
+        if (!node.shorthand && !node.computed && node.key.name === 'unit' && unit(node.value, edits)) return;
         // `{ title = 'Untitled' }`: only the default is written here.
         if (node.shorthand) {
           if (node.value.type === 'AssignmentPattern') visit(node.value.right, node.value, 'right', edits);
@@ -427,6 +432,14 @@ export function transform(source, { file, runtime }) {
       default:
     }
     children(node, edits);
+  }
+
+  /** What stands after a number (`unit: 'ms'`) is a text however short it is. */
+  function unit(node, edits) {
+    if (node.type !== 'Literal' || typeof node.value !== 'string' || !/^\p{L}/u.test(node.value)) return false;
+    const key = record(node.value, node, 'script');
+    edits.push({ start: node.start, end: node.end, text: `${helper('t')}(${JSON.stringify(key)})` });
+    return true;
   }
 
   function literal(node, parent, key, edits) {
@@ -543,6 +556,11 @@ export function transform(source, { file, runtime }) {
       visit(parts[0].expression, parts[0], 'expression', edits);
       return;
     }
+    if (component && name === 'unit' && parts.length === 1 && parts[0].type === 'Text' && /^\p{L}/u.test(parts[0].data)) {
+      const key = record(parts[0].data, attribute, 'property unit');
+      edits.push({ start: attribute.start, end: attribute.end, text: `unit={${helper('t')}(${JSON.stringify(key)})}` });
+      return;
+    }
     const list = join(parts.flatMap((part) => part.type === 'Text' ? [{ type: 'text', text: part.data }] : partsOf(part.expression)));
     const flat = words(list);
     const fit = component ? (list.length === 1 ? isText(flat, file, true) : letters(flat) && isTemplateText(flat)) : letters(flat) && !refused(flat.trim(), file);
@@ -577,7 +595,8 @@ export function transform(source, { file, runtime }) {
     : child.type === 'ExpressionTag' ? words(partsOf(child.expression)) : '';
   const hidden = (child) => child.attributes.some((attribute) => attribute.name === 'class' && attribute.value?.[0]?.data?.includes('visually-hidden'));
   /** An element without words at the end of a sentence stays outside it: a dot, or a name only screen readers get. */
-  const empty = (child) => child.type === 'RegularElement' && (child.fragment.nodes.every((inner) => inner.type === 'Text' && !inner.data.trim())
+  const wordless = (node) => node.type === 'Text' ? !node.data.trim() : node.type === 'Component' ? !node.fragment.nodes.length : node.type === 'RegularElement' && node.fragment.nodes.every(wordless);
+  const empty = (child) => child.type === 'RegularElement' && (child.fragment.nodes.every(wordless)
     || (hidden(child) && !letters(words(child.fragment.nodes.flatMap((inner) => inner.type === 'Text' ? [{ type: 'text', text: inner.data }] : inner.type === 'ExpressionTag' ? partsOf(inner.expression) : [])))));
 
   function sentence(list, parent, textOnly, edits) {

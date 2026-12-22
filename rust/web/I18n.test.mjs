@@ -44,6 +44,12 @@ test('a count and its noun are one text with a singular and a plural', () => {
   assert.deepEqual(step("export const say = (on) => `The mouse is ${on ? 'locked' : 'free'} now`;", 'lib/sample.ts').keys, ['The mouse is locked now', 'The mouse is free now']);
 });
 
+test('a unit is a text however short, and a comparison with it follows', () => {
+  assert.deepEqual(step("export const a = { unit: 's' }; export const b = (metric) => metric.unit === 'GiB';", 'lib/sample.ts').keys, ['s']);
+  assert.match(step("export const b = (metric) => metric.unit === 'GiB';", 'lib/sample.ts').code, /=== __t\("GiB"\)/);
+  assert.deepEqual(step('<NumberField unit="s" />').keys, ['s']);
+});
+
 test('defaults of properties, small words and the shared tables are texts too', () => {
   assert.deepEqual(step("<script lang=\"ts\">let { empty = 'Use the host setting' } = $props();</script><p>{empty}</p>").keys, ['Use the host setting']);
   assert.ok(everything().all.has('yesterday') && everything().all.has('Lowest latency') && everything().all.has('Competitive'));
@@ -116,6 +122,8 @@ test("the host's messages are found by their sentence, with their values, only i
     assert.deepEqual(i18n.hostWords(reply), {
       error: 'Das Spiel ist beendet.', name: 'Control', apps: [{ title: 'Control', cmd: 'The game ended.' }], warnings: ['Das Spiel ist beendet.'],
     });
+    // The host compares the changes it offered with the ones it gets back.
+    assert.deepEqual(i18n.hostWords({ fix: { changes: ['The game ended.'] } }), { fix: { changes: ['The game ended.'] } });
     assert.equal(i18n.sourceText('Das Spiel ist beendet.'), 'The game ended.');
   } finally {
     inEnglish();

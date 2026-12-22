@@ -226,7 +226,11 @@ export function hostText(message: string): string {
   return words;
 }
 
-/** The fields of the host's answers that hold sentences. Names, ids and codes are never looked up. */
+/**
+ * The fields of the host's answers that hold sentences. Names, ids and codes are never looked up, and
+ * neither is what the console sends back: the host compares a wake fix's `changes` word for word, so
+ * their rows call `hostText` themselves.
+ */
 const SAID = new Set([
   'error', 'message', 'title', 'detail', 'summary', 'explanation', 'fix', 'reason', 'warnings', 'hint', 'note', 'steps', 'skipped',
   'next_step', 'unavailable_reason', 'repair_blocked_reason', 'current_mismatch_reason', 'throttle_reason', 'gpu_limit_reason',
