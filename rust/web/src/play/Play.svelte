@@ -19,7 +19,7 @@
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import PlayTypeText from './PlayTypeText.svelte';
   import { loadRecent, recentFirst, savePlayed } from './play-library';
-  import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
+  import { activePad, firstSource, hints, keySource, onTv, padFamily, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
     applySetVolume,
@@ -59,6 +59,7 @@
   type Phase = 'connecting' | 'pair' | 'library' | 'starting' | 'stream' | 'error';
   /** Whether the stats capsule shows: this browser's choice, never a host setting. */
   const STATS_KEY = 'rubylight.play.stats';
+  const NINTENDO_KEY = 'rubylight.play.nintendo';
   const STATS_MS = 1000;
 
   let phase = $state<Phase>('connecting');
@@ -99,7 +100,9 @@
   let trackpad = $state(savedTrackpad());
   let screenPad = $state(savedScreenPad());
   let canTouch = $state(false);
-  let statsOn = $state(savedStats());
+  let statsOn = $state(savedFlag(STATS_KEY));
+  /** Nintendo pads press the letter printed on the button, not the one in its place on an Xbox pad. */
+  let nintendoLayout = $state(savedFlag(NINTENDO_KEY));
   let stats = $state.raw<StreamStats | null>(null);
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
   /** What the page was last used with: the glyph bar draws that input's buttons. */
@@ -233,9 +236,9 @@
     return loadSavedChoice();
   }
 
-  function savedStats(): boolean {
+  function savedFlag(key: string): boolean {
     try {
-      return localStorage.getItem(STATS_KEY) === '1';
+      return localStorage.getItem(key) === '1';
     } catch {
       return false;
     }
@@ -340,6 +343,7 @@
     host = opened.gatewayName;
     opened.onended = (reason, closed) => ended(opened, reason, closed);
     opened.oncursor = (data) => cursor.apply(data);
+    opened.flipsFaces = (id) => nintendoLayout && padFamily(id) === 'nintendo';
     opened.onmuted = () => {
       if (!userMuted && volume > 0) {
         autoMuted = true;
@@ -635,6 +639,15 @@
       return true;
     } catch {
       return false;
+    }
+  }
+
+  function toggleNintendo() {
+    nintendoLayout = !nintendoLayout;
+    try {
+      localStorage.setItem(NINTENDO_KEY, nintendoLayout ? '1' : '0');
+    } catch {
+      // Not remembered; see savedFlag().
     }
   }
 
@@ -1191,6 +1204,8 @@
         onpointerlock={togglePointerLock}
         ontrackpad={toggleTrackpad}
         onscreenpad={toggleScreenPad}
+        {nintendoLayout}
+        onnintendo={toggleNintendo}
         onmute={toggleMute}
         onstats={toggleStats}
         ontype={phase === 'stream' ? () => (typing = true) : undefined}

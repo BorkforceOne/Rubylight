@@ -447,6 +447,8 @@ async function connected(t) {
   receive({ type: 'authenticated' });
   receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }], extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } } });
   const stream = await opening;
+  // The socket goes with the test, or a request nobody answered keeps the process for its 60 seconds.
+  t.after(() => socket.onclose({ reason: '' }));
   return { stream, sent: socket.sent, receive };
 }
 
@@ -1034,4 +1036,26 @@ test('the play page keeps the volume, but never comes back silent', () => {
   assert.equal(picture.loadSavedVolume(store), 1);
   assert.equal(picture.loadSavedVolume({ getItem() { throw new Error('blocked'); } }), 1);
   assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /function setVolume[\s\S]*?saveVolume\(volume\);\s*syncAudio\(\);/);
+});
+
+test('a Nintendo pad presses the letters on its buttons once the player asks for it', () => {
+  const pads = [
+    { index: 0, id: 'Pro Controller (Vendor: 057e Product: 2009)', mapping: 'standard', axes: [] },
+    { index: 1, id: 'Xbox Wireless Controller', mapping: 'standard', axes: [] },
+  ];
+  const holding = (...held) => pads.map((pad) => ({ ...pad, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: held.includes(i), value: held.includes(i) ? 1 : 0 })) }));
+  let on = false;
+  const known = new gamepad.Pads((id) => on && /057e/.test(id));
+  let at = 0;
+  const sent = (...held) => known.poll(holding(...held), (at += 1000)).gamepad.map((message) => message.buttons);
+  assert.deepEqual(sent(0), [1, 1]);
+  on = true;
+  // A and B, X and Y change places, each alone and together; every other button stays.
+  for (const [held, bits] of [[[0], 2], [[1], 1], [[2], 8], [[3], 4], [[0, 3], 6], [[0, 1, 2, 3], 15], [[4, 9, 12], 16 | 128 | 1024], [[], 0]]) {
+    const plain = held.reduce((mask, index) => mask | [1, 2, 4, 8, 16, 32, 0, 0, 64, 128, 256, 512, 1024][index], 0);
+    assert.deepEqual(sent(...held), [bits, plain], `${held}`);
+  }
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, onnintendo() {} };
+  assert.match(render(Dock, { props: { ...dock, source: 'nintendo', nintendoLayout: true } }).body, /aria-pressed="true"[^>]*>(?:(?!<\/button>)[\s\S])*>Nintendo button layout</);
+  assert.doesNotMatch(render(Dock, { props: { ...dock, source: 'xbox' } }).body, /Nintendo/);
 });

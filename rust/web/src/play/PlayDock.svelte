@@ -36,6 +36,7 @@
     canPointerLock = false,
     trackpad = false,
     screenPad = false,
+    nintendoLayout = false,
     source,
     box = $bindable(),
     onresume,
@@ -50,6 +51,7 @@
     onpointerlock,
     ontrackpad,
     onscreenpad,
+    onnintendo,
     onmute,
     onstats,
     ontype,
@@ -97,6 +99,8 @@
     trackpad?: boolean;
     /** Whether the on-screen controls show. */
     screenPad?: boolean;
+    /** Whether Nintendo pads go by the letters on their buttons. */
+    nintendoLayout?: boolean;
     /** The input in the player's hands, for the hints under the controls. */
     source: InputSource;
     /** The dock's element, for the page's focus moves. */
@@ -113,6 +117,7 @@
     onpointerlock?: () => void;
     ontrackpad?: () => void;
     onscreenpad?: () => void;
+    onnintendo?: () => void;
     onmute: () => void;
     onstats: () => void;
     /** Opens the field for text; none where the page cannot send any. */
@@ -232,6 +237,7 @@
       {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}
       {#if source === 'touch' && ontrackpad}{@render toggle('trackpad', 'Trackpad', trackpad, ontrackpad)}{/if}
       {#if source === 'touch' && onscreenpad}{@render toggle('gamepad', 'On-screen controls', screenPad, onscreenpad)}{/if}
+      {#if source === 'nintendo' && onnintendo}{@render toggle('gamepad', 'Nintendo button layout', nintendoLayout, onnintendo)}{/if}
       {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
       {@render toggle('stats', 'Stats', stats, onstats)}
       {#if ontype}

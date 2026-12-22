@@ -179,7 +179,9 @@ async function opened(url: string): Promise<{ sig: Signalling; nonce: string }> 
 export class PlayStream extends ConsoleStream {
   gatewayName = '';
   private pad: RTCDataChannel | null = null;
-  private pads = new Pads();
+  /** Which pads, by id, send A for B and X for Y. */
+  flipsFaces: (id: string) => boolean = () => false;
+  private pads = new Pads((id) => this.flipsFaces(id));
   /** The controller drawn over the picture, which comes and goes apart from the browser's own. */
   private screenPad = new Pads();
 
@@ -262,7 +264,7 @@ export class PlayStream extends ConsoleStream {
 
   protected override opened(pc: RTCPeerConnection) {
     this.pad = null;
-    this.pads = new Pads();
+    this.pads = new Pads((id) => this.flipsFaces(id));
     this.screenPad = new Pads();
     super.opened(pc);
   }
