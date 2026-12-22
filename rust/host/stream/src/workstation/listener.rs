@@ -1827,6 +1827,8 @@ fn serve_loop_inner<
                     }
                     Some(ChannelPoll::DeferredInputBind) => {
                         pending_input_bind = true;
+                        #[cfg(feature = "test-support")]
+                        engine.resources.services.test_input_bind_deferred();
                         drained = true;
                         first = false;
                         engine.activity(&m);
@@ -2261,35 +2263,6 @@ fn serve_loop_inner<
                 );
             },
         );
-        if pending_input_bind
-            && !workers.iter().any(FeedWorker::is_advancing)
-            && tick.failed.is_empty()
-            && !h.stop.load(Ordering::Acquire)
-            && !h.restart.load(Ordering::Acquire)
-            && !h.work_access.disconnect_pending()
-        {
-            if let Some(member) = member.as_mut() {
-                let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                if !live
-                    .workstation()
-                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                {
-                    keys.stop(member.transport(), CancelReason::Disconnected)?;
-                    return Err(Error::Denied);
-                }
-                let mut targets = Vec::with_capacity(senders.len().min(workers.len()));
-                for (sender, worker) in senders.iter_mut().zip(workers.iter_mut()) {
-                    if let Some(feed) = worker.feed_mut() {
-                        targets.push((sender, feed));
-                    }
-                }
-                if let Err(error) = live.complete_deferred_input_bind(member, &mut targets) {
-                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
-                    return Err(error);
-                }
-            }
-            pending_input_bind = false;
-        }
         if tick.completed.is_empty()
             && tick.failed.is_empty()
             && !workers.iter().any(FeedWorker::is_advancing)
@@ -2513,6 +2486,36 @@ fn serve_loop_inner<
                 last_retired % workers.len()
             };
             video_work = true;
+        }
+        // Input may only bind to a picture this viewer has received. The sync above
+        // can finish a newer one, so bind once it is sent and failed tracks are gone.
+        if pending_input_bind
+            && !workers.iter().any(FeedWorker::is_advancing)
+            && !h.stop.load(Ordering::Acquire)
+            && !h.restart.load(Ordering::Acquire)
+            && !h.work_access.disconnect_pending()
+        {
+            if let Some(member) = member.as_mut() {
+                let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                if !live
+                    .workstation()
+                    .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                {
+                    keys.stop(member.transport(), CancelReason::Disconnected)?;
+                    return Err(Error::Denied);
+                }
+                let mut targets = Vec::with_capacity(senders.len().min(workers.len()));
+                for (sender, worker) in senders.iter_mut().zip(workers.iter_mut()) {
+                    if let Some(feed) = worker.feed_mut() {
+                        targets.push((sender, feed));
+                    }
+                }
+                if let Err(error) = live.complete_deferred_input_bind(member, &mut targets) {
+                    let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                    return Err(error);
+                }
+            }
+            pending_input_bind = false;
         }
         // Start background advance on ready workers without blocking the loop.
         // Only pause `start_advance` while an unsubscribed viewer is due for a
