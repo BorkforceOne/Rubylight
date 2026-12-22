@@ -2150,7 +2150,7 @@
 "Keeps physical monitors on while making the virtual display the main screen so games open on the stream.": "保持物理显示器开启，并将虚拟显示器设为主屏幕，让游戏在串流中打开。",
 "Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.": "串流从数据丢失中恢复时，画面保持得更清晰。需要快速、稳定的网络。",
 "Keeps the picture sharper while a stream recovers from lost data. Uses more bandwidth then, so it needs a fast, stable network.": "串流从数据丢失中恢复时，画面保持得更清晰。此时会占用更多带宽，因此需要快速、稳定的网络。",
-"Keeps the stream fast and even beside a game that fills the GPU while Hardware-Accelerated GPU Scheduling is on. In return the game can lose a few frames per second, and other programs can stutter or stop drawing.": "启用硬件加速 GPU 计划时，即使游戏占满 GPU，也能让串流保持快速、均匀。代价是游戏每秒可能少几帧，其他程序可能卡顿或停止刷新画面。",
+"Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze.": "启用硬件加速 GPU 计划时，即使游戏占满 GPU，也能让串流保持快速、均匀。代价是游戏每秒可能少几帧，其他程序可能卡顿或停止刷新画面。",
 "Keeps the stream open when a game launcher exits within 5 seconds after starting the game.": "当游戏启动器在启动游戏后 5 秒内退出时，保持串流不断开。",
 "Keeps your PC monitor as the main screen and places the virtual display out of cursor reach.": "电脑显示器仍为主屏幕，并将虚拟显示器放在光标无法到达的位置。",
 "Kept as saved. The host ignores these settings unless this device is paired again.": "按保存时的样子保留。除非重新配对此设备，否则主机会忽略这些设置。",

@@ -2146,7 +2146,7 @@
 "Keeps physical monitors on while making the virtual display the main screen so games open on the stream.": "물리 모니터를 켜 둔 채 가상 디스플레이를 주 화면으로 만들어 게임이 스트림에서 열리게 합니다.",
 "Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.": "손실된 데이터를 복구하는 동안 화면을 더 선명하게 유지합니다. 빠르고 안정적인 네트워크가 필요합니다.",
 "Keeps the picture sharper while a stream recovers from lost data. Uses more bandwidth then, so it needs a fast, stable network.": "손실된 데이터를 복구하는 동안 화면을 더 선명하게 유지합니다. 이때 대역폭을 더 사용하므로 빠르고 안정적인 네트워크가 필요합니다.",
-"Keeps the stream fast and even beside a game that fills the GPU while Hardware-Accelerated GPU Scheduling is on. In return the game can lose a few frames per second, and other programs can stutter or stop drawing.": "하드웨어 가속 GPU 일정 예약이 켜져 있을 때, GPU를 가득 쓰는 게임 옆에서도 스트림을 빠르고 고르게 유지합니다. 대신 게임의 초당 프레임이 조금 줄고, 다른 프로그램이 끊기거나 화면 갱신을 멈출 수 있습니다.",
+"Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze.": "하드웨어 가속 GPU 일정 예약이 켜져 있을 때, GPU를 가득 쓰는 게임 옆에서도 스트림을 빠르고 고르게 유지합니다. 대신 게임의 초당 프레임이 조금 줄고, 다른 프로그램이 끊기거나 화면 갱신을 멈출 수 있습니다.",
 "Keeps the stream open when a game launcher exits within 5 seconds after starting the game.": "게임 런처가 게임을 시작한 후 5초 안에 종료되어도 스트림을 유지합니다.",
 "Keeps your PC monitor as the main screen and places the virtual display out of cursor reach.": "PC 모니터를 주 화면으로 유지하고, 가상 디스플레이를 커서가 닿지 않는 곳에 둡니다.",
 "Kept as saved. The host ignores these settings unless this device is paired again.": "저장된 그대로 보관합니다. 이 기기를 다시 페어링하지 않으면 호스트가 이 설정을 무시합니다.",

@@ -2150,7 +2150,7 @@
 "Keeps physical monitors on while making the virtual display the main screen so games open on the stream.": "物理モニターをオンのまま、仮想ディスプレイをメイン画面にして、ゲームがストリーム側で開くようにします。",
 "Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.": "データの損失から回復する間も、映像をより鮮明に保ちます。高速で安定したネットワークが必要です。",
 "Keeps the picture sharper while a stream recovers from lost data. Uses more bandwidth then, so it needs a fast, stable network.": "ストリームが失われたデータから回復する間も、映像をより鮮明に保ちます。その間は使用する帯域幅が増えるため、高速で安定したネットワークが必要です。",
-"Keeps the stream fast and even beside a game that fills the GPU while Hardware-Accelerated GPU Scheduling is on. In return the game can lose a few frames per second, and other programs can stutter or stop drawing.": "「ハードウェアアクセラレータによる GPU スケジューリング」が有効な間、GPU を使い切るゲームの横でもストリームを速く均一に保ちます。その代わり、ゲームのフレームレートが少し下がったり、ほかのプログラムがカクついたり描画が止まったりすることがあります。",
+"Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze.": "「ハードウェアアクセラレータによる GPU スケジューリング」が有効な間、GPU を使い切るゲームの横でもストリームを速く均一に保ちます。その代わり、ゲームのフレームレートが少し下がったり、ほかのプログラムがカクついたり描画が止まったりすることがあります。",
 "Keeps the stream open when a game launcher exits within 5 seconds after starting the game.": "ゲームランチャーがゲームを起動して 5 秒以内に終了しても、ストリームを維持します。",
 "Keeps your PC monitor as the main screen and places the virtual display out of cursor reach.": "PC のモニターをメイン画面のままにし、仮想ディスプレイをカーソルの届かない位置に置きます。",
 "Kept as saved. The host ignores these settings unless this device is paired again.": "保存された内容のまま残しています。このデバイスを再びペアリングするまで、ホストはこれらの設定を無視します。",

@@ -529,7 +529,7 @@ export const settings: Setting[] = [
   {
     key: 'nvenc_realtime_hags',
     label: 'Realtime GPU priority (HAGS)',
-    description: 'Keeps the stream fast and even beside a game that fills the GPU while Hardware-Accelerated GPU Scheduling is on. In return the game can lose a few frames per second, and other programs can stutter or stop drawing.',
+    description: 'Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze.',
     details: 'Turn it off if that matters more to you: each picture then takes longer to encode while a game fills the GPU, and motion can be less even. If Windows refuses realtime, the host runs at high priority and logs a warning. Without HAGS, NVIDIA always runs at realtime priority.',
     category: 'encoders',
     group: 'NVIDIA NVENC',
