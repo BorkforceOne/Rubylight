@@ -13,7 +13,6 @@
   import {
     assistantConfigSnippet,
     callText,
-    groupCalls,
     RIGHTS,
     stateText,
     timeLeft,
@@ -42,7 +41,8 @@
   let latest = 0;
 
   const status = $derived(loaded ?? initial ?? null);
-  const rows = $derived(groupCalls(status?.activity ?? []).slice(0, 8));
+  // One row for each kind of call, so none is ever pushed out.
+  const rows = $derived(status?.activity ?? []);
   const snippet = assistantConfigSnippet();
   const TONES: Record<ProposalState, 'accent' | 'ok' | 'neutral'> = {
     waiting: 'accent', applied: 'ok', declined: 'neutral', undone: 'neutral', lapsed: 'neutral',

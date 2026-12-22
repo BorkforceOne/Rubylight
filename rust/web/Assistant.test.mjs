@@ -80,10 +80,13 @@ test('a suggestion offers only the clicks its state allows', () => {
   assert.match(card({ proposals: [proposal('waiting')] }), /Suggested for all devices/);
 });
 
-test('a watch is one line in the activity list', () => {
-  const live = (seconds_ago, times = 1) => ({ call: 'live', ok: true, seconds_ago, times });
-  const rows = lib.groupCalls([live(1), live(2, 2), { call: 'logs', ok: false, seconds_ago: 90, times: 1 }, live(120)]);
-  assert.deepEqual(rows.map(row => [row.call, row.times]), [['live', 3], ['logs', 1], ['live', 1]]);
+test('every kind of call has its line, the log as the last of many too', () => {
+  const calls = ['live', 'doctor', 'overview', 'streams', 'settings', 'propose', 'proposals', 'request', 'logs'];
+  const activity = calls.map((call, index) => ({ call, ok: call !== 'propose', seconds_ago: index * 60, times: 3 }));
+  const html = card({ grant: grant(), activity });
+  assert.match(html, /Watched the running stream \(3 times\)/);
+  assert.match(html, /Read the log, without the names and addresses Rubylight knows \(3 times\)/);
+  assert.match(html, /Suggested a settings change \(3 times\), refused/);
   assert.equal(lib.callText('live'), 'Watched the running stream');
   assert.equal(lib.callText('from_a_newer_host'), 'from_a_newer_host');
   assert.equal(lib.timeLeft(59), 'less than a minute');

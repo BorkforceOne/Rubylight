@@ -21,7 +21,7 @@ export interface AssistantCall {
   seconds_ago: number;
   call: string;
   ok: boolean;
-  /** How often in a row. */
+  /** How often since the access began. */
   times: number;
 }
 export type ProposalState = 'waiting' | 'applied' | 'declined' | 'undone' | 'lapsed';
@@ -115,23 +115,6 @@ export const stateText = (state: ProposalState) => STATES[state] ?? state;
 /** "42 min", or "less than a minute". */
 export function timeLeft(seconds: number): string {
   return seconds < 60 ? 'less than a minute' : `${Math.ceil(seconds / 60)} min`;
-}
-
-export interface ActivityRow {
-  call: string;
-  ok: boolean;
-  seconds_ago: number;
-  times: number;
-}
-/** The same call in a row is one line, with how often it was made. */
-export function groupCalls(calls: readonly AssistantCall[]): ActivityRow[] {
-  const rows: ActivityRow[] = [];
-  for (const call of calls) {
-    const last = rows.at(-1);
-    if (last && last.call === call.call && last.ok === call.ok) last.times += call.times;
-    else rows.push({ ...call });
-  }
-  return rows;
 }
 
 /** The entry for an MCP client. It holds no secret: consent comes from a click. */
