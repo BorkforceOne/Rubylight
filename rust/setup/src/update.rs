@@ -293,7 +293,8 @@ fn open_lock_for(profile: &Path, wait: Duration) -> std::io::Result<std::fs::Fil
 /// update record, so it says why there; the host itself only learns that
 /// setup exited. Only into a profile folder setup trusts, never while
 /// another setup holds update.lock (`lock` is this one's, if taken), and
-/// never over a record that names a backup still to be put back.
+/// never over a record that names a backup still to be put back or says that
+/// this version is installed.
 pub(crate) fn record_refusal(profile: &Path, lock: Option<std::fs::File>, error: &anyhow::Error) {
     use std::os::windows::fs::MetadataExt;
     let recorded = (|| -> Result<()> {
@@ -342,7 +343,29 @@ fn refuse(result: &Path, error: &anyhow::Error) -> Result<()> {
     {
         bail!("it names a backup that is still to be restored");
     }
+    // The host writes "installing" when it starts setup, so another setup
+    // finished this very version since: that did not fail.
+    if says_installed(&record) {
+        bail!("it says that {} is installed", env!("CARGO_PKG_VERSION"));
+    }
     write_result(result, "failed", Some(&format!("{error:#}")))
+}
+/// Whether another setup installed this version since `started`, when this
+/// setup started: an in-app update that waited for it has nothing left to do.
+/// An older record is no reason to stop: the same version may be installed
+/// again on purpose.
+pub(crate) fn installed_meanwhile(profile: &Path, started: std::time::SystemTime) -> bool {
+    let result = profile.join("update-result.json");
+    let written = std::fs::metadata(&result).and_then(|file| file.modified());
+    written.is_ok_and(|written| written >= started)
+        && std::fs::read(&result)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .is_some_and(|record| says_installed(&record))
+}
+/// Whether an update record says that this setup's version is installed.
+fn says_installed(record: &serde_json::Value) -> bool {
+    record["phase"] == "installed" && record["version"] == env!("CARGO_PKG_VERSION")
 }
 /// After setup installed a complete package. The console shows the update
 /// record, which may still say why an earlier update failed.

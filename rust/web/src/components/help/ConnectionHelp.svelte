@@ -40,6 +40,13 @@
   .facts {
     align-items: center;
   }
+  /* A phone keeps an address whole beside the longest label. */
+  @media (max-width: 480px) {
+    .facts {
+      grid-template-columns: fit-content(38%) minmax(0, 1fr);
+      column-gap: var(--space-3);
+    }
+  }
   strong {
     font-weight: var(--weight-semibold);
   }

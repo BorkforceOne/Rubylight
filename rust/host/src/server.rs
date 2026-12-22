@@ -689,13 +689,14 @@ async fn run_logged(
             let Ok(program) = std::env::current_exe() else {
                 return;
             };
-            match butterpollo_win_io::firewall::problems(&program) {
-                Ok(problems) => match host_warnings::firewall(&problems) {
-                    Some(warning) => h.warnings.set(host_warnings::FIREWALL, warning),
-                    None => h.warnings.clear(host_warnings::FIREWALL),
+            host_warnings::watch_firewall(
+                &h.warnings,
+                || butterpollo_win_io::firewall::problems(&program),
+                || {
+                    std::thread::sleep(Duration::from_secs(60));
+                    !h.stop.load(Ordering::Acquire)
                 },
-                Err(error) => tracing::debug!(%error, "Windows Firewall rules could not be read"),
-            }
+            );
         });
     }
     // Windows ends the host with the session when it shuts down, before the service hears of

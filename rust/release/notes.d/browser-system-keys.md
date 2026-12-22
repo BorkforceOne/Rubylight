@@ -1,0 +1,1 @@
+- **Alt+Tab, the Windows key and Ctrl+W in browser play.** Your own computer or browser took them; Ctrl+W even closed the game's tab. In full screen, Chrome and Edge now send them to the PC (hold Escape to open the stream menu), and the menu has buttons for Esc, Windows, Alt+Tab, Alt+Enter, Alt+F4 and Ctrl+Shift+Esc, also for phones and TVs.

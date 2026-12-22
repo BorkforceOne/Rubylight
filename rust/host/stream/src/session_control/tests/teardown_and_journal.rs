@@ -35,6 +35,64 @@ fn the_grace_period_follows_the_existing_disconnect_delay() {
     }
 }
 
+/// Both the time the console shows and the reaper follow what the device or the game chose for
+/// its kept display, not only the host's settings.
+#[test]
+fn a_devices_or_games_own_disconnect_settings_decide_how_long_its_display_stays() {
+    use serde_json::json;
+    let kept_for = |host: &str, device: serde_json::Value, app: serde_json::Value| {
+        let mut setup = Setup::new(host);
+        setup.client.extra.insert("config_overrides".into(), device);
+        setup.host().apps.write().unwrap()[0]
+            .extra
+            .insert("config-overrides".into(), app);
+        setup.suspended();
+        let launch = setup.fixture.launch(setup.client.clone(), Role::Stream);
+        setup.host().app_display.lock().unwrap()[setup.uuid()]
+            .0
+            .set_after_stream(crate::stream::after_stream_overrides(setup.host(), &launch));
+        let snapshot = setup.host().session_snapshot();
+        let kept = snapshot
+            .suspended_until_unix_ms
+            .zip(snapshot.since_unix_ms)
+            .map(|(until, since)| until - since);
+        setup.host().reap_paused_display();
+        (kept, setup.displays())
+    };
+    // Nobody chose: the host's setting.
+    assert_eq!(
+        kept_for("dd_config_revert_delay=500", json!({}), json!({})),
+        (Some(500), 1)
+    );
+    // The device's own delay, and nothing of its other overrides.
+    assert_eq!(
+        kept_for(
+            "dd_config_revert_delay=500",
+            json!({"dd_config_revert_delay": 60_000, "max_bitrate": 20_000}),
+            json!({})
+        ),
+        (Some(60_000), 1)
+    );
+    // The game wins over the device, and a delay of 0 releases the display at once.
+    assert_eq!(
+        kept_for(
+            "",
+            json!({"dd_config_revert_delay": 60_000}),
+            json!({"dd_config_revert_delay": 0})
+        ),
+        (Some(0), 0)
+    );
+    // One game keeps its display while paused; its timeout is still the host's.
+    assert_eq!(
+        kept_for(
+            "dd_paused_virtual_display_timeout_secs=60",
+            json!({}),
+            json!({"dd_disconnect_behavior": "keep_while_paused"})
+        ),
+        (Some(60_000), 1)
+    );
+}
+
 #[test]
 fn quick_suspended_session_grace_follows_paused_virtual_display_timeout() {
     for (settings, expected_ms) in [

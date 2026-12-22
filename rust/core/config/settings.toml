@@ -23,7 +23,7 @@ hardware_metrics = [
   "gpu_vram_usage_percent",
 ]
 settings_30_order = ["pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "dd_rotation_option", "dd_manual_rotation", "background_mode", "nucleus_path", "nucleus_coop_players"]
-override_order = ["controller", "gamepad", "sdl_gamepad_compatibility", "ds4_back_as_touchpad_click", "back_button_timeout", "guide_button_chord", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_snapshot_exclude_devices", "dd_snapshot_restore_hotkey", "dd_snapshot_restore_hotkey_modifiers", "dd_activate_virtual_display", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_high_refresh", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "steam_big_picture"]
+override_order = ["controller", "gamepad", "sdl_gamepad_compatibility", "ds4_back_as_touchpad_click", "back_button_timeout", "guide_button_chord", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_activate_virtual_display", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_high_refresh", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "steam_big_picture"]
 restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "nvenc_latency_over_power", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
 
 [web]
@@ -694,6 +694,7 @@ category = "general"
 group = "Name and language"
 label = "Couch menu language"
 description = "Language of the couch menu you open during a stream. This console is in English only."
+validate = { kind = "select" }
 control = { kind = "select", options_ref = "locales" }
 aliases = { match = "dash" }
 
@@ -757,6 +758,7 @@ group = "Updates"
 label = "Automatic updates"
 description = "Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle."
 details = "Off disables automatic checks; Check now still works anytime. Automatic installation requires the Windows service and runs after one minute with no active streams or launched apps."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "tell_me", label = "Notify only" }, { value = "install", label = "Install automatically" }] }
 rust_accessor = { kind = "enum_ci", method = "updates", ret = "UpdatesMode", variants = [["off", "UpdatesMode::Off"], ["tell_me", "UpdatesMode::TellMe"], ["install", "UpdatesMode::Install"]], doc = "Updates: `off`, `tell_me` (default) or `install`." }
 
@@ -771,6 +773,7 @@ label = "Update check frequency"
 description = "How often to check for new releases, or check once daily at a fixed time."
 details = "Daily mode uses this PC's local clock and runs on the next wake or idle window if missed. Custom intervals are in seconds (minimum 3600)."
 inactive_hint = "Set Automatic updates to Notify only or Install automatically to use this setting."
+validate = { kind = "host" }
 control = { kind = "number", min = 3600, step = 1, unit = "s", presets = [{ value = 3600, label = "Hourly" }, { value = 21600, label = "Every 6 hours" }, { value = 86400, label = "Daily" }, { value = 604800, label = "Weekly" }], daily = { key = "update_check_time", label = "Daily at a set time" } }
 visible_when = { text_neq = "updates", default = "tell_me", value = "off" }
 doc_summary = "How often to check for new releases, or check daily at a set time."
@@ -849,6 +852,7 @@ group = "Privacy"
 label = "Physical monitor privacy curtain"
 description = "Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss."
 details = "Uses Windows capture exclusion (WDA_EXCLUDEFROMCAPTURE) so Windows Graphics Capture still captures the real desktop and game while people near the PC see only the curtain. Lifts automatically when the stream ends or Rubylight stops."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "blank", label = "Black screen" }, { value = "poster", label = "Privacy poster" }] }
 rust_accessor = { kind = "enum_ci", method = "privacy_curtain_mode", ret = "PrivacyCurtainMode", variants = [["off", "PrivacyCurtainMode::Off"], ["blank", "PrivacyCurtainMode::Blank"], ["poster", "PrivacyCurtainMode::Poster"]], doc = "Physical monitor privacy curtain mode: `off` (default), `blank`, or `poster`." }
 
@@ -877,6 +881,7 @@ group = "Logging"
 label = "Log level"
 description = "Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues."
 details = "Information logs encoder config, display setup, and 5-second timing summaries. Debug adds GPU scheduling, discovery, and probe details; Verbose logs everything."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "verbose", label = "Verbose" }, { value = "debug", label = "Debug" }, { value = "info", label = "Information" }, { value = "warning", label = "Warning" }, { value = "error", label = "Error" }, { value = "none", label = "Off" }] }
 aliases = { match = "case", spellings = { 0 = "verbose", 1 = "debug", 2 = "info", 3 = "warning", 4 = "error", 5 = "error", 6 = "none", trace = "verbose", warn = "warning", fatal = "error", off = "none" } }
 
@@ -977,7 +982,7 @@ category = "network"
 group = "Ports and addresses"
 label = "Base port"
 description = "Starting network port used by Moonlight and Rubylight services. Change only if another program conflicts; moves this console's port too."
-details = "Uses base-5 and base for Moonlight HTTP/HTTPS, base+1 for this web console, and base+9, +10, +11, and +21 for stream traffic."
+details = "Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams."
 control = { kind = "number", min = 1029, max = 65514, step = 1 }
 validate = { kind = "int_range", min = 1029, max = 65514, error = "port must be between 1029 and 65514" }
 
@@ -992,6 +997,7 @@ group = "Ports and addresses"
 label = "IP protocol"
 description = "Choose IPv4 only, IPv6 only, or IPv4 and IPv6. Ignored when a specific Listen address is set."
 details = "With IPv4 only, Play over the internet will not advertise this PC's IPv6 address."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "ipv4", label = "IPv4 only" }, { value = "both", label = "IPv4 and IPv6" }, { value = "ipv6", label = "IPv6 only" }] }
 
 [[setting]]
@@ -1236,6 +1242,7 @@ group = "Streams"
 label = "Local network encryption"
 description = "Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients."
 details = "Required rejects clients that cannot encrypt video and audio. Off disables stream encryption on local connections."
+validate = { kind = "int_range", min = 0, max = 2, error = "lan_encryption_mode must be between 0 and 2" }
 control = { kind = "select", options_ref = "encryption" }
 
 [[setting]]
@@ -1248,6 +1255,7 @@ group = "Streams"
 label = "Internet encryption"
 description = "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption."
 details = "When optional, unencrypted clients can connect with a console warning. Play over the internet counts as external; Tailscale counts as local."
+validate = { kind = "int_range", min = 0, max = 2, error = "wan_encryption_mode must be between 0 and 2" }
 control = { kind = "select", options_ref = "encryption" }
 caution_when = { when = { text_eq = "wan_encryption_mode", default = "1", value = "0" }, message = "Stream video is sent over the internet without encryption." }
 
@@ -1261,6 +1269,7 @@ group = "Streams"
 label = "Disconnect timeout"
 description = "How long to wait without a response from a client before ending its stream. Longer waits survive brief drops but hold sessions open longer."
 details = "Custom values range from 1000 to 300000 milliseconds."
+validate = { kind = "host" }
 control = { kind = "number", min = 1000, max = 300000, step = 1, unit = "ms", presets = [{ value = 5000, label = "5 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }, { value = 60000, label = "1 minute" }, { value = 300000, label = "5 minutes" }] }
 
 [[setting]]
@@ -1286,6 +1295,7 @@ group = "Console"
 label = "Web console access"
 description = "Controls which networks can open this console and its API. Local network is recommended; Any network exposes the console to the internet."
 details = "Local network includes private LAN addresses and Tailscale (100.64.0.0/10). With Any network and Automatic port forwarding enabled, the console port is forwarded too."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "pc", label = "This PC only" }, { value = "lan", label = "Local network" }, { value = "wan", label = "Any network" }] }
 caution_when = { when = { text_eq = "origin_web_ui_allowed", default = "lan", value = "wan" }, message = "The web console and API are reachable from the internet." }
 
@@ -1311,6 +1321,7 @@ group = "Console"
 label = "Sign-in token lifetime"
 description = "How long a console sign-in token lasts before automatic browser renewal."
 details = "Custom values range from 60 to 604800 seconds. Without Keep me signed in, sessions expire after this value or 24 hours, whichever is longer."
+validate = { kind = "host" }
 control = { kind = "number", min = 60, max = 604800, step = 1, unit = "s", presets = [{ value = 3600, label = "1 hour" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }] }
 
 [[setting]]
@@ -1323,6 +1334,7 @@ group = "Console"
 label = "Remembered sign-in duration"
 description = "How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs."
 details = "Custom values range from 60 to 31622400 seconds."
+validate = { kind = "host" }
 control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", presets = [{ value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }, { value = 2592000, label = "30 days" }, { value = 7776000, label = "90 days" }, { value = 31622400, label = "366 days" }] }
 
 [[setting]]
@@ -1466,6 +1478,7 @@ label = "Audio source"
 description = "Stream all PC sound, the launched game, or the frontmost app on each streamed display."
 details = "Reconnect to apply. Game only and Display app use stereo process capture on Windows build 20348 or newer. Display app leaves PC playback unchanged. Use separate apps on each display. If the selected app has windows on multiple displays, the stream goes silent."
 inactive_hint = "Enable Stream audio to use this setting."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "system", label = "System audio" }, { value = "game", label = "Game only (stereo)" }, { value = "display", label = "Display app (stereo)" }] }
 visible_when = { ref = "streamsAudio" }
 
@@ -1581,7 +1594,7 @@ category = "audio"
 group = "Virtual speakers"
 label = "Keep virtual speakers while paused"
 description = "Keep virtual speakers active when you disconnect mid-game so audio does not burst out of your PC speakers and games keep sound on reconnect."
-details = "Your original playback device is restored when the game closes or the session ends. After a disconnect from Desktop it is restored at once, unless a program is playing sound."
+details = "Your original playback device is restored when the game closes or the session ends. After a disconnect from Desktop it is restored within a few seconds, unless a program is playing sound."
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "toggle" }
 visible_when = { ref = "systemAudio" }
@@ -1700,6 +1713,7 @@ group = "Keyboard"
 label = "Key repeat delay"
 description = "Delay in milliseconds before a held key starts repeating. Set to 0 to disable key repeat."
 inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+validate = { kind = "int_range", min = 0, max = 60000, error = "key_repeat_delay must be between 0 and 60000" }
 control = { kind = "number", min = 0, max = 60000, step = 1, unit = "ms" }
 visible_when = { ref = "keyboardOn" }
 
@@ -1714,6 +1728,7 @@ group = "Keyboard"
 label = "Key repeat rate"
 description = "Number of repeats per second while holding a key. Decimals allowed; 0 uses the default."
 inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+validate = { kind = "host" }
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "Hz" }
 visible_when = { ref = "keyboardOn" }
 
@@ -1835,6 +1850,7 @@ label = "Mouse driver mode"
 description = "Virtual mouse emulates a real USB mouse for best game and anti-cheat compatibility. Injection uses standard Windows software input."
 details = "Automatic uses Virtual mouse when the usbip-win2 driver is installed and falls back to Injection otherwise. Can be overridden per game or device."
 inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "virtual_mouse", label = "Virtual mouse (USB)" }, { value = "injection", label = "Windows injection" }] }
 aliases = { spellings = { vmouse = "virtual_mouse", sendinput = "injection" } }
 visible_when = { ref = "mouseOn" }
@@ -1868,6 +1884,7 @@ label = "Virtual controller type"
 description = "Controller model shown to games. Automatic matches each client's physical controller; USB/IP and ViGEmBus options require their drivers."
 details = "Applies to all controllers unless overridden per device. Automatic maps PlayStation to DualSense, Nintendo to Switch Pro (or Switch 2 Pro with usbip-win2), and others to Xbox Series. DualSense (USB/IP) and Switch 2 Pro (USB/IP) require usbip-win2; Xbox 360 and DualShock 4 (ViGEmBus) require ViGEmBus installed separately. If a game drifts or misreads DualSense, try DualSense (USB/IP) or Xbox Series."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "vhf_xbox", label = "Xbox Series" }, { value = "vhf_xbox_one", label = "Xbox One" }, { value = "vhf_ds4", label = "DualShock 4" }, { value = "vhf_ds5", label = "DualSense" }, { value = "usbip_ds5", label = "DualSense (USB/IP, waveform haptics)" }, { value = "usbip_switch2", label = "Switch 2 Pro (USB/IP)" }, { value = "vhf_switch", label = "Switch Pro" }, { value = "vhf_steam", label = "Steam Controller" }, { value = "vigem_x360", label = "Xbox 360 (ViGEmBus)" }, { value = "vigem_ds4", label = "DualShock 4 (ViGEmBus)" }] }
 aliases = { spellings = { x360 = "vhf_xbox_one", ds4 = "vhf_ds4", ds5 = "vhf_ds5", vhf = "auto" } }
 visible_when = { ref = "controllerOn" }
@@ -2059,6 +2076,7 @@ group = "Controllers"
 label = "Audio haptics strength"
 description = "Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits."
 inactive_hint = "Enable Host audio-to-haptics to use this setting."
+validate = { kind = "host" }
 control = { kind = "number", min = 0, max = 200, step = 5, unit = "%" }
 visible_when = { ref = "audioHapticsOn" }
 
@@ -2087,6 +2105,7 @@ group = "Couch menu"
 label = "Couch menu triggers"
 description = "Choose which inputs can open the couch menu. Disable any trigger that conflicts with a game."
 inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "host" }
 control = { kind = "flags", options = [{ value = "controller", label = "Controller shortcut" }, { value = "keyboard", label = "Keyboard shortcut" }, { value = "touch", label = "Top-left corner hold" }] }
 visible_when = { ref = "couchMenuOn" }
 doc_summary = "Enabled input methods for opening the couch menu (controller, keyboard, touch)."
@@ -2118,6 +2137,7 @@ group = "Couch menu"
 label = "Controller hold duration"
 description = "How long to hold the controller shortcut before opening the couch menu (300 to 3000 ms)."
 inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "host" }
 control = { kind = "number", min = 300, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuOn" }
 
@@ -2132,6 +2152,7 @@ group = "Couch menu"
 label = "Corner hold duration"
 description = "How long to hold the top-left corner with touch, pen, or mouse before opening the couch menu (500 to 3000 ms)."
 inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "host" }
 control = { kind = "number", min = 500, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuOn" }
 
@@ -2146,6 +2167,7 @@ group = "Couch menu"
 label = "Keyboard shortcut"
 description = "Keyboard combination that opens the couch menu."
 inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "ctrl+alt+backspace", label = "Ctrl + Alt + Backspace" }, { value = "ctrl+alt+home", label = "Ctrl + Alt + Home" }, { value = "ctrl+alt+end", label = "Ctrl + Alt + End" }, { value = "ctrl+alt+insert", label = "Ctrl + Alt + Insert" }] }
 visible_when = { ref = "couchMenuOn" }
 doc_default = "`ctrl+alt+backspace`"
@@ -2163,6 +2185,7 @@ label = "Couch menu text size"
 description = "Size of the couch menu's text: Automatic follows the stream size, and Small, Normal and Large force a fixed step (the menu still steps down when the stream cannot fit it)."
 details = "A change applies the next time the couch menu is drawn. A per-device override applies the same way; a per-app override applies from the next stream."
 inactive_hint = "Enable Couch menu to use this setting."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "small", label = "Small" }, { value = "normal", label = "Normal" }, { value = "large", label = "Large" }] }
 visible_when = { ref = "couchMenuOn" }
 doc_summary = "Couch menu text size (`auto`, `small`, `normal` or `large`); Automatic follows the stream size."
@@ -2179,6 +2202,7 @@ label = "Steam Deck controller mode"
 description = "Automatic passes a Steam Deck through natively when Steam is running so Steam Input works, and uses a virtual controller otherwise."
 details = "Native Steam Deck passthrough requires usbip-win2 and exposes trackpads, gyro, and back grips to Steam. Without it, Rubylight falls back to a virtual controller."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "steam_deck", label = "Native Steam Deck" }, { value = "virtual_pad", label = "Virtual controller" }] }
 visible_when = { ref = "controllerOn" }
 
@@ -2194,6 +2218,7 @@ label = "Back grip L4"
 description = "Button mapped to the upper-left back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
 details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
 
@@ -2209,6 +2234,7 @@ label = "Back grip R4"
 description = "Button mapped to the upper-right back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
 details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
 
@@ -2224,6 +2250,7 @@ label = "Back grip L5"
 description = "Button mapped to the lower-left back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
 details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
 
@@ -2239,6 +2266,7 @@ label = "Back grip R5"
 description = "Button mapped to the lower-right back paddle on Steam Deck, Xbox Elite, or DualSense Edge controllers."
 details = "Standard virtual controllers lack back paddles, so paddles do nothing until mapped. Native Steam Deck passthrough keeps its own Steam Input bindings."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+validate = { kind = "select" }
 control = { kind = "select", options_ref = "gripOptions" }
 visible_when = { ref = "controllerOn" }
 
@@ -2288,6 +2316,7 @@ group = "Preset"
 label = "Stream preset"
 description = "One choice for delay against picture quality. Balanced suits most networks, and a setting you change yourself overrides the preset."
 details = "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. Workstation keeps quality presets at defaults and disables the automatic gaming pace-based frame cap for steady desktop text and UI pacing. Can be overridden per app or device."
+validate = { kind = "host" }
 control = { kind = "select", options_ref = "stream_presets" }
 aliases = { match = "dash" }
 
@@ -2302,8 +2331,9 @@ group = "Capture"
 label = "Capture method"
 description = "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display."
 details = "Automatic uses Direct driver push on Rubylight virtual displays, Windows Graphics Capture on physical displays, and falls back to Desktop Duplication if WGC stalls on exclusive fullscreen. AMD Direct Capture reads directly from Radeon drivers on connected displays. No method captures driver frame-generation frames."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "idd-push", label = "Direct driver push" }, { value = "ddx", label = "Desktop Duplication" }, { value = "wgc", label = "Windows Graphics Capture" }, { value = "amd", label = "AMD Direct Capture" }] }
-aliases = { match = "case", spellings = { dxgi = "ddx" } }
+aliases = { match = "case", spellings = { dxgi = "ddx", dda = "ddx" } }
 doc_summary = "Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). AMD Direct Capture (`amd`) reads Radeon output directly."
 
 [[setting]]
@@ -2317,8 +2347,9 @@ group = "Capture"
 label = "Capture target"
 description = "Stream the entire display or only the launched app's window."
 details = "Can be overridden per app or device. Window mode uses Windows Graphics Capture, preserves aspect ratio, and keeps input on the window. If set to show the display in the background, switching away shows the desktop after ~1 second and returns immediately when refocused."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "display", label = "Entire display" }, { value = "window", label = "App window only" }, { value = "window_focus", label = "App window (display when unfocused)" }] }
-aliases = { match = "case", spellings = { 1 = "window", app = "window", true = "window", on = "window", yes = "window", enabled = "window", focus = "window_focus" } }
+aliases = { match = "case", spellings = { 1 = "window", app = "window", true = "window", on = "window", yes = "window", enabled = "window", focus = "window_focus", 0 = "display", false = "display", off = "display", no = "display", disabled = "display" } }
 doc_summary = "Stream the whole display, only the launched app's window, or the window while focused and the display in the background (`window_focus`). See [The app's window in place of a display](#the-apps-window-in-place-of-a-display)."
 
 [[setting]]
@@ -2333,6 +2364,7 @@ label = "When app window closes"
 description = "Choose whether to show the desktop or end the stream if the captured window closes for more than 5 seconds."
 inactive_hint = "Set Capture target to one of the App window choices to use this setting."
 details = "The stream always ends when the app's process exits. If the window reopens, capture resumes automatically."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "display", label = "Show display" }, { value = "end", label = "End stream" }] }
 aliases = { match = "case", spellings = { stop = "end", quit = "end" } }
 visible_when = { ref = "streamsWindow" }
@@ -2350,6 +2382,7 @@ label = "Window capture area"
 description = "Capture the full window or crop out the title bar and borders. Games that draw custom title bars keep them."
 inactive_hint = "Set Capture target to one of the App window choices to use this setting."
 details = "Use Full window unless you play in windowed mode and want only the game area."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "full", label = "Full window" }, { value = "client", label = "Content only (no borders)" }] }
 aliases = { match = "case", spellings = { content = "client", cropped = "client" } }
 visible_when = { ref = "streamsWindow" }
@@ -2396,7 +2429,7 @@ category = "video"
 group = "Codecs"
 label = "HEVC (H.265) codec"
 description = "Allow clients to stream with HEVC (H.265) and HDR over HEVC when your GPU supports them."
-details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely. Turning it off for one device or game applies from its next stream, without a restart."
 control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
 aliases = { spellings = { "2" = "0", "3" = "0" } }
 validate = { kind = "int_range", min = 0, max = 3, error = "hevc_mode must be between 0 and 3" }
@@ -2412,7 +2445,7 @@ category = "video"
 group = "Codecs"
 label = "AV1 codec"
 description = "Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them."
-details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely. Turning it off for one device or game applies from its next stream, without a restart."
 control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
 aliases = { spellings = { "2" = "0", "3" = "0" } }
 validate = { kind = "int_range", min = 0, max = 3, error = "av1_mode must be between 0 and 3" }
@@ -2447,6 +2480,7 @@ label = "Enhancement strength"
 description = "Intensity of RTX Video enhancement (0 to 100). Set to 0 for no effect."
 details = "Maps to NVIDIA's four quality tiers: 1-25 (lightest) through 76-100 (strongest)."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+validate = { kind = "int_range", min = 0, max = 100, error = "rtx_video_intensity must be between 0 and 100" }
 control = { kind = "number", min = 0, max = 100, step = 1 }
 visible_when = { ref = "rtxVideo" }
 host_gated = "nvidia"
@@ -2464,6 +2498,7 @@ label = "Processing scale"
 description = "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce GPU load while preserving native sharpness."
 details = "Values below 100% run the model on a downsampled proxy and apply only the enhancement residual back onto the native SDR or FP16 HDR picture. Snaps to 5% steps."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+validate = { kind = "int_range", min = 50, max = 100, error = "rtx_video_scale must be between 50 and 100" }
 control = { kind = "number", min = 50, max = 100, step = 5, unit = "%" }
 visible_when = { ref = "rtxVideo" }
 host_gated = "nvidia"
@@ -2519,6 +2554,7 @@ group = "Frame pacing"
 label = "Frame pacing"
 description = "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay."
 details = "On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "arrival", label = "On arrival (lowest latency)" }, { value = "grid", label = "Fixed grid" }] }
 aliases = { match = "case", spellings = { fixed = "grid" } }
 caution_when = { when = { read_eq = "frame_pacing", default = "arrival", value = "grid" }, message = "Adds latency because frames wait for the next timer slot." }
@@ -2548,8 +2584,9 @@ override_allowed = true
 category = "video"
 group = "Frame pacing"
 label = "Static screen refresh rate"
-description = "An unchanged screen repeats at the client's stream rate, Desktop at about 30 fps after 5 seconds. With VRR, idle Desktop repeats at up to 48 fps and idle games at up to 20 fps."
-details = "Leave empty or set 0 for automatic refresh. On VRR, Desktop waits a quarter second before increasing the repeat rate from 20 to 48 fps. The stream rate always sets the upper limit. Lower rates save bandwidth. High repeat rates can delay new frames."
+description = "How often a picture that has stopped changing is sent again. Automatic starts at the stream's rate, which sharpens the picture, and slows to twice a second."
+details = "Leave empty or set 0 for Automatic. With VRR it starts at up to 48 fps, and Desktop stays there. A rate you set applies while the picture is still, up to the stream's rate, and uses more bandwidth. The frames of a running game are not repeated."
+validate = { kind = "host" }
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "fps" }
 doc_default = "Automatic"
 
@@ -2636,6 +2673,7 @@ group = "Bitrate and network"
 label = "Adaptive bitrate"
 description = "Automatically lowers video bitrate when the network cannot keep up and raises it back once stable. Inactive on healthy links."
 details = "Off keeps the requested bitrate (weak links may freeze or artifact). On reacts to unrecoverable packet loss. On + delay also reduces bitrate when network latency rises (requires Nightjar or compatible clients; reconnect to apply). Client-managed bitrate overrides this."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "on", label = "On (packet loss)" }, { value = "delay", label = "On (packet loss and latency)" }] }
 doc_default = "`on`"
 doc_summary = "Automatically lowers bitrate on congestion and restores it when stable: `off`, `on` (packet loss), or `delay` (packet loss + rising latency). See [Adaptive bitrate](#adaptive-bitrate)."
@@ -2665,6 +2703,7 @@ label = "Replay buffer length"
 description = "Seconds of recent gameplay kept in RAM for Instant replay (subject to Replay buffer memory limit). Use 30 seconds on PCs with 16 GB RAM or less."
 details = "Very high bitrates may fit fewer seconds inside the configured memory limit."
 inactive_hint = "Enable Instant replay & clips to use this setting."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "30", label = "30 seconds" }, { value = "60", label = "60 seconds" }, { value = "90", label = "90 seconds" }, { value = "120", label = "120 seconds" }] }
 visible_when = { on = "dvr_enabled", default = false }
 rust_accessor = { kind = "set_int", method = "dvr_ring_seconds", ret = "u16", allowed = [30, 60, 90, 120], doc = "`dvr_ring_seconds`: 30, 60 (the default), 90 or 120 seconds of replay buffer." }
@@ -2695,7 +2734,8 @@ group = "Stream DVR and clips"
 label = "Clips storage limit"
 description = "Maximum disk space for saved clips. When full, the oldest replay clips are deleted while manual recordings are kept."
 inactive_hint = "Enable Instant replay & clips to use this setting."
-control = { kind = "number", min = 5, max = 500, step = 1, unit = "GB" }
+validate = { kind = "int_range", min = 5, max = 500, error = "dvr_quota_gb must be between 5 and 500" }
+control = { kind = "number", min = 5, max = 500, step = 1, unit = "GiB" }
 visible_when = { on = "dvr_enabled", default = false }
 rust_accessor = { kind = "ranged_int", method = "dvr_quota_gb", ret = "u32", min = 5, max = 500, doc = "The clips quota in GiB (`dvr_quota_gb`, 5 to 500, 20 by default)." }
 
@@ -2725,6 +2765,7 @@ group = "Encoder"
 label = "Video encoder"
 description = "Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync)."
 details = "Automatic picks the native encoder of the chosen or only GPU, preferring AMD AMF or NVIDIA NVENC over Intel Quick Sync on hybrid PCs. Intel Quick Sync uses native hardware encoding (not FFmpeg) with D3D11 and 4:2:0; its codecs are determined by the GPU probe. PyroWave uses its own encoder. Streams fail visibly rather than falling back silently."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "amf", label = "AMD AMF" }, { value = "nvenc", label = "NVIDIA NVENC" }, { value = "qsv", label = "Intel Quick Sync" }, { value = "pyrowave", label = "PyroWave (auto for other codecs)" }] }
 aliases = { spellings = { amdvce = "amf", amdvce_experimental = "amf", amdvce_ffmpeg = "amf", amdvce_legacy = "amf", nvenc_experimental = "nvenc", nvenc_legacy = "nvenc", quicksync = "qsv" } }
 
@@ -2768,7 +2809,7 @@ category = "encoders"
 group = "Encoder"
 label = "High GPU priority for capture"
 description = "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed."
-details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate."
+details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate."
 control = { kind = "toggle" }
 
 [[setting]]
@@ -2783,6 +2824,7 @@ label = "Static area sharpening"
 description = "Allocates more bitrate to static text and HUDs and less to motion. Increases scene-cut frame sizes; best for text-heavy desktop work."
 details = "Works on H.264, HEVC, and AV1 when supported by the GPU. Static and center mode also prioritizes the middle of the screen and cursor. Scene cuts can roughly double in size."
 inactive_hint = "Applies when AMD AMF or NVIDIA NVENC encodes, as Automatic does on AMD and NVIDIA graphics cards."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "static", label = "Static areas" }, { value = "centre", label = "Static areas and center" }] }
 aliases = { match = "case", spellings = { center = "centre" } }
 visible_when = { any = [{ ref = "amf" }, { ref = "nvenc" }] }
@@ -2817,6 +2859,7 @@ label = "Quality preset"
 description = "Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1."
 details = "Balanced matched Speed in 4K60 benchmarks, while Quality added ~1 ms on HEVC and ~12 ms on AV1. Driver default follows the encoding profile."
 inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "speed", label = "Speed" }, { value = "balanced", label = "Balanced" }, { value = "quality", label = "Quality" }, { value = "auto", label = "Driver default" }] }
 visible_when = { ref = "amf" }
 caution_when = { when = { read_eq = "amd_quality", default = "speed", value = "quality" }, message = "Adds encode latency at 4K (especially on AV1) compared to Speed." }
@@ -2851,6 +2894,7 @@ label = "Peak bitrate multiplier"
 description = "An unsupported peak can prevent streaming. Allow a higher bitrate for busy scenes only if your network has room for bursts."
 details = "Driver default leaves the peak unchanged. The maximum size of a single recovery frame is a separate setting."
 inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "0", label = "Driver default" }, { value = "1", label = "1× stream bitrate" }, { value = "1.5", label = "1.5× stream bitrate" }, { value = "2", label = "2× stream bitrate" }] }
 visible_when = { ref = "amf" }
 
@@ -2867,6 +2911,7 @@ label = "Rate-control buffer (VBV)"
 description = "An unsupported buffer size can prevent streaming. A smaller buffer reduces bitrate spikes at the cost of picture quality."
 details = "Each frame represents one frame’s share of the requested bitrate. Driver default leaves the buffer size unchanged."
 inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "0", label = "Driver default" }, { value = "0.5", label = "Half a frame" }, { value = "1", label = "One frame" }, { value = "2", label = "Two frames" }] }
 visible_when = { ref = "amf" }
 
@@ -2883,6 +2928,7 @@ label = "Max frame size"
 description = "Limit the size of individual frames, including recovery keyframes. Tighter limits reduce bursts and can soften busy scenes."
 details = "Automatic scales with network pacing (2x-8x frame budget) while staying within Moonlight's 4-block FEC limit. 0 uses the driver default. Unsupported caps warn and continue."
 inactive_hint = "Applies when encoding with AMD AMF."
+validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic (follow network)" }, { value = "0", label = "Driver default" }, { value = "1", label = "1× frame budget" }, { value = "2", label = "2× frame budget" }, { value = "4", label = "4× frame budget" }, { value = "8", label = "8× frame budget" }] }
 visible_when = { ref = "amf" }
 caution_when = { when = { read_eq = "amd_max_frame_size", default = "auto", value = "0" }, message = "Uncapped keyframes can exceed error correction limits and break the picture on packet loss." }
@@ -3113,6 +3159,7 @@ label = "Quality preset"
 description = "Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest."
 details = "Rubylight automatically uses a faster preset if frames would miss the frame rate."
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
+validate = { kind = "int_range", min = 1, max = 7, error = "nvenc_preset must be between 1 and 7" }
 control = { kind = "select", options = [{ value = "1", label = "P1 (fastest)" }, { value = "2", label = "P2" }, { value = "3", label = "P3" }, { value = "4", label = "P4" }, { value = "5", label = "P5" }, { value = "6", label = "P6" }, { value = "7", label = "P7 (slowest)" }] }
 visible_when = { ref = "nvenc" }
 
@@ -3440,6 +3487,7 @@ group = "Streamed display"
 label = "Virtual display"
 description = "Stream a virtual screen in your device's resolution and refresh rate instead of one of this PC's monitors."
 details = "Automatic creates one virtual display per device on Windows 11 23H2+ and uses a physical monitor on older Windows. Shared uses a single virtual screen for all clients. Headless PCs with no active monitors always use a virtual display."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "", label = "Automatic (per device on Win 11 23H2+)" }, { value = "disabled", label = "Off (use physical monitor)" }, { value = "per_client", label = "One per device" }, { value = "shared", label = "Shared across devices" }] }
 
 [[setting]]
@@ -3453,6 +3501,7 @@ group = "Streamed display"
 label = "Monitor layout while streaming"
 description = "Exclusive turns physical monitors off during the stream so games open on the virtual display. Extend keeps your monitors on."
 details = "Games launch on the primary display. Isolate places the virtual display away from physical monitors so the mouse cannot drift onto it. Remote Monitor streams always keep physical monitors active."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "exclusive", label = "Exclusive (monitors off)" }, { value = "extended", label = "Extend (keep PC primary)" }, { value = "extended_primary", label = "Extend (make stream primary)" }, { value = "extended_isolated", label = "Isolate (keep PC primary)" }, { value = "extended_primary_isolated", label = "Isolate (make stream primary)" }] }
 aliases = { match = "dash", spellings = { ensure_active = "extended", ensure_primary = "extended_primary", ensure_only_display = "exclusive" } }
 
@@ -3466,7 +3515,8 @@ category = "display"
 group = "Streamed display"
 label = "Virtual display scaling"
 description = "Windows text and app scaling for virtual displays. Client display scaling requests take priority (set Nightjar to \"PC's own\" to use this)."
-details = "Keep uses Windows' remembered scale. Recommended picks a scale for the resolution (e.g., 125% at 1080p). Client display scaling requests take priority. Choosing a scale Windows does not support at that resolution prevents streams from starting. Does not affect physical monitors."
+details = "Keep uses Windows' remembered scale. Recommended picks a scale for the resolution (e.g., 125% at 1080p). Client display scaling requests take priority. Choosing a scale Windows does not support at that resolution prevents streams from starting. A physical monitor keeps its own scale unless you set one for a single device."
+validate = { kind = "select" }
 control = { kind = "select", options_ref = "scales" }
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
@@ -3515,6 +3565,7 @@ group = "Streamed display"
 label = "Physical monitor action"
 description = "Controls how Rubylight adjusts physical monitors when streaming one directly. Changes revert when the stream ends."
 details = "Verify only fails if the chosen monitor is off. Turn on enables it; Make primary moves the taskbar there; Only display disables other monitors. Do nothing skips monitor, resolution, refresh, and HDR changes."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "verify_only", label = "Verify monitor is on" }, { value = "ensure_active", label = "Turn monitor on" }, { value = "ensure_primary", label = "Turn on and make primary" }, { value = "ensure_only_display", label = "Turn on and disable others" }, { value = "disabled", label = "Do nothing" }] }
 caution_when = { when = { read_eq = "dd_configuration_option", default = "verify_only", value = "ensure_only_display" }, message = "Other physical monitors will turn off while streaming a physical monitor." }
 
@@ -3529,6 +3580,7 @@ group = "Resolution and refresh rate"
 label = "Display resolution"
 description = "Match device switches the streamed display to the device's resolution and restores it afterward."
 details = "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Match device" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed resolution" }], fixed = { value = "manual", key = "dd_manual_resolution" } }
 
 [[setting]]
@@ -3560,6 +3612,7 @@ group = "Resolution and refresh rate"
 label = "Display refresh rate"
 description = "Match stream sets the streamed display to the client's requested FPS and restores it afterward."
 details = "Highest available and Keep current apply to physical monitors only. Virtual displays follow Virtual display refresh rate under Frame limiter."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "prefer_highest", label = "Highest available" }, { value = "disabled", label = "Keep current" }, { value = "manual", label = "Fixed refresh rate" }], fixed = { value = "manual", key = "dd_manual_refresh_rate" } }
 
 [[setting]]
@@ -3575,6 +3628,7 @@ description = "Required when Display refresh rate is set to Fixed refresh rate (
 details = "Range 1 to 1000 Hz (up to 3 decimals). Overrides automatic high-Hz virtual display refresh. Physical monitors lacking this rate keep their current refresh."
 inactive_hint = "Set Display refresh rate to Fixed refresh rate to use this setting."
 part_of = "dd_refresh_rate_option"
+validate = { kind = "host" }
 control = { kind = "number", min = 1, max = 1000, step = 0.001, unit = "Hz" }
 visible_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = "manual" }
 required_when = { read_eq = "dd_refresh_rate_option", default = "auto", value = "manual" }
@@ -3591,6 +3645,7 @@ group = "After a stream"
 label = "On device disconnect"
 description = "Restore displays puts your monitors back after the restore delay. Keep while paused leaves the virtual display active for quick reconnects."
 details = "With Keep while paused, Exclusive layouts still restore monitors after the restore delay unless Keep monitors off while paused is enabled."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "restore", label = "Restore after delay" }, { value = "keep_while_paused", label = "Keep while paused" }] }
 doc_default = "`restore`"
 doc_summary = "Restore displays after the delay (`restore`) or keep the stream display active while paused (`keep_while_paused`)."
@@ -3605,7 +3660,8 @@ category = "display"
 group = "After a stream"
 label = "Display restore delay"
 description = "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker."
-details = "Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay."
+details = "Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay. The longest is 30 days."
+validate = { kind = "host" }
 control = { kind = "number", min = 0, step = 100, unit = "ms", presets = [{ value = 0, label = "Right away" }, { value = 1000, label = "1 second" }, { value = 3000, label = "3 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }] }
 
 [[setting]]
@@ -3620,6 +3676,7 @@ label = "Paused display timeout"
 description = "How long to keep a disconnected device's virtual display alive while its app stays running, before restoring monitors."
 details = "Custom values are in seconds (0 keeps it until the app exits). Exclusive layouts still use Display restore delay unless Keep monitors off while paused is on."
 inactive_hint = "Set On device disconnect to Keep while paused to use this setting."
+validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "dd_paused_virtual_display_timeout_secs must be 0 or more" }
 control = { kind = "number", min = 0, step = 1, unit = "s", presets = [{ value = 600, label = "10 minutes" }, { value = 1800, label = "30 minutes" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 0, label = "Until the app closes" }] }
 visible_when = { read_eq = "dd_disconnect_behavior", default = "restore", value = "keep_while_paused" }
 doc_summary = "Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits)."
@@ -3643,7 +3700,6 @@ key = "dd_snapshot_exclude_devices"
 part = "display_screen"
 type = "list"
 default = []
-override_allowed = true
 advanced = true
 category = "display"
 group = "After a stream"
@@ -3657,7 +3713,6 @@ key = "dd_snapshot_restore_hotkey"
 part = "display_screen"
 type = "string"
 default = ""
-override_allowed = true
 category = "display"
 group = "After a stream"
 label = "Emergency restore hotkey"
@@ -3670,7 +3725,6 @@ key = "dd_snapshot_restore_hotkey_modifiers"
 part = "display_screen"
 type = "string"
 default = "ctrl+alt+shift"
-override_allowed = true
 category = "display"
 group = "After a stream"
 label = "Restore hotkey modifiers"
@@ -3700,6 +3754,7 @@ group = "Remote monitors"
 label = "Remove remote monitor"
 description = "Choose when to remove a remote monitor from Windows: never, when the stream ends, or immediately on disconnect."
 details = "When stream ends allows brief resumes without leaving stray displays behind. Never keeps the monitor in Windows so the device can resume where it was."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "never", label = "Never" }, { value = "stream_end", label = "When stream ends" }, { value = "disconnect", label = "On disconnect" }] }
 doc_default = "`never`"
 rust_accessor = { kind = "enum_ci", method = "remove_remote_monitor", ret = "RemoveRemoteMonitor", variants = [["never", "RemoveRemoteMonitor::Never"], ["stream_end", "RemoveRemoteMonitor::StreamEnd"], ["disconnect", "RemoveRemoteMonitor::Disconnect"]], doc = "When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`." }
@@ -3738,6 +3793,7 @@ group = "Frame limiter"
 label = "Frame limiter"
 description = "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only."
 details = "Requires RTSS. In Automatic mode, capping turns off if the display refresh is below 1.5x the cap to avoid periodic stutter."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic (virtual displays)" }, { value = "always", label = "Always (physical and virtual)" }, { value = "off", label = "Off (never use RTSS)" }] }
 aliases = { match = "letters", spellings = { true = "always", 1 = "always", yes = "always", on = "always", enabled = "always", enable = "always", false = "off", 0 = "off", no = "off", disabled = "off", disable = "off", none = "off", automatic = "auto" } }
 
@@ -3751,6 +3807,7 @@ category = "frame-limiting"
 group = "Frame limiter"
 label = "Custom FPS cap"
 description = "Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94)."
+validate = { kind = "host" }
 control = { kind = "number", min = 0, max = 1000, step = 0.001, unit = "fps" }
 
 [[setting]]
@@ -3765,6 +3822,7 @@ label = "Virtual display refresh rate"
 description = "Runs the virtual display at a multiple of the stream rate or a fixed ceiling for smoother pacing. Leave on 2× unless tuning frame pacing; use Off to match the stream rate."
 doc_summary = "Virtual display refresh mode: `legacy` (2× stream rate, default), `enabled` (4×), `480hz` (fixed 480 Hz), `vrr` (fixed 1000 Hz), or `disabled` (match stream rate and turn off automatic FPS capping). Arbitrary Hz values such as `120hz` are unsupported; use `disabled` to match the stream rate or `legacy` for 2×."
 details = "All choices except Off cap the frame rate when Frame limiter is set to Automatic, and use 1000 Hz for VRR devices. Falls back to the highest supported rate if a mode is rejected."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "legacy", label = "2× stream rate" }, { value = "enabled", label = "4× stream rate" }, { value = "480hz", label = "480 Hz" }, { value = "vrr", label = "1000 Hz" }, { value = "disabled", label = "Off (match stream rate)" }] }
 aliases = { match = "letters", spellings = { 0 = "disabled", 1 = "enabled", 480 = "480hz", 1000 = "vrr", 2x = "legacy", fixed-2x = "legacy", 8x = "480hz", fixed-480hz = "480hz", enable = "enabled", true = "enabled", yes = "enabled", on = "enabled", smooth = "enabled", smoother = "enabled", fixed-1000hz = "vrr", 1000hz = "vrr", disable = "disabled", false = "disabled", no = "disabled", off = "disabled" } }
 
@@ -3790,8 +3848,9 @@ group = "RTSS"
 label = "RTSS sync mode"
 description = "Timing mode used by RTSS when capping FPS. Automatic picks the optimal mode for virtual displays and frame-generation games; choosing a specific mode overrides it."
 details = "Automatic uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Any explicit choice here or in a device/game override takes precedence."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "async", label = "Asynchronous" }, { value = "front edge sync", label = "Front edge sync" }, { value = "back edge sync", label = "Back edge sync" }, { value = "nvidia reflex", label = "NVIDIA Reflex (NVIDIA only)" }] }
-aliases = { match = "letters" }
+aliases = { match = "letters", spellings = { reflex = "nvidia reflex" } }
 caution_when = { ref = "rtssReflexCaution" }
 doc_summary = "RTSS frame-limiting timing mode (`auto` picks NVIDIA Reflex on NVIDIA virtual displays, Front edge sync on other virtual displays, and Asynchronous on physical displays; explicit choices override it)."
 
@@ -3806,6 +3865,7 @@ group = "HDR"
 label = "Windows HDR mode"
 description = "Match stream automatically toggles Windows HDR on for HDR streams and restores it afterward. Force on/off for misbehaving games or devices."
 details = "Force on/off changes the PC display only; stream format still follows the client. Do not change skips HDR switching. Displays stay in SDR while RTX HDR is active."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Match stream" }, { value = "force_on", label = "Always on" }, { value = "force_off", label = "Always off" }, { value = "disabled", label = "Do not change" }] }
 doc_summary = "Controls Windows HDR switching on the streamed display: `auto` (match stream), `force_on`, `force_off`, or `disabled` (do not change)."
 
@@ -3995,7 +4055,7 @@ category = "library"
 group = "App behavior"
 label = "App shutdown timeout"
 description = "Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately."
-details = "Range 0 to 300 seconds. Applies to manual quits for apps without a custom shutdown timeout; see Game exit grace delay for games exiting on their own."
+details = "Range 0 to 300 seconds. Takes effect on the next app launch. Applies to manual quits for apps without a custom shutdown timeout; see Game exit grace delay for games exiting on their own."
 control = { kind = "number", min = 0, max = 300, step = 1, unit = "s" }
 caution_when = { when = { str_trim_eq = "exit_timeout", default = "", value = "0" }, message = "Apps will be force-closed immediately without time to save or shut down." }
 validate = { kind = "int_range", min = 0, max = 300, error = "exit_timeout must be between 0 and 300" }
@@ -4010,7 +4070,7 @@ category = "library"
 group = "App behavior"
 label = "Game exit grace delay"
 description = "Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately."
-details = "Range 0 to 60 seconds. Keeps the stream open if a launcher hands off to a game or a game restarts itself; raise it if streams end while a game restarts."
+details = "Range 0 to 60 seconds. Takes effect on the next app launch. Keeps the stream open if a launcher hands off to a game or a game restarts itself; raise it if streams end while a game restarts."
 control = { kind = "number", min = 0, max = 60, step = 1, unit = "s" }
 rust_accessor = { kind = "clamped_int", method = "game_exit_grace_secs", ret = "u64", min = 0, max = 60, doc = "Seconds to wait after a tracked game exits on its own before ending the stream (clamped to 0..=60, 5 by default)." }
 validate = { kind = "int_range", min = 0, max = 60, error = "game_exit_grace_secs must be between 0 and 60" }
@@ -4025,6 +4085,7 @@ group = "App behavior"
 label = "Quick Suspend"
 description = "Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected."
 details = "Pauses only the game's own processes via the stream menu or web console and resumes on reconnect or session end. Leave off for online multiplayer games."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "manual", label = "Allow from devices" }] }
 rust_accessor = { kind = "enum_ci", method = "quick_suspend", ret = "QuickSuspendMode", variants = [["off", "QuickSuspendMode::Off"], ["manual", "QuickSuspendMode::Manual"]], doc = "Quick Suspend: `off` (default) or `manual`, a device pauses the running game until it is resumed." }
 
@@ -4128,6 +4189,7 @@ group = "Library sync"
 label = "Recent games max age"
 description = "Only import games played within this many days. Set to 0 to include all games regardless of last played date."
 inactive_hint = "Turn off Sync all installed games to use this setting."
+validate = { kind = "int_range", min = 0, max = 3650, error = "library_recent_max_age_days must be between 0 and 3650" }
 control = { kind = "number", min = 0, max = 3650, step = 1, unit = "days" }
 visible_when = { ref = "recent" }
 
@@ -4428,6 +4490,7 @@ group = "Playnite"
 label = "Remove unplayed after (days)"
 description = "Automatically remove synced Playnite apps that are not played within this many days. Set to 0 to keep indefinitely."
 inactive_hint = "Enable Playnite integration and Auto-sync libraries to use this setting."
+validate = { kind = "int_range", min = 0, max = 3650, error = "playnite_autosync_delete_after_days must be between 0 and 3650" }
 control = { kind = "number", min = 0, max = 3650, step = 1, unit = "days" }
 visible_when = { ref = "playniteSync" }
 
@@ -4530,6 +4593,7 @@ group = "Play together"
 label = "When another device joins the running game"
 description = "Ask the player lets you approve each guest during the game. Off lets paired devices join as usual."
 details = "The player has 45 seconds to answer on their device or in this console, then the guest is refused. Guests share video and audio with their own controller and permissions."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off (join normally)" }, { value = "ask", label = "Ask the player" }, { value = "allow", label = "Let in without asking" }] }
 caution_when = { when = { str_trim_eq = "guest_join", default = "", value = "allow" }, message = "Other paired devices can join your active game as guests without asking." }
 doc_summary = "Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`)."
@@ -4545,6 +4609,7 @@ label = "Default guest permissions"
 description = "Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows."
 inactive_hint = "Choose Ask the player or Let in without asking under When another device joins the running game."
 details = "View only shares video and audio. Controller adds a separate player gamepad. Full input also allows keyboard, mouse, clipboard, USB, and microphone."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "view", label = "View only" }, { value = "controller", label = "Controller only" }, { value = "controller-keyboard-mouse", label = "Controller, keyboard, and mouse" }] }
 visible_when = { str_trim_neq = "guest_join", default = "off", value = "off" }
 
@@ -4575,6 +4640,7 @@ group = "Mouse, pen and touch"
 label = "Touch input mode"
 description = "Send client touch input directly to Windows, or emulate a mouse or trackpad for games that lack touch support. Requires Native pen and touch."
 details = "Mouse mode moves the cursor and holds left-click on touch. Trackpad mode swipes to move and taps to click. Ignored when Native pen and touch is off."
+validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "client", label = "Native touch" }, { value = "mouse", label = "Mouse" }, { value = "trackpad", label = "Trackpad" }] }
 rust_accessor = { kind = "enum_ci", method = "touch_mode", ret = "TouchMode", variants = [["client", "TouchMode::Client"], ["mouse", "TouchMode::Mouse"], ["trackpad", "TouchMode::Trackpad"]], doc = "`touch_mode`: `client` (the default), `mouse` or `trackpad`." }
 
@@ -4589,7 +4655,7 @@ settings_30_default = "100"
 category = "input"
 group = "Mouse, pen and touch"
 label = "Touch sensitivity"
-description = "Pointer and two-finger scroll speed percentage in Trackpad touch mode."
+description = "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode."
 inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
 control = { kind = "number", min = 25, max = 400, step = 1, unit = "%" }
 validate = { kind = "int_range", min = 25, max = 400, error = "touch_sensitivity must be between 25 and 400" }
@@ -4655,6 +4721,7 @@ group = "Streamed display"
 label = "Display rotation"
 description = "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming."
 details = "Creates portrait/landscape virtual displays automatically or rotates physical monitors (requires Windows Graphics Capture while rotated)."
+validate = { kind = "select" }
 control = { kind = "select", fixed = { value = "manual", key = "dd_manual_rotation" }, options_ref = "adjust" }
 rust_accessor = { kind = "enum_ci", method = "dd_rotation_option", ret = "DisplayAdjust", variants = [["disabled", "DisplayAdjust::Disabled"], ["auto", "DisplayAdjust::Auto"], ["manual", "DisplayAdjust::Manual"]], doc = "`dd_rotation_option`: `disabled` (the default), `auto` or `manual`." }
 
@@ -4672,6 +4739,7 @@ label = "Fixed rotation angle"
 description = "Clockwise rotation angle applied to the streamed display when Display rotation is set to Choose below."
 inactive_hint = "Set Display rotation to Choose below to use this setting."
 part_of = "dd_rotation_option"
+validate = { kind = "host" }
 control = { kind = "select", options_ref = "rotations" }
 visible_when = { str_trim_eq = "dd_rotation_option", default = "", value = "manual" }
 rust_accessor = { kind = "set_int", method = "dd_manual_rotation", ret = "u16", allowed = [0, 90, 180, 270], doc = "`dd_manual_rotation`: 0 (the default), 90, 180 or 270 degrees clockwise." }
@@ -4688,6 +4756,7 @@ group = "Play together"
 label = "Background game mode"
 description = "How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version."
 details = "Applies to the next background launch. Co-op games always use the helper. Background gaming grants no access to the Work desktop."
+validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "workstation", label = "Workstation" }, { value = "coop_helper", label = "Co-op helper" }] }
 
 [[setting]]

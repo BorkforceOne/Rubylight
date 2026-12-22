@@ -813,7 +813,7 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
 }
 
 /// Its connection to usbip-win2 breaks mid-stream: Windows unplugged the pad, and the controller
-/// did nothing until it arrived again.
+/// did nothing until the driver attached it again half a minute later.
 #[test]
 fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -872,17 +872,69 @@ fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
     assert_eq!(asked.load(Ordering::SeqCst), 1, "asked to attach it again");
     pads.finish_attaches().unwrap();
 
-    // Attached again, and lost again: like a failed attach until the controller arrives again.
-    pads.deck_failed.clear();
-    pads.retire_vhf_for_usbip(0);
-    pads.decks.insert(0, unlinked());
-    pads.replace_unlinked_usb_pads(check(2)).unwrap();
-    pads.replace_unlinked_usb_pads(check(3)).unwrap();
-    assert!(!pads.decks.contains_key(&0));
-    assert!(pads.deck_failed.contains(&0) && pads.active.contains_key(&0));
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    let lose_again = |pads: &mut Gamepads, at: u32| {
+        pads.deck_failed.clear();
+        pads.retire_vhf_for_usbip(0);
+        pads.decks.insert(0, unlinked());
+        pads.replace_unlinked_usb_pads(check(at - 1)).unwrap();
+        pads.replace_unlinked_usb_pads(check(at)).unwrap();
+        assert!(!pads.decks.contains_key(&0) && pads.active.contains_key(&0));
+    };
+    // Attached again, and lost again much later: that is no reason to give it up.
+    let span = super::super::gamepad_thread::LOST_SPAN.as_secs() as u32;
+    lose_again(&mut pads, 1 + span);
+    assert!(pads.deck_failed.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !pads.attach_ready() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "attached again as before");
+    pads.finish_attaches().unwrap();
+    // Soon after: like a failed attach until the controller arrives again.
+    lose_again(&mut pads, 2 * span);
+    assert!(pads.deck_failed.contains(&0));
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
     assert!(pads.decks.contains_key(&1), "a linked pad is left alone");
     pads.wait_detach(None);
+}
+
+/// usbip.exe may take 15 seconds, likeliest just after it lost a pad. The client's other
+/// controllers stood still meanwhile.
+#[test]
+fn a_lost_usb_pad_is_replaced_without_waiting_for_its_detach() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.test_attach_hook = Some(std::sync::Arc::new(|_, _| {
+        anyhow::bail!("no usbip-win2 in a test")
+    }));
+    let deck = butterpollo_input_policy::input_policy::CTYPE_STEAM;
+    pads.arrivals.insert(0, (deck, 0x608));
+    let detached = std::sync::Arc::new(AtomicBool::new(false));
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let lost = steam_deck_pad::DeckPad::unlinked(Slot::reserve().unwrap()).on_detach({
+        let detached = std::sync::Arc::clone(&detached);
+        move || {
+            let _ = released.recv_timeout(Duration::from_secs(10));
+            detached.store(true, Ordering::SeqCst);
+        }
+    });
+    pads.decks.insert(0, lost);
+
+    let start = Instant::now();
+    pads.replace_unlinked_usb_pads(start).unwrap();
+    pads.replace_unlinked_usb_pads(start + attach::USB_CHECK)
+        .unwrap();
+    assert!(!pads.decks.contains_key(&0) && pads.active.contains_key(&0));
+    pads.apply(&state(0, 1)).unwrap();
+    assert!(
+        !detached.load(Ordering::SeqCst),
+        "neither the new pad nor the next input waited for it"
+    );
+    drop(release);
+    pads.wait_detach(None);
+    assert!(detached.load(Ordering::SeqCst), "teardown does wait");
 }
 
 /// Clients report the battery after the arrival and then only when it changes. A pad made after

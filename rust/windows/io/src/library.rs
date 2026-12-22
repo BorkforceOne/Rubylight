@@ -11,7 +11,7 @@ use std::{
 };
 
 mod launchers;
-mod registry;
+pub(crate) mod registry;
 mod store;
 
 #[cfg(test)]

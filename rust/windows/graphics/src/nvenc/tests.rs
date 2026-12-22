@@ -145,6 +145,20 @@ impl Fence for FakeFence {
 // inside the owning `Session`'s pending slots until after `nvEncUnlockBitstream`.
 unsafe impl Send for Driver {}
 
+/// Makes this thread's driver a D3D12 one that writes no picture on its own:
+/// the output fence for its session, and the call that lets the fence reach a
+/// value, from any thread.
+pub(super) fn held_d3d12_fence() -> (Rc<dyn Fence>, impl FnOnce(u64) + Send + 'static) {
+    state(|d| {
+        d.d3d12 = true;
+        d.hold_fence = true;
+    });
+    let driver = current_driver();
+    (Rc::new(FakeFence), move |value| {
+        driver.lock().unwrap().fence = value;
+    })
+}
+
 struct FakeHandle {
     api: ApiVersion,
     driver: Arc<Mutex<Driver>>,

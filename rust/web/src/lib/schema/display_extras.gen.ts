@@ -70,7 +70,7 @@ export const settings: Setting[] = [
     category: 'frame-limiting',
     group: 'RTSS',
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'async', label: 'Asynchronous' }, { value: 'front edge sync', label: 'Front edge sync' }, { value: 'back edge sync', label: 'Back edge sync' }, { value: 'nvidia reflex', label: 'NVIDIA Reflex (NVIDIA only)' }] },
-    aliases: { match: 'letters' },
+    aliases: { match: 'letters', spellings: { reflex: 'nvidia reflex' } },
     default: 'auto',
     cautionWhen: rtssReflexCaution,
   },

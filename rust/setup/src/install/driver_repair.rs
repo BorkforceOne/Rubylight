@@ -11,7 +11,9 @@
 //! gamepad driver's is under `gamepad`. The service reads `declined`; keep
 //! the two in step.
 use super::{
-    drivers::{DriverStepOutcome, display_step_outcome, driver_lock, gamepad_step_outcome},
+    drivers::{
+        DriverStepOutcome, display_step_outcome, driver_lock, gamepad_step_outcome, turned_off_text,
+    },
     probe, profile,
     side_by_side::{ensure_idle_positive, serverinfo},
 };
@@ -201,11 +203,15 @@ pub struct DriverRepair {
     /// them (the virtual display driver below IddCx 1.10). Reported as a
     /// skip, never counted as repaired.
     pub skipped: Vec<Driver>,
+    /// Drivers left alone because their device is turned off in Device
+    /// Manager. A skip too.
+    pub turned_off: Vec<Driver>,
 }
 impl DriverRepair {
     /// What a person who asked is told.
     pub fn text(&self) -> String {
-        let mut text = match (self.repaired.as_slice(), self.skipped.is_empty()) {
+        let none_skipped = self.skipped.is_empty() && self.turned_off.is_empty();
+        let mut text = match (self.repaired.as_slice(), none_skipped) {
             ([], false) => "No driver was set up again.".to_owned(),
             ([], true) => {
                 "No driver was set up again: a driver left out at install stays out.".to_owned()
@@ -218,6 +224,10 @@ impl DriverRepair {
                 " The {} driver was skipped: Windows does not support it, so streams use a physical display.",
                 driver.name()
             ));
+        }
+        for driver in &self.turned_off {
+            text.push(' ');
+            text.push_str(&turned_off_text(*driver));
         }
         if self.restart {
             text.push_str(" Windows must restart to finish.");
@@ -372,6 +382,7 @@ pub(super) fn run_repair_steps(
     let mut recorded_any = false;
     let mut repaired = Vec::new();
     let mut skipped = Vec::new();
+    let mut turned_off = Vec::new();
     // A repair never installs an optional USB/IP driver.
     for driver in due {
         let before = notes.len();
@@ -386,6 +397,8 @@ pub(super) fn run_repair_steps(
             // display driver): the step's note already says why, and a
             // skip is not a failure to retry within the day either.
             skipped.push(*driver);
+        } else if outcome.turned_off {
+            turned_off.push(*driver);
         } else {
             failed.extend_from_slice(step_notes(&notes, before, outcome.own_notes));
         }
@@ -404,6 +417,7 @@ pub(super) fn run_repair_steps(
         restart,
         repaired,
         skipped,
+        turned_off,
     })
 }
 /// Another setup holds the driver lock. It restarts the service when done and

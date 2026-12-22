@@ -41,6 +41,8 @@ pub struct Stats {
     pub pipeline_console: std::sync::Mutex<butterpollo_media_policy::pipeline_rates::Sampler>,
     /// Socket read to injected for ENet input passes, for the `stream timings` line.
     pub input_latency: std::sync::Mutex<butterpollo_input_policy::input_latency::InputLatency>,
+    /// The control worker's longest pass and the longest input driver calls, for the same line.
+    pub control_stalls: butterpollo_input_policy::input_latency::ControlStalls,
     /// Last admitted client input timestamp per kind, lock-free for `GET /api/rtsp/sessions`.
     pub last_input: LastInput,
 }
@@ -394,9 +396,15 @@ impl<P, A> Session<P, A> {
             .as_ref()
             .map(butterpollo_media_policy::pipeline_rates::PipelineRates::from)
     }
-    pub fn info(&self) -> serde_json::Value {
+    /// Everything wrong with this stream now: its own warnings and those of the capture it
+    /// shows, which another stream of the same display may share.
+    pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = self.launch.warnings.snapshot();
         warnings.extend(self.capture_warnings.read().unwrap().snapshot());
+        warnings
+    }
+    pub fn info(&self) -> serde_json::Value {
+        let warnings = self.warnings();
         // The size and rate the stream runs at: the negotiated ones until the
         // client switches modes (0x5532). The rate is the one encoded, which
         // `limit_framerate` takes from the launch request; the stream

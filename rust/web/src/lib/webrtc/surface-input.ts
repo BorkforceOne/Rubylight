@@ -4,6 +4,7 @@
  */
 import {
   buttonChanges,
+  buttonMessage,
   exitPointerLock,
   keyMessage,
   moveMessage,
@@ -14,6 +15,7 @@ import {
   type CachedRect,
   type InputMessage,
 } from './input';
+import { Trackpad } from './trackpad';
 
 export interface TargetSize {
   width: number;
@@ -38,6 +40,8 @@ export interface SurfaceInputOptions {
   setPointerLockPref: (value: boolean) => void;
   getPointerLocked: () => boolean;
   setPointerLocked: (value: boolean) => void;
+  /** Whether fingers on the picture work as on a touchpad instead of each being the mouse where it is. */
+  getTrackpad?: () => boolean;
   /** Optional gate on enabling pointer lock (e.g. guest typing permission). */
   canLock?: () => boolean;
   /** Called right after pointer lock is acquired on `surface`. */
@@ -90,7 +94,15 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   let lastTargetH = -1;
   let cachedShown: TargetSize = size;
 
+  const trackpad = new Trackpad({
+    move: (dx, dy) => opts.getStream()?.send(moveMessage(dx, dy)),
+    scroll: (dx, dy) => opts.getStream()?.send(wheelInput.message(dx, dy, 0)),
+    button: (button, down) => opts.getStream()?.send(buttonMessage(button, down)),
+  });
+
   function pressed(mask: number) {
+    // The browser took the finger away (`pointercancel`).
+    if (mask === 0) trackpad.cancel();
     if (buttons === mask) return;
     const stream = opts.getStream();
     for (const change of buttonChanges(buttons, mask)) stream?.send(change);
@@ -177,6 +189,7 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     if (raw && event.pointerType !== 'mouse') return;
     const video = opts.getVideo();
     if (!opts.isActive() || !video) return;
+    if (event.pointerType === 'touch' && opts.getTrackpad?.()) return touchpad(event);
     // The first finger is the mouse. Each finger reports its own place and press, so a second one
     // would pull the pointer away from a drag and, lifted, let go of it.
     if (event.pointerType === 'touch' && !event.isPrimary) return;
@@ -229,6 +242,20 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     if (!raw && buttons !== event.buttons) pressed(event.buttons);
   }
 
+  /** A finger while the picture is a touchpad. */
+  function touchpad(event: PointerEvent) {
+    const surface = opts.getSurface();
+    if (event.type === 'pointerdown') {
+      event.preventDefault();
+      opts.onPointerDown?.(event);
+      surface?.focus();
+      surface?.setPointerCapture(event.pointerId);
+      trackpad.down(event.pointerId, event.clientX, event.clientY, event.timeStamp, event.isPrimary);
+    } else if (document.activeElement !== surface) return;
+    else if (event.type === 'pointermove') trackpad.move(event.pointerId, event.clientX, event.clientY, event.timeStamp);
+    else if (event.type === 'pointerup') trackpad.up(event.pointerId, event.timeStamp);
+  }
+
   function wheel(event: WheelEvent) {
     const surface = opts.getSurface();
     if (!opts.isActive() || document.activeElement !== surface) return;
@@ -238,6 +265,7 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
 
   /** The host has let go of everything: nothing is held any more. */
   function resetButtons() {
+    trackpad.cancel();
     buttons = 0;
     appleKeys.clear();
     shifts.clear();

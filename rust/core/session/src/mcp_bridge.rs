@@ -11,7 +11,7 @@ use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use butterpollo_config::config::{Config, FOLDED_KEYS, RENAMED_KEYS};
 use rubylight_native_api::mcp_ipc::{
@@ -745,6 +745,15 @@ impl HostMcpDispatcher {
         held
     }
 
+    /// Records human input that can still belong to the click on Approve: mouse movement, or
+    /// the release of a key or button. It only counts once the approval has settled.
+    pub fn note_human_motion(&self, now_ms: u64) -> Option<HeldRelease> {
+        if self.lock_guard().is_settling(now_ms) {
+            return None;
+        }
+        self.note_human_input(now_ms)
+    }
+
     /// Immediately revokes active agent control, releases held inputs and any
     /// spectator virtual display lease, and advances the preemption epoch when
     /// the host's physical-input preemption monitor loses health or exits.
@@ -766,7 +775,7 @@ impl HostMcpDispatcher {
             let detached = leases.spectator_lease.take();
             self.bump_human_epoch();
             let held = if cur_state == AgentState::Active {
-                guard.deny_session(now_ms)
+                guard.revoke_session(now_ms)
             } else {
                 guard.on_client_disconnect(now_ms)
             };
@@ -1026,6 +1035,7 @@ impl HostMcpDispatcher {
             if !matches!(cur_state, AgentState::AwaitingApproval | AgentState::Active) {
                 return guard.approve_session(now_ms);
             }
+            guard.note_approval_started(now_ms);
             (
                 guard.config().prefer_spectator_virtual_display,
                 leases.spectator_lease.clone(),
@@ -1125,6 +1135,8 @@ impl HostMcpDispatcher {
             armed: true,
         };
 
+        // The display takes seconds, and the session only starts once it is there.
+        let clicked = Instant::now();
         let (lease_info, snap) = self.backend.request_spectator_display_lease()?;
         let lease_token = snap.as_ref().map(|s| s.lease_token).unwrap_or(0);
         let verified = self.acquisition_is_verified(&lease_info, snap.as_ref());
@@ -1141,6 +1153,7 @@ impl HostMcpDispatcher {
         }
 
         let monitor_healthy = self.backend.physical_input_monitor_healthy();
+        let now_ms = now_ms.saturating_add(clicked.elapsed().as_millis() as u64);
         let commit_result = {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
@@ -1275,10 +1288,13 @@ impl HostMcpDispatcher {
             } else {
                 None
             };
-            if disabled || detached.is_some() {
+            let epoch = guard.preempt_epoch();
+            let held = guard.update_config(config);
+            // The guard ended the lease: an action already on its way stops too.
+            if detached.is_some() || guard.preempt_epoch() != epoch {
                 self.bump_human_epoch();
             }
-            (guard.update_config(config), detached)
+            (held, detached)
         };
         if !held.is_empty() {
             self.backend.release_held(&held);
@@ -1608,6 +1624,16 @@ impl HostMcpDispatcher {
         Ok(exec_guard)
     }
 
+    /// The clipboard belongs to no display, so only the human's epoch guards it. Called
+    /// under the guard's lock, which authorized the action.
+    fn clipboard_guard(&self) -> ExecutionGuard {
+        ExecutionGuard::new(
+            None,
+            self.human_epoch(),
+            Some(Arc::clone(&self.human_epoch)),
+        )
+    }
+
     fn dispatch_op(
         &self,
         conn_id: Option<u64>,
@@ -1708,7 +1734,7 @@ impl HostMcpDispatcher {
                 Ok(McpResult::Ack { detail: None })
             }
             McpOp::ClipboardGet => {
-                {
+                let exec_guard = {
                     let mut guard = self.lock_guard();
                     let mut leases = self.lock_leases();
                     ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
@@ -1717,13 +1743,18 @@ impl HostMcpDispatcher {
                         "clipboard_get",
                         &redact_clipboard_summary(0),
                     )?;
-                }
+                    self.clipboard_guard()
+                };
                 self.require_physical_input_monitor_healthy(now_ms)?;
+                exec_guard.check_human_epoch()?;
                 let text = self.backend.clipboard_get()?.unwrap_or_default();
+                // Another program can hold the clipboard for a while: what is read after
+                // the human ended the session stays here.
+                exec_guard.check_human_epoch()?;
                 Ok(McpResult::Clipboard { text })
             }
             McpOp::ClipboardSet { text } => {
-                {
+                let exec_guard = {
                     let mut guard = self.lock_guard();
                     let mut leases = self.lock_leases();
                     ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
@@ -1732,8 +1763,10 @@ impl HostMcpDispatcher {
                         "clipboard_set",
                         &redact_clipboard_summary(text.len()),
                     )?;
-                }
+                    self.clipboard_guard()
+                };
                 self.require_physical_input_monitor_healthy(now_ms)?;
+                exec_guard.check_human_epoch()?;
                 self.backend.clipboard_set(&text)?;
                 Ok(McpResult::Ack { detail: None })
             }
@@ -1801,6 +1834,7 @@ impl HostMcpDispatcher {
                     ensure_spectator_owner(&leases, conn_id)?;
                     if !guard.config().enabled
                         || matches!(cur_state, AgentState::Killed | AgentState::HumanPaused)
+                        || guard.denial_wait_remaining_ms(now_ms) > 0
                     {
                         let state = guard.request_control(now_ms, reason.as_deref())?;
                         return Ok(McpResult::AgentControl {
@@ -2440,6 +2474,9 @@ impl HostMcpDispatcher {
             )
         };
 
+        // Encoding a large picture takes a while: what is ready only after the human ended
+        // the session stays here.
+        exec_guard.check_human_epoch()?;
         Ok(McpResult::ScreenCapture(FrameCaptureResult {
             width,
             height,
@@ -3203,21 +3240,27 @@ pub fn build_hotkey_sequence(keys: &[String]) -> Result<Vec<(u16, bool)>, McpIpc
     Ok(seq)
 }
 
+/// The `[[setting]]` blocks of `rust/core/config/settings.toml`.
+fn catalogue_blocks() -> impl Iterator<Item = &'static str> {
+    const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
+    SETTINGS_TOML.split("[[setting]]").skip(1)
+}
+
+/// The text value of `field` in a block of the catalogue.
+fn catalogue_field(block: &'static str, field: &str) -> Option<&'static str> {
+    block.lines().find_map(|raw| {
+        let value = raw.trim().strip_prefix(field)?.strip_prefix(" = \"")?;
+        value.strip_suffix('"')
+    })
+}
+
 /// Canonical set of host setting keys declared in `rust/core/config/settings.toml`.
 pub fn known_config_keys() -> &'static BTreeSet<&'static str> {
     static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
-        let mut keys = BTreeSet::new();
-        for block in SETTINGS_TOML.split("[[setting]]").skip(1) {
-            if let Some(key) = block
-                .lines()
-                .find_map(|raw| raw.trim().strip_prefix("key = \"")?.strip_suffix('"'))
-            {
-                keys.insert(key);
-            }
-        }
-        keys
+        catalogue_blocks()
+            .filter_map(|block| catalogue_field(block, "key"))
+            .collect()
     })
 }
 
@@ -3240,6 +3283,61 @@ pub fn is_dev_config_restricted_key(key: &str) -> bool {
 /// that must never be modified through `dev_config` (read-only via `get`/`diff`).
 pub fn is_dev_config_mcp_guard_key(key: &str) -> bool {
     key.trim().to_ascii_lowercase().starts_with("mcp_")
+}
+
+/// The settings `dev_config` may change: how a stream looks, sounds and feels. It asks no
+/// human, so everything else stays with the console: programs, files, sign-in, pairing, the
+/// network, the library and what a new setting may bring.
+///
+/// Switches, choices and numbers can't name a program or a file, so those of the categories
+/// below are in by themselves. Text needs its name in the list.
+fn dev_config_keys() -> &'static BTreeSet<&'static str> {
+    const CATEGORIES: [&str; 7] = [
+        "audio",
+        "display",
+        "encoders",
+        "frame-limiting",
+        "hdr",
+        "input",
+        "video",
+    ];
+    const ALSO: [&str; 12] = [
+        "adapter_name",
+        "adapter_pnp_id",
+        "audio_sink",
+        "dd_manual_resolution",
+        "fallback_mode",
+        "frame_pacing_predictive",
+        "max_stream_resolution",
+        "min_log_level",
+        "output_name",
+        "packet_pacing",
+        "video_send_thread",
+        "virtual_sink",
+    ];
+    // They install drivers, open the PC to the network or to USB devices, or record.
+    const NOT: [&str; 5] = [
+        "dsu_server_lan",
+        "dvr_enabled",
+        "enable_dsu_server",
+        "install_steam_audio_drivers",
+        "usb_forwarding",
+    ];
+    static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        catalogue_blocks()
+            .filter(|block| {
+                let within = |field, names: &[&str]| {
+                    catalogue_field(block, field).is_some_and(|value| names.contains(&value))
+                };
+                within("key", &ALSO)
+                    || (within("category", &CATEGORIES)
+                        && within("type", &["bool", "enum", "float", "int"])
+                        && !within("key", &NOT))
+            })
+            .filter_map(|block| catalogue_field(block, "key"))
+            .collect()
+    })
 }
 
 /// Serializes `config` to JSON after stripping secret and webhook keys.
@@ -3330,6 +3428,14 @@ pub fn dev_config_validate_and_patch(
             return Err(McpIpcError::new(
                 McpErrorCode::Invalid,
                 format!("unknown configuration key: {key:?}"),
+            ));
+        }
+        if !dev_config_keys().contains(key.as_str()) {
+            return Err(McpIpcError::new(
+                McpErrorCode::Invalid,
+                format!(
+                    "{key:?} can only be changed in the console; dev_config changes settings of the stream"
+                ),
             ));
         }
     }
@@ -3969,6 +4075,8 @@ mod tests {
         on_before_mouse: Option<GuardCheckHook>,
         on_before_text: Option<GuardCheckHook>,
         on_before_hotkey: Option<GuardCheckHook>,
+        on_clipboard_get: Option<Box<dyn FnOnce() + Send>>,
+        on_capture: Option<Box<dyn FnOnce() + Send>>,
     }
 
     impl Default for FakeBackendState {
@@ -4004,6 +4112,8 @@ mod tests {
                 on_before_mouse: None,
                 on_before_text: None,
                 on_before_hotkey: None,
+                on_clipboard_get: None,
+                on_capture: None,
             }
         }
     }
@@ -4170,6 +4280,10 @@ mod tests {
                 }
             }
             let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+            let hook = self.state().on_capture.take();
+            if let Some(hook) = hook {
+                hook();
+            }
             Ok((w, h, rgba, seq))
         }
 
@@ -4263,6 +4377,10 @@ mod tests {
         }
 
         fn clipboard_get(&self) -> Result<Option<String>, McpIpcError> {
+            let hook = self.state().on_clipboard_get.take();
+            if let Some(hook) = hook {
+                hook();
+            }
             Ok(self.state().clipboard.clone())
         }
 
@@ -4662,6 +4780,183 @@ mod tests {
         let released = dispatcher.sweep_watchdog(5_200);
         assert_eq!(released.buttons, vec![MouseButton::Middle]);
         assert_eq!(backend.state().released.len(), 1);
+    }
+
+    #[test]
+    fn requiring_approval_stops_typing_that_is_already_on_its_way() {
+        let backend = FakeBackend::new();
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            enabled_cfg(false, 10),
+            backend.clone(),
+            false,
+        ));
+        assert!(
+            dispatcher
+                .handle_request(request_control_req(1, None), 100)
+                .ok
+        );
+        let settings = Arc::clone(&dispatcher);
+        backend.state().on_before_text = Some(Box::new(move |_| {
+            let _ = settings.update_config(enabled_cfg(true, 10));
+        }));
+        let typed = dispatcher.handle_request(type_req(2, "secret"), 110);
+        assert_eq!(typed.error.unwrap().code, McpErrorCode::Preempted);
+        assert!(backend.state().injected_text.is_empty());
+        assert_eq!(dispatcher.hud_snapshot(120).state, AgentState::Idle);
+    }
+
+    #[test]
+    fn the_mouse_that_clicked_approve_does_not_end_the_session_it_approved() {
+        let approved = || {
+            let dispatcher =
+                HostMcpDispatcher::new(enabled_cfg(true, 10), FakeBackend::new(), false);
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, None), 100)
+                    .ok
+            );
+            dispatcher.approve_local(200).unwrap();
+            dispatcher
+        };
+        let state = |dispatcher: &HostMcpDispatcher, at| dispatcher.hud_snapshot(at).state;
+
+        let dispatcher = approved();
+        assert!(dispatcher.note_human_motion(210).is_none());
+        assert_eq!(state(&dispatcher, 210), AgentState::Active);
+        // From the agent's first action on, any movement ends its session.
+        let read = req(2, McpProfile::ComputerUse, McpOp::ClipboardGet);
+        assert!(dispatcher.handle_request(read, 220).ok);
+        assert!(dispatcher.note_human_motion(230).is_some());
+        assert_eq!(state(&dispatcher, 230), AgentState::HumanPaused);
+
+        // A key or a click always does.
+        let dispatcher = approved();
+        assert!(dispatcher.note_human_input(210).is_some());
+        assert_eq!(state(&dispatcher, 210), AgentState::HumanPaused);
+
+        // So does movement once the hand should have come to rest.
+        let dispatcher = approved();
+        assert!(dispatcher.note_human_motion(2_200).is_some());
+    }
+
+    #[test]
+    fn an_approval_settles_from_when_its_display_is_there() {
+        for pressed in [false, true] {
+            let backend = FakeBackend::new();
+            backend.state().spectator_supported = true;
+            let dispatcher =
+                HostMcpDispatcher::new(enabled_spectator_cfg(true, 10), backend.clone(), false);
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, None), 100)
+                    .ok
+            );
+            // Longer than an approval settles.
+            backend.state().on_request_spectator = Some(Box::new(|| {
+                std::thread::sleep(std::time::Duration::from_millis(2_100));
+            }));
+            assert_eq!(dispatcher.approve_local(200).unwrap(), AgentState::Active);
+            if pressed {
+                assert!(dispatcher.note_human_input(2_400).is_some());
+            } else {
+                assert!(dispatcher.note_human_motion(2_400).is_none());
+                assert_eq!(dispatcher.hud_snapshot(2_400).state, AgentState::Active);
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_does_not_expire_while_its_approval_makes_the_display() {
+        use rubylight_native_api::mcp_ipc::APPROVAL_REQUEST_TIMEOUT_MS;
+        let backend = FakeBackend::new();
+        backend.state().spectator_supported = true;
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            enabled_spectator_cfg(true, 10),
+            backend.clone(),
+            false,
+        ));
+        assert!(
+            dispatcher
+                .handle_request(request_control_req(1, None), 100)
+                .ok
+        );
+        let clicked = 100 + APPROVAL_REQUEST_TIMEOUT_MS - 1;
+        let id = dispatcher.pending_request_id(clicked).unwrap();
+        let watchdog = Arc::clone(&dispatcher);
+        backend.state().on_request_spectator = Some(Box::new(move || {
+            let _ = watchdog.sweep_watchdog(clicked + 3_000);
+        }));
+        assert_eq!(
+            dispatcher.approve_local_for_request(&id, clicked),
+            Ok(AgentState::Active)
+        );
+    }
+
+    #[test]
+    fn clipboard_text_read_while_the_human_denies_is_not_returned() {
+        let backend = FakeBackend::new();
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            enabled_cfg(false, 10),
+            backend.clone(),
+            false,
+        ));
+        assert!(
+            dispatcher
+                .handle_request(request_control_req(1, None), 100)
+                .ok
+        );
+        backend.state().clipboard = Some("private".to_owned());
+        let read = |id| {
+            dispatcher.handle_request(
+                req(id, McpProfile::ComputerUse, McpOp::ClipboardGet),
+                100 + id,
+            )
+        };
+        assert!(read(2).ok);
+        let human = Arc::clone(&dispatcher);
+        backend.state().on_clipboard_get = Some(Box::new(move || {
+            let _ = human.deny_local(103);
+        }));
+        let denied = read(3);
+        assert!(denied.result.is_none());
+        assert_eq!(denied.error.unwrap().code, McpErrorCode::Preempted);
+    }
+
+    #[test]
+    fn a_screenshot_the_human_denies_while_it_is_encoded_is_not_returned() {
+        for raw_rgba in [false, true] {
+            let backend = FakeBackend::new();
+            let dispatcher = Arc::new(HostMcpDispatcher::new(
+                enabled_cfg(false, 10),
+                backend.clone(),
+                false,
+            ));
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, None), 100)
+                    .ok
+            );
+            let capture = |id| {
+                let op = McpOp::ScreenCapture {
+                    crop: None,
+                    max_width: None,
+                    max_height: None,
+                    format: None,
+                    quality: None,
+                    raw_rgba,
+                };
+                dispatcher.handle_request(req(id, McpProfile::ComputerUse, op), 100 + id)
+            };
+            assert!(capture(2).ok);
+            // The screen is copied, and every check of the copy is over.
+            let human = Arc::clone(&dispatcher);
+            backend.state().on_capture = Some(Box::new(move || {
+                let _ = human.deny_local(103);
+            }));
+            let denied = capture(3);
+            assert!(denied.result.is_none());
+            assert_eq!(denied.error.unwrap().code, McpErrorCode::Preempted);
+        }
     }
 
     #[test]
@@ -5856,6 +6151,45 @@ mod tests {
             McpErrorCode::Invalid
         );
 
+        // Programs, files, sign-in and access stay with the human.
+        for key in [
+            "global_prep_cmd",
+            "global_state_cmd",
+            "server_cmd",
+            "lossless_scaling_path",
+            "nucleus_path",
+            "rtss_install_path",
+            "rtss_path",
+            "library_rom_profiles",
+            "library_local_folders",
+            "file_apps",
+            "file_state",
+            "credentials_file",
+            "cert",
+            "pkey",
+            "log_path",
+            "dvr_directory",
+            "file_transfer_dir",
+            "shared_folders",
+            "origin_web_ui_allowed",
+            "csrf_allowed_origins",
+            "enable_pairing",
+            "guest_permission",
+            "install_steam_audio_drivers",
+        ] {
+            assert!(is_known_config_key(key), "{key} was renamed");
+            let err =
+                dev_config_validate_and_patch(&patched, Some(&serde_json::json!({ key: "" })))
+                    .unwrap_err();
+            assert_eq!(err.code, McpErrorCode::Invalid, "{key}");
+            assert!(
+                err.message.contains("in the console")
+                    || err.message.contains("cannot be modified"),
+                "{key}: {}",
+                err.message
+            );
+        }
+
         // Switch profile between workstation and gaming.
         let (ws_cfg, ws_profile, ws_preset) =
             dev_config_switch_profile(&patched, Some("workstation")).unwrap();
@@ -6167,6 +6501,51 @@ mod tests {
         let released = disp.on_connection_disconnect(1, 40);
         assert_eq!(released.buttons, vec![MouseButton::Left]);
         assert_eq!(disp.lock_guard().held_buttons_count(), 0);
+    }
+
+    #[test]
+    fn dev_config_only_changes_settings_of_the_stream() {
+        let allowed = dev_config_keys();
+        for key in [
+            "stream_preset",
+            "encoder",
+            "fec_percentage",
+            "max_bitrate",
+            "key_repeat_frequency",
+            "output_name",
+            "min_log_level",
+            "video_send_thread",
+        ] {
+            assert!(allowed.contains(key), "{key}");
+        }
+        // A new text setting is out until somebody has looked at what it can name.
+        let text: BTreeSet<&str> = catalogue_blocks()
+            .filter(|block| {
+                !matches!(
+                    catalogue_field(block, "type"),
+                    Some("bool" | "enum" | "float" | "int")
+                )
+            })
+            .filter_map(|block| catalogue_field(block, "key"))
+            .filter(|key| allowed.contains(key))
+            .collect();
+        assert_eq!(
+            text,
+            BTreeSet::from([
+                "adapter_name",
+                "adapter_pnp_id",
+                "audio_sink",
+                "dd_manual_resolution",
+                "fallback_mode",
+                "max_stream_resolution",
+                "output_name",
+                "packet_pacing",
+                "virtual_sink",
+            ])
+        );
+        assert!(allowed.iter().all(|key| {
+            !is_dev_config_mcp_guard_key(key) && !is_dev_config_restricted_key(key)
+        }));
     }
 
     #[test]

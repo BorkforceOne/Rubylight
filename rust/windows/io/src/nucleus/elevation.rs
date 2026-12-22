@@ -26,6 +26,10 @@ use windows::core::PCWSTR;
 /// KiB.
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 
+/// The most of a manifest an .exe embeds that is read: one that lists many
+/// COM classes is larger than Windows' own, but none comes near this.
+const EMBEDDED_LIMIT: usize = 1024 * 1024;
+
 /// What the game at `exe` needs, for the user `sid` of `token` (None: as the
 /// host, in tests), who its files are read as: the most of its manifest,
 /// Windows' installer detection and both compatibility settings.
@@ -216,7 +220,8 @@ fn embedded_manifest(exe: &Path) -> Result<Option<String>> {
     }
     .with_context(|| format!("reading {}'s manifest", exe.display()))?;
     // SAFETY: the module is loaded until FreeLibrary; the resource's bytes
-    // are copied out before it is freed, and its size bounds the slice.
+    // are copied out before it is freed, and its size is only what the file
+    // states, which `stated_bytes` does not trust.
     let text = unsafe {
         let resource = FindResourceW(
             Some(module),
@@ -227,16 +232,46 @@ fn embedded_manifest(exe: &Path) -> Result<Option<String>> {
             Ok(None)
         } else {
             let size = SizeofResource(Some(module), resource) as usize;
-            LoadResource(Some(module), resource).map(|data| {
-                let bytes = LockResource(data).cast::<u8>();
-                (!bytes.is_null() && size > 0)
-                    .then(|| decode(std::slice::from_raw_parts(bytes, size)))
-            })
+            LoadResource(Some(module), resource)
+                .map_err(anyhow::Error::from)
+                .and_then(|data| {
+                    let bytes = LockResource(data);
+                    if bytes.is_null() || size == 0 {
+                        return Ok(None);
+                    }
+                    stated_bytes(bytes, size).map(|bytes| Some(decode(&bytes)))
+                })
         };
         let _ = FreeLibrary(module);
         text
     };
     text.with_context(|| format!("reading {}'s manifest", exe.display()))
+}
+
+/// The `size` bytes at `bytes`, where an .exe says its manifest is. In a
+/// damaged one they can lie past what is mapped of it, or where nothing may
+/// read, and reading them there would end the host: Windows copies them and
+/// reports what it can't read.
+fn stated_bytes(bytes: *const std::ffi::c_void, size: usize) -> Result<Vec<u8>> {
+    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    if size > EMBEDDED_LIMIT {
+        bail!("the file states {size} bytes for it, which no manifest has: check the game's files");
+    }
+    let mut copy = vec![0u8; size];
+    // SAFETY: `copy` is writable for `size` bytes; the source is only read by
+    // Windows, which checks it.
+    unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            bytes,
+            copy.as_mut_ptr().cast(),
+            size,
+            None,
+        )
+    }
+    .context("the file does not hold all of it: check the game's files")?;
+    Ok(copy)
 }
 
 /// A manifest's text: UTF-8, or UTF-16 with its byte order mark.

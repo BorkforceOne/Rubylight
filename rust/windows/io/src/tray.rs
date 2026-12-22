@@ -67,6 +67,8 @@ pub enum Action {
     CheckUpdates,
     /// Open the console where the newer release the menu names is installed.
     ShowUpdate,
+    /// Open the console at what the menu says needs a look.
+    ShowProblem,
     /// Save the settings, without secrets, to the user's Documents folder.
     BackupSettings,
     /// Open the console where a settings backup is restored.
@@ -335,6 +337,8 @@ struct ShownState {
     work: Option<WorkStatus>,
     /// The newer release the last check found.
     update: Option<String>,
+    /// What needs a look, as a sentence: the console shows a warning.
+    problem: Option<String>,
 }
 impl ShownState {
     const fn new() -> Self {
@@ -348,10 +352,18 @@ impl ShownState {
             },
             work: None,
             update: None,
+            problem: None,
         }
     }
-    fn badge_status(&self) -> Status {
+    /// What runs, without what needs a look.
+    fn activity(&self) -> Status {
         status::badge_status(self.shown.status(), self.work)
+    }
+    fn badge_status(&self) -> Status {
+        match self.activity() {
+            Status::Idle if self.problem.is_some() => Status::Attention,
+            activity => activity,
+        }
     }
     fn set_app(&mut self, icon: Icon, app: Option<&str>, summary: Option<&str>) -> bool {
         let changed = self.shown.app.as_deref() != app;
@@ -388,6 +400,13 @@ impl ShownState {
         self.update = version.map(str::to_owned);
         true
     }
+    fn set_problem(&mut self, problem: Option<&str>) -> bool {
+        if self.problem.as_deref() == problem {
+            return false;
+        }
+        self.problem = problem.map(str::to_owned);
+        true
+    }
     fn set_live_bitrate(&mut self, bitrate: Option<status::LiveBitrate>) {
         if self.shown.bitrate != bitrate {
             self.shown.bitrate = bitrate;
@@ -404,13 +423,14 @@ impl ShownState {
             self.work,
         );
         // Only at rest: what runs matters more, and the tooltip is short.
-        match &self.update {
-            Some(version)
-                if self.shown.summary.is_none() && self.badge_status() == Status::Idle =>
-            {
-                format!("{text} · version {version} is available")
-            }
-            _ => text,
+        if self.shown.summary.is_some() || self.activity() != Status::Idle {
+            return text;
+        }
+        match (&self.problem, &self.update) {
+            (Some(problem), _) if self.work.is_none() => format!("Rubylight — {problem}"),
+            (Some(problem), _) => format!("{text} · {problem}"),
+            (None, Some(version)) => format!("{text} · version {version} is available"),
+            (None, None) => text,
         }
     }
     fn menu(&self, hide_controls: bool) -> Vec<Item> {
@@ -423,6 +443,9 @@ impl ShownState {
         );
         if let Some(version) = &self.update {
             status::name_update(&mut items, version);
+        }
+        if let Some(problem) = &self.problem {
+            status::name_problem(&mut items, problem);
         }
         items
     }
@@ -451,6 +474,13 @@ pub fn show_workstation(work: Option<WorkStatus>) {
 /// notification; `None` once there is none.
 pub fn show_update(version: Option<&str>) {
     let changed = APP.lock().unwrap().set_update(version);
+    if changed {
+        repaint();
+    }
+}
+/// Say `problem`, a sentence on what needs a look, instead of "Ready"; `None` once nothing does.
+pub fn show_problem(problem: Option<&str>) {
+    let changed = APP.lock().unwrap().set_problem(problem);
     if changed {
         repaint();
     }
@@ -495,6 +525,7 @@ fn with_mnemonic(label: &str, action: Action) -> String {
         Action::QuitApp => 'Q',
         Action::CheckUpdates => 'C',
         Action::ShowUpdate => 'N',
+        Action::ShowProblem => 'L',
         Action::BackupSettings => 'B',
         Action::RestoreSettings => 'R',
         Action::Restart => 't',
@@ -506,6 +537,17 @@ fn with_mnemonic(label: &str, action: Action) -> String {
         escaped.insert(at, '&');
     }
     escaped.into_iter().collect()
+}
+
+/// What Quit asks. `installed`: the service runs the host, and its Start menu entry starts it;
+/// a portable copy has only its own program.
+fn quit_question(installed: bool) -> String {
+    let start = if installed {
+        "open Rubylight from the Start menu"
+    } else {
+        "open Start Rubylight.exe"
+    };
+    format!("Quit Rubylight? Running streams will end.\n\nTo start it again, {start}.")
 }
 
 /// Ask before a destructive tray action runs. The default button is No
@@ -526,7 +568,7 @@ fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
             }
         }
         Action::Restart => "Restart Rubylight? Running streams will end.".to_owned(),
-        Action::Quit => "Quit Rubylight? Running streams will end.".to_owned(),
+        Action::Quit => quit_question(crate::process::is_system()),
         _ => return true,
     };
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
@@ -944,6 +986,8 @@ pub const PAGE_PAIR_QR: &str = "/devices?pair=qr";
 /// The console's Troubleshoot page at the settings backup.
 pub const PAGE_BACKUP: &str = "/troubleshoot#backup";
 
+/// The console's Home, which leads with what needs a look.
+pub const PAGE_HOME: &str = "/";
 /// The console's Settings page at Updates: what a check found, and installing it.
 pub const PAGE_UPDATES: &str = "/settings/pc#updates";
 
@@ -952,15 +996,15 @@ fn console_url(port: u16, page: &str) -> String {
 }
 
 pub fn open_web(port: u16) -> Result<()> {
-    open_web_page(port, "/")
+    open_web_page(port, PAGE_HOME)
 }
 
 /// Open a page of the console in the signed-in user's browser. `page` is one
-/// of the `PAGE_` paths or `/`.
+/// of the `PAGE_` paths.
 pub fn open_web_page(port: u16, page: &str) -> Result<()> {
     if !matches!(
         page,
-        "/" | PAGE_ENTER_PIN | PAGE_PAIR_QR | PAGE_BACKUP | PAGE_UPDATES
+        PAGE_HOME | PAGE_ENTER_PIN | PAGE_PAIR_QR | PAGE_BACKUP | PAGE_UPDATES
     ) {
         bail!("not a console page: {page}");
     }

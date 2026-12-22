@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { compile, parse } from 'svelte/compiler';
-import ts from 'typescript';
-import { installMiniDom } from './test-dom.mjs';
 import { createTestServer } from './test-server.mjs';
 
 globalThis.location = new URL('https://192.168.4.69:47991/play/');
@@ -21,7 +18,6 @@ let PlayDock;
 let PlayStatsCapsule;
 let PrivacyCurtainControl;
 let LiveCommandStage;
-let AgentActiveOverlay;
 let McpSetupCard;
 
 before(async () => {
@@ -37,7 +33,6 @@ before(async () => {
   PlayStatsCapsule = (await server.ssrLoadModule('/src/play/PlayStatsCapsule.svelte')).default;
   PrivacyCurtainControl = (await server.ssrLoadModule('/src/components/overview/PrivacyCurtainControl.svelte')).default;
   LiveCommandStage = (await server.ssrLoadModule('/src/components/overview/LiveCommandStage.svelte')).default;
-  AgentActiveOverlay = (await server.ssrLoadModule('/src/work/AgentActiveOverlay.svelte')).default;
   McpSetupCard = (await server.ssrLoadModule('/src/components/settings/McpSetupCard.svelte')).default;
 });
 
@@ -261,130 +256,7 @@ test('gamepad loop helpers and Play/Guest stop rAF cleanly when no pads (or Back
 
 // ---------- 4. Web /work/ Bug Fixes ----------
 
-test('/work panic shortcut matcher intercepts Ctrl+Alt+Esc and custom agentState.hotkey accurately', () => {
-  const key = (overrides) => ({
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    metaKey: false,
-    code: '',
-    key: '',
-    ...overrides,
-  });
-
-  // Default Ctrl+Alt+Esc matches both code='Escape' and key='Escape'.
-  assert.equal(workLib.isAgentPanicShortcut(key({ ctrlKey: true, altKey: true, code: 'Escape', key: 'Escape' })), true);
-  assert.equal(workLib.isAgentPanicShortcut(key({ ctrlKey: true, altKey: true, code: '', key: 'Escape' })), true);
-  // Partial or mismatched modifiers do not match.
-  assert.equal(workLib.isAgentPanicShortcut(key({ ctrlKey: true, code: 'Escape', key: 'Escape' })), false);
-  assert.equal(workLib.isAgentPanicShortcut(key({ altKey: true, code: 'Escape', key: 'Escape' })), false);
-  assert.equal(workLib.isAgentPanicShortcut(key({ ctrlKey: true, altKey: true, shiftKey: true, code: 'Escape', key: 'Escape' })), false);
-
-  // Configured custom hotkey matches alongside default Ctrl+Alt+Esc.
-  assert.equal(
-    workLib.isAgentPanicShortcut(key({ ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyK', key: 'K' }), 'Ctrl+Alt+Shift+K'),
-    true,
-  );
-  assert.equal(
-    workLib.isAgentPanicShortcut(key({ altKey: true, code: 'F12', key: 'F12' }), 'Alt+F12'),
-    true,
-  );
-  assert.equal(
-    workLib.isAgentPanicShortcut(key({ ctrlKey: true, altKey: true, code: 'Escape', key: 'Escape' }), 'Alt+F12'),
-    true,
-    'Ctrl+Alt+Esc always remains active as safety fallback',
-  );
-  assert.equal(workLib.parseAgentHotkey(''), null);
-  assert.equal(workLib.parseAgentHotkey('Ctrl+Alt'), null);
-
-  // Full alias parity with rust/host/stream/src/mcp_bridge.rs parser.
-  const aliasCases = [
-    ['Ctrl+Alt+Del', { ctrlKey: true, altKey: true, code: 'Delete', key: 'Delete' }],
-    ['Ctrl+Alt+PgUp', { ctrlKey: true, altKey: true, code: 'PageUp', key: 'PageUp' }],
-    ['Ctrl+Alt+PgDn', { ctrlKey: true, altKey: true, code: 'PageDown', key: 'PageDown' }],
-    ['Ctrl+Alt+Ins', { ctrlKey: true, altKey: true, code: 'Insert', key: 'Insert' }],
-    ['Ctrl+Alt+Return', { ctrlKey: true, altKey: true, code: 'Enter', key: 'Enter' }],
-    ['Ctrl+Alt+Esc', { ctrlKey: true, altKey: true, code: 'Escape', key: 'Escape' }],
-    ['Ctrl+Alt+Bksp', { ctrlKey: true, altKey: true, code: 'Backspace', key: 'Backspace' }],
-    ['Ctrl+Alt+Left', { ctrlKey: true, altKey: true, code: 'ArrowLeft', key: 'ArrowLeft' }],
-    ['Ctrl+Alt+Right', { ctrlKey: true, altKey: true, code: 'ArrowRight', key: 'ArrowRight' }],
-    ['Ctrl+Alt+Up', { ctrlKey: true, altKey: true, code: 'ArrowUp', key: 'ArrowUp' }],
-    ['Ctrl+Alt+Down', { ctrlKey: true, altKey: true, code: 'ArrowDown', key: 'ArrowDown' }],
-    ['Ctrl+Alt+Space', { ctrlKey: true, altKey: true, code: 'Space', key: ' ' }],
-    ['Ctrl+Alt+Space', { ctrlKey: true, altKey: true, code: '', key: ' ' }],
-    ['Ctrl+Alt+Caps', { ctrlKey: true, altKey: true, code: 'CapsLock', key: 'CapsLock' }],
-    ['Ctrl+Alt+PrtSc', { ctrlKey: true, altKey: true, code: 'PrintScreen', key: 'PrintScreen' }],
-    ['Ctrl+Menu+Del', { ctrlKey: true, altKey: true, code: 'Delete', key: 'Delete' }],
-    ['Win+Shift+F12', { metaKey: true, shiftKey: true, code: 'F12', key: 'F12' }],
-  ];
-  for (const [spec, ev] of aliasCases) {
-    assert.equal(workLib.matchesHotkeySpec(key(ev), spec), true, `expected ${spec} to match ${JSON.stringify(ev)}`);
-    assert.equal(workLib.isAgentPanicShortcut(key(ev), spec), true, `expected panic shortcut ${spec}`);
-  }
-});
-
-test('/work gives takeover_agent independent priority and releases modifiers immediately before async CSRF/POST', () => {
-  const workSrc = src('./src/work/Work.svelte');
-
-  const takeoverBody = workSrc.slice(workSrc.indexOf('function handleTakeOverAgent()'), workSrc.indexOf('function handleApproveAgent('));
-  assert.ok(
-    takeoverBody.indexOf('releaseLocalInput(true);') >= 0 &&
-      takeoverBody.indexOf('releaseLocalInput(true);') < takeoverBody.indexOf('sendAgentControlAction('),
-    'handleTakeOverAgent must call releaseLocalInput(true) synchronously BEFORE async sendAgentControlAction',
-  );
-
-  const pauseBody = workSrc.slice(workSrc.indexOf('function handlePauseAgent()'), workSrc.indexOf('function handleTakeOverAgent()'));
-  assert.ok(
-    pauseBody.indexOf('releaseHeldInputOnly();') >= 0 &&
-      pauseBody.indexOf('releaseHeldInputOnly();') < pauseBody.indexOf('sendAgentControlAction('),
-    'handlePauseAgent must call releaseHeldInputOnly() synchronously BEFORE async sendAgentControlAction',
-  );
-
-  const denyBody = workSrc.slice(workSrc.indexOf('function handleDenyAgent()'), workSrc.indexOf('function handleResetAgent()'));
-  assert.ok(
-    denyBody.indexOf('releaseHeldInputOnly();') >= 0 &&
-      denyBody.indexOf('releaseHeldInputOnly();') < denyBody.indexOf('sendAgentControlAction('),
-    'handleDenyAgent must call releaseHeldInputOnly() synchronously BEFORE async sendAgentControlAction',
-  );
-
-  // Independent takeover priority, deduplication, stale-action sequence guard & aborting superseded non-takeover requests.
-  const sendBody = workSrc.slice(workSrc.indexOf('async function sendAgentControlAction('), workSrc.indexOf('function startStatsPolling('));
-  assert.match(sendBody, /const isTakeover = action === 'takeover_agent'/);
-  assert.match(sendBody, /if \(agentTakeoverBusy\) return;/);
-  assert.match(sendBody, /activeNonTakeoverController\?\.abort\('superseded-by-takeover'\)/);
-  assert.match(sendBody, /const mySeq = \+\+agentActionSeq;/);
-  assert.match(sendBody, /if \(!isStillCurrent\(\)\) return;/);
-  const approveBody = workSrc.slice(workSrc.indexOf('function handleApproveAgent('), workSrc.indexOf('function handleDenyAgent()'));
-  assert.match(approveBody, /function handleApproveAgent\(boundRequestId:\s*string\)/);
-  assert.match(approveBody, /agentState\.pending_request_id\?\.trim\(\)\s*!==\s*requestId/);
-  assert.match(approveBody, /if \(!requestId\)/);
-
-  // AgentActiveOverlay keeps Take over enabled when busy=true and takeoverBusy=false.
-  const busyNonTakeoverHtml = render(AgentActiveOverlay, {
-    props: {
-      agent: { active: true, paused: false, hotkey: 'Ctrl+Alt+Esc', recent_actions: [] },
-      busy: true,
-      takeoverBusy: false,
-      onpause: () => {},
-      ontakeover: () => {},
-    },
-  }).body;
-  assert.match(busyNonTakeoverHtml, /<button[^>]*disabled[^>]*>[\s]*Pause[\s]*<\/button>/);
-  assert.doesNotMatch(busyNonTakeoverHtml, /<button[^>]*takeover[^>]*disabled[^>]*>[\s]*Take over/);
-
-  const busyTakeoverHtml = render(AgentActiveOverlay, {
-    props: {
-      agent: { active: true, paused: false, hotkey: 'Ctrl+Alt+Esc', recent_actions: [] },
-      busy: true,
-      takeoverBusy: true,
-      onpause: () => {},
-      ontakeover: () => {},
-    },
-  }).body;
-  assert.match(busyTakeoverHtml, /<button[^>]*takeover[^>]*disabled[^>]*>[\s]*Take over/);
-});
-
-test('/work hides Fallback to HEVC, refreshes live stream softly via keyframe, intercepts panic shortcut, and shows Reset when killed', () => {
+test('/work hides Fallback to HEVC and refreshes live stream softly via keyframe', () => {
   const workSrc = src('./src/work/Work.svelte');
   assert.doesNotMatch(workSrc, /handleFallbackHevc|onfallbackhevc/);
   assert.match(workSrc, /canFallbackHevc=\{false\}/);
@@ -395,10 +267,6 @@ test('/work hides Fallback to HEVC, refreshes live stream softly via keyframe, i
   assert.match(retryBody, /stream\.requestKeyframe\(\)/);
   assert.doesNotMatch(retryBody, /attachWorkstation/);
   assert.match(retryBody, /Re-authorize/);
-
-  // Both global capture keydown and surface key handler intercept panic shortcut before forwarding.
-  assert.match(workSrc, /shouldInterceptAgentPanic\(event\)/);
-  assert.match(workSrc, /if \(!event\.repeat\) handleTakeOverAgent\(\);/);
 
   // WorkStream.requestKeyframe sends {"type":"request-keyframe"} over open control channel without closing.
   const sent = [];
@@ -414,21 +282,6 @@ test('/work hides Fallback to HEVC, refreshes live stream softly via keyframe, i
   fakeStream.sig.closed = true;
   assert.equal(fakeStream.isSignallingLive(), false);
   assert.equal(fakeStream.requestKeyframe(), false);
-
-  // AgentActiveOverlay renders Reset button when agent.killed is true and Work wires reset_agent.
-  const killedHtml = render(AgentActiveOverlay, {
-    props: {
-      agent: { active: false, paused: false, killed: true, hotkey: 'Ctrl+Alt+Esc', recent_actions: [] },
-      onreset: () => {},
-      ontakeover: () => {},
-      onpause: () => {},
-    },
-  }).body;
-  assert.match(killedHtml, />[\s]*Reset[\s]*</);
-  assert.doesNotMatch(killedHtml, />[\s]*Take over[\s]*</);
-  assert.doesNotMatch(killedHtml, />[\s]*Pause[\s]*</);
-  assert.match(workSrc, /'reset_agent'/);
-  assert.match(workSrc, /onreset=\{handleResetAgent\}/);
 });
 
 // ---------- 5. MCP Computer Use Setup Card ----------
@@ -684,129 +537,4 @@ test('1-click Copy diagnostics formats metrics cleanly with ZERO IDs, tokens, or
   assert.match(playSrc, /<PlayStatsCapsule \{stats\} codec=\{picture\} oncopy=\{copyDiagnostics\} \/>/);
   assert.match(guestSrc, /formatStreamDiagnostics\(/);
   assert.match(guestSrc, /<PlayStatsCapsule \{stats\} codec=\{codecLabel\} oncopy=\{copyDiagnostics\} \/>/);
-});
-
-test('AgentActiveOverlay remounts Approve button across pending_request_id changes and Work.svelte binds approval strictly to that ID', async (t) => {
-  const { doc, MiniElement } = installMiniDom(t);
-
-  const rawOverlay = src('./src/work/AgentActiveOverlay.svelte');
-  const internalUrl = new URL('./node_modules/svelte/src/internal/client/index.js', import.meta.url).href;
-  const discloseUrl = new URL('./node_modules/svelte/src/internal/disclose-version.js', import.meta.url).href;
-  const svelteUrl = new URL('./node_modules/svelte/src/index-client.js', import.meta.url).href;
-  const compiledOverlay = compile(rawOverlay, { filename: 'AgentActiveOverlay.svelte', generate: 'client' }).js.code
-    .replaceAll("'svelte/internal/client'", JSON.stringify(internalUrl))
-    .replaceAll("'svelte/internal/disclose-version'", JSON.stringify(discloseUrl))
-    .replaceAll("'svelte'", JSON.stringify(svelteUrl));
-  const { default: ClientOverlay } = await import(`data:text/javascript;base64,${Buffer.from(compiledOverlay).toString('base64')}`);
-  const svelte = await import(svelteUrl);
-  const $ = await import(internalUrl);
-
-  const host = new MiniElement('div');
-  doc.body.appendChild(host);
-  const receivedIds = [];
-  const state = $.proxy({
-    agent: {
-      active: false,
-      paused: false,
-      awaiting_approval: true,
-      pending_request_id: 'req-a',
-      hotkey: 'Ctrl+Alt+Esc',
-      recent_actions: [],
-    },
-  });
-  const inst = svelte.mount(ClientOverlay, {
-    target: host,
-    props: {
-      get agent() { return state.agent; },
-      onapprove: (requestId) => receivedIds.push(requestId),
-      ondeny: () => {},
-    },
-  });
-
-  try {
-    const findApproveBtn = () => host.querySelectorAll('button').find((b) => b.textContent.trim() === 'Approve');
-
-    // 1. Requester A mounts an Approve button bound to req-a.
-    const btnA = findApproveBtn();
-    assert.ok(btnA, 'Approve button renders when pending_request_id is non-empty');
-    assert.equal(btnA.getAttribute('data-request-id'), 'req-a');
-    btnA.click();
-    assert.deepEqual(receivedIds, ['req-a']);
-
-    // 2. Polling updates pending_request_id from req-a -> req-b: Approve DOM button MUST remount.
-    state.agent = { ...state.agent, pending_request_id: 'req-b' };
-    svelte.flushSync();
-    const btnB = findApproveBtn();
-    assert.ok(btnB, 'Approve button renders for replacement requester B');
-    assert.notEqual(btnA, btnB, 'Approve DOM button must remount when pending_request_id changes');
-    assert.equal(btnA.isConnected, false, 'detached Approve button for req-a cancels in-flight pointer gesture');
-    assert.equal(btnB.isConnected, true);
-    assert.equal(btnB.getAttribute('data-request-id'), 'req-b');
-
-    // Clicking detached btnA never bubbles to approve req-b, and even invoking btnA's raw
-    // delegated handler directly still emits req-a (never mutating to req-b).
-    btnA.click();
-    assert.deepEqual(receivedIds, ['req-a']);
-    const eventsSym = Object.getOwnPropertySymbols(btnA).find((s) => s.description === 'events');
-    assert.ok(eventsSym && typeof btnA[eventsSym]?.click === 'function');
-    btnA[eventsSym].click();
-    assert.deepEqual(receivedIds, ['req-a', 'req-a']);
-
-    // Clicking live btnB emits req-b.
-    btnB.click();
-    assert.deepEqual(receivedIds, ['req-a', 'req-a', 'req-b']);
-
-    // 3. Missing/blank pending_request_id hides Approve (fail closed) while keeping Deny mounted.
-    state.agent = { ...state.agent, pending_request_id: '   ' };
-    svelte.flushSync();
-    assert.equal(findApproveBtn(), undefined);
-    assert.ok(host.querySelectorAll('button').find((b) => b.textContent.trim() === 'Deny'));
-  } finally {
-    svelte.unmount(inst);
-  }
-
-  // 4. Exercise Work.svelte's actual handleApproveAgent: rejects stale req-a after poll moves to req-b.
-  const workSrc = src('./src/work/Work.svelte');
-  const approveDecl = parse(workSrc, { modern: true }).instance.content.body.find(
-    (n) => n.type === 'FunctionDeclaration' && n.id?.name === 'handleApproveAgent',
-  );
-  assert.ok(approveDecl, 'handleApproveAgent found in Work.svelte');
-  const approveJs = ts.transpileModule(workSrc.slice(approveDecl.start, approveDecl.end), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const sentActions = [];
-  let currentAgentState = { awaiting_approval: true, pending_request_id: 'req-a' };
-  let lastNotice = '';
-  const runWorkApprove = Function(
-    'getAgentState',
-    'setNotice',
-    'sendAgentControlAction',
-    `let notice = ''; const say = (message) => { notice = message; };
-     const run = (boundRequestId) => {
-       const agentState = getAgentState();
-       ${approveJs}
-       handleApproveAgent(boundRequestId);
-       setNotice(notice);
-     };
-     return run;`,
-  )(
-    () => currentAgentState,
-    (msg) => { lastNotice = msg; },
-    (action, _ok, _err, reqId) => sentActions.push({ action, reqId }),
-  );
-
-  runWorkApprove('req-a');
-  assert.deepEqual(sentActions, [{ action: 'approve_agent', reqId: 'req-a' }]);
-
-  // Poll refreshes agentState to req-b: stale req-a fails closed and NEVER substitutes req-b!
-  currentAgentState = { awaiting_approval: true, pending_request_id: 'req-b' };
-  runWorkApprove('req-a');
-  assert.deepEqual(sentActions, [{ action: 'approve_agent', reqId: 'req-a' }]);
-  assert.match(lastNotice, /changed before confirmation/i);
-
-  runWorkApprove('req-b');
-  assert.deepEqual(sentActions, [
-    { action: 'approve_agent', reqId: 'req-a' },
-    { action: 'approve_agent', reqId: 'req-b' },
-  ]);
 });

@@ -19,7 +19,7 @@ const part = async (name) => (await server.ssrLoadModule(`/src/play/${name}.svel
 const [Dock, GlyphBar, LaunchCurtain, Library, PairCard, StatsCapsule] = await Promise.all(
   ['PlayDock', 'PlayGlyphBar', 'PlayLaunchCurtain', 'PlayLibrary', 'PlayPairCard', 'PlayStatsCapsule'].map(part),
 );
-const PLAY_FILES = ['Play', 'PlayDock', 'PlayErrorCard', 'PlayGlyphBar', 'PlayLaunchCurtain', 'PlayLibrary', 'PlayPairCard', 'PlayStatsCapsule']
+const PLAY_FILES = ['Play', 'PlayDock', 'PlayErrorCard', 'PlayGlyphBar', 'PlayLaunchCurtain', 'PlayLibrary', 'PlayPairCard', 'PlayReplaceCard', 'PlayStatsCapsule', 'PlayTypeText']
   .map((name) => `./src/play/${name}.svelte`)
   .concat('./src/play/play-input-source.ts');
 

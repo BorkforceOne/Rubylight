@@ -80,10 +80,21 @@ fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings()
         "server_cmd",
         "global_prep_cmd",
         "log_path",
+        // One hotkey and one saved monitor layout serve the whole PC.
+        "dd_snapshot_exclude_devices",
+        "dd_snapshot_restore_hotkey",
+        "dd_snapshot_restore_hotkey_modifiers",
         "unknown",
     ] {
         assert!(!super::override_allowed(key), "{key}");
     }
+    // An override of them that never did anything leaves the profile.
+    let mut layer = serde_json::Map::from_iter([
+        ("dd_snapshot_restore_hotkey".to_owned(), "F9".into()),
+        ("max_bitrate".to_owned(), 20_000.into()),
+    ]);
+    assert!(super::migrate_overrides(&mut layer));
+    assert_eq!(layer.keys().collect::<Vec<_>>(), ["max_bitrate"]);
 }
 
 #[test]

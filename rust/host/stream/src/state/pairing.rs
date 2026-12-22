@@ -102,9 +102,12 @@ impl OneTimePins {
         codes.retain(OneTimePin::live);
         let shown = codes
             .iter()
-            .position(|otp| otp.permission == permission && otp.offer == offer)
-            .map(|at| codes.remove(at))
-            .filter(|otp| otp.created.elapsed() + reuse_left <= ONE_TIME_PIN_LIFETIME);
+            .position(|otp| {
+                otp.permission == permission
+                    && otp.offer == offer
+                    && otp.created.elapsed() + reuse_left <= ONE_TIME_PIN_LIFETIME
+            })
+            .map(|at| codes.remove(at));
         codes.retain(|otp| otp.within(permission));
         self.earlier = codes;
         self.qr.insert(shown.unwrap_or_else(make))
@@ -393,6 +396,41 @@ mod tests {
             "sibling IID in same /64 must share refusal cap"
         );
         assert!(!misses.refuses(other_prefix));
+    }
+
+    /// The console opened again in a sent link's last minute shows a new code; the link used to
+    /// stop working then instead of after its three minutes.
+    #[test]
+    fn a_new_qr_code_leaves_the_last_one_its_last_minute() {
+        const REUSE_LEFT: Duration = Duration::from_secs(60);
+        let offer = Offer {
+            permission: 1,
+            approve: false,
+        };
+        let code = |pin: &str| OneTimePin {
+            pin: pin.into(),
+            passphrase: "phrase".into(),
+            device_name: String::new(),
+            created: Instant::now(),
+            misses: OtpMisses::default(),
+            permission: None,
+            offer,
+        };
+        let mut pins = OneTimePins::default();
+        pins.show_qr(None, offer, REUSE_LEFT, || code("1111"));
+        pins.qr.as_mut().unwrap().created -= Duration::from_secs(125);
+        let shown = pins.show_qr(None, offer, REUSE_LEFT, || code("2222"));
+        assert_eq!(shown.pin, "2222");
+        // Shown again it is the new one, not the one about to end.
+        let shown = pins.show_qr(None, offer, REUSE_LEFT, || code("3333"));
+        assert_eq!(shown.pin, "2222");
+
+        let auth = hex::encode(butterpollo_crypto::crypto::hash(b"1111saltphrase"));
+        let peer = "192.168.1.9".parse().unwrap();
+        let used = pins.take_matching(&auth, "salt", peer).unwrap();
+        assert_eq!(used.unwrap().pin, "1111");
+        assert!(pins.earlier.is_empty());
+        assert_eq!(pins.qr.unwrap().pin, "2222");
     }
 
     #[test]

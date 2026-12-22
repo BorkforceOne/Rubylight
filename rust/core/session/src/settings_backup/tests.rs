@@ -791,6 +791,57 @@ fn settings_backup_verify_rejects_bad_archive_and_staged_claim_clears_staged_fil
     assert!(!apply_staged(target.path(), String::new).unwrap());
 }
 
+/// What a power cut in the middle of a restore leaves: the backup's certificate, this PC's key,
+/// and the archive as the start before claimed it.
+fn cut_off_restore(attempt: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let source = profile();
+    write(&source.path().join(CERTIFICATE), "backup cert");
+    write(&source.path().join(KEY), "backup key");
+    let target = profile();
+    let backups = target.path().join(BACKUPS);
+    std::fs::create_dir_all(&backups).unwrap();
+    std::fs::write(
+        backups.join("restore-applying.zip"),
+        backup(source.path(), true),
+    )
+    .unwrap();
+    write(&backups.join("restore-attempt"), attempt);
+    write(&target.path().join(CERTIFICATE), "backup cert");
+    (target, backups)
+}
+
+#[test]
+fn settings_backup_finishes_a_restore_that_a_power_cut_stopped_halfway() {
+    let (target, backups) = cut_off_restore("1");
+    assert!(apply_staged(target.path(), String::new).unwrap());
+    let read = |name: &str| std::fs::read_to_string(target.path().join(name)).unwrap();
+    assert_eq!(read(CERTIFICATE), "backup cert");
+    assert_eq!(read(KEY), "backup key");
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+    assert!(!apply_staged(target.path(), String::new).unwrap());
+}
+
+#[test]
+fn settings_backup_gives_up_on_a_restore_that_was_cut_off_twice() {
+    let (target, backups) = cut_off_restore("2");
+    let error = apply_staged(target.path(), String::new).unwrap_err();
+    assert!(error.downcast_ref::<CutOff>().is_some());
+    assert!(backups.join("restore-failed.zip").exists());
+    assert!(!apply_staged(target.path(), String::new).unwrap());
+}
+
+#[test]
+fn settings_backup_does_not_repeat_a_finished_restore_whose_archive_stayed() {
+    let (target, backups) = cut_off_restore("1");
+    std::fs::remove_file(backups.join("restore-attempt")).unwrap();
+    assert!(!apply_staged(target.path(), String::new).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(target.path().join(KEY)).unwrap(),
+        "key"
+    );
+    assert!(!backups.join("restore-applying.zip").exists());
+}
+
 #[test]
 fn settings_backup_gates_wake_relay_secrets_on_export_read_and_restore() {
     let relay_json = r#"{"epoch":3,"relays":[{"id":"r1","name":"NUC","secret":"wake-relay-secret-value","enrolled_unix":1,"last_seen_unix":2}]}"#;

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
+    time::SystemTime,
 };
 use windows::Win32::Media::Audio::*;
 
@@ -62,6 +63,10 @@ pub(super) struct Journal {
     #[serde(default)]
     pub(super) replaced: [Option<String>; 3],
     pub(super) applied: String,
+    /// When the stream took the speakers. A controller plugged in since then may have become the
+    /// default without the user.
+    #[serde(default)]
+    pub(super) taken_at: Option<SystemTime>,
     pub(super) format: Option<FormatChange>,
     /// Unfinished format/speaker recoveries from previously targeted endpoints that must
     /// stay pending when a managed reacquisition negotiates a different endpoint (#299).
@@ -93,18 +98,21 @@ impl Journal {
 
     /// Saves the devices the user picked while the stream played on `sink`, to put back instead
     /// of the earlier ones. A device Windows made default on its own is not one of them: Steam
-    /// Streaming Microphone when its driver arrives, or a forwarded controller's speaker.
-    /// Returns whether anything changed.
+    /// Streaming Microphone when its driver arrives, or the speaker of a controller, unless that
+    /// one was `plugged_in` to this PC before. Returns whether anything changed.
     pub(super) fn adopt(
         &mut self,
         current: &[Option<String>; 3],
         all: &[Endpoint],
         sink: &str,
+        plugged_in: impl Fn(&str) -> bool,
     ) -> bool {
         let earlier = self.before.clone();
         let changed =
             butterpollo_media_policy::audio_defaults::adopt(&mut self.before, current, |id| {
-                id.eq_ignore_ascii_case(sink) || host_owned(all, id) || controller_speaker(all, id)
+                id.eq_ignore_ascii_case(sink)
+                    || host_owned(all, id)
+                    || (controller_speaker(all, id) && !(present(all, sink) && plugged_in(id)))
             });
         for (index, earlier) in earlier.into_iter().enumerate() {
             if self.before[index] != earlier && self.replaced[index].is_none() {
@@ -113,6 +121,13 @@ impl Journal {
         }
         changed
     }
+}
+
+/// Whether `id` is among `all`. While the stream's speakers are, Windows had no reason to look
+/// for another default itself.
+fn present(all: &[Endpoint], id: &str) -> bool {
+    all.iter()
+        .any(|endpoint| endpoint.id.eq_ignore_ascii_case(id))
 }
 
 /// Whether `id` is a PlayStation controller's speaker among `all`.
@@ -197,6 +212,10 @@ pub(super) trait RestoreBackend {
     fn set_visibility(&self, _id: &str, _visible: bool) -> Result<()> {
         Ok(())
     }
+    /// Whether the speaker `id` is on a controller plugged into this PC well before `moment`.
+    fn plugged_in_before(&self, _id: &str, _moment: SystemTime) -> bool {
+        false
+    }
     /// Active playback (`eRender`, `DEVICE_STATE_ACTIVE`) endpoints; fails closed on error so
     /// recovery never treats an enumeration failure as a verified headless baseline (#322).
     fn active_playback_endpoints(&self) -> Result<Vec<Endpoint>> {
@@ -227,6 +246,9 @@ impl RestoreBackend for HostRestoreBackend {
     }
     fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
         self.0.set_visibility(id, visible)
+    }
+    fn plugged_in_before(&self, id: &str, moment: SystemTime) -> bool {
+        super::controller::plugged_in_before(id, moment)
     }
     fn active_playback_endpoints(&self) -> Result<Vec<Endpoint>> {
         endpoints_for(eRender)
@@ -554,6 +576,16 @@ pub(super) fn restore_with_logging_lock_report(
                 .is_some_and(|reenabled| id.eq_ignore_ascii_case(reenabled))
             || host_owned(all, id)
     };
+    // A forwarded controller's speaker outlives the stream by a while. Left as the default, it
+    // would take the user's device with it when it goes. One that was plugged into this PC before
+    // the stream is the default only because the user picked it.
+    let passing_controller = |id: &str| {
+        controller_speaker(all, id)
+            && !(present(all, &journal.applied)
+                && journal
+                    .taken_at
+                    .is_some_and(|taken| backend.plugged_in_before(id, taken)))
+    };
     // Every role and the format are tried: one device that is unavailable
     // (Bluetooth off, a TV's audio not back yet) must not leave the others.
     // Windows' IPolicyConfig::SetDefaultEndpoint can also return S_OK while
@@ -585,14 +617,10 @@ pub(super) fn restore_with_logging_lock_report(
         };
         let mut targets = butterpollo_media_policy::audio_defaults::restore_targets(saved, steam);
         if flow == eRender {
-            let present = |id: &str| {
-                all.iter()
-                    .any(|endpoint| endpoint.id.eq_ignore_ascii_case(id))
-            };
             for (target, replaced) in targets.iter_mut().zip(&journal.replaced) {
                 if let (Some(picked), Some(earlier)) = (target.as_deref(), replaced)
-                    && !present(picked)
-                    && present(earlier)
+                    && !present(all, picked)
+                    && present(all, earlier)
                     && !steam(earlier)
                 {
                     *target = Some(earlier.clone());
@@ -602,9 +630,7 @@ pub(super) fn restore_with_logging_lock_report(
         let mut attempted = Vec::new();
         for (index, target) in
             butterpollo_media_policy::audio_defaults::switches(&current, &targets, |id| {
-                // A forwarded controller's speaker outlives the stream by a while. Left as the
-                // default, it would take the user's device with it when it goes.
-                switchable(id) || (flow == eRender && controller_speaker(all, id))
+                switchable(id) || (flow == eRender && passing_controller(id))
             })
         {
             let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
@@ -669,7 +695,7 @@ pub(super) fn restore_with_logging_lock_report(
                             switchable(id)
                                 || (flow == eRender
                                     && !id.eq_ignore_ascii_case(&target)
-                                    && controller_speaker(all, id))
+                                    && passing_controller(id))
                         };
                         if actual.is_none_or(kept) {
                             if quiet_retry {

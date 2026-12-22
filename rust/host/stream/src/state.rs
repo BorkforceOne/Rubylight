@@ -37,6 +37,7 @@ use library_file::{load_library, normalize_library};
 pub(crate) use lifecycle::drop_displays_then_audio;
 pub(crate) use lifecycle::{AppIdentity, app_identity};
 pub use lifecycle::{AppStop, RetainedDisplay, take_retained};
+pub(crate) use packed_probe::packed_modes_allowed;
 #[cfg(test)]
 use packed_probe::{PACKED_SESSION_TRIES, packed_mode_names};
 pub use pairing::{

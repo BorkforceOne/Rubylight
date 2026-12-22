@@ -10,6 +10,7 @@
    */
   import { onDestroy } from 'svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
+  import { CHORDS } from '../lib/webrtc/input';
   import PlayGlyphBar from './PlayGlyphBar.svelte';
   import type { InputSource } from './play-input-source';
 
@@ -22,6 +23,8 @@
     size = '',
     rates = [],
     rate = 0,
+    bitrates = [],
+    bitrate = 0,
     recommended = false,
     recommendedPicture = '',
     muted,
@@ -31,19 +34,24 @@
     canFullscreen,
     pointerLock = false,
     canPointerLock = false,
+    trackpad = false,
     source,
     box = $bindable(),
     onresume,
     oncodec,
     onsize,
     onrate,
+    onbitrate,
     onrecommended,
     oncopydiagnostics,
     onvolume,
     onfullscreen,
     onpointerlock,
+    ontrackpad,
     onmute,
     onstats,
+    ontype,
+    onchord,
     ondisconnect,
     onquit,
   }: {
@@ -63,6 +71,10 @@
     rates?: readonly { fps: number; label: string }[];
     /** Active frame rate in fps. */
     rate?: number;
+    /** Bitrates to choose from, 0 for automatic. */
+    bitrates?: readonly { kbps: number; label: string }[];
+    /** Active bitrate in kbps. */
+    bitrate?: number;
     /** True when the active stream already uses the hardware-recommended default with no saved override. */
     recommended?: boolean;
     /** Human-readable description of the recommended picture default (e.g. "HEVC · 1080p60"). */
@@ -79,6 +91,8 @@
     pointerLock?: boolean;
     /** False where the browser has no Pointer Lock API. */
     canPointerLock?: boolean;
+    /** Whether a finger on the picture works as on a touchpad. */
+    trackpad?: boolean;
     /** The input in the player's hands, for the hints under the controls. */
     source: InputSource;
     /** The dock's element, for the page's focus moves. */
@@ -87,13 +101,19 @@
     oncodec?: (id: string) => void;
     onsize?: (id: string) => void;
     onrate?: (fps: number) => void;
+    onbitrate?: (kbps: number) => void;
     onrecommended?: () => void;
     oncopydiagnostics?: () => Promise<boolean | void> | boolean | void;
     onvolume?: (value: number) => void;
     onfullscreen: () => void;
     onpointerlock?: () => void;
+    ontrackpad?: () => void;
     onmute: () => void;
     onstats: () => void;
+    /** Opens the field for text; none where the page cannot send any. */
+    ontype?: () => void;
+    /** Presses keys on the PC together, given by their DOM codes. */
+    onchord?: (codes: readonly string[]) => void;
     ondisconnect: () => void;
     onquit: () => void;
   } = $props();
@@ -101,9 +121,10 @@
   const showCodecs = $derived(codecs.length > 1 && Boolean(oncodec));
   const showSizes = $derived(sizes.length > 1 && Boolean(onsize));
   const showRates = $derived(rates.length > 1 && Boolean(onrate));
+  const showBitrates = $derived(bitrates.length > 1 && Boolean(onbitrate));
   /** Offered only while the picture is another one: there is nothing to go back to otherwise. */
   const showRecommended = $derived(Boolean(onrecommended) && !recommended);
-  const showPictureRow = $derived(showCodecs || showSizes || showRates || showRecommended);
+  const showPictureRow = $derived(showCodecs || showSizes || showRates || showBitrates || showRecommended);
   const shownVolume = $derived(muted ? 0 : Math.max(0, Math.min(1, volume)));
   const volumePercent = $derived(Math.round(shownVolume * 100));
 
@@ -204,10 +225,17 @@
     <div class="controls">
       {#if canFullscreen}{@render toggle('fullscreen', 'Full screen', fullscreen, onfullscreen)}{/if}
       {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}
+      {#if source === 'touch' && ontrackpad}{@render toggle('trackpad', 'Trackpad', trackpad, ontrackpad)}{/if}
       {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
       {@render toggle('stats', 'Stats', stats, onstats)}
+      {#if ontype}
+        <button class="control" data-nav onclick={ontype}>
+          <Icon name="keyboard" />
+          <span class="label">Type text</span>
+        </button>
+      {/if}
     </div>
-    {#if showPictureRow || onvolume}
+    {#if showPictureRow || onvolume || onchord}
       <div class="lines">
         {#if onvolume}
           <div class="line" role="group" aria-label="Stream volume">
@@ -228,8 +256,19 @@
             </div>
           </div>
         {/if}
+        {#if onchord}
+          <div class="line" role="group" aria-label="Keys to press on the PC">
+            <span class="line-label">Keys</span>
+            <div class="options">
+              {#each CHORDS as chord (chord.name)}
+                <button type="button" class="option" data-nav onclick={() => onchord(chord.codes)}>{chord.name}</button>
+              {/each}
+            </div>
+          </div>
+        {/if}
         {#if showSizes && onsize}{@render options('Resolution', 'Resolution', sizes, size, (id) => onsize(String(id)))}{/if}
         {#if showRates && onrate}{@render options('Frame rate', 'Frame rate', rates.map((item) => ({ id: item.fps, label: item.label })), rate, (id) => onrate(Number(id)))}{/if}
+        {#if showBitrates && onbitrate}{@render options('Bitrate', 'Bitrate', bitrates.map((item) => ({ id: item.kbps, label: item.label })), bitrate, (id) => onbitrate(Number(id)))}{/if}
         {#if showCodecs && oncodec}{@render options('Video codec', 'Codec', codecs.map((item) => ({ id: item.id, label: item.name })), codec, (id) => oncodec(String(id)))}{/if}
         {#if showRecommended && onrecommended}
           <div class="line" role="group" aria-label="Picture quality reset">

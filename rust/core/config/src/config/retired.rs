@@ -175,6 +175,14 @@ pub fn retired_name(key: &str) -> bool {
     removed(key) || FOLDED_KEYS.contains(&key)
 }
 
+/// Settings a game or a device could override without any effect: one hotkey and one saved monitor
+/// layout serve the whole PC. An override of them left in a profile would block its next save.
+const HOST_WIDE_NOW: [&str; 3] = [
+    "dd_snapshot_exclude_devices",
+    "dd_snapshot_restore_hotkey",
+    "dd_snapshot_restore_hotkey_modifiers",
+];
+
 /// Bring one layer of overrides (an app's `config-overrides`, a device
 /// block's, a paired device's `config_overrides`) to the names and values the
 /// host reads now. Returns whether anything changed.
@@ -210,7 +218,7 @@ pub fn migrate_overrides(overrides: &mut serde_json::Map<String, serde_json::Val
     changed |= fold_disconnect_behavior(overrides);
     changed |= fold_min_qp(overrides, |_| false, false);
     let before = overrides.len();
-    overrides.retain(|key, _| !removed(key));
+    overrides.retain(|key, _| !removed(key) && !HOST_WIDE_NOW.contains(&key.as_str()));
     changed |= overrides.len() != before;
     replace_retired(overrides.iter_mut()) || changed
 }

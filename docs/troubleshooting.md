@@ -129,7 +129,7 @@ The stream card shows the active encoder and warnings for the current session. E
 
 1. In the checks under **PC details** on **Home**, inspect **Screen capture**, **Video encoder** and **Virtual display**. A physical monitor must be active, or the configured virtual display must be available.
 2. Check **Settings → Picture → Streamed display → Physical display** and any app or device override. Confirm that the selected display is the one showing the desktop or game.
-3. For WGC under the installed service, keep a Windows user signed in. Rubylight starts its WGC capture worker in that user's session. A locked or UAC desktop uses the Desktop Duplication recovery path; WGC is retried when the normal desktop returns. If Windows refuses WGC because a display change took too long, the stream opens on Desktop Duplication and asks for WGC once more after three seconds. A stream started while Windows is locked sets up its display on the lock screen; if the virtual display cannot be set up there, the stream shows the physical display and the stream card says so. Start the stream again after signing in.
+3. For WGC under the installed service, keep a Windows user signed in. Rubylight starts its WGC capture worker in that user's session. A locked or UAC desktop uses the Desktop Duplication recovery path; WGC is retried when the normal desktop returns. If Windows refuses WGC because a display change took too long, the stream opens on Desktop Duplication and asks for WGC once more after three seconds, or later if an exclusive-fullscreen game covers the display. A stream started while Windows is locked sets up its display on the lock screen; if the virtual display cannot be set up there, the stream shows the physical display and the stream card says so. Start the stream again after signing in.
 4. Read the `capture backend opened` log entry for the backend that actually opened. `requested_capture=wgc` describes the request and can appear even when capture falls back.
 5. If the virtual-display status reports access denied, use the installed Windows service and check that the bundled driver is ready. A portable host with administrator rights does not have the service's access to the driver.
 
@@ -360,7 +360,7 @@ Use **Advanced → Logs → Download log** for the host log, or **Download suppo
 | Installed host log | `%PROGRAMDATA%\Butterpollo\config\logs\butterpollo.log` |
 | Installed service log | `%PROGRAMDATA%\Butterpollo\config\logs\service.log` |
 | Portable host log | `config\logs\butterpollo.log` beside `butterpollo.exe` when that `config` folder exists; otherwise `%LOCALAPPDATA%\ButterpolloRust\config\logs\butterpollo.log` |
-| Setup log | `%TEMP%\butterpollo-setup-<timestamp>.log`; the last two runs are also in `%PROGRAMDATA%\Butterpollo\config\logs` as `setup.log` and `setup.log.1` |
+| Setup log | `%TEMP%\butterpollo-setup-<timestamp>.log`; the last two runs are also in `%PROGRAMDATA%\Butterpollo\config\logs` as `setup.log` and `setup.log.1`. When a first installation fails under another administrator's account, setup leaves a copy every user can read at `%PROGRAMDATA%\Butterpollo\setup.log` |
 | Driver repair log | `%PROGRAMDATA%\Butterpollo\config\logs\driver-repair.log` |
 
 A custom `--config-dir` changes the profile location; `log_path` can override the host log path. The support-bundle download is named `butterpollo-support.zip`.

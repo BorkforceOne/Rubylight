@@ -285,12 +285,12 @@ fn a_device_picked_during_the_stream_and_gone_by_its_end_does_not_strand_the_sou
 
     // Windows made the forwarded controller's speaker the default: nobody chose it.
     let all = [steam.clone(), speakers.clone(), controller];
-    assert!(!journal.adopt(&roles_of("{controller}"), &all, "{steam}"));
+    assert!(!journal.adopt(&roles_of("{controller}"), &all, "{steam}", |_| false));
     assert_eq!(journal.before, roles_of("{speakers}"));
 
     // The user picks a headset, which is what goes back while it is there.
     let all = [steam.clone(), speakers.clone(), headset];
-    assert!(journal.adopt(&roles_of("{headset}"), &all, "{steam}"));
+    assert!(journal.adopt(&roles_of("{headset}"), &all, "{steam}", |_| false));
     save(dir.path(), &journal)?;
     let backend = fake_backend(roles_of("{steam}"), &[]);
     restore_with(dir.path(), &all, false, &backend)?;
@@ -342,6 +342,87 @@ fn a_controllers_speaker_left_as_the_default_gives_way_to_the_users_device() -> 
         result?;
         assert_eq!(*backend.playback.lock().unwrap(), roles_of(before));
         assert_eq!(switched, before != current, "{before} from {current}");
+        assert!(!has_pending_playback(dir.path()));
+    }
+    Ok(())
+}
+
+/// A PC with a controller of its own, plugged in since `plugged_in`.
+struct OwnController {
+    pc: FakeRestoreBackend,
+    plugged_in: std::time::SystemTime,
+}
+
+impl RestoreBackend for OwnController {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        self.pc.defaults_for(flow)
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        self.pc.set_default(id, role)
+    }
+    fn format(&self, id: &str) -> Result<Vec<u8>> {
+        self.pc.format(id)
+    }
+    fn set_format(&self, id: &str, format: &[u8]) -> Result<()> {
+        self.pc.set_format(id, format)
+    }
+    fn plugged_in_before(&self, id: &str, moment: std::time::SystemTime) -> bool {
+        id == "{controller}" && self.plugged_in < moment
+    }
+}
+
+#[test]
+fn the_speaker_of_the_pcs_own_controller_stays_when_the_user_picked_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let steam = steam_endpoint("{steam}");
+    let speakers = endpoint("{speakers}", "Speakers (Realtek)", "Speakers", "Realtek");
+    let controller = endpoint(
+        "{controller}",
+        "Speakers (DualSense Wireless Controller)",
+        "Speakers",
+        "DualSense Wireless Controller",
+    );
+    let all = [steam, speakers.clone(), controller.clone()];
+
+    // Picked while the stream keeps its own speakers the default.
+    let mut journal = playback_journal(roles_of("{speakers}"), "{steam}", None);
+    let plugged_in = |id: &str| id == "{controller}";
+    // Without the stream's speakers Windows had to pick a default itself.
+    let gone = [speakers, controller];
+    assert!(!journal.adopt(&roles_of("{controller}"), &gone, "{steam}", plugged_in));
+    assert!(journal.adopt(&roles_of("{controller}"), &all, "{steam}", plugged_in));
+    save(dir.path(), &journal)?;
+    let backend = fake_backend(roles_of("{steam}"), &[]);
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(*backend.playback.lock().unwrap(), roles_of("{controller}"));
+
+    // Picked when nothing watches the default any more, as after the stream while its game runs.
+    let taken = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+    let hour = Duration::from_secs(3600);
+    for (plugged_in, taken_at, stays) in [
+        (taken - Duration::from_secs(500), Some(taken), true),
+        // Plugged in since: Windows can have made it the default.
+        (taken + hour, Some(taken), false),
+        // Written by a host before 8.0.2.
+        (taken - Duration::from_secs(500), None, false),
+    ] {
+        save(
+            dir.path(),
+            &Journal {
+                taken_at,
+                ..playback_journal(roles_of("{speakers}"), "{steam}", None)
+            },
+        )?;
+        let backend = OwnController {
+            pc: fake_backend(roles_of("{controller}"), &[]),
+            plugged_in,
+        };
+        restore_with(dir.path(), &all, false, &backend)?;
+        assert_eq!(
+            *backend.pc.playback.lock().unwrap(),
+            roles_of(if stays { "{controller}" } else { "{speakers}" }),
+            "{plugged_in:?} {taken_at:?}"
+        );
         assert!(!has_pending_playback(dir.path()));
     }
     Ok(())

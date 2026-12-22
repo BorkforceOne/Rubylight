@@ -3,10 +3,10 @@
 //! Windows permits only one `RegisterRawInputDevices` target HWND per HID usage
 //! class per process: a second registration steals `WM_INPUT` from the first and
 //! `RIDEV_REMOVE` kills it for the whole process. This module therefore hosts a
-//! single reference-counted hidden `HWND_MESSAGE` hub registering mouse (`1:2`)
-//! and keyboard (`1:6`) with `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` on the first
-//! subscriber and calling `RIDEV_REMOVE` + `DestroyWindow` only when the last
-//! subscriber drops.
+//! single reference-counted hidden `HWND_MESSAGE` hub registering mouse (`1:2`),
+//! keyboard (`1:6`), and where Windows allows it pen (`D:2`) and touch screen (`D:4`)
+//! with `RIDEV_INPUTSINK | RIDEV_DEVNOTIFY` on the first subscriber and calling
+//! `RIDEV_REMOVE` + `DestroyWindow` only when the last subscriber drops.
 //!
 //! Raw input from a physical device names that device; input from `SendInput`,
 //! which the host injects for clients or MCP agents, names none (`hDevice == NULL`).
@@ -40,8 +40,9 @@ use windows::{
         UI::{
             Input::{
                 GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-                RAWINPUTHEADER, RID_INPUT, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_REMOVE,
-                RIDI_DEVICENAME, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE, RegisterRawInputDevices,
+                RAWINPUTDEVICE_FLAGS, RAWINPUTHEADER, RID_HEADER, RID_INPUT, RIDEV_DEVNOTIFY,
+                RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICENAME, RIM_TYPEHID, RIM_TYPEKEYBOARD,
+                RIM_TYPEMOUSE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GIDC_ARRIVAL,
@@ -118,6 +119,12 @@ pub enum RawInputPacket {
         vkey: u16,
         flags: u16,
         extra_info: u32,
+    },
+    /// A report of a touch screen or pen. What it says depends on the device.
+    Digitizer {
+        /// True when `hDevice` resolved to a local physical device (not one of
+        /// Rubylight's own virtual HID devices).
+        is_local_device: bool,
     },
 }
 
@@ -1031,6 +1038,23 @@ fn register(window: HWND) -> windows::core::Result<()> {
         },
     ];
     // SAFETY: the array lives across the call and its element size is passed.
+    unsafe { RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32) }?;
+    // On its own: mouse and keyboard must work without it.
+    if let Err(error) = register_digitizers(RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, window) {
+        tracing::debug!(%error, "touch screens and pens are not watched");
+    }
+    Ok(())
+}
+
+/// Registers or removes pens (`D:2`) and touch screens (`D:4`).
+fn register_digitizers(flags: RAWINPUTDEVICE_FLAGS, window: HWND) -> windows::core::Result<()> {
+    let devices = [2, 4].map(|usage| RAWINPUTDEVICE {
+        usUsagePage: 0x0D,
+        usUsage: usage,
+        dwFlags: flags,
+        hwndTarget: window,
+    });
+    // SAFETY: the array lives across the call and its element size is passed.
     unsafe { RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32) }
 }
 
@@ -1053,6 +1077,7 @@ fn unregister() {
     ];
     // SAFETY: `RIDEV_REMOVE` with null `hwndTarget` unregisters both classes cleanly.
     let _ = unsafe { RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32) };
+    let _ = register_digitizers(RIDEV_REMOVE, HWND::default());
 }
 
 /// Decodes one `WM_INPUT` packet and resolves whether its `hDevice` belongs to
@@ -1071,7 +1096,23 @@ fn read_raw_input_packet(input: HRAWINPUT, cache: &mut DeviceCache) -> Option<Ra
             size_of::<RAWINPUTHEADER>() as u32,
         )
     };
-    if read == u32::MAX || (read as usize) < size_of::<RAWINPUTHEADER>() {
+    if read == u32::MAX {
+        // The report of a touch screen or pen can be longer than a `RAWINPUT`.
+        size = size_of::<RAWINPUTHEADER>() as u32;
+        // SAFETY: `RID_HEADER` writes only the header, which `raw` starts with.
+        let header = unsafe {
+            GetRawInputData(
+                input,
+                RID_HEADER,
+                Some((&raw mut raw).cast()),
+                &mut size,
+                size_of::<RAWINPUTHEADER>() as u32,
+            )
+        };
+        if header == u32::MAX || raw.header.dwType != RIM_TYPEHID.0 {
+            return None;
+        }
+    } else if (read as usize) < size_of::<RAWINPUTHEADER>() {
         return None;
     }
     let hdevice = raw.header.hDevice;
@@ -1100,6 +1141,8 @@ fn read_raw_input_packet(input: HRAWINPUT, cache: &mut DeviceCache) -> Option<Ra
             flags: kb.Flags,
             extra_info: kb.ExtraInformation,
         })
+    } else if raw.header.dwType == RIM_TYPEHID.0 {
+        Some(RawInputPacket::Digitizer { is_local_device })
     } else {
         None
     }

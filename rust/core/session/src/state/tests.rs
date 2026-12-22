@@ -560,3 +560,35 @@ fn a_device_s_overrides_take_the_current_setting_names() {
                "dd_hdr_option": "force_off", "keyboard": "true"})
     );
 }
+/// A virus scanner that looks at the file for a moment must not cost a pairing or a setting.
+#[test]
+#[cfg(windows)]
+fn a_save_waits_for_a_program_that_has_the_file_open_for_a_moment() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("state.json");
+    atomic_write(&p, b"old").unwrap();
+    let open = || {
+        std::fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&p)
+            .unwrap()
+    };
+    let held = open();
+    let scanner = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        drop(held);
+    });
+    atomic_write(&p, b"new").unwrap();
+    scanner.join().unwrap();
+    assert_eq!(std::fs::read(&p).unwrap(), b"new");
+
+    // One that keeps it fails the save, and the file stays as it was.
+    let held = open();
+    assert!(atomic_write(&p, b"newer").is_err());
+    drop(held);
+    assert_eq!(std::fs::read(&p).unwrap(), b"new");
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+}

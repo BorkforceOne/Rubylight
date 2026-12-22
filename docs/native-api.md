@@ -969,12 +969,14 @@ The caller's stream is the one its device plays or watches; without one, `sessio
 | --- | --- |
 | `picture_stopped` | The capture or the encoder failed and is being restarted |
 | `display_lost` | The display the stream shows went away |
+| `window_lost` | The game window the stream shows went away (a co-op player's stream) |
 | `sound_stopped` | The audio worker ended; only a new stream brings sound back |
 | `sound_unavailable` | The host cannot capture its sound, sends silence and retries |
+| `app_sound_missing` | The audio source is one app only, and the host has not found it or cannot capture it |
 | `sound_not_connected` | The client's audio ping never reached the host |
 | `controller_driver` | The virtual gamepad driver is missing or refuses the host |
 | `input_not_ready` | The host has no input path for the stream, or not for its controllers yet |
-| `input_blocked` | Windows refuses the injected input (the lock screen, a permission prompt) |
+| `input_blocked` | Windows refuses the injected input (mostly the lock screen or a permission prompt) |
 | `input_not_allowed` | The device sends input its permissions do not allow |
 | `games_on_monitor` | Windows keeps another display as the main one, so games open there |
 

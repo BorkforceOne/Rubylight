@@ -638,6 +638,7 @@ pub(crate) fn prepare_profile(profile: &Path, installed: bool) -> Result<Option<
         root.display(),
         aside.display()
     ));
+    crate::log::forget_copy();
     std::fs::rename(root, &aside)
         .with_context(|| format!("{error:#}; moving it to {} failed", aside.display()))?;
     match system::create_restricted(root, true) {

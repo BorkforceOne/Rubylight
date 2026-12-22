@@ -74,6 +74,26 @@ fn the_enhancer_reports_the_generated_peak_only_while_rtx_hdr_runs() {
 }
 
 #[test]
+fn rtx_hdr_is_usable_on_an_nvidia_capture_until_it_fails_there() {
+    let mut enhancer = Enhancer::default();
+    let config = Config::parse("rtx_hdr = true\n").unwrap();
+    let mut on = |vendor| {
+        enhancer.inner.parsed = Some(parse(1, 0, vendor, "", Pixel::RgbaF16, true, &config));
+        enhancer.rtx_hdr_usable()
+    };
+    assert!(on(0x10de));
+    // The display hangs on the PC's other card, where the stream captures (#103).
+    assert!(!on(0x1002));
+    assert!(on(0x10de));
+    enhancer.inner.failed = Some(Enhancement::RtxVideo);
+    assert!(enhancer.rtx_hdr_usable());
+    enhancer.inner.failed = Some(Enhancement::RtxHdr);
+    assert!(!enhancer.rtx_hdr_usable());
+    enhancer.reset();
+    assert!(enhancer.rtx_hdr_usable(), "a new capture tries again");
+}
+
+#[test]
 fn the_choice_is_parsed_again_only_when_its_inputs_change() {
     // RTX HDR asked for and offered, an SDR picture for an HDR stream.
     let mut config = Config::parse("rtx_hdr = true\n").unwrap();

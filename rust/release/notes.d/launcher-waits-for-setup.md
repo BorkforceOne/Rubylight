@@ -1,0 +1,1 @@
+- **Opening Rubylight during an update no longer offers to start its service.** It says that Rubylight is being updated or repaired and to open it again in a few minutes. Starting the service then could have disturbed the update.

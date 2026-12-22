@@ -1,10 +1,12 @@
 //! Windows facilities setup needs: elevation, commands, services, registry,
 //! processes, firewall rules, shortcuts and folder permissions.
+mod desktop;
 mod pending_renames;
 mod registry;
 mod security;
 mod services;
 
+pub use desktop::other_account;
 #[cfg(test)]
 pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
 pub use pending_renames::{prune_pending_renames, remove_file_later};
@@ -253,17 +255,21 @@ fn create_ephemeral_task_root(fallback_root: &Path) -> Result<PathBuf> {
 }
 /// Whether the current process token runs as `NT AUTHORITY\SYSTEM` (`WinLocalSystemSid`).
 pub fn is_local_system() -> bool {
+    use windows::Win32::Security::{IsWellKnownSid, WinLocalSystemSid};
+    // SAFETY: `token_user` passes a valid SID for the duration of the call.
+    token_user(|sid| unsafe { IsWellKnownSid(sid, WinLocalSystemSid) }.as_bool()).unwrap_or(false)
+}
+/// What `read` makes of the SID of the account this process runs as, which is valid only during
+/// the call. `None` when the process token cannot be read.
+fn token_user<T>(read: impl FnOnce(windows::Win32::Security::PSID) -> T) -> Option<T> {
     use windows::Win32::{
         Foundation::HANDLE,
-        Security::{
-            GetTokenInformation, IsWellKnownSid, TOKEN_QUERY, TOKEN_USER, TokenUser,
-            WinLocalSystemSid,
-        },
+        Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser},
     };
     let mut token = HANDLE::default();
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `token` is closed before returning.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
-        return false;
+        return None;
     }
     let mut needed = 0u32;
     // SAFETY: querying the required `TOKEN_USER` buffer byte count into `needed`.
@@ -285,12 +291,12 @@ pub fn is_local_system() -> bool {
         }
         .is_ok()
     {
-        // SAFETY: `GetTokenInformation(TokenUser, ...)` succeeded and wrote a properly aligned `TOKEN_USER`.
+        // SAFETY: `GetTokenInformation(TokenUser, ...)` succeeded and wrote a properly aligned
+        // `TOKEN_USER`, whose SID points into `buf`, alive until `read` returns.
         let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
-        // SAFETY: `user.User.Sid` points into `buf` for the duration of this call.
-        unsafe { IsWellKnownSid(user.User.Sid, WinLocalSystemSid) }.as_bool()
+        Some(read(user.User.Sid))
     } else {
-        false
+        None
     };
     // SAFETY: `token` was opened by `OpenProcessToken` above.
     let _ = unsafe { CloseHandle(token) };

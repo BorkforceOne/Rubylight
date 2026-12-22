@@ -1603,6 +1603,16 @@ impl WorkerTickBatch {
     }
 }
 
+/// A window can fail on its own. The session goes on only while it is still isolated
+/// and this member still attached.
+fn session_healthy<D: ChildDesktop>(live: &mut Live<D>, m: &Attachment) -> bool {
+    live.phase() == CoordinatorPhase::Active
+        && live.recheck_isolation().is_ok()
+        && live
+            .workstation()
+            .is_some_and(|s| s.validate_attachment(m).is_ok())
+}
+
 fn sort_retirement_indices(failed: &mut Vec<usize>) {
     failed.sort_unstable_by(|a, b| b.cmp(a));
     failed.dedup();
@@ -1919,17 +1929,43 @@ fn serve_loop_inner<
                             {
                                 return Err(Error::Denied);
                             }
+                            let mut refused = None;
                             let mut retained = std::mem::take(ids)
                                 .into_iter()
                                 .zip(std::mem::take(&mut feeds))
                                 .collect::<std::collections::BTreeMap<_, _>>();
+                            let mut opened = Vec::with_capacity(next.len());
                             for app in apps {
-                                feeds.push(match retained.remove(&app.id) {
-                                    Some(feed) => feed,
-                                    None => open(&mut re_live, app)?,
-                                });
+                                let feed = match retained.remove(&app.id) {
+                                    Some(feed) => Ok(feed),
+                                    None => open(&mut re_live, app),
+                                };
+                                match feed {
+                                    Ok(feed) => {
+                                        feeds.push(feed);
+                                        opened.push(app.id);
+                                    }
+                                    // A window can close or change while it is opened. The
+                                    // next layout tries again.
+                                    Err(error) => {
+                                        tracing::debug!(
+                                            app_id = app.id,
+                                            ?error,
+                                            "workstation window did not open"
+                                        );
+                                        if !session_healthy(&mut re_live, &m) {
+                                            return Err(error);
+                                        }
+                                        refused = Some(error);
+                                    }
+                                }
                             }
                             drop(re_live);
+                            if feeds.is_empty()
+                                && let Some(error) = refused
+                            {
+                                return Err(error);
+                            }
                             let removed_any = !retained.is_empty();
                             for mut retired in retained.into_values() {
                                 retired.retire();
@@ -1941,7 +1977,7 @@ fn serve_loop_inner<
                                 *browser_feed = None;
                                 *browser_member = None;
                             }
-                            *ids = next;
+                            *ids = opened;
                             if let Some(p) = engine
                                 .publisher
                                 .lock()
@@ -2467,15 +2503,11 @@ fn serve_loop_inner<
             // Only terminate mTLS on verified loss of session isolation or
             // attachment; a single-window capture error retires only that
             // track while keeping RWIP/RWCL and healthy sibling tracks up.
-            let session_healthy = {
+            let healthy = {
                 let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                live.phase() == CoordinatorPhase::Active
-                    && live.recheck_isolation().is_ok()
-                    && live
-                        .workstation()
-                        .is_some_and(|s| s.validate_attachment(&m).is_ok())
+                session_healthy(&mut live, &m)
             };
-            if !session_healthy {
+            if !healthy {
                 if let Some(member) = member.as_mut() {
                     let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
                 }

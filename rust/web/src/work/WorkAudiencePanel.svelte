@@ -57,8 +57,8 @@
         </div>
         {#if canManage}
           <div class="buttons">
-            <WorkButton onclick={() => onremove(viewer)}>Remove</WorkButton>
-            <WorkButton variant="danger" onclick={() => onrevoke(viewer)}>Revoke</WorkButton>
+            <WorkButton onclick={() => onremove(viewer)}>Remove<span class="visually-hidden">{` ${viewer.name}`}</span></WorkButton>
+            <WorkButton variant="danger" onclick={() => onrevoke(viewer)}>Revoke<span class="visually-hidden">{` ${viewer.name}`}</span></WorkButton>
           </div>
         {/if}
       </li>

@@ -18,15 +18,17 @@ use crate::session::Warning;
 
 /// The session warnings a player on the couch notices, with the problem each one is. Only
 /// warnings the host clears once their cause is gone, or that last until the device reconnects,
-/// are here; the console keeps the full text of all of them.
+/// are here; the console keeps the full text of all of them. `display_primary_kept` is not: it
+/// says what the host does for the rest of the stream, also while the display is the main one.
 const PROBLEMS: &[(&str, HostProblem)] = &[
     ("capture_recovery", HostProblem::PictureStopped),
     ("encoder_recovery", HostProblem::PictureStopped),
     ("gpu_recovery", HostProblem::PictureStopped),
     ("capture_display", HostProblem::DisplayLost),
+    ("capture_window", HostProblem::WindowLost),
     ("audio_stopped", HostProblem::SoundStopped),
     ("audio_capture", HostProblem::SoundUnavailable),
-    ("audio_game_only", HostProblem::SoundUnavailable),
+    ("audio_game_only", HostProblem::AppSoundMissing),
     ("audio_route", HostProblem::SoundUnavailable),
     ("audio_ping", HostProblem::SoundNotConnected),
     ("input_gamepad", HostProblem::ControllerDriver),
@@ -39,7 +41,6 @@ const PROBLEMS: &[(&str, HostProblem)] = &[
     ("input_permission_pen", HostProblem::InputNotAllowed),
     ("input_permission_touch", HostProblem::InputNotAllowed),
     ("display_primary", HostProblem::GamesOnMonitor),
-    ("display_primary_kept", HostProblem::GamesOnMonitor),
 ];
 
 /// What the stream's own warnings mean to its player, each problem once, the most disruptive

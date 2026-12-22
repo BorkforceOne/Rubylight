@@ -467,18 +467,20 @@ fn a_refused_wgc_is_asked_once_more_after_the_display_settled() {
     let retry = REFUSED_WGC_RETRY.as_millis() as u64;
     for kind in ["wgc", "idd-push"] {
         let mut refused = RefusedWgc::default();
-        assert!(!refused.retry_now(at(0), kind, "ddx", false, true));
-        assert!(!refused.retry_now(at(retry - 1), kind, "ddx", false, true));
-        assert!(refused.retry_now(at(retry), kind, "ddx", false, true));
+        assert!(!refused.retry_now(at(0), kind, "ddx", false, true, || false));
+        assert!(!refused.retry_now(at(retry - 1), kind, "ddx", false, true, || false));
+        assert!(refused.retry_now(at(retry), kind, "ddx", false, true, || false));
         // Refused again: this PC keeps Desktop Duplication, with no further reopen.
         for later in 1..100 {
-            assert!(!refused.retry_now(at(retry * (1 + later)), kind, "ddx", false, true));
+            assert!(
+                !refused.retry_now(at(retry * (1 + later)), kind, "ddx", false, true, || false)
+            );
         }
         // It opened after all, and a later display change is refused: one more.
         let later = retry * 200;
-        assert!(!refused.retry_now(at(later), kind, "wgc", false, true));
-        assert!(!refused.retry_now(at(later + 100), kind, "ddx", false, true));
-        assert!(refused.retry_now(at(later + 100 + retry), kind, "ddx", false, true));
+        assert!(!refused.retry_now(at(later), kind, "wgc", false, true, || false));
+        assert!(!refused.retry_now(at(later + 100), kind, "ddx", false, true, || false));
+        assert!(refused.retry_now(at(later + 100 + retry), kind, "ddx", false, true, || false));
     }
 }
 
@@ -495,9 +497,9 @@ fn a_chosen_desktop_duplication_is_never_reopened_on_wgc() {
         ("amd", "amd", false),
     ] {
         let mut refused = RefusedWgc::default();
-        assert!(!refused.retry_now(start, kind, backend, chose, true));
+        assert!(!refused.retry_now(start, kind, backend, chose, true, || false));
         assert!(
-            !refused.retry_now(later, kind, backend, chose, true),
+            !refused.retry_now(later, kind, backend, chose, true, || false),
             "{kind} {backend}"
         );
     }
@@ -508,9 +510,55 @@ fn a_hidden_desktop_postpones_the_attempt() {
     let start = Instant::now();
     let shown = start + REFUSED_WGC_RETRY * 4;
     let mut refused = RefusedWgc::default();
-    assert!(!refused.retry_now(start, "wgc", "ddx", false, true));
+    assert!(!refused.retry_now(start, "wgc", "ddx", false, true, || false));
     // A UAC prompt, or the primary display standing in for the stream's.
-    assert!(!refused.retry_now(shown, "wgc", "ddx", false, false));
-    assert!(!refused.retry_now(shown, "wgc", "ddx", false, true));
-    assert!(refused.retry_now(shown + REFUSED_WGC_RETRY, "wgc", "ddx", false, true));
+    assert!(!refused.retry_now(shown, "wgc", "ddx", false, false, || false));
+    assert!(!refused.retry_now(shown, "wgc", "ddx", false, true, || false));
+    assert!(
+        refused.retry_now(shown + REFUSED_WGC_RETRY, "wgc", "ddx", false, true, || {
+            false
+        })
+    );
+}
+
+/// A game in exclusive fullscreen made Windows Graphics Capture fail and is seen by Desktop
+/// Duplication alone: the attempt must not take that picture away.
+#[test]
+fn an_exclusive_fullscreen_app_postpones_the_attempt_until_it_left() {
+    let start = Instant::now();
+    let asked = std::cell::Cell::new(0);
+    let mut refused = RefusedWgc::default();
+    let mut retry = |at: Duration, hidden: bool| {
+        refused.retry_now(start + at, "wgc", "ddx", false, true, || {
+            asked.set(asked.get() + 1);
+            hidden
+        })
+    };
+    // Looking at the windows is the expensive part, so not before the attempt is due.
+    assert!(!retry(Duration::ZERO, true));
+    assert!(!retry(REFUSED_WGC_RETRY / 2, true));
+    assert_eq!(asked.get(), 0);
+    // An hour of the game, asked at most twice a second.
+    let left = Duration::from_secs(3600);
+    let mut at = REFUSED_WGC_RETRY;
+    while at < left {
+        assert!(!retry(at, true));
+        at += Duration::from_millis(100);
+    }
+    assert!(asked.get() <= 7200, "{}", asked.get());
+    // It left. The display may change its mode again now, so that has to settle too.
+    let mut tried = None;
+    while tried.is_none() {
+        if retry(at, false) {
+            tried = Some(at - left);
+        }
+        at += Duration::from_millis(100);
+    }
+    let tried = tried.unwrap();
+    assert!(tried >= REFUSED_WGC_RETRY, "{tried:?}");
+    assert!(
+        tried <= REFUSED_WGC_RETRY + Duration::from_secs(1),
+        "{tried:?}"
+    );
+    assert!(!retry(at + REFUSED_WGC_RETRY * 2, false), "once only");
 }

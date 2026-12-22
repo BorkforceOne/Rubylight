@@ -143,25 +143,231 @@ fn compositions_tell_a_focus_change_only_by_dirty_rectangles_inside_it() {
         Some([1440, 900, 1920, 1080])
     );
     assert_eq!(focus_on_display([0, 0, 2560, 1440], display), None);
+    let changed = |dirty: &[[i32; 4]], game: Option<[i32; 4]>| {
+        let focus = game.map(|bounds| FocusWindow { id: 1, bounds });
+        FocusFrames::default().observe(Instant::now(), dirty, focus)
+    };
     // Another window animating beside the game.
-    assert_eq!(focus_changed(&[[1500, 0, 1900, 400]], game), Some(false));
+    assert_eq!(changed(&[[1500, 0, 1900, 400]], game), Some(false));
     // A rectangle touching the game's edge does not overlap it.
-    assert_eq!(focus_changed(&[[1380, 0, 1900, 400]], game), Some(false));
-    // Any rectangle inside the game changes it.
+    assert_eq!(changed(&[[1380, 0, 1900, 400]], game), Some(false));
+    // Any rectangle inside the game changes it, as long as nothing is known
+    // about how much its own frames change.
     assert_eq!(
-        focus_changed(&[[1500, 0, 1900, 400], [600, 300, 700, 400]], game),
+        changed(&[[1500, 0, 1900, 400], [600, 300, 700, 400]], game),
         Some(true)
     );
     // No dirty rectangles (a forced repaint, or Windows before 11 24H2)
     // or no focus window on the display cannot tell.
-    assert_eq!(focus_changed(&[], game), None);
-    assert_eq!(focus_changed(&[[1500, 0, 1900, 400]], None), None);
+    assert_eq!(changed(&[], game), None);
+    assert_eq!(changed(&[[1500, 0, 1900, 400]], None), None);
     // A dropped composition's focus change survives into the published one.
     assert_eq!(merge_focus(Some(true), Some(false)), Some(true));
     assert_eq!(merge_focus(Some(false), Some(true)), Some(true));
     assert_eq!(merge_focus(None, Some(false)), Some(false));
     assert_eq!(merge_focus(Some(false), None), Some(false));
     assert_eq!(merge_focus(None, None), None);
+}
+const SCREEN: [i32; 4] = [0, 0, 1920, 1080];
+/// A 480x270 window on top of a full-screen game, and what the game's
+/// rectangles are if Windows leaves out what that window covers.
+const ON_TOP: [i32; 4] = [1400, 60, 1880, 330];
+const AROUND: [[i32; 4]; 4] = [
+    [0, 0, 1920, 60],
+    [0, 60, 1400, 330],
+    [1880, 60, 1920, 330],
+    [0, 330, 1920, 1080],
+];
+/// A focus window on a display and what its compositions are labelled.
+struct Desk {
+    frames: FocusFrames,
+    now: Instant,
+    window: FocusWindow,
+}
+impl Desk {
+    fn new(bounds: [i32; 4]) -> Self {
+        Self {
+            frames: FocusFrames::default(),
+            now: Instant::now(),
+            window: FocusWindow { id: 1, bounds },
+        }
+    }
+    /// The label of a composition `ms` after the one before.
+    fn after(&mut self, ms: u64, dirty: &[[i32; 4]]) -> bool {
+        self.now += Duration::from_millis(ms);
+        let label = self.frames.observe(self.now, dirty, Some(self.window));
+        label.expect("a composition with rectangles is labelled")
+    }
+    /// `count` times a frame `own` and, 8 ms later, a change `other`, 16 ms per
+    /// pair. Every frame must be the window's; how many of the others were?
+    fn play(&mut self, count: usize, own: &[[i32; 4]], other: &[[i32; 4]]) -> usize {
+        let mut taken = 0;
+        for index in 0..count {
+            assert!(self.after(8, own), "frame {index} of the window hidden");
+            taken += usize::from(self.after(8, other));
+        }
+        taken
+    }
+}
+#[test]
+fn a_window_on_top_of_a_full_screen_game_does_not_make_its_frames() {
+    // The whole window counts as changed, or all but what the video covers.
+    for own in [&[SCREEN][..], &AROUND[..]] {
+        let mut desk = Desk::new(SCREEN);
+        // Known after half a second of the game's frames.
+        let learning = desk.play(125, own, &[ON_TOP]);
+        assert!((31..=33).contains(&learning), "{learning}");
+        assert_eq!(desk.play(125, own, &[ON_TOP]), 0);
+        // Both in one composition is a frame of the game.
+        assert!(desk.after(8, &[own, &[ON_TOP]].concat()));
+        // Four small windows on top, and a pointer drawn into the picture.
+        let more = [ON_TOP, [0, 0, 300, 200], [0, 800, 300, 1000]];
+        assert_eq!(desk.play(60, own, &more), 0);
+        assert_eq!(desk.play(60, own, &[[700, 500, 732, 532]]), 0);
+    }
+}
+#[test]
+fn a_letterboxed_or_windowed_games_own_frames_are_known_by_what_they_usually_change() {
+    // 2.4:1 inside a 16:9 window, 4:3 inside it, and a title bar left alone.
+    for own in [
+        [0, 140, 1920, 940],
+        [240, 0, 1680, 1080],
+        [0, 40, 1920, 1080],
+    ] {
+        let mut desk = Desk::new(SCREEN);
+        desk.play(125, &[own], &[ON_TOP]);
+        assert_eq!(desk.play(125, &[own], &[ON_TOP]), 0, "{own:?}");
+    }
+    // A display turned upright whose rectangles came as it scans out: the
+    // game's frames seem to change only part of it, but always the same part.
+    let mut desk = Desk::new([0, 0, 1080, 1920]);
+    desk.play(125, &[SCREEN], &[[100, 100, 400, 300]]);
+    assert_eq!(desk.play(125, &[SCREEN], &[[100, 100, 400, 300]]), 0);
+}
+#[test]
+fn a_windows_own_small_changes_are_its_frames_once_the_large_ones_end() {
+    // A game that ran alone, then pauses behind a blinking cursor, opens a
+    // menu, or a page that was scrolled and now shows a small animation: the
+    // small changes come instead of the large ones, not between them.
+    let small = [600, 400, 640, 440];
+    for wait in [8, 16, 33, 500] {
+        let mut desk = Desk::new(SCREEN);
+        for _ in 0..200 {
+            assert!(desk.after(16, &[SCREEN]));
+        }
+        for _ in 0..100 {
+            assert!(desk.after(wait, &[small]), "every {wait} ms");
+        }
+    }
+    // With a video on top the pause must show first, half a second at most.
+    let mut desk = Desk::new(SCREEN);
+    desk.play(1000, &[SCREEN], &[ON_TOP]);
+    let hidden = (0..200).filter(|_| !desk.after(16, &[small])).count();
+    assert!(hidden <= 32, "{hidden}");
+}
+#[test]
+fn a_game_that_redraws_now_less_and_now_more_keeps_all_its_frames() {
+    // Present with the changed rectangles only: from a tenth of the window to
+    // all of it, each time another part.
+    for seed in 1..20u32 {
+        let mut desk = Desk::new(SCREEN);
+        let mut random = seed;
+        let mut hidden = 0;
+        for _ in 0..2000 {
+            random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let width = 192 + (random >> 16) % 1729;
+            hidden += u32::from(!desk.after(16, &[[0, 0, width as i32, 1080]]));
+        }
+        // It looks like two kinds of change only for as long as no frame in
+        // between comes by for a second.
+        assert!(hidden <= 5, "seed {seed}: {hidden}");
+    }
+}
+#[test]
+fn a_page_repainted_now_and_then_does_not_hide_the_video_in_it() {
+    // A browser or the desktop in front: a small video plays in it, and
+    // something repaints the whole window once, three times in a row, or
+    // every 400 ms. Those are not the window's usual frames.
+    let mut desk = Desk::new(SCREEN);
+    for index in 0..1000 {
+        assert!(desk.after(16, &[ON_TOP]), "{index}");
+        let repaint = matches!(index, 100 | 200..=202) || index > 300 && index % 25 == 0;
+        assert!(!repaint || desk.after(3, &[SCREEN]), "{index}");
+    }
+}
+#[test]
+fn another_a_resized_or_a_covered_window_is_learned_anew() {
+    let mut desk = Desk::new([100, 100, 1380, 820]);
+    let own = desk.window.bounds;
+    let other = [200, 200, 400, 300];
+    desk.play(125, &[own], &[other]);
+    assert_eq!(desk.play(10, &[own], &[other]), 0);
+    // Moved, its bounds up to 50 ms old: the overlap is still most of it.
+    let moved = [300, 200, 1580, 920];
+    assert_eq!(desk.play(3, &[own, moved], &[other]), 0);
+    desk.window.bounds = moved;
+    assert_eq!(desk.play(10, &[moved], &[[400, 300, 600, 400]]), 0);
+    // Resized, or another window in the same place (Alt+Tab): every change is
+    // the window's until its own frames are known.
+    desk.window.bounds = [300, 200, 1000, 600];
+    assert_eq!(
+        desk.play(3, &[desk.window.bounds], &[[400, 300, 500, 400]]),
+        3
+    );
+    let mut desk = Desk::new(SCREEN);
+    desk.play(125, &[SCREEN], &[ON_TOP]);
+    desk.window.id = 2;
+    assert_eq!(desk.play(3, &[SCREEN], &[ON_TOP]), 3);
+    // What covers nearly half the game may be the game's: as without the rule.
+    let mut desk = Desk::new(SCREEN);
+    assert_eq!(desk.play(250, &[SCREEN], &[[0, 0, 900, 1080]]), 250);
+}
+#[test]
+fn a_desktop_update_without_rectangles_is_the_games_and_joined_ones_are_judged_together() {
+    // Desktop Duplication hands over the pointer on its own, so an update that
+    // names no rectangle is no pointer move, unlike with WGC.
+    let mut desk = Desk::new(SCREEN);
+    let update = |desk: &mut Desk, dirty: &[[i32; 4]]| {
+        desk.now += Duration::from_millis(8);
+        desk.frames
+            .observe_update(desk.now, dirty, Some(desk.window))
+    };
+    desk.play(125, &[SCREEN], &[ON_TOP]);
+    assert_eq!(update(&mut desk, &[SCREEN]), Some(true));
+    assert_eq!(update(&mut desk, &[ON_TOP]), Some(false));
+    assert_eq!(update(&mut desk, &[]), Some(true));
+    // Two compositions between two polls: the game's frame and the video's.
+    assert_eq!(update(&mut desk, &[ON_TOP, SCREEN]), Some(true));
+    let now = desk.now;
+    assert_eq!(desk.frames.observe(now, &[], Some(desk.window)), None);
+    // Without a foreground window on the display nothing can be told.
+    assert_eq!(desk.frames.observe_update(now, &[], None), None);
+    assert_eq!(desk.frames.observe_update(now, &[SCREEN], None), None);
+}
+#[test]
+fn a_share_counts_what_rectangles_have_in_common_once() {
+    let window = [100, 100, 1100, 1100];
+    let share = |dirty: &[[i32; 4]]| changed_share(dirty, window);
+    assert_eq!(share(&[[0, 0, 2000, 2000]]), Some(1024));
+    assert_eq!(share(&[[100, 100, 600, 600]]), Some(256));
+    // Twice the same, one inside the other, two crossing, two side by side.
+    let half = [100, 100, 600, 1100];
+    assert_eq!(share(&[half, half]), Some(512));
+    assert_eq!(share(&[half, [200, 200, 300, 300]]), Some(512));
+    assert_eq!(share(&[half, [100, 100, 1100, 600]]), Some(768));
+    assert_eq!(share(&[half, [600, 100, 1100, 1100]]), Some(1024));
+    // Outside, only touching, empty, and a single pixel.
+    assert_eq!(share(&[[0, 0, 100, 2000], [1100, 0, 1200, 90]]), Some(0));
+    assert_eq!(share(&[[500, 500, 500, 700]]), Some(0));
+    assert_eq!(share(&[[500, 500, 501, 501]]), Some(1));
+    // More than are worth adding up: the window's own frame.
+    let many: Vec<_> = (0..17)
+        .map(|i| [110 + i * 20, 200, 120 + i * 20, 210])
+        .collect();
+    assert_eq!(share(&many), None);
+    assert!(share(&many[1..]).is_some());
+    let mut desk = Desk::new(window);
+    assert_eq!(desk.play(250, &[window], &many), 250);
 }
 #[test]
 fn static_capture_sleeps_longer_only_without_a_pending_gpu_handoff() {
@@ -246,13 +452,13 @@ fn another_window_extends_the_focus_picture_only_while_the_focus_changes() {
     cadence.observe_focus(1566 * ms, ms, Some(false));
     assert!(cadence.extends_picture());
     // Once the focus window is still, every update is a picture again.
-    cadence.observe_focus(1577 * ms, ms, Some(false));
+    cadence.observe_focus(1627 * ms, ms, Some(false));
     assert!(!cadence.extends_picture());
-    assert_eq!(cadence.picture_start(), Some(1577 * ms));
+    assert_eq!(cadence.picture_start(), Some(1627 * ms));
     // Without dirty regions nothing changes.
-    cadence.observe_focus(1581 * ms, ms, None);
+    cadence.observe_focus(1631 * ms, ms, None);
     assert!(!cadence.extends_picture());
-    assert_eq!(cadence.picture_start(), Some(1581 * ms));
+    assert_eq!(cadence.picture_start(), Some(1631 * ms));
     // A hitch longer than 50 ms starts the 500 ms over.
     cadence.observe_focus(1700 * ms, ms, Some(true));
     cadence.observe_focus(1716 * ms, ms, Some(true));
@@ -586,10 +792,153 @@ fn pointer_only_updates_on_animating_desktop_do_not_split_pictures() {
     assert_eq!(cadence.picture_interval(), Some(frame_ns));
     assert_eq!(cadence.picture_mean_interval(), Some(frame_ns));
 
-    // Once the desktop has been static past FOCUS_ANIMATING, cursor updates still count.
+    // Once the desktop has been static past FOCUS_ANIMATING, cursor updates still count
+    // for the frame rate shown, but never as pictures of the desktop.
+    let picture = cadence.picture_start();
     let idle_cursor = 1_000_000_000 + 20 * frame_ns + 80_000_000;
-    cadence.observe_capture(idle_cursor, 100_000, None, false);
+    for i in 0..100 {
+        cadence.observe_capture(idle_cursor + i * 8_000_000, 100_000, None, false);
+        assert!(cadence.new_source_picture());
+        assert_eq!(cadence.picture_start(), picture);
+        assert_eq!(cadence.picture_interval(), Some(frame_ns));
+    }
+}
+
+#[test]
+fn a_late_frame_and_the_early_ones_after_it_leave_the_sustained_rate_alone() {
+    const FRAME: u64 = 16_666_667;
+    let mut cadence = Freshness::default();
+    let mut at = 1_000_000_000;
+    let mut observe = |cadence: &mut Freshness, interval: u64| {
+        at += interval;
+        cadence.observe_focus(at, 100_000, Some(true));
+        at
+    };
+    for _ in 0..16 {
+        observe(&mut cadence, FRAME);
+        assert_eq!(cadence.sustained_interval(), None);
+    }
+    // A 60 fps limited game that hitches once a second and presents its next
+    // six frames early: over 16 frames it looks faster than 60 fps.
+    let (mut recent, mut sustained) = (u64::MAX, u64::MAX);
+    for _ in 0..20 {
+        let hitch = [40_000_000].into_iter().chain([12_777_778; 6]);
+        for interval in [FRAME; 53].into_iter().chain(hitch) {
+            observe(&mut cadence, interval);
+            recent = recent.min(cadence.mean_interval().unwrap());
+            sustained = sustained.min(cadence.sustained_interval().unwrap());
+        }
+    }
+    assert!(recent < FRAME * 95 / 100, "{recent}");
+    assert!(sustained > FRAME * 98 / 100, "{sustained}");
+    // Nor do a stall and another window's updates next to the game's frames.
+    let before = cadence.sustained_interval().unwrap();
+    let resumed = observe(&mut cadence, 2_000_000_000);
+    assert_eq!(cadence.sustained_interval(), Some(before));
+    let mut frame = resumed;
+    for i in 0..240 {
+        frame += FRAME;
+        cadence.observe_focus(frame, 100_000, Some(true));
+        if i >= 60 {
+            cadence.observe_focus(frame + 5_000_000, 100_000, Some(false));
+            assert!(cadence.extends_picture());
+        }
+    }
+    let after = cadence.sustained_interval().unwrap();
+    assert!(after.abs_diff(FRAME) < FRAME / 200, "{after}");
+    // 62 fps is known for faster than 60 in about a second, 120 at once.
+    for (interval, within) in [(1_000_000_000 / 62, 50..75), (FRAME / 2, 1..4)] {
+        let mut cadence = Freshness::default();
+        for frame in 0..120 {
+            cadence.observe(frame * FRAME, 100_000);
+        }
+        let known = (1..).find(|frames| {
+            cadence.observe(119 * FRAME + frames * interval, 100_000);
+            cadence.sustained_interval().unwrap() < FRAME * 98 / 100
+        });
+        assert!(within.contains(&known.unwrap()), "{interval} ns: {known:?}");
+    }
+}
+
+#[test]
+fn a_composition_captured_twice_with_one_timestamp_keeps_the_history() {
+    const FRAME: u64 = 16_666_667;
+    let mut cadence = Freshness::default();
+    let mut counted = 0;
+    let mut observe = |cadence: &mut Freshness, at: u64, focus: Option<bool>| {
+        cadence.observe_focus(at, 100_000, focus);
+        counted += u32::from(cadence.new_source_picture());
+    };
+    for frame in 1..=120 {
+        let at = frame * FRAME;
+        observe(&mut cadence, at, Some(true));
+        assert!(!cadence.extends_picture());
+        // Another window changed in the same composition.
+        observe(&mut cadence, at, Some(false));
+        assert_eq!(cadence.picture_start(), Some(at));
+        if frame > 40 {
+            assert!(cadence.extends_picture());
+            // And in one of its own, half way to the game's next frame.
+            observe(&mut cadence, at + FRAME / 2, Some(false));
+            assert!(cadence.extends_picture());
+            assert_eq!(cadence.picture_start(), Some(at));
+        }
+    }
+    assert_eq!(counted, 120);
+    for interval in [
+        cadence.picture_interval(),
+        cadence.picture_mean_interval(),
+        cadence.sustained_interval(),
+    ] {
+        assert!(interval.unwrap().abs_diff(FRAME) <= 1, "{interval:?}");
+    }
+    // The game's change can also be in the second capture of the two.
+    let next = 121 * FRAME;
+    cadence.observe_focus(next, 100_000, Some(false));
+    assert!(!cadence.new_source_picture());
+    cadence.observe_focus(next, 100_000, Some(true));
     assert!(cadence.new_source_picture());
+    assert_eq!(cadence.picture_start(), Some(next));
+    assert!(cadence.picture_interval().unwrap().abs_diff(FRAME) <= 1);
+}
+
+#[test]
+fn a_game_that_hitches_is_still_the_window_that_animates() {
+    const FRAME: u64 = 16_666_667;
+    // A game that has run for two seconds, and a window that has for 0.3.
+    for (frames, hitch, known) in [(120, 200, true), (120, 300, false), (18, 60, false)] {
+        let mut cadence = Freshness::default();
+        let mut at = 0;
+        for _ in 0..frames {
+            at += FRAME;
+            cadence.observe_focus(at, 100_000, Some(true));
+        }
+        at += hitch * 1_000_000;
+        cadence.observe_focus(at, 100_000, Some(true));
+        cadence.observe_focus(at + FRAME, 100_000, Some(true));
+        cadence.observe_focus(at + FRAME * 3 / 2, 100_000, Some(false));
+        assert_eq!(cadence.extends_picture(), known, "{frames}, {hitch} ms");
+    }
+}
+
+#[test]
+fn the_rate_over_a_second_counts_pictures_not_compositions() {
+    const FRAME: u64 = 16_666_667;
+    let mut cadence = Freshness::default();
+    // Without labels, a second composition 1.2 ms after each frame.
+    for frame in 1..=120 {
+        for at in [frame * FRAME, frame * FRAME + 1_200_000] {
+            cadence.observe(at, 100_000);
+        }
+    }
+    let sustained = cadence.sustained_interval().unwrap();
+    assert!(sustained.abs_diff(FRAME) <= 1, "{sustained}");
+    // An uncapped menu on a 1000 Hz display has no pictures to count: its rate
+    // is unknown, not the game's from before.
+    for tick in 1..=20 {
+        cadence.observe(121 * FRAME + tick * 1_000_000, 100_000);
+    }
+    assert_eq!(cadence.sustained_interval(), None);
 }
 
 #[test]

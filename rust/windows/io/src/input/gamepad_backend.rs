@@ -3,8 +3,11 @@
 use super::gamepads::{GamepadTouchRequest, request};
 use super::{open_interface, vigem};
 use anyhow::{Context, Result, bail};
-use butterpollo_input_policy::input_policy::{
-    USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES, VIGEM_X360,
+use butterpollo_input_policy::{
+    input_latency::{DRIVER_CALLS, Device},
+    input_policy::{
+        USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES, VIGEM_X360,
+    },
 };
 use windows::{
     Win32::{Foundation::*, System::IO::DeviceIoControl},
@@ -352,10 +355,12 @@ impl Backend {
             return driver.submit(slot);
         }
         if let Self::Vigem(client) = self {
-            return client.submit(slot, buttons, left, right, sticks);
+            return DRIVER_CALLS.timed(Device::Gamepad, || {
+                client.submit(slot, buttons, left, right, sticks)
+            });
         }
         let b = submit_packet(slot, buttons, left, right, sticks);
-        self.call_empty(0x803, &b)
+        DRIVER_CALLS.timed(Device::Gamepad, || self.call_empty(0x803, &b))
     }
     pub(super) fn motion(&mut self, slot: u32, kind: u8, xyz: &[f32; 3]) -> Result<()> {
         #[cfg(test)]
@@ -364,10 +369,10 @@ impl Backend {
             return Ok(());
         }
         if let Self::Vigem(client) = self {
-            return client.motion(slot, kind, xyz);
+            return DRIVER_CALLS.timed(Device::Gamepad, || client.motion(slot, kind, xyz));
         }
         let b = motion_packet(slot, kind, xyz);
-        self.call_empty(0x806, &b)
+        DRIVER_CALLS.timed(Device::Gamepad, || self.call_empty(0x806, &b))
     }
     pub(super) fn touch(&mut self, update: &GamepadTouchRequest) -> Result<()> {
         #[cfg(test)]
@@ -375,9 +380,11 @@ impl Backend {
             return Ok(());
         }
         if let Self::Vigem(client) = self {
-            return client.touch(update.global, update.slot, update.event, update.position);
+            return DRIVER_CALLS.timed(Device::Gamepad, || {
+                client.touch(update.global, update.slot, update.event, update.position)
+            });
         }
-        self.call_empty(0x805, &update.packet)
+        DRIVER_CALLS.timed(Device::Gamepad, || self.call_empty(0x805, &update.packet))
     }
     pub(super) fn battery(&mut self, slot: u32, state: u8, percent: u8) -> Result<()> {
         #[cfg(test)]

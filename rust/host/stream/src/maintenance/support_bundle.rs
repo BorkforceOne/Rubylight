@@ -57,6 +57,13 @@ fn redactor(h: &Host) -> Redactor {
             redactor.user(&entry.file_name().to_string_lossy());
         }
     }
+    // Setup's log names accounts as `DOMAIN\name`, which a profile folder doesn't always match.
+    for (domain, name) in butterpollo_win_io::process::profile_accounts() {
+        redactor.user(&name);
+        if !domain.eq_ignore_ascii_case("AzureAD") {
+            redactor.pc(&domain);
+        }
+    }
     if let Some(name) = butterpollo_win_io::net::host_name() {
         redactor.pc(&name);
     }

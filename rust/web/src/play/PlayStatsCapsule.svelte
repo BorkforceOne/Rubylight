@@ -94,8 +94,10 @@
     inset-inline-start: var(--space-3);
     z-index: var(--z-raised);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 1.1em;
+    gap: 0 1.1em;
+    max-width: calc(100% - 2 * var(--space-3));
     min-height: 2.6em;
     margin: 0;
     padding-inline: 1em;
@@ -116,6 +118,8 @@
     display: flex;
     align-items: baseline;
     gap: 0.4em;
+    line-height: 2.6;
+    white-space: nowrap;
   }
   dt {
     color: var(--media-idle);
@@ -123,7 +127,6 @@
   dd {
     margin: 0;
     font-weight: var(--weight-bold);
-    white-space: nowrap;
   }
   .unit {
     margin-inline-start: 0.2em;

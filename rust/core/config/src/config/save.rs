@@ -10,6 +10,32 @@ use super::{
 use anyhow::{Result, bail};
 use std::path::Path;
 
+/// How the catalog spells the choice `value` names for the select `key`: a client that sends
+/// `Game` or `"extended-primary"` saves the word the host reads. `None` for a value that is no
+/// choice of it, which validation then refuses, and for a setting that is no select.
+fn spelling(key: &str, value: &str) -> Option<&'static str> {
+    let &(_, letters, choices) = catalog_gen::CHOICES
+        .iter()
+        .find(|(name, ..)| *name == key)?;
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !letters || c.is_ascii_alphanumeric())
+            .map(|c| match c {
+                '-' | ' ' => '_',
+                c => c.to_ascii_lowercase(),
+            })
+            .collect()
+    };
+    let text = unquote(value.trim()).trim();
+    let wanted = plain(text);
+    let named = |choice: &&&str| **choice == text;
+    choices
+        .iter()
+        .find(named)
+        .or_else(|| choices.iter().find(|choice| plain(choice) == wanted))
+        .copied()
+}
+
 impl Config {
     /// Apply every catalog validator for which a value is present. Callers
     /// handling a restricted set of keys must check their own allowlist first.
@@ -116,6 +142,7 @@ impl Config {
             {
                 bail!("configuration values cannot inject new keys");
             }
+            let value = spelling(key, &value).map_or(value, str::to_owned);
             // A client or an old console sending a retired value saves its
             // replacement, as the file would be read.
             let value = replacement(key, &value).map_or(value, str::to_owned);

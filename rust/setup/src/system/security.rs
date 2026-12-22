@@ -568,7 +568,7 @@ pub(super) unsafe fn administrator_account(account: PSID) -> Result<bool> {
 ///
 /// # Safety
 /// `account` must point to a valid SID.
-unsafe fn account_name(account: PSID) -> String {
+pub(super) unsafe fn account_name(account: PSID) -> String {
     use windows::Win32::{
         Foundation::{HLOCAL, LocalFree},
         Security::Authorization::ConvertSidToStringSidW,

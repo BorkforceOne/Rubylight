@@ -87,8 +87,9 @@ const MAX_DEFERRED: usize = MAX_PENDING;
 /// loading on an RTX 5070 recreated it twice in 12 s: the picture froze
 /// each time and the rest of the session converted on the graphics queue.
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long a synchronous drain (bitrate reset, reference invalidation,
-/// teardown) blocks the stream thread.
+/// How long a synchronous drain (reference invalidation, teardown) blocks the
+/// stream thread. A bitrate reset and a new picture size or format wait for
+/// [`COMPLETION_TIMEOUT`] instead.
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 /// The smallest VBV a bitrate change or a frame cap sets.
@@ -324,6 +325,11 @@ struct Session {
     /// frame would reconfigure (and, without dynamic bitrate, drain and reset)
     /// every tick. Another requested bitrate gets its own attempt.
     bitrate_requested: Option<u32>,
+    /// The next bitrate is above the stream's own for a while
+    /// ([`butterpollo_media_policy::stream_policy::BitrateShare`]): refused in
+    /// place it is dropped, without a reset or a warning, and ends such rates.
+    raised: bool,
+    raise_refused: bool,
     /// When the last bitrate change was attempted at the driver; increases
     /// inside [`butterpollo_media_policy::encoder_backlog::BITRATE_INCREASE_MIN_INTERVAL`]
     /// of it are coalesced under 5% over the applied rate.
