@@ -411,6 +411,7 @@ fn main() {
                 let folder = folder.clone();
                 let end_streams = args.end_streams;
                 let usbip_driver = usbip::selected(&install::profile(), args.usbip_driver);
+                let usbip_answer = args.usbip_driver;
                 let wake_on_lan = args.wake_on_lan;
                 match ui::progress(TITLE, "Updating Rubylight", true, move |progress| {
                     let mut notes = Vec::new();
@@ -432,7 +433,7 @@ fn main() {
                             &mut notes,
                         );
                     })?;
-                    if let Err(error) = usbip::remember(&install::profile(), usbip_driver) {
+                    if let Err(error) = usbip::remember_answer(&install::profile(), usbip_answer) {
                         notes.push(format!(
                             "The USB audio and haptics driver choice could not be saved: {error:#}"
                         ));
@@ -699,11 +700,15 @@ fn run_install(args: &Arguments) -> i32 {
     if !args.quiet {
         end_streams |= streaming_now;
     }
+    // A quiet run asks nothing: without an option it gives no answer to save.
+    let usbip_answer = args.usbip_driver.or((!args.quiet).then_some(usbip_driver));
+    let wake_answer = args.wake_on_lan.or((!args.quiet).then_some(wake_on_lan));
     let options = install::Options {
         install_dir: Some(folder),
         gamepad_driver,
         display_driver,
         usbip_driver,
+        usbip_answer,
         start: !args.no_start,
         end_streams,
         side_by_side,
@@ -721,7 +726,9 @@ fn run_install(args: &Arguments) -> i32 {
             if wake_on_lan && apply_wake {
                 wake_on_lan_notes(&outcome.install, &mut outcome.notes);
             }
-            if let Err(error) = wake::remember(&install::profile(), wake_on_lan) {
+            if let Some(enabled) = wake_answer
+                && let Err(error) = wake::remember(&install::profile(), enabled)
+            {
                 outcome.notes.push(format!("{error:#}"));
             }
             for note in outcome.not_ready.iter().chain(&outcome.notes) {

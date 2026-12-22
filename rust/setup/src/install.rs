@@ -54,6 +54,8 @@ pub struct Options {
     pub gamepad_driver: bool,
     pub display_driver: bool,
     pub usbip_driver: bool,
+    /// The answer about it to save, if there is one ([`crate::usbip::remember_answer`]).
+    pub usbip_answer: Option<bool>,
     pub start: bool,
     /// End active streams instead of refusing to install. The user chose
     /// this; tests and automatic updates never set it.
@@ -357,7 +359,7 @@ fn install_with(
             },
         )?;
         remember_driver_choice(&profile, options.display_driver, options.gamepad_driver);
-        if let Err(error) = crate::usbip::remember(&profile, options.usbip_driver) {
+        if let Err(error) = crate::usbip::remember_answer(&profile, options.usbip_answer) {
             notes.push(format!(
                 "The USB audio and haptics driver choice could not be saved: {error:#}"
             ));
@@ -562,7 +564,7 @@ fn install_with(
         progress,
         &mut notes,
     );
-    if let Err(error) = crate::usbip::remember(&profile, options.usbip_driver) {
+    if let Err(error) = crate::usbip::remember_answer(&profile, options.usbip_answer) {
         notes.push(format!(
             "The USB audio and haptics driver choice could not be saved: {error:#}"
         ));
@@ -872,7 +874,7 @@ fn move_install(
     secure_profile_retried(profile, &mut warnings);
     refresh_entries(install, &mut notes);
     remember_driver_choice(profile, options.display_driver, options.gamepad_driver);
-    if let Err(error) = crate::usbip::remember(profile, options.usbip_driver) {
+    if let Err(error) = crate::usbip::remember_answer(profile, options.usbip_answer) {
         notes.push(format!(
             "The USB audio and haptics driver choice could not be saved: {error:#}"
         ));
