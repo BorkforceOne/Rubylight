@@ -31,7 +31,7 @@ A game in **Games** and a device in **Devices** can override many of these setti
 
 ### Find and review settings
 
-Type in **Search settings**: the page shows the matching settings themselves, so you can change them right there. **Open** beside a tab's results goes to that tab. Search includes settings hidden by another choice and configuration keys. Each hidden result explains when it applies. For example, search `amd_quality` to change AMD quality while keeping **Video encoder** on **Automatic**; the value applies whenever Automatic selects AMF. Changing the encoder is not required just to find its options.
+Type in **Search settings**: the page shows the matching settings themselves, so you can change them right there. **Open** beside a tab's results goes to that tab. Search includes settings hidden by another choice, configuration keys and the words people use elsewhere, such as "dummy plug" or "turn off monitor". Each hidden result explains when it applies. For example, search `amd_quality` to change AMD quality while keeping **Video encoder** on **Automatic**; the value applies whenever Automatic selects AMF. Changing the encoder is not required just to find its options.
 
 Use **Review changes** to see pending edits across all tabs, including settings hidden after another edit. If saving is blocked by an invalid value, **Review errors** opens the fields to correct. Switching tabs or clearing the search keeps your edits. **Reset to default** removes the saved override when you save; **Undo** restores the value from before the edit. **Customized only**, beside the settings, lists only the settings that differ from their defaults.
 

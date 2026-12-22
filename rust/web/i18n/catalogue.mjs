@@ -16,8 +16,11 @@ export function tableTexts(file) {
   return rows.flatMap((row) => ['label', 'description'].filter((name) => row[name]).map((name) => ({ key: row[name], file, line: 1, kind: 'script', place: `${name} of ${row.id}` })));
 }
 
-/** The component gallery is a page for developers; `neutral` works on the host's English. */
-const SKIP = /^design\/|^lib\/neutral\.ts$/;
+/**
+ * The component gallery is a page for developers; `neutral` works on the host's English; the search
+ * words are what people type, so none of them is a text to translate one by one.
+ */
+const SKIP = /^design\/|^lib\/neutral\.ts$|^lib\/schema\/search\.gen\.ts$/;
 
 export function sources(dir = SRC) {
   const found = [];

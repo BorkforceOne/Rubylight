@@ -29,7 +29,7 @@
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
   import { reason } from '../components/maintenance/util';
   import { essentialSettings } from '../components/settings/essentials';
-  import { matchesWords, searchWords } from '../components/settings/search';
+  import { foundAs, matchesWords, searchWords } from '../components/settings/search';
   import * as page from '../components/settings/settings-page';
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
@@ -41,7 +41,7 @@
   import { match, navigate, query as queryParam, route } from '../lib/router.svelte';
   import { refreshMetadata, session } from '../lib/session.svelte';
   import {
-    GAME_SOURCES, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
+    GAME_SOURCES, categoriesOf, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
     tabLayout, tabOf, topicGroup, type LayoutGroup, type SettingsTab,
   } from '../lib/settings-schema';
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
@@ -526,6 +526,7 @@
     daily={model.daily}
     {hasCoverApiKey}
     place={browsingResults ? placeOf(setting).group : ''}
+    also={searching ? foundAs(setting, categoriesOf(setting), words) : undefined}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
     awaitsRestart={awaiting.includes(setting.key)}

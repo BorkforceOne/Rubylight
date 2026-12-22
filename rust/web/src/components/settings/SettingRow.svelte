@@ -17,6 +17,7 @@
     differs,
     compact = false,
     place = '',
+    also,
     showKey = false,
     inactive = false,
     awaitsRestart = false,
@@ -51,6 +52,8 @@
     compact?: boolean;
     /** In a list of results: the section it is in, which tells apart settings of the same name. */
     place?: string;
+    /** The words people use that found it, where its own texts lack them. */
+    also?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
@@ -148,6 +151,7 @@
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
+      {#if also}<p class="also">Also: {also}</p>{/if}
       {#if setting.restart && (marked || resetting)}
         <p class="restart" data-restart>Save it, then restart Rubylight: until then the old value stays in use.</p>
       {:else if awaitsRestart}
@@ -346,6 +350,7 @@
     font-size: var(--text-sm);
     font-weight: var(--weight-medium);
   }
+  .also,
   .dependency {
     margin-top: 2px;
     max-width: 68ch;
