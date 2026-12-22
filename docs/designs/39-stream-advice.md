@@ -39,7 +39,7 @@ The most urgent tip wins: router, loss, decoder, heat, steadier, sooner, room. O
 - Whatever the player answers is settled for this PC for 180 days, in both directions. Nothing leads back to a value left on advice, and no later bitrate or frame rate crosses a settled step.
 - One change at a time, three quiet days after each answer.
 - "Not now" holds 14 days, then 60, then for good. A tip seen on three days without an answer counts as "Not now". "Never suggest this again" holds for good.
-- After four evenings with the change its promise is judged: 40 % of the expected gain keeps it, because a few evenings measure it only roughly. Otherwise the card says so and offers the way back. Undo is on the card until then.
+- After four evenings with the change its promise is judged: 40 % of the expected gain keeps it, because a few evenings measure it only roughly. Otherwise the card says so and offers the way back. Undo is on the card until then or until "OK".
 - A change writes only the PC's own setting. Undo puts the old value back, or nothing when the player has set something else since.
 
 ## Checked by simulation
