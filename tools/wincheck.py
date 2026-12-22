@@ -111,17 +111,22 @@ def environment(root, vulkan):
     }
 
 
-def add_target(root):
-    """Install Rust's standard library for the Windows target when the pinned toolchain lacks it."""
+def add_target(root, target=TARGET):
+    """Install Rust's standard library for the target when the pinned toolchain lacks it."""
     env = {**os.environ, 'RUSTUP_TOOLCHAIN': dev.pinned_toolchain_channel(root)}
-    found = subprocess.run(['rustc', '--print', 'target-libdir', '--target', TARGET], env=env, cwd=root,
+    found = subprocess.run(['rustc', '--print', 'target-libdir', '--target', target], env=env, cwd=root,
                            capture_output=True, text=True)
     if found.returncode == 0 and pathlib.Path(found.stdout.strip()).is_dir():
         return
     if not shutil.which('rustup'):
-        raise RuntimeError(f'Rust has no standard library for {TARGET} here, and rustup is missing to add it')
-    print(f'wincheck: adds the Rust target {TARGET}', file=sys.stderr, flush=True)
-    subprocess.run(['rustup', 'target', 'add', TARGET], env=env, cwd=root, check=True)
+        raise RuntimeError(f'Rust has no standard library for {target} here, and rustup is missing to add it')
+    print(f'adds the Rust target {target}', file=sys.stderr, flush=True)
+    subprocess.run(['rustup', 'target', 'add', target], env=env, cwd=root, check=True)
+
+
+def drop_wrappers():
+    for name in ('RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS'):
+        os.environ.pop(name, None)
 
 
 def main(argv, root=None):
@@ -140,8 +145,7 @@ def main(argv, root=None):
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f'wincheck: {error}', file=sys.stderr)
         return 2
-    for name in ('RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS'):
-        os.environ.pop(name, None)
+    drop_wrappers()
     # A folder of its own: what was built with stand-ins never meets a real build.
     target = build_lock.pool_directory() / 'wincheck'
     codes = [dev_cargo.main(['--target-dir', str(target), '--label', f'wincheck {root}', '--', *command], root)

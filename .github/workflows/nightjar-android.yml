@@ -187,6 +187,12 @@ jobs:
           cargo clippy --workspace --exclude rubylight-protocol-ffi --all-targets --keep-going --locked -- -D warnings
           # It has no std, so it cannot unwind.
           CARGO_PROFILE_DEV_PANIC=abort cargo clippy -p rubylight-protocol-ffi --all-targets --locked -- -D warnings
+      # Macs are scarce: tools/ci.py starts none for a branch before this job is green.
+      - name: Lint the workspace as a Mac compiles it
+        if: ${{ !cancelled() }}
+        env:
+          RUBYLIGHT_CARGO_JOBS: 4
+        run: python3 ../tools/dev.py maccheck
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
   build:

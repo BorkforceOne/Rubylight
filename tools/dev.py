@@ -4,6 +4,7 @@ usage: python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DI
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
        python3 tools/dev.py wincheck [cargo clippy arguments]   (tools/wincheck.py, not on Windows)
+       python3 tools/dev.py maccheck [cargo clippy arguments]   (tools/maccheck.py, on Linux)
 
 The changed files are those between the merge base of HEAD and --base
 (default origin/main) and the working tree, plus untracked files. Each maps to
@@ -2063,6 +2064,9 @@ def main(argv=None):
     if argv[:1] == ['wincheck']:
         import wincheck
         return wincheck.main(argv[1:])
+    if argv[:1] == ['maccheck']:
+        import maccheck
+        return maccheck.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')

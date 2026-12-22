@@ -11,7 +11,7 @@ nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workfl
 matches what the push changed, as on main: docs-only pushes run nothing. Macs are scarce, so
 nightjar-macos.yml and nightjar-ios.yml run by themselves on main only: start them once per finished
 batch with `--dispatch macos,ios`. They start only once Linux has compiled the same commit
-(Nightjar Android's desktop-lint job, about 4 minutes): on 2026-12-22 six Mac jobs failed on one
+(Nightjar Android's desktop-lint job, which also checks the code for Macs): on 2026-12-22 six Mac jobs failed on one
 compile error that job had found. --anyway skips that. Main takes over what passed on the same commit. GitHub
 compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch

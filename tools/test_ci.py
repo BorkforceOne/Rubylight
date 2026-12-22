@@ -778,6 +778,7 @@ class Watch(unittest.TestCase):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows' / ci.WORKFLOWS[workflow]).read_text(encoding='utf-8'))['jobs']
         self.assertIn(job, jobs)
         self.assertNotIn('name', jobs[job])
+        self.assertIn('python3 ../tools/dev.py maccheck', [step.get('run') for step in jobs[job]['steps']])
 
     def test_an_expected_workflow_that_did_not_run_is_no_pass(self):
         with mock.patch.object(ci, 'branch_files', return_value=['rust/core/session/src/lib.rs', 'tools/dev.py']):
