@@ -8,7 +8,8 @@
 #     in TrustedPublisher.
 #   - Under Smart App Control, S mode, or enforced App Control (UMCI), an unsigned package
 #     is refused cleanly and recorded under HKLM:\SOFTWARE\Rubylight\VirtualGamepad\Problem.
-#   - -Uninstall removes the Root\RubylightVirtualGamepad device, INF packages and certificates.
+#   - -Uninstall removes the Root\RubylightVirtualGamepad device, what is left of XInput pads,
+#     INF packages and certificates.
 param(
     [string] $Package = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'rubylight_vgamepad.inf')) { $PSScriptRoot } else { Join-Path $PSScriptRoot 'target\package' }),
     [string] $NefConc = $(if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'nefconc.exe')) { Join-Path $PSScriptRoot 'nefconc.exe' }),
@@ -88,7 +89,14 @@ function Get-Refusal {
         return 'An App Control policy on this PC refuses a virtual gamepad driver signed on this PC, so controller input is ignored. Ask whoever manages this PC to allow Rubylight''s virtual gamepad driver, then run the Rubylight installer again.'
     }
 }
+# What Windows remembers of XInput pads. They exist only while the host has them plugged in, so a
+# record that stays behind must fail neither the removal nor an update.
+function Remove-PadRecords {
+    Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object InstanceId -Like 'SWD\RubylightXInput\*' |
+        ForEach-Object { & pnputil /remove-device $_.InstanceId | Out-Host }
+}
 function Remove-Install($recorded) {
+    Remove-PadRecords
     Get-Device | ForEach-Object { Invoke-Restartable @('/remove-device', $_.InstanceId) }
     foreach ($inf in Get-Packages) { Invoke-Restartable @('/delete-driver', $inf, '/uninstall', '/force') }
     Remove-Trust $recorded.LocalSigner
@@ -246,6 +254,9 @@ function Install-Package {
     }
     if ($publisherAdded) { Set-ItemProperty $state PublisherAdded $publisherAdded }
     Remove-ItemProperty $state Problem -ErrorAction SilentlyContinue
+    # Windows keeps a pad's device with its driver after the pad is gone, and the pad that comes back
+    # gets that one, not the best one. One that a running host has plugged in goes too: the host brings it back.
+    if ($before | Where-Object { $_ -ne $ours }) { Remove-PadRecords }
     foreach ($other in @(Get-Packages | Where-Object { $_ -ne $ours })) { pnputil /delete-driver $other | Out-Null }
     if ($previous -and $previous -ne $signer.Thumbprint) { Remove-Trust $previous }
 }

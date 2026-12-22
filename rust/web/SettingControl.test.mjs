@@ -196,6 +196,29 @@ test('a settings row shows its caution under the control', async () => {
   assert.doesNotMatch(render(SettingRow, { props }).body, /data-caution/);
 });
 
+test('a setting read only at the start says beside it that it waits for a restart (#329)', async () => {
+  const { default: SettingRow } = await server.ssrLoadModule('/src/components/settings/SettingRow.svelte');
+  const { awaitingRestart, settingsOnly } = await server.ssrLoadModule('/src/components/settings/values.ts');
+  const row = (key, props) => render(SettingRow, { props: {
+    setting: schema.settings.find((item) => item.key === key), value: true, stored: true, changed: false, resetting: false,
+    differs: false, onchange() {}, onreset() {}, onundo() {}, oninvalid() {}, ...props } }).body;
+  const note = (html) => html.match(/data-restart[^>]*>([^<]*)</)?.[1];
+  const key = 'nvenc_latency_over_power';
+  // The mark is there before anything is touched, on the short start page too.
+  assert.match(row(key, { compact: true }), /Applies after a restart/);
+  assert.equal(note(row(key)), undefined);
+  assert.match(note(row(key, { changed: true })), /^Save it, then restart Rubylight/);
+  assert.match(note(row(key, { resetting: true })), /^Save it, then restart Rubylight/);
+  assert.match(note(row(key, { awaitsRestart: true })), /^Saved, but not in use yet/);
+  // Every other setting never mentions one.
+  assert.doesNotMatch(row('phase_lock', { changed: true }), /restart/i);
+  // What the host answers beside the settings is read, and never shown or saved as one.
+  const answer = { restart_pending: [key, 7], port: 47989 };
+  assert.deepEqual(awaitingRestart(answer), [key]);
+  assert.deepEqual(awaitingRestart({}), []);
+  assert.deepEqual(settingsOnly(answer), { port: 47989 });
+});
+
 test('the update schedule is one row: a daily time is a choice of Check how often', () => {
   const interval = schema.settings.find((setting) => setting.key === 'update_check_interval');
   const time = schema.settings.find((setting) => setting.key === 'update_check_time');

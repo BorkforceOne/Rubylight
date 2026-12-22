@@ -86,6 +86,8 @@ pub struct Host {
     pub aliases_path: PathBuf,
     pub aliases: Mutex<Value>,
     pub config: RwLock<Config>,
+    /// The settings as they were when the host started, which some are only read from.
+    pub started_config: Config,
     /// What [`Host::config_snapshot`] last handed out.
     config_snapshot: Mutex<Option<Arc<Config>>>,
     pub config_version: std::sync::atomic::AtomicU64,

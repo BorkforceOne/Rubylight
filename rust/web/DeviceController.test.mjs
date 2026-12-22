@@ -41,3 +41,9 @@ test('the editor shows the controller type and opens on one it does not know', (
   assert.doesNotMatch(section(body({ config_overrides: { gamepad: 'vhf_switch' } })), /\sopen/);
   assert.match(section(body({ config_overrides: { gamepad: 'joycon' } })), /\sopen/);
 });
+
+test('the pad that works without focus says who else receives its input', () => {
+  const body = gamepad => render(DeviceEditor, { props: { client: client({ config_overrides: { gamepad } }), sleepUnavailable: null } }).body;
+  assert.match(body('xinput_x360'), /Every open XInput game on this PC receives its input/);
+  assert.doesNotMatch(body('vhf_xbox'), /Every open XInput game/);
+});

@@ -41,6 +41,7 @@ const PROBLEMS: &[(&str, HostProblem)] = &[
     ("input_permission_pen", HostProblem::InputNotAllowed),
     ("input_permission_touch", HostProblem::InputNotAllowed),
     ("display_primary", HostProblem::GamesOnMonitor),
+    ("input_xinput_full", HostProblem::XboxControllersFull),
 ];
 
 /// What the stream's own warnings mean to its player, each problem once, the most disruptive

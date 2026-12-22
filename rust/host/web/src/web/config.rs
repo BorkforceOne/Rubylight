@@ -26,6 +26,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             v["status"] = json!(true);
             v["platform"] = json!("windows");
             v["version"] = json!(env!("CARGO_PKG_VERSION"));
+            v["restart_pending"] = json!(restart_pending(h, &c));
             v
         }
         ("POST" | "PATCH", "/api/config") => {
@@ -33,7 +34,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .as_object()
                 .ok_or_else(|| anyhow::anyhow!("configuration must be an object"))?
                 .clone();
-            for key in ["status", "platform", "version"] {
+            for key in ["status", "platform", "version", "restart_pending"] {
                 object.remove(key);
             }
             // The SteamGridDB key is kept in the administrators-only credentials folder, never in
@@ -276,6 +277,18 @@ const RESTART_KEYS: &[&str] = &[
 /// console's "Some changes apply after the host restarts".
 fn restart_required<'a>(mut keys: impl Iterator<Item = &'a String>) -> bool {
     keys.any(|key| RESTART_KEYS.contains(&butterpollo_config::config::current_name(key)))
+}
+
+/// The settings saved since the host started that it still runs without, for the console to say
+/// beside each one (#329). A change taken back is no longer one of them.
+fn restart_pending(h: &Shared, saved: &butterpollo_config::config::Config) -> Vec<&'static str> {
+    RESTART_KEYS
+        .iter()
+        .copied()
+        // An isolated host was given its port, whatever its file says.
+        .filter(|key| *key != "port" || h.port_override.is_none())
+        .filter(|key| saved.values.get(*key) != h.started_config.values.get(*key))
+        .collect()
 }
 
 /// Saves one setting that a page manages itself: `next` gets the stored text

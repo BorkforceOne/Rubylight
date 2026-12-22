@@ -5,8 +5,13 @@ use anyhow::Result;
 use butterpollo_config::config::Config;
 use std::{collections::BTreeMap, time::Duration};
 
-// Host profile IDs; 3..=7 and 9 are the VHF driver's profile numbers.
+// Host profile IDs; 2..=7 and 9 are the gamepad driver's profile numbers.
 pub const VHF_AUTO: u16 = 10;
+/// An Xbox 360 pad Rubylight's own driver answers XInput for (`gamepad =
+/// xinput_x360`, #224), so Windows' Xbox drivers can't limit it to the window
+/// in front. Only programs that read XInput see it, and all of them do, which
+/// is why it is chosen by name only and no other pad ever stands in.
+pub const XINPUT_X360: u16 = 2;
 /// Composite HID + USB audio through usbip-win2.
 pub const USBIP_DUALSENSE: u16 = 11;
 /// A Switch 2 Pro Controller (057e:2069) through usbip-win2: what automatic
@@ -53,6 +58,10 @@ pub const BACK_GRIP_KEYS: [&str; 4] = [
     "back_grip_r5",
     "back_grip_l5",
 ];
+
+/// Set in a launch's effective settings when its device, its game or Nightjar chose the
+/// `gamepad` type by name, which then holds for every controller.
+pub const GAMEPAD_CHOSEN_KEY: &str = "__gamepad_chosen";
 
 /// The stream-card hint for a back grip pressed while it is unmapped.
 pub const BACK_GRIP_HINT: &str = "A controller's back grips (a Steam Deck's L4, R4, L5 or R5) were pressed, but no virtual controller has them, so they do nothing. Choose what each one presses under Steam Deck and back grips in Settings, Sound & controls on the PC.";
@@ -154,6 +163,7 @@ pub fn gamepad_profile(value: &str) -> u16 {
         "vhf" => VHF_AUTO,
         "vigem_x360" => VIGEM_X360,
         "vigem_ds4" => VIGEM_DS4,
+        "xinput_x360" => XINPUT_X360,
         other => {
             butterpollo_config::config::fallback("gamepad", other, "auto");
             0
@@ -255,11 +265,16 @@ pub struct Policy {
     /// The profile of a Nucleus Co-op session's pads: Xbox pads whatever the
     /// clients' controllers are, since only those reach XInput, and
     /// ViGEmBus's Xbox 360 pad when `gamepad` chose a ViGEmBus pad, so a tool
-    /// that needs the USB pad still sees one.
+    /// that needs the USB pad still sees one. The pad that works without focus
+    /// stays itself: a background game is what it is for.
     pub session_pad: u16,
     pub keybindings: BTreeMap<u16, u16>,
     /// Optional keyboard key/chord bound to the virtual controller's Guide/Home button (`0x0400`).
     pub guide_button_hotkey: Option<crate::guide_hotkey::GuideHotkey>,
+    /// Whether an Xbox pad past Windows' four XInput players becomes a DualShock 4
+    /// ([`crate::xinput_players`]): not when the type was chosen for this device or game
+    /// ([`GAMEPAD_CHOSEN_KEY`]), and never in a co-op session, whose game reads only XInput.
+    pub stand_in_past_xinput: bool,
     /// Whether the stream's app starts through Steam (`steam::launched_through_steam`),
     /// whose games read a virtual Steam Controller through Steam Input. The host sets it from
     /// the launch; [`Policy::resolve`] leaves it off.
@@ -338,10 +353,12 @@ impl Policy {
             steam_deck: deck_pad(config.get("steam_deck_controller", "auto")),
             session_pad: match config.get("gamepad", "auto") {
                 "vigem_x360" | "vigem_ds4" => VIGEM_X360,
+                "xinput_x360" => XINPUT_X360,
                 _ => VHF_XBOX_SERIES,
             },
             keybindings,
             guide_button_hotkey: crate::guide_hotkey::GuideHotkey::resolve(config),
+            stand_in_past_xinput: !config.boolean(GAMEPAD_CHOSEN_KEY, false),
             steam_app: false,
         })
     }
@@ -431,6 +448,10 @@ impl Policy {
         available: u32,
         steam_running: bool,
     ) -> Option<u16> {
+        // Any stand-in would lose the input this pad was chosen to keep.
+        if configured == XINPUT_X360 {
+            return (available & (1 << (XINPUT_X360 - 1)) != 0).then_some(XINPUT_X360);
+        }
         let carries_steam_controls = steam_controls(kind, capabilities);
         let physical_steam_controller = is_physical_steam_controller(kind, capabilities, identity);
         let wants_steam_controller =
@@ -531,8 +552,8 @@ pub fn is_physical_steam_controller(
 
 /// Whether a controller should attach as a real Steam Deck over usbip-win2.
 ///
-/// The `usbip_ds5`, `usbip_switch2`, `vigem_x360`, `vigem_ds4`, and `vhf_steam`
-/// profiles keep their own backend, `DeckPad::VirtualPad` disables Deck
+/// The `usbip_ds5`, `usbip_switch2`, `vigem_x360`, `vigem_ds4`, `vhf_steam`, and
+/// `xinput_x360` profiles keep their own backend, `DeckPad::VirtualPad` disables Deck
 /// attachment, `DeckPad::SteamDeck` attaches for any controller, and
 /// `DeckPad::Auto` attaches for `LI_CTYPE_STEAM` arrivals that are not a
 /// physical Steam Controller (2026) (nightjar#395).
@@ -544,7 +565,12 @@ pub fn wants_steam_deck(
 ) -> bool {
     if matches!(
         configured,
-        USBIP_DUALSENSE | USBIP_SWITCH2 | VIGEM_X360 | VIGEM_DS4 | VHF_STEAM_CONTROLLER
+        USBIP_DUALSENSE
+            | USBIP_SWITCH2
+            | VIGEM_X360
+            | VIGEM_DS4
+            | VHF_STEAM_CONTROLLER
+            | XINPUT_X360
     ) {
         return false;
     }
