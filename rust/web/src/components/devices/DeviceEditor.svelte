@@ -475,7 +475,9 @@
       <Field
         label="Virtual controller type"
         id="{uid}-gamepad"
-        hint="Controller model shown to games for this device. Choose Switch Pro for clients that do not report a controller type (such as Moonlight on Nintendo Switch)."
+        hint={draft.gamepad === 'xinput_x360'
+          ? 'Keeps working while another window is in front. Every open XInput game on this PC receives its input. Only XInput games see it. Requires the current gamepad driver; re-run Rubylight setup if unavailable.'
+          : 'Controller model shown to games for this device. Choose Switch Pro for clients that do not report a controller type (such as Moonlight on Nintendo Switch).'}
         error={gamepadUnknown ? `“${draft.gamepad}” is not a controller type, so the host ignores it. Choose one.` : undefined}
       >
         <select id="{uid}-gamepad" class="select" bind:value={draft.gamepad}>
