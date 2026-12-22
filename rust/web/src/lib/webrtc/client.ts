@@ -2,7 +2,7 @@
 // keyboard and mouse on the `input` channel. Ported from rust/tests/webrtc_client/client.js;
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
 import { stopRumble } from './gamepad';
-import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
+import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { consoleFailure, offeredAddress, watchConnection } from './reach';
 import { Signalling, SignallingError, signalUrl, type Message } from './signalling';
 
@@ -211,6 +211,7 @@ export class ConsoleStream {
   private moves = new MoveQueue(
     (message) => this.sendNow(message),
     () => this.input?.bufferedAmount ?? 0,
+    motionClock(),
   );
   private stopListening: (() => void) | null = null;
   /** Rejects the start in progress. */
@@ -459,7 +460,7 @@ export class ConsoleStream {
     return (await this.pc?.getStats()) ?? null;
   }
 
-  /** Sends one input message; dropped when no stream runs. Motion is coalesced per frame. */
+  /** Sends one input message; dropped when no stream runs. Motion is coalesced, see `MoveQueue`. */
   send(message: InputMessage | null) {
     if (!message || this.input?.readyState !== 'open') return;
     this.moves.push(message);

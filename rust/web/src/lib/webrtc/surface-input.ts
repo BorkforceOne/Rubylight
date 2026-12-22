@@ -79,6 +79,8 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   /** Mouse buttons currently held on the host, as a `MouseEvent.buttons` mask. */
   let buttons = 0;
   let wheelInput = new Wheel();
+  /** The browser tells how far the mouse went between frames; its `pointermove` tells it again. */
+  let rawMoves = false;
   const size = { width: 0, height: 0 };
   let lastVideoW = -1;
   let lastVideoH = -1;
@@ -154,8 +156,14 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     else if (!MODIFIER.test(event.code)) appleKeys.add(event.code);
   }
 
-  /** Follows the buttons mask on every pointer event: a second button arrives as a move. */
+  /**
+   * Follows the buttons mask on every pointer event: a second button arrives as a move. The
+   * mouse is also heard between frames (`pointerrawupdate`), which only moves it; a finger or pen
+   * is heard per frame.
+   */
   function pointer(event: PointerEvent) {
+    const raw = event.type === 'pointerrawupdate';
+    if (raw && event.pointerType !== 'mouse') return;
     const video = opts.getVideo();
     if (!opts.isActive() || !video) return;
     // The first finger is the mouse. Each finger reports its own place and press, so a second one
@@ -178,11 +186,13 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     }
     const stream = opts.getStream();
     if (pointerLocked && isMouse) {
-      if (event.type === 'pointermove') {
+      if (raw || event.type === 'pointermove') {
         const move = moveMessage(event.movementX, event.movementY);
-        if (move) stream?.send(move);
+        // Firefox before 148 reports the raw event without its movement: `pointermove` stays the source there.
+        if (raw && move) rawMoves = true;
+        if (move && (raw || !rawMoves)) stream?.send(move);
       }
-      if (buttons !== event.buttons) pressed(event.buttons);
+      if (!raw && buttons !== event.buttons) pressed(event.buttons);
       return;
     }
     if (isDown && !pointerLocked) surface?.setPointerCapture(event.pointerId);
@@ -205,7 +215,7 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
       const shown = cachedShown;
       stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
     }
-    if (buttons !== event.buttons) pressed(event.buttons);
+    if (!raw && buttons !== event.buttons) pressed(event.buttons);
   }
 
   function wheel(event: WheelEvent) {

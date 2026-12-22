@@ -5,7 +5,7 @@
 // `input` channel. The host checks all of it again.
 import { Pads, rumble, stopRumble, type PadMessage, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
-import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
+import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { guestFailure, offeredAddress, watchConnection } from './reach';
 
 export const GUEST_PROTOCOL = 'rubylight.guest.v1';
@@ -174,6 +174,7 @@ export class GuestStream {
   private moves = new MoveQueue(
     (message) => this.sendNow(message),
     () => this.input?.bufferedAmount ?? 0,
+    motionClock(),
   );
   private joinTimer: ReturnType<typeof setTimeout> | undefined;
   private inputTimer: ReturnType<typeof setTimeout> | undefined;

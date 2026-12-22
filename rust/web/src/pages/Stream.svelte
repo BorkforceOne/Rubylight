@@ -537,6 +537,7 @@
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
       onpointermove={pointer}
+      onpointerrawupdate={pointer}
       onpointerdown={pointer}
       onpointerup={pointer}
       onpointercancel={(event) => event.isPrimary && pressed(0)}

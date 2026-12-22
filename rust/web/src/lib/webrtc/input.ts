@@ -16,6 +16,10 @@ declare module 'svelte/elements' {
     onpointerlockchange?: EventHandler<Event, Document> | undefined | null;
     onpointerlockerror?: EventHandler<Event, Document> | undefined | null;
   }
+  // The mouse between frames, where the browser reports it.
+  interface DOMAttributes<T extends EventTarget> {
+    onpointerrawupdate?: PointerEventHandler<T> | undefined | null;
+  }
 }
 
 /** The label and options the host accepts for keyboard and mouse: ordered and reliable. */
@@ -44,14 +48,36 @@ export const MAX_BUFFERED_AMOUNT = 128 * 1024;
 const nextFrame = (callback: () => void): unknown =>
   typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => callback()) : setTimeout(callback, 16);
 
+/** How often motion goes out in a browser that reports the mouse between frames. */
+export const RAW_MOTION_MS = 4;
+
+/**
+ * When a {@link MoveQueue} sends. A browser with `pointerrawupdate` reports the mouse between
+ * frames: the first motion goes at once and the next ones, summed, every [`RAW_MOTION_MS`], so
+ * a fast mouse does not send a message for each of its reports. Elsewhere motion comes once per
+ * frame and goes with it.
+ */
+export function motionClock(raw = 'onpointerrawupdate' in globalThis): (callback: () => void) => unknown {
+  if (!raw) return nextFrame;
+  let last = -Infinity;
+  return (callback) => {
+    const send = () => {
+      last = performance.now();
+      callback();
+    };
+    const wait = last + RAW_MOTION_MS - performance.now();
+    return wait > 0 ? setTimeout(send, wait) : send();
+  };
+}
+
 type MotionMessage = Extract<InputMessage, { type: 'mouse-move' | 'mouse-position' }>;
 
 /**
- * Per-frame motion sender: one coalesced motion message per animation frame (summing relative
- * `mouse-move` deltas and keeping only the latest absolute `mouse-position`), and none while the
- * channel's buffered amount is past [`MAX_BUFFERED_AMOUNT`]. Non-motion messages flush pending
- * motion first—even under backpressure—so a button press or key event never precedes a move
- * sampled before it.
+ * Motion sender: one coalesced motion message per animation frame, or per {@link motionClock}
+ * (summing relative `mouse-move` deltas and keeping only the latest absolute `mouse-position`),
+ * and none while the channel's buffered amount is past [`MAX_BUFFERED_AMOUNT`]. Non-motion
+ * messages flush pending motion first—even under backpressure—so a button press or key event
+ * never precedes a move sampled before it.
  */
 export class MoveQueue {
   private pending: MotionMessage[] = [];

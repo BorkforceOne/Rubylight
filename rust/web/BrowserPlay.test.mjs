@@ -295,3 +295,118 @@ test('the player and guest pages read pads between frames only while a game has 
     assert.ok(text.match(/padReads\.run\(false\);/g).length >= 2, `${name}: the reads stop`);
   }
 });
+
+/** A surface that has the focus, and what a page on it sends. */
+function focusedSurface(t, pointerLocked) {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const surface = { focus() {}, setPointerCapture() {} };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
+  t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    getTargetSize: () => null,
+    getPointerLocked: () => pointerLocked,
+    getPointerLockPref: () => pointerLocked,
+    getStream: () => ({ send: (message) => sent.push(message), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  return { controls, sent };
+}
+
+test('the mouse is heard between frames, and none of its motion counts twice', (t) => {
+  const { controls, sent } = focusedSurface(t, true);
+  const mouse = (type, movementX, buttons = 0) =>
+    controls.pointer({ type, pointerType: 'mouse', pointerId: 1, isPrimary: true, movementX, movementY: 0, buttons, preventDefault() {} });
+  const moved = () => sent.splice(0).filter((message) => message.type === 'mouse-move').map((message) => message.dx);
+
+  // Firefox before 148: the raw event says nothing of the way, the frame's event does.
+  mouse('pointerrawupdate', 0);
+  mouse('pointermove', 7);
+  assert.deepEqual(moved(), [7]);
+
+  // Everywhere else the frame's event sums up what the raw ones said.
+  mouse('pointerrawupdate', 3);
+  mouse('pointerrawupdate', 4);
+  mouse('pointermove', 7);
+  mouse('pointerrawupdate', 0);
+  mouse('pointermove', 0);
+  assert.deepEqual(moved(), [3, 4]);
+
+  // Buttons stay with the events that are about them.
+  mouse('pointerdown', 0, 1);
+  mouse('pointerrawupdate', 2, 0);
+  mouse('pointermove', 2, 3);
+  mouse('pointerup', 0, 0);
+  assert.deepEqual(sent.map((m) => (m.type === 'mouse-move' ? m.dx : [m.button, m.down])), [[0, true], 2, [2, true], [0, false], [2, false]]);
+});
+
+test('without pointer lock the mouse’s place is told between frames, a finger’s per frame', (t) => {
+  const { controls, sent } = focusedSurface(t, false);
+  const at = (type, pointerType, clientX) =>
+    controls.pointer({ type, pointerType, pointerId: 1, isPrimary: true, clientX, clientY: 0, buttons: 0, preventDefault() {} });
+  at('pointerrawupdate', 'mouse', 100);
+  at('pointerrawupdate', 'touch', 500);
+  at('pointerrawupdate', 'pen', 600);
+  at('pointermove', 'touch', 700);
+  assert.deepEqual(sent.map((message) => message.x), [0.1, 0.7]);
+});
+
+test('motion between frames goes at once, then summed every 4 ms, and waits for a full channel', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const step = (ms) => {
+    for (; ms > 0; ms -= 1) {
+      now += 1;
+      t.mock.timers.tick(1);
+    }
+  };
+  const sent = [];
+  let buffered = 0;
+  const queue = new input.MoveQueue((message) => sent.push(message.dx ?? message.type), () => buffered, input.motionClock(true));
+  const move = (dx) => queue.push({ v: 1, type: 'mouse-move', dx, dy: 0 });
+
+  move(1);
+  assert.deepEqual(sent, [1], 'the first motion does not wait');
+  // A mouse that reports every millisecond.
+  for (let i = 0; i < 40; i++) {
+    step(1);
+    move(1);
+  }
+  step(input.RAW_MOTION_MS);
+  assert.equal(sent.reduce((sum, dx) => sum + dx), 41, 'nothing is lost');
+  assert.ok(sent.length <= 12, `${sent.length} messages`);
+
+  // The last motion before a rest goes by itself, and a button never overtakes motion.
+  sent.length = 0;
+  step(100);
+  move(1);
+  move(5);
+  queue.push({ v: 1, type: 'mouse-button', button: 0, down: true });
+  assert.deepEqual(sent, [1, 5, 'mouse-button']);
+  step(100);
+  assert.equal(sent.length, 3);
+
+  sent.length = 0;
+  buffered = input.MAX_BUFFERED_AMOUNT + 1;
+  move(2);
+  step(50);
+  move(3);
+  assert.deepEqual(sent, []);
+  buffered = 0;
+  step(input.RAW_MOTION_MS);
+  assert.deepEqual(sent, [5]);
+});
+
+test('each page hears the mouse between frames, and each stream sends it so', () => {
+  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointerrawupdate=\{pointer\}/, file);
+  }
+  for (const file of ['./src/lib/webrtc/client.ts', './src/lib/webrtc/guest.ts']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /bufferedAmount \?\? 0,\s*motionClock\(\),/, file);
+  }
+});
