@@ -209,13 +209,15 @@ test('the stage draws the health banner, the title, the deck and a row per strea
   assert.match(soloAction, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
 });
 
-test('the stage follows the theme and leaves charts unmounted until requested, without another host poll', () => {
+test('the stage shows its figures and leaves charts unmounted until requested, without another host poll', () => {
   const stage = source('components/overview/LiveCommandStage.svelte');
+  // The art and its blur are the shared stage's; the rest draws from the theme's tokens.
+  assert.match(stage, /<ArtStage \{game\} footer=\{figures\}>/);
   assert.doesNotMatch(stage, /--media-|blur\(|backdrop/);
   const props = { streams: [stream()], ondisconnect() {} };
   for (const streams of [props.streams, [...props.streams, stream({ uuid: 'tv' })]]) {
     const html = render(Stage, { props: { ...props, streams } }).body;
-    assert.match(html, /Host frame time[^]*fps/);
+    assert.match(html, /fps[^]*Mbps[^]*Host frame time/);
     assert.doesNotMatch(html, /aria-label="(?:Bitrate over the last|Time per new picture on this PC)/);
   }
   // Quit and disconnect use the calls the console already makes; the figures come from the page's poll.
@@ -226,7 +228,7 @@ test('the stage follows the theme and leaves charts unmounted until requested, w
   assert.match(source('components/overview/TelemetrySparklines.svelte'), /@media \(max-width: 700px\) \{\s*\.traces \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
 });
 
-test('both illustrated screens share just the library cover, with no live video or desktop capture', () => {
+test('the cover and its glow are just the library cover, with no live video or desktop capture', () => {
   const app = { name: 'Portal 2', uuid: 'portal', 'image-path': 'covers/portal.jpg' };
   const out = render(Stage, { props: { streams: [stream()], game: { name: app.name, app }, ondisconnect() {} } }).body;
   assert.equal((out.match(/data-cover="portal"/g) ?? []).length, 2);

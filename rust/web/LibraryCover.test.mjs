@@ -40,14 +40,14 @@ test('a cover without art keeps its tint per game and draws the Desktop and Big 
   for (const hue of hues) assert.ok(hue >= 0 && hue < 360);
 });
 
-test('cover generator deterministically chooses among all 6 styles and supports portrait, landscape, light, and dark', () => {
+test('cover generator deterministically chooses among all 6 styles and supports portrait and landscape', () => {
   assert.deepEqual([...gen.COVER_STYLES], ['gradient', 'monogram', 'emblem', 'editorial', 'glass', 'geometric']);
 
   // Deterministic across repeated calls and whitespace/case variations.
   assert.equal(gen.resolveCoverStyle('Portal 2'), gen.resolveCoverStyle('  portal 2 '));
   assert.equal(
-    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait', theme: 'dark' }),
-    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait', theme: 'dark' }),
+    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait' }),
+    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait' }),
   );
 
   // Across a sample of game titles, multiple styles are selected automatically.
@@ -63,22 +63,21 @@ test('cover generator deterministically chooses among all 6 styles and supports 
   for (const style of gen.COVER_STYLES) {
     assert.equal(gen.resolveCoverStyle('Portal 2', style), style);
     for (const orientation of ['portrait', 'landscape']) {
-      for (const theme of ['dark', 'light']) {
-        const svg = gen.generateCoverSvg({ name: 'Portal 2', style, orientation, theme });
-        assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
-        assert.match(svg, orientation === 'landscape' ? /viewBox="0 0 640 360"/ : /viewBox="0 0 400 600"/);
-        const url = gen.generateCoverDataUrl({ name: 'Portal 2', style, orientation, theme });
-        assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'));
-      }
+      const svg = gen.generateCoverSvg({ name: 'Portal 2', style, orientation });
+      assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+      assert.match(svg, orientation === 'landscape' ? /viewBox="0 0 640 360"/ : /viewBox="0 0 400 600"/);
+      // The name is text over the drawing, in the console's own type, never part of it.
+      assert.doesNotMatch(svg, /<text/);
+      const url = gen.generateCoverDataUrl({ name: 'Portal 2', style, orientation });
+      assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'));
     }
   }
   assert.equal(gen.resolveCoverStyle('Portal 2', 'not-a-style'), gen.resolveCoverStyle('Portal 2'));
 
-  // Distinct palettes between light and dark themes.
-  const darkPalette = gen.coverPalette('Portal 2', 'dark');
-  const lightPalette = gen.coverPalette('Portal 2', 'light');
-  assert.notEqual(darkPalette.bgStart, lightPalette.bgStart);
-  assert.notEqual(darkPalette.ink, lightPalette.ink);
+  // Desktop and Big Picture are places, not games: they keep their own picture unless a style is chosen.
+  assert.equal(gen.resolveCoverStyle('Desktop'), 'emblem');
+  assert.equal(gen.resolveCoverStyle('Steam Big Picture'), 'emblem');
+  assert.equal(gen.resolveCoverStyle('Desktop', 'glass'), 'glass');
 
   // XML special characters in titles are safely escaped.
   const escaped = gen.generateCoverSvg({ name: '<Script & "Quotes">', style: 'editorial' });
@@ -92,9 +91,10 @@ test('AppCover renders deterministic generated SVG covers and supports style ove
   assert.match(autoHtml, /data-cover-style="(gradient|monogram|emblem|editorial|glass|geometric)"/);
   assert.match(autoHtml, /data-orientation="portrait"/);
   assert.match(autoHtml, /src="data:image\/svg\+xml;charset=utf-8,/);
+  assert.match(autoHtml, /class="name[^"]*" aria-hidden="true">Portal 2</);
 
   const customHtml = render(AppCover, {
-    props: { name: 'Hades II', uuid: 'u2', style: 'glass', orientation: 'landscape', theme: 'light' },
+    props: { name: 'Hades II', uuid: 'u2', style: 'glass', orientation: 'landscape' },
   }).body;
   assert.match(customHtml, /data-cover="u2"/);
   assert.match(customHtml, /data-cover-style="glass"/);

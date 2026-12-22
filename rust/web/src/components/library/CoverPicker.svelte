@@ -11,7 +11,17 @@
   import { COVER_STYLE_OPTIONS, isCoverStyle, resolveCoverStyle, type CoverStyle } from './cover-generator';
   import type { AppDraft } from './draft.svelte';
 
-  let { draft }: { draft: AppDraft } = $props();
+  let {
+    draft,
+    preview = $bindable(),
+    shown = false,
+  }: {
+    draft: AppDraft;
+    /** The image chosen in this visit, for as long as the host does not serve it. */
+    preview?: string;
+    /** The page shows the cover itself, so the picker doesn't. */
+    shown?: boolean;
+  } = $props();
 
   const uid = $props.id();
   let open = $state(false);
@@ -29,13 +39,15 @@
 
   const path = $derived(draft.cover());
   const savedPath = $derived(coverPath(draft.saved));
-  const preview = $derived(chosen && chosen.path === path ? chosen.src : undefined);
   const name = $derived(draft.app.name.trim());
   const rawStyle = $derived(draft.text('cover-style'));
   const selectedStyle = $derived<CoverStyle | ''>(isCoverStyle(rawStyle) ? rawStyle : '');
   const autoStyle = $derived(resolveCoverStyle(draft.app.name));
   const playnite = $derived(typeof draft.app['playnite-id'] === 'string' && draft.app['playnite-id'] !== '');
 
+  $effect(() => {
+    preview = chosen && chosen.path === path ? chosen.src : undefined;
+  });
   // Search 300 ms after the last keystroke.
   $effect(() => {
     if (!open) return;
@@ -125,17 +137,19 @@
 </script>
 
 <div class="picker">
-  <div class="head">
-    <div class="preview">
-      <AppCover
-        name={draft.app.name}
-        uuid={draft.saved.uuid}
-        path={path && path === savedPath ? savedPath : ''}
-        src={preview}
-        style={selectedStyle}
-        alt={name ? `Cover of ${name}` : 'Cover'}
-      />
-    </div>
+  <div class="head" class:shown>
+    {#if !shown}
+      <div class="preview">
+        <AppCover
+          name={draft.app.name}
+          uuid={draft.saved.uuid}
+          path={path && path === savedPath ? savedPath : ''}
+          src={preview}
+          style={selectedStyle}
+          alt={name ? `Cover of ${name}` : 'Cover'}
+        />
+      </div>
+    {/if}
     <div class="side">
       {#if path !== savedPath}
         <p class="change">
@@ -162,7 +176,7 @@
   </div>
   <div class="style-field">
     <Field
-      label="Auto-generated cover style"
+      label="Generated cover"
       id="{uid}-cover-style"
       hint={selectedStyle ? 'Shown whenever this app has no custom cover image.' : `Automatic picks “${COVER_STYLE_OPTIONS.find((o) => o.value === autoStyle)?.label ?? autoStyle}” from the title.`}
     >
@@ -257,18 +271,17 @@
     gap: var(--space-4);
     align-items: start;
   }
+  .head.shown {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .side {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-3);
     min-width: 0;
   }
   .side .actions {
     display: grid;
     justify-items: stretch;
-  }
-  .style-field {
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
   }
   @container (max-width: 240px) {
     .head {
@@ -325,13 +338,12 @@
     display: block;
     aspect-ratio: 2 / 3;
     overflow: hidden;
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
   }
   .candidate:hover:not(:disabled) .thumb {
     border-color: var(--accent);
-    box-shadow: var(--ring-accent);
+    box-shadow: var(--ring-selected);
   }
   .thumb img {
     width: 100%;

@@ -204,7 +204,7 @@ function capture(meta: Metadata): Check {
 export function wakeCheck(power: PowerStatus): Check | null {
   const target = power.wake.targets.find((target) => target.mac === power.wake.primary);
   if (!target) return null;
-  const base = { id: 'wake', title: 'Wake from a device', href: '/settings', settings: 'Wake settings' };
+  const base = { id: 'wake', title: 'Wake from a device', href: '/settings/pc#sleep-and-wake', settings: 'Wake settings' };
   if (target.state === 'ready') {
     return { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: 'Devices can wake this PC from sleep.' };
   }

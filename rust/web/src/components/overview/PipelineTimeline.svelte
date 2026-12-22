@@ -105,16 +105,16 @@
     border-end-end-radius: var(--radius-pill);
   }
   .capture {
-    background: var(--focus);
+    background: var(--viz-1);
   }
   .convert {
-    background: var(--warn);
+    background: var(--viz-2);
   }
   .encode {
-    background: var(--accent-text);
+    background: var(--viz-3);
   }
   .send {
-    background: var(--ok);
+    background: var(--viz-4);
   }
   .legend {
     display: flex;

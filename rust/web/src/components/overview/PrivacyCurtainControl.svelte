@@ -10,8 +10,7 @@
 
 <script lang="ts">
   /**
-   * Live physical monitor privacy curtain quick-toggle pill for the command stage.
-   * Opaque console tokens only (zero backdrop-filter / blur) and >= 44 px hit targets.
+   * The privacy curtain over this PC's own monitors, switched while a device streams.
    */
   import { api } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
@@ -121,25 +120,21 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-2) var(--space-3);
-    margin-top: var(--space-3);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    gap: var(--space-2) var(--space-4);
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--inset);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
   }
   .curtain-title {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
   }
   .curtain-label {
-    color: var(--ink-2);
-    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-tight);
   }
   .curtain-meta {
     color: var(--muted);
@@ -150,45 +145,31 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1-5);
+    gap: var(--space-1);
   }
   .curtain-pill {
-    min-height: var(--control-height);
-    min-width: var(--control-height);
-    padding: var(--space-1) var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: var(--panel);
+    padding: var(--space-1) var(--space-4);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: none;
     color: var(--ink-2);
-    font: inherit;
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
+    font-weight: var(--weight-medium);
     cursor: pointer;
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      border-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
   }
   .curtain-pill:hover:not(:disabled):not(.active) {
-    border-color: var(--line-strong);
-    background: var(--panel-raised);
+    background: var(--sunken);
     color: var(--ink);
   }
   .curtain-pill.active {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-ink);
+    background: var(--control);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
   }
   .curtain-pill.dismiss {
-    border-color: var(--danger-line);
-    background: var(--danger-soft);
     color: var(--danger);
   }
-  .curtain-pill.dismiss:hover:not(:disabled) {
-    border-color: var(--danger);
-  }
   .curtain-pill:disabled {
-    opacity: 0.55;
+    color: var(--muted);
     cursor: default;
   }
 </style>

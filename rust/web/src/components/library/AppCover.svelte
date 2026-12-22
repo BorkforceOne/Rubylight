@@ -1,60 +1,6 @@
-<script module lang="ts">
-  import type { CoverTheme } from './cover-generator';
-
-  // One theme watch for every cover on the page: a grid of covers used to install a
-  // MutationObserver and a media listener per tile. Subscribers share the single watch,
-  // which is torn down when the last cover goes away.
-  type ThemeListener = (theme: CoverTheme) => void;
-  const listeners = new Set<ThemeListener>();
-  let observer: MutationObserver | undefined;
-  let watch: MediaQueryList | undefined;
-
-  function readActiveTheme(): CoverTheme {
-    if (typeof document === 'undefined') return 'dark';
-    const explicit = document.documentElement.dataset.theme;
-    if (explicit === 'light') return 'light';
-    if (explicit === 'dark') return 'dark';
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-    }
-    return 'dark';
-  }
-
-  function broadcast() {
-    const theme = readActiveTheme();
-    for (const listener of listeners) listener(theme);
-  }
-
-  function ensureWatch() {
-    if (observer || typeof document === 'undefined') return;
-    observer = new MutationObserver(broadcast);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    watch =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: light)')
-        : undefined;
-    watch?.addEventListener?.('change', broadcast);
-  }
-
-  /** Follow the console's light/dark theme until the returned function is called. */
-  export function subscribeCoverTheme(listener: ThemeListener): () => void {
-    ensureWatch();
-    listeners.add(listener);
-    listener(readActiveTheme());
-    return () => {
-      listeners.delete(listener);
-      if (!listeners.size) {
-        observer?.disconnect();
-        watch?.removeEventListener?.('change', broadcast);
-        observer = undefined;
-        watch = undefined;
-      }
-    };
-  }
-</script>
-
 <script lang="ts">
   import { api } from '../../lib/api';
+  import { initials } from '../../lib/initials';
   import { coverVersion } from './app';
   import {
     generateCoverDataUrl,
@@ -71,7 +17,6 @@
     alt = '',
     style = '',
     orientation = 'portrait',
-    theme = 'auto',
   }: {
     name: string;
     uuid?: string;
@@ -80,33 +25,16 @@
     /** Show this image instead of the host's copy (an unsaved choice). */
     src?: string;
     alt?: string;
-    /** Optional cover template override; empty or 'auto' picks deterministically from the title hash. */
+    /** The cut of a generated cover; empty or 'auto' picks the title's own. */
     style?: CoverStyle | 'auto' | '';
     /** Portrait (2:3) or landscape (16:9) tile aspect ratio. */
     orientation?: CoverOrientation;
-    /** Explicit theme or 'auto' to follow the console's active light/dark theme. */
-    theme?: CoverTheme | 'auto';
   } = $props();
 
-  let detectedTheme = $state<CoverTheme>('dark');
-
-  $effect(() => {
-    if (theme !== 'auto' || typeof document === 'undefined') return;
-    return subscribeCoverTheme((next) => (detectedTheme = next));
-  });
-
-  const activeTheme = $derived<CoverTheme>(theme === 'auto' ? detectedTheme : theme);
   const src = $derived(override || (uuid && path ? api.apps.coverUrl(uuid, coverVersion(path)) : ''));
   let broken = $state('');
-  const resolvedStyle = $derived(resolveCoverStyle(name, style));
-  const generatedSrc = $derived(
-    generateCoverDataUrl({
-      name,
-      style: resolvedStyle,
-      orientation,
-      theme: activeTheme,
-    }),
-  );
+  const cut = $derived(resolveCoverStyle(name, style));
+  const generated = $derived(generateCoverDataUrl({ name, style, orientation }));
 </script>
 
 <!-- data-cover: the router morphs the cover of the game a navigation enters or leaves (lib/router.svelte.ts). -->
@@ -115,45 +43,101 @@
     <img {src} {alt} loading="lazy" draggable="false" onerror={() => (broken = src)} />
   </div>
 {:else}
-  <!-- No custom art: deterministic 6-template vector cover in portrait or landscape, light or dark. -->
+  <!-- No art: a drawn stone with the name on it, the same one for the same title. -->
   <div
-    class="cover blank"
+    class="cover blank {cut}"
     class:landscape={orientation === 'landscape'}
     data-cover={uuid}
-    data-cover-style={resolvedStyle}
+    data-cover-style={cut}
     data-orientation={orientation}
   >
-    <img class="generated" src={generatedSrc} {alt} draggable="false" />
+    <img src={generated} {alt} draggable="false" />
+    {#if cut === 'monogram'}<span class="letters" aria-hidden="true">{initials(name)}</span>{/if}
+    <span class="name" aria-hidden="true">{name}</span>
   </div>
 {/if}
 
 <style>
   .cover {
+    position: relative;
     container-type: inline-size;
     aspect-ratio: 2 / 3;
     width: 100%;
     overflow: hidden;
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
-    display: grid;
-    place-items: center;
   }
   .cover.landscape {
     aspect-ratio: 16 / 9;
+  }
+  /* Dark art would melt into a dark page without an edge. */
+  .cover::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--ring-art);
   }
   img {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
-  }
-  .blank {
-    border-color: var(--line);
-    background: var(--media-bg);
-    box-shadow: var(--ring-media);
-  }
-  .generated {
     user-select: none;
+  }
+  /* The words scale with the cover. On a thumbnail they would be noise, so it is only the stone. */
+  .name,
+  .letters {
+    position: absolute;
+    inset-inline: 9cqw;
+    color: var(--media-ink);
+    font-family: var(--font-display);
+    letter-spacing: var(--tracking-display);
+  }
+  .name {
+    inset-block-end: 8cqw;
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    font-size: 12.5cqw;
+    font-weight: var(--weight-bold);
+    line-height: var(--leading-tight);
+    overflow-wrap: break-word;
+    text-wrap: balance;
+  }
+  .editorial .name {
+    inset-block: 9cqw auto;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+    font-size: 16cqw;
+    text-wrap: wrap;
+  }
+  .letters {
+    inset-block-start: 4cqw;
+    font-size: 46cqw;
+    font-weight: 800;
+    line-height: 1;
+    opacity: 0.92;
+  }
+  .landscape .name {
+    font-size: 7cqw;
+    inset-inline: 6cqw;
+    inset-block-end: 5cqw;
+  }
+  .landscape.editorial .name {
+    inset-block: 6cqw auto;
+    font-size: 9cqw;
+  }
+  .landscape .letters {
+    inset-inline: 6cqw;
+    font-size: 28cqw;
+  }
+  @container (max-width: 90px) {
+    .name,
+    .letters {
+      display: none;
+    }
   }
 </style>

@@ -72,7 +72,7 @@ test('while a device streams, Home puts its health below PC and connection statu
   const overview = source('pages/Overview.svelte');
   assert.match(overview, /poll\(refreshSessions, 2000\)/);
   assert.match(overview, /const staged = \$derived\(lead === 'live' && streams\.length > 0\);/);
-  assert.match(overview, /aria-label="PC status".*Active sessions.*Connected devices.*\{#if staged\}\s*<LiveCommandStage label="Live stream" \{streams\} \{game\} \{status\} stale=\{Boolean\(sessionsError\)\}/);
+  assert.match(overview, /aria-label="PC status".*href="\/sessions".*sessions.*href="\/devices\?view=paired".*devices.*\{#if staged\}\s*<LiveCommandStage label="Live stream" \{streams\} \{game\} \{status\} stale=\{Boolean\(sessionsError\)\}/);
   // The stage holds every stream's row and Quit game, so Home shows neither a second time.
   assert.match(overview, /\{#if streams\.length && !staged\}/);
   assert.match(overview, /\{#if status\?\.appRunning && !staged\}<RunningApp/);
@@ -242,6 +242,6 @@ test('a console that loses the host shows Cannot connect over the page and comes
   const app = source('App.svelte');
   assert.match(app, /return poll\(heartbeat, 3000\);/);
   assert.match(app, /\{#if session\.reconnecting\}<div class="reconnecting">\{@render cannotConnect\(\)\}<\/div>\{\/if\}/);
-  assert.match(app, /<div class="shell" inert=\{session\.reconnecting\}/);
+  assert.match(app, /<div class="shell"[^>]* inert=\{session\.reconnecting\}/);
   Object.assign(session, before);
 });

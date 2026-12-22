@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { hostChecks, isProblem, problems, type Check } from '../../lib/host-readiness';
+  import { hostChecks, isProblem, problems, type Check, type Tone } from '../../lib/host-readiness';
   import { dismissWarning, fixes } from '../../lib/host-fixes.svelte';
   import { checkLink } from './game-readiness';
   import ReviewFix from './ReviewFix.svelte';
-  import Badge from '../Badge.svelte';
+  import StatusPill, { type Status } from '../StatusPill.svelte';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
   import type { Metadata, PowerStatus } from '../../lib/api';
-  import { link } from '../../lib/router.svelte';
 
   let {
     metadata,
@@ -32,6 +31,7 @@
     compact?: boolean;
   } = $props();
 
+  const PILLS: Record<Tone, Status> = { ok: 'ready', neutral: 'idle', warn: 'warning', danger: 'error' };
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
   // Problems only, each with its fix; what is fine folds into one line below them.
   const found = $derived(metadata ? problems(metadata, power, fixes.dismissed).filter((check) => check.id !== skip) : []);
@@ -45,31 +45,33 @@
 </script>
 
 {#snippet row(check: Check, problem: boolean)}
-  <li class:problem>
-    <div class="head">
-      <h3>{check.title}</h3>
-      <Badge tone={check.tone}>{check.state}</Badge>
+  <li>
+    <div class="body">
+      <div class="head">
+        <h3>{check.title}</h3>
+        <StatusPill status={PILLS[check.tone]} label={check.state} />
+      </div>
+      <p>{check.text}</p>
+      {#if check.help}<p class="help">{check.help}</p>{/if}
+      {#if check.detail}
+        <!-- The host's own words: open for a problem, a click away otherwise. -->
+        <details open={problem}>
+          <summary>Details</summary>
+          <p class="detail">{check.detail}</p>
+        </details>
+      {/if}
     </div>
-    <p class="text">{check.text}</p>
-    {#if check.help}<p class="help">{check.help}</p>{/if}
-    {#if check.detail}
-      <!-- The host's own words: open for a problem, a click away otherwise. -->
-      <details open={problem}>
-        <summary>Details</summary>
-        <p class="detail">{check.detail}</p>
-      </details>
-    {/if}
     {#if check.fix || check.warning || check.href}
       <div class="row-actions">
-        {#if check.fix}
-          <ReviewFix {check} {onfixed} {onrecheck} />
-        {/if}
+        {#if check.href}<Button size="sm" variant="ghost" href={checkLink(check)}>{check.settings}</Button>{/if}
         {#if check.warning}
           <Button size="sm" variant="ghost" busy={fixes.running === check.id} disabled={Boolean(fixes.running)} onclick={() => dismissWarning(check, onrecheck)}>
             Dismiss<span class="visually-hidden"> {check.title}</span>
           </Button>
         {/if}
-        {#if check.href}<a href={checkLink(check)} use:link>{check.settings}</a>{/if}
+        {#if check.fix}
+          <ReviewFix {check} {onfixed} {onrecheck} />
+        {/if}
       </div>
     {/if}
   </li>
@@ -77,12 +79,11 @@
 
 <!-- Home's checks: only what needs a look, with the way to Help; a ready PC's checks on request. -->
 {#if compact && !error && found.length}
-  <section class="limits" aria-label="Streaming checks">
-    <div class="head">
-      <h2>{found.every((check) => check.id === 'audio' || check.id === 'wake') ? 'Streaming limits' : 'Needs attention'}</h2>
-      <Button size="sm" variant="ghost" icon="refresh" busy={checking} onclick={onrecheck}>Recheck</Button>
-    </div>
-    <ul>{#each found as check (check.id)}{@render row(check, false)}{/each}</ul>
+  <section aria-label="Streaming checks">
+    <Panel title="Needs attention" flush>
+      {#snippet actions()}<Button size="sm" variant="ghost" icon="refresh" busy={checking} onclick={onrecheck}>Recheck</Button>{/snippet}
+      <ul>{#each found as check (check.id)}{@render row(check, false)}{/each}</ul>
+    </Panel>
   </section>
 {:else}
   <Panel title={found.length ? 'Needs attention' : 'Checks'} description={summary} flush>
@@ -114,21 +115,8 @@
 {/if}
 
 <style>
-  .limits { border-top: 1px solid var(--line); padding-block-start: var(--space-2); }
-  .limits h2 { font-size: var(--text-md); }
-  .limits .head { flex-wrap: wrap; }
-  .limits li { padding-inline: 0; }
-  @media (min-width: 980px) {
-    .limits li {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      column-gap: var(--space-4);
-      align-items: center;
-    }
-    .limits li > :not(.row-actions) { grid-column: 1; }
-    .limits .head { justify-content: flex-start; }
-    .limits > .head { justify-content: space-between; }
-    .limits .row-actions { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; }
+  section {
+    container-type: inline-size;
   }
   ul {
     margin: 0;
@@ -136,79 +124,72 @@
     list-style: none;
   }
   li {
-    display: grid;
-    gap: 2px;
-    padding: var(--space-3) var(--space-4);
-    font-size: var(--text-sm);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   li + li {
     border-top: 1px solid var(--line);
   }
+  .body {
+    display: grid;
+    flex: 1 1 22rem;
+    gap: 2px;
+    min-width: 0;
+    color: var(--muted);
+  }
   .head {
     display: flex;
-    justify-content: space-between;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-3);
   }
   h3 {
-    font-size: var(--text);
-  }
-  .text {
-    color: var(--ink-2);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0;
   }
   .help {
-    color: var(--ink);
+    color: var(--ink-2);
   }
   details {
     font-size: var(--text-xs);
     color: var(--muted);
   }
   summary {
-    cursor: pointer;
     width: fit-content;
   }
-  summary:hover {
-    color: var(--ink);
-  }
   .detail {
-    margin-top: 2px;
     padding: var(--space-2) var(--space-3);
-    border-left: 2px solid var(--line-strong);
+    border-radius: var(--radius-sm);
     background: var(--sunken);
     color: var(--ink-2);
-    line-height: 1.45;
+    line-height: var(--leading-snug);
     overflow-wrap: anywhere;
   }
   .row-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2) var(--space-4);
-    margin-top: var(--space-2);
-  }
-  a {
-    color: var(--muted);
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--control-height);
-    font-size: var(--text-sm);
-  }
-  a:hover {
-    color: var(--ink);
+    gap: var(--space-2);
   }
   /* What is fine: one quiet line that opens to the checks. */
   .fine {
-    padding-block: var(--space-2);
+    display: block;
+    padding-block: var(--space-1);
   }
   .fine > details {
-    font-size: var(--text-sm);
     color: var(--ink-2);
+    font-size: var(--text-sm);
   }
   .fine summary {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: var(--control-height);
   }
   .ok-dot {
     flex: none;
@@ -224,10 +205,9 @@
     border-top: 1px solid var(--line);
   }
   .placeholder {
-    padding: var(--space-4) var(--space-4);
-    font-size: var(--text-sm);
+    padding: var(--space-4);
   }
   .error {
-    margin: var(--space-3) var(--space-4);
+    margin: var(--space-4);
   }
 </style>

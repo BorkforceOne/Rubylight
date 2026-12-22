@@ -158,7 +158,7 @@ test('the checks list only problems, each with its fix, and fold what is fine in
 test('inline limitations keep their actions and stale metadata never offers a fix', () => {
   const props = { metadata: { ...ready, audio_sinks: [] }, power: wake('needs_setup'), error: null, checking: false, onrecheck() {} };
   const compact = render(HostReadiness, { props: { ...props, compact: true } }).body;
-  assert.match(compact, /Streaming limits/);
+  assert.match(compact, /Needs attention/);
   assert.match(compact, /Audio settings/);
   assert.match(compact, /Turn on wake/);
   assert.doesNotMatch(compact, /checks ready/);
