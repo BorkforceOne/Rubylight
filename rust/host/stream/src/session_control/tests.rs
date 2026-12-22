@@ -5,10 +5,7 @@ mod teardown_and_journal;
 use super::*;
 use crate::{
     display_session::tests::retained_display,
-    state::{
-        Session,
-        test_support::{Fixture, returns_while_locked},
-    },
+    state::{Session, test_support::Fixture},
 };
 use butterpollo_config::config::Config;
 use butterpollo_session::state::Client;
@@ -588,7 +585,7 @@ fn close_game_leaves_concurrent_nucleus_streams_running() {
 
 mod wedged_reap_tests {
     use super::super::*;
-    use crate::state::test_support::Fixture;
+    use crate::state::test_support::{Fixture, returns_while_locked};
     use std::time::Instant;
 
     fn seed_app(f: &Fixture, owner: &str, generation: &str) {

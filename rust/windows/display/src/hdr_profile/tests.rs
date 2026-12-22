@@ -490,10 +490,7 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
     assert_eq!(cache.cached_at("cal-a.icm", t0).unwrap(), None);
     // Duplicate cold lookups while in flight do not schedule a second load.
     assert_eq!(cache.cached_at("cal-a.icm", t0).unwrap(), None);
-    assert_eq!(
-        started_rx.recv_timeout(WORKER_LIMIT).unwrap(),
-        "cal-a.icm"
-    );
+    assert_eq!(started_rx.recv_timeout(WORKER_LIMIT).unwrap(), "cal-a.icm");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     release_tx.send(Ok(Some(1200))).unwrap();
@@ -524,10 +521,7 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
         cache.get_or_load_at("cal-a.icm", stale_t).unwrap(),
         Some(1200)
     );
-    assert_eq!(
-        started_rx.recv_timeout(WORKER_LIMIT).unwrap(),
-        "cal-a.icm"
-    );
+    assert_eq!(started_rx.recv_timeout(WORKER_LIMIT).unwrap(), "cal-a.icm");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
     release_tx.send(Ok(Some(1450))).unwrap();
@@ -543,10 +537,7 @@ fn peak_cache_refreshes_expired_and_cold_entries_asynchronously_without_blocking
     // Failed background refresh keeps the prior peak and backs off until TTL expires again.
     let stale_t2 = Instant::now() + Duration::from_secs(31);
     assert_eq!(cache.cached_at("cal-a.icm", stale_t2).unwrap(), Some(1450));
-    assert_eq!(
-        started_rx.recv_timeout(WORKER_LIMIT).unwrap(),
-        "cal-a.icm"
-    );
+    assert_eq!(started_rx.recv_timeout(WORKER_LIMIT).unwrap(), "cal-a.icm");
     release_tx
         .send(Err(anyhow::anyhow!("disk offline")))
         .unwrap();
