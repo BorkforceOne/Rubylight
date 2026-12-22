@@ -617,7 +617,7 @@ fn register_direct_input(
 /// display waits for it (`Host::note_lost_connection`).
 fn connection_lost(h: &Shared, session: &Session) {
     tracing::warn!(client=%session.launch.client.name,"client control stream timed out");
-    session.fail("the client's control stream timed out");
+    session.fail(rubylight_protocol::control::DEVICE_LOST);
     h.note_lost_connection(&session.launch);
 }
 

@@ -272,7 +272,7 @@ pub(crate) fn sweep(h: &Shared) {
             game.as_ref()
                 .map(|(generation, owner)| (generation.as_str(), owner.as_str())),
         );
-        let expired = state.expire(unix_now());
+        let expired = Expired::take(&mut state, unix_now());
         let gone: Vec<(u32, String)> = state
             .guests()
             .iter()
@@ -348,9 +348,7 @@ pub(crate) fn sweep(h: &Shared) {
     for launch in &game_ended {
         end_stream(h, launch, Ended::GameEnded);
     }
-    for launch in &expired {
-        end_stream(h, launch, Ended::Expired);
-    }
+    expired.end(h);
     if !streaming {
         let still_streaming = locked(&guests.state).streaming();
         guests.streaming.store(still_streaming, Ordering::Release);
@@ -417,6 +415,39 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
     };
     drop(canceled);
     tracing::info!(launch = %launch, reason = ended.message(), "guest's stream ended by the host");
+}
+
+/// Keeps why `device`'s guest place ended for its `/serverinfo`. A guest whose connection was lost
+/// has no stream that could say it, and its Nightjar asks before it reconnects by itself.
+fn keep_reason(h: &Host, device: &str, ended: Ended) {
+    h.record_launch_failure(device, ended.message());
+}
+
+/// The guests whose time ended.
+struct Expired {
+    devices: Vec<String>,
+    launches: Vec<String>,
+}
+
+impl Expired {
+    /// Takes them out of `state`.
+    fn take(state: &mut Guests, now: u64) -> Self {
+        let over = state.guests().iter().filter(|guest| guest.expired(now));
+        Self {
+            devices: over.map(|guest| guest.device.clone()).collect(),
+            launches: state.expire(now),
+        }
+    }
+
+    /// Ends their streams, once the guests' lock is free.
+    fn end(&self, h: &Host) {
+        for device in &self.devices {
+            keep_reason(h, device, Ended::Expired);
+        }
+        for launch in &self.launches {
+            end_stream(h, launch, Ended::Expired);
+        }
+    }
 }
 
 impl DeviceGuests {
@@ -496,7 +527,7 @@ impl DeviceGuests {
         let (admission, ended, expired) = {
             let mut state = locked(&self.state);
             let ended = state.follow_game(Some((&generation, &owner)));
-            let expired = state.expire(now);
+            let expired = Expired::take(&mut state, now);
             let admission = state.admit(
                 device,
                 &name,
@@ -510,9 +541,7 @@ impl DeviceGuests {
         for launch in &ended {
             end_stream(h, launch, Ended::GameEnded);
         }
-        for launch in &expired {
-            end_stream(h, launch, Ended::Expired);
-        }
+        expired.end(h);
         self.wake_sweeper();
         let id = match admission {
             Admission::Granted { id, permission } => {
@@ -633,7 +662,7 @@ impl DeviceGuests {
                 game.as_ref()
                     .map(|(generation, owner)| (generation.as_str(), owner.as_str())),
             );
-            let expired = state.expire(now);
+            let expired = Expired::take(&mut state, now);
             // If a guest was promoted to the running game's owner (Continue Here), drop its
             // stale guest pad mapping without unplugging the new owner's controller session.
             if let Some((_, owner)) = &game
@@ -649,9 +678,7 @@ impl DeviceGuests {
         for launch in &ended {
             end_stream(h, launch, Ended::GameEnded);
         }
-        for launch in &expired {
-            end_stream(h, launch, Ended::Expired);
-        }
+        expired.end(h);
         live
     }
 
@@ -957,11 +984,16 @@ impl DeviceGuests {
     }
 
     pub fn kick(&self, h: &Host, id: u32) -> Result<(), ActionError> {
-        let launch = locked(&self.state)
-            .kick(id)
-            .map_err(|_| ActionError::NotFound)?;
+        let (device, launch) = {
+            let mut state = locked(&self.state);
+            let device = state.get(id).map(|guest| guest.device.clone());
+            (device, state.kick(id).map_err(|_| ActionError::NotFound)?)
+        };
         locked(&self.kbm).forget(id);
         tracing::info!(guest = id, "guest kicked");
+        if let Some(device) = device {
+            keep_reason(h, &device, Ended::Kicked);
+        }
         if let Some(launch) = launch {
             end_stream(h, &launch, Ended::Kicked);
         }
@@ -972,12 +1004,17 @@ impl DeviceGuests {
     }
 
     pub fn revoke(&self, h: &Host, id: u32) -> Result<(), ActionError> {
-        let launch = locked(&self.state)
-            .revoke(id)
-            .map_err(|_| ActionError::NotFound)?;
+        let (device, launch) = {
+            let mut state = locked(&self.state);
+            let device = state.get(id).map(|guest| guest.device.clone());
+            (device, state.revoke(id).map_err(|_| ActionError::NotFound)?)
+        };
         self.answered.notify_all();
         locked(&self.kbm).forget(id);
         tracing::info!(guest = id, "guest revoked for this game");
+        if let Some(device) = device {
+            keep_reason(h, &device, Ended::Revoked);
+        }
         if let Some(launch) = launch {
             end_stream(h, &launch, Ended::Revoked);
         }
