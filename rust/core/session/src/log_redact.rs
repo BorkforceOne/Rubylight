@@ -38,9 +38,10 @@ const SHARED_PROFILES: &[&str] = &[
 
 /// A user's home folder in a path, up to the user's name: `C:\Users\` and `Documents and
 /// Settings` (any case, either separator), `/Users/` and `/home/`. A name with spaces counts as
-/// one only up to the separator after it.
+/// one only up to the separator after it. An apostrophe belongs to the name before a letter
+/// (`O'Brien`), else it ends a quoted path.
 static USER_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    let name = r#"[^\\/"'\s:*?<>|]+"#;
+    let name = r#"[^\\/"'\s:*?<>|]+(?:'[A-Za-z\x{80}-\x{10FFFF}][^\\/"'\s:*?<>|]*)*"#;
     Regex::new(&format!(
         r"(?i)((?:\b[a-z]:)?[\\/]+(?:users|home|documents and settings)[\\/]+)(?:{name}(?: +{name})*([\\/])|{name})"
     ))
@@ -629,6 +630,19 @@ mod tests {
         assert_eq!(
             r.line(r"C:\Windows\system32\config\systemprofile\AppData"),
             r"C:\Windows\system32\config\systemprofile\AppData"
+        );
+    }
+
+    #[test]
+    fn a_user_folder_with_an_apostrophe_goes_whole() {
+        let r = Redactor::new();
+        assert_eq!(
+            r.line(r"open C:\Users\Sean O'Brien\Videos and /home/d'arc/.config"),
+            r"open C:\Users\[user]\Videos and /home/[user]/.config"
+        );
+        assert_eq!(
+            r.line(r"copy 'C:\Users\Max' to 'D:\Games\x', 'C:\Users\O'Brien'"),
+            r"copy 'C:\Users\[user]' to 'D:\Games\x', 'C:\Users\[user]'"
         );
     }
 
