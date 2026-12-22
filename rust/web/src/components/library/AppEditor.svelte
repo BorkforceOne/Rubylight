@@ -446,7 +446,7 @@
       </Panel>
 
       <Panel id="cover" title="Cover">
-        <CoverPicker {draft} shown={!isNew} bind:preview={coverPreview} />
+        <CoverPicker {draft} bind:preview={coverPreview} />
       </Panel>
     </div>
 

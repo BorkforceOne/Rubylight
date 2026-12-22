@@ -24,14 +24,14 @@
   const canAdd = (game: DiscoveredGame) => !game.already_added && !game.unavailable_reason;
   const alreadyAdded = $derived((catalog?.games ?? []).filter((game) => game.already_added).length);
   const hasFilters = $derived(Boolean(search.trim()) || source !== 'all');
-  const visible = $derived(
+  const matching = $derived(
     (catalog?.games ?? []).filter(
       (game) =>
         (source === 'all' || game.source === source) &&
-        (showAdded || !game.already_added) &&
         game.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
     ),
   );
+  const visible = $derived(showAdded ? matching : matching.filter((game) => !game.already_added));
   const selectedSet = $derived(new Set(selected));
   const sourceNames = $derived(new Map((catalog?.sources ?? []).map((item) => [item.source, item.name])));
   const sourceCounts = $derived.by(() => {
@@ -172,14 +172,13 @@
               bind:this={selectAllBox}
               checked={allSelected}
               disabled={importing}
-              aria-label="Select all available games shown"
               onchange={(event) => toggleVisible(event.currentTarget.checked)}
             />
             <span>Select all {selectable.length}</span>
           </label>
         {/if}
         {#if alreadyAdded}
-          <button type="button" class="known" aria-pressed={showAdded} onclick={() => (showAdded = !showAdded)}>
+          <button type="button" class="known" onclick={() => (showAdded = !showAdded)}>
             {showAdded ? 'Hide' : 'Show'} the {alreadyAdded} you already have
           </button>
         {/if}
@@ -212,6 +211,11 @@
           </li>
         {/each}
       </ul>
+    {:else if hasFilters && matching.length}
+      <EmptyState icon="check" title={matching.length === 1 ? `You already have ${matching[0]!.name}` : `You already have all ${matching.length} of these`}>
+        <p>Games in your library are left out here.</p>
+        <Button onclick={() => (showAdded = true)}>Show {matching.length === 1 ? 'it' : 'them'}</Button>
+      </EmptyState>
     {:else if hasFilters}
       <EmptyState icon="search" title="No matching games">
         <p>Try another name or launcher.</p>

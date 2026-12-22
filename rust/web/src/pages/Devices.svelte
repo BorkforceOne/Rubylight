@@ -35,7 +35,8 @@
 
   function closePairing() {
     pairing = false;
-    if (query('pair')) navigate('/devices');
+    // Still the same page, so nothing unsaved is lost and Back does not open it again.
+    if (query('pair')) navigate('/devices', { replace: true, force: true });
     void tick().then(() => heading?.querySelector('button')?.focus());
   }
 
