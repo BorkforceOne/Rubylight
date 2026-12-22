@@ -1,0 +1,1 @@
+- **A fixed resolution written with a capital X works.** `2560X1440` could be saved, and then every stream failed to start.
