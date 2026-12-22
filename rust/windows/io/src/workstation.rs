@@ -176,14 +176,14 @@ pub fn inventory() -> Result<Inventory> {
     };
     let (known, child_session_id) = child_session_id_from_result(child_success, child);
     let child_session_id_known = known
-        || (child_sessions_enabled == Some(true)
-            && confirms_missing_child(
-                error,
-                child,
-                console_session_id,
-                current_session_id,
-                &raw_sessions,
-            ));
+        || confirms_missing_child(
+            child_sessions_enabled,
+            error,
+            child,
+            console_session_id,
+            current_session_id,
+            &raw_sessions,
+        );
 
     let sessions = session_inventory(
         console_session_id,
@@ -258,16 +258,24 @@ fn child_session_id_from_result(success: bool, value: u32) -> (bool, Option<u32>
 }
 
 // Windows 11 can return ERROR_NOT_FOUND without writing the output when
-// the console has no child. Reject any other failure, non-console caller
-// or conflicting session, including transitional states omitted by the UI.
+// the console has no child. Turned off, it opens none and may refuse the
+// question; one from before would be a second desktop. Reject any other
+// failure, non-console caller or conflicting session, including
+// transitional states omitted by the UI.
 fn confirms_missing_child(
+    enabled: Option<bool>,
     error: WIN32_ERROR,
     child: u32,
     console: Option<u32>,
     current: u32,
     raw: &[RawSession],
 ) -> bool {
-    if error != ERROR_NOT_FOUND
+    let answered = match enabled {
+        Some(true) => error == ERROR_NOT_FOUND,
+        Some(false) => true,
+        None => false,
+    };
+    if !answered
         || child != u32::MAX
         || console != Some(current)
         || console_session_id_from_raw(current).is_none()
