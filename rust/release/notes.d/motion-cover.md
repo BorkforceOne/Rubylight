@@ -1,0 +1,1 @@
+- **The PC can tell Nightjar how the picture moves.** With **Smooth over lost frames** on in Nightjar, the PC sends the game camera's movement with every frame, so the last whole frame can keep moving while others are missing. It costs about 50 kbit/s and no extra work on the graphics card beyond Frame Warp's small measurement, and only for a device that asks.
