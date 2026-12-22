@@ -43,7 +43,7 @@ In a simulation of made-up pictures, HDR10 with peaks from 600 to 4000 nits was 
 ## On the PC and the device
 
 - **Console.** The library page of such a game says what to do on this PC. With a real HDR display: **Play it on** that display (`display-output`, `virtual-display-mode` = `disabled`, `dd-configuration-option` = `ensure_active`), with **Undo**. Without one: what to connect.
-- **Reading the picture as HDR10 is a second click**, on the same card. On the first start on the real display HDR is still off in the game, and its ordinary picture read as HDR10 would be far too bright. Undo takes both back.
+- **Reading the picture as HDR10 is a second click**, on the same card. On the first start on the real display HDR is still off in the game, and its ordinary picture read as HDR10 would be far too bright. Undo takes both back: the settings from before the click are saved with the game (`hdr-display-before`) and put back exactly. Settings the player chose by hand, before or since, are never removed.
 - **Nightjar.** Stream Doctor's answer carries the problems `hdr_needs_real_display` and `hdr_picture_unlabelled` and the remedies `hdr_display` and `hdr10_picture` ([Native API](../native-api.md)). Older apps read them as unknown and show nothing. `hdr10_picture` lasts for the stream; `hdr_display` is saved and needs **Host control**.
 
 ## Not proven yet
