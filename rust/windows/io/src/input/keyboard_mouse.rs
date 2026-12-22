@@ -62,7 +62,12 @@ impl Injector {
         self.key_flags.insert(press.id, press.flags);
         self.key_pressed_at
             .insert(press.id, std::time::Instant::now());
+        // Keys the VHF virtual keyboard takes get OS-native typematic repeat from
+        // kbdhid.sys. One it refused, because its driver just went away, was sent
+        // with SendInput and needs software repeat like any other.
+        let native = |key: HidKey| HELD_KEY_ROUTES.lock().unwrap().get(&key) != Some(&false);
         if let Some(modifiers) = press.repeat
+            && !press.virtual_key.is_some_and(native)
             && let Some(delay) = self.policy.repeat_delay
         {
             // A second held key takes over repeating; the key it displaces

@@ -213,7 +213,12 @@ pub(super) fn media_loop(
                 queue.push(out);
             }
             sync_pacing_bitrate(&mut queue, &shared);
-            sync_bwe_pacing(&mut queue, &engine, &shared, &mut last_destination);
+            sync_pacing_destination(
+                &mut queue,
+                &mut last_destination,
+                engine.media_destination(),
+                butterpollo_win_io::net::routed_same_link,
+            );
             if enforce_backlog(&mut queue, &shared) {
                 engine.note_pacer_backlog(Instant::now());
             }
@@ -268,29 +273,11 @@ pub(super) fn sync_pacing_bitrate(queue: &mut SendQueue, shared: &Shared) {
     queue.set_stream_kbps(shared.stream_kbps.load(Ordering::Acquire));
 }
 
-/// Sync the pacer's BWE target and classify the selected ICE media destination as on-link or
-/// remote (WAN). Classification is keyed on the actual outbound primary-video destination, never
-/// the WebSocket signalling peer, and only reruns when that destination changes.
-pub(super) fn sync_bwe_pacing(
-    queue: &mut SendQueue,
-    engine: &Engine,
-    shared: &Shared,
-    last_destination: &mut Option<SocketAddr>,
-) {
-    queue.set_bwe_target_kbps(engine.bwe_target_kbps());
-    queue.set_bitrate_adaptation(shared.options.bitrate_adaptation);
-    sync_pacing_destination(
-        queue,
-        last_destination,
-        engine.media_destination(),
-        butterpollo_win_io::net::routed_same_link,
-    );
-}
-
-/// Apply a changed primary-video destination to the pacer. `None` clears the cached route
-/// classification (ICE handover/disconnect or before the first video RTP), so the next active
-/// path is classified from fresh traffic. The route classifier is injectable for deterministic
-/// tests.
+/// Tell the pacer whether the video goes to this network or beyond it. That follows the address
+/// the primary video is really sent to, never the WebSocket signalling peer, and is only worked
+/// out again when that address changes. `None` clears it (ICE handover/disconnect or before the
+/// first video RTP), so the next active path is classified from fresh traffic. The route
+/// classifier is injectable for deterministic tests.
 pub(super) fn sync_pacing_destination(
     queue: &mut SendQueue,
     last_destination: &mut Option<SocketAddr>,

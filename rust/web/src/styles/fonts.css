@@ -1,0 +1,9 @@
+/* Figtree (SIL Open Font License 1.1, ../../public/licenses/Figtree-OFL.txt): one variable file with
+   every Latin language. Other scripts fall through to the system font named after it in --font. */
+@font-face {
+  font-family: 'Figtree';
+  src: url('../assets/fonts/Figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}

@@ -122,7 +122,7 @@
     display: inline-flex;
     align-items: center;
     gap: calc(var(--space-1) + 1px);
-    margin-right: var(--space-2);
+    margin-inline-end: var(--space-2);
   }
   .after {
     display: flex;
@@ -133,11 +133,11 @@
     line-height: var(--leading-snug);
   }
   .forget {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
   @media (max-width: 520px) {
     .forget {
-      margin-left: 0;
+      margin-inline-start: 0;
     }
   }
   .choose {

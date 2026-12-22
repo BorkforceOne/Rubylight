@@ -229,7 +229,6 @@ fn start_live(
             link_bps: link.bps,
             wireless: link.wireless,
         },
-        bitrate_adaptation,
         loss_permille: 0,
         ..TransportOptions::default()
     };

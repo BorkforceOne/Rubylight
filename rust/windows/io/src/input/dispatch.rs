@@ -348,6 +348,7 @@ impl Injector {
                         flags: 0,
                         counted: !owned,
                         repeat: None,
+                        virtual_key: None,
                     }));
                 }
                 // A release is recorded even when Windows refuses it.
@@ -504,19 +505,20 @@ impl Injector {
                 }
                 // A press Windows refuses is not held; a release is recorded
                 // even when Windows refuses it, or the key keeps repeating.
-                // Keys routed through the VHF virtual keyboard get OS-native
-                // typematic repeat from kbdhid.sys, so software repeat stays off.
                 if *down {
                     // SAFETY: `input` was built by `self.key_scan` as `INPUT_KEYBOARD`.
-                    let vhf_key = self.virtual_keyboard_ready()
-                        && virtual_route::is_vhf_keyboard_input(unsafe { &input.Anonymous.ki });
+                    let event = virtual_route::vhf_keyboard_event(unsafe { &input.Anonymous.ki });
+                    let virtual_key = event
+                        .filter(|_| self.virtual_keyboard_ready())
+                        .map(|(key, _)| key);
                     return Ok(Some(Press {
                         keyboard: true,
                         id: key,
                         source,
                         flags,
                         counted: !owned,
-                        repeat: (!owned && !is_modifier(key) && !vhf_key).then_some(modifiers),
+                        repeat: (!owned && !is_modifier(key)).then_some(modifiers),
+                        virtual_key,
                     }));
                 }
                 self.keys.remove(&key);

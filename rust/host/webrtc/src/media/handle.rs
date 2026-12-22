@@ -550,8 +550,7 @@ impl MediaHandle {
             local.is_ipv6(),
             Instant::now(),
         )
-        .with_loss(options.loss_permille)
-        .with_bitrate_adaptation(options.bitrate_adaptation);
+        .with_loss(options.loss_permille);
         let (shared_rx, tx_rx) = (shared.clone(), tx.clone());
         let shared_media = shared.clone();
         let threads = start_threads(

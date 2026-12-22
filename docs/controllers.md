@@ -6,7 +6,7 @@ Controllers, keyboards, mice, touch and pens on the device reach games on the PC
 
 ## Controller types
 
-**Controller type** (**All settings → Sound & controls → Controllers**) decides which controller games see. **Automatic**, the default, matches each device's own controller:
+**Virtual controller type** (**Settings → Sound & controls → Controllers**) decides which controller games see. **Automatic**, the default, matches each device's own controller:
 
 | The device has | Games see |
 | --- | --- |
@@ -17,7 +17,7 @@ Controllers, keyboards, mice, touch and pens on the device reach games on the PC
 
 Change it when a game or a tool needs something else:
 
-- **A game ignores the controller, or the camera drifts.** Some games read the controller's name. Give that game **DualSense with waveform haptics (USB/IP)** or **Xbox Series** in its own settings, not every controller.
+- **A game ignores the controller, or the camera drifts.** Some games read the controller's name. Give that game **DualSense with waveform haptics (USB/IP)** or **Xbox Series** on its page in **Games** (**Video and input**), not every controller.
 - **Steam Input should see a Steam Controller**, with both trackpads, back grips, 250 Hz gyro polling and motion: choose **Steam Controller**.
 - **reWASD or another tool sees no controller.** These look only for USB controllers. Choose **Xbox 360 (ViGEmBus)** or **DualShock 4 (ViGEmBus)** after installing ViGEmBus yourself. ViGEmBus no longer gets updates, and the Xbox 360 pad has no motion or touchpad, so choose these only for such a tool ([reWASD or another tool doesn't see the virtual controller](troubleshooting.md#rewasd-or-another-tool-doesnt-see-the-virtual-controller)).
 
@@ -27,11 +27,11 @@ A device can have its own type under **Devices**, and a game under **Games** ([C
 
 With the installer's optional **Steam Deck and DualSense USB audio and haptics** driver, a DualSense on the device gets the game's waveform haptics, its speaker, headset jack and microphone, and a Steam Deck appears to Steam as a real Steam Deck controller with trackpads, gyro and back grips. It needs a client that sends them, such as Nightjar ([DualSense USB audio and haptics](dualsense-haptics.md)). Clients that send a PlayStation controller's speaker sound in Nonary's format, such as Nonary's Moonlight, get the game's controller speaker sound over the same driver; each controller gets one of the two speaker formats, never both.
 
-**Haptics from game audio** (off by default) lets a DualSense feel the game's bass and impacts when the game sends no vibration. It is a matter of taste: turn it on and adjust its strength while you play.
+**Host audio-to-haptics** (off by default) lets a DualSense feel the game's bass and impacts when the game sends no vibration. It is a matter of taste: turn it on and adjust its strength while you play.
 
 ## Motion for emulators
 
-**Motion server for emulators (DSU)** (off by default) lets Cemu, Dolphin, Citra and other emulators read each streamed controller's gyroscope and accelerometer. Turn it on only when you use such an emulator ([Motion server for emulators](configuration.md#motion-server-for-emulators-dsu)).
+**Emulator motion server (DSU)** (off by default) lets Cemu, Dolphin, Citra and other emulators read each streamed controller's gyroscope and accelerometer. Turn it on only when you use such an emulator ([Motion server for emulators](configuration.md#motion-server-for-emulators-dsu)).
 
 ## The couch menu
 
@@ -42,7 +42,7 @@ Hold L3+R3, press Ctrl+Alt+Backspace or hold the top-left corner of the screen t
 - **Keyboard.** Keys map with the layout the device reports. On a phone or tablet, the device's keyboard opens when a text field on the PC gets the focus.
 - **Mouse.** With the USB driver installed, the mouse is a virtual USB mouse that games and anti-cheat read like a real one; without it, Rubylight uses Windows' input injection, which some games ignore ([Virtual mouse and touchpad](virtual-mouse.md)).
 - **Touchpad.** A tablet's or laptop's touchpad in Nightjar becomes a Windows precision touchpad, so two-finger scroll and three- and four-finger gestures work.
-- **Touch and pen** reach Windows as touch and pen. **Touch** can turn touches into a mouse or a trackpad instead.
+- **Touch and pen** reach Windows as touch and pen. **Touch input mode** can turn touches into a mouse or a trackpad instead.
 - **Cursor.** A device that draws the cursor itself moves the pointer at its display's native refresh rate without waiting for a video round trip. This works on Rubylight's virtual display driver (`idd-push`, including `capture = auto` on virtual displays) with hardware cursor separation as well as Desktop Duplication, sending cursor shapes (`0x5540`/`0x5541`) and live normalized positions (`0x5542`) across Nightjar Desktop (including Captured mouse mode), Nightjar Android and WebRTC browsers. When RTX HDR or RTX Video runs on a virtual display, the cursor separates before enhancement so it stays crisp and bright. With other capture methods or an older virtual display driver, the OS cursor stays in the video.
 
 See [Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor).

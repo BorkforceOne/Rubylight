@@ -10,13 +10,13 @@ Rubylight can stream over WebRTC to a Samsung Tizen TV or a browser, alongside t
 
 ### Turn it on
 
-1. In the console, open **All settings → Network** and find the **WebRTC** group.
+1. In the console, open **Settings → Network** and find the **WebRTC** group.
 2. Switch on **WebRTC server**.
 3. Save and restart Rubylight when the console asks; the setting takes effect after a restart.
 
 Or open **Stream in the browser** under **Advanced** in the sidebar and press **Turn on**: it saves the setting and restarts Rubylight in one step, after asking first if a device is streaming.
 
-If another program already holds a port, the console shows a `webrtc_server` warning, the log names the error and the server does not run. Rubylight never moves to another port on its own. Pick a free **WebRTC signalling port** or **WebRTC media port** instead.
+If another program already holds a port, the console shows a `webrtc_server` warning, the log names the error and the server does not run. Rubylight never moves to another port on its own. Pick a free **WebRTC signaling port** or **WebRTC media port** instead.
 
 ### Ports and firewall
 
@@ -45,10 +45,10 @@ External WebRTC apps that pair over the plain `ws://` signalling port from anoth
 
 ### Stream in the console
 
-The console's **Stream** page plays a game from this PC in the browser tab, with no app and no pairing: AV1, HEVC or H.264 at any resolution and frame rate the host offers, stereo sound, keyboard and mouse.
+The console's **Stream in the browser** page, under **Advanced**, plays a game from this PC in the browser tab, with no app and no pairing: AV1, HEVC or H.264 at any resolution and frame rate the host offers, stereo sound, keyboard and mouse.
 
 1. Turn on the WebRTC server (see above) and restart Rubylight.
-2. Open the console from a device on the local network or Tailscale, sign in, open **Stream** and click **Connect**.
+2. Open the console from a device on the local network or Tailscale, sign in, open **Advanced → Stream in the browser** and click **Connect**.
 3. Pick a game. Click the picture to play: keys, the mouse and the scroll wheel go to the PC while the picture has focus, and when capture supports hardware cursor separation the browser draws your mouse pointer locally at your display's refresh rate. Click outside the picture, or press Ctrl+Alt+Shift+Z, to release focus; the mouse stays released until you click the picture again instead of snapping back on hover. **Quit app** ends the stream and the game, **Disconnect** only the stream.
 
 The page signals over the console's own HTTPS port (`wss://`, at `/api/webrtc/signal`), so the WebRTC signalling port is not used, and it signs in with the console session. The browser streams as the device "Console (*your user name*)" on **Devices**; disable it there to stop the console from streaming. Signing out ends the stream within 5 seconds. One tab or browser holds the connection at a time: connecting from another one ends the stream in the first, which says so. The **Picture** panel lists only the codecs this browser receives over WebRTC (`RTCRtpReceiver.getCapabilities`) that the host also offers, with the resolutions and frame rates the host's encoder takes for each. The first time, the page picks a codec the browser decodes in hardware (Media Capabilities), AV1 first, then HEVC, then H.264, at 1080p and 60 fps or the nearest offered; it remembers your choice in the browser. In the project's tests Chromium and Firefox 159 offer AV1 and H.264; HEVC appears only where the browser has an H.265 receiver (see below). The page drops the host's `a=imageattr` line, which is there for Samsung's TVs, before handing the offer to the browser: Firefox refuses it ("Min is not smaller than max").
@@ -111,10 +111,10 @@ Browsers let any page they show open a WebSocket to any address, so the signalli
 | `file://` or another scheme that is not `http` or `https`, as from a packaged TV app | Accepted, as above |
 | A page on this PC or the local network: an address there (including Tailscale's 100.64.0.0/10), `localhost`, a name without a dot, a name ending in `.local`, `.lan`, `.home.arpa`, `.internal` or `.localdomain`, or the PC's own name | Accepted; the Wake-on-LAN address comes only after signing in (`gateway-status`) |
 | `https://openstreamco.github.io`, where the protocol's browser client is published | Accepted, as a page |
-| An entry of **Trusted origins** (`csrf_allowed_origins`) | Accepted, as a page |
+| An entry of **Trusted web origins** (`csrf_allowed_origins`) | Accepted, as a page |
 | Any other page, and `null` (which a sandboxed frame of any site sends) | Refused with `403` before the upgrade, with the reason in the reply and the host log |
 
-A browser client served from elsewhere (your own domain, say) needs its origin, such as `https://games.example.com`, in **Trusted origins**.
+A browser client served from elsewhere (your own domain, say) needs its origin, such as `https://games.example.com`, in **Trusted web origins**.
 
 Rubylight serves only peers on the local network: loopback, private (RFC 1918), link-local, unique-local IPv6 and carrier-grade NAT (100.64.0.0/10) addresses. Anything else is closed before its first message and logged. Do not forward these ports on your router. The one exception is guests of the console's stream, who may come from anywhere with a link: the guest port (TCP 47991, which serves nothing of the console's) and their media ports (UDP 8002-8005) may be forwarded ([What must be reachable](browser-guests.md#what-must-be-reachable)). The play page on the guest port still refuses every address outside the local network and Tailscale, and pairs only with the PIN you type in the console ([Play in a TV browser](#play-in-a-tv-browser)). Never forward the console's port, TCP 47990.
 

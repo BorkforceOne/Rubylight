@@ -354,7 +354,7 @@ fn console_sign_in_host_explains_why_return_to_console_is_unavailable() {
     // A signed-in console host keeps the existing explanation.
     assert_eq!(
         reattach_blocker(1, 1, WTSActive, 0, true, true, false),
-        Some("Rubylight already runs on the physical console.")
+        Some("Devices see the PC's own screen. Nothing to put right here.")
     );
 }
 
@@ -480,7 +480,7 @@ fn streaming_session_rejects_disconnected_rdp_and_session_transitions() {
     ] {
         let error = validate_streaming_session(state, false).unwrap_err();
         assert!(error.to_string().contains("disconnected or changing"));
-        assert!(error.to_string().contains("RDP"));
+        assert!(error.to_string().contains("Remote Desktop"));
     }
     for state in [WTSConnectQuery, WTSReset, WTSDown, WTSInit] {
         assert!(validate_streaming_session(state, true).is_err());

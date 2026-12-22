@@ -621,8 +621,10 @@ fn install_with(
             },
             Ok(false) => not_ready = Some(crate::update::DISABLED_WARNING.into()),
             Err(error) => {
+                line(format!("starting the {service} service failed: {error:#}"));
                 not_ready = Some(format!(
-                    "Windows could not start Rubylight: {error:#}.\n\nRestart Windows, then open Rubylight from the Start menu."
+                    "Windows could not start Rubylight: {}.\n\nRestart Windows, then open Rubylight from the Start menu.",
+                    error.root_cause().to_string().trim_end_matches('.')
                 ));
             }
         }

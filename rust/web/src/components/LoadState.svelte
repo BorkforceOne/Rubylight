@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import Icon from './Icon.svelte';
 
   /** `slow`: why a first load can take a while, shown once it has run past a few seconds. */
   let { error, what, stale = false, slow, onretry }: {
@@ -31,7 +32,8 @@
 
 {#if error}
   <div class="notice danger failure" role="alert">
-    <span>Could not {stale ? 'refresh' : 'load'} {what}: {error}{#if stale}. Showing the last known state.{/if}</span>
+    <Icon name="alert" size={18} />
+    <span class="words">Could not {stale ? 'refresh' : 'load'} {what}: {error}{#if stale}. Showing the last known state.{/if}</span>
     <Button size="sm" busy={retrying} onclick={retry}>Retry<span class="visually-hidden"> {what}</span></Button>
   </div>
 {:else}
@@ -43,6 +45,19 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+  }
+  .failure :global(svg) {
+    margin: 0;
+    color: var(--danger);
+  }
+  .words {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  /* On a surface the sign and the words are enough: no box in a box. */
+  :global(:is(.surface, .disclosure.card)) .failure {
+    padding: 0;
+    background: none;
   }
   .loading {
     font-size: var(--text-sm);

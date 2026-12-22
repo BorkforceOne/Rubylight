@@ -1,6 +1,7 @@
 // The guest page's entry (docs/browser-guests.md): built by vite.guest.config.ts into
 // dist/guest, which the host serves under /guest/ with a CSP of its own.
 import { mount } from 'svelte';
+import '../styles/fonts.css';
 import '../styles/tokens.css';
 import '../styles/base.css';
 import '../styles/forms.css';

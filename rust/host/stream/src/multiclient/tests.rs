@@ -205,52 +205,57 @@ fn shared_keyboard_allows_concurrent_input_while_mouse_handoff_and_revoke_distin
     assert!(!guests.admits(&kbm_guest, key_perm));
 }
 
+/// The sweeper on a thread, and a channel that hears it return.
+fn spawn_sweeper(f: &Fixture) -> (std::thread::JoinHandle<()>, std::sync::mpsc::Receiver<()>) {
+    let weak = Arc::downgrade(&f.host);
+    let (done, returned) = std::sync::mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("test-guests-sweeper".into())
+        .spawn(move || {
+            sweeper(&weak);
+            let _ = done.send(());
+        })
+        .unwrap();
+    (thread, returned)
+}
+
+/// Ends the wait for a sweeper that was never woken. It times nothing: an idle sweeper parks
+/// without a timeout, so only a wake can end it.
+const SWEEPER_HANG: Duration = Duration::from_secs(30);
+
 #[test]
 fn sweeper_parks_when_idle_wakes_on_signal_and_exits_promptly_on_stop() {
     let f = Fixture::new();
     assert!(!has_active_work(&f.host));
-
-    let weak = Arc::downgrade(&f.host);
-    let handle = std::thread::Builder::new()
-        .name("test-guests-sweeper".into())
-        .spawn(move || sweeper(&weak))
-        .unwrap();
+    let (thread, returned) = spawn_sweeper(&f);
 
     // Let the sweeper complete its initial pass and park indefinitely on the condvar.
     std::thread::sleep(Duration::from_millis(50));
     assert!(
-        !handle.is_finished(),
+        !thread.is_finished(),
         "sweeper should stay parked while idle"
     );
 
-    // Stopping the host + waking the sweeper must exit far faster than SWEEP_EVERY (1 s).
-    let began = Instant::now();
     f.host.stop.store(true, Ordering::Release);
     f.host.device_guests.wake_sweeper();
-    handle.join().unwrap();
-    assert!(
-        began.elapsed() < Duration::from_millis(400),
-        "sweeper took {:?} to wake and exit on stop",
-        began.elapsed()
-    );
+    returned
+        .recv_timeout(SWEEPER_HANG)
+        .expect("the wake on stop must end the parked sweeper");
+    thread.join().unwrap();
 }
 
 #[test]
 fn sweeper_exits_when_host_drops_without_stop_flag() {
     let f = Fixture::new();
-    let weak = Arc::downgrade(&f.host);
-    let handle = std::thread::Builder::new()
-        .name("test-guests-sweeper-drop".into())
-        .spawn(move || sweeper(&weak))
-        .unwrap();
+    // Idle: the sweeper parks without a timeout, so only the drop's wake can end it.
+    assert!(!has_active_work(&f.host));
+    let (thread, returned) = spawn_sweeper(&f);
 
     std::thread::sleep(Duration::from_millis(50));
-    let began = Instant::now();
+    // The fixture's cleanup runs before the Host goes, and takes as long as the disk does.
     drop(f);
-    handle.join().unwrap();
-    assert!(
-        began.elapsed() < Duration::from_millis(400),
-        "sweeper took {:?} to exit after Host drop",
-        began.elapsed()
-    );
+    returned
+        .recv_timeout(SWEEPER_HANG)
+        .expect("dropping the Host must wake and end the sweeper");
+    thread.join().unwrap();
 }

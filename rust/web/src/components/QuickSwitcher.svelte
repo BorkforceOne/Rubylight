@@ -301,7 +301,7 @@
       }
       row.scrollIntoView({ block: 'center' });
       row.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
-      const mark = getComputedStyle(row).getPropertyValue('--accent-soft').trim();
+      const mark = getComputedStyle(row).getPropertyValue('--control-hover').trim();
       if (mark && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         row.animate([{ backgroundColor: mark }, { backgroundColor: 'transparent' }], { duration: 1800, easing: 'ease-out' });
       }
@@ -460,8 +460,6 @@
     padding: var(--space-2) var(--space-3) var(--space-1);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
     color: var(--muted);
   }
   .option {
@@ -477,15 +475,14 @@
       background-color var(--duration-fast) var(--ease-standard),
       color var(--duration-fast) var(--ease-standard);
   }
-  /* One mark for the pointer and the arrows, the sidebar's current-page look. */
+  /* One mark for the pointer and the arrows, the rail's current-page look. */
   .option.active {
-    background: var(--accent-soft);
-    box-shadow: var(--mark-accent);
+    background: var(--control);
     color: var(--ink);
   }
   .match {
     background: none;
-    color: var(--accent-text);
+    color: var(--ink);
     font-weight: var(--weight-bold);
   }
   .lead {
@@ -496,7 +493,7 @@
     color: var(--muted);
   }
   .active .lead {
-    color: var(--accent-text);
+    color: var(--ink);
   }
   .thumb {
     display: block;
@@ -547,15 +544,16 @@
   }
   .enter {
     flex: none;
+    background: var(--panel-raised);
   }
   kbd {
     display: inline-block;
     min-width: 1.6em;
-    padding: 1px calc(var(--space-1) + 1px);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
-    color: var(--muted);
+    padding: 2px var(--space-1-5);
+    border-radius: var(--radius-xs);
+    background: var(--control);
+    color: var(--ink-2);
+    font-family: inherit;
     font-size: var(--text-xs);
     line-height: 1.4;
     text-align: center;

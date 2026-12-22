@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import pathlib
 import re
@@ -58,6 +59,7 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
         "tools/nightjar_notes.py",
         "client/app/build.gradle",
         "client/notes.d/README.md",
+        "client/protocol/desktop/packaging/linux/io.github.ramazankara.nightjar.metainfo.xml",
         "client/scripts/extract_release_notes.py",
     ]
     # Copy all rust/service files so service_inputs.digest matches inputs.txt cleanly.
@@ -203,6 +205,10 @@ class ReleasePrepUnitTests(unittest.TestCase):
             release_prep.read_gradle_version(self.root),
             (self.next_ver, self.cur_code + 1),
         )
+        metainfo = next(self.root.glob("client/protocol/desktop/packaging/linux/*.metainfo.xml"))
+        self.assertEqual(
+            metainfo.read_text(encoding="utf-8").count(f'<release version="{self.next_ver}"'), 1
+        )
         # Fragments consumed.
         self.assertEqual(
             [p.name for p in (self.root / "rust/release/notes.d").glob("*.md")],
@@ -247,6 +253,19 @@ class ReleasePrepUnitTests(unittest.TestCase):
             (self.next_ver, self.cur_code + 1),
         )
         self.assertEqual(res2["steps"]["notes"]["nightjar_status"], "skipped_already_assembled")
+
+    def test_a_pre_release_with_a_fragment_stays_out_of_the_linux_version_list(self):
+        self._add_commit("client/notes.d/a-ui.md", "## en\n- Faster game list.\n", "Speed up the game list")
+        metainfo = next(self.root.glob("client/protocol/desktop/packaging/linux/*.metainfo.xml"))
+        before = metainfo.read_bytes()
+        version = f"{self.next_ver}-rc.1"
+        res = release_prep.run_release_prep(
+            root=self.root, version=version, manifest_path=self.manifest, no_gh=True, gate_runner=_ok_gates
+        )
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertEqual(res["steps"]["notes"]["nightjar_status"], "assembled")
+        self.assertEqual(release_prep.read_gradle_version(self.root), (version, self.cur_code + 1))
+        self.assertEqual(metainfo.read_bytes(), before)
 
     def test_partial_failure_recovery_is_idempotent(self):
         self._add_commit(
@@ -471,6 +490,94 @@ class ReleasePrepUnitTests(unittest.TestCase):
         )
         self.assertTrue(res_ok["ok"], res_ok["errors"])
         self.assertEqual(res_ok["steps"]["audit"]["contributor_credits"]["credited_above_fold"], [310])
+
+    def test_cherry_picked_contributor_must_be_thanked_in_the_notes_of_the_app_they_changed(self):
+        self._add_commit(
+            "client/protocol/dummy.rs",
+            "//! Dummy\n",
+            "Keep hosts apart\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+            author_name="Bob Example",
+            author_email="42+bob@users.noreply.github.com",
+        )
+        host_note = self.root / "rust/release/notes.d/a.md"
+        client_note = self.root / "client/notes.d/a.md"
+        thanks = "Thanks to **Bob Example** (@bob, https://github.com/RamazanKara/nightjar/pull/7)."
+
+        def audit():
+            return release_prep.run_release_prep(
+                root=self.root,
+                version=self.next_ver,
+                manifest_path=self.manifest,
+                audit_only=True,
+                skip_gates=True,
+                pr_fetcher=lambda *_: (True, [], None),
+            )
+
+        # Thanked for a Nightjar change in the host's notes only.
+        host_note.write_text(f"- Companion Nightjar. {thanks}\n", encoding="utf-8")
+        client_note.write_text("## en\n- Hosts stay apart.\n", encoding="utf-8")
+        res = audit()
+        self.assertFalse(res["ok"])
+        self.assertEqual(
+            [(a["author_name"], a["author_login"], a["product"])
+             for a in res["steps"]["audit"]["uncredited_commit_authors"]],
+            [("Bob Example", "bob", "Nightjar")],
+        )
+
+        client_note.write_text(f"## en\n- Hosts stay apart. {thanks}\n", encoding="utf-8")
+        res = audit()
+        self.assertTrue(res["ok"], res["errors"])
+
+    def test_commit_authors_leave_out_assistants_and_find_co_authors_in_outside_prs(self):
+        def found(body="", files=("rust/a.rs",), author=("RamazanKara", "mail@r-kara.de"), prs=(), numbers=(), sha="c1"):
+            commit = dict(sha=sha, short_sha=sha, author_name=author[0], author_email=author[1], body=body,
+                          files=list(files), pr_numbers=list(numbers))
+            return [(a["author_name"], a["product"]) for a in release_prep.external_commit_authors([commit], list(prs))]
+
+        bob = ("Bob Example", "bob@example.invalid")
+        # A Nightjar port has to list its source in rust/THIRD_PARTY.md: still no host change.
+        self.assertEqual(found(files=("client/a.rs", "rust/THIRD_PARTY.md"), author=bob), [("Bob Example", "Nightjar")])
+        self.assertEqual(found(files=("client/a.rs", "rust/a.rs"), author=bob),
+                         [("Bob Example", "Nightjar"), ("Bob Example", "Rubylight")])
+        for assistant in ("Copilot <223556219+Copilot@users.noreply.github.com>", "Codex <codex@openai.com>",
+                          "Cursor <cursoragent@cursor.com>", "Claude <noreply@anthropic.com>",
+                          "Connector <199175422+chatgpt-codex-connector[bot]@users.noreply.github.com>"):
+            self.assertEqual(found(f"Co-authored-by: {assistant}"), [], assistant)
+        # Working there, or being called that, is not enough.
+        self.assertEqual(found("Co-authored-by: Ann Example <ann@openai.com>"), [("Ann Example", "Rubylight")])
+        self.assertEqual(found("Co-authored-by: Codex <7+codexfan@users.noreply.github.com>"), [("Codex", "Rubylight")])
+
+        # The audit of merged PRs asks for the PR's author, and only for them.
+        pr = dict(number=9, is_external=True, author_login="bob", author_name="Bob Example", merge_commit="c1")
+        eve = "Co-authored-by: Eve Example <eve@example.invalid>"
+        self.assertEqual(found(eve, author=("bobby", "b@example.invalid"), prs=[pr]), [("Eve Example", "Rubylight")])
+        self.assertEqual(found("Co-authored-by: B <42+bob@users.noreply.github.com>", prs=[pr]), [])
+        self.assertEqual(found(author=bob, prs=[pr], numbers=[9], sha="c2"), [])
+        self.assertEqual(found(author=("Eve Example", "eve@example.invalid"), prs=[pr], numbers=[9], sha="c2"),
+                         [("Eve Example", "Rubylight")])
+
+    def test_every_fragment_in_the_repository_can_be_read(self):
+        # Otherwise a wrong heading stops the release on the day of the bump.
+        root = pathlib.Path(__file__).resolve().parents[1]
+        for script, notes in (("tools/nightjar_notes.py", "client/notes.d"), ("rust/release/fragments.py", "rust/release/notes.d")):
+            spec = importlib.util.spec_from_file_location(pathlib.Path(script).stem + "_reader", root / script)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.read(root / notes)
+
+    def test_one_sentence_can_thank_several_people(self):
+        authors = [dict(author_name=name, author_login="", product="Rubylight") for name in ("Ann", "Bob", "Eve")]
+
+        def missing(notes):
+            return [a["author_name"] for a in release_prep.audit_commit_author_credits(authors, {"Rubylight": notes})]
+
+        ann, bob, eve = "**Ann** (@ann, #1)", "**Bob** (@bob, https://github.com/RamazanKara/nightjar/pull/2)", "**Eve** (@eve, #3)"
+        self.assertEqual(missing(f"- Faster. Thanks to {ann}, {bob} and {eve}."), [])
+        self.assertEqual(missing(f"- Faster. Thanks to {ann}, {bob}, and {eve}."), [])
+        self.assertEqual(missing(f"- Faster. Thanks to {ann} and {bob}."), ["Eve"])
+        self.assertEqual(missing(f"- Faster. Written with {ann} and {bob}, {eve}"), ["Ann", "Bob", "Eve"])
+        prs = [dict(number=n, is_external=True, author_login=login, repo="Rubylight") for n, login in ((1, "ann"), (3, "eve"))]
+        self.assertTrue(release_prep.audit_contributor_credits(prs, f"- Faster. Thanks to {ann} and {eve}.")["ok"])
 
     def test_port_credit_leak_audit_catches_leaks_and_passes_clean_repo_notes(self):
         # Real recent sections of rust/RELEASE_NOTES.md must have zero false positives.

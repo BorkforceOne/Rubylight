@@ -181,7 +181,7 @@ pub(super) fn select_virtual_mode<'a>(
     {
         launch.warnings.set("display_virtual", format!("Using the physical display because this Windows cannot load the virtual display driver. {reason} Update to Windows 11 23H2 or later to use a virtual display."));
     } else if display_request.requested() && !virtual_mode {
-        launch.warnings.set("display_virtual", "Using a physical display because the virtual display driver is unavailable. The desktop is visible locally and its refresh can limit fresh frames; repair the virtual display driver (run \"butterpollo-setup.exe --repair-drivers --now\" from the Rubylight folder in an administrator shell) or explicitly select the physical display.");
+        launch.warnings.set("display_virtual", "The virtual display driver is unavailable, so this stream shows the PC's own monitor, where anyone at the PC can see it. Restart the PC. If this stays, run Rubylight's setup again, or choose Off for Virtual display in Settings, Picture on the PC.");
     } else {
         launch.warnings.clear("display_virtual");
     }

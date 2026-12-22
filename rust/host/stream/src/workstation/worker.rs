@@ -166,6 +166,9 @@ pub trait Services: Recovery + Send + Sync {
     fn windows(&self, _publisher: &Attachment, _member: &Attachment) -> Result<Vec<Application>> {
         Ok(vec![])
     }
+    /// Let a synthetic encoder finish only once the real listener has deferred input.
+    #[cfg(feature = "test-support")]
+    fn test_input_bind_deferred(&self) {}
     #[cfg(any(test, feature = "test-support"))]
     fn test_window(
         &self,

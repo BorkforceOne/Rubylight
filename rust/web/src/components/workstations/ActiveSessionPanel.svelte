@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
@@ -104,19 +103,20 @@
   }
 </script>
 
+{#snippet path(role: string, route: WorkstationSessionMember['path'])}
+  {@const meta = activityPathMeta(route)}
+  {role}{#if meta}{' · '}<span class:outside={meta.tone === 'warn'}>{meta.label}</span>{/if}
+{/snippet}
+
 <section class="session-panel" aria-labelledby="active-session-title">
   <header class="session-head">
-    <div class="title-row">
+    <div>
       <h2 id="active-session-title">Active workstation session</h2>
-      <StatusPill status={sessionPhasePill(session.phase)} label={sessionPhaseLabel(session.phase)} />
-      <Badge tone="neutral">Generation {session.generation}</Badge>
+      <p class="meta">
+        <strong>{presentation}</strong>{#if started?.iso}{' · Started '}<time datetime={started.iso}>{started.label}</time>{/if}
+      </p>
     </div>
-    <div class="meta-row">
-      <span>Presentation: <strong>{presentation}</strong></span>
-      {#if started?.iso}
-        <span>Started <time datetime={started.iso}>{started.label}</time></span>
-      {/if}
-    </div>
+    <StatusPill status={sessionPhasePill(session.phase)} label={sessionPhaseLabel(session.phase)} />
   </header>
 
   {#if session.phase === 'blocked' && session.block_reason}
@@ -140,96 +140,42 @@
     />
   {/key}
 
-  <div class="members-grid">
-    <div class="member-box">
-      <div class="box-head">
-        <h3>Controller</h3>
-        <Badge tone={session.controller ? 'accent' : 'neutral'}>
-          {session.controller ? 'Connected' : 'Detached'}
-        </Badge>
-      </div>
+  <ul class="people">
+    <li>
       {#if session.controller}
-        {@const path = activityPathMeta(session.controller.path)}
-        <div class="member-row">
-          <div class="member-info">
-            <bdi class="member-name">{session.controller.name}</bdi>
-            <div class="member-tags">
-              {#if path}<Badge tone={path.tone}>{path.label}</Badge>{/if}
-              {#if session.controller.connected_at_ms}
-                {@const attached = formatActivityTime(session.controller.connected_at_ms)}
-                <span class="member-time">Attached {attached.label}</span>
-              {/if}
-            </div>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={locked}
-            busy={busyAction === 'disconnect_controller'}
-            onclick={() => void ondisconnectcontroller()}
-          >
+        <div class="who">
+          <h3><bdi>{session.controller.name}</bdi></h3>
+          <p>{@render path('Controller', session.controller.path)}{#if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
+          <p class="hint">Disconnecting leaves workstation apps running in the background.</p>
+        </div>
+        <div class="acts">
+          <Button size="sm" disabled={locked} busy={busyAction === 'disconnect_controller'} onclick={() => void ondisconnectcontroller()}>
             Disconnect controller
           </Button>
         </div>
-        <p class="member-hint">Disconnecting leaves workstation apps running in the background.</p>
       {:else}
-        <p class="empty">
+        <p class="hint">
           No remote controller is attached. Workstation applications remain running until a controller resumes or you end the workstation.
         </p>
       {/if}
-    </div>
-
-    <div class="member-box">
-      <div class="box-head">
-        <h3>Viewers</h3>
-        <Badge tone={session.viewers.length ? 'accent' : 'neutral'}>
-          {session.viewers.length} {session.viewers.length === 1 ? 'viewer' : 'viewers'}
-        </Badge>
-      </div>
-      {#if session.viewers.length === 0}
-        <p class="empty">No view-only devices are watching this workstation.</p>
-      {:else}
-        <ul class="viewer-list">
-          {#each session.viewers as viewer (viewer.id)}
-            {@const path = activityPathMeta(viewer.path)}
-            <li class="viewer-row">
-              <div class="member-info">
-                <bdi class="member-name">{viewer.name}</bdi>
-                <div class="member-tags">
-                  {#if path}<Badge tone={path.tone}>{path.label}</Badge>{/if}
-                  {#if viewer.presentation_label || viewer.presentation}
-                    <span class="member-time">
-                      {presentationLabel(viewer.presentation ?? session.presentation, viewer.presentation_label)}
-                    </span>
-                  {/if}
-                </div>
-              </div>
-              <div class="viewer-actions">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={locked}
-                  busy={busyAction === `remove_viewer:${viewer.id}`}
-                  onclick={() => void onremoveviewer(viewer)}
-                >
-                  Remove
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={locked}
-                  busy={busyAction === `revoke_viewer:${viewer.id}`}
-                  onclick={() => (pendingRevokeViewer = viewer)}
-                >
-                  Revoke
-                </Button>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-  </div>
+    </li>
+    {#each session.viewers as viewer (viewer.id)}
+      <li>
+        <div class="who">
+          <h3><bdi>{viewer.name}</bdi></h3>
+          <p>{@render path('Viewer', viewer.path)}{#if viewer.presentation_label || viewer.presentation}{` · ${presentationLabel(viewer.presentation ?? session.presentation, viewer.presentation_label)}`}{/if}</p>
+        </div>
+        <div class="acts">
+          <Button size="sm" disabled={locked} busy={busyAction === `remove_viewer:${viewer.id}`} onclick={() => void onremoveviewer(viewer)}>
+            Remove
+          </Button>
+          <Button size="sm" variant="danger" disabled={locked} busy={busyAction === `revoke_viewer:${viewer.id}`} onclick={() => (pendingRevokeViewer = viewer)}>
+            Revoke
+          </Button>
+        </div>
+      </li>
+    {/each}
+  </ul>
 
   {#if telemetryRows.length > 0}
     <details class="telemetry">
@@ -251,7 +197,7 @@
         {/if}
         <dl class="metric-grid">
           {#each telemetryRows as row (row.id)}
-            <div class="metric-card">
+            <div class="metric">
               <dt>{row.label}</dt>
               <dd class="metric-value num">{formatMetricValue(row.metric)}</dd>
               <dd class="metric-scope">Scope: {row.metric.scope}</dd>
@@ -382,176 +328,144 @@
 <style>
   .session-panel {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
-    padding: var(--space-5);
-    border: 1px solid var(--line);
+    padding: var(--inset);
     border-radius: var(--radius-lg);
     background: var(--panel);
     box-shadow: var(--edge), var(--shadow);
     min-width: 0;
   }
   .session-head {
-    display: grid;
-    gap: var(--space-2);
-  }
-  .title-row {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .title-row h2 {
-    font-size: var(--text-lg);
-  }
-  .meta-row {
-    display: flex;
-    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
     gap: var(--space-2) var(--space-4);
-    font-size: var(--text-sm);
-    color: var(--ink-2);
   }
-  .meta-row strong {
+  .session-head h2 {
+    font-size: var(--text-xl);
+  }
+  .meta {
+    margin-top: var(--space-1);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .meta strong {
     color: var(--ink);
     font-weight: var(--weight-semibold);
   }
-  .members-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-    gap: var(--space-3);
-    min-width: 0;
-  }
-  .member-box {
-    display: grid;
-    gap: var(--space-3);
-    align-content: start;
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    min-width: 0;
-  }
-  .box-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-  .box-head h3 {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-  }
-  .member-row,
-  .viewer-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-3);
-  }
-  .viewer-list {
-    list-style: none;
+  .people {
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: var(--space-2);
+    list-style: none;
   }
-  .viewer-row {
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--line);
-  }
-  .viewer-row:first-child {
-    padding-top: 0;
-    border-top: 0;
-  }
-  .member-info {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-  .member-name {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-  .member-tags {
+  .people li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1-5);
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--line);
   }
-  .member-time,
-  .member-hint,
-  .empty {
-    font-size: var(--text-xs);
+  .who {
+    flex: 1 1 240px;
+    min-width: 0;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  h3 {
+    color: var(--ink);
+    font-size: var(--text);
+    font-weight: var(--weight-semibold);
+    letter-spacing: normal;
     line-height: var(--leading-snug);
-    color: var(--muted);
+    overflow-wrap: anywhere;
   }
-  .viewer-actions {
+  .outside {
+    color: var(--warn);
+  }
+  .hint {
+    max-width: 70ch;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .acts {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
   }
   .telemetry {
+    margin-top: calc(var(--space-4) * -1);
     border-top: 1px solid var(--line);
   }
   .telemetry summary {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-1) var(--space-3);
+    min-height: var(--bar-height);
     padding-block: var(--space-3);
   }
+  .telemetry summary::after {
+    margin-inline-end: var(--space-2);
+  }
+  @container (max-width: 560px) {
+    .telemetry summary {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .summary-meta {
+      grid-column: 1;
+    }
+    .telemetry summary::after {
+      grid-area: 1 / 2 / span 2;
+    }
+  }
   .summary-label {
-    font-size: var(--text-sm);
+    font-size: var(--text);
     font-weight: var(--weight-semibold);
     color: var(--ink);
   }
   .summary-meta {
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .telemetry-body {
     display: grid;
     gap: var(--space-3);
-    padding-bottom: var(--space-2);
+    padding-bottom: var(--space-4);
   }
   .throttle-note {
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--warn-line);
-    border-radius: var(--radius-sm);
-    background: var(--warn-soft);
-    font-size: var(--text-xs);
-    color: var(--ink);
+    font-size: var(--text-sm);
+    color: var(--warn);
   }
   .metric-grid {
     margin: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
-    gap: var(--space-2);
+    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
+    gap: var(--space-4) var(--space-5);
   }
-  .metric-card {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
+  .metric {
     min-width: 0;
   }
-  .metric-card dt {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: var(--tracking-label);
+  /* On a phone two stand side by side; the odd last one, with the longest value, takes the line. */
+  @container (max-width: 560px) {
+    .metric:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
   }
-  .metric-card dd {
+  .metric dt {
+    font-size: var(--text-xs);
+    color: var(--muted);
+  }
+  .metric dd {
     margin: 0;
   }
   .metric-value {
-    font-size: var(--text);
+    font-size: var(--text-md);
     font-weight: var(--weight-semibold);
     color: var(--ink);
   }
@@ -565,10 +479,12 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
     gap: var(--space-2);
-    padding-top: var(--space-3);
+    padding-top: var(--space-4);
     border-top: 1px solid var(--line);
+  }
+  .telemetry + .session-actions {
+    margin-top: calc(var(--space-4) * -1);
   }
   .dialog-body {
     display: grid;

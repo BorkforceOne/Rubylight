@@ -6,11 +6,11 @@ use butterpollo_win_io::net::Segments;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Wire headroom above the BWE video target for automatic WAN pacing: 1.25x the target
-/// bitrate, expressed in bits per second per kbps (`1250`).
-const WAN_PACING_HEADROOM_BPS_PER_KBPS: u64 = 1250;
-/// Floor for the automatic WAN pacing cap so a tiny or zero target never stalls media.
-const WAN_PACING_MIN_BPS: u64 = 1_000_000;
+/// Pace for a browser beyond this network, in bits per second for each kbps of the stream:
+/// two and a half times its bitrate, as browsers send their own video without a bandwidth
+/// estimate. Large frames get no more. The slowest link on the way holds in its buffer what
+/// comes faster than it can send, and a keyframe at ten times the bitrate did not fit in there.
+const REMOTE_PACE: u64 = 2_500;
 
 /// Paces the video packets and passes everything else straight through.
 pub struct SendQueue {
@@ -20,10 +20,6 @@ pub struct SendQueue {
     ipv6: bool,
     /// Whether the active ICE media destination is off-link (WAN).
     remote: bool,
-    /// Latest WebRTC BWE video target (kbps) for this transport; 0 until synced.
-    bwe_target_kbps: u32,
-    /// Whether host bitrate adaptation is on; when off, BWE does not cap WAN pacing.
-    bitrate_adaptation: bool,
     /// When the next paced group may go.
     due: Instant,
     /// Whether `paced` was empty before the next group starts, so an idle gap
@@ -83,8 +79,6 @@ impl SendQueue {
             frame_period,
             ipv6,
             remote: false,
-            bwe_target_kbps: 0,
-            bitrate_adaptation: true,
             due: now,
             idle: true,
             frame_bytes: 0,
@@ -104,12 +98,6 @@ impl SendQueue {
         self
     }
 
-    /// Whether host bitrate adaptation is on; when off, BWE does not cap WAN pacing.
-    pub fn with_bitrate_adaptation(mut self, enabled: bool) -> Self {
-        self.bitrate_adaptation = enabled;
-        self
-    }
-
     /// Update the live stream bitrate (kbps) used to compute pacing rate and backlog bounds.
     pub fn set_stream_kbps(&mut self, stream_kbps: u32) {
         self.stream_kbps = stream_kbps;
@@ -126,20 +114,6 @@ impl SendQueue {
 
     pub fn remote(&self) -> bool {
         self.remote
-    }
-
-    /// Update the WebRTC BWE video target (kbps) used to bound automatic WAN pacing.
-    pub fn set_bwe_target_kbps(&mut self, target_kbps: u32) {
-        self.bwe_target_kbps = target_kbps;
-    }
-
-    pub fn bwe_target_kbps(&self) -> u32 {
-        self.bwe_target_kbps
-    }
-
-    /// Whether host bitrate adaptation is on; when off, BWE does not cap WAN pacing.
-    pub fn set_bitrate_adaptation(&mut self, enabled: bool) {
-        self.bitrate_adaptation = enabled;
     }
 
     /// Do not traverse or compact the batch when loss simulation is disabled.
@@ -190,7 +164,8 @@ impl SendQueue {
 
     /// Wire bits per second the pacer works at: `network_pacing::rate_bps` for the route, with
     /// the biggest frame's own demand as the needed rate. A cap (configured, or 4/5 of the
-    /// routed link) holds however much a frame needs.
+    /// routed link) holds however much a frame needs. Nobody knows the speed of a link beyond
+    /// this network, so without a configured cap a remote browser gets [`REMOTE_PACE`].
     pub fn rate(&self) -> u64 {
         match self.pacing {
             Pacing::Off => u64::MAX,
@@ -209,34 +184,12 @@ impl SendQueue {
                     needed,
                 )
                 .max(1);
-                // Remote WAN links have no physical link speed to cap bursts; automatic pacing
-                // bounds them to 1.25x the transport's current target bitrate so a keyframe
-                // cannot blast at the wired 800 Mbps ceiling. Manual caps and adaptation-off
-                // keep their own policy.
-                if self.remote
-                    && configured_kbps <= 0
-                    && self.bitrate_adaptation
-                    && let Some(target_kbps) = self.wan_target_kbps()
-                {
-                    let cap = u64::from(target_kbps)
-                        .saturating_mul(WAN_PACING_HEADROOM_BPS_PER_KBPS)
-                        .max(WAN_PACING_MIN_BPS);
-                    return rate.min(cap);
+                if self.remote && configured_kbps <= 0 {
+                    rate.min((u64::from(self.stream_kbps) * REMOTE_PACE).max(1_000_000))
+                } else {
+                    rate
                 }
-                rate
             }
-        }
-    }
-
-    /// The target bitrate bounding a remote transport's automatic pacing: the transport's own
-    /// BWE target, equally bounded by its current stream bitrate so per-guest uplink shares and
-    /// applied session limits are never exceeded.
-    fn wan_target_kbps(&self) -> Option<u32> {
-        match (self.bwe_target_kbps, self.stream_kbps) {
-            (0, 0) => None,
-            (bwe, 0) => Some(bwe),
-            (0, stream) => Some(stream),
-            (bwe, stream) => Some(bwe.min(stream)),
         }
     }
 

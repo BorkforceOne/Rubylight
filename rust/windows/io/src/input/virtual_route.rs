@@ -957,11 +957,12 @@ mod tests {
         };
         let inputs = [scan_a];
         let mut injected = 0usize;
+        let mut key_routes = BTreeMap::new();
         let sent = deliver_virtual(
             &inputs,
             false,
             true,
-            &mut BTreeMap::new(),
+            &mut key_routes,
             |_| MouseRoute::Auto,
             |slice| {
                 injected += slice.len();
@@ -973,6 +974,10 @@ mod tests {
         );
         assert_eq!(sent, 1);
         assert_eq!(injected, 1);
+        assert!(
+            key_routes.into_values().eq([false]),
+            "released the same way"
+        );
     }
 
     #[test]

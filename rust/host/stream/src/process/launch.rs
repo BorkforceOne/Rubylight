@@ -84,7 +84,7 @@ pub(super) fn game_environment(
 /// where to look.
 pub(super) fn prep_failure(app: &str, index: usize, what: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "{app}: preparation command {} {what}. Check the app's and the global preparation commands in the host console.",
+        "{app}: preparation command {} {what}. On the PC, check the preparation commands of this app in the Library and the Global prep commands in Settings, Games.",
         index + 1
     )
 }

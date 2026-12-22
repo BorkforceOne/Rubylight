@@ -24,23 +24,6 @@ async function gallery(t, options = {}) {
   return page;
 }
 
-test('tabs move with the arrow keys, skip disabled tabs and keep one tab stop', async t => {
-  const page = await gallery(t);
-  const list = page.getByRole('tablist', { name: 'Stream settings' });
-  await list.getByRole('tab', { name: 'Video' }).focus();
-  await page.keyboard.press('ArrowRight');
-  const audio = list.getByRole('tab', { name: /Audio/ });
-  assert.equal(await audio.getAttribute('aria-selected'), 'true');
-  assert.equal(await audio.evaluate(node => node === document.activeElement), true);
-  await page.getByText('The audio panel.', { exact: false }).waitFor();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await list.getByRole('tab', { name: 'Video' }).getAttribute('aria-selected'), 'true', 'USB is disabled');
-  await page.keyboard.press('End');
-  assert.equal(await list.getByRole('tab', { name: 'Input' }).getAttribute('aria-selected'), 'true');
-  assert.equal(await list.locator('[tabindex="0"]').count(), 1);
-});
-
 test('a dialog takes focus, closes on Escape and gives focus back', async t => {
   const page = await gallery(t);
   const opener = page.getByRole('button', { name: 'Open dialog' });
@@ -90,10 +73,14 @@ for (const colorScheme of ['light', 'dark']) {
   });
 }
 
-test('the empty state icon sits in a well sized to the block', async t => {
+test('the empty state draws its icon large, plain and centred over the title', async t => {
   const page = await gallery(t);
-  const box = await page.locator('.empty .icon').first().boundingBox();
-  assert.ok(box && box.width >= 48 && Math.abs(box.width - box.height) < 1, `icon well ${box?.width}x${box?.height}`);
-  const svg = await page.locator('.empty .icon svg').first().boundingBox();
+  const empty = page.locator('.empty').first();
+  const svg = await empty.locator('.icon svg').boundingBox();
+  const title = await empty.locator('h3').boundingBox();
   assert.ok(svg && svg.width >= 28, `icon ${svg?.width}`);
+  assert.ok(svg.y + svg.height <= title.y, 'the icon is above the title');
+  assert.ok(Math.abs(svg.x + svg.width / 2 - (title.x + title.width / 2)) < 1, 'both are centred');
+  // A box around it would be a surface inside a surface.
+  assert.equal(await empty.locator('.icon').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
 });

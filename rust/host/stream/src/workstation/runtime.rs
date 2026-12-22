@@ -241,6 +241,10 @@ impl Services for EpochServices {
     ) -> super::worker::Result<Vec<butterpollo_session::workstation::supervisor::Application>> {
         self.inner.windows(publisher, member)
     }
+    #[cfg(feature = "test-support")]
+    fn test_input_bind_deferred(&self) {
+        self.inner.test_input_bind_deferred();
+    }
     #[cfg(any(test, feature = "test-support"))]
     fn test_window(
         &self,

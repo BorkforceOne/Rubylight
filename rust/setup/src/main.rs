@@ -706,7 +706,10 @@ fn run_install(args: &Arguments) -> i32 {
                         outcome.web_port
                     );
                 }
-                if let Some(side_by_side_text) = &side_by_side_text {
+                // It says how to reach a host that runs.
+                if let Some(side_by_side_text) = &side_by_side_text
+                    && outcome.not_ready.is_none()
+                {
                     text.push_str("\n\n");
                     text.push_str(side_by_side_text);
                 }

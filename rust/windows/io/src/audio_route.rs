@@ -535,6 +535,10 @@ impl Route {
         };
         let mut journal = Journal {
             before,
+            replaced: pending_before
+                .as_ref()
+                .map(|pending| pending.replaced.clone())
+                .unwrap_or_default(),
             applied: selected.id.clone(),
             format: seeded_format,
             retired_formats: seeded_retired,
@@ -699,12 +703,9 @@ impl Route {
             return Ok(());
         }
         let mut journal = read_journal(&self.directory)?;
-        // A device the user picked is restored after the stream. One Windows
-        // made default on its own, such as Steam Streaming Microphone when its
-        // driver arrives, is the host's and is not.
+        // A device the user picked is restored after the stream.
         let all = all_endpoints();
-        let owned = |id: &str| id.eq_ignore_ascii_case(&self.sink) || host_owned(&all, id);
-        if butterpollo_media_policy::audio_defaults::adopt(&mut journal.before, &current, owned) {
+        if journal.adopt(&current, &all, &self.sink) {
             tracing::info!(
                 devices = %device_names(&all, &journal.before),
                 "audio defaults to restore after the stream (console | multimedia | communications)"
