@@ -194,6 +194,8 @@ fn driver_version(adapter: &IDXGIAdapter) -> Option<String> {
 fn known(luid: (i32, u32), read: impl FnOnce() -> Gpu) -> Gpu {
     static KNOWN: Mutex<BTreeMap<(i32, u32), Gpu>> = Mutex::new(BTreeMap::new());
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    // A driver that didn't say its version is asked again.
+    known.retain(|_, gpu| !gpu.driver.is_empty());
     known.entry(luid).or_insert_with(read).clone()
 }
 
@@ -265,6 +267,7 @@ mod tests {
         let (before, after) = ((-7, 1), (-7, 2));
         assert_eq!(known(before, || read("1")), read("1"));
         assert_eq!(known(before, || unreachable!()), read("1"));
+        assert_eq!(known(after, || read("")), read(""));
         assert_eq!(known(after, || read("2")), read("2"));
     }
 
