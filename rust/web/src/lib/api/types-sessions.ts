@@ -236,6 +236,8 @@ export interface SessionStatus {
   running: boolean;
   /** `uuid` is the library app that runs; null for one that is no longer in the library. */
   app: { name: string; id: number; uuid?: string | null } | null;
+  /** Only while an AI assistant waits for access or for an answer to its suggestion. */
+  assistantWaiting?: true;
 }
 /**
  * Quick Suspend (`GET /api/session/suspend`): whether the running game can be paused, is paused,

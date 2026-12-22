@@ -35,6 +35,8 @@ export const session = $state({
   unanswered: false,
   /** What plays now, for the shell's live badge; null until the host said, and when it could not. */
   live: null as LiveState | null,
+  /** An AI assistant waits for access or for an answer to its suggestion. */
+  assistantWaiting: false,
 });
 
 const PUBLIC = ['/login', '/setup'];
@@ -87,6 +89,7 @@ export function signedOut() {
   session.pending = [];
   session.live = null;
   session.guestStatus = null;
+  session.assistantWaiting = false;
   session.reconnecting = false;
   lastStatusAt = 0;
   statusFlight = null;
@@ -154,6 +157,7 @@ export function fetchSessionStatus(): Promise<SessionStatus> {
       if (!current()) return status;
       lastStatusAt = Date.now();
       session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '' };
+      session.assistantWaiting = status.assistantWaiting === true;
       return status;
     })
     .finally(() => {
@@ -178,6 +182,7 @@ export async function refreshLive(force = false) {
     if (!current()) return;
     lastStatusAt = Date.now();
     session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '' };
+    session.assistantWaiting = status.assistantWaiting === true;
   } catch {
     if (current()) session.live = null;
   }

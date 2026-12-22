@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { after, before, test } from 'node:test';
+import { createTestServer } from './test-server.mjs';
+
+// AI troubleshooting in the console: the owner sees who asks, what was read and what would change,
+// and every step that matters is a click of theirs.
+let server;
+let render;
+let lib;
+let AssistantCard;
+
+before(async () => {
+  server = await createTestServer();
+  ({ render } = await server.ssrLoadModule('svelte/server'));
+  lib = await server.ssrLoadModule('/src/lib/assistant.ts');
+  AssistantCard = (await server.ssrLoadModule('/src/components/settings/AssistantCard.svelte')).default;
+});
+after(() => server?.close());
+
+const base = { enabled: true, pending: null, grant: null, activity: [], proposals: [], devices: [] };
+const card = (state, props = {}) => render(AssistantCard, { props: { initial: { ...base, ...state }, ...props } }).body
+  .replace(/<!--[\s\S]*?-->/g, '');
+const proposal = (state, more = {}) => ({
+  id: 'change-1',
+  state,
+  changes: [{ setting: 'max_bitrate', label: 'Maximum bitrate', from: '0', to: '60000' }],
+  reason: 'less loss',
+  ...more,
+});
+
+test('a request shows the assistant\'s own words, escaped, with Allow and Don\'t allow', () => {
+  const html = card({ pending: { id: 'ask-1', client: '<b>Claude</b>', reason: 'find the stutter', remaining_seconds: 200 } });
+  assert.match(html, /An AI assistant asks for access/);
+  assert.match(html, /&lt;b>Claude|&lt;b&gt;Claude/);
+  assert.doesNotMatch(html, /<b>Claude/);
+  assert.match(html, /Allow for one hour/);
+  assert.match(html, /Don't allow/);
+  assert.match(html, /cannot see the screen, type, click or change a setting/);
+});
+
+test('an access in force shows what is left and can be ended', () => {
+  const html = card({ grant: { client: 'Claude', reason: 'x', remaining_seconds: 2500 } });
+  assert.match(html, /Has access/);
+  assert.match(html, /42 min left/);
+  assert.match(html, /End access/);
+  assert.match(card({}), /No assistant has access now/);
+});
+
+test('a suggestion offers only the clicks its state allows', () => {
+  const buttons = html => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)]
+    .map(match => match[1].replace(/<[^>]*>/g, '').trim())
+    .filter(text => ['Apply', 'Decline', 'Undo'].includes(text));
+  assert.deepEqual(buttons(card({ proposals: [proposal('waiting')] })), ['Apply', 'Decline']);
+  assert.deepEqual(buttons(card({ proposals: [proposal('applied')] })), ['Undo']);
+  for (const state of ['declined', 'undone', 'lapsed']) {
+    assert.deepEqual(buttons(card({ proposals: [proposal(state)] })), [], state);
+  }
+  const html = card({ proposals: [proposal('waiting', { device: 'Living room TV' })] });
+  assert.match(html, /Suggested for Living room TV/);
+  assert.match(html, /Maximum bitrate/);
+  assert.match(card({ proposals: [proposal('waiting')] }), /Suggested for all devices/);
+});
+
+test('a watch is one line in the activity list', () => {
+  const live = seconds_ago => ({ call: 'live', ok: true, seconds_ago });
+  const rows = lib.groupCalls([live(1), live(2), live(3), { call: 'logs', ok: false, seconds_ago: 90 }, live(120)]);
+  assert.deepEqual(rows.map(row => [row.call, row.times]), [['live', 3], ['logs', 1], ['live', 1]]);
+  assert.equal(lib.callText('live'), 'Watched the running stream');
+  assert.equal(lib.callText('from_a_newer_host'), 'from_a_newer_host');
+  assert.equal(lib.timeLeft(59), 'less than a minute');
+  assert.equal(lib.timeLeft(3600), '60 min');
+});
+
+test('the configuration offers troubleshooting only and holds no secret', () => {
+  const { mcpServers } = JSON.parse(lib.assistantConfigSnippet());
+  assert.deepEqual(Object.values(mcpServers).map(entry => entry.args), [['--troubleshoot']]);
+  assert.doesNotMatch(lib.assistantConfigSnippet(), /token|password|--dev|--http/i);
+});
+
+test('the card sits under its switch, and the banner is on every other page', () => {
+  const src = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  assert.match(src('./src/pages/Settings.svelte'),
+    /'mcp_troubleshooting_enabled' && flagOn\(values, 'mcp_troubleshooting_enabled', false\)\}\s*<AssistantCard/);
+  assert.match(src('./src/App.svelte'), /session\.assistantWaiting && route\.path !== '\/settings\/advanced'\}\s*<AssistantBanner/);
+});
