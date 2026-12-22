@@ -266,6 +266,8 @@ pub enum Outcome {
     Available,
     /// The user's `hevc_mode` / `av1_mode` setting turned it off.
     Disabled,
+    /// The graphics driver crashed with it earlier ([`crate::encoder_start`]).
+    LeftOut,
     /// The GPU's own encoder says that it does not have the codec: nothing to repair.
     NoEncoder,
     /// The encoder failed to open or produced no packet: the driver's text.
@@ -275,7 +277,8 @@ pub enum Outcome {
 /// Why a codec is unavailable on this host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
-    /// Turned off in host settings (`hevc_mode` / `av1_mode`).
+    /// Turned off in host settings (`hevc_mode` / `av1_mode`), or left out after a crash, which
+    /// has a warning of its own.
     Disabled,
     /// Encoder probe failed to open or produce a frame.
     Failed,
@@ -354,6 +357,13 @@ pub fn explain_with_backend(
             Cause::Disabled,
             format!(
                 "{} is turned off in the host settings (HEVC/AV1 mode).",
+                codec.label()
+            ),
+        ),
+        Outcome::LeftOut => (
+            Cause::Disabled,
+            format!(
+                "{} is left out because the graphics driver crashed with it. Update the graphics driver, or choose Try again in the Rubylight console.",
                 codec.label()
             ),
         ),

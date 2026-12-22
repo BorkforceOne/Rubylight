@@ -773,6 +773,7 @@ async fn run_logged(
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
     h.rehearsal_note.host_stops();
+    h.encoder_starts.host_stops();
     // A background game closes with its own Windows session, which can take longer than the
     // host has. It gets all the time there is, and nothing below waits behind it.
     let games = h.background_games.get().and_then(|games| {

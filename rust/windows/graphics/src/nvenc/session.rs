@@ -74,6 +74,38 @@ impl Session {
             api_failures(stream.codec, runtime.maximum, &failures)
         )
     }
+    /// [`Self::open`] for a stream on the D3D12 conversion. A driver that refuses the delta map
+    /// there costs the stream its focus, not the compute queue.
+    pub(super) fn open_on_compute(
+        runtime: Arc<Runtime>,
+        device: *mut c_void,
+        fence: Option<Rc<dyn Fence>>,
+        stream: &Negotiated,
+        chroma_packing: u8,
+        tuning: &Tuning,
+    ) -> Result<Self> {
+        let open = |tuning: &Tuning| {
+            Self::open(
+                runtime.clone(),
+                device,
+                _NV_ENC_DEVICE_TYPE_NV_ENC_DEVICE_TYPE_DIRECTX,
+                None,
+                fence.clone(),
+                stream,
+                chroma_packing,
+                tuning,
+            )
+        };
+        match open(tuning) {
+            Err(error) if tuning.qp_map && !runtime::session_limit(&error) => {
+                tracing::warn!(error = %format!("{error:#}"), "NVENC refused a session with the QP delta map; trying one without it, where encoder focus stays off");
+                let mut plain = tuning.clone();
+                plain.qp_map = false;
+                open(&plain)
+            }
+            opened => opened,
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     fn open_version(
         runtime: Arc<Runtime>,
@@ -117,6 +149,7 @@ impl Session {
             }),
             qp_map: false,
             block_stats: false,
+            map_sent: false,
             next_map: None,
             map_scratch: Vec::new(),
             picture: Self::picture(api, stream),

@@ -7,6 +7,7 @@
   import PlaceList from '../components/PlaceList.svelte';
   import GameSourcesPanel from '../components/settings/GameSourcesPanel.svelte';
   import AssistantCard from '../components/settings/AssistantCard.svelte';
+  import LeftOutNote from '../components/settings/LeftOutNote.svelte';
   import McpSetupCard from '../components/settings/McpSetupCard.svelte';
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
@@ -40,6 +41,7 @@
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
   import { match, navigate, query as queryParam, route } from '../lib/router.svelte';
+  import { leftOut } from '../lib/host-readiness';
   import { refreshMetadata, session } from '../lib/session.svelte';
   import {
     GAME_SOURCES, categoriesOf, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
@@ -544,6 +546,8 @@
   {#if setting.key === PRESET && (presetProblem || handSet.length || (!compact && preset.id !== 'balanced'))}
     <PresetNote description={compact ? '' : preset.description} problem={presetProblem} {handSet} />
   {/if}
+  {@const left = leftOut(session.metadata, setting.key)}
+  {#if left}<LeftOutNote check={left} />{/if}
   {#if setting.key === 'mcp_troubleshooting_enabled' && flagOn(values, 'mcp_troubleshooting_enabled', false)}
     <AssistantCard unsaved={pending.has('mcp_troubleshooting_enabled')} />
   {/if}

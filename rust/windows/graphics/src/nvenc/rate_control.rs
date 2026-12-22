@@ -209,8 +209,7 @@ pub(super) fn apply_rc_reconfigure(
 /// Audit a prepared `NV_ENC_RECONFIGURE_PARAMS` + `NV_ENC_CONFIG` before
 /// calling `nvEncReconfigureEncoder` (`nvEncodeAPI.h:2302-2331`):
 /// - An in-place zero-drain reconfigure (`resetEncoder == 0`) requires
-///   `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE` (`dynamic_bitrate`) unless it is
-///   an explicit QP-map toggle (`qp_map_only`).
+///   `NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE` (`dynamic_bitrate`).
 /// - Whenever `vbvBufferSize > 0`, `vbvInitialDelay` MUST match `vbvBufferSize`.
 /// - Low-latency invariants (`enableLookahead == 0`, `zeroReorderDelay == 1`,
 ///   `frameIntervalP == 1`, `lowDelayKeyFrameScale == 1`) MUST stay intact.
@@ -218,10 +217,9 @@ pub(super) fn audit_reconfigure(
     params: &NV_ENC_RECONFIGURE_PARAMS,
     config: &NV_ENC_CONFIG,
     dynamic_bitrate: bool,
-    qp_map_only: bool,
 ) -> Result<()> {
     let rc = &config.rcParams;
-    if params.resetEncoder() == 0 && !dynamic_bitrate && !qp_map_only {
+    if params.resetEncoder() == 0 && !dynamic_bitrate {
         bail!("in-place NVENC bitrate reconfigure requires NV_ENC_CAPS_SUPPORT_DYN_BITRATE_CHANGE");
     }
     if params.resetEncoder() == 0 && params.forceIDR() != 0 {

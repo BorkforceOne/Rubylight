@@ -51,22 +51,6 @@ impl LimitNotice {
 }
 
 impl Session {
-    /// Turn the delta map on for encoder focus: a reconfigure without a
-    /// reset or keyframe, with frames in flight.
-    pub(super) fn enable_qp_map(&mut self) -> Result<()> {
-        if self.qp_map {
-            return Ok(());
-        }
-        if self.functions.nvEncReconfigureEncoder.is_none() {
-            bail!("this NVENC driver cannot turn on the QP delta map");
-        }
-        let _guard = self.guard()?;
-        let mut config = Box::new(*self.config);
-        config.rcParams.qpMapMode = _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA;
-        self.apply(config, false, true, "turn on the QP delta map")?;
-        self.qp_map = true;
-        Ok(())
-    }
     /// Whether [`KeyframeCapScale`] can tighten `vbvBufferSize` below the
     /// unscaled `target` VBV at `ceiling` while staying at or above `floor`
     /// (`two_frames`) and [`MIN_VBV_BITS`], in whole-frame mode.
@@ -451,7 +435,7 @@ impl Session {
             self.rate_limit,
             vbv,
         );
-        self.apply(config, reset, false, operation)
+        self.apply(config, reset, operation)
     }
     /// Hand the driver `config` in place of the session's. `reset` resets
     /// the encoder and forces a keyframe.
@@ -459,7 +443,6 @@ impl Session {
         &mut self,
         mut config: Box<NV_ENC_CONFIG>,
         reset: bool,
-        qp_map_only: bool,
         operation: &'static str,
     ) -> Result<()> {
         let mut reconfigure = Padded::new(NV_ENC_RECONFIGURE_PARAMS {
@@ -470,12 +453,11 @@ impl Session {
         reconfigure.reInitEncodeParams.encodeConfig = config.as_mut();
         reconfigure.set_resetEncoder(u32::from(reset));
         reconfigure.set_forceIDR(u32::from(reset));
-        rate_control::audit_reconfigure(&reconfigure, &config, self.dynamic_bitrate, qp_map_only)?;
+        rate_control::audit_reconfigure(&reconfigure, &config, self.dynamic_bitrate)?;
         reconfigure.place_flags(self.api);
         self.check(
-            // SAFETY: Callers check that nvEncReconfigureEncoder exists (`bitrate`,
-            // `dynamic_bitrate` or `enable_qp_map`), and the boxed `config` is kept as
-            // `self.config` after the call.
+            // SAFETY: Callers check that nvEncReconfigureEncoder exists (`bitrate` or
+            // `dynamic_bitrate`), and the boxed `config` is kept as `self.config` after the call.
             unsafe {
                 (self.functions.nvEncReconfigureEncoder.unwrap())(
                     self.raw,

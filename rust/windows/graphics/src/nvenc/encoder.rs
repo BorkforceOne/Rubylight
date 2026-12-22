@@ -288,18 +288,29 @@ impl Encoder {
                 fence,
             )
         };
-        // A stream turns the delta map on with focus (`enable_qp_map`).
-        tuning.qp_map = false;
-        let mut session = Session::open(
-            runtime,
-            device,
-            kind,
-            cuda,
-            fence,
-            &coded,
-            config.chroma_packing,
-            &tuning,
-        )?;
+        // Only the compute conversion makes maps.
+        tuning.qp_map &= converter.is_some() && config.chroma_packing == 0;
+        let mut session = if converter.is_some() {
+            Session::open_on_compute(
+                runtime,
+                device,
+                fence,
+                &coded,
+                config.chroma_packing,
+                &tuning,
+            )?
+        } else {
+            Session::open(
+                runtime,
+                device,
+                kind,
+                cuda,
+                fence,
+                &coded,
+                config.chroma_packing,
+                &tuning,
+            )?
+        };
         session.watch_device(lost::probe(converter.as_deref(), &gpu));
         // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
         // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
@@ -1204,6 +1215,61 @@ mod repeat_dynamic_tests {
             .expect("upload image on second device");
             assert!(!encoder.matches_capture_device(&other_image));
         }
+    }
+
+    #[test]
+    fn focus_runs_only_in_an_encoder_opened_for_it() {
+        let Ok(_com) = crate::capture::ComGuard::new() else {
+            return;
+        };
+        let Ok(gpu) = crate::capture::Device::new("") else {
+            return;
+        };
+        let Ok(compute) = crate::compute::Compute::for_device(&gpu.device) else {
+            return;
+        };
+        let config = Negotiated {
+            width: 64,
+            height: 64,
+            codec: 1, // HEVC
+            ..Negotiated::default()
+        };
+        let warnings: Arc<dyn butterpollo_media_policy::WarningSink> =
+            Arc::new(RecordedWarnings::default());
+        let open = |settings: &str, compute| {
+            Encoder::new_with_runtime(
+                &config,
+                gpu.clone(),
+                &Config::parse(settings).unwrap(),
+                &warnings,
+                compute,
+                Arc::new(Runtime {
+                    _library: None,
+                    create: crate::nvenc::tests::fake_driver::create,
+                    maximum: ApiVersion(13, 0),
+                }),
+            )
+            .expect("fake NVENC encoder")
+        };
+        let settings = crate::compute::FocusSettings {
+            mode: butterpollo_media_policy::encoder_focus::Mode::Centre,
+            levels: Default::default(),
+            cursor: None,
+        };
+        let mut plain = open("", Some(compute.clone()));
+        assert!(plain.focus_needs_new_encoder());
+        let error = plain.set_focus(Some(settings)).unwrap_err();
+        assert!(error.to_string().contains("without the QP delta map"));
+        plain.set_focus(None).unwrap();
+        drop(plain);
+        let mut focused = open("encoder_focus = centre\n", Some(compute));
+        assert!(!focused.focus_needs_new_encoder());
+        focused.set_focus(Some(settings)).unwrap();
+        drop(focused);
+        // The graphics queue's conversion makes no map: another encoder changes nothing.
+        let mut graphics = open("encoder_focus = centre\n", None);
+        assert!(!graphics.session.qp_map && !graphics.focus_needs_new_encoder());
+        assert!(graphics.set_focus(Some(settings)).is_err());
     }
 
     #[test]

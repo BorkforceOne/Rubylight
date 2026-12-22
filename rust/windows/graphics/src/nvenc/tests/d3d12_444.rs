@@ -18,7 +18,7 @@ fn d3d12_8bit_native_444_configures_ayuv_and_runs_split_rfi_reconfigure_and_focu
                 ..Default::default()
             };
             assert!(supports_compute(&stream));
-            let mut encoder = d3d12_session(&stream, api, "")?;
+            let mut encoder = d3d12_session(&stream, api, "encoder_focus = centre\n")?;
             let (params, config) = initialized();
             assert_eq!(params.enableEncodeAsync, 0);
             assert_eq!(
@@ -75,14 +75,16 @@ fn d3d12_8bit_native_444_configures_ayuv_and_runs_split_rfi_reconfigure_and_focu
             assert!(idr[0].idr);
             state(|d| assert_eq!(d.fence_points, [(CONVERSION_FENCE, 5, 1)]));
 
-            // Enable QP delta map without reset, submit inter frame with deltas.
-            encoder.enable_qp_map()?;
-            encoder.next_map = Some(vec![-3, 3]);
+            // An inter frame with deltas.
+            let (columns, rows) =
+                butterpollo_media_policy::nvenc::delta_grid(codec, stream.width, stream.height);
+            let deltas = vec![-3; (columns * rows) as usize];
+            encoder.next_map = Some(deltas.clone());
             encoder.submit(slot, converted(6), false, Instant::now())?;
             let inter = encoder.poll()?;
             assert_eq!(inter.len(), 1);
             assert!(!inter[0].idr);
-            state(|d| assert_eq!(d.maps, [None, Some(vec![-3, 3])]));
+            state(|d| assert_eq!(d.maps, [None, Some(deltas)]));
 
             // Dynamic bitrate reconfigure, reference frame invalidation, forced IDR.
             encoder.bitrate(40_000)?;
