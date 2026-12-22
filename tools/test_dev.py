@@ -1,4 +1,4 @@
-import contextlib, functools, io, json, os, pathlib, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, functools, io, json, os, pathlib, re, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -25,6 +25,9 @@ class Plan(unittest.TestCase):
         self.assertRegex(shown, r'client-scripts +run ')
         with self.assertRaises(SystemExit):
             dry_run('i18n', 'nothing-of-that-name')
+        every = re.findall(r'(?m)^  (\S+) +(?:run|SKIP) ', shown)
+        with self.assertRaises(SystemExit):
+            dry_run(*every)
 
     def test_selecting_a_directory_includes_new_files_and_skips_ignored_build_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:

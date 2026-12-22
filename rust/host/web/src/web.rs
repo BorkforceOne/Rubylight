@@ -380,7 +380,7 @@ pub(crate) async fn api(
         return workstations::handle(h, method, body).await;
     }
     if path == assistant::PATH {
-        return assistant::handle(h, method, body).await;
+        return assistant::handle(&h, method, body).await;
     }
     // Settings backup: `inspect` takes the archive itself as the body.
     if path.starts_with("/api/backup/") {
