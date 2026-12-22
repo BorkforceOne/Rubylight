@@ -417,10 +417,10 @@ A client lifts the curtain on any of those phases, and by itself when the state 
 
 Continuous input (sticks, pointer, touch moves) can leave ENet and travel as single UDP datagrams (`a=x-rl-direct-input:1`, `direct_input.rs`). On its own such a datagram must not overtake a button that was lost, so the host refuses it until ENet has sent the button again. A client that asked for numbered input avoids that wait: each datagram repeats every event the host has not confirmed.
 
-- An *event* (button, key, click, wheel, text, a stick or trigger back to neutral, a trigger past half, arrival, a finger down or up) gets the next number of its ENet channel, from 1. It is sent reliably as `0x5554` kind 1 instead of `0x0206`, and stands at the front of every direct datagram until it is confirmed.
-- A *state* (held sticks and triggers, pointer position, a finger's move) carries how many events of its channel came before it. The host applies it only after exactly those, and only from the newest datagram. Motion sensors are sent once and not repeated.
+- An *event* (button, key, click, wheel, text, a stick or trigger back to neutral, a trigger pulled to 128 or let go below 96, arrival, a finger down or up) gets the next number of its ENet channel, from 1. It is sent reliably as `0x5554` kind 1 instead of `0x0206`, and stands at the front of every direct datagram until it is confirmed.
+- A *state* (held sticks and triggers, pointer position, a finger's move) carries how many events of its channel came before it. The host applies it only after exactly those, only from the newest datagram, and each report once, however often it is repeated. Motion sensors are sent once and not repeated.
 - Relative mouse movement is a running total, so a lost datagram loses no movement and a click lands where the pointer was.
-- Screen touch, pen and the laptop touchpad stay in `0x0206`.
+- On these channels everything is numbered while direct input runs, also a finger's move that had to wait behind an event. Screen touch, pen and the laptop touchpad stay in `0x0206`.
 
 A datagram of this kind has header flag `0x02` (`FLAG_REPEAT`) and up to 1024 bytes of plaintext: the number of events `u8`, the events, then the states up to the end. An event or state is one entry:
 
@@ -429,7 +429,7 @@ A datagram of this kind has header flag `0x02` (`FLAG_REPEAT`) and up to 1024 by
 | 0 | u8 | length | the bytes after this one |
 | 1 | u8 | channel | the ENet channel, below `0x30` |
 | 2 | u32 | number | an event's number, or the events before a state |
-| 6 | u8 | flags | bit 0: the mouse total follows; the others 0 |
+| 6 | u8 | flags and report | bit 0: the mouse total follows. Bits 1 to 7: which report a state is, counted from 1 to 127 and then from 1 again, the same in each repeat; 0 for an event, a sensor reading and the total alone |
 | 7 | i32, i32 | mouse total | only with bit 0; x and y, wrapping |
 | .. | bytes | packet | the `NV_INPUT_*` packet as in `0x0206`; may be empty only for a state that is the total alone |
 
@@ -440,7 +440,7 @@ The control message starts with `0 version u8 = 1`, `1 kind u8`:
 | 1 EVENT | client to host | reliable, on the event's own channel | one entry |
 | 2 CONFIRMED | host to client | unreliable | `2 reserved u16`, `4 seq u32`: the highest direct datagram the host applied completely; it stands for all before it |
 
-The host applies an event once, whichever copy comes first: from a datagram only the next number, from ENet any higher one. It confirms new events at once and states every 8 ms. Without a confirmation the client repeats events after 4 ms and states after 8 ms, more slowly while the host stays silent. A controller button that comes back within 5 ms, because press and release arrived together, is held for 17 ms so that a game sees it.
+The host applies an event once, whichever copy comes first: from a datagram only the next number, from ENet any higher one. It confirms new events at once and states every 8 ms, and never a datagram that a newer one overtook. Without a confirmation the client repeats events after 4 ms and states after 8 ms, more slowly while the host stays silent. A controller button that comes back within 1 ms, because press and release arrived together, is held for 17 ms so that a game sees it. Sticks and the analog way of a trigger don't wait for that.
 
 A client uses this only when serverinfo has `InputRepeatVersion`, it sent `rlInputRepeat=1`, and `DESCRIBE` lists both `0x5554` and `a=x-rl-direct-input:1`. All others keep `0x0206` and single-packet datagrams.
 

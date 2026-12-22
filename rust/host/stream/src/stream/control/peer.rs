@@ -171,10 +171,22 @@ impl ControlPeer {
             return queue_input(&mut self.inputs, event);
         };
         let mut queued = true;
-        taps.push(event, Instant::now(), |event| {
+        // The packet's time, not the event's: what one datagram brought came together.
+        taps.push(event, self.seen, |event| {
             queued &= queue_input(&mut self.inputs, event);
         });
         queued
+    }
+
+    /// After the host let go of everything the client held: nothing waits any more, and a stick
+    /// the client still repeats is news again.
+    pub(super) fn let_go(&mut self) {
+        if let Some(taps) = &mut self.pad_taps {
+            taps.reset();
+        }
+        if let Some(repeat) = &mut self.repeat {
+            repeat.released();
+        }
     }
 
     /// Queues the controller releases that waited for their press to last.

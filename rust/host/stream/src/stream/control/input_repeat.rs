@@ -26,6 +26,11 @@ impl PeerRepeat {
             })
         })
     }
+
+    /// The host let go of everything: a state the client still repeats is applied again.
+    pub(super) fn released(&mut self) {
+        self.receiver.released();
+    }
 }
 
 /// Applies a direct datagram: transitions this host lacks, in order, then the newest states.

@@ -835,9 +835,7 @@ fn poll_peer(
         if let Some(player) = &p.coop {
             player.release_all();
         }
-        if let Some(taps) = &mut p.pad_taps {
-            taps.reset();
-        }
+        p.let_go();
         p.monitor_switch.reset();
         p.input_released = true;
     }
@@ -874,9 +872,7 @@ fn poll_peer(
         && let Some(i) = &mut p.injector
     {
         i.release_all();
-        if let Some(taps) = &mut p.pad_taps {
-            taps.reset();
-        }
+        p.let_go();
         p.monitor_switch.reset();
     }
     if !poll_feedback
