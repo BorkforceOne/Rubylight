@@ -146,10 +146,12 @@ test('a game that needs a real HDR display says what to do on this PC, one click
   assert.match(play, /only offers HDR on a real HDR display/);
   assert.match(play, /<button[\s\S]*Play it on Living room TV/);
   assert.match(await card({ state: 'play', display: 'Living room TV' }, true), /<button[^>]*disabled/);
-  const ready = await card({ state: 'ready', display: 'Living room TV', hdr10: false });
+  const ready = await card({ state: 'ready', display: 'Living room TV', hdr10: false, undo: true });
   assert.match(ready, /Plays on Living room TV[\s\S]*turn HDR on[\s\S]*<button[\s\S]*Read as HDR10[\s\S]*Undo/);
-  const read = await card({ state: 'ready', display: 'Living room TV', hdr10: true });
-  assert.match(read, /Keep HDR on in the game[\s\S]*Read as Windows reports it[\s\S]*Undo/);
+  const read = await card({ state: 'ready', display: 'Living room TV', hdr10: true, undo: false });
+  assert.match(read, /Keep HDR on in the game[\s\S]*Read as Windows reports it/);
+  // Set up by hand: there is no click to undo.
+  assert.doesNotMatch(read, /Undo/);
   const connect = await card({ state: 'connect' });
   assert.match(connect, /dummy plug that reports HDR/);
   assert.doesNotMatch(connect, /<button/);
