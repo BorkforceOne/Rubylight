@@ -395,6 +395,33 @@ fn a_device_joins_the_running_game_where_it_is_after_its_app_got_a_new_id() {
 }
 
 #[test]
+fn a_device_comes_back_to_its_game_on_anothers_display_after_the_app_was_removed() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let host = &fixture.host;
+    let mut app = host.apps.read().unwrap()[0].clone();
+    app.cmd = "game.exe".into();
+    let mut running =
+        crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    let client = fixture.client(u32::MAX);
+    // It pressed Continue here while it streamed the display of `a`.
+    running.owner = client.uuid.clone();
+    running.display = Some("a".into());
+    let mut resume = fixture.launch(client.clone(), Role::Stream);
+    resume.app_id = running.id;
+    resume.options.insert(RESUMES_GAME.into(), "1".into());
+    *host.current_app.lock().unwrap() = Some(running);
+    let asked =
+        |launch: &Launch| asked_game_display(host, launch, None, true, "per_client", &client.uuid);
+    assert_eq!(asked(&resume).as_deref(), Some("a"));
+    // A co-op entry has no app here either, and runs beside the game.
+    resume.nucleus = Some(butterpollo_session::session::Seat {
+        session: 1,
+        slot: 0,
+    });
+    assert_eq!(asked(&resume), None);
+}
+
+#[test]
 fn a_retained_guest_display_is_not_reused_when_reconnecting_independently_to_desktop() {
     let fixture = crate::state::test_support::Fixture::new();
     let host = &fixture.host;

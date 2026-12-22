@@ -155,9 +155,11 @@ pub(super) fn second_monitor(configured: &str) -> Option<String> {
 }
 
 /// The app of a launch, as the running game's id is compared with it: the launch was resolved to the
-/// id the game started under, while a new name or cover may have given `app` another one since.
+/// id the game started under, while a new name or cover may have given `app` another one since. Also
+/// when the app was removed from the library meanwhile, but not for a co-op entry, which has no
+/// `app` here either and runs beside the game.
 fn launched_app(launch: &Launch, app: Option<&butterpollo_session::state::App>) -> Option<u32> {
-    app.map(|_| launch.app_id)
+    (app.is_some() || launch.nucleus.is_none()).then_some(launch.app_id)
 }
 
 /// The display this launch would join, by [`joined_display`], whether or not it is
