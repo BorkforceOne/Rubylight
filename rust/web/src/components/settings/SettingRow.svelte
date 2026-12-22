@@ -141,7 +141,7 @@
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
       {#if inactive}
-        <p class="dependency">{reason ?? setting.inactiveHint ?? 'This setting is conditional. Review the related choices in this category.'}</p>
+        <p class="dependency">{reason ?? setting.inactiveHint ?? 'This has no effect with the current settings on this PC.'}</p>
       {/if}
     </div>
 

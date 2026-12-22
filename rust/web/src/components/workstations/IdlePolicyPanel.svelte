@@ -98,7 +98,7 @@
       <div class="lock-copy">
         <label for={lockId}>Disconnect on PC lock</label>
         <p id="{lockId}-hint" class="lock-hint">
-          End remote attachments when the physical PC locks. Rubylight never unlocks Windows and always blocks if session isolation becomes uncertain.
+          Disconnects devices from the workstation when someone locks this PC.
         </p>
       </div>
       <Switch

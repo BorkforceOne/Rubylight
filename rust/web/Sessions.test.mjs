@@ -60,7 +60,7 @@ test('a session says how it ended, in words rather than host codes', () => {
     ['ended', 'Ended', 'neutral'],
     ['failed', 'Failed', 'danger'],
     ['start_failed', 'Could not start', 'warn'],
-    ['interrupted', 'Host stopped', 'warn'],
+    ['interrupted', 'Rubylight stopped', 'warn'],
   ]) {
     assert.equal(reasonLabel(reason), label);
     assert.equal(reasonTone(reason), tone);

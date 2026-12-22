@@ -57,7 +57,7 @@
     const ok = await confirm({
       title: `${actionLabel}?`,
       message:
-        'Rubylight will clean up stale legacy USB/IP entries, restart the virtual USB controller if needed, and run the verified bundled usbip-win2 installer. Make sure no streams are active.',
+        'Rubylight removes what older USB drivers left behind, then installs or restarts the one it comes with (usbip-win2). Stop every stream first.',
       confirm: diagnosis.status === 'not_installed' ? 'Install' : 'Repair',
     });
     if (!ok) return;

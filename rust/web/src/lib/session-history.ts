@@ -8,7 +8,7 @@ const REASONS: Record<string, { label: string; tone: 'neutral' | 'warn' | 'dange
   ended: { label: 'Ended', tone: 'neutral' },
   failed: { label: 'Failed', tone: 'danger' },
   start_failed: { label: 'Could not start', tone: 'warn' },
-  interrupted: { label: 'Host stopped', tone: 'warn' },
+  interrupted: { label: 'Rubylight stopped', tone: 'warn' },
 };
 export function reasonLabel(reason: string): string {
   return REASONS[reason]?.label ?? 'Ended';

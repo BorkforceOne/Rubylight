@@ -73,6 +73,11 @@
   /** A handful of paths lie open; a long list opens a group at a time, or all of them for a search. */
   const FEW = 24;
   const allOpen = $derived((routes?.length ?? 0) <= FEW || query.trim() !== '');
+  let groupList = $state<HTMLElement>();
+  // A group closed by hand must not hide what the next search finds in it.
+  $effect(() => {
+    if (query.trim()) groupList?.querySelectorAll('details').forEach((group) => (group.open = true));
+  });
 
   async function loadRoutes() {
     try {
@@ -170,6 +175,7 @@
         {query.trim() ? 'Select all shown' : 'Select all'}
       </Button>
     </div>
+    <div bind:this={groupList}>
     {#each grouped as group (group.name)}
       {@const picked = chosenIn(group)}
       <details class="group" open={allOpen}>
@@ -186,7 +192,7 @@
                 <span class="mono path-raw">{displayPath(route.path)}</span>
               </span>
               {#if sessionOnlyRow}
-                <span class="muted">Host sign-in only</span>
+                <span class="muted">Console sign-in only</span>
               {:else}
                 <span class="methods">
                   {#each route.methods as method (method)}
@@ -198,7 +204,7 @@
                         disabled={busy}
                         onchange={(event) => toggle(method, route.path, event.currentTarget.checked)}
                       />
-                      <span title={method}>{methodWord(method)}</span>
+                      <span title={method}>{methodWord(method)}{#if route.methods.some((other) => other !== method && methodWord(other) === methodWord(method))}{' '}<span class="mono muted">{method}</span>{/if}</span>
                     </label>
                   {/each}
                 </span>
@@ -210,6 +216,7 @@
     {:else}
       <p class="none muted">No API paths match “{query.trim()}”. Search looks at names, groups, paths and methods.</p>
     {/each}
+    </div>
     <div class="bar">
       <span class="count" class:muted={!chosen.size}>
         {#if chosen.size}

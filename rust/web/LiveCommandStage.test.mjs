@@ -93,7 +93,7 @@ test('the traces are frame rate, bitrate and host frame time, a dash before a fr
   const [fps, bitrate, host] = telemetry.traces(stream());
   assert.deepEqual([fps.label, fps.now, fps.unit, fps.sub, fps.values], ['Frame rate', '120', 'fps', 'Target 120', [118, 120]]);
   assert.deepEqual([bitrate.label, bitrate.now, bitrate.unit, bitrate.values], ['Bitrate', '47.6', 'Mbps', [40, 48]]);
-  assert.deepEqual([host.label, host.now, host.sub, host.values], ['Host frame time', '3.4', '99% under 5.8 ms', [3.1, 3.4]]);
+  assert.deepEqual([host.label, host.now, host.sub, host.values], ['Host processing', '3.4', '99% under 5.8 ms', [3.1, 3.4]]);
   const still = telemetry.traces(stream({ performance: { ...stream().performance, sample_frames: 0 } }));
   assert.deepEqual(still.map(trace => trace.now), ['–', '–', '–']);
   assert.equal(still[2].sub, 'No new pictures to time');
@@ -217,7 +217,7 @@ test('the stage shows its figures and leaves charts unmounted until requested, w
   const props = { streams: [stream()], ondisconnect() {} };
   for (const streams of [props.streams, [...props.streams, stream({ uuid: 'tv' })]]) {
     const html = render(Stage, { props: { ...props, streams } }).body;
-    assert.match(html, /fps[^]*Mbps[^]*Host frame time/);
+    assert.match(html, /fps[^]*Mbps[^]*Host processing/);
     assert.doesNotMatch(html, /aria-label="(?:Bitrate over the last|Time per new picture on this PC)/);
   }
   // Quit and disconnect use the calls the console already makes; the figures come from the page's poll.

@@ -7,6 +7,7 @@
    * tiles can be dragged with a pointer or nudged with arrow keys, with snapping, overlap
    * prevention, Apply, and Reset.
    */
+  import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import LoadState from '../LoadState.svelte';
@@ -204,6 +205,13 @@
     announcement = 'Display arrangement reset.';
   }
 
+  /** Apply and Reset go once there is nothing left to apply: the focus returns to the display. */
+  async function focusTile() {
+    await tick();
+    if (document.activeElement && document.activeElement !== document.body) return;
+    (mapEl?.querySelector<HTMLElement>('.tile.selected') ?? mapEl?.querySelector<HTMLElement>('.tile.interactive'))?.focus();
+  }
+
   /** Reset asks first when the arrangement moved: Escape and the Reset button both land here. */
   async function confirmReset() {
     if (!dirty) return;
@@ -213,7 +221,10 @@
       confirm: 'Reset',
       danger: true,
     });
-    if (ok) reset();
+    if (ok) {
+      reset();
+      await focusTile();
+    }
   }
 
   async function apply() {
@@ -226,6 +237,7 @@
     } finally {
       applying = false;
     }
+    await focusTile();
   }
 </script>
 
@@ -268,7 +280,6 @@
           {#if canArrange}
             <div
               class="tile interactive"
-              class:primary={tile.primary}
               class:virtual={tile.virtual}
               class:target={tile.target}
               class:lit={lit === tile.id || selected === tile.id}
@@ -298,7 +309,6 @@
           {:else}
             <div
               class="tile"
-              class:primary={tile.primary}
               class:virtual={tile.virtual}
               class:target={tile.target}
               class:lit={lit === tile.id}
@@ -325,7 +335,7 @@
         {#if selectedTile && !selectedTile.primary}
           <Button size="sm" disabled={applying} onclick={() => makePrimary(selectedTile.id)}>Make {selectedTile.name} primary</Button>
         {/if}
-        <p class="note" class:error={validationError} role={validationError ? 'alert' : 'status'} aria-live="polite">
+        <p class="note" class:error={validationError} role={validationError ? 'alert' : 'status'}>
           {#if validationError}
             {validationError}
           {:else if announcement}
@@ -338,10 +348,10 @@
     {/if}
     <ul class="list" aria-label="Displays">
       {#each map.tiles as tile (tile.id)}
-        <!-- One tab stop per display: while arranging, the tile is it and the row only describes it. -->
+        <!-- While arranging, the tile is the tab stop and the row only describes it. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         <li
-          tabindex={canArrange ? -1 : 0}
+          tabindex={canArrange ? -1 : undefined}
           class:selectable={canArrange}
           class:lit={lit === tile.id || selected === tile.id}
           class:selected={selected === tile.id}
@@ -488,7 +498,7 @@
   .tile.target .screen-res {
     color: inherit;
   }
-  .tile.interactive.lit .screen {
+  .tile.lit:not(.target) .screen {
     background: var(--control);
   }
   .tile.selected .screen {

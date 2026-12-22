@@ -874,7 +874,7 @@ test('import scans distinguish missing launchers, empty libraries, partial error
   });
   await page.goto(base + '/library/import');
   await page.getByRole('heading', { name: 'No installed games found' }).waitFor();
-  await page.getByText('Launcher not found', { exact: true }).waitFor();
+  await page.getByText('Not installed on this PC', { exact: true }).waitFor();
   await page.getByText('No installed games', { exact: true }).waitFor();
   await page.getByText('Scan incomplete', { exact: true }).waitFor();
   assert.equal(scans, 1);

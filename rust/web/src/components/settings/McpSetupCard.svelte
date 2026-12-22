@@ -155,7 +155,7 @@
     <div class="copy">
       <h4>Connect an MCP client</h4>
       <p class="sub">
-        Add this entry to Claude Desktop, Cursor, or Codex MCP configuration. Both Rubylight Host (direct Windows screen capture, input, and isolated spectator display) and Nightjar Desktop (cross-platform client-side capture and input) support computer use alongside session, guard, and spectator control without developer flags or secrets.
+        Add this entry to the MCP settings of Claude Desktop, Cursor or Codex.
       </p>
     </div>
     <StatusPill status={bridgePill.status} label={bridgePill.label} />

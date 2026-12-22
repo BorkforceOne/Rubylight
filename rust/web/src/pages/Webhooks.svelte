@@ -213,7 +213,7 @@
                     Last: {hook.last.event} · {when(hook.last.time_unix_ms / 1000)} · {describe(hook.last)}
                   </p>
                 {:else}
-                  <p class="muted">Nothing sent since the host started.</p>
+                  <p class="muted">Nothing sent since Rubylight started.</p>
                 {/if}
               </div>
               <div class="actions">

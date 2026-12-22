@@ -13,8 +13,7 @@
 
 <div class="files" aria-describedby="{id}-hint">
   <p class="hint" id="{id}-hint">
-    Keys in the game’s own <code>.ini</code> files, set when a stream starts the game and put back when the session
-    ends. A value can follow the stream: <code>{'{stream_fps}'}</code> is the stream’s frame rate,
+    For <code>.ini</code> files. A value can follow the stream: <code>{'{stream_fps}'}</code> is the stream’s frame rate,
     <code>{'{stream_fps-1}'}</code> one below it. The file must already have the key, in the game’s folder.
   </p>
   {#if rows.length}

@@ -11,7 +11,7 @@
   const paired = $derived(metadata?.paired_devices ?? null);
 </script>
 
-<Panel id="connect" title="Connect a device" description="What a streaming app needs to find this PC.">
+<Panel id="connect" title="Connect a device" description="If your device doesn’t list this PC, add it there by this address. Both must be on the same network.">
   {#snippet actions()}
     <Button href="/devices?pair=qr" icon="link" size="sm" variant={paired === 0 ? 'primary' : 'secondary'}>Pair a device</Button>
   {/snippet}

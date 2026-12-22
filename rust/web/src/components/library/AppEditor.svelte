@@ -446,7 +446,7 @@
       </Panel>
 
       <Panel id="cover" title="Cover">
-        <CoverPicker {draft} shown={!isNew} bind:preview={coverPreview} />
+        <CoverPicker {draft} bind:preview={coverPreview} />
       </Panel>
     </div>
 
@@ -483,7 +483,7 @@
     <section class="more-group" aria-labelledby="{uid}-advanced-group">
       <h2 class="group-heading" id="{uid}-advanced-group">Commands &amp; advanced</h2>
       <div class="group-list">
-        <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the PC manages this app’s lifecycle and commands.">
+        <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the game starts, keeps running and closes.">
           {#snippet facts()}{@render foldMeta(customized.behavior, behaviorProblems)}{/snippet}
           <div class="toggles">
             {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
@@ -520,13 +520,13 @@
                 aria-describedby="{uid}-terminate-hint"
                 bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
               >
-                <option value="">Use global default</option>
+                <option value="">Use the host setting</option>
                 <option value="on">On</option>
                 <option value="off">Off</option>
               </select>
               <p class="hint" id="{uid}-terminate-hint">
                 On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to
-                resume later. Global default:
+                resume later. Host setting:
                 <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
             </Field>
@@ -563,7 +563,7 @@
           collapsible
           bind:open={menuOpen}
           title="Stream menu commands"
-          description="Commands devices can run on this PC from their stream menu and the host menu while this app runs. Each undo runs when the app closes, if its command ran."
+          description="Commands devices can run on this PC from their stream menu or the couch menu while this app runs. Each undo runs when the app closes, if its command ran."
         >
           {#snippet facts()}{@render foldMeta(customized.menu, draft.menuError ? 1 : 0)}{/snippet}
           <div class="prep">

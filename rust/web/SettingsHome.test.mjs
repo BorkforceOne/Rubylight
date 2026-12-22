@@ -116,9 +116,9 @@ test('the stream preset reads as a trade-off in Essentials, with plain outcomes'
   assert.equal(presetOutcome('balanced'), 'Default balance of low latency and crisp picture quality.');
   assert.equal(presetOutcome('lowest_latency'), 'Prioritizes lowest encoding delay at the cost of some picture quality.');
   assert.equal(presetOutcome('reference'),
-    'Removes the keyframe size limit for fast, stable networks; uses more bandwidth on packet loss.');
+    'Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.');
   assert.equal(presetOutcome('workstation'),
-    'Tuned for crisp text, UI, and steady desktop pacing without aggressive gaming frame caps.');
+    'For desktop work: steady, crisp text instead of limits tuned for games.');
   // A preset added to the shared table without its own sentence fails here
   // instead of being labelled as Balanced in Essentials.
   for (const entry of presets) assert.ok(presetOutcome(entry.id), entry.id);

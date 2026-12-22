@@ -224,8 +224,8 @@ test('a PyroWave stream: unsupported, with the codec to switch to', () => {
 });
 
 test('before the first answer the panel says it is loading, and a failure offers Retry', () => {
-  assert.match(live(null), /Loading Stream DVR's state…/);
-  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Stream DVR's state: HTTP 500/);
+  assert.match(live(null), /Loading Instant Replay…/);
+  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Instant Replay: HTTP 500/);
 });
 
 test('no clips yet: the empty state says how to save one', () => {
@@ -302,7 +302,7 @@ test('the Clips page draws its title, live panel and list without a host', () =>
   const out = render(Clips, { props: {} }).body;
   assert.match(out, /<h1[^>]*>Clips<\/h1>/);
   assert.match(out, /Open clips folder/);
-  assert.match(out, /Loading Stream DVR's state…/);
+  assert.match(out, /Loading Instant Replay…/);
   assert.match(out, /Loading the saved clips…/);
 });
 

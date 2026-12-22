@@ -763,7 +763,7 @@ test('Home checks game access once when idle and recovers after the device permi
   assert.equal(reads, before, 'a stream poll must not start another device read');
   device.enabled = false;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await hero.getByRole('heading', { name: 'Your devices are disabled' }).waitFor();
+  await hero.getByRole('heading', { name: 'Your devices are switched off' }).waitFor();
   device.enabled = true;
   device.perm = 0x071f1f00;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -829,7 +829,7 @@ test('Home keeps ordinary streaming separate from Work setup and protects edits 
   await cancel(page);
   assert.deepEqual(writes, []);
   await allow.press('Space');
-  const home = main.getByRole('link', { name: 'Game streaming on Home' });
+  const home = main.getByRole('link', { name: 'Go to Home' });
   await home.click();
   await dialog.getByText('Discard unsaved workstation changes?').waitFor();
   await cancel(page);
@@ -1290,7 +1290,7 @@ test('the Devices PIN link guides a late request, rejection, retry and actual co
   clients.push({ uuid: 'confirmed', name: 'Desk phone', enabled: true, connected: false, perm: 0x03000000 });
   await main.getByRole('button', { name: 'Check again' }).tap();
   await main.getByText('Desk phone is paired.', { exact: true }).waitFor();
-  await main.getByText('This device can’t start games. Check its access below.').waitFor();
+  await main.getByText('This device can’t start games. To let it, choose Play games in its settings below.').waitFor();
   assert.deepEqual(submissions.map(body => body.access), ['view', 'view', 'view']);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   clients.pop();

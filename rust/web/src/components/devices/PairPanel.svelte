@@ -1,7 +1,18 @@
+<script lang="ts" module>
+  /** How long a code the host made can pair a device (`ONE_TIME_PIN_LIFETIME`). */
+  const CODE_LIFETIME_MS = 180_000;
+  /**
+   * What the last closed panel allowed. The host hands the same code out again while it is fresh and
+   * gives it the rights asked for last, so a panel opened soon after must ask for the same ones: a
+   * "Watch only" link that is already out must not become a "Play games" one.
+   */
+  let kept: { access: import('./access').Access; at: number } | null = null;
+</script>
+
 <script lang="ts">
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
-  import { onMount, tick, untrack, type Snippet } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
@@ -49,7 +60,8 @@
   // The first device always gets Everything, so the choice waits for the second.
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
-  let access = $state<Access>('play');
+  let access = $state<Access>(kept && Date.now() - kept.at < CODE_LIFETIME_MS ? kept.access : 'play');
+  onDestroy(() => (kept = { access, at: Date.now() }));
   let allowing = $state(false);
 
   // The pairing moment: a device that wasn't in the list the panel saw before.
@@ -295,16 +307,16 @@
     {#if !bare}
       <p class="next">
         {#if !device.enabled}
-          This device is disabled. Check its settings below.
+          This device is switched off. Turn on Allow this device to connect in its settings below.
         {:else if device.perm & PERM.LAUNCH_APPS}
           Pick a game on the device to start playing.
         {:else}
-          This device can’t start games. Check its access below.
+          This device can’t start games. To let it, choose Play games in its settings below.
         {/if}
       </p>
     {/if}
     <div class="next-actions">
-      {#if !bare}<Button href="/" icon="gamepad">Game streaming on Home</Button>{/if}
+      {#if !bare}<Button href="/" icon="gamepad">Go to Home</Button>{/if}
       <Button onclick={pairAnother}>Pair another device</Button>
     </div>
   </section>
@@ -331,6 +343,12 @@
             {@render unlock()}
           </div>
         {:else}
+          {#if choosing}
+            <details class="access">
+              <summary>Pairing access <strong>{preset?.label}</strong></summary>
+              <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
+            </details>
+          {/if}
           <div class="methods" role="group" aria-label="Pairing method">
             <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
               Scan QR code
@@ -354,12 +372,7 @@
   {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
   {#if !pairingOff && (!welcome || asking)}
     <div class="more">
-      {#if choosing}
-        <details class="access">
-          <summary>Pairing access <strong>{preset?.label}</strong></summary>
-          <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
-        </details>
-      {:else if session.metadata?.paired_devices === 0}
+      {#if session.metadata?.paired_devices === 0}
         <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
       {/if}
       {#if !welcome}

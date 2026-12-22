@@ -101,7 +101,7 @@ export function unsupportedCodecEnding(codec: string): Ending {
 const LOST = guestFailure('lost', null);
 const REFUSED = 'The host refused this page’s connection.';
 /** What the host says of a link that opens nothing; its guest port answers 404 once no link works. */
-const INVALID_LINK = 'This invite link does not work: it expired, the host withdrew it, or it was copied incompletely.';
+const INVALID_LINK = 'This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.';
 
 /** The status the guest page's own address answers with now. */
 type Probe = () => Promise<number>;

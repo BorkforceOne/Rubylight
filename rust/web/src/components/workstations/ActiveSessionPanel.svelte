@@ -113,7 +113,7 @@
     <div>
       <h2 id="active-session-title">Active workstation session</h2>
       <p class="meta">
-        <strong>{presentation}</strong>{#if started?.iso}{' · Started '}<time datetime={started.iso}>{started.label}</time>{/if}{` · Generation ${session.generation}`}
+        <strong>{presentation}</strong>{#if started?.iso}{' · Started '}<time datetime={started.iso}>{started.label}</time>{/if}
       </p>
     </div>
     <StatusPill status={sessionPhasePill(session.phase)} label={sessionPhaseLabel(session.phase)} />

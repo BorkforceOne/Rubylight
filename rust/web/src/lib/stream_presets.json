@@ -16,7 +16,7 @@
     {
       "id": "lowest_latency",
       "label": "Lowest latency",
-      "description": "Uses fastest encoder presets, caps every frame (including recovery keyframes) to one frame's bitrate budget, disables NVENC multipass and spatial AQ, enables NVENC split-frame encoding, and limits D3D12/PyroWave pipeline depth to 1 for lowest latency with slightly lower image quality.",
+      "description": "The shortest delay. Uses the fastest encoder settings and keeps every frame small, so the picture is slightly less sharp.",
       "settings": {
         "amd_max_frame_size": "1",
         "amd_quality": "speed",
@@ -50,7 +50,7 @@
     {
       "id": "reference",
       "label": "Reference quality",
-      "description": "Removes the size limit on recovery keyframes for fast, stable links. Uses more bandwidth during packet loss; rate control and quality presets stay at defaults.",
+      "description": "Keeps the picture sharper while a stream recovers from lost data. Uses more bandwidth then, so it needs a fast, stable network.",
       "settings": {
         "amd_max_frame_size": "0",
         "nvenc_vbv_increase": "400"
@@ -63,7 +63,7 @@
     {
       "id": "workstation",
       "label": "Workstation",
-      "description": "Tuned for crisp text, UI, and steady desktop pacing without aggressive gaming frame caps. Keeps encoder quality presets at their defaults and disables the automatic pace-based frame cap.",
+      "description": "For desktop work: steady, crisp text instead of limits tuned for games.",
       "settings": {
         "amd_max_frame_size": "2"
       },

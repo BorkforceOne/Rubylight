@@ -31,8 +31,8 @@
     const selected = recovery;
     if (!selected?.can_reattach || checking || returning) return;
     const ok = await confirm({
-      title: 'Return this RDP desktop to the PC?',
-      message: 'The desktop becomes visible on the PC’s physical console and its RDP connection disconnects. Rubylight only moves its own Windows session. The console must have no signed-in user, or contain a disconnected session verified to belong to the same user. Active sessions and other users are protected. Disconnect Moonlight streams first.',
+      title: 'Return the desktop to the PC’s screen?',
+      message: 'Your desktop shows on the PC’s own screen, where anyone at the PC can see it, and Remote Desktop disconnects. Stop every stream first.',
       confirm: 'Return to console',
     });
     if (!ok) return;
@@ -56,7 +56,7 @@
   id="windows-session"
   title="Windows session"
   text={recovery
-    ? `${recovery.reason} After Remote Desktop, this brings the desktop back to the PC’s own screen so devices can stream it.`
+    ? recovery.reason
     : checking
       ? 'Checking the Windows session…'
       : ''}

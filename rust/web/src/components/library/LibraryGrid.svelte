@@ -137,7 +137,7 @@
     const name = app.name || 'this game';
     const ok = await confirm({
       title: `Remove ${name}?`,
-      message: 'Its game is not installed on this PC. It leaves the library, and no sync adds it back.',
+      message: 'It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.',
       confirm: 'Remove',
       danger: true,
     });
@@ -415,9 +415,9 @@
             {#if selecting}
               <!-- Select mode only picks apps; Launch and Close come back with Done. -->
             {:else if isRunning}
-              <button type="button" class="fab stop" title="Close" aria-busy={busy === 'close'} disabled={busy === 'close'} onclick={close}>
+              <button type="button" class="fab stop" title="Quit game" aria-busy={busy === 'close'} disabled={busy === 'close'} onclick={close}>
                 {#if busy === 'close'}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="stop" size={18} />{/if}
-                <span class="visually-hidden">Close {app.name}</span>
+                <span class="visually-hidden">Quit {app.name}</span>
               </button>
             {:else if notInstalled(app)}
               <button
@@ -436,7 +436,7 @@
                 type="button"
                 class="fab launch reveal"
                 class:busy={busy === `launch:${app.uuid}`}
-                title={running ? `Close ${running} first` : 'Launch on PC'}
+                title={running ? `Quit ${running} first` : 'Launch on PC'}
                 aria-busy={busy === `launch:${app.uuid}`}
                 disabled={running !== '' || busy !== ''}
                 onclick={() => launch(app)}

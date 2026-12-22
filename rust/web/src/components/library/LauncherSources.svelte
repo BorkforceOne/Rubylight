@@ -290,7 +290,7 @@
   }
 </script>
 
-<Panel title="Where your games come from" description="Games installed with these launchers join your library automatically." flush>
+<Panel title="Where your games come from" flush>
   {#snippet actions()}
     <Button icon="refresh" busy={syncing} disabled={loading && !catalog} onclick={() => syncAll()}>Sync now</Button>
   {/snippet}
@@ -361,7 +361,7 @@
       {/if}
     </ul>
     <p class="foot muted">
-      {automatic ? 'Every installed game is added by itself and removed when you uninstall it.' : 'Launchers that do not sync automatically are synced with Sync now.'}
+      {automatic ? 'Every installed game is added by itself and removed when you uninstall it.' : 'Not every launcher here syncs by itself. After you install a game, press Sync now.'}
       {#if playnite?.active}While Playnite runs, it adds the games of every launcher.{/if}
       <a href={GAMES_SETTINGS} use:link>Change this in Settings</a>
     </p>
@@ -409,7 +409,7 @@
 <Dialog
   bind:open={romOpen}
   title="ROM folder profiles"
-  description="Configure emulator profiles to scan ROM folders into your library. Playnite sync remains separate."
+  description="For each emulator, choose its program and the folder with its games."
   dismissible={!romSaving}
 >
   <div class="rom-dialog-body">

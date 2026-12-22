@@ -40,14 +40,14 @@ test('a cover without art keeps its tint per game and draws the Desktop and Big 
   for (const hue of hues) assert.ok(hue >= 0 && hue < 360);
 });
 
-test('cover generator deterministically chooses among all 6 styles and supports portrait and landscape', () => {
+test('cover generator deterministically chooses among all 6 styles', () => {
   assert.deepEqual([...gen.COVER_STYLES], ['gradient', 'monogram', 'emblem', 'editorial', 'glass', 'geometric']);
 
   // Deterministic across repeated calls and whitespace/case variations.
   assert.equal(gen.resolveCoverStyle('Portal 2'), gen.resolveCoverStyle('  portal 2 '));
   assert.equal(
-    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait' }),
-    gen.generateCoverSvg({ name: 'Hades II', orientation: 'portrait' }),
+    gen.generateCoverSvg({ name: 'Hades II' }),
+    gen.generateCoverSvg({ name: 'Hades II' }),
   );
 
   // Across a sample of game titles, multiple styles are selected automatically.
@@ -62,15 +62,12 @@ test('cover generator deterministically chooses among all 6 styles and supports 
   // Explicit override wins over hash selection; invalid override falls back to hash.
   for (const style of gen.COVER_STYLES) {
     assert.equal(gen.resolveCoverStyle('Portal 2', style), style);
-    for (const orientation of ['portrait', 'landscape']) {
-      const svg = gen.generateCoverSvg({ name: 'Portal 2', style, orientation });
-      assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
-      assert.match(svg, orientation === 'landscape' ? /viewBox="0 0 640 360"/ : /viewBox="0 0 400 600"/);
-      // The name is text over the drawing, in the console's own type, never part of it.
-      assert.doesNotMatch(svg, /<text/);
-      const url = gen.generateCoverDataUrl({ name: 'Portal 2', style, orientation });
-      assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'));
-    }
+    const svg = gen.generateCoverSvg({ name: 'Portal 2', style });
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    assert.match(svg, /viewBox="0 0 400 600"/);
+    // The name is text over the drawing, in the console's own type, never part of it.
+    assert.doesNotMatch(svg, /<text/);
+    assert.ok(gen.generateCoverDataUrl({ name: 'Portal 2', style }).startsWith('data:image/svg+xml;charset=utf-8,'));
   }
   assert.equal(gen.resolveCoverStyle('Portal 2', 'not-a-style'), gen.resolveCoverStyle('Portal 2'));
 
@@ -85,21 +82,18 @@ test('cover generator deterministically chooses among all 6 styles and supports 
   assert.match(escaped, /&lt;Script &amp; &quot;Quotes&quot;&gt;/);
 });
 
-test('AppCover renders deterministic generated SVG covers and supports style override & landscape orientation', () => {
+test('AppCover renders deterministic generated SVG covers and supports a style override', () => {
   const autoHtml = render(AppCover, { props: { name: 'Portal 2', uuid: 'u1' } }).body;
   assert.match(autoHtml, /data-cover="u1"/);
   assert.match(autoHtml, /data-cover-style="(gradient|monogram|emblem|editorial|glass|geometric)"/);
-  assert.match(autoHtml, /data-orientation="portrait"/);
   assert.match(autoHtml, /src="data:image\/svg\+xml;charset=utf-8,/);
   assert.match(autoHtml, /class="name[^"]*" aria-hidden="true">Portal 2</);
 
   const customHtml = render(AppCover, {
-    props: { name: 'Hades II', uuid: 'u2', style: 'glass', orientation: 'landscape' },
+    props: { name: 'Hades II', uuid: 'u2', style: 'glass' },
   }).body;
   assert.match(customHtml, /data-cover="u2"/);
   assert.match(customHtml, /data-cover-style="glass"/);
-  assert.match(customHtml, /data-orientation="landscape"/);
-  assert.match(customHtml, /class="cover blank [^"]*landscape/);
 
   // CoverPicker exposes the optional style selector wired to draft's cover-style.
   assert.match(picker, /label="Generated cover"/);

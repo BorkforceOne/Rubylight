@@ -227,7 +227,7 @@
         return pair();
       }
       if (error instanceof SignallingError && error.code === 'client-disabled') {
-        return failed(new Error('This device is turned off on the PC’s Devices page.'));
+        return failed(new Error('This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.'));
       }
       return failed(error);
     }
@@ -286,7 +286,7 @@
         answer === 403
           ? 'This PC lets browsers play on its local network and Tailscale only.'
           : answer === 404
-            ? 'Playing in the browser is off on this PC: turn on the WebRTC server in the Rubylight console.'
+            ? 'Playing in the browser is off on this PC. In the Rubylight console, turn on WebRTC server under Settings → Network.'
             : answer === 0
               ? 'The PC does not answer. Check that Rubylight is running.'
               : 'The PC refused this page’s connection.';
@@ -326,7 +326,7 @@
     const saved = savedChoice();
     hasSavedChoice = saved !== null;
     choice = defaultChoice(options, preferred, saved);
-    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends.'));
+    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
     await library();
   }
 
