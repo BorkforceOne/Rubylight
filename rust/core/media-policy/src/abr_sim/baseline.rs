@@ -46,8 +46,6 @@ mod tests {
             std::fs::write(path, &got).expect("rewrite the baseline");
             return;
         }
-        // The whole table, for a log that shows a failed test's output.
-        println!("{got}");
         for (want, got) in BASELINE.lines().zip(got.lines()) {
             assert_eq!(want, got, "baseline row moved: re-bless it deliberately");
         }
@@ -95,52 +93,6 @@ mod tests {
         let m = by_name("wifi_blip");
         assert!(m.cuts >= 1, "{m:?}");
         assert!(m.to90_s < 99_999, "never back at 90 %: {m:?}");
-    }
-
-    /// Raised parity moves bits from the picture to its protection. On no link may that put more
-    /// on the wire, leave a full one uncut or lose more pictures; on Wi-Fi with bursts of loss
-    /// it has to pay. Prints both arms: `--no-capture` shows them.
-    #[test]
-    fn parity_raised_for_a_burst_pays_on_wifi_and_costs_a_full_link_nothing() {
-        println!(
-            "scenario\tMB off\tMB on\tlost off\tlost on\tcuts off\tcuts on\tqueue off\tqueue on"
-        );
-        let mut failures = Vec::new();
-        for on in scenarios::all() {
-            let mut off = on.clone();
-            off.stream.burst_parity = false;
-            let [without, with] = [&off, &on].map(|sc| {
-                let trace = super::super::simulate(sc);
-                let sent: u64 = trace.offered.iter().sum();
-                (sent, super::super::metrics(sc, &trace))
-            });
-            println!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                on.name,
-                without.0 / 1_000_000,
-                with.0 / 1_000_000,
-                without.1.lost_10min,
-                with.1.lost_10min,
-                without.1.cuts,
-                with.1.cuts,
-                without.1.queue_p95_ms,
-                with.1.queue_p95_ms,
-            );
-            if with.0 > without.0 + without.0 / 50 {
-                failures.push(format!("{}: more on the wire", on.name));
-            }
-            if with.1.lost_10min > without.1.lost_10min + without.1.lost_10min / 10 {
-                failures.push(format!("{}: more lost pictures", on.name));
-            }
-            if without.1.cuts > 0 && with.1.cuts == 0 {
-                failures.push(format!("{}: never cut", on.name));
-            }
-            if on.name == "wifi_loss_bursts" && with.1.lost_10min * 3 > without.1.lost_10min * 2 {
-                failures.push("the bursts lose as many pictures".to_owned());
-            }
-        }
-        println!("{}", table());
-        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     /// A stream over its path is held near the path and does not keep the queue full.

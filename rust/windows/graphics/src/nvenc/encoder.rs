@@ -524,10 +524,6 @@ impl Encoder {
     pub fn set_cut_limit(&mut self, bytes: u64) {
         self.session.cut_limit = (bytes > 0).then_some(bytes);
     }
-    /// Whether the driver takes a new bitrate without a reset, which forces a keyframe.
-    pub fn changes_rate_in_place(&self) -> bool {
-        self.session.dynamic_bitrate
-    }
     /// Inter frames encoded again as keyframes since the encoder opened.
     pub fn reencoded_cuts(&self) -> u64 {
         self.session.reencoded_cuts

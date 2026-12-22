@@ -1,1 +1,0 @@
-- **Shorter freezes when Wi-Fi drops packets.** When your device reports a lost picture, the PC now protects the next pictures much better for a moment, so the repair is not lost to the same burst. The pictures give up a little detail for it and the network has nothing more to carry. Works with every Moonlight-compatible app on AMD and NVIDIA graphics cards.
