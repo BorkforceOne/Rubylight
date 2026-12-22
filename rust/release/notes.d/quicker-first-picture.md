@@ -1,2 +1,2 @@
-- **A frame limiter that doesn't answer holds up a stream only once.** If RTSS does not answer when a stream starts, the PC no longer waits a second time to take the limit back. Your own RTSS limit returns when the stream ends.
+- **A frame limiter that stops answering holds up a stream for less time.** If RTSS does not answer when a stream starts, the PC no longer waits for it again just to take the limit back. Your own RTSS limit returns when the stream ends.
 - The host log has one line per stream that shows how long each step before the first picture took.
