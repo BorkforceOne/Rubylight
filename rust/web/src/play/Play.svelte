@@ -196,8 +196,9 @@
   const showCssCursor = $derived(
     phase === 'stream' && !menu && !pointerLocked && surfaceFocused && Boolean(cursorCss) && (source === 'mouse' || source === 'keyboard'),
   );
+  // The video has no cursor in it, so a locked mouse needs the overlay in the game's menus.
   const showOverlayCursor = $derived(
-    Boolean(overlayCursor) && phase === 'stream' && !menu && !pointerLocked && !showCssCursor && source !== 'mouse',
+    Boolean(overlayCursor) && phase === 'stream' && !menu && (pointerLocked || (!showCssCursor && source !== 'mouse')),
   );
 
 

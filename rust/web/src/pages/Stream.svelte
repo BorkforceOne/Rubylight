@@ -92,6 +92,8 @@
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
   const cursor = new CursorController(() => (cursorCss = cursor.css));
+  /** The browser draws the PC's cursor, which is then left out of the video. */
+  let localCursor = false;
   /** What both this browser and the host can stream, and what the page asks for. */
   let options = $state.raw<StreamOption[]>([]);
   let choice = $state<Choice | null>(null);
@@ -106,6 +108,13 @@
     setPointerLockPref: (v) => (pointerLockPref = v),
     getPointerLocked: () => pointerLocked,
     setPointerLocked: (v) => (pointerLocked = v),
+    // A locked mouse has no browser cursor to show, so the PC puts its own back into the video.
+    onLocked: () => {
+      if (localCursor) stream?.requestCursorShapes(false, false);
+    },
+    onUnlocked: () => {
+      if (localCursor) stream?.requestCursorShapes(true, true);
+    },
     onKey: () => unmute(),
     onPointerDown: () => {
       videoRect.invalidate();
@@ -291,7 +300,8 @@
     exitPointerLock();
     pointerLocked = false;
     cursor.reset();
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches) {
+    localCursor = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+    if (localCursor) {
       current.requestCursorShapes(true, true);
     } else {
       current.requestCursorShapes(false, false);

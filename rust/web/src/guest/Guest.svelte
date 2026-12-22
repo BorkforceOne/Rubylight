@@ -623,7 +623,7 @@
         onblur={surfaceBlurred}
       >
         <video id="guest-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
-        {#if overlayCursor && phase === 'streaming' && !pointerLocked && (!typing || !surfaceFocused)}
+        {#if overlayCursor && phase === 'streaming' && (pointerLocked || !typing || !surfaceFocused)}
           <img
             class="remote-cursor"
             src={overlayCursor.url}

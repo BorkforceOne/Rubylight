@@ -470,11 +470,17 @@ test('the dock offers Lock mouse when pointer lock is supported on non-touch inp
   assert.doesNotMatch(body, /Lock mouse/);
 });
 
-test('Play suppresses both cursors while pointer-locked and exits pointer lock on menu, Ctrl+Alt+Shift+Z, disconnect, quit, and end', () => {
+test('a locked mouse keeps a cursor for game menus, and Play exits pointer lock on menu, Ctrl+Alt+Shift+Z, disconnect, quit, and end', () => {
   const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
-  // Both CSS cursor and overlay sprite are suppressed when pointer-locked, and surface forces cursor: none.
+  // The browser hides its cursor while pointer-locked and the host leaves its own out of the video, so the
+  // overlay sprite stands in (#250). The console page has no overlay and asks for the cursor in the video.
   assert.match(page, /const showCssCursor = \$derived\([\s\S]*?!pointerLocked[\s\S]*?\);/);
-  assert.match(page, /const showOverlayCursor = \$derived\([\s\S]*?!pointerLocked[\s\S]*?\);/);
+  assert.match(page, /const showOverlayCursor = \$derived\([^;]*?\(pointerLocked \|\|[^;]*?\);/);
+  const guestPage = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  assert.match(guestPage, /\{#if overlayCursor && phase === 'streaming' && \(pointerLocked \|\|/);
+  const streamPage = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
+  assert.match(streamPage, /onLocked: \(\) => \{\s*if \(localCursor\) stream\?\.requestCursorShapes\(false, false\)/);
+  assert.match(streamPage, /onUnlocked: \(\) => \{\s*if \(localCursor\) stream\?\.requestCursorShapes\(true, true\)/);
   assert.match(page, /style:cursor=\{pointerLocked \? 'none' : showCssCursor \? cursorCss : null\}/);
 
   // Opening the dock (including 1s Escape hold in fullscreen) always releases pointer lock before focusing the dock.
