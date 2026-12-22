@@ -83,10 +83,10 @@ function read() {
   const found = [];
   for (const place of PLACES) {
     for (const path of files(join(RUST, place))) {
-      if (!path.endsWith('.rs') || SKIP.test(path) || /[\\/](tests?|.*_tests?)(\.rs$|[\\/])/.test(path)) continue;
       const file = relative(RUST, path).replaceAll('\\', '/');
+      if (!file.endsWith('.rs') || SKIP.test(file) || /\/(tests?|[^/]*_tests?)(\.rs$|\/)/.test(file)) continue;
       for (const text of sentences(readFileSync(path, 'utf8'))) {
-        if (!NAMES.test(path) || text.key.endsWith('.')) found.push({ ...text, file, kind: 'host' });
+        if (!NAMES.test(file) || text.key.endsWith('.')) found.push({ ...text, file, kind: 'host' });
       }
     }
   }
