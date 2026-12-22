@@ -204,7 +204,7 @@ fn a_side_by_side_update_says_on_its_one_page_how_to_replace_the_other_host() {
     let folder = default_folder();
     let mut found = Found {
         service: host_service::SIDE_BY_SIDE,
-        other_services: vec!["SunshineService".into()],
+        other_services: vec!["SunshineService"],
         ..Default::default()
     };
     // A new installation chose side by side a moment ago.
