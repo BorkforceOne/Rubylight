@@ -792,6 +792,13 @@ async fn run_logged(
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
     h.rehearsal_note.host_stops();
+    // A background game closes with its own Windows session, which can take longer than the
+    // host has. It gets all the time there is, and nothing below waits behind it.
+    let games = h.background_games.get().and_then(|games| {
+        step("background game stop at shutdown", move || {
+            games.stop(butterpollo_session::workstation::game::refusal::End::HostStopping);
+        })
+    });
     game_settings::wake_shutdown();
     h.invites.wake_shutdown();
     // UPnP mappings and IPv6 pinholes come down while the rest shuts down.
@@ -895,9 +902,6 @@ async fn run_logged(
         "application stop at shutdown",
         move || {
             stopping.nucleus.end_all();
-            if let Some(games) = stopping.background_games.get() {
-                games.stop(butterpollo_session::workstation::game::refusal::End::HostStopping);
-            }
             stopping.stop_app(state::AppStop::Shutdown {
                 deadline: stop_deadline,
             })
@@ -961,6 +965,14 @@ async fn run_logged(
             tracing::warn!("the tray had not ended when the host's shutdown wait ran out");
         }
     }
+    // Last: only this step may be waiting for Windows alone.
+    if let Some(games) = games
+        && !finished(games, left(SHUTDOWN_WAITS)).await
+    {
+        tracing::warn!(
+            "a background game's Windows session had not closed when the host's shutdown time ran out; the next start says what is left"
+        );
+    }
     drop(session_end_watch);
     let reason = stop_source.or_else(|| h.stop_reason()).unwrap_or("unknown");
     if let Some(code) = session_end::exit_code(supervised, session_ended) {
@@ -1000,18 +1012,26 @@ const SHUTDOWN_MARGIN: Duration = Duration::from_secs(1);
 /// then ends with the host, and does not hold up the runtime's shutdown as a blocking task
 /// would. True when it finished.
 async fn within(wait: Duration, name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+    match step(name, work) {
+        Some(step) => finished(step, wait).await,
+        None => false,
+    }
+}
+/// The start of [`within`], for a step that runs beside the ones after it.
+fn step(name: &str, work: impl FnOnce() + Send + 'static) -> Option<std::sync::mpsc::Receiver<()>> {
     let (done, finished) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             work();
             let _ = done.send(());
-        });
-    if let Err(error) = spawned {
-        tracing::error!(%error, name, "a shutdown step could not start");
-        return false;
-    }
-    tokio::task::spawn_blocking(move || finished.recv_timeout(wait).is_ok())
+        })
+        .map_err(|error| tracing::error!(%error, name, "a shutdown step could not start"))
+        .ok()
+        .map(|_| finished)
+}
+async fn finished(step: std::sync::mpsc::Receiver<()>, wait: Duration) -> bool {
+    tokio::task::spawn_blocking(move || step.recv_timeout(wait).is_ok())
         .await
         .unwrap_or(false)
 }
@@ -1033,6 +1053,30 @@ mod shutdown_tests {
         assert!(!slow);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(within(Duration::from_secs(5), "quick step", || {}).await);
+    }
+
+    #[tokio::test]
+    async fn a_background_game_that_closes_slowly_holds_up_no_other_step() {
+        let (release, hold) = std::sync::mpsc::channel::<()>();
+        let games = step("background game", move || {
+            let _ = hold.recv();
+        })
+        .unwrap();
+        let (told, app) = std::sync::mpsc::channel();
+        let closed = within(Duration::from_secs(5), "application", move || {
+            told.send(()).unwrap();
+        });
+        assert!(closed.await && app.try_recv().is_ok());
+        release.send(()).unwrap();
+        assert!(finished(games, Duration::from_secs(5)).await);
+
+        let server = include_str!("server.rs").replace("\r\n", "\n");
+        let at = |text: &str| server.find(text).unwrap_or_else(|| panic!("{text}"));
+        let begun = at("step(\"background game stop at shutdown\"");
+        assert!(at("h.stop.store(true, Ordering::Release);") < begun);
+        assert!(begun < at("\"application stop at shutdown\""));
+        // The host waits for it only after everything it has to put back.
+        assert!(at("files.game_files.shutdown(") < at("!finished(games, left("));
     }
 
     #[test]

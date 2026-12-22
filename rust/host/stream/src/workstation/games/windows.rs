@@ -9,7 +9,7 @@ use super::{
 use crate::{
     state::{Host, Session, Shared},
     workstation::{
-        recovery::RecoveryJournalV2,
+        recovery::{Recovery, RecoveryJournalV2},
         services::{self, WindowsServices},
         worker::{Action, Resources, Services, Worker},
     },
@@ -37,7 +37,7 @@ use butterpollo_win_io::workstation::{
 };
 use rubylight_native_api::workstation as wire;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
@@ -58,6 +58,26 @@ fn ask(worker: &Link, operation: Operation) -> Result<Answer, ProviderError> {
     let (link, session) = open.ok_or(ProviderError::Unavailable)?;
     link.call(&session, operation, &|| true)
         .map_err(|_| ProviderError::Unavailable)
+}
+
+fn journal(profile: &Path) -> PathBuf {
+    profile.join("background-game")
+}
+
+/// Whether a game of an earlier run of this host still has its Windows
+/// session. `desk` answers for Windows. Nobody may adopt or end that session
+/// from a file: only the person who signs out can tell what is in it.
+pub(in crate::workstation) fn left_behind(
+    profile: &Path,
+    desk: &impl Recovery,
+) -> anyhow::Result<bool> {
+    let folder = journal(profile);
+    if !folder.exists() {
+        return Ok(false);
+    }
+    let mut journal = RecoveryJournalV2::open(&folder)?;
+    let noted = journal.checkpoint() > 0;
+    Ok(noted && journal.unwind(0, desk).is_err())
 }
 
 struct Windows<F> {
@@ -246,7 +266,7 @@ pub(in crate::workstation) fn provide(
     let desk = SessionDesk::new(Windows {
         host: Arc::downgrade(h),
         proof: proof.clone(),
-        journal: h.directory.join("background-game"),
+        journal: journal(&h.directory),
         launcher: |app: u32, order: &Order, link: WorkerLink| {
             let image =
                 ApprovedExecutable::pin(order.exe.as_ref()).map_err(|_| Refusal::NoExecutable)?;
