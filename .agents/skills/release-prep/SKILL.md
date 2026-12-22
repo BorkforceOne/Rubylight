@@ -19,8 +19,31 @@ description: Prepare or audit releases, notes, signing, hardware validation, tag
 - Version and notes go in **before** the last build round, as the commit `release(<version>): …`. Main gets that same commit. The mirror then starts Nightjar's dry run by itself, and the tag publishes exactly those files. After a later fix, a new `release(<version>): …` commit goes on top for the new round: the tag always sits on one, because the dry run and the Mac tests' protection from being cancelled depend on that subject.
 - Run `python3 tools/ci.py main --json`. Match the candidate SHA and verify host Windows and Nightjar Android/Windows/webOS results. The Mac runs don't hold up a release, but a red one is fixed, never ignored. On interactive Windows with short TEMP/TMP run static gates (locales, architecture, maps, generated docs, settings, tokens, diff), `python tools/dev.py test-suite` for both `tools` and `rust/release`, `cargo fmt -- --check` and `pwsh rust/build.ps1`.
 - `python rust/release/driver_update.py passed <candidate-sha>` must end with 0: updating from the published releases, an update cut off midway, going back and uninstalling were tested on GitHub's Windows for this setup, service and drivers. Otherwise start **Rubylight Windows** by hand on the `wip/` branch and wait. For the signed files run **Signing check** with `keep` once main has the release's version, then **Driver update test** with its run as `signed_run`. After publishing add the release to `OLD` and the matrix.
+- **XInput and the gamepad driver on a real PC, for every release.** GitHub's Windows lacks XInput's files and lists that check as **NOT TESTED**. Follow [XInput on a real PC](#xinput-on-a-real-pc).
 - SignPath requires a fresh uncached build. Signing waits for test and lint to pass. Never reuse unsigned main builds for SignPath. With Certum, publish requires successful isolated `certum` in `release-signing`. Local signing leaves a draft for `sign-local.ps1`. The unsigned NVIDIA zip is nonblocking.
 - Follow [device checks](../device-checks/SKILL.md). On idle hardware run `pwsh rust/release/check.ps1 <green-main-rc-tag> -NoInstall -NoUpload -VirtualHdr` after minimizing dark fullscreen windows. Without an RC, run the [isolated stream, protocol and short soak commands](../isolated-e2e/SKILL.md#pick-the-relevant-check) on the local package. Fast runs never qualify. **AMD exit 3 means stop and investigate, never retry.**
+
+## XInput on a real PC
+
+Installing the candidate and replacing drivers on a PC needs the maintainer's word each time. Use Windows 11 with the candidate installed, nobody at it, no stream and no controller connected. Work in an elevated PowerShell of the signed-in console session (never SSH), in a checkout of the candidate's commit. `<run>` is the **Rubylight Windows** run that built it. For signed files put the release's setup and zip into `candidate` instead of the first download.
+
+```powershell
+gh run download <run> -n butterpollo-rust-windows-x64 -D candidate
+gh run download <run> -n butterpollo-driver-probe -D candidate
+python rust/release/driver_update.py input --candidate candidate
+Stop-Service ApolloService
+python tools/dev.py cargo -- test --locked -p butterpollo-win-io --lib four_pads_reach_games_through_every_xinput_library -- --ignored --nocapture
+$env:RUBYLIGHT_HOLD_PAD_SECONDS = 180
+python tools/dev.py cargo -- test --locked -p butterpollo-win-io --lib a_held_pad_comes_back_after_its_driver_was_replaced -- --ignored --nocapture
+```
+
+Once the last test prints `holding a pad`, run `drivers\rubylight-gamepad\install-local.ps1` in a second elevated window: first from another build's unpacked package (its driver version must differ and it must have the XInput pad), then from the candidate's. Never `-Uninstall` there. Afterwards run `Start-Service ApolloService` and the `input` line once more, which also shows that the candidate's drivers are back.
+
+Passed means all of this, for the candidate's own commit and drivers. A missing file, a skipped step or `0 passed` is not a pass:
+
+- `input` ends with `PASSED` and exit code 0 both times. It fails by itself when XInput's files are missing or other drivers are installed.
+- Each cargo line says `1 passed; 0 failed`. The first must not say `not on this Windows` for `xinput1_4.dll` or `xinput9_1_0.dll`. The second fails by itself if the driver was never replaced.
+- By hand, when the XInput pad changed: with the controller type `xinput_x360` a game still gets input while another window is in front.
 
 ## Publish only after approval and gates
 
