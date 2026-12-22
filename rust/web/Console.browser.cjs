@@ -1671,6 +1671,24 @@ test('unpairing every device while a code shows replaces it with one for the fir
   }, before);
 });
 
+test('a Watch only link sent to someone does not choose for the next device', async t => {
+  const asked = [];
+  const { page } = await fixture(t, { api: pairingCodes(asked) });
+  await page.goto(base + '/devices');
+  const pair = page.getByRole('button', { name: 'Pair a device', exact: true });
+  await pair.click();
+  await page.getByRole('link', { name: 'Open in Nightjar' }).waitFor();
+  const choice = page.locator('summary', { hasText: 'Pairing access' });
+  await choice.click();
+  await page.getByRole('radio', { name: /^Watch only/ }).check();
+  await page.waitForFunction(() => document.querySelector('a[href="rubylight://pair?fixture=2"]'));
+  await page.getByRole('button', { name: 'Close pairing', exact: true }).click();
+  await pair.click();
+  await page.waitForFunction(() => document.querySelector('a[href="rubylight://pair?fixture=3"]'));
+  assert.match(await choice.innerText(), /Play games/);
+  assert.deepEqual(asked, ['play', 'view', 'play']);
+});
+
 test('PIN submission waits for actual paired-device confirmation and keeps view-only permissions', async t => {
   const clients = [{ uuid: 'first', name: 'First device', enabled: true, connected: false, perm: 0x071f1f00 }];
   const { page } = await fixture(t, { clients, pending: [{ uniqueid: 'tablet', name: 'Tablet', age_seconds: 0 }] });
