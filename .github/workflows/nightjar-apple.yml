@@ -1,8 +1,8 @@
 name: Nightjar Apple packages
 
 # Tells nightjar that a Mac run of main ended. Its release-apple.yml then adds the Mac, iPhone and Apple TV
-# packages to the latest release, if that still lacks them and the tests of its code passed, and turns red
-# when they failed. Apart from nightjar-mirror.yml, whose concurrency group keeps only the newest waiting run.
+# packages to the latest release, if the run tested that release's code and it still lacks them, and turns
+# red when the tests failed. A run of newer code changes nothing there. Apart from nightjar-mirror.yml, whose concurrency group keeps only the newest waiting run.
 on:
   workflow_run:
     workflows: [Nightjar macOS, Nightjar iOS]
@@ -28,4 +28,5 @@ jobs:
           permission-contents: write
       - env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: gh api repos/RamazanKara/nightjar/dispatches -f event_type=apple
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: gh api repos/RamazanKara/nightjar/dispatches -f event_type=apple -f "client_payload[sha]=$HEAD"

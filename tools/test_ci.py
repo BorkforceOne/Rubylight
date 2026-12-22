@@ -872,7 +872,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", gate)
         run = dict(id=42, workflow_id=99, event='workflow_dispatch' if release_build else 'push',
                    head_branch='main', run_attempt=1,
-                   conclusion='failure', html_url='https://example.org/run')
+                   conclusion='failure', html_url='https://example.org/run', head_commit=dict(message='fix: a thing'))
         mac = dict(id=7, name='desktop-macos-universal', conclusion='cancelled',
                    runner_name='', steps=[], labels=['macos-26'])
         ios = dict(mac, id=8, name='ios', labels=['xcode-27'])
@@ -928,6 +928,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         replay, mac, retry = self._apple_retry('.github/workflows/retry-apple-runner.yml', release_build=False)
         self.assertEqual(replay(dict(mac, name='KosmicKrisp on macos-26'), run_attempt=3), retry)
         self.assertEqual(replay(mac, latest=43), [])
+        self.assertEqual(replay(mac, latest=43, head_commit=dict(message='release(8.0.3): Rubylight & Nightjar')), retry)
 
     def test_only_optional_packages_may_be_missing_and_no_release_waits_for_a_mac(self):
         workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
@@ -1347,6 +1348,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertEqual(set(mirror[True]['workflow_run']['workflows']), names)
         self.assertEqual(set(apple[True]['workflow_run']['workflows']), macs)
         self.assertNotIn('concurrency', apple)
+        self.assertIn('client_payload[sha]=$HEAD', apple['jobs']['report']['steps'][-1]['run'])
         # A failure is reported as well, so that a release doesn't wait for packages in silence.
         self.assertNotIn('conclusion', apple['jobs']['report']['if'])
         self.assertIn('.config/nextest.toml', android)
