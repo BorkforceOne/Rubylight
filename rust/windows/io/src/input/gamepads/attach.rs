@@ -447,12 +447,17 @@ impl Gamepads {
     /// whether controller `id` is one.
     pub(super) fn ensure_deck(&mut self, id: u16) -> Result<bool> {
         use butterpollo_input_policy::input_policy::{
-            DeckPad, USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_X360, wants_steam_deck,
+            DeckPad, USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_X360, XINPUT_X360, wants_steam_deck,
         };
         // A pad chosen by name is the one every client gets.
         if matches!(
             self.profile,
-            USBIP_DUALSENSE | USBIP_SWITCH2 | VIGEM_X360 | VIGEM_DS4 | VHF_STEAM_CONTROLLER
+            USBIP_DUALSENSE
+                | USBIP_SWITCH2
+                | VIGEM_X360
+                | VIGEM_DS4
+                | VHF_STEAM_CONTROLLER
+                | XINPUT_X360
         ) {
             return Ok(false);
         }
@@ -698,13 +703,15 @@ impl Gamepads {
             .filter(|id| *id < 16)
             .fold(0, |mask, id| mask | (1 << id))
     }
-    /// Controller slots with an attached Xbox One or Series pad, including under Automatic.
+    /// Controller slots with an attached Xbox One or Series pad, including under Automatic,
+    /// or with the pad that works without focus: SDL 2 leaves XInput alone while its Raw Input
+    /// driver runs, and that pad has nothing else to be found by.
     pub(in crate::input) fn vhf_xbox_pads(&self) -> u16 {
-        use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VHF_XBOX_SERIES};
+        use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VHF_XBOX_SERIES, XINPUT_X360};
         self.profiles
             .iter()
             .filter(|(id, profile)| {
-                **id < 16 && matches!(**profile, VHF_XBOX_ONE | VHF_XBOX_SERIES)
+                **id < 16 && matches!(**profile, VHF_XBOX_ONE | VHF_XBOX_SERIES | XINPUT_X360)
             })
             .fold(0, |mask, (&id, _)| mask | (1 << id))
     }
@@ -956,6 +963,7 @@ impl Gamepads {
 pub(super) fn profile_name(profile: u16) -> &'static str {
     match profile {
         butterpollo_input_policy::input_policy::VIGEM_X360 => "vigem_x360",
+        butterpollo_input_policy::input_policy::XINPUT_X360 => "xinput_x360",
         VIGEM_DS4 => "vigem_ds4",
         3 => "vhf_xbox_one",
         4 => "vhf_xbox",

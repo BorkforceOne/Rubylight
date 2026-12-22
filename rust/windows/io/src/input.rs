@@ -40,6 +40,7 @@ mod vhf_input;
 mod vigem;
 mod virtual_hid;
 mod virtual_route;
+mod xinput_pad;
 
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
@@ -96,7 +97,7 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     if config.boolean("controller", true)
         && !matches!(
             config.get("gamepad", "auto"),
-            "disabled" | "vhf_xbox" | "vhf_xbox_one" | "vigem_x360"
+            "disabled" | "vhf_xbox" | "vhf_xbox_one" | "vigem_x360" | "xinput_x360"
         )
     {
         // Stock moonlight-common-c gates BOTH controller touchpad AND controller motion

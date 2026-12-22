@@ -1,10 +1,11 @@
 //! Virtual gamepad driver backend dispatch and VHF/ViGEmBus availability diagnostics.
 
 use super::gamepads::{GamepadTouchRequest, request};
-use super::{open_interface, vigem};
+use super::{open_interface, vigem, xinput_pad};
 use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::input_policy::{
     USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES, VIGEM_X360,
+    XINPUT_X360,
 };
 use windows::{
     Win32::{Foundation::*, System::IO::DeviceIoControl},
@@ -33,9 +34,21 @@ impl std::fmt::Display for VigemMissing {
     }
 }
 
+/// The pad that works without focus, chosen with a driver that doesn't have it
+/// (#224). Any other pad would stop with the focus and look like a broken game.
+#[derive(Debug)]
+struct XinputPadMissing;
+impl std::fmt::Display for XinputPadMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the installed gamepad driver doesn't have this controller type")
+    }
+}
+
 /// What the stream says about a driver that won't open, with what fixes it.
 pub(super) fn unavailable(error: &anyhow::Error) -> String {
-    if error.downcast_ref::<VigemMissing>().is_some() {
+    if error.downcast_ref::<VigemMissing>().is_some()
+        || error.downcast_ref::<XinputPadMissing>().is_some()
+    {
         return unavailable_detail(
             error,
             None,
@@ -69,6 +82,10 @@ fn unavailable_detail(
     if let Some(VigemMissing(pad)) = error.downcast_ref::<VigemMissing>() {
         format!(
             "{pad} (ViGEmBus) controller unavailable ({error:#}); {IGNORED}. Rubylight doesn't install ViGEmBus: install it from github.com/nefarius/ViGEmBus/releases, or choose another controller type."
+        )
+    } else if error.downcast_ref::<XinputPadMissing>().is_some() {
+        format!(
+            "Xbox 360 (works without focus) controller unavailable ({error:#}); {IGNORED}. Run Rubylight setup again to update the gamepad driver, or choose another controller type."
         )
     } else {
         recovery::diagnosis(error, recorded, devnode, state)
@@ -191,6 +208,8 @@ pub(super) enum Backend {
     Vhf(Option<HANDLE>),
     /// ViGEmBus, only when `gamepad = vigem_x360` or `vigem_ds4` asks for it.
     Vigem(vigem::Client),
+    /// The VHF driver's pads that work without focus, each a device of its own.
+    Xinput(xinput_pad::Client),
     /// Tests: a driver whose answers are scripted, for the paths that need a
     /// real driver's failures and recovery.
     #[cfg(test)]
@@ -216,7 +235,7 @@ impl Backend {
     /// Whether the driver removes a client's pads as its handle closes, as
     /// ViGEmBus and the first-party VHF driver (`EvtFileCleanup`) do.
     pub(super) fn frees_pads_on_close(&self) -> bool {
-        matches!(self, Self::Vigem(_) | Self::Vhf(Some(_)))
+        matches!(self, Self::Vigem(_) | Self::Xinput(_) | Self::Vhf(Some(_)))
     }
     /// Returns the profiles the installed driver offers, as a bit per profile.
     pub(super) fn open(profile: u16) -> Result<(Self, u32)> {
@@ -249,15 +268,24 @@ impl Backend {
         }
         let available = u32::from_le_bytes(out[12..16].try_into().unwrap());
         if !matches!(profile, 0 | VHF_AUTO) && available & (1 << (profile - 1)) == 0 {
+            if profile == XINPUT_X360 {
+                return Err(XinputPadMissing.into());
+            }
             bail!("configured controller profile is unavailable in the installed VHF driver");
         }
         recovery::healthy();
+        if profile == XINPUT_X360 {
+            // Offered alone: every other pad of the driver stops with the focus.
+            let client = xinput_pad::Client::open(None);
+            return Ok((Self::Xinput(client), 1 << (XINPUT_X360 - 1)));
+        }
         Ok((backend, available))
     }
     pub(super) fn name(&self) -> &'static str {
         match self {
             Self::Vhf(_) => "VHF",
             Self::Vigem(_) => "ViGEmBus",
+            Self::Xinput(_) => "XInput",
             #[cfg(test)]
             Self::Fake(_) => "fake",
         }
@@ -324,6 +352,9 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.plug(slot, profile);
         }
+        if let Self::Xinput(client) = self {
+            return client.plug(slot);
+        }
         let b = plug_packet(slot, profile);
         self.ioctl_into(0x801, &b, &mut []).map_err(plug_error)?;
         Ok(())
@@ -334,6 +365,9 @@ impl Backend {
             return driver.unplug(slot);
         }
         if let Self::Vigem(client) = self {
+            return client.unplug(slot);
+        }
+        if let Self::Xinput(client) = self {
             return client.unplug(slot);
         }
         self.call_empty(0x802, &header_with_slot(12, slot))
@@ -354,6 +388,9 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.submit(slot, buttons, left, right, sticks);
         }
+        if let Self::Xinput(client) = self {
+            return client.submit(slot, buttons, left, right, sticks);
+        }
         let b = submit_packet(slot, buttons, left, right, sticks);
         self.call_empty(0x803, &b)
     }
@@ -366,6 +403,9 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.motion(slot, kind, xyz);
         }
+        if let Self::Xinput(_) = self {
+            return Ok(());
+        }
         let b = motion_packet(slot, kind, xyz);
         self.call_empty(0x806, &b)
     }
@@ -377,6 +417,9 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.touch(update.global, update.slot, update.event, update.position);
         }
+        if let Self::Xinput(_) = self {
+            return Ok(());
+        }
         self.call_empty(0x805, &update.packet)
     }
     pub(super) fn battery(&mut self, slot: u32, state: u8, percent: u8) -> Result<()> {
@@ -386,6 +429,9 @@ impl Backend {
             return Ok(());
         }
         if let Self::Vigem(client) = self {
+            return client.battery(slot, state, percent);
+        }
+        if let Self::Xinput(client) = self {
             return client.battery(slot, state, percent);
         }
         let b = battery_packet(slot, state, percent);
@@ -415,6 +461,9 @@ impl Backend {
         if let Self::Vigem(client) = self {
             return client.feedback(slot);
         }
+        if let Self::Xinput(client) = self {
+            return client.feedback(slot);
+        }
         let req = header_with_slot(12, slot);
         let mut out = [0u8; 48];
         decode_feedback_slice(self.ioctl_into(0x804, &req, &mut out).map(|n| &out[..n]))
@@ -422,12 +471,12 @@ impl Backend {
 }
 
 impl Backend {
-    /// The event a pad's pending feedback request signals; VHF has none and
-    /// is polled.
+    /// The event a pad's pending feedback request signals; the VHF driver's
+    /// pads have none and are polled.
     pub(super) fn wait_handle(&self, slot: u32) -> Option<HANDLE> {
         match self {
             Self::Vigem(client) => client.wait_handle(slot),
-            Self::Vhf(_) => None,
+            Self::Vhf(_) | Self::Xinput(_) => None,
             #[cfg(test)]
             Self::Fake(_) => None,
         }
@@ -435,7 +484,7 @@ impl Backend {
     pub(super) fn feedback_ready(&self, slot: u32) -> bool {
         match self {
             Self::Vigem(client) => client.feedback_ready(slot),
-            Self::Vhf(_) => false,
+            Self::Vhf(_) | Self::Xinput(_) => false,
             #[cfg(test)]
             Self::Fake(_) => false,
         }
@@ -452,7 +501,7 @@ impl Backend {
     pub(super) fn refresh(&mut self) -> Result<()> {
         match self {
             Self::Vigem(client) => client.refresh(),
-            Self::Vhf(_) => Ok(()),
+            Self::Vhf(_) | Self::Xinput(_) => Ok(()),
             #[cfg(test)]
             Self::Fake(_) => Ok(()),
         }
@@ -461,7 +510,7 @@ impl Backend {
     pub(super) fn motion_requests(&mut self) -> Vec<u32> {
         match self {
             Self::Vigem(client) => client.motion_requests(),
-            Self::Vhf(_) => Vec::new(),
+            Self::Vhf(_) | Self::Xinput(_) => Vec::new(),
             #[cfg(test)]
             Self::Fake(_) => Vec::new(),
         }

@@ -6,6 +6,7 @@ use super::*;
 use butterpollo_input_policy::{
     input_policy::{
         VHF_STEAM_CONTROLLER, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT, VIGEM_DS4,
+        XINPUT_X360,
     },
     steam_pad,
 };

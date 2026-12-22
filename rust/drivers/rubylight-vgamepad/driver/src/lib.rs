@@ -17,6 +17,7 @@ mod entry;
 mod keepalive;
 mod vhf;
 mod wdf;
+mod xinput;
 
 pub use entry::driver_entry;
 

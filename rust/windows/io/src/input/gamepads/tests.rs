@@ -679,12 +679,13 @@ fn prepared_vhf_xbox_counts_the_actual_profiles_for_this_launch() {
 }
 
 #[test]
-fn prepared_vhf_xbox_includes_xbox_one_and_excludes_vigem() {
-    use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VIGEM_X360};
+fn prepared_vhf_xbox_includes_xbox_one_and_the_xinput_pad_and_excludes_vigem() {
+    use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VIGEM_X360, XINPUT_X360};
     let mut pads = broken_pads();
     pads.profiles.insert(0, VHF_XBOX_ONE);
     pads.profiles.insert(1, VIGEM_X360);
-    assert_eq!(pads.vhf_xbox_pads(), 1);
+    pads.profiles.insert(2, XINPUT_X360);
+    assert_eq!(pads.vhf_xbox_pads(), 0b101);
 }
 
 #[test]
