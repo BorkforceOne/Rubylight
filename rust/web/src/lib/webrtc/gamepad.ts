@@ -16,6 +16,11 @@ export type PadMessage = { v: 2; type: string; controllerId: number; [field: str
 
 /** An unchanged state is sent again this often, as the TV app does. */
 export const KEEPALIVE_MS = 250;
+/**
+ * A pad is announced again this often. To the host that is nothing new for a pad it has, and one
+ * it had no slot for, or unplugged, gets the slot that became free.
+ */
+export const ANNOUNCE_MS = 2000;
 
 /**
  * A neutral snapshot of `pad` with every button released and every axis centred. Copies the
@@ -154,6 +159,7 @@ type KnownPad = {
   rightStickX: number;
   rightStickY: number;
   at: number;
+  announced: number;
   seen: number;
 };
 
@@ -194,6 +200,7 @@ export class Pads {
           rightStickX: 0,
           rightStickY: 0,
           at: -Infinity,
+          announced: now,
           seen: tick,
         };
         this.known.set(pad.index, known);
@@ -201,6 +208,10 @@ export class Pads {
       } else if (known.seen !== tick) {
         known.seen = tick;
         presentCount++;
+      }
+      if (now - known.announced >= ANNOUNCE_MS) {
+        control.push(connectedMessage(pad));
+        known.announced = now;
       }
       // A blurred page still announces the real pad, then emits neutral state
       // without manufacturing a second Gamepad and button array every frame.

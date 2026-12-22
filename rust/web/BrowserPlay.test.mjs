@@ -490,3 +490,15 @@ test('of two reconnect offers only the newest is answered', async () => {
     assert.deepEqual(sent.map((m) => /x-for:(\w+)/.exec(m.sdp)[1]), ['second', 'fourth'], name);
   }
 });
+
+test('a pad the PC had no room for is offered again until it has', () => {
+  const pads = new gamepad.Pads();
+  const pad = new WebIdlGamepad({ index: 1 });
+  const announced = [];
+  for (let now = 0; now <= 3 * gamepad.ANNOUNCE_MS; now += 100) {
+    for (const message of pads.poll([pad], now).control) announced.push([now, message]);
+  }
+  assert.deepEqual(announced.map(([now]) => now), [0, 2000, 4000, 6000]);
+  // Word for word the same: the host takes a different announcement for another pad.
+  for (const [, message] of announced) assert.deepEqual(message, gamepad.connectedMessage(pad));
+});
