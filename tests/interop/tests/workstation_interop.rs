@@ -2394,7 +2394,7 @@ impl OneWindow {
             let apply = |expected: Revision, item| {
                 copied = matches!(
                     item,
-                    nightjar_core::work_clipboard::Item::Text(text) if text == "still shared"
+                    nightjar_core::work_clipboard::Item::Text(ref text) if text == "still shared"
                 );
                 Ok(Revision::new(expected.get() + 1).unwrap())
             };
