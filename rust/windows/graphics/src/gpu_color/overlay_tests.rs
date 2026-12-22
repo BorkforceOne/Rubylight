@@ -258,75 +258,37 @@ fn hash(planes: &[Vec<u16>]) -> u64 {
         })
 }
 
-/// The closed outputs on main before the overlay pass, on the RX 7900 XT.
+/// The closed outputs on main before the overlay pass, on the RX 7900 XT. Every route of a
+/// layout and colour gave the same, the D3D11 pixel shaders that are gone now included.
 const CLOSED: &[(&str, u64)] = &[
-    ("Yuv420 Sdr709 D3d12", 0x613ef7fb3a26716a),
-    ("Yuv420 Sdr709 D3d11Compute", 0x613ef7fb3a26716a),
-    ("Yuv420 Sdr709 D3d11Graphics", 0x613ef7fb3a26716a),
-    ("Yuv420 Sdr709Ten D3d12", 0x490385298497f9dc),
-    ("Yuv420 Sdr709Ten D3d11Compute", 0x490385298497f9dc),
-    ("Yuv420 Sdr709Ten D3d11Graphics", 0x490385298497f9dc),
-    ("Yuv420 Bt2020 D3d12", 0x54770c899f250fad),
-    ("Yuv420 Bt2020 D3d11Compute", 0x54770c899f250fad),
-    ("Yuv420 Bt2020 D3d11Graphics", 0x54770c899f250fad),
-    ("Yuv420 Pq D3d12", 0x3f475c113a3a883a),
-    ("Yuv420 Pq D3d11Compute", 0x3f475c113a3a883a),
-    ("Yuv420 Pq D3d11Graphics", 0x3f475c113a3a883a),
-    ("Pack1 Sdr709 D3d12", 0x4cd65e90bab5e11b),
-    ("Pack1 Sdr709 D3d11Compute", 0x4cd65e90bab5e11b),
-    ("Pack1 Sdr709 D3d11Graphics", 0x4cd65e90bab5e11b),
-    ("Pack1 Sdr709Ten D3d12", 0x9700c79ca5ef4bcd),
-    ("Pack1 Sdr709Ten D3d11Compute", 0x9700c79ca5ef4bcd),
-    ("Pack1 Sdr709Ten D3d11Graphics", 0x9700c79ca5ef4bcd),
-    ("Pack1 Bt2020 D3d12", 0xf01c608656ddb354),
-    ("Pack1 Bt2020 D3d11Compute", 0xf01c608656ddb354),
-    ("Pack1 Bt2020 D3d11Graphics", 0xf01c608656ddb354),
-    ("Pack1 Pq D3d12", 0xd1ec14fe80c5ad2c),
-    ("Pack1 Pq D3d11Compute", 0xd1ec14fe80c5ad2c),
-    ("Pack1 Pq D3d11Graphics", 0xd1ec14fe80c5ad2c),
-    ("Pack2 Sdr709 D3d12", 0x9988320cacd15aca),
-    ("Pack2 Sdr709 D3d11Compute", 0x9988320cacd15aca),
-    ("Pack2 Sdr709 D3d11Graphics", 0x9988320cacd15aca),
-    ("Pack2 Sdr709Ten D3d12", 0x6b6eef343002d03a),
-    ("Pack2 Sdr709Ten D3d11Compute", 0x6b6eef343002d03a),
-    ("Pack2 Sdr709Ten D3d11Graphics", 0x6b6eef343002d03a),
-    ("Pack2 Bt2020 D3d12", 0xe3daee80a22d2125),
-    ("Pack2 Bt2020 D3d11Compute", 0xe3daee80a22d2125),
-    ("Pack2 Bt2020 D3d11Graphics", 0xe3daee80a22d2125),
-    ("Pack2 Pq D3d12", 0x94fe1d10bfa0617a),
-    ("Pack2 Pq D3d11Compute", 0x94fe1d10bfa0617a),
-    ("Pack2 Pq D3d11Graphics", 0x94fe1d10bfa0617a),
-    ("Pyro420 Sdr709 D3d12", 0x979514d0449e42b5),
-    ("Pyro420 Sdr709 D3d11Compute", 0x979514d0449e42b5),
-    ("Pyro420 Sdr709 D3d11Graphics", 0x979514d0449e42b5),
-    ("Pyro420 Sdr709Ten D3d12", 0x9788587fff49e472),
-    ("Pyro420 Sdr709Ten D3d11Compute", 0x9788587fff49e472),
-    ("Pyro420 Sdr709Ten D3d11Graphics", 0x9788587fff49e472),
-    ("Pyro420 Bt2020 D3d12", 0x55df61fe93f43e0e),
-    ("Pyro420 Bt2020 D3d11Compute", 0x55df61fe93f43e0e),
-    ("Pyro420 Bt2020 D3d11Graphics", 0x55df61fe93f43e0e),
-    ("Pyro420 Pq D3d12", 0x311c5402bd4b97ce),
-    ("Pyro420 Pq D3d11Compute", 0x311c5402bd4b97ce),
-    ("Pyro420 Pq D3d11Graphics", 0x311c5402bd4b97ce),
-    ("Pyro444 Sdr709 D3d12", 0xae4993199093dfe3),
-    ("Pyro444 Sdr709 D3d11Graphics", 0xae4993199093dfe3),
-    ("Pyro444 Sdr709 D3d11Separate", 0xae4993199093dfe3),
-    ("Pyro444 Sdr709Ten D3d12", 0xa975671f67ef7caf),
-    ("Pyro444 Sdr709Ten D3d11Graphics", 0xa975671f67ef7caf),
-    ("Pyro444 Sdr709Ten D3d11Separate", 0xa975671f67ef7caf),
-    ("Pyro444 Bt2020 D3d12", 0x29861df1388b0284),
-    ("Pyro444 Bt2020 D3d11Graphics", 0x29861df1388b0284),
-    ("Pyro444 Bt2020 D3d11Separate", 0x29861df1388b0284),
-    ("Pyro444 Pq D3d12", 0x94d47ec81312617b),
-    ("Pyro444 Pq D3d11Graphics", 0x94d47ec81312617b),
-    ("Pyro444 Pq D3d11Separate", 0x94d47ec81312617b),
+    ("Yuv420 Sdr709", 0x613ef7fb3a26716a),
+    ("Yuv420 Sdr709Ten", 0x490385298497f9dc),
+    ("Yuv420 Bt2020", 0x54770c899f250fad),
+    ("Yuv420 Pq", 0x3f475c113a3a883a),
+    ("Pack1 Sdr709", 0x4cd65e90bab5e11b),
+    ("Pack1 Sdr709Ten", 0x9700c79ca5ef4bcd),
+    ("Pack1 Bt2020", 0xf01c608656ddb354),
+    ("Pack1 Pq", 0xd1ec14fe80c5ad2c),
+    ("Pack2 Sdr709", 0x9988320cacd15aca),
+    ("Pack2 Sdr709Ten", 0x6b6eef343002d03a),
+    ("Pack2 Bt2020", 0xe3daee80a22d2125),
+    ("Pack2 Pq", 0x94fe1d10bfa0617a),
+    ("Pyro420 Sdr709", 0x979514d0449e42b5),
+    ("Pyro420 Sdr709Ten", 0x9788587fff49e472),
+    ("Pyro420 Bt2020", 0x55df61fe93f43e0e),
+    ("Pyro420 Pq", 0x311c5402bd4b97ce),
+    ("Pyro444 Sdr709", 0xae4993199093dfe3),
+    ("Pyro444 Sdr709Ten", 0xa975671f67ef7caf),
+    ("Pyro444 Bt2020", 0x29861df1388b0284),
+    ("Pyro444 Pq", 0x94d47ec81312617b),
 ];
 
 #[test]
 #[ignore = "requires D3D11 video UAVs and D3D12 compute"]
 fn overlay_closed_outputs_match_their_fixture_hashes() -> Result<()> {
     let mut rig = Rig::new()?;
-    let mut actual = Vec::new();
+    let mut wrong = String::new();
+    let mut seen = std::collections::BTreeSet::new();
     // HLG has no hashes recorded on a GPU yet; the reference test covers it.
     for (kind, colour, route) in cases().into_iter().filter(|c| c.1 != Colour::Hlg) {
         let planes = rig.convert(kind, colour, route, None)?;
@@ -336,19 +298,17 @@ fn overlay_closed_outputs_match_their_fixture_hashes() -> Result<()> {
             rig.convert(kind, colour, route, None)?,
             "{kind:?} {colour:?} {route:?}"
         );
-        actual.push((format!("{kind:?} {colour:?} {route:?}"), hash(&planes)));
+        let (label, hash) = (format!("{kind:?} {colour:?}"), hash(&planes));
+        if !CLOSED.contains(&(label.as_str(), hash)) {
+            wrong += &format!("    (\"{label}\", {hash:#018x}), // {route:?}\n");
+        }
+        seen.insert(label);
     }
-    let table: String = actual
-        .iter()
-        .map(|(label, hash)| format!("    (\"{label}\", {hash:#018x}),\n"))
-        .collect();
     assert!(
-        actual
-            .iter()
-            .map(|(label, hash)| (label.as_str(), *hash))
-            .eq(CLOSED.iter().copied()),
-        "closed outputs differ from the fixture; they hash to:\n{table}"
+        wrong.is_empty(),
+        "closed outputs differ from the fixture; they hash to:\n{wrong}"
     );
+    assert_eq!(seen.len(), CLOSED.len());
     Ok(())
 }
 
