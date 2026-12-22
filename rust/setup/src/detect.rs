@@ -144,8 +144,8 @@ pub struct Found {
     pub vibepollo_entries: Vec<Product>,
     /// The folder of a Rust host the service already runs, if any.
     pub service_install: Option<PathBuf>,
-    /// Why the installed Rubylight cannot stay in its folder, which then
-    /// moves (install::unrepairable).
+    /// The link that keeps setup from updating the installed Rubylight in its
+    /// folder, so that it moves (install::unrepairable).
     pub relocate: Option<String>,
     /// The service Rubylight runs or would run as ([`service`]).
     pub service: &'static str,
@@ -216,6 +216,11 @@ impl Found {
         self.service_install
             .as_deref()
             .or_else(|| self.butterpollo.as_ref()?.location.as_deref())
+    }
+    /// Whether a Rubylight is installed, by its service or its Apps entry, which only an
+    /// administrator can make: the settings folder is its own then, whoever may change it.
+    pub fn installed(&self) -> bool {
+        self.service_install.is_some() || self.butterpollo.is_some()
     }
     pub fn check_version(&self) -> anyhow::Result<()> {
         if let Some(product) = &self.butterpollo {
@@ -523,7 +528,10 @@ pub fn scan() -> Found {
     found.relocate = found
         .current()
         .and_then(crate::install::unrepairable)
-        .map(|reason| format!("{reason:#}"));
+        .map(|reason| match reason.downcast_ref() {
+            Some(crate::system::Untrusted::Link(link)) => link.why(),
+            _ => format!("{reason:#}"),
+        });
     found
 }
 /// Where a new installation goes.
@@ -534,10 +542,17 @@ pub fn default_folder() -> PathBuf {
 pub fn install_dir(found: &Found, requested: Option<PathBuf>) -> PathBuf {
     // The running service's folder first: setup updates it in place, unless
     // it has to move.
+    let current = found.current();
     requested
+        .map(|folder| {
+            if current.is_some_and(|current| same_folder(current, &folder)) {
+                folder
+            } else {
+                chosen_folder(&folder)
+            }
+        })
         .or_else(|| {
-            found
-                .current()
+            current
                 .filter(|_| found.relocate.is_none())
                 .map(Path::to_path_buf)
         })
@@ -554,15 +569,25 @@ fn same_folder(a: &Path, b: &Path) -> bool {
         .ok()
         .is_some_and(|a| b.canonicalize().ok() == Some(a))
 }
-/// The folder to install into when the user picked `picked`: the folder
-/// itself when it is empty or holds Rubylight, else a Rubylight folder in it,
-/// so that picking D:\ or D:\Games never fills or locks down that folder.
+/// Whether `folder` is Rubylight's by its name, today's or the one before rc.30.
+pub(crate) fn named_for_rubylight(folder: &Path) -> bool {
+    folder.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("Rubylight") || name.eq_ignore_ascii_case("Butterpollo")
+    })
+}
+/// The folder to install into when the user picked `picked`, in the window or
+/// with --install-dir: the folder itself when it is empty, holds Rubylight or
+/// is named for it, else a Rubylight folder in it, so that picking D:\ or
+/// D:\Games never fills or locks down that folder.
 pub fn chosen_folder(picked: &std::path::Path) -> PathBuf {
-    let usable = picked.parent().is_some()
-        && match std::fs::read_dir(picked) {
-            Ok(mut entries) => entries.next().is_none() || picked.join("manifest.json").is_file(),
-            Err(_) => !picked.exists(),
-        };
+    let usable = named_for_rubylight(picked)
+        || picked.parent().is_some()
+            && match std::fs::read_dir(picked) {
+                Ok(mut entries) => {
+                    entries.next().is_none() || picked.join("manifest.json").is_file()
+                }
+                Err(_) => !picked.exists(),
+            };
     if usable {
         picked.to_path_buf()
     } else {
@@ -623,8 +648,7 @@ pub fn summary(
     } else if found.service_install.is_some() {
         lines.push("The Rubylight host already running as a service will be updated.".to_owned());
     }
-    if let (Some(current), Some(_)) = (found.current(), &found.relocate) {
-        let why = "its service runs as SYSTEM, and users other than administrators could change that folder";
+    if let (Some(current), Some(why)) = (found.current(), &found.relocate) {
         lines.push(if same_folder(current, install) {
             format!(
                 "Rubylight cannot stay in {}: {why}. Choose another folder.",

@@ -573,7 +573,7 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let gamepad_link = install.join("drivers").join("rubylight-gamepad");
     make_junction(&gamepad_link, &outside)?;
     let error = verify_drivers_tree(&install).unwrap_err();
-    assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+    assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
     std::fs::remove_dir(&gamepad_link)?;
     verify_drivers_tree(&install)?;
 
@@ -582,14 +582,14 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let drivers_link = install.join("drivers");
     make_junction(&drivers_link, &outside)?;
     let error = verify_drivers_tree(&install).unwrap_err();
-    assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+    assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
     std::fs::remove_dir(&drivers_link)?;
 
     // A junction as install itself is refused.
     let install_link = root.path().join("InstallLink");
     make_junction(&install_link, &outside)?;
     let error = verify_drivers_tree(&install_link).unwrap_err();
-    assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+    assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
     std::fs::remove_dir(&install_link)?;
 
     // Verify repair_drivers_in runs prepare_install and verify_drivers_tree before scripts.

@@ -8,6 +8,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -33,7 +34,7 @@ pub(super) fn create_install(install: &Path) -> Result<bool> {
         system::create_restricted(&dir, true)
             .with_context(|| format!("creating {}", dir.display()))?;
     }
-    secure_install(install)?;
+    system::unless_linked(install, secure_install(install))?;
     Ok(created)
 }
 /// Setup's staging folder, inside the installation folder: the package of a
@@ -55,7 +56,8 @@ pub(crate) fn prepare_staging_root(install: &Path) -> Result<PathBuf> {
         Err(error) => return Err(error.into()),
         Ok(_) => {}
     }
-    system::restrict(&root, false).with_context(|| format!("securing {}", root.display()))?;
+    system::unlinked(&root)?;
+    system::unless_linked(&root, system::restrict(&root, false))?;
     Ok(root)
 }
 /// The staged package of a full installation. Dropping it deletes the
@@ -115,7 +117,7 @@ pub(super) fn prepare_staging(install: &Path, created: bool) -> Result<Staging> 
     std::fs::create_dir(staging.path())?;
     // The staged host runs elevated (settings import) and loads DLLs from its
     // own folder: lock the folder down before anything lands in it.
-    system::restrict(staging.path(), false)?;
+    system::unless_linked(staging.path(), system::restrict(staging.path(), false))?;
     Ok(staging)
 }
 /// Unpack and verify the package in `install`'s staging folder.
@@ -371,8 +373,70 @@ pub(crate) fn register(install: &Path, entries: &[payload::Entry]) -> Result<()>
 }
 /// The service runs as SYSTEM from the install folder. Program Files lets
 /// only administrators change it; a folder elsewhere (D:\Rubylight) would
-/// let any user replace its programs, so it gets the same rights.
+/// let any user replace its programs, so it gets the same rights. Of a folder
+/// that also holds other files, only Rubylight's own get them.
 pub(crate) fn secure_install(install: &Path) -> Result<()> {
-    system::restrict(install, true)?;
-    system::inherit_contents(install, &[])
+    let own = own_entries(install);
+    if own.first().map(PathBuf::as_path) != Some(install) {
+        line(format!(
+            "note: {} also holds other files, so only Rubylight's own in it are restricted",
+            install.display()
+        ));
+    }
+    let mut failed = None;
+    for entry in own {
+        let locked = system::restrict(&entry, true).and_then(|()| {
+            if entry.is_dir() {
+                system::inherit_contents(&entry, &[])
+            } else {
+                Ok(())
+            }
+        });
+        system::go_on(&mut failed, locked)?;
+    }
+    failed.map_or(Ok(()), Err)
+}
+/// The names a package puts directly into the installation folder.
+fn top_names(entries: &[payload::Entry]) -> BTreeSet<String> {
+    entries
+        .iter()
+        .filter_map(|entry| Path::new(&entry.path).components().next())
+        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+/// Refuses a link where the package puts something: in a folder that also holds other files, a name
+/// new in this version was not looked at before ([`own_entries`]).
+pub(crate) fn unlinked_names(install: &Path, entries: &[payload::Entry]) -> Result<()> {
+    top_names(entries)
+        .iter()
+        .try_for_each(|name| system::unlinked(&install.join(name)))
+}
+/// What is Rubylight's of its installation folder: the folder itself, or, in
+/// one that also holds other files (somebody installed straight into
+/// D:\Games), only its own files and folders directly in it. Setup checks and
+/// restricts nothing else there. A folder named Rubylight is always its own:
+/// one more file in it must not leave the programs SYSTEM runs open.
+pub(crate) fn own_entries(install: &Path) -> Vec<PathBuf> {
+    let whole = || vec![install.to_path_buf()];
+    if detect::named_for_rubylight(install) {
+        return whole();
+    }
+    // Also in a folder administrators may not open: what else is in it decides.
+    let _privileges = system::ScopedPrivileges::acquire();
+    let Ok(entries) = std::fs::read_dir(install) else {
+        return whole();
+    };
+    let shipped = top_names(&payload::manifest(install).unwrap_or_default());
+    let own = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = name.to_ascii_lowercase();
+        // `update_files` and `pending_renames` leave the last two.
+        [".staging", "drivers", "manifest.json", "uninstall.exe"].contains(&name.as_str())
+            || name.starts_with(".butterpollo-new-")
+            || name.starts_with(".butterpollo-old-")
+            || shipped.contains(&name)
+    };
+    let (own, others): (Vec<_>, Vec<_>) =
+        entries.flatten().map(|entry| entry.path()).partition(own);
+    if others.is_empty() { whole() } else { own }
 }

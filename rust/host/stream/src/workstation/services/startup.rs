@@ -29,10 +29,11 @@ const PORT_TAKEN: &str =
     "The configured Work TLS port is unavailable. Choose a free port in Setup.";
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
-const ACL: &str = "Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.";
+const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";
+const NOTHING_OPENS: &str = "Work can't open any approved application. Either the files were moved, or Windows does not let Work open them. Check the approved applications in Setup.";
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
@@ -72,7 +73,7 @@ pub enum StartupBlocker {
 pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     match readiness(path) {
         DISABLED | CHECKING | READY | APPS_READY => None,
-        CONFIG | PORT_OVERLAP | PORT_TAKEN => Some(StartupBlocker::Setup),
+        CONFIG | NOTHING_OPENS | PORT_OVERLAP | PORT_TAKEN => Some(StartupBlocker::Setup),
         CLIPBOARD_HISTORY | CLIPBOARD_ROAMING | CLIPBOARD_PRIVACY => {
             Some(StartupBlocker::Clipboard)
         }
@@ -103,7 +104,7 @@ fn measurement_reason(
         Some(RefusalReason::ChildAudio) => CHILD_AUDIO,
         Some(RefusalReason::ChildMicrophone) => CHILD_MICROPHONE,
         Some(RefusalReason::ChildDesktop) => CHILD_DESKTOP,
-        Some(RefusalReason::WorkerCheck) | None => MEASURE,
+        Some(RefusalReason::WorkerCheck | RefusalReason::Application) | None => MEASURE,
     }
 }
 static STATUS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> = LazyLock::new(Default::default);
@@ -145,6 +146,8 @@ pub(crate) struct Setup {
     /// The PC a test stands on instead of this one.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
+    /// The names of the approved applications the last start went on without.
+    left_out: Mutex<Vec<String>>,
 }
 
 impl Setup {
@@ -183,7 +186,7 @@ pub fn cleanup_pending(h: &Shared) -> bool {
 pub(crate) fn set_cleanup_pending_for_test(path: &Path, pending: bool) {
     report(path, if pending { RECOVER } else { DISABLED });
 }
-pub fn setup_state(h: &Shared) -> (&'static str, &'static str) {
+pub fn setup_state(h: &Shared) -> (&'static str, String) {
     let message = readiness(&h.directory);
     let state = match message {
         CHECKING => "checking",
@@ -192,7 +195,16 @@ pub fn setup_state(h: &Shared) -> (&'static str, &'static str) {
         SIGN_OUT => "needs_sign_out",
         _ => "blocked",
     };
-    (state, message)
+    let names = h.work_setup.left_out.lock().unwrap().join(", ");
+    if state == "ready" && !names.is_empty() {
+        return (
+            state,
+            format!(
+                "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup."
+            ),
+        );
+    }
+    (state, message.into())
 }
 
 pub fn provisioning_revision(h: &Shared) -> u64 {
@@ -674,19 +686,25 @@ fn install(
     workstation::rdp::check().map_err(|error| refused_check("rdp_err", &error, LISTENER))?;
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
     let video = Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2);
-    let initial = policy.applications.first().map_or(0, |a| a.id);
+    let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
     let mut images = vec![];
     for app in &policy.applications {
-        let image = pin_application(&app.path)?;
+        // One that is gone must not take the others with it.
+        let Ok(image) = pin_application(&app.path) else {
+            continue;
+        };
         images.push(ApprovedApplication::new(app.id, image, &video, &config).map_err(|_| CONFIG)?);
         apps.insert(app.id, Default::default());
+    }
+    if images.is_empty() && needs_one {
+        return Err(NOTHING_OPENS.into());
     }
     let mut services = provider(
         Arc::downgrade(h),
         policy.playback,
         policy.microphone,
-        initial,
+        images.first().map_or(0, ApprovedApplication::id),
         apps,
         browser,
     );
@@ -701,9 +719,8 @@ fn install(
             .selected
             .store(services.desktop_id, Ordering::Release);
     }
-    let services = Arc::new(services);
     if cleanup_pending_at(&h.directory) {
-        clear_note(&h.directory, &*services).map_err(|_| RECOVER)?;
+        clear_note(&h.directory, &services).map_err(|_| RECOVER)?;
     }
     let mut journal = RecoveryJournalV2::open(&h.directory).map_err(|_| RECOVER)?;
     let mut check = provisioned_desktop(
@@ -719,16 +736,29 @@ fn install(
     }
     journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
     let proof = measure(&mut check, &services);
+    let unopened = check.unopened_applications().to_vec();
     let closed = check.end(1);
     drop(check);
     // Always perform the independent ownership check, even on a failed
     // helper acknowledgement. An uncertain desktop remains journalled.
-    let restored = journal.unwind(0, &*services);
+    let restored = journal.unwind(0, &services);
     let proof = measurement_result(proof, closed.is_ok(), restored.is_ok())?;
     policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup.")?;
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED.into());
     }
+    images.retain(|image| !unopened.contains(&image.id()));
+    if images.is_empty() && needs_one {
+        return Err(NOTHING_OPENS.into());
+    }
+    services.apps.retain(|id, _| !unopened.contains(id));
+    services.initial = images.first().map_or(0, ApprovedApplication::id);
+    *h.work_setup.left_out.lock().unwrap() = policy
+        .applications
+        .iter()
+        .filter(|app| !services.apps.contains_key(&app.id))
+        .map(|app| app.name.clone())
+        .collect();
     // The game's sound needs the same isolated output, just measured.
     if policy.background_games
         && policy.playback
@@ -737,7 +767,15 @@ fn install(
         let _ = services.games.set(games);
     }
     let socket = TcpListener::bind((bind, policy.port)).map_err(|_| PORT_TAKEN)?;
-    WorkstationRuntime::register(h, &proof, services, socket, SignIn::Automatic, images).map_err(
+    WorkstationRuntime::register(
+        h,
+        &proof,
+        Arc::new(services),
+        socket,
+        SignIn::Automatic,
+        images,
+    )
+    .map_err(
         |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
     )?;
     Ok(())
@@ -1502,5 +1540,20 @@ mod tests {
         std::fs::write(&journal_path, b"{not-valid-json").unwrap();
         assert!(cleanup_pending_at(&host.directory));
         assert!(host.workstation_busy());
+    }
+
+    /// Rubylight#341: one application Windows does not let Work open stopped all of Work,
+    /// and nothing said which.
+    #[test]
+    fn a_ready_work_names_the_applications_it_goes_on_without() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        report(&host.directory, READY);
+        assert_eq!(setup_state(host), ("ready", READY.to_owned()));
+        *host.work_setup.left_out.lock().unwrap() = vec!["Mail".into(), "Notes".into()];
+        let (state, message) = setup_state(host);
+        assert!(state == "ready" && message.contains("can't open Mail, Notes."));
+        report(&host.directory, MEASURE);
+        assert_eq!(setup_state(host), ("blocked", MEASURE.to_owned()));
     }
 }

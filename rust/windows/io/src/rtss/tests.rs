@@ -618,9 +618,12 @@ fn reparse_point_root_and_profiles_junctions_are_rejected_without_writing() -> R
 
 #[test]
 fn trusted_windows_program_files_and_system_dll_pass_pinned_validation() -> Result<()> {
-    // Standard RTSS parent directories C:\ and C:\Program Files (x86) are
-    // TrustedInstaller/Administrators-only and must pass validation.
-    for path in [Path::new(r"C:\"), Path::new(r"C:\Program Files (x86)")] {
+    // Program Files is TrustedInstaller/Administrators-only and must pass validation as RTSS's
+    // own folder. C:\ above it is only checked for links: anyone may be able to change it (#331).
+    for path in [
+        Path::new(r"C:\Program Files"),
+        Path::new(r"C:\Program Files (x86)"),
+    ] {
         if path.is_dir() {
             trust::pin_root(path, TrustMode::AdministratorsOnly)?;
         }
@@ -666,7 +669,7 @@ fn unc_and_device_paths_are_rejected_before_opening_handles() {
 }
 
 #[test]
-fn trust_check_accepts_program_files_and_validates_second_drive_roots() {
+fn only_rtss_own_folder_must_be_administrators_alone() {
     use butterpollo_session::acl::{ADMINISTRATORS, Security};
     let admin = || Security {
         link: false,
@@ -683,81 +686,36 @@ fn trust_check_accepts_program_files_and_validates_second_drive_roots() {
         ],
     };
 
-    // System drive Program Files chain: every ancestor and RTSS root passes Admin-only check.
-    let c_drive = Path::new(r"C:\");
-    let c_pf = Path::new(r"C:\Program Files (x86)");
-    let c_rtss = Path::new(r"C:\Program Files (x86)\RivaTuner Statistics Server");
-    let (a, b, c) = (admin(), admin(), admin());
-    trust::check_chain(
-        c_rtss,
-        &[(c_drive, &a), (c_pf, &b), (c_rtss, &c)],
-        Some(b'C'),
-        TrustMode::AdministratorsOnly,
-    )
-    .unwrap();
-
-    // User-writable ancestor on system drive (outside Program Files) is still rejected.
-    let err = trust::check_chain(
-        Path::new(r"C:\Games\RTSS"),
-        &[
-            (c_drive, &a),
-            (Path::new(r"C:\Games"), &user_writable),
-            (Path::new(r"C:\Games\RTSS"), &c),
-        ],
-        Some(b'C'),
-        TrustMode::AdministratorsOnly,
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains(r"C:\Games"), "{err:#}");
-
-    // Second drive: D:\ and D:\Apps may have user/Authenticated Users permissions, so an
-    // Admin-only RTSS folder and binaries on D:\ pass once links are ruled out.
-    let d_drive = Path::new(r"D:\");
-    let d_apps = Path::new(r"D:\Apps");
-    let d_rtss = Path::new(r"D:\Apps\RivaTuner Statistics Server");
-    trust::check_chain(
-        d_rtss,
-        &[
-            (d_drive, &user_writable),
-            (d_apps, &user_writable),
-            (d_rtss, &c),
-        ],
-        Some(b'C'),
-        TrustMode::AdministratorsOnly,
-    )
-    .unwrap();
-
-    // A reparse-point ancestor or user-writable RTSS root on the second drive is still rejected
-    // with a message naming the folder and offending account.
     let link = Security {
         link: true,
         ..admin()
     };
-    let err = trust::check_chain(
-        d_rtss,
-        &[(d_drive, &user_writable), (d_apps, &link), (d_rtss, &c)],
-        Some(b'C'),
-        TrustMode::AdministratorsOnly,
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("link"), "{err:#}");
-    let err = trust::check_chain(
-        d_rtss,
-        &[
-            (d_drive, &user_writable),
-            (d_apps, &user_writable),
-            (d_rtss, &user_writable),
-        ],
-        Some(b'C'),
-        TrustMode::AdministratorsOnly,
-    )
-    .unwrap_err();
-    let msg = err.to_string();
-    assert!(
-        msg.contains(r"D:\Apps\RivaTuner Statistics Server"),
-        "{msg}"
-    );
-    assert!(msg.contains("Program Files"), "{msg}");
+    let ours = admin();
+    let admins = TrustMode::AdministratorsOnly;
+    for (drive, above, root) in [
+        (
+            r"C:\",
+            r"C:\Program Files (x86)",
+            r"C:\Program Files (x86)\RivaTuner Statistics Server",
+        ),
+        (r"D:\", r"D:\Apps", r"D:\Apps\RivaTuner Statistics Server"),
+    ] {
+        let [drive, above, root] = [drive, above, root].map(Path::new);
+        // #331: anyone may change the drive or the folder above.
+        for open in [&ours, &user_writable] {
+            let chain = [(drive, open), (above, open), (root, &ours)];
+            trust::check_chain(&chain, admins).unwrap();
+        }
+        // A link on the way, or RTSS's own folder open to users, is still refused, and says
+        // which folder and what helps.
+        let chain = [(drive, &ours), (above, &link), (root, &ours)];
+        let error = trust::check_chain(&chain, admins).unwrap_err();
+        assert!(error.to_string().contains("link"), "{error:#}");
+        let chain = [(drive, &ours), (above, &ours), (root, &user_writable)];
+        let error = trust::check_chain(&chain, admins).unwrap_err().to_string();
+        assert!(error.contains(&root.display().to_string()), "{error}");
+        assert!(error.contains("Program Files"), "{error}");
+    }
 }
 
 #[test]

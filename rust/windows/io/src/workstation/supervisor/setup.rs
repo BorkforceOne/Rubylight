@@ -55,7 +55,7 @@ pub fn policy_exists(path: &Path) -> Result<bool> {
 }
 
 /// Keep the directory fixed until the caller finishes loading or saving.
-/// The file is checked separately, since it can have a protected DACL.
+/// The file is checked separately: neither may be a link or another name.
 pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
     // Use the host identity, never the interactive user's share token.
     let mut pins = if directory {
@@ -84,6 +84,19 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
     if !directory {
         super::share::regular(&file)?;
     }
+    // Setup and its repair take the profile back. Until then that is no reason to keep Work closed
+    // (#331).
+    if administrators_alone(&file).is_err() {
+        tracing::warn!(
+            "{} may be changed by others than SYSTEM and Administrators",
+            path.display()
+        );
+    }
+    pins.push(file);
+    Ok(pins)
+}
+/// Whether SYSTEM or Administrators own `file` and nobody else may change it.
+fn administrators_alone(file: &File) -> Result<()> {
     let mut owner = PSID::default();
     let mut acl = std::ptr::null_mut();
     let mut sd = Descriptor(PSECURITY_DESCRIPTOR::default());
@@ -127,8 +140,7 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
             }
         }
     }
-    pins.push(file);
-    Ok(pins)
+    Ok(())
 }
 
 pub fn enable_children() -> Result<()> {

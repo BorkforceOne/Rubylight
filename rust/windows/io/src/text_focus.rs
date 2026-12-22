@@ -24,14 +24,14 @@ use windows::Win32::{
     },
     UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-        PostThreadMessageW, WM_APP, WM_QUIT,
+        PostThreadMessageW, WM_APP, WM_QUIT, WM_TIMER,
     },
 };
 
 mod element;
 mod watcher;
 
-use watcher::Watcher;
+use watcher::{Report, Watcher, window_in_front};
 
 /// The focus moved.
 const WAKE_FOCUS: u32 = WM_APP + 1;
@@ -52,6 +52,16 @@ static LINGERING: Mutex<usize> = Mutex::new(0);
 static ENDED: Condvar = Condvar::new();
 #[cfg(test)]
 static SPAWNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// What `prepare` of [`FocusWatch::start_with_prepare`] knows of the focused field's place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Nobody asked for it, or there is no field.
+    Unwanted,
+    /// The field is not on the streamed screen, or not yet.
+    Unknown,
+    Known,
+}
 
 /// Watches the focus until dropped, one thread for the watcher's whole life: the client's
 /// toggles pause and resume it ([`FocusWatch::set`]). Neither starting, setting nor
@@ -106,16 +116,18 @@ impl FocusWatch {
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        Self::start_with_prepare(max_text, |_| {}, report, failed)
+        Self::start_with_prepare(max_text, |_| Place::Unwanted, report, failed)
     }
 
     /// Like [`Self::start`], running `prepare` on the watcher thread outside the control lock
     /// before delivering each focus snapshot to `report` under the control lock. Slow host
     /// lookups (such as display bounds enumeration) stay out of `prepare`'s lock-free phase so
-    /// [`Self::set`] and [`Drop`] never wait on them.
+    /// [`Self::set`] and [`Drop`] never wait on them. A field whose place `prepare` calls
+    /// [`Place::Unknown`] is reported a moment later, with its place if it has one by then;
+    /// one whose window is dragged is reported again, unless it is [`Place::Unwanted`].
     pub fn start_with_prepare(
         max_text: usize,
-        prepare: impl Fn(&mut Option<Focused>) + Send + 'static,
+        prepare: impl Fn(&mut Option<Focused>) -> Place + Send + 'static,
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
@@ -228,6 +240,8 @@ struct Wakes {
     focus: bool,
     text: bool,
     set: bool,
+    /// Time to look where the field is ([`Watcher::look`]).
+    look: bool,
 }
 
 /// Wait for one message and coalesce the queued wakes. None ends the watch.
@@ -253,6 +267,8 @@ fn next_wakes(control: &Control) -> Option<Wakes> {
                 WAKE_FOCUS => wakes.focus = true,
                 WAKE_TEXT => wakes.text = true,
                 WAKE_SET => wakes.set = true,
+                // The watcher's own timer; COM's belong to its window.
+                WM_TIMER if message.hwnd.is_invalid() => wakes.look = true,
                 _ => {
                     DispatchMessageW(&message);
                 }
@@ -265,7 +281,7 @@ fn next_wakes(control: &Control) -> Option<Wakes> {
 }
 
 unsafe fn run(
-    prepare: &dyn Fn(&mut Option<Focused>),
+    prepare: &dyn Fn(&mut Option<Focused>) -> Place,
     report: &dyn Fn(Option<Focused>),
     failed: &dyn Fn(anyhow::Error),
     control: &Control,
@@ -290,20 +306,24 @@ unsafe fn run(
         // `prepare` runs outside `control.state()` so slow lookups never block control-thread
         // `set()` or `Drop`. The lock is still taken around `report` so a stopped or paused
         // watcher never reports after `set(Watch::Off)` or `Drop` returns.
-        let report = |mut focused: Option<Focused>| {
+        let report = |mut focused: Option<Focused>, placeless: bool| {
             {
                 let state = control.state();
                 if state.stop || state.watch == Watch::Off {
-                    return;
+                    return Place::Unwanted;
                 }
             }
-            prepare(&mut focused);
+            let place = prepare(&mut focused);
+            if place == Place::Unknown && !placeless {
+                return place;
+            }
             let state = control.state();
             if !state.stop && state.watch != Watch::Off {
                 report(focused);
             }
+            place
         };
-        let report: &dyn Fn(Option<Focused>) = &report;
+        let report: &Report<'_> = &report;
         let result = Watcher::new(GetCurrentThreadId()).map(|mut watcher| {
             let watch = control.state().watch;
             if let Err(error) = watcher.apply(watch, report) {
@@ -319,6 +339,8 @@ unsafe fn run(
                     watcher.focus_moved(report);
                 } else if wakes.text {
                     watcher.text_changed(report);
+                } else if wakes.look {
+                    watcher.look(window_in_front(), report);
                 }
             }
             watcher.stop();

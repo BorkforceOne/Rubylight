@@ -3,11 +3,11 @@
 //! RTSS runs elevated and the Windows service loads `RTSSHooks64.dll` as SYSTEM and writes
 //! `Profiles\Global` as SYSTEM. Every directory from the drive root down to the RTSS folder,
 //! its executables/DLLs, and its `Profiles\Global` file are opened without following reparse
-//! points, verified by handle (`GetFinalPathNameByHandleW`, owner, and DACL), and held open
-//! while used.
+//! points, verified by handle (`GetFinalPathNameByHandleW`, and from the RTSS folder on owner
+//! and DACL), and held open while used.
 
 use anyhow::{Context, Result, bail, ensure};
-use butterpollo_session::acl::{ADMINISTRATORS, Rights, Security, grants_alone};
+use butterpollo_session::acl::{ADMINISTRATORS, Security, grants_alone};
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
@@ -103,31 +103,15 @@ pub(super) fn disk_drive_letter(path: &Path) -> Option<u8> {
     }
 }
 
-fn system_drive_letter() -> Option<u8> {
-    std::env::var_os("SystemDrive")
-        .and_then(|v| v.to_str()?.as_bytes().first().copied())
-        .map(|b| b.to_ascii_uppercase())
-}
-
-/// Effective validation mode for an ancestor in `root`'s chain: on a secondary (non-system) drive,
-/// parent directories strictly above `root` often grant Authenticated Users or the user owner
-/// rights by Windows default, so those ancestors only enforce non-reparse (`ReparseOnly`) while
-/// `root` itself, `Profiles`, `Global`, and every executable/DLL still require `mode`.
-pub(super) fn ancestor_mode(
-    root: &Path,
-    dir: &Path,
-    is_root: bool,
-    system_drive: Option<u8>,
-    mode: TrustMode,
-) -> TrustMode {
-    if mode == TrustMode::AdministratorsOnly
-        && !is_root
-        && system_drive.is_some_and(|sys| disk_drive_letter(root).is_some_and(|d| d != sys))
-    {
-        return TrustMode::ReparseOnly;
+/// What is asked of a directory in the chain down to RTSS's own folder (`is_root`). Who may change
+/// the ones above it is no reason to refuse RTSS (#331: `C:\` itself is open to users on some PCs);
+/// they are held open, so nobody swaps one while RTSS's files are used.
+pub(super) fn ancestor_mode(is_root: bool, mode: TrustMode) -> TrustMode {
+    if is_root {
+        mode
+    } else {
+        TrustMode::ReparseOnly
     }
-    let _ = dir;
-    mode
 }
 
 /// Pure verdict matching `acl::security_verdict` for RTSS trust checks, listing all non-admin
@@ -161,27 +145,18 @@ pub(super) fn check_security(path: &Path, security: &Security, mode: TrustMode) 
     Ok(())
 }
 
-/// Pure verdict over a whole ancestor chain for `root` given `system_drive`.
+/// Pure verdict over a whole ancestor chain, RTSS's own folder last.
 #[cfg(test)]
-pub(super) fn check_chain(
-    root: &Path,
-    chain: &[(&Path, &Security)],
-    system_drive: Option<u8>,
-    mode: TrustMode,
-) -> Result<()> {
+pub(super) fn check_chain(chain: &[(&Path, &Security)], mode: TrustMode) -> Result<()> {
     for (index, &(dir, security)) in chain.iter().enumerate() {
         let is_root = index + 1 == chain.len();
-        check_security(
-            dir,
-            security,
-            ancestor_mode(root, dir, is_root, system_drive, mode),
-        )?;
+        check_security(dir, security, ancestor_mode(is_root, mode))?;
     }
     Ok(())
 }
 
 /// Inspect an already-open handle for reparse points and (under `AdministratorsOnly`) owner/DACL.
-fn verify_handle(file: &File, path: &Path, rights: Rights, mode: TrustMode) -> Result<()> {
+fn verify_handle(file: &File, path: &Path, mode: TrustMode) -> Result<()> {
     let attrs = file
         .metadata()
         .with_context(|| format!("reading metadata of {}", path.display()))?
@@ -195,12 +170,8 @@ fn verify_handle(file: &File, path: &Path, rights: Rights, mode: TrustMode) -> R
     }
     let owner = crate::process::open_file_owner(file)
         .with_context(|| format!("reading owner of {}", path.display()))?;
-    let writers = match rights {
-        Rights::Change => crate::process::open_file_writers(file),
-        Rights::MoveContents => crate::process::open_file_child_movers(file),
-        Rights::Move => crate::process::open_file_movers(file),
-    }
-    .with_context(|| format!("reading permissions of {}", path.display()))?;
+    let writers = crate::process::open_file_writers(file)
+        .with_context(|| format!("reading permissions of {}", path.display()))?;
     check_security(
         path,
         &Security {
@@ -271,7 +242,6 @@ pub(super) fn pin_root(root: &Path, mode: TrustMode) -> Result<PinnedRoot> {
         root.display()
     );
     ancestors.reverse();
-    let system_drive = system_drive_letter();
     let mut handles = Vec::with_capacity(ancestors.len());
     for (index, dir) in ancestors.iter().enumerate() {
         let is_root = index + 1 == ancestors.len();
@@ -291,13 +261,7 @@ pub(super) fn pin_root(root: &Path, mode: TrustMode) -> Result<PinnedRoot> {
             "{} is not a directory",
             dir.display()
         );
-        let rights = if dir.parent().is_none() {
-            Rights::MoveContents
-        } else {
-            Rights::Change
-        };
-        let check_mode = ancestor_mode(&absolute, dir, is_root, system_drive, mode);
-        verify_handle(&handle, dir, rights, check_mode)?;
+        verify_handle(&handle, dir, ancestor_mode(is_root, mode))?;
         handles.push(handle);
     }
     let root_handle = handles.last().expect("ancestors is non-empty");
@@ -357,7 +321,7 @@ pub(super) fn pin_binary(
             shown.display()
         );
         verify_final_path(&file, &candidate, &shown)?;
-        verify_handle(&file, &shown, Rights::Change, mode)?;
+        verify_handle(&file, &shown, mode)?;
         let path = pinned_root.win32_path().join(name);
         return Ok(PinnedBinary {
             _root: pinned_root,
@@ -419,7 +383,7 @@ fn pin_profiles(
         shown.display()
     );
     verify_final_path(&handle, &at, &shown)?;
-    verify_handle(&handle, &shown, Rights::Change, mode)?;
+    verify_handle(&handle, &shown, mode)?;
     Ok(Some((handle, at)))
 }
 
@@ -450,7 +414,7 @@ fn read_global_in(profiles_resolved: &Path, root: &Path, mode: TrustMode) -> Res
         "RTSS Global profile is unreadable or exceeds its size limit"
     );
     verify_final_path(&file, &at, &shown)?;
-    verify_handle(&file, &shown, Rights::Change, mode)?;
+    verify_handle(&file, &shown, mode)?;
     ensure!(
         meta.len() <= MAX_PROFILE_BYTES,
         "RTSS Global profile is unreadable or exceeds its size limit"
@@ -507,7 +471,7 @@ fn verify_existing_global(profiles_resolved: &Path, root: &Path, mode: TrustMode
     );
     ensure!(meta.is_file(), "{} is not a file", shown.display());
     verify_final_path(&file, &at, &shown)?;
-    verify_handle(&file, &shown, Rights::Change, mode)
+    verify_handle(&file, &shown, mode)
 }
 
 /// Atomically replace `Global` inside a pinned `Profiles` directory via a temp file + handle rename.
@@ -627,7 +591,7 @@ pub(super) fn write_profile_checked(
         );
         ensure!(meta.is_file(), "{} is not a file", shown.display());
         verify_final_path(&file, &target, &shown)?;
-        verify_handle(&file, &shown, Rights::Change, mode)?;
+        verify_handle(&file, &shown, mode)?;
         let write = (|| -> std::io::Result<()> {
             file.write_all(content.as_bytes())?;
             file.set_len(content.len() as u64)?;

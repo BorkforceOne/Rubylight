@@ -370,11 +370,9 @@ fn open_program(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Each folder above `folder` (the path Windows resolved), from the drive's
-/// root down, up to [`Checks::top`]: no link, owned by those `checks`
-/// trusts, and nobody else may rename or delete it, or move what it holds
-/// (a drive's root itself can't be moved). Otherwise a program of its user
-/// could move the checked folder aside and put another in its place between
-/// the check and the launch.
+/// root down, up to [`Checks::top`]: no link. Who may change them is no reason
+/// to refuse (#331: `C:\` itself is open to users on some PCs): the checked
+/// folder is held open, so it can't be moved aside before the launch.
 fn above(folder: &Path, checks: &Checks) -> Result<()> {
     let mut ancestors: Vec<&Path> = folder.ancestors().skip(1).collect();
     ancestors.reverse();
@@ -389,38 +387,6 @@ fn above(folder: &Path, checks: &Checks) -> Result<()> {
                 Problem::Untrusted,
                 format!("{} is a link to elsewhere. {PROGRAM_FILES}", path.display()),
             ));
-        }
-        let owner = crate::process::open_file_owner(&file)
-            .with_context(|| format!("reading the owner of {}", path.display()))?;
-        let movers = if path.parent().is_none() {
-            crate::process::open_file_child_movers(&file)
-        } else {
-            crate::process::open_file_movers(&file)
-        }
-        .with_context(|| format!("reading the permissions of {}", path.display()))?;
-        let refused = |why: String| {
-            refuse(
-                Problem::Untrusted,
-                format!(
-                    "Rubylight doesn't run the co-op helper from {}: it runs elevated, and {why}, so the folder could be swapped. {PROGRAM_FILES}",
-                    folder.display()
-                ),
-            )
-        };
-        if !checks.trusts(path, &owner) {
-            return Err(refused(format!(
-                "{} is owned by {owner}, not by SYSTEM or Administrators",
-                path.display()
-            )));
-        }
-        if let Some(other) = movers
-            .iter()
-            .find(|sid| butterpollo_session::acl::grants_alone(sid) && !checks.trusts(path, sid))
-        {
-            return Err(refused(format!(
-                "{} can be moved or renamed by {other}",
-                path.display()
-            )));
         }
     }
     Ok(())

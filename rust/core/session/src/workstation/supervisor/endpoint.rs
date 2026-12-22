@@ -3,8 +3,8 @@
 
 use super::{
     Application, ApprovalScope, Approvals, ChildDesktop, ChildSessions, Command, LaunchReply,
-    LaunchRequest, ProviderError, Provision, Reply, Request, Responder, Result, Role, Selection,
-    Status, require,
+    LaunchRequest, ProviderError, Provision, Refusal, RefusalReason, Reply, Request, Responder,
+    Result, Role, Selection, Status, require,
 };
 use crate::workstation::presentation::bridge::Binding;
 use crate::workstation::retained::RetainedDesktop;
@@ -151,11 +151,25 @@ impl<P: HelperPlatform> Endpoint<P> {
                     self.platform.check_worker(worker)?;
                     self.approvals.insert(&approval)?;
                     let key = approval.key;
-                    video
+                    let opened = video
                         .ok_or(ProviderError::Unavailable)?
-                        .provision(worker, *approval)?;
+                        .provision(worker, *approval);
+                    let status = match opened {
+                        Ok(()) => Status::Provisioned { key },
+                        Err(error) => match Refusal::from_error(&error) {
+                            Some(Refusal {
+                                reason: RefusalReason::Application,
+                                status,
+                                ..
+                            }) => {
+                                self.approvals.withdraw(key)?;
+                                Status::Unopened { key, error: status }
+                            }
+                            _ => return Err(error),
+                        },
+                    };
                     self.platform.check_worker(worker)?;
-                    Ok(Status::Provisioned { key })
+                    Ok(status)
                 }
                 Command::WithdrawApplication { key } => {
                     let worker = self.worker.as_ref().ok_or(ProviderError::Unavailable)?;

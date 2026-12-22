@@ -1,14 +1,29 @@
 //! Tests for the UI Automation focus watcher lifecycle and element IDs.
-use super::{element::runtime_id, watcher::passing, *};
+use super::{
+    element::runtime_id,
+    watcher::{STILL, TRIES, Window, passing},
+    *,
+};
 use butterpollo_input_policy::text_input;
 use std::sync::Mutex;
 use windows::{
     Win32::{
+        Foundation::{HWND, RECT},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
-        UI::Accessibility::{CUIAutomation, IUIAutomation},
+        UI::{
+            Accessibility::{CUIAutomation, IUIAutomation},
+            WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, GetWindowRect, MoveWindow, WS_CHILD,
+                WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
+            },
+        },
     },
-    core::HRESULT,
+    core::{HRESULT, w},
 };
+
+type Bounds = Option<[i32; 4]>;
+/// What [`watching`] notes when the report says that no text field has the focus.
+const NO_FIELD: Bounds = Some([0; 4]);
 
 /// The tests count threads and stuck watchers, which are process-wide.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -199,4 +214,226 @@ fn a_watcher_after_a_stuck_one_fails() {
     );
     watch.stop_and_wait();
     assert_eq!(*LINGERING.lock().unwrap(), 0);
+}
+
+/// A window with an edit box in it, on its own thread so UI Automation can ask it.
+struct EditWindow {
+    window: isize,
+    edit: isize,
+    thread: u32,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl EditWindow {
+    fn new(edit_width: i32) -> Self {
+        let (send, made) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            // SAFETY: both windows live on this thread, which pumps their messages until the
+            // quit and destroys them; the classes are Windows' own.
+            unsafe {
+                let make = |class, style, parent, [x, y, w, h]: [i32; 4]| {
+                    CreateWindowExW(
+                        WS_EX_NOACTIVATE,
+                        class,
+                        w!("Rubylight text focus test"),
+                        style,
+                        x,
+                        y,
+                        w,
+                        h,
+                        parent,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap()
+                };
+                let window = make(
+                    w!("STATIC"),
+                    WS_POPUP | WS_VISIBLE,
+                    None,
+                    [100, 100, 400, 200],
+                );
+                let edit = make(
+                    w!("EDIT"),
+                    WS_CHILD | WS_VISIBLE,
+                    Some(window),
+                    [10, 20, edit_width, 30],
+                );
+                send.send((window.0 as isize, edit.0 as isize, GetCurrentThreadId()))
+                    .unwrap();
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&message);
+                }
+                let _ = DestroyWindow(window);
+            }
+        });
+        let (window, edit, thread) = made.recv().unwrap();
+        Self {
+            window,
+            edit,
+            thread,
+            worker: Some(worker),
+        }
+    }
+
+    fn place(window: isize, [x, y, w, h]: [i32; 4]) {
+        // SAFETY: a window of this test; the call waits for its thread, which pumps.
+        unsafe { MoveWindow(HWND(window as _), x, y, w, h, true).unwrap() };
+    }
+
+    fn at(&self) -> Window {
+        let mut rect = RECT::default();
+        // SAFETY: a window of this test and a live local.
+        unsafe { GetWindowRect(HWND(self.window as _), &mut rect).unwrap() };
+        Some((self.window, [rect.left, rect.top, rect.right, rect.bottom]))
+    }
+}
+
+impl Drop for EditWindow {
+    fn drop(&mut self) {
+        post(self.thread, WM_QUIT);
+        let _ = self.worker.take().unwrap().join();
+    }
+}
+
+/// Runs `check` with a watcher whose focused field is the edit box, and a report that knows a
+/// place once the field has bounds, as the host's does.
+fn watching(edit: isize, check: impl FnOnce(&mut Watcher, &Report<'_>, &dyn Fn() -> Vec<Bounds>)) {
+    // SAFETY: COM is initialized on this thread and every object is dropped before
+    // CoUninitialize; `edit` is a window of the test.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        {
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+            let element = automation.ElementFromHandle(HWND(edit as _)).unwrap();
+            let field = text_input::classify(&text_input::FocusedElement {
+                control_type: text_input::control_type::EDIT,
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap();
+            let told = std::cell::RefCell::new(Vec::new());
+            let report = |focused: Option<Focused>, placeless: bool| {
+                let Some(focused) = focused else {
+                    told.borrow_mut().push(NO_FIELD);
+                    return Place::Unwanted;
+                };
+                let bounds = focused.bounds;
+                if bounds.is_some() || placeless {
+                    told.borrow_mut().push(bounds);
+                }
+                match bounds {
+                    Some(_) => Place::Known,
+                    None => Place::Unknown,
+                }
+            };
+            let mut watcher = Watcher::new(GetCurrentThreadId()).unwrap();
+            watcher.field = Some((element, field, None));
+            watcher.held = Some(0);
+            watcher.off_screen = |_| false;
+            check(&mut watcher, &report, &|| told.take());
+            watcher.stop();
+        }
+        CoUninitialize();
+    }
+}
+
+/// Start's search box has the focus while only Start shows, and Windows calls it off the screen
+/// (Rubylight#338): a tap is on no field until the box shows.
+#[test]
+fn a_field_off_the_screen_is_none_until_it_shows() {
+    let window = EditWindow::new(0);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            watcher.off_screen = |_| true;
+            for _ in 0..3 * TRIES {
+                watcher.look(window.at(), report);
+            }
+            assert_eq!(told(), [NO_FIELD]);
+            watcher.off_screen = |_| false;
+            EditWindow::place(window.edit, [10, 90, 200, 30]);
+            watcher.look(window.at(), report);
+            EditWindow::place(window.edit, [10, 20, 200, 30]);
+            watcher.look(window.at(), report);
+            assert_eq!(told(), [], "reported while it moved");
+            watcher.look(window.at(), report);
+            let shown = told();
+            assert!(matches!(shown[..], [Some(_)]) && shown != [NO_FIELD]);
+        }
+    });
+}
+
+/// A menu may give its field the focus before that has a place on the screen: the field is
+/// reported once it stands still, with its place.
+#[test]
+fn a_field_that_slides_in_is_reported_with_its_place() {
+    let window = EditWindow::new(0);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            watcher.look(window.at(), report);
+            assert_eq!(told(), [], "reported before it had a place");
+            EditWindow::place(window.edit, [10, 90, 200, 30]);
+            watcher.look(window.at(), report);
+            EditWindow::place(window.edit, [10, 20, 200, 30]);
+            watcher.look(window.at(), report);
+            assert_eq!(told(), [], "reported while it moved");
+            watcher.look(window.at(), report);
+            assert!(matches!(told()[..], [Some(_)]));
+        }
+    });
+}
+
+/// Some programs never say where their field is: the keyboard still opens for it.
+#[test]
+fn a_field_without_a_place_is_reported_after_a_moment() {
+    let window = EditWindow::new(0);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            for _ in 1..TRIES {
+                watcher.look(window.at(), report);
+                assert_eq!(told(), []);
+            }
+            watcher.look(window.at(), report);
+            assert_eq!(told(), [None]);
+        }
+    });
+}
+
+/// The Run window dragged off the keyboard (Rubylight#338): its field is reported again once
+/// the window stands still, and one that only grows is not.
+#[test]
+fn a_field_is_reported_again_after_its_window_was_dragged() {
+    let window = EditWindow::new(200);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            watcher.look(window.at(), report);
+            watcher.look(window.at(), report);
+            let first = told();
+            assert!(matches!(first[..], [Some(_)]));
+            EditWindow::place(window.edit, [10, 20, 200, 60]);
+            watcher.look(window.at(), report);
+            EditWindow::place(window.window, [300, 400, 400, 200]);
+            watcher.look(window.at(), report);
+            std::thread::sleep(STILL / 2);
+            watcher.look(window.at(), report);
+            assert_eq!(
+                told(),
+                [],
+                "reported a field that grew, or before the drag ended"
+            );
+            std::thread::sleep(STILL / 2 + Duration::from_millis(50));
+            watcher.look(window.at(), report);
+            let dragged = told();
+            assert!(matches!(dragged[..], [Some(_)]) && dragged != first);
+            watcher.look(window.at(), report);
+            assert_eq!(told(), []);
+        }
+    });
 }

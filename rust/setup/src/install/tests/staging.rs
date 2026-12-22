@@ -38,7 +38,7 @@ fn an_installation_that_cannot_stay_moves_to_another_folder() -> Result<()> {
     std::fs::write(installed.join("manifest.json"), "[]")?;
     let found = detect::Found {
         service_install: Some(installed.clone()),
-        relocate: Some("Games must be owned by Administrators".into()),
+        relocate: Some("Games is a link".into()),
         ..Default::default()
     };
     let program_files = temp.path().join("Program Files/Rubylight");
@@ -103,11 +103,6 @@ fn give_to_user(path: &Path) -> Result<()> {
         .trim_matches('"');
     give_to(path, sid)
 }
-/// As [`give_to_user`], for the Users group: not an administrator, so
-/// not trusted with a folder above the installation either.
-fn give_to_users(path: &Path) -> Result<()> {
-    give_to(path, "S-1-5-32-545")
-}
 fn give_to(path: &Path, sid: &str) -> Result<()> {
     let owner = format!("*{sid}");
     for arguments in [["/setowner", owner.as_str()], ["/grant:r", "*S-1-1-0:(F)"]] {
@@ -125,66 +120,216 @@ fn give_to(path: &Path, sid: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Whether `path`'s permissions still name everyone.
+fn open_to_all(path: &Path) -> Result<bool> {
+    let (_, output) = system::run(
+        &system::system32("icacls.exe"),
+        &[&path.display().to_string(), "/findsid", "*S-1-1-0", "/Q"],
+        Duration::from_secs(10),
+    )?;
+    Ok(output.contains(&path.display().to_string()))
+}
 #[test]
-fn updates_repair_a_user_owned_install_folder_only_under_trusted_parents() -> Result<()> {
+fn updates_repair_the_install_folder_whoever_owns_it_or_the_ones_above() -> Result<()> {
     // Taking ownership for SYSTEM and Administrators needs an administrator.
     if !system::elevated() {
         return Ok(());
     }
     let temp = tempfile::tempdir_in(system::program_data())?;
     system::restrict(temp.path(), true)?;
-    // D:\Rubylight, created by the user and locked down by 2.2.1.
-    let install = temp.path().join("Rubylight");
-    std::fs::create_dir_all(install.join("assets"))?;
-    let host = install.join("butterpollo-service.exe");
-    std::fs::write(&host, b"service")?;
-    give_to_user(&install)?;
-    give_to_user(&host)?;
-    let error = system::trusted_ancestors(&install).unwrap_err();
-    assert!(error.to_string().contains("must be owned by"), "{error:#}");
-    assert!(unrepairable(&install).is_none());
-    prepare_install(&install)?;
-    system::trusted_ancestors(&install)?;
-    system::trusted_folder(&host)?;
-    assert_eq!(std::fs::read(&host)?, b"service");
-    for path in [&install, &host] {
-        let (_, output) = system::run(
-            &system::system32("icacls.exe"),
-            &[&path.display().to_string(), "/findsid", "*S-1-1-0", "/Q"],
-            Duration::from_secs(10),
-        )?;
-        assert!(!output.contains(&path.display().to_string()), "{output}");
-    }
-    // D:\Games\Rubylight: whoever owns D:\Games can put another folder
-    // in its place, so nothing is changed and the error says to move.
+    // D:\Rubylight, created by the user and locked down by 2.2.1, then
+    // D:\Games\Rubylight and C:\ with an account deleted since (#331).
+    let deleted = "S-1-5-21-1111111111-2222222222-3333333333-1001";
     let games = temp.path().join("Games");
-    let nested = games.join("Rubylight");
-    std::fs::create_dir_all(&nested)?;
-    give_to_users(&games)?;
-    give_to_user(&nested)?;
-    assert!(unrepairable(&nested).is_some());
-    let error = prepare_install(&nested).unwrap_err().to_string();
+    std::fs::create_dir(&games)?;
+    give_to(&games, "S-1-5-32-545")?;
+    let old = temp.path().join("Old");
+    std::fs::create_dir(&old)?;
+    system::set_permissions(&old, &format!("O:{deleted}D:(A;OICI;FA;;;WD)"))?;
+    for above in [temp.path(), &games, &old] {
+        let install = above.join("Rubylight");
+        std::fs::create_dir_all(install.join("assets"))?;
+        let host = install.join("butterpollo-service.exe");
+        std::fs::write(&host, b"service")?;
+        give_to_user(&install)?;
+        give_to_user(&host)?;
+        assert!(unrepairable(&install).is_none());
+        prepare_install(&install)?;
+        system::trusted_tree(&install, &[])?;
+        assert_eq!(std::fs::read(&host)?, b"service");
+        assert!(!open_to_all(&install)? && !open_to_all(&host)?);
+        // A new installation makes its folder there as well.
+        let new = above.join("New").join("Rubylight");
+        assert!(unrepairable(&new).is_none());
+        assert!(create_install(&new)?);
+        system::trusted_tree(&new, &[])?;
+    }
+    // The folders above aren't Rubylight's.
+    assert!(open_to_all(&games)? && open_to_all(&old)?);
+    Ok(())
+}
+#[test]
+fn an_installation_behind_a_link_is_updated_only_if_an_administrator_made_it() -> Result<()> {
+    if !system::elevated() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir_in(system::program_data())?;
+    system::restrict(temp.path(), true)?;
+    let drive = temp.path().join("drive");
+    let install = drive.join("Rubylight");
+    std::fs::create_dir_all(&install)?;
+    std::fs::write(install.join("butterpollo-service.exe"), b"service")?;
+    let link = temp.path().join("Program Files");
+    system::junction(&link, &drive, "S-1-5-32-544")?;
+    assert!(unrepairable(&link.join("Rubylight")).is_none());
+    // From then on setup works where the files are.
+    assert_eq!(install_path(&link.join("Rubylight"))?, install);
+    std::fs::remove_dir(&link)?;
+    system::junction(&link, &drive, "S-1-5-32-545")?;
+    let error = prepare_install(&link.join("Rubylight")).unwrap_err();
+    let error = error.to_string();
     assert!(
-        error.contains(&format!("cannot be updated in {}", nested.display())),
+        error.contains("was left as it is and keeps running"),
         "{error}"
     );
-    assert!(error.contains("must be owned by"), "{error}");
-    assert!(
-        error.contains(&format!(
-            "moves Rubylight to {}",
-            detect::default_folder().display()
-        )),
-        "{error}"
-    );
-    assert!(system::trusted_folder(&nested).is_err());
-    // Nor is a folder with a link inside repaired.
-    let linked = temp.path().join("Linked");
-    std::fs::create_dir(&linked)?;
-    give_to_user(&linked)?;
-    std::os::windows::fs::symlink_dir(&games, linked.join("assets"))?;
-    assert!(unrepairable(&linked).is_some());
-    assert!(prepare_install(&linked).is_err());
-    assert!(system::trusted_folder(&games).is_err());
+    assert!(error.contains("Program Files is a link to "), "{error}");
+    std::fs::remove_dir(&link)?;
+    // Setup never writes through one inside the folder, whosever it is.
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&outside)?;
+    give_to_user(&outside)?;
+    for owner in ["S-1-5-32-544", "S-1-5-32-545"] {
+        let inside = install.join("assets");
+        system::junction(&inside, &outside, owner)?;
+        let error = prepare_install(&install).unwrap_err().to_string();
+        assert!(
+            error.contains("Put a normal folder in its place"),
+            "{error}"
+        );
+        std::fs::remove_dir(&inside)?;
+    }
+    assert!(open_to_all(&outside)?);
+    Ok(())
+}
+#[test]
+fn what_is_closed_to_administrators_in_the_install_folder_is_taken_back() -> Result<()> {
+    if !system::elevated() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir_in(system::program_data())?;
+    system::restrict(temp.path(), true)?;
+    let install = temp.path().join("Rubylight");
+    let page = install.join("assets").join("web").join("index.html");
+    std::fs::create_dir_all(page.parent().unwrap())?;
+    std::fs::write(&page, b"page")?;
+    std::fs::write(
+        install.join("manifest.json"),
+        br#"[{"path":"assets/web/index.html","sha256":""}]"#,
+    )?;
+    // All of it belongs to an account deleted since, and only that one may open it.
+    let deleted = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+    let closed_to_all = format!("O:{deleted}D:P(A;OICI;FA;;;{deleted})");
+    let assets = install.join("assets");
+    for from in [&assets, &install] {
+        for path in page.ancestors().take_while(|path| path.starts_with(from)) {
+            system::set_permissions(path, &closed_to_all)?;
+        }
+        assert!(closed(&install).is_some(), "not closed");
+        reopen(&install);
+        prepare_install(&install)?;
+        assert_eq!(closed(&install), None);
+        assert_eq!(way_out(&install)?, None);
+        system::trusted_tree(&install, &[])?;
+        assert_eq!(std::fs::read(&page)?, b"page");
+    }
+    // What stays closed all the same moves to Program Files.
+    system::set_permissions(&page, &closed_to_all)?;
+    let program_files = install_path(&detect::default_folder())?;
+    assert_eq!(way_out(&install)?, Some(program_files));
+    Ok(())
+}
+#[test]
+fn a_link_with_a_new_versions_name_is_refused_before_anything_changes() -> Result<()> {
+    if !system::elevated() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir_in(system::program_data())?;
+    let temp = std::path::absolute(temp.path())?;
+    let games = temp.join("Games");
+    let saves = temp.join("saves");
+    std::fs::create_dir(&games)?;
+    std::fs::create_dir(&saves)?;
+    let entries = [payload::Entry {
+        path: "assets/web/index.html".into(),
+        sha256: String::new(),
+    }];
+    unlinked_names(&games, &entries)?;
+    system::junction(&games.join("saves"), &saves, "S-1-5-32-545")?;
+    unlinked_names(&games, &entries)?;
+    system::junction(&games.join("Assets"), &saves, "S-1-5-32-544")?;
+    let error = unlinked_names(&games, &entries).unwrap_err();
+    assert!(error.to_string().contains("is a link"), "{error}");
+    Ok(())
+}
+#[test]
+fn a_folder_with_other_files_keeps_its_permissions() -> Result<()> {
+    // Somebody installed straight into D:\Games.
+    if !system::elevated() {
+        return Ok(());
+    }
+    let temp = tempfile::tempdir_in(system::program_data())?;
+    let games = temp.path().join("Games");
+    std::fs::create_dir_all(games.join("assets"))?;
+    std::fs::create_dir_all(games.join("A game"))?;
+    let files = [
+        ("assets\\web.html", true),
+        ("butterpollo.exe", true),
+        ("manifest.json", true),
+        ("game.exe", false),
+        ("A game\\save.dat", false),
+    ];
+    for (file, _) in files {
+        std::fs::write(games.join(file), b"")?;
+    }
+    std::fs::write(
+        games.join("manifest.json"),
+        br#"[{"path":"butterpollo.exe","sha256":""},{"path":"assets/web.html","sha256":""}]"#,
+    )?;
+    let of = |folder: &Path| -> Vec<PathBuf> {
+        files
+            .iter()
+            .map(|(file, _)| folder.join(file))
+            .chain([folder.to_path_buf(), folder.join("A game")])
+            .collect()
+    };
+    for path in of(&games) {
+        give_to(&path, "S-1-5-32-545")?;
+    }
+    // A game's own link is no concern of setup's either.
+    let mods = temp.path().join("mods");
+    std::fs::create_dir(&mods)?;
+    system::junction(&games.join("A game").join("mods"), &mods, "S-1-5-32-545")?;
+    prepare_install(&games)?;
+    for (file, ours) in files {
+        assert_eq!(open_to_all(&games.join(file))?, !ours, "{file}");
+        assert_eq!(
+            system::trusted_folder(&games.join(file)).is_ok(),
+            ours,
+            "{file}"
+        );
+    }
+    assert!(open_to_all(&games)? && open_to_all(&games.join("A game"))?);
+    // Without the other files, and under Rubylight's name with them, the
+    // whole folder is its own.
+    let named = temp.path().join("Rubylight");
+    std::fs::remove_dir(games.join("A game").join("mods"))?;
+    std::fs::rename(&games, &named)?;
+    prepare_install(&named)?;
+    system::trusted_tree(&named, &[])?;
+    std::fs::rename(&named, &games)?;
+    std::fs::remove_dir_all(games.join("A game"))?;
+    std::fs::remove_file(games.join("game.exe"))?;
+    assert_eq!(own_entries(&games), [games]);
     Ok(())
 }
 #[test]
@@ -588,7 +733,7 @@ fn a_link_in_the_staging_folder_is_refused_not_followed() -> Result<()> {
         let error = prepare_staging(&install, false)
             .err()
             .context("a link was followed")?;
-        assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+        assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
         for file in [
             outside.join("file.dll"),
             outside.join("package").join("file.dll"),
