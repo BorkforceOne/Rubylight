@@ -160,6 +160,33 @@ fn a_browser_on_this_pc_gets_media_at_an_address_every_browser_sends_to() {
     }
 }
 #[test]
+fn the_console_offers_only_addresses_the_host_listens_on() {
+    let ips = |list: &[&str]| -> Vec<IpAddr> { list.iter().map(|a| a.parse().unwrap()).collect() };
+    let lan = ["192.168.4.69", "10.0.0.1"];
+    let v6 = ["2001:db8::69"];
+    let cases: [(&str, &[&str], &[&str]); 7] = [
+        ("", &lan, &lan),
+        // Two adapters, and the host listens on one of them.
+        ("bind_address = 10.0.0.1\n", &lan, &["10.0.0.1"]),
+        ("bind_address = 127.0.0.1\n", &lan, &[]),
+        ("address_family = both\n", &lan, &lan),
+        ("address_family = ipv6\n", &lan, &v6),
+        // A network without IPv4.
+        ("address_family = both\n", &[], &v6),
+        ("", &[], &[]),
+    ];
+    for (settings, ipv4, expected) in cases {
+        let (bind, only_v6) = resolve_bind_address(&Config::parse(settings).unwrap(), None);
+        assert_eq!(
+            listened_on(bind, only_v6, ips(ipv4), || ips(&v6)),
+            ips(expected),
+            "{settings:?} with {ipv4:?}"
+        );
+    }
+    assert_eq!(url_host(&"192.168.4.69".parse().unwrap()), "192.168.4.69");
+    assert_eq!(url_host(&"2001:db8::69".parse().unwrap()), "[2001:db8::69]");
+}
+#[test]
 fn a_peer_on_this_pc_comes_over_loopback_or_from_the_address_it_reached() {
     let lan: IpAddr = "192.168.4.69".parse().unwrap();
     let loopback = IpAddr::from([127, 0, 0, 1]);

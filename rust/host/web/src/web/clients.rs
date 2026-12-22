@@ -314,7 +314,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             json!({
                 "status": true,
                 "otp": pin,
-                "ip": butterpollo_win_io::net::lan_addresses().unwrap_or_default().first().cloned().unwrap_or_default(),
+                "ip": butterpollo_stream::network::device_addresses(&config).unwrap_or_default().first().map(ToString::to_string).unwrap_or_default(),
                 "name": butterpollo_stream::network::host_name(&config),
                 "message": "OTP created, effective within 3 minutes.",
             })
@@ -373,10 +373,17 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             h,
             text("address"),
             butterpollo_session::state::pairing_access(text("access"))?,
-            butterpollo_win_io::net::lan_addresses()?,
+            pairing_addresses(h)?,
         )?,
         _ => return Err(anyhow::anyhow!("unknown API endpoint")),
     })
+}
+
+/// The addresses the pairing codes carry, best first.
+fn pairing_addresses(h: &Shared) -> anyhow::Result<Vec<String>> {
+    let config = h.config.read().unwrap().clone();
+    let addresses = butterpollo_stream::network::device_addresses(&config)?;
+    Ok(addresses.iter().map(ToString::to_string).collect())
 }
 
 fn new_one_time_pin(

@@ -391,7 +391,8 @@ fn hardware_inventory(
     let audio = butterpollo_win_io::audio_route::endpoints();
     let gpus = gpu_inventory();
     let displays = display_inventory();
-    let lan_addresses = butterpollo_win_io::net::lan_addresses().unwrap_or_default();
+    let config = shared.config.read().unwrap().clone();
+    let lan_addresses = butterpollo_stream::network::device_addresses(&config).unwrap_or_default();
     let inventory = json!({
         "_hardware_inventory": true,
         "virtual_display": virtual_display,
@@ -428,7 +429,10 @@ fn metadata(
         if port == 47989 {
             host
         } else {
-            format!("{host}:{port}")
+            match host.parse::<std::net::IpAddr>() {
+                Ok(ip) => format!("{}:{port}", butterpollo_stream::network::url_host(&ip)),
+                Err(_) => format!("{host}:{port}"),
+            }
         }
     };
     let addresses = inventory["lan_addresses"]
