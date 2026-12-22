@@ -91,7 +91,7 @@ Deadlines, by name: [`ENCODER_RECOVERY`](../rust/host/stream/src/stream/video.rs
 | Console, API | `crypto/src/auth.rs`, `session/src/log_analysis.rs` | | `web.rs`, `web/`, `web_sessions.rs`, `webhooks.rs`; the console itself is `rust/web/src/` (its pages in `rust/web/src/lib/navigation.ts`, the 7.0 design tokens in `rust/web/src/styles/tokens.css`) |
 | Stream Doctor 2.0 | `session/src/native/doctor.rs` (the verdict and the session-only remedies, over the stutter report, and which session warnings the player's device hears of as `problems`; Nightjar shows them through `client/protocol/policy/src/stream_problems.rs`) | | `native_api/doctor.rs` |
 | Host Hub Sync | `session/src/hub_sync.rs` (profiles, CAS revisions, quotas, override summary) | | `hub_store.rs`, `native_api/hub.rs` |
-| Browser play | `session/src/webrtc/` | | `webrtc/` (`webrtc/src/sdp.rs` SDP negotiation, `webrtc/src/bwe.rs` TWCC BWE & guest IDR shield, `webrtc/src/ice_resilience.rs` 12 s grace, ICE restart, trickle & STUN `srflx`) |
+| Browser play | `session/src/webrtc/` | | `webrtc/` (`webrtc/src/sdp.rs` SDP negotiation, `webrtc/src/bwe.rs` TWCC BWE & guest IDR shield, `webrtc/src/ice_resilience.rs` 12 s grace, ICE restart, trickle) |
 | Update, service | `src/update_files.rs`, `src/update_recovery.rs` | `io/src/service.rs` | `updater.rs`, `updater/`, `maintenance.rs`, `maintenance/`, `rust/host/src/service_tasks.rs` |
 | Tray | `session/src/tray.rs` (app status, notice queue) | `io/src/tray.rs`, `tray/status.rs` (status, 7.0 badge colours and compositing, menu), `tray/icon.rs`, `tray/notices.rs` | `runtime.rs` (`user_action`, `show_app`), `host_warnings.rs` (`problem`: what needs a look) |
 
