@@ -314,6 +314,20 @@ test('why a game keeps another Steam account or stays closed is said in the lang
   }
 });
 
+test('the play page knows every reason why a game does not start', () => {
+  const de = readLocale('de');
+  try {
+    i18n.useLanguage('de', languageFile('de', [], 'play'));
+    for (const source of ['nucleus/mode.rs', 'steam/accounts/switch.rs', 'workstation/game/refusal.rs']) {
+      const reasons = hostTexts().filter(({ key, file }) => file === `core/session/src/${source}` && Object.hasOwn(de, key));
+      assert.ok(reasons.length, source);
+      for (const { key } of reasons) assert.notEqual(i18n.hostText(key), key, source);
+    }
+  } finally {
+    inEnglish();
+  }
+});
+
 test('a warning put together from parts is shown whole in the language', () => {
   const de = readLocale('de');
   i18n.useLanguage('de', languageFile('de', null));
