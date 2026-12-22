@@ -240,6 +240,20 @@ fn the_check_runs_only_where_such_a_picture_can_be() {
 }
 
 #[test]
+fn a_real_display_is_asked_for_only_where_it_would_help() {
+    assert!(needs_real_display(true, false, true, Some(false)));
+    for (hdr, rtx_hdr, known, real, case) in [
+        (false, false, true, Some(false), "an SDR stream"),
+        (true, true, true, Some(false), "RTX HDR makes the picture"),
+        (true, false, false, Some(false), "a game that asks Windows"),
+        (true, false, true, Some(true), "already on a real display"),
+        (true, false, true, None, "Windows does not say"),
+    ] {
+        assert!(!needs_real_display(hdr, rtx_hdr, known, real), "{case}");
+    }
+}
+
+#[test]
 fn the_setting_is_off_unless_chosen() {
     let config = |text: &str| Config::parse(text).unwrap();
     assert!(!chosen(&config("")));

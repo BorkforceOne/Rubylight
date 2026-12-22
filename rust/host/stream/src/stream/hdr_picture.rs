@@ -189,7 +189,12 @@ impl Picture {
                 s.launch.warnings.clear(LOOKS_HDR10);
             }
             self.scene = scene;
-            if s.config.hdr && self.scene.known && self.scene.real_display == Some(false) {
+            if hdr_picture::needs_real_display(
+                s.config.hdr,
+                butterpollo_media_policy::nvidia_enhance::rtx_hdr_runs(config),
+                self.scene.known,
+                self.scene.real_display,
+            ) {
                 s.launch.warnings.set(
                     NEEDS_DISPLAY,
                     "This game only offers HDR on a real HDR display, not on a virtual one. Open the game in the library to play it on a connected HDR display.",

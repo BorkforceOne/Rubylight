@@ -112,6 +112,18 @@ pub fn check_applies(
     known && !chosen && real_display && windows_hdr == Some(true) && matches!(vendor, AMD | NVIDIA)
 }
 
+/// Whether the player is told that the game needs a real HDR display: a game of [`GAMES`]
+/// (`known`) in an HDR stream of a virtual one. Not with RTX HDR, which makes the game's SDR
+/// picture HDR: the player already has an answer.
+pub fn needs_real_display(
+    hdr_stream: bool,
+    rtx_hdr: bool,
+    known: bool,
+    real_display: Option<bool>,
+) -> bool {
+    hdr_stream && !rtx_hdr && known && real_display == Some(false)
+}
+
 /// What [`Check`] makes of the game's pictures so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Verdict {
