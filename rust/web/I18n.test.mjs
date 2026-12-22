@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createTestServer } from './test-server.mjs';
 import { hostTexts, sentences } from './i18n/host.mjs';
 import { LANGUAGES, flaws, pluralForms, readLocale, textId } from './i18n/locale.mjs';
@@ -214,6 +218,19 @@ test('sentences are read from Rust without comments, logs and tests', () => {
     #[cfg(test)] mod tests { const A: &str = "A test is no message."; }`;
   assert.deepEqual(sentences(rust).map(({ key }) => key), ['The file {path} is too large: {value}']);
   assert.ok(hostTexts().length > 500);
+});
+
+test('the release build, made in a copied folder, finds the same sentences', () => {
+  const copy = mkdtempSync(join(tmpdir(), 'rubylight-texts-'));
+  try {
+    copyFileSync(new URL('./i18n/host.mjs', import.meta.url), join(copy, 'host.mjs'));
+    const count = (sources) => spawnSync(process.execPath, ['--input-type=module', '-e', "console.log((await import('./host.mjs')).hostTexts().length)"],
+      { cwd: copy, encoding: 'utf8', env: { ...process.env, RUBYLIGHT_RUST_SOURCES: sources } });
+    assert.equal(count(fileURLToPath(new URL('..', import.meta.url))).stdout.trim(), String(hostTexts().length));
+    assert.notEqual(count('').status, 0, 'without the sources the build must stop, not ship English');
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
 });
 
 test('what the co-op helper, Battle.net, the tips and the graphics card check answer is found', () => {
