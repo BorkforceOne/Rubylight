@@ -40,6 +40,13 @@ const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONTROL_BURST: usize = 16;
 const MAX_DEFERRED_INPUT: usize = 64;
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// How long to wait before each new try to read a copy that was refused, as
+/// happens while another program has the clipboard open.
+const COPY_RETRY: [Duration; 3] = [
+    Duration::from_millis(50),
+    Duration::from_millis(200),
+    Duration::from_millis(800),
+];
 const LISTENER_POLL_MAX: Duration = Duration::from_millis(50);
 /// Cumulative wall-clock budget for writing all `RWVD` records of one picture
 /// so a slow/stalled peer cannot renew a fresh 15 s socket timeout per fragment.
@@ -959,6 +966,15 @@ struct ClipboardLoopState<L = clipboard::Link> {
     copy_pending: Option<L>,
     last_clip_poll: Option<Instant>,
     cached_destination: Option<clipboard::Revision>,
+    refused: Option<RefusedCopy>,
+}
+
+/// A copy the worker refused to read. `due` is taken by the try it allows, so
+/// only another refusal can lead to one more.
+struct RefusedCopy {
+    revision: clipboard::Revision,
+    tries: usize,
+    due: Option<Instant>,
 }
 
 impl<L> Default for ClipboardLoopState<L> {
@@ -968,6 +984,7 @@ impl<L> Default for ClipboardLoopState<L> {
             copy_pending: None,
             last_clip_poll: None,
             cached_destination: None,
+            refused: None,
         }
     }
 }
@@ -978,6 +995,7 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         if let Some(kind) = event {
             self.cached_destination = None;
             self.last_clip_poll = None;
+            self.refused = None;
             if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
                 self.copy_pending = None;
             }
@@ -1010,6 +1028,7 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
 
     // One metadata sample supplies both directions. Never echo an inbound
     // paste, or offer the clipboard contents that predate a fresh binding.
+    // A refused copy is offered again when its next try is due.
     fn sampled(
         &mut self,
         at: Instant,
@@ -1018,7 +1037,24 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
     ) -> Option<clipboard::Format> {
         self.last_clip_poll = Some(at);
         let previous = self.cached_destination.replace(revision)?;
-        format.filter(|_| revision > previous)
+        let format = format?;
+        let retry = self.refused.as_mut().is_some_and(|refused| {
+            refused.revision == revision && refused.due.take_if(|due| at >= *due).is_some()
+        });
+        (retry || revision > previous).then_some(format)
+    }
+
+    fn copy_refused(&mut self, at: Instant, revision: clipboard::Revision) {
+        let tries = self
+            .refused
+            .as_ref()
+            .filter(|refused| refused.revision == revision)
+            .map_or(0, |refused| refused.tries);
+        self.refused = Some(RefusedCopy {
+            revision,
+            tries: tries + 1,
+            due: COPY_RETRY.get(tries).map(|wait| at + *wait),
+        });
     }
 
     fn has_pending_copy(&self) -> bool {
@@ -2259,7 +2295,10 @@ fn serve_loop_inner<
                                         Ok(()) if route.interleaved() => {
                                             clip_state.copy_pending = Some(link);
                                         }
-                                        Ok(()) | Err(Error::Conflict) => {}
+                                        Ok(()) => {}
+                                        Err(Error::Conflict) => {
+                                            clip_state.copy_refused(Instant::now(), revision);
+                                        }
                                         Err(error) => return Err(error),
                                     }
                                 }
@@ -2953,6 +2992,65 @@ mod tests {
         assert!(!state.poll_due(next + Duration::from_millis(1)));
         assert!(state.poll_due(next + CLIPBOARD_POLL_INTERVAL));
         assert_eq!(state.cached_destination, Some(initial));
+    }
+
+    #[test]
+    fn a_refused_copy_is_offered_again_a_few_times_and_never_after_a_paste() {
+        let text = Some(clipboard::Format::Text);
+        let old = clipboard::Revision::new(1).unwrap();
+        let copied = clipboard::Revision::new(2).unwrap();
+        let newer = clipboard::Revision::new(3).unwrap();
+        let bound = || {
+            let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+            state.on_event(Some(ClipboardEvent::Bound), Some(1));
+            state.cached_destination = Some(old);
+            state
+        };
+        let mut now = Instant::now();
+
+        let mut state = bound();
+        assert_eq!(state.sampled(now, copied, text), text);
+        for wait in COPY_RETRY {
+            state.copy_refused(now, copied);
+            let early = now + wait - Duration::from_millis(1);
+            assert_eq!(state.sampled(early, copied, text), None);
+            now += wait;
+            // The program that has the clipboard open can hide the format too.
+            assert_eq!(state.sampled(now, copied, None), None);
+            assert_eq!(state.sampled(now, copied, text), text);
+            // A try that was not refused again is the last one.
+            assert_eq!(state.sampled(now + wait * 10, copied, text), None);
+        }
+        state.copy_refused(now, copied);
+        now += Duration::from_secs(60);
+        assert_eq!(state.sampled(now, copied, text), None);
+        // Something new gets all its tries.
+        assert_eq!(state.sampled(now, newer, text), text);
+        state.copy_refused(now, newer);
+        assert_eq!(state.sampled(now + COPY_RETRY[0], newer, text), text);
+
+        // A copy replaced while it waits is gone, and only the new one goes out.
+        let mut state = bound();
+        assert_eq!(state.sampled(now, copied, text), text);
+        state.copy_refused(now, copied);
+        now += COPY_RETRY[0];
+        assert_eq!(state.sampled(now, newer, text), text);
+        assert_eq!(state.sampled(now, newer, text), None);
+
+        // A paste from the client, a stop or a new binding ends the tries.
+        for event in [
+            ClipboardEvent::Received,
+            ClipboardEvent::Stopped,
+            ClipboardEvent::Bound,
+        ] {
+            let mut state = bound();
+            assert_eq!(state.sampled(now, copied, text), text);
+            state.copy_refused(now, copied);
+            state.on_event(Some(event), Some(1));
+            state.cached_destination = Some(copied);
+            now += COPY_RETRY[0];
+            assert_eq!(state.sampled(now, copied, text), None);
+        }
     }
 
     #[test]

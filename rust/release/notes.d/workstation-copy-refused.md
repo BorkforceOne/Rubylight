@@ -1,0 +1,1 @@
+- **Copied text no longer goes missing when another program has the clipboard open.** In a Workstation session, a copy that Windows refused at that moment never reached your device. Now Rubylight tries again up to three times within about a second.
