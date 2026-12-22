@@ -36,7 +36,7 @@ const WARNINGS = [
   'core/media-policy/src/audio_dsp/mod.rs', 'core/media-policy/src/display_policy.rs', 'host/src/server.rs',
   'host/stream/src/controller_sessions.rs', 'host/stream/src/dsu.rs', 'host/stream/src/game_settings.rs', 'host/stream/src/hub_store.rs',
   'host/stream/src/mic.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
-  'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs',
+  'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs', 'host/stream/src/session_history.rs',
   'host/stream/src/state/codec_probe.rs', 'host/stream/src/steamgriddb.rs', 'host/stream/src/stream/app_window.rs',
   'host/stream/src/stream/audio.rs', 'host/stream/src/stream/audio_haptics.rs', 'host/stream/src/stream/audio_sink.rs',
   'host/stream/src/stream/background.rs', 'host/stream/src/stream/capture.rs', 'host/stream/src/stream/capture_worker.rs',
@@ -56,7 +56,7 @@ const PARTS = new RegExp(`^(${[
   /the Steam Controller|the controller with the on-screen Steam Controller controls/,
   /neither the Rubylight VHF input driver nor .*|(it|the virtual touchpad) could not be plugged in: \{error\}/,
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
-  /Audio capture interrupted .*|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
+  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
 ].map((part) => part.source).join('|')})$`);
 const SKIP = /nucleus\/fake\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */
