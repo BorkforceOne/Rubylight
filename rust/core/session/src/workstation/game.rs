@@ -6,6 +6,7 @@
 pub mod audio;
 pub mod controllers;
 pub mod fit;
+pub mod pad;
 pub mod play;
 pub mod refusal;
 

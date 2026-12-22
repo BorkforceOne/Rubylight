@@ -127,7 +127,7 @@ pub struct Gate(Arc<AtomicU64>);
 
 impl Gate {
     /// The only valid pass from now on. Every earlier one ends.
-    fn begin(&self) -> Pass {
+    pub(super) fn begin(&self) -> Pass {
         Pass {
             gate: self.0.clone(),
             number: self.0.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
