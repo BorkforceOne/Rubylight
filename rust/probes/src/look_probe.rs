@@ -72,6 +72,9 @@
 //! input_time_us is render_qpc_us less the lag, camera_x is unwrapped (the picture shows it
 //! modulo the world width), and stick integrals are seconds of full deflection.
 
+#[cfg(windows)]
+#[path = "support/hlsl.rs"]
+mod hlsl;
 #[cfg_attr(not(windows), allow(dead_code))]
 #[path = "look_probe/look.rs"]
 mod look;
@@ -99,7 +102,7 @@ mod probe {
         DISPLAY_CHANGED, FrameRow, Handle, Input, Window, XInput, now_ticks, now_us, short,
         wait_pumping, window, write_csv,
     };
-    use crate::shader::compile;
+    use crate::{hlsl::compile, shader::SHADER};
     use anyhow::{Context, Result, bail};
     use butterpollo_win_graphics::capture::{ComGuard, displays, enable_dpi_awareness};
     use std::{
@@ -247,12 +250,12 @@ mod probe {
             let mut vertex = None;
             let mut picture = None;
             device.CreateVertexShader(
-                &compile(b"vertex\0", b"vs_5_0\0")?,
+                &compile("look", SHADER, c"vertex", c"vs_5_0")?,
                 None,
                 Some(&mut vertex),
             )?;
             device.CreatePixelShader(
-                &compile(b"picture\0", b"ps_5_0\0")?,
+                &compile("look", SHADER, c"picture", c"ps_5_0")?,
                 None,
                 Some(&mut picture),
             )?;

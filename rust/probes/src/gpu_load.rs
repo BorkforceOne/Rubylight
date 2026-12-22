@@ -3,6 +3,10 @@
 //! host's conversion and encoding fare beside a busy GPU. Not packaged.
 //!
 //! usage: gpu_load SECONDS ITERATIONS [FPS]
+#[cfg(windows)]
+#[path = "support/hlsl.rs"]
+mod hlsl;
+
 #[cfg(not(windows))]
 fn main() {
     eprintln!("This probe requires Windows.");
@@ -10,15 +14,12 @@ fn main() {
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
-    use anyhow::{Context, bail};
+    use anyhow::Context;
     use std::time::{Duration, Instant};
-    use windows::{
-        Win32::Graphics::{
-            Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::*},
-            Direct3D11::*,
-            Dxgi::Common::*,
-        },
-        core::PCSTR,
+    use windows::Win32::Graphics::{
+        Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST},
+        Direct3D11::*,
+        Dxgi::Common::*,
     };
     const SHADER: &str = r#"
 cbuffer Frame : register(b0) { uint frame; uint iterations; uint pad0; uint pad1; };
@@ -47,33 +48,6 @@ float4 picture(float4 p : SV_Position) : SV_Target {
         .transpose()?;
     // A game's frame is many draws; each takes a share of the work.
     let draws: u32 = args.next().map_or(Ok(1), |s| s.parse())?.max(1);
-    let compile = |entry: &[u8], target: &[u8]| -> anyhow::Result<Vec<u8>> {
-        unsafe {
-            let mut code = None;
-            let mut errors = None;
-            if let Err(error) = D3DCompile(
-                SHADER.as_ptr().cast(),
-                SHADER.len(),
-                PCSTR::null(),
-                None,
-                None,
-                PCSTR(entry.as_ptr()),
-                PCSTR(target.as_ptr()),
-                D3DCOMPILE_OPTIMIZATION_LEVEL3,
-                0,
-                &mut code,
-                Some(&mut errors),
-            ) {
-                bail!("shader: {error}");
-            }
-            let code = code.context("no bytecode")?;
-            Ok(std::slice::from_raw_parts(
-                code.GetBufferPointer().cast::<u8>(),
-                code.GetBufferSize(),
-            )
-            .to_vec())
-        }
-    };
     unsafe {
         let mut device = None;
         let mut context = None;
@@ -109,8 +83,8 @@ float4 picture(float4 p : SV_Position) : SV_Target {
         device.CreateTexture2D(&desc, None, Some(&mut texture))?;
         let mut view = None;
         device.CreateRenderTargetView(&texture.unwrap(), None, Some(&mut view))?;
-        let vs = compile(b"vertex\0", b"vs_5_0\0")?;
-        let ps = compile(b"picture\0", b"ps_5_0\0")?;
+        let vs = hlsl::compile("load", SHADER, c"vertex", c"vs_5_0")?;
+        let ps = hlsl::compile("load", SHADER, c"picture", c"ps_5_0")?;
         let (mut vertex, mut pixel) = (None, None);
         device.CreateVertexShader(&vs, None, Some(&mut vertex))?;
         device.CreatePixelShader(&ps, None, Some(&mut pixel))?;
