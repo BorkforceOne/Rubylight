@@ -729,7 +729,7 @@ impl WindowsServices {
     }
 }
 const OWNER: &str = "rubylight.windows.child.v1";
-fn desktop(generation: u64) -> Mutation {
+pub(super) fn desktop(generation: u64) -> Mutation {
     Mutation {
         step: Step::Desktop,
         generation,
