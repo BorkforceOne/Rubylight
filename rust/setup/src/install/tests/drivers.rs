@@ -495,6 +495,7 @@ fn a_person_is_told_which_drivers_were_set_up_again() {
             restart,
             repaired,
             skipped: Vec::new(),
+            turned_off: Vec::new(),
         }
         .text()
     };
@@ -502,6 +503,7 @@ fn a_person_is_told_which_drivers_were_set_up_again() {
         restart: false,
         repaired: Vec::new(),
         skipped: vec![Display],
+        turned_off: Vec::new(),
     }
     .text();
     assert_eq!(
@@ -519,6 +521,7 @@ fn a_person_is_told_which_drivers_were_set_up_again() {
             restart: false,
             repaired: vec![Gamepad],
             skipped: vec![Display],
+            turned_off: Vec::new(),
         }
         .text(),
         "The virtual gamepad driver was set up again. The virtual display driver was skipped: Windows does not support it, so streams use a physical display."
@@ -733,6 +736,7 @@ fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
                 own_notes: 1,
                 executed: false,
                 unsupported: false,
+                turned_off: false,
             }
         },
     )
@@ -756,6 +760,7 @@ fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
             own_notes: 0,
             executed: true,
             unsupported: false,
+            turned_off: false,
         },
     )?;
     assert_eq!(repair.repaired, vec![Driver::Gamepad]);
@@ -794,6 +799,7 @@ fn an_unsupported_display_driver_is_a_reported_skip_not_a_repair() -> Result<()>
                 own_notes: 1,
                 executed: false,
                 unsupported: true,
+                turned_off: false,
             }
         },
     )?;
@@ -810,6 +816,70 @@ fn an_unsupported_display_driver_is_a_reported_skip_not_a_repair() -> Result<()>
     );
     assert!(!record_path.exists(), "a skip writes no repair record");
     Ok(())
+}
+
+/// Turned off in Device Manager is the user's choice: no script runs, the
+/// reason is named, and a repair counts it as neither done nor failed.
+#[test]
+fn a_gamepad_turned_off_in_device_manager_is_left_alone_and_named() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let record_path = temp.path().join(REPAIR_RECORD);
+    let mut notes = Vec::new();
+    assert!(left_off(Driver::Gamepad, false, &mut notes).is_none());
+    assert!(notes.is_empty(), "a device that is on takes the usual step");
+    let outcome = left_off(Driver::Gamepad, true, &mut notes).unwrap();
+    assert!(!outcome.executed && !outcome.restart && !outcome.unsupported);
+    assert_eq!(
+        notes,
+        [
+            "The virtual gamepad is turned off in Device Manager. It stays off, and its driver was not updated. To use it, enable Rubylight Virtual Gamepad under System devices there, then run setup again."
+        ]
+    );
+    let repair = run_repair_steps(
+        &record_path,
+        &[Driver::Gamepad],
+        serde_json::Value::default(),
+        "1.0.0",
+        1_700_000_000,
+        |driver, notes| left_off(driver, true, notes).unwrap(),
+    )?;
+    assert!(repair.repaired.is_empty() && repair.skipped.is_empty());
+    assert_eq!(
+        repair.text(),
+        format!("No driver was set up again. {}", notes[0])
+    );
+    assert!(!record_path.exists(), "a skip writes no repair record");
+    // The step asks before its script, which would fail and roll back.
+    let step = include_str!("../drivers.rs")
+        .split("fn gamepad_step_outcome(")
+        .nth(1)
+        .and_then(|rest| rest.split("/// Tri-state outcome").next())
+        .unwrap();
+    let left = step.find("left_off(Driver::Gamepad, off, notes)").unwrap();
+    assert!(left < step.find("rubylight_gamepad_driver(install").unwrap());
+    Ok(())
+}
+/// Setup's window says it after the first run only; every other note stays.
+#[test]
+fn that_a_device_is_turned_off_is_told_once() {
+    let notes = [
+        "The Windows Firewall rule could not be created: 5".to_owned(),
+        turned_off_text(Driver::Gamepad),
+    ];
+    assert_eq!(without_told(&notes, |_| false), [&notes[0], &notes[1]]);
+    assert_eq!(
+        without_told(&notes, |driver| driver == Driver::Gamepad),
+        [&notes[0]]
+    );
+    // The other device's is news of its own.
+    assert_eq!(
+        without_told(&notes, |driver| driver == Driver::Display),
+        [&notes[0], &notes[1]]
+    );
+    // Shown in the window through that filter, while the log has every note.
+    let main = include_str!("../../main.rs");
+    assert!(main.contains("for note in install::notes_to_show(&outcome.notes) {"));
+    assert!(main.contains("outcome.not_ready.iter().chain(&outcome.notes)"));
 }
 
 #[test]

@@ -11,7 +11,7 @@ pub(crate) use driver_repair::{
 };
 pub(crate) use drivers::{
     LIBVIRTUALDISPLAY, LIBVIRTUALGAMEPAD, RUBYLIGHT_DISPLAY_SCRIPT, RUBYLIGHT_GAMEPAD_SCRIPT,
-    install_drivers,
+    install_drivers, notes_to_show,
 };
 pub(crate) use profile::{
     prepare_install, prepare_profile, trust_console, trust_console_or_warn, unrepairable,

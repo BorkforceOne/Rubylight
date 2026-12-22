@@ -1,11 +1,12 @@
 //! Virtual display, gamepad and USBip driver setup; their repair is in
 //! `driver_repair`.
-use super::profile;
+use super::{driver_repair::Driver, profile};
 use crate::{detect, log::line, system, ui::Progress};
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
 
 /// Set up the drivers with the scripts in `install`. Setup, an in-app update
 /// and the service's repair take turns: two driver scripts at once would
@@ -73,6 +74,95 @@ pub(super) struct DriverStepOutcome {
     /// True when Windows is too old for the virtual display driver and setup
     /// skipped it without running its script: a reported skip, not a repair.
     pub(super) unsupported: bool,
+    /// True when the user turned the device off in Device Manager and setup
+    /// left it alone ([`left_off`]): a reported skip too.
+    pub(super) turned_off: bool,
+}
+
+/// What setup says of a device that is turned off in Device Manager.
+pub(super) fn turned_off_text(driver: Driver) -> String {
+    let (device, place) = match driver {
+        Driver::Display => ("Rubylight Virtual Display", "Display adapters"),
+        Driver::Gamepad => ("Rubylight Virtual Gamepad", "System devices"),
+    };
+    format!(
+        "The {} is turned off in Device Manager. It stays off, and its driver was not updated. To use it, enable {device} under {place} there, then run setup again.",
+        driver.name()
+    )
+}
+/// The registry key where the driver's install script and setup keep its state.
+fn state_key(driver: Driver) -> &'static str {
+    match driver {
+        Driver::Display => VIRTUAL_DISPLAY_STATE,
+        Driver::Gamepad => "SOFTWARE\\Rubylight\\VirtualGamepad",
+    }
+}
+/// Set in that key once a window of setup said that the device is turned off.
+const TURNED_OFF_TOLD: &str = "TurnedOffTold";
+/// The step of a driver whose device is `off`, by the user's choice: nothing.
+/// Its script would take a device that does not start for a failed install
+/// and put the old driver back.
+pub(super) fn left_off(
+    driver: Driver,
+    off: bool,
+    notes: &mut Vec<String>,
+) -> Option<DriverStepOutcome> {
+    off.then(|| {
+        notes.push(turned_off_text(driver));
+        DriverStepOutcome {
+            restart: false,
+            own_notes: 1,
+            executed: false,
+            unsupported: false,
+            turned_off: true,
+        }
+    })
+}
+/// `notes` for setup's last window: that a device is turned off is said once,
+/// not after every run, until the device was on again. The log says it each time.
+pub(crate) fn notes_to_show(notes: &[String]) -> Vec<&String> {
+    let shown = without_told(notes, |driver| {
+        system::registry_dword(
+            HKEY_LOCAL_MACHINE,
+            state_key(driver),
+            TURNED_OFF_TOLD,
+            KEY_WOW64_64KEY,
+        ) == Some(1)
+    });
+    for driver in Driver::ALL {
+        if shown.contains(&&turned_off_text(driver))
+            && let Err(error) = system::write_key(
+                HKEY_LOCAL_MACHINE,
+                state_key(driver),
+                &[(TURNED_OFF_TOLD, system::Value::Number(1))],
+            )
+        {
+            line(format!(
+                "warning: setup will say again that the {} is turned off: {error:#}",
+                driver.name()
+            ));
+        }
+    }
+    shown
+}
+pub(super) fn without_told(notes: &[String], told: impl Fn(Driver) -> bool) -> Vec<&String> {
+    notes
+        .iter()
+        .filter(|note| {
+            !Driver::ALL
+                .into_iter()
+                .any(|driver| **note == turned_off_text(driver) && told(driver))
+        })
+        .collect()
+}
+/// The device of `driver` is on (or gone): turned off again later, that is news.
+fn forget_told(driver: Driver) {
+    system::delete_value(
+        HKEY_LOCAL_MACHINE,
+        state_key(driver),
+        TURNED_OFF_TOLD,
+        KEY_WOW64_64KEY,
+    );
 }
 
 /// Rubylight's virtual gamepad driver, then the removal of the earlier virtual
@@ -94,6 +184,11 @@ pub(super) fn gamepad_step_outcome(
 ) -> DriverStepOutcome {
     let before = notes.len();
     let before_device = inspect_gamepad_device();
+    let off = before_device.as_ref().is_some_and(|device| device.disabled);
+    if let Some(outcome) = left_off(Driver::Gamepad, off, notes) {
+        return outcome;
+    }
+    forget_told(Driver::Gamepad);
     let (mut restart_needed, executed) = rubylight_gamepad_driver(install, progress, notes);
     let gamepad_notes = notes.len() - before;
     let settle_outcome = if executed && gamepad_notes == 0 && !restart_needed {
@@ -116,6 +211,7 @@ pub(super) fn gamepad_step_outcome(
         own_notes: gamepad_notes,
         executed,
         unsupported: false,
+        turned_off: false,
     }
 }
 
@@ -575,6 +671,7 @@ pub(super) fn display_step_for_build_outcome(
         own_notes: display_notes,
         executed,
         unsupported: false,
+        turned_off: false,
     }
 }
 /// The registry key whose `Problem` value the host shows in the console when
@@ -593,7 +690,6 @@ pub(super) fn unsupported_display_text(build: Option<u32>) -> String {
 /// console explains instead of a bare "not installed". Best effort: a
 /// failure here must not fail the install that already succeeded.
 pub(super) fn record_display_problem(text: &str) {
-    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
     if let Err(error) = system::write_key(
         HKEY_LOCAL_MACHINE,
         VIRTUAL_DISPLAY_STATE,
@@ -627,6 +723,7 @@ pub(super) fn unsupported_display_step(
         own_notes: 1,
         executed: false,
         unsupported: true,
+        turned_off: false,
     }
 }
 /// The installer of Rubylight's own display driver in a package.

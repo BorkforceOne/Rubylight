@@ -401,7 +401,8 @@ fn main() {
             Ok(repair) => {
                 if by_hand {
                     let text = repair.text();
-                    let heading = if repair.repaired.is_empty() && !repair.skipped.is_empty() {
+                    let skipped = !repair.skipped.is_empty() || !repair.turned_off.is_empty();
+                    let heading = if repair.repaired.is_empty() && skipped {
                         "No driver was set up again"
                     } else {
                         "The drivers are repaired"
@@ -745,7 +746,7 @@ fn run_install(args: &Arguments) -> i32 {
                 if outcome.restart_needed {
                     text.push_str("\n\nRestart Windows to finish installing the drivers.");
                 }
-                for note in &outcome.notes {
+                for note in install::notes_to_show(&outcome.notes) {
                     text.push_str("\n\n");
                     text.push_str(note);
                 }
