@@ -1192,6 +1192,74 @@ mod repeat_dynamic_tests {
     }
 
     #[test]
+    fn a_new_picture_size_on_a_busy_gpu_keeps_the_compute_conversion() {
+        let Ok(_com) = crate::capture::ComGuard::new() else {
+            return;
+        };
+        let Ok(gpu) = crate::capture::Device::new("") else {
+            return;
+        };
+        let Ok(compute) = crate::compute::Compute::for_device(&gpu.device) else {
+            return;
+        };
+        let config = Negotiated {
+            width: 64,
+            height: 64,
+            codec: 1, // HEVC
+            hdr: false,
+            ..Negotiated::default()
+        };
+        let warnings: Arc<dyn butterpollo_media_policy::WarningSink> =
+            Arc::new(RecordedWarnings::default());
+        let runtime = Arc::new(Runtime {
+            _library: None,
+            create: crate::nvenc::tests::fake_driver::create,
+            maximum: ApiVersion(13, 0),
+        });
+        let (fence, write_up_to) = crate::nvenc::tests::held_d3d12_fence();
+        let mut encoder = Encoder::new_with_runtime(
+            &config,
+            gpu.clone(),
+            &Config::default(),
+            &warnings,
+            Some(compute),
+            runtime,
+        )
+        .expect("fake D3D12-compute NVENC encoder");
+        encoder.session.d3d12.as_mut().unwrap().fence = fence;
+        let picture = |size: u32| {
+            crate::capture::GpuImage::upload_settled(
+                &gpu,
+                &crate::capture::Image {
+                    width: size,
+                    height: size,
+                    stride: size as usize * 4,
+                    bytes: vec![128; (size * size * 4) as usize],
+                    captured: std::time::Instant::now(),
+                    pixel: crate::capture::Pixel::Bgra8,
+                },
+            )
+            .expect("upload test image")
+        };
+        let first = encoder
+            .encode_gpu(&picture(64), true, config.bitrate_kbps)
+            .unwrap();
+        assert!(first.is_empty());
+
+        // The window changes its size while a game holds the GPU for longer
+        // than DRAIN_TIMEOUT (100 ms) with the first picture in flight.
+        let game = std::thread::spawn(move || {
+            std::thread::sleep(crate::nvenc::DRAIN_TIMEOUT + std::time::Duration::from_millis(100));
+            write_up_to(2);
+        });
+        let resized = encoder.encode_gpu(&picture(32), false, config.bitrate_kbps);
+        game.join().unwrap();
+        assert_eq!(resized.unwrap().len(), 1, "the first picture");
+        assert!(!encoder.compute_fell_back());
+        assert_eq!(encoder.poll().unwrap().len(), 1, "the resized picture");
+    }
+
+    #[test]
     fn av1_dolby_vision_omits_redundant_hdr10_plus_t35_obu() {
         use crate::encoder::{Encoded, Unit};
         let options = Config::default(); // hdr_dynamic_metadata = true by default
