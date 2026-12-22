@@ -22,6 +22,8 @@
     size = '',
     rates = [],
     rate = 0,
+    bitrates = [],
+    bitrate = 0,
     recommended = false,
     recommendedPicture = '',
     muted,
@@ -37,6 +39,7 @@
     oncodec,
     onsize,
     onrate,
+    onbitrate,
     onrecommended,
     oncopydiagnostics,
     onvolume,
@@ -64,6 +67,10 @@
     rates?: readonly { fps: number; label: string }[];
     /** Active frame rate in fps. */
     rate?: number;
+    /** Bitrates to choose from, 0 for automatic. */
+    bitrates?: readonly { kbps: number; label: string }[];
+    /** Active bitrate in kbps. */
+    bitrate?: number;
     /** True when the active stream already uses the hardware-recommended default with no saved override. */
     recommended?: boolean;
     /** Human-readable description of the recommended picture default (e.g. "HEVC · 1080p60"). */
@@ -88,6 +95,7 @@
     oncodec?: (id: string) => void;
     onsize?: (id: string) => void;
     onrate?: (fps: number) => void;
+    onbitrate?: (kbps: number) => void;
     onrecommended?: () => void;
     oncopydiagnostics?: () => Promise<boolean | void> | boolean | void;
     onvolume?: (value: number) => void;
@@ -104,9 +112,10 @@
   const showCodecs = $derived(codecs.length > 1 && Boolean(oncodec));
   const showSizes = $derived(sizes.length > 1 && Boolean(onsize));
   const showRates = $derived(rates.length > 1 && Boolean(onrate));
+  const showBitrates = $derived(bitrates.length > 1 && Boolean(onbitrate));
   /** Offered only while the picture is another one: there is nothing to go back to otherwise. */
   const showRecommended = $derived(Boolean(onrecommended) && !recommended);
-  const showPictureRow = $derived(showCodecs || showSizes || showRates || showRecommended);
+  const showPictureRow = $derived(showCodecs || showSizes || showRates || showBitrates || showRecommended);
   const shownVolume = $derived(muted ? 0 : Math.max(0, Math.min(1, volume)));
   const volumePercent = $derived(Math.round(shownVolume * 100));
 
@@ -239,6 +248,7 @@
         {/if}
         {#if showSizes && onsize}{@render options('Resolution', 'Resolution', sizes, size, (id) => onsize(String(id)))}{/if}
         {#if showRates && onrate}{@render options('Frame rate', 'Frame rate', rates.map((item) => ({ id: item.fps, label: item.label })), rate, (id) => onrate(Number(id)))}{/if}
+        {#if showBitrates && onbitrate}{@render options('Bitrate', 'Bitrate', bitrates.map((item) => ({ id: item.kbps, label: item.label })), bitrate, (id) => onbitrate(Number(id)))}{/if}
         {#if showCodecs && oncodec}{@render options('Video codec', 'Codec', codecs.map((item) => ({ id: item.id, label: item.name })), codec, (id) => oncodec(String(id)))}{/if}
         {#if showRecommended && onrecommended}
           <div class="line" role="group" aria-label="Picture quality reset">

@@ -21,6 +21,7 @@ const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surfa
 
 const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
 const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
+const picture = await server.ssrLoadModule('/src/play/play-picture.ts');
 const { default: TypeText } = await server.ssrLoadModule('/src/play/PlayTypeText.svelte');
 const { default: Dock } = await server.ssrLoadModule('/src/play/PlayDock.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
@@ -646,4 +647,39 @@ test('the field for text is offered where it can send, and every part of it can 
   const page = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
   assert.match(page, /\{#if typing\}<Button icon="keyboard" onclick=\{write\}>Type text</);
   assert.match(page, /isActive: \(\) => phase === 'streaming' && typing && !writing/);
+});
+
+test('the player’s bitrate is what the host is asked for, and automatic follows the resolution', async (t) => {
+  const { stream, sent, receive } = await connected(t);
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
+  for (const [bitrateKbps, asked] of [[undefined, 20000], [50000, 50000]]) {
+    const start = stream.start('1', { ...choice, bitrateKbps }, { play: async () => {}, srcObject: null }, () => {});
+    assert.equal(sent.at(-1).video.bitrateKbps, asked);
+    receive({ type: 'error', requestType: 'start-session', code: 'internal-error', message: 'No' });
+    await assert.rejects(start);
+  }
+
+  // What the page offers is in the host's list and its accepted range (capabilities.rs).
+  const rust = readFileSync(new URL('../core/session/src/webrtc/capabilities.rs', import.meta.url), 'utf8');
+  const offered = rust.match(/SELECTABLE_BITRATES_KBPS: \[u32; 11\] = \[([^\]]*)\]/)[1].split(',').map((n) => Number(n.replaceAll('_', ''))).filter(Boolean);
+  const options = [{ ...choice, frameRates: [60], bitrateKbps: 20000 }];
+  const shown = picture.bitrateOptionsFor(offered, options, choice);
+  assert.deepEqual(shown[0], { kbps: 0, label: 'Automatic (20 Mbps)' });
+  assert.deepEqual(shown.slice(1).map((item) => item.kbps), [10000, 15000, 20000, 30000, 50000, 80000, 100000]);
+  assert.deepEqual(picture.bitrateOptionsFor(undefined, options, choice), [], 'a host that lists none');
+  assert.deepEqual(picture.bitrateOptionsFor([30000], options, choice).map((item) => item.kbps), [0, 30000]);
+
+  const items = new Map();
+  const store = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v), removeItem: (k) => items.delete(k) };
+  picture.saveBitrate(50000, store);
+  assert.equal(picture.loadSavedBitrate(store), 50000);
+  picture.saveBitrate(0, store);
+  assert.equal(items.size, 0);
+  store.setItem(picture.BITRATE_KEY, '999999');
+  assert.equal(picture.loadSavedBitrate(store), 0, 'a bitrate the host would refuse is not kept');
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'xbox' };
+  const body = render(Dock, { props: { ...dock, bitrates: shown, bitrate: 30000, onbitrate() {} } }).body;
+  assert.match(body, /aria-label="Bitrate"/);
+  assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30 Mbps</);
 });

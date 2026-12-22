@@ -22,14 +22,17 @@
     applyAutoplayUnmute,
     applySetVolume,
     applyToggleMute,
+    bitrateOptionsFor,
     choicesEqual,
     chooseRate,
     chooseSize,
     clearSavedChoice,
     isEffectivelyMuted,
+    loadSavedBitrate,
     loadSavedChoice,
     rateOptionsFor,
     resolveStartAudioState,
+    saveBitrate,
     saveChoice,
     showAutoplayMutedBanner,
     sizeId,
@@ -67,6 +70,9 @@
   let preferredCodecs = $state.raw<Choice['codec'][]>([]);
   let hasSavedChoice = $state(loadSavedChoice() !== null);
   let choice = $state.raw<Choice | null>(null);
+  /** What the player asks for in kbps; 0 leaves it to the resolution. */
+  let bitrate = $state(loadSavedBitrate());
+  let bitratesKbps = $state.raw<readonly number[] | undefined>(undefined);
   let status = $state('');
   let menu = $state(false);
   /** The menu shows the field for text instead of the dock. */
@@ -193,13 +199,16 @@
   const codecs = $derived(CODECS.filter((c) => options.some((o) => o.codec === c.id)));
   const sizeOptions = $derived(sizeOptionsFor(options, choice?.codec));
   const rateOptions = $derived(rateOptionsFor(options, choice));
+  const bitrateOptions = $derived(bitrateOptionsFor(bitratesKbps, options, choice));
+  /** A saved bitrate this PC no longer offers counts as automatic. */
+  const activeBitrate = $derived(bitrateOptions.some((item) => item.kbps === bitrate) ? bitrate : 0);
   const activeSizeId = $derived(choice ? sizeId(choice.width, choice.height) : '');
   const picture = $derived(choice ? `${codecName(choice.codec)} · ${choice.height}p${choice.fps}` : '');
   const recommendedChoice = $derived(defaultChoice(options, preferredCodecs));
   const recommendedPicture = $derived(
     recommendedChoice ? `${codecName(recommendedChoice.codec)} · ${recommendedChoice.height}p${recommendedChoice.fps}` : '',
   );
-  const isRecommended = $derived(!hasSavedChoice && choicesEqual(choice, recommendedChoice));
+  const isRecommended = $derived(!hasSavedChoice && activeBitrate === 0 && choicesEqual(choice, recommendedChoice));
   /** What a press does on the screen that shows, for the glyph bar; null where nothing can be pressed. */
   const hintContext = $derived<HintContext | null>(
     phase === 'library' ? (replacing ? 'question' : apps.length ? 'library' : null) : phase === 'error' ? 'error' : phase === 'pair' && pairError ? 'pair-failed' : null,
@@ -343,6 +352,7 @@
     };
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     options = streamOptions(opened.capabilities, receivable);
+    bitratesKbps = opened.capabilities.bitratesKbps;
     const preferred = await hardwareCodecs(receivable);
     if (gone || stream !== opened) return;
     preferredCodecs = preferred;
@@ -459,7 +469,9 @@
     if (choice !== startChoice) return;
     const next = defaultChoice(options, preferred);
     if (!next) return;
-    const changed = !choicesEqual(choice, next);
+    const changed = activeBitrate !== 0 || !choicesEqual(choice, next);
+    bitrate = 0;
+    saveBitrate(0);
     choice = next;
     if (changed && stream && playingApp === startApp && attempt === startAttempt && (phase === 'stream' || phase === 'starting')) {
       await renegotiate();
@@ -483,6 +495,13 @@
   async function switchRate(fps: number) {
     if (!choice || fps === choice.fps || !rateOptions.some((item) => item.fps === fps)) return;
     setRate(fps);
+    await renegotiate();
+  }
+
+  async function switchBitrate(kbps: number) {
+    if (kbps === activeBitrate) return;
+    bitrate = kbps;
+    saveBitrate(kbps);
     await renegotiate();
   }
 
@@ -523,7 +542,7 @@
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
     try {
-      await stream.start(app.id, choice, video, (text) => (status = text || 'Starting…'), replace);
+      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), replace);
     } catch (error) {
       if (gone || attempt !== current || phase !== 'starting') return;
       console.error('The stream did not start:', error);
@@ -1148,6 +1167,8 @@
         size={activeSizeId}
         rates={rateOptions}
         rate={choice?.fps ?? 0}
+        bitrates={bitrateOptions}
+        bitrate={activeBitrate}
         recommended={isRecommended}
         {recommendedPicture}
         {muted}
@@ -1162,6 +1183,7 @@
         oncodec={switchCodec}
         onsize={switchSize}
         onrate={switchRate}
+        onbitrate={switchBitrate}
         onrecommended={() => void resetToRecommended()}
         oncopydiagnostics={copyDiagnostics}
         onvolume={setVolume}

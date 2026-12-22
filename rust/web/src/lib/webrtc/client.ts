@@ -32,6 +32,8 @@ type VideoMode = { width: number; height: number; frameRates: number[]; codecs: 
 type CodecFrameRates = { width: number; height: number; codec: string; frameRates: number[] };
 export type Capabilities = {
   videoModes?: VideoMode[];
+  /** The bitrates the host suggests to choose from. */
+  bitratesKbps?: number[];
   extensions?: {
     input?: { label: string; version: number; keyboard: boolean; mouse: boolean };
     codecFrameRates?: CodecFrameRates[];
@@ -330,9 +332,10 @@ export class ConsoleStream {
    * Starts `appId` and plays it in `video`; resolves once the input channel is open. A failure
    * stops the half-started session on the host before it rejects. Call it from the click: up to
    * `video.play()` it runs within the user's gesture, which Safari needs to play sound. With
-   * `replace` the host quits the game that runs first.
+   * `replace` the host quits the game that runs first. Without a `bitrateKbps` of its own the
+   * choice gets the host's default for the resolution.
    */
-  async start(appId: string, choice: Choice, video: HTMLVideoElement, status: (text: string) => void, replace = false): Promise<void> {
+  async start(appId: string, choice: Choice & { bitrateKbps?: number }, video: HTMLVideoElement, status: (text: string) => void, replace = false): Promise<void> {
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     const option = optionFor(streamOptions(this.capabilities, receivable), choice);
     if (!option) {
@@ -363,7 +366,7 @@ export class ConsoleStream {
       handlePlayError(error);
     });
     try {
-      await this.connectStream(appId, { ...choice, bitrateKbps: option.bitrateKbps }, media, status, failed, fail, replace);
+      await this.connectStream(appId, { ...choice, bitrateKbps: choice.bitrateKbps ?? option.bitrateKbps }, media, status, failed, fail, replace);
     } catch (error) {
       // stop() or end() has told the host already when they ended the start.
       if (this.abort === fail) {
