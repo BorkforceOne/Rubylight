@@ -381,6 +381,28 @@ fn only_a_save_with_a_restart_bound_setting_asks_for_a_restart() {
     assert!(restart(json!({"port": "48100", "locale": "en"})));
 }
 
+/// #329: the console says beside a setting that it still waits for a restart, also after the page
+/// is loaded again, and no longer once the change is taken back.
+#[test]
+fn a_saved_setting_the_host_still_runs_without_is_named_until_it_is_taken_back() {
+    let fixture = Fixture::new();
+    let pending = || {
+        handle(&fixture.host, "GET", "/api/config", &Value::Null).unwrap()["restart_pending"]
+            .clone()
+    };
+    let save = |patch: Value| handle(&fixture.host, "PATCH", "/api/config", &patch).unwrap();
+    assert_eq!(pending(), json!([]));
+    save(json!({"nvenc_latency_over_power": false, "phase_lock": false}));
+    assert_eq!(pending(), json!(["nvenc_latency_over_power"]));
+    // A console that sends back all it was given doesn't store the answer as a setting.
+    save(json!({"hevc_mode": "1", "restart_pending": ["port"]}));
+    assert_eq!(pending(), json!(["hevc_mode", "nvenc_latency_over_power"]));
+    let saved = Config::load(&fixture.host.config_path).unwrap();
+    assert!(!saved.values.contains_key("restart_pending"));
+    save(json!({"hevc_mode": null, "nvenc_latency_over_power": null}));
+    assert_eq!(pending(), json!([]));
+}
+
 /// The restart list names each setting once, by the name a save is compared
 /// under.
 #[test]

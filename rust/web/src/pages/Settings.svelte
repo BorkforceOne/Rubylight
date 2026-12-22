@@ -32,7 +32,7 @@
   import * as page from '../components/settings/settings-page';
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
-    foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
+    awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
     virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
@@ -115,6 +115,8 @@
   let saveError = $state('');
   let saved = $state(false);
   let restarting = $state(false);
+  /** Saved settings the host still runs without, by key. */
+  let awaiting = $state<string[]>([]);
   let latestLoad = 0;
 
   let showKeys = $state(page.readShowKeys());
@@ -372,9 +374,10 @@
     // A load that started before a save must not put the old values back.
     const id = ++latestLoad;
     try {
-      const config = settingsOnly(await api.config.get());
+      const answer = await api.config.get();
       if (id !== latestLoad) return;
-      stored = config;
+      stored = settingsOnly(answer);
+      awaiting = awaitingRestart(answer);
       loadError = '';
     } catch (error) {
       if (id === latestLoad) loadError = error instanceof Error ? error.message : String(error);
@@ -488,6 +491,7 @@
     try {
       await api.host.restart();
       saved = false;
+      awaiting = [];
       notify('Rubylight is restarting. This console reconnects when it is back.', 'info', 8000);
     } catch (error) {
       failed('Restart failed', error);
@@ -522,6 +526,7 @@
     place={browsingResults ? placeOf(setting).group : ''}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
+    awaitsRestart={awaiting.includes(setting.key)}
     unavailable={inactive ? setting.hostGated?.(values) : undefined}
     reason={inactive ? setting.hostReason?.(values) : undefined}
     missing={missing(setting)}

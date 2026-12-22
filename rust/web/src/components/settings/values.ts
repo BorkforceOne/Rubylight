@@ -19,7 +19,7 @@ import { readFolders, storedFolders } from '../../lib/shared-folders';
 import { readRomProfiles, storedRomProfiles } from '../../lib/rom-profiles';
 
 /** Keys GET /api/config adds that are not settings. They are never sent back. */
-export const NOT_SETTINGS: ReadonlySet<string> = new Set(['status', 'platform', 'version']);
+export const NOT_SETTINGS: ReadonlySet<string> = new Set(['status', 'platform', 'version', 'restart_pending']);
 
 /** Edited values by key. null asks for the key to be removed (back to the default). */
 export type Edits = Record<string, ConfigValue>;
@@ -39,6 +39,12 @@ const RATES: ReadonlySet<string> = new Set(['frame_limiter_fps_limit', 'dd_manua
 
 export function settingsOnly(config: Config): Config {
   return Object.fromEntries(Object.entries(config).filter(([key]) => !NOT_SETTINGS.has(key)));
+}
+
+/** The settings saved since the host started that it still runs without (GET /api/config). */
+export function awaitingRestart(config: Config): string[] {
+  const keys = config.restart_pending;
+  return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : [];
 }
 
 export const has = (record: object, key: string) => Object.hasOwn(record, key);
