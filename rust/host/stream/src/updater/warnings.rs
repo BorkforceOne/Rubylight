@@ -143,6 +143,45 @@ pub(super) fn withdraw_installed_warning(h: &Shared) {
         remember(h, FAILED_VERSION, None);
     }
 }
+/// The host warning for a virtual display driver that did not come along with an update.
+pub const DISPLAY_DRIVER: &str = "display_driver_not_updated";
+/// The same for the virtual gamepad driver.
+pub const GAMEPAD_DRIVER: &str = "gamepad_driver_not_updated";
+/// Warns of the drivers setup's record names as not set up (`installed_record` in
+/// rust/setup/src/update.rs), and stops once a repair or another installation wrote it anew.
+/// The text names the version, so a dismissed warning stays away until another update fails so,
+/// and nothing is saved that an older host would show after a way back. Going back to an older
+/// version was wanted: it warns of nothing.
+pub(super) fn driver_warnings(h: &Shared) {
+    let record = last_install(&h.directory);
+    let told = record["phase"] == "installed" && record["went_back"] != true;
+    let version = record["version"].as_str().unwrap_or_default();
+    for (driver, code) in [("display", DISPLAY_DRIVER), ("gamepad", GAMEPAD_DRIVER)] {
+        let left = record["drivers_failed"][driver].as_str().filter(|_| told);
+        match left.and_then(|left| driver_warning(driver, left == "older", version)) {
+            Some(text) => h.warnings.set(code, text),
+            None => h.warnings.clear(code),
+        }
+    }
+}
+/// What it means that `driver` stayed behind, and what to do.
+fn driver_warning(driver: &str, older_works: bool, version: &str) -> Option<String> {
+    Some(match (driver, older_works) {
+        ("display", true) => format!(
+            "The virtual display driver could not be updated for Rubylight {version}. Streams go on with the older driver. Run Rubylight's setup again on this PC: it repairs the driver or says what stops it."
+        ),
+        ("display", false) => format!(
+            "The virtual display driver could not be set up for Rubylight {version}. Until it works, streams show a physical monitor. Run Rubylight's setup again on this PC: it repairs the driver or says what stops it."
+        ),
+        ("gamepad", true) => format!(
+            "The virtual gamepad driver could not be updated for Rubylight {version}. Controllers go on with the older driver. Run Rubylight's setup again on this PC: it repairs the driver or says what stops it."
+        ),
+        ("gamepad", false) => format!(
+            "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run Rubylight's setup again on this PC: it repairs the driver or says what stops it."
+        ),
+        _ => return None,
+    })
+}
 /// What the console says of an automatic update that failed, and what to do.
 fn failed_install_warning(version: &str, reason: &str) -> String {
     format!(

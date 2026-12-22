@@ -1,6 +1,12 @@
 //! In-place service updates. The verified package is staged before shutdown;
 //! changed files are backed up and restored if copying or startup fails.
-use crate::{detect, install, log::line, payload, system, ui::Progress};
+use crate::{
+    detect,
+    install::{self, Driver, FailedDriver},
+    log::line,
+    payload, system,
+    ui::Progress,
+};
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
@@ -11,13 +17,14 @@ use std::{
 
 /// `before_start` runs once the new files are in place, while the service
 /// is still stopped: the driver scripts stop a running service and start it
-/// again, which would drop a client that just reconnected.
+/// again, which would drop a client that just reconnected. It returns the
+/// drivers it could not set up.
 pub fn run(
     folder: &Path,
     start: bool,
     end_streams: bool,
     progress: &Progress,
-    before_start: &mut dyn FnMut(),
+    before_start: &mut dyn FnMut() -> Vec<FailedDriver>,
 ) -> Result<()> {
     let profile = install::profile();
     let result = profile.join("update-result.json");
@@ -71,13 +78,14 @@ pub fn run(
     };
     // Set when the service is disabled, so it was left stopped.
     let left_disabled = std::cell::Cell::new(false);
+    let mut drivers_failed = Vec::new();
     let update = attempt_install(
         &saved,
         &install,
         || -> Result<()> {
             progress.set("Installing the update…");
             replace_package(&staged, &install, &entries)?;
-            set_up_drivers(&result, &backup, &install, before_start)?;
+            drivers_failed = set_up_drivers(&result, &backup, &install, before_start)?;
             progress.set("Checking that Rubylight starts…");
             if start {
                 if system::start_service_unless_disabled(service)? {
@@ -119,6 +127,7 @@ pub fn run(
             &previous,
             &entries,
             left_disabled.get().then_some(DISABLED_WARNING),
+            &drivers_failed,
         ),
         Err(InstallFailure {
             error,
@@ -152,18 +161,17 @@ fn installing(backup: &Path, install: &Path) -> serde_json::Value {
 /// [`DRIVERS_MAY_BE_NEWER`] itself.
 const DRIVERS_STARTED: &str = "drivers_started";
 const DRIVERS_MAY_BE_NEWER: &str = "The virtual display and gamepad drivers may already be the newer ones; the next update sets them up again.";
-/// Runs `drivers`, which replaces them, once the record says so.
+/// Runs `drivers`, which replaces them, once the record says so; returns those that failed.
 fn set_up_drivers(
     result: &Path,
     backup: &Path,
     install: &Path,
-    drivers: &mut dyn FnMut(),
-) -> Result<()> {
+    drivers: &mut dyn FnMut() -> Vec<FailedDriver>,
+) -> Result<Vec<FailedDriver>> {
     let mut record = installing(backup, install);
     record[DRIVERS_STARTED] = json!(true);
     write_record(result, &record)?;
-    drivers();
-    Ok(())
+    Ok(drivers())
 }
 /// What a finished rollback of `record` says about the drivers, in place of its mark.
 fn take_drivers_note(record: &mut serde_json::Value) -> String {
@@ -418,10 +426,80 @@ fn says_installed(record: &serde_json::Value) -> bool {
 }
 /// After setup installed a complete package. The console shows the update
 /// record, which may still say why an earlier update failed.
-pub fn record_installed(profile: &Path) {
+pub fn record_installed(profile: &Path, drivers_failed: &[FailedDriver]) {
+    let result = profile.join("update-result.json");
     let recorded = open_lock(profile)
         .map_err(anyhow::Error::from)
-        .and_then(|_lock| write_result(&profile.join("update-result.json"), "installed", None));
+        .and_then(|_lock| {
+            let mut record = installed_record(drivers_failed);
+            if went_back(&read_result(&result), env!("CARGO_PKG_VERSION")) {
+                record["went_back"] = json!(true);
+            }
+            write_record(&result, &record)
+        });
+    if let Err(error) = recorded {
+        line(format!("the update record was not written: {error:#}"));
+    }
+}
+
+fn read_result(result: &Path) -> serde_json::Value {
+    std::fs::read(result)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+/// Whether `previous`, the record a removed Rubylight left, says that a version newer than
+/// `version` was installed: the person went back on purpose, and the host warns of no driver.
+fn went_back(previous: &serde_json::Value, version: &str) -> bool {
+    previous["phase"] == "installed"
+        && previous["version"]
+            .as_str()
+            .is_some_and(|installed| crate::version::newer(installed, version))
+}
+/// In an installed record: the drivers that are not this version's, each `"older"` when the one
+/// before still works, else `"missing"`. The host's console tells it (`driver_warnings` in
+/// rust/host/stream/src/updater/warnings.rs) until a repair or the next update succeeds.
+const DRIVERS_FAILED: &str = "drivers_failed";
+fn installed_record(drivers_failed: &[FailedDriver]) -> serde_json::Value {
+    let mut record = json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installed","error":null});
+    for failed in drivers_failed {
+        record[DRIVERS_FAILED][failed.driver.key()] = json!(if failed.older_works {
+            "older"
+        } else {
+            "missing"
+        });
+    }
+    record
+}
+/// `drivers` were set up again after all: the record stops naming them.
+pub(crate) fn drivers_repaired(profile: &Path, drivers: &[Driver]) {
+    let result = profile.join("update-result.json");
+    let named = |record: &serde_json::Value| {
+        drivers
+            .iter()
+            .any(|driver| record[DRIVERS_FAILED][driver.key()].is_string())
+    };
+    if !named(&read_result(&result)) {
+        return;
+    }
+    let recorded = open_lock(profile)
+        .map_err(anyhow::Error::from)
+        .and_then(|_lock| {
+            // Another setup may have written it before the lock was free.
+            let mut record = read_result(&result);
+            if !named(&record) {
+                return Ok(());
+            }
+            if let Some(failed) = record[DRIVERS_FAILED].as_object_mut() {
+                for driver in drivers {
+                    failed.remove(driver.key());
+                }
+                if failed.is_empty() {
+                    record[DRIVERS_FAILED].take();
+                }
+            }
+            write_record(&result, &record)
+        });
     if let Err(error) = recorded {
         line(format!("the update record was not written: {error:#}"));
     }
@@ -453,16 +531,13 @@ fn finish_update(
     previous: &[payload::Entry],
     entries: &[payload::Entry],
     warning: Option<&str>,
+    drivers_failed: &[FailedDriver],
 ) -> Result<()> {
+    let mut record = installed_record(drivers_failed);
     if let Some(warning) = warning {
         line(warning);
+        record["warning"] = json!(warning);
     }
-    let record = match warning {
-        Some(warning) => {
-            json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installed","error":null,"warning":warning})
-        }
-        None => json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installed","error":null}),
-    };
     keep_installed_record(result, || write_record(result, &record))?;
     for old in previous {
         if !entries

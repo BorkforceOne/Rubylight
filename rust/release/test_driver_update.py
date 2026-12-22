@@ -65,7 +65,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(len(du.host_problems(line)), 1)
 
     def test_a_driver_rises_to_the_candidates_version(self):
-        kit, new = '10.0.28000.2526', '8.0.3.8540'
+        kit, new = '10.0.28000.2526', '8.1.0.8540'
         self.assertTrue(du.rose('8.0.2', 'display', '8.0.2.8537', new, new))
         self.assertFalse(du.rose('8.0.2', 'display', new, new, new), 'the version stayed')
         self.assertFalse(du.rose('8.0.2', 'display', '8.0.2.8537', '8.0.2.8538', new), "not the candidate's")
@@ -88,8 +88,10 @@ class Reading(unittest.TestCase):
         for digest in du.OLD.values():
             self.assertRegex(digest, r'^[0-9a-f]{64}$')
         self.assertEqual(len(set(du.OLD.values())), len(du.OLD))
-        self.assertTrue(du.newer('8.0.3', '8.0.2'))
-        self.assertTrue(du.newer('8.0.3-rc.4', '8.0.2'))
+        for new in ('8.1.0', '8.1.0-rc.4'):
+            for old in ('7.9.7', '8.0.0', '8.0.1', '8.0.2'):
+                self.assertTrue(du.newer(new, old), (new, old))
+        self.assertFalse(du.newer('8.0.2', '8.1.0'))
         self.assertTrue(du.newer('8.0.10', '8.0.9'))
         self.assertFalse(du.newer('8.0.2', '8.0.2'))
 
@@ -174,7 +176,7 @@ class Report(unittest.TestCase):
 class Pc:
     """A PC whose setup, service and drivers only move files and notes about. The whole of update() and fresh() runs
     against it, so that a wrong name, path or return value shows here and not after the build on GitHub."""
-    NEW = '8.0.3'
+    NEW = '8.1.0'
     INFS = {'gamepad': 'drivers/gamepad.inf', 'display': 'drivers/display.inf'}
     INSTANCES = {'gamepad': r'ROOT\SYSTEM\0001', 'display': r'ROOT\DISPLAY\0000'}
 
@@ -256,7 +258,7 @@ class Pc:
         for half in self.install.glob('*.butterpollo-new-*'):
             half.unlink()
         self.start(self.NEW)
-        self.record('installed', error=None)
+        self.record('installed', error=None, **({'drivers_failed': {'gamepad': 'older'}} if 'behind' in self.faults else {}))
         self.log('updated')
         return 0
 
@@ -411,7 +413,8 @@ class DryRun(unittest.TestCase):
 
     def test_the_whole_update_and_the_way_back_go_through(self):
         # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
-        for old in ('7.9.7', '8.0.1'):
+        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.1', '8.0.2'})
+        for old in du.OLD:
             with self.subTest(old=old):
                 self.assertEqual(self.failed('update', old=old), {})
                 self.assertGreater(len(self.rows), 100)
@@ -431,6 +434,9 @@ class DryRun(unittest.TestCase):
                                           'Back: controller, keyboard, mouse and touchpad arrive',
                                           'Cut off at the drivers: controller, keyboard, mouse and touchpad arrive',
                                           'Cut off at the drivers: the record tells that the drivers may be newer'])
+
+    def test_an_update_that_left_a_driver_behind_fails(self):
+        self.assertEqual(list(self.failed('update', behind=True)), ['the update is recorded as installed', 'stopped after Update'])
 
     def test_the_host_log_is_the_one_of_the_profile_in_use(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -463,7 +469,7 @@ class CutOff(unittest.TestCase):
     def test_a_driver_counts_as_replaced_once_the_new_one_runs_for_a_moment(self):
         # Its number changes before Windows restarts the device: that is too early.
         asked, clock = [], [0.0]
-        states = [('8.0.1.7', True), ('8.0.3.7', True), ('8.0.3.7', False), OSError(), *[('8.0.3.7', True)] * 9]
+        states = [('8.0.1.7', True), ('8.1.0.7', True), ('8.1.0.7', False), OSError(), *[('8.1.0.7', True)] * 9]
 
         def driver_in_use(instance):
             clock[0] += .2

@@ -328,6 +328,22 @@ fn upgrades_and_reinstalls_are_allowed_but_downgrades_are_not() {
         assert!(refusal.contains("settings and paired devices stay"));
     }
 }
+/// 8.1 follows 8.0.2: every version a person may still have updates to it, and none of them
+/// installs over it.
+#[test]
+fn every_earlier_version_updates_to_8_1_and_none_goes_over_it() {
+    let earlier = ["7.9.7", "8.0.0", "8.0.1", "8.0.2"];
+    for new in ["8.1.0", "8.1.0-rc.1", "8.1.0-rc.10"] {
+        for old in earlier {
+            assert!(check_version(old, new).is_ok(), "{old} to {new}");
+            let refusal = check_version(new, old).unwrap_err().to_string();
+            assert!(refusal.contains(&format!("go back to {old}, first remove Rubylight")));
+        }
+        assert!(check_version(new, new).is_ok());
+    }
+    assert!(check_version("8.1.0-rc.10", "8.1.0").is_ok());
+    assert!(check_version("8.1.0-rc.9", "8.1.0-rc.10").is_ok());
+}
 #[test]
 fn locations_come_from_the_icon_the_uninstaller_or_the_service() {
     let path = |p: &str| Some(PathBuf::from(p));

@@ -638,7 +638,7 @@ class Test:
         return not missing
 
     def input(self, label, *options, older_driver=False):
-        """Reads the input of all four virtual devices back, as another program. Drivers before 8.0.3 have no XInput."""
+        """Reads the input of all four virtual devices back, as another program. Drivers before 8.1 have no XInput."""
         if not self.probe:
             # Never a quiet gap: a run without it has not shown that controllers work.
             self.check(f'{label}: controller, keyboard, mouse and touchpad arrive', False,
@@ -921,7 +921,7 @@ def cut_off_at_the_drivers(test, old, drivers):
         found = devices()
     versions = {name: device['version'] for name, device in found.items()}
     changed = [name for name in DEVICES if versions.get(name) != drivers[name]['version']]
-    # The older host shows only the error. From 8.0.3 on it adds what this mark means.
+    # The older host shows only the error. From 8.1 on it adds what this mark means.
     test.check(f'{label}: the record tells that the drivers may be newer', changed and record.get('drivers_started') is True,
                f'{record}, drivers {versions}, changed: {changed}')
     test.check(f'{label}: both devices are started', found.keys() == DEVICES.keys()
@@ -959,7 +959,7 @@ def update(test, old_setup):
         test.run_setup('Update', lambda: as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL]))
         record = update_record()
         check('the update is recorded as installed', record.get('phase') == 'installed' and not record.get('error')
-              and not record.get('warning'), record)
+              and not record.get('warning') and not record.get('drivers_failed'), record)
         half = half_replaced(tree(INSTALL))
         check('nothing half written is left of the updates that were cut off', not half, half)
     test.installed('Update')

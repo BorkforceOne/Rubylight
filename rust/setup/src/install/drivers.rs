@@ -18,7 +18,7 @@ pub(crate) fn install_drivers(
     usbip: bool,
     progress: &Progress,
     notes: &mut Vec<String>,
-) -> bool {
+) -> DriversSetUp {
     let Some(_turn) = driver_lock(Duration::from_secs(900)) else {
         // The lock is released by the OS when its holder dies, so not getting it means a
         // live setup is installing drivers now (a full install legitimately takes longer
@@ -31,9 +31,48 @@ pub(crate) fn install_drivers(
              \"butterpollo-setup.exe --repair-drivers --now\" in an administrator shell."
                 .into(),
         );
-        return false;
+        return DriversSetUp {
+            restart: false,
+            failed: Driver::ALL
+                .into_iter()
+                .filter(|driver| match driver {
+                    Driver::Display => {
+                        display && system::virtual_display_supported(system::windows_build())
+                    }
+                    Driver::Gamepad => gamepad,
+                })
+                .map(FailedDriver::found)
+                .collect(),
+        };
     };
     run_drivers(install, display, gamepad, usbip, progress, notes)
+}
+/// What setting up the drivers left.
+#[derive(Debug, Default)]
+pub(crate) struct DriversSetUp {
+    /// Windows must restart to finish.
+    pub(crate) restart: bool,
+    /// The drivers that were not brought to this version, for the update record.
+    pub(crate) failed: Vec<FailedDriver>,
+}
+/// A driver whose setup failed, and whether the PC still has an older one that works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FailedDriver {
+    pub(crate) driver: Driver,
+    pub(crate) older_works: bool,
+}
+impl FailedDriver {
+    /// `driver` as Windows has it now, after its script put back what was there before.
+    fn found(driver: Driver) -> Self {
+        let device = match driver {
+            Driver::Display => inspect_device(RUBYLIGHT_DISPLAY_HWID),
+            Driver::Gamepad => inspect_gamepad_device(),
+        };
+        Self {
+            driver,
+            older_works: device.is_some_and(|device| device.started),
+        }
+    }
 }
 pub(super) fn run_drivers(
     install: &Path,
@@ -42,13 +81,26 @@ pub(super) fn run_drivers(
     usbip: bool,
     progress: &Progress,
     notes: &mut Vec<String>,
-) -> bool {
+) -> DriversSetUp {
     let mut restart_needed = false;
+    let mut failed = Vec::new();
     if display {
-        restart_needed |= display_step(install, progress, notes).0;
+        let outcome = display_step_outcome(install, progress, notes);
+        restart_needed |= outcome.restart;
+        failed.extend(
+            outcome
+                .failed()
+                .then(|| FailedDriver::found(Driver::Display)),
+        );
     }
     if gamepad {
-        restart_needed |= gamepad_step(install, progress, notes).0;
+        let outcome = gamepad_step_outcome(install, progress, notes);
+        restart_needed |= outcome.restart;
+        failed.extend(
+            outcome
+                .failed()
+                .then(|| FailedDriver::found(Driver::Gamepad)),
+        );
     }
 
     if usbip {
@@ -61,7 +113,10 @@ pub(super) fn run_drivers(
             notes.push("The USB audio and haptics package is missing. Run the complete Rubylight installer to add it.".into());
         }
     }
-    restart_needed
+    DriversSetUp {
+        restart: restart_needed,
+        failed,
+    }
 }
 
 /// Outcome of a single driver installation/repair step.
@@ -77,6 +132,12 @@ pub(super) struct DriverStepOutcome {
     /// True when the user turned the device off in Device Manager and setup
     /// left it alone ([`left_off`]): a reported skip too.
     pub(super) turned_off: bool,
+}
+impl DriverStepOutcome {
+    /// The driver is not the one of this version, and neither Windows' age nor the user is why.
+    pub(super) fn failed(&self) -> bool {
+        self.own_notes > 0 && !self.unsupported && !self.turned_off
+    }
 }
 
 /// What setup says of a device that is turned off in Device Manager.
@@ -174,17 +235,7 @@ fn forget_told(driver: Driver) {
 }
 
 /// Rubylight's virtual gamepad driver, then the removal of the earlier virtual
-/// gamepad driver it replaces. Returns whether Windows must restart and how
-/// many notes the driver's own step added.
-pub(super) fn gamepad_step(
-    install: &Path,
-    progress: &Progress,
-    notes: &mut Vec<String>,
-) -> (bool, usize) {
-    let outcome = gamepad_step_outcome(install, progress, notes);
-    (outcome.restart, outcome.own_notes)
-}
-
+/// gamepad driver it replaces.
 pub(super) fn gamepad_step_outcome(
     install: &Path,
     progress: &Progress,
@@ -630,17 +681,7 @@ pub(super) fn remove_libvirtualgamepad(progress: &Progress, notes: &mut Vec<Stri
 }
 
 /// Rubylight's display driver, then the removal of libvirtualdisplay it
-/// replaces. Returns whether Windows must restart and how many notes the
-/// driver's own step added (the removal's come after them).
-pub(super) fn display_step(
-    install: &Path,
-    progress: &Progress,
-    notes: &mut Vec<String>,
-) -> (bool, usize) {
-    let outcome = display_step_outcome(install, progress, notes);
-    (outcome.restart, outcome.own_notes)
-}
-
+/// replaces, whose notes come after the driver's own.
 pub(super) fn display_step_outcome(
     install: &Path,
     progress: &Progress,
