@@ -123,15 +123,15 @@
   );
 
   /** What someone in front of the picture has to know without looking for it. */
-  const alerts = $derived(
-    [
-      indicators.recordingActive && { text: 'Recording', tone: 'danger' },
-      indicators.microphoneActive && { text: 'Microphone on', tone: 'warn' },
-      indicators.sharingDesktop && { text: 'Sharing desktop', tone: watching > 0 ? 'warn' : '' },
-      compact && controller && watching > 0 && { text: `${watching} watching`, tone: '' },
-      nearExpiry && { text: formatRemainingGrant(remainingGrantSec), tone: 'warn' },
-    ].filter((alert) => alert !== false),
-  );
+  const alerts = $derived.by(() => {
+    const found: { text: string; tone: 'danger' | 'warn' | '' }[] = [];
+    if (indicators.recordingActive) found.push({ text: 'Recording', tone: 'danger' });
+    if (indicators.microphoneActive) found.push({ text: 'Microphone on', tone: 'warn' });
+    if (indicators.sharingDesktop) found.push({ text: 'Sharing desktop', tone: watching > 0 ? 'warn' : '' });
+    if (compact && controller && watching > 0) found.push({ text: `${watching} watching`, tone: '' });
+    if (nearExpiry) found.push({ text: formatRemainingGrant(remainingGrantSec), tone: 'warn' });
+    return found;
+  });
 
   function setMenuOpen(next: boolean) {
     menuOpen = next;
