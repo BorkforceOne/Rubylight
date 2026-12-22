@@ -59,6 +59,28 @@ fn is_physical_lan(if_type: u32, hardware: bool) -> bool {
     is_lan_if_type(if_type) && hardware
 }
 
+/// Whether an adapter's addresses are advertised over mDNS: a physical LAN adapter's
+/// ([`is_physical_lan`]), or those of Hyper-V's adapter with a default gateway, as
+/// [`LanInterface::uplink`] has it. On an external switch the physical card has no address of its
+/// own: Hyper-V's adapter carries the ones the network knows this PC by.
+fn is_advertised(if_type: u32, hardware: bool, hyper_v: bool, default_gateway: bool) -> bool {
+    is_physical_lan(if_type, hardware) || (is_lan_if_type(if_type) && hyper_v && default_gateway)
+}
+
+/// Whether a `GetAdaptersAddresses` row is Hyper-V's virtual Ethernet adapter.
+///
+/// # Safety
+/// `row` and the strings it points to are as `GetAdaptersAddresses` filled them, in a buffer that
+/// is still alive.
+unsafe fn is_hyper_v_row(
+    row: &windows::Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH,
+) -> bool {
+    !row.Description.is_null()
+        // SAFETY: a NUL-terminated string in the caller's live buffer.
+        && unsafe { row.Description.to_string() }
+            .is_ok_and(|description| hyper_v_adapter(&description))
+}
+
 /// The unicast addresses of interfaces that are up, without loopback and
 /// link-local ones.
 pub fn unicast_addresses() -> Result<Vec<IpAddr>> {
@@ -66,8 +88,9 @@ pub fn unicast_addresses() -> Result<Vec<IpAddr>> {
 }
 
 /// The unicast addresses worth advertising over mDNS: physical Ethernet/Wi-Fi
-/// adapters only ([`is_physical_lan`]). Overlay and tunnel addresses (Tailscale
-/// 100.x, WireGuard, PPP, Docker bridges) stay out, so a client on the LAN picks the
+/// adapters, and Hyper-V's on an external switch ([`is_advertised`]). Overlay and
+/// tunnel addresses (Tailscale 100.x, WireGuard, PPP, Docker bridges) and those of
+/// virtual machines' own networks stay out, so a client on the LAN picks the
 /// LAN address; a client that only reaches this PC through the overlay still finds
 /// the host by that LAN address when it is on the same LAN, and by an explicit
 /// address a user adds by hand otherwise. Empty when this PC has no physical
@@ -93,7 +116,10 @@ fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
         let status = unsafe {
             GetAdaptersAddresses(
                 AF_UNSPEC.0 as u32,
-                GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                GAA_FLAG_SKIP_ANYCAST
+                    | GAA_FLAG_SKIP_MULTICAST
+                    | GAA_FLAG_SKIP_DNS_SERVER
+                    | GAA_FLAG_INCLUDE_GATEWAYS,
                 None,
                 Some(first),
                 &mut size,
@@ -116,7 +142,8 @@ fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
             while let Some(row) = adapter.as_ref() {
                 if physical_only {
                     let hardware = is_hardware_interface(row.Luid);
-                    if !is_physical_lan(row.IfType, hardware) {
+                    let default_gateway = !row.FirstGatewayAddress.is_null();
+                    if !is_advertised(row.IfType, hardware, is_hyper_v_row(row), default_gateway) {
                         adapter = row.Next;
                         continue;
                     }
@@ -310,9 +337,26 @@ pub fn hyper_v_adapter(description: &str) -> bool {
     description.starts_with("Hyper-V Virtual Ethernet Adapter")
 }
 
+/// Sorts the address other devices most likely reach this PC at to the front: the console shows the
+/// first one, and its first pairing code carries it. An [uplink](LanInterface::uplink) comes before
+/// the adapters of virtual machines and VPNs, one with a router before a cable to another device,
+/// a private address before a public one, and then the adapter Windows prefers itself, which is the
+/// cable before Wi-Fi.
+pub(super) fn reachable_first(
+    interface: &LanInterface,
+) -> (bool, bool, bool, u32, std::net::Ipv4Addr) {
+    (
+        !interface.uplink(),
+        interface.gateways.is_empty(),
+        !interface.address.is_private(),
+        interface.metric,
+        interface.address,
+    )
+}
+
 /// Active Ethernet/Wi-Fi IPv4 addresses with what tells their interfaces apart: Hyper-V, WSL and
-/// some VPN adapters (TAP, ZeroTier) also identify as Ethernet. Physical first, then private
-/// addresses first. A PPP adapter (PPPoE) joins only while it holds a default route, so a PC
+/// some VPN adapters (TAP, ZeroTier) also identify as Ethernet. In the order of
+/// [`reachable_first`]. A PPP adapter (PPPoE) joins only while it holds a default route, so a PC
 /// whose only way out is PPPoE still has an uplink to search from; [`LanInterface::uplink`]
 /// stays false for it, so any Ethernet/Wi-Fi uplink still wins.
 pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
@@ -365,11 +409,7 @@ pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
                         || (row.IfType == 23 && !row.FirstGatewayAddress.is_null()))
                 {
                     let hardware = is_hardware_interface(row.Luid);
-                    let hyper_v = !row.Description.is_null()
-                        && row
-                            .Description
-                            .to_string()
-                            .is_ok_and(|description| hyper_v_adapter(&description));
+                    let hyper_v = is_hyper_v_row(row);
                     let mut gateways = Vec::new();
                     let mut gateway = row.FirstGatewayAddress;
                     while let Some(hop) = gateway.as_ref() {
@@ -410,15 +450,7 @@ pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
                 adapter = row.Next;
             }
         }
-        // Hyper-V/WSL adapters also identify as Ethernet. Prefer a physical
-        // interface so first-run instructions point at a reachable LAN address.
-        addresses.sort_by_key(|interface| {
-            (
-                !interface.hardware,
-                !interface.address.is_private(),
-                interface.address,
-            )
-        });
+        addresses.sort_by_key(reachable_first);
         addresses.dedup_by_key(|interface| interface.address);
         return Ok(addresses);
     }
@@ -824,6 +856,21 @@ mod tests {
             assert!(!is_physical_lan(if_type, true), "type {if_type}");
             assert!(!is_physical_lan(if_type, false), "type {if_type}");
         }
+        // Hyper-V's adapter on an external switch, not its Default Switch or WSL's, which have no
+        // default gateway, and no other virtual adapter that has one.
+        for (hyper_v, default_gateway, advertised) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            assert_eq!(
+                is_advertised(6, false, hyper_v, default_gateway),
+                advertised,
+                "Hyper-V {hyper_v}, gateway {default_gateway}"
+            );
+        }
+        assert!(is_advertised(6, true, false, false));
+        assert!(!is_advertised(53, false, true, true));
         assert!(is_lan_if_type(6) && is_lan_if_type(71));
         assert!(!is_lan_if_type(23) && !is_lan_if_type(131));
     }
