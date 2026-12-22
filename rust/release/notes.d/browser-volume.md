@@ -1,0 +1,1 @@
+- **Browser play remembers the volume.** The play page went back to full volume on every visit.

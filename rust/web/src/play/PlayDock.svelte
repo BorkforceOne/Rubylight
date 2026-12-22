@@ -35,6 +35,9 @@
     pointerLock = false,
     canPointerLock = false,
     trackpad = false,
+    screenPad = false,
+    nintendoLayout = false,
+    dropped = '',
     source,
     box = $bindable(),
     onresume,
@@ -48,6 +51,8 @@
     onfullscreen,
     onpointerlock,
     ontrackpad,
+    onscreenpad,
+    onnintendo,
     onmute,
     onstats,
     ontype,
@@ -93,6 +98,12 @@
     canPointerLock?: boolean;
     /** Whether a finger on the picture works as on a touchpad. */
     trackpad?: boolean;
+    /** Whether the on-screen controls show. */
+    screenPad?: boolean;
+    /** Whether Nintendo pads go by the letters on their buttons. */
+    nintendoLayout?: boolean;
+    /** Which controls the PC does not take from this device; empty when it takes all. */
+    dropped?: string;
     /** The input in the player's hands, for the hints under the controls. */
     source: InputSource;
     /** The dock's element, for the page's focus moves. */
@@ -108,6 +119,8 @@
     onfullscreen: () => void;
     onpointerlock?: () => void;
     ontrackpad?: () => void;
+    onscreenpad?: () => void;
+    onnintendo?: () => void;
     onmute: () => void;
     onstats: () => void;
     /** Opens the field for text; none where the page cannot send any. */
@@ -222,10 +235,13 @@
         <span class="label">Back to game</span>
       </button>
     </header>
+    {#if dropped}<p class="picture">{dropped}</p>{/if}
     <div class="controls">
       {#if canFullscreen}{@render toggle('fullscreen', 'Full screen', fullscreen, onfullscreen)}{/if}
       {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}
       {#if source === 'touch' && ontrackpad}{@render toggle('trackpad', 'Trackpad', trackpad, ontrackpad)}{/if}
+      {#if source === 'touch' && onscreenpad}{@render toggle('gamepad', 'On-screen controls', screenPad, onscreenpad)}{/if}
+      {#if source === 'nintendo' && onnintendo}{@render toggle('gamepad', 'Nintendo button layout', nintendoLayout, onnintendo)}{/if}
       {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
       {@render toggle('stats', 'Stats', stats, onstats)}
       {#if ontype}
@@ -268,7 +284,7 @@
         {/if}
         {#if showSizes && onsize}{@render options('Resolution', 'Resolution', sizes, size, (id) => onsize(String(id)))}{/if}
         {#if showRates && onrate}{@render options('Frame rate', 'Frame rate', rates.map((item) => ({ id: item.fps, label: item.label })), rate, (id) => onrate(Number(id)))}{/if}
-        {#if showBitrates && onbitrate}{@render options('Bitrate', 'Bitrate', bitrates.map((item) => ({ id: item.kbps, label: item.label })), bitrate, (id) => onbitrate(Number(id)))}{/if}
+        {#if showBitrates && onbitrate}{@render options('Bitrate in Mbps', 'Bitrate', bitrates.map((item) => ({ id: item.kbps, label: item.label })), bitrate, (id) => onbitrate(Number(id)))}{/if}
         {#if showCodecs && oncodec}{@render options('Video codec', 'Codec', codecs.map((item) => ({ id: item.id, label: item.name })), codec, (id) => oncodec(String(id)))}{/if}
         {#if showRecommended && onrecommended}
           <div class="line" role="group" aria-label="Picture quality reset">
@@ -585,6 +601,14 @@
     }
     .controls {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* Two to a row leave a phone no room to spare: a label must not break inside a word. */
+    .control {
+      gap: 0 0.4em;
+      padding-inline: 0.55em;
+    }
+    .control .switch {
+      font-size: 0.85em;
     }
     .line {
       grid-template-columns: minmax(0, 1fr);

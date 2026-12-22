@@ -51,6 +51,8 @@ export const NOT_TEXT = {
   'waiting for quiet': true,
   'waiting for local input': true,
   'waiting for console activity': true,
+  'Another app is running; switch to this one or stop the host session first': ['lib/webrtc/client.ts'],
+  'This device may not start streams': ['lib/webrtc/access.ts'],
   // The words printed on a controller's buttons.
   View: ['play/play-input-source.ts'],
   Create: ['play/play-input-source.ts'],
