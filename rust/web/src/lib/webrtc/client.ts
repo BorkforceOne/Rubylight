@@ -1,6 +1,7 @@
 // The Stream page's protocol v2 client: H.264, HEVC or AV1 and stereo Opus from the host's offer,
 // keyboard and mouse on the `input` channel. Ported from rust/tests/webrtc_client/client.js;
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
+import { UNKNOWN_ACCESS, type Access } from './access';
 import { stopRumble } from './gamepad';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { consoleFailure, offeredAddress, watchConnection } from './reach';
@@ -37,6 +38,7 @@ export type Capabilities = {
   extensions?: {
     input?: { label: string; version: number; keyboard: boolean; mouse: boolean };
     codecFrameRates?: CodecFrameRates[];
+    access?: Access;
   };
 };
 
@@ -249,8 +251,23 @@ export class ConsoleStream {
   /** The browser blocked unmuted autoplay (`NotAllowedError`), so playback retried muted. */
   onmuted: (() => void) | null = null;
 
+  /** The console changed what this device may do. */
+  onaccess: ((access: Access) => void) | null = null;
+  private newAccess: Access | null = null;
+
   protected constructor(protected sig: Signalling) {
     sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
+    sig.on((message) => {
+      const access = message.type === 'capabilities' && (message as Capabilities).extensions?.access;
+      if (!access) return;
+      this.newAccess = access;
+      this.onaccess?.(access);
+    });
+  }
+
+  /** What the PC lets this device do right now. */
+  get access(): Access {
+    return this.newAccess ?? this.capabilities.extensions?.access ?? UNKNOWN_ACCESS;
   }
 
   /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */

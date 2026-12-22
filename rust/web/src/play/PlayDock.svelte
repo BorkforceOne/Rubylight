@@ -37,6 +37,7 @@
     trackpad = false,
     screenPad = false,
     nintendoLayout = false,
+    dropped = '',
     source,
     box = $bindable(),
     onresume,
@@ -101,6 +102,8 @@
     screenPad?: boolean;
     /** Whether Nintendo pads go by the letters on their buttons. */
     nintendoLayout?: boolean;
+    /** Which controls the PC does not take from this device; empty when it takes all. */
+    dropped?: string;
     /** The input in the player's hands, for the hints under the controls. */
     source: InputSource;
     /** The dock's element, for the page's focus moves. */
@@ -232,6 +235,7 @@
         <span class="label">Back to game</span>
       </button>
     </header>
+    {#if dropped}<p class="picture">{dropped}</p>{/if}
     <div class="controls">
       {#if canFullscreen}{@render toggle('fullscreen', 'Full screen', fullscreen, onfullscreen)}{/if}
       {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}

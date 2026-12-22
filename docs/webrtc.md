@@ -171,13 +171,15 @@ A client may ask for a keyframe on the `control` channel, besides an RTCP PLI or
   "codecFrameRates": [
     {"width": 1280, "height": 720, "codec": "h264", "frameRates": [30, 60, 90, 120]},
     ...
-  ]
+  ],
+  "access": {"launch": true, "keyboard": true, "mouse": true, "controllers": true}
 }
 ```
 
 - `audioChannels` lists the channel counts `start-session` accepts in `audio.channels`.
 - `input` says the host accepts a client-opened DataChannel with that label. `keyboard` and `mouse` say what it carries.
 - `codecFrameRates` lists, for each mode and codec, the frame rates that codec takes on this host's encoder. A `videoModes` entry lists only the rates every one of its codecs takes, so any listed rate works with any listed codec. When the encoder's limits differ by codec, a codec may take more rates than its mode lists, or a codec that cannot take 60 fps at a mode may be left out of the mode and appear only here. The host accepts every pair listed here.
+- `access` says what this device may do, from its permissions on the Devices page. It is only for the page to show: the host checks each start and each input itself. `capabilities` is sent again within a few seconds when the permissions change. Older hosts leave it out.
 
 `version` stays 2. An extension is used only when the client asks for it: a 6 or 8 for `audio.channels`, an `input` channel, or a rate from `codecFrameRates`.
 

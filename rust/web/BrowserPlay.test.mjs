@@ -10,6 +10,7 @@ globalThis.location ??= new URL('http://localhost/');
 const server = await createTestServer();
 const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
+const access = await server.ssrLoadModule('/src/lib/webrtc/access.ts');
 const signalling = await server.ssrLoadModule('/src/lib/webrtc/signalling.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
 const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
@@ -451,6 +452,41 @@ async function connected(t) {
   t.after(() => socket.onclose({ reason: '' }));
   return { stream, sent: socket.sent, receive };
 }
+
+test('the play page says what this device may do, and hears when the console changes it', async (t) => {
+  const { stream, receive } = await connected(t);
+  assert.deepEqual(stream.access, access.UNKNOWN_ACCESS, 'a host that says nothing refuses by itself');
+  const watching = { launch: false, keyboard: false, mouse: false, controllers: false };
+  const heard = [];
+  stream.onaccess = (now) => heard.push(now);
+  receive({ type: 'capabilities', extensions: { access: watching } });
+  assert.deepEqual([stream.access, heard], [watching, [watching]]);
+
+  assert.equal(access.droppedControls(access.UNKNOWN_ACCESS), '');
+  assert.match(access.droppedControls(watching), /^The PC takes no keyboard, mouse or controller input /);
+  assert.match(access.droppedControls({ ...watching, mouse: true, controllers: true }), /^The PC takes no keyboard input /);
+
+  const app = { id: '1', title: 'Portal 2', artworkAvailable: false, running: false };
+  const show = (locked) => render(Library, { props: { apps: [app], covers: {}, loading: false, locked, onstart() {} } }).body;
+  assert.ok(show(access.HOW_TO_PLAY).includes(access.HOW_TO_PLAY));
+  assert.match(show(access.HOW_TO_PLAY), /aria-disabled="true"/);
+  assert.doesNotMatch(show(access.HOW_TO_PLAY), /Ready to play/);
+  assert.match(show(''), /Ready to play/);
+  assert.doesNotMatch(show(''), /aria-disabled/);
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch' };
+  const menu = (props) => render(Dock, { props: { ...dock, ...props } }).body;
+  const all = { ontrackpad() {}, onscreenpad() {} };
+  assert.match(menu(all), />Trackpad<[\s\S]*>On-screen controls</);
+  assert.doesNotMatch(menu({ dropped: access.droppedControls(watching) }), />Trackpad<|>On-screen controls</);
+  assert.ok(menu({ dropped: access.droppedControls(watching) }).includes('The PC takes no keyboard, mouse or controller input'));
+
+  // The host's own words, and the name the console gives the choice.
+  assert.ok(rustText('webrtc/src/session/actor.rs').includes(`"${access.MAY_NOT_START}"`));
+  assert.match(readFileSync(new URL('./src/components/devices/access.ts', import.meta.url), 'utf8'), /label: 'Play games'/);
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  assert.match(page, /\|\| !access\.launch\) return;\n    streamAccess = access;/);
+});
 
 test('a start that was stopped cannot fail the one after it', async (t) => {
   const { stream, sent, receive } = await connected(t);
