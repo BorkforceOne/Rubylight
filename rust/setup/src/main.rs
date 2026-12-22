@@ -563,9 +563,8 @@ fn run_install(args: &Arguments) -> i32 {
         return not_installed(args, &exit::other_host(&hosts));
     }
     // Sampled for the dialogs below and re-probed before installing (see
-    // the re-probe after them); a quiet run keeps these values.
+    // the re-probe after them); a quiet run keeps this value.
     let mut activity = Activity::Idle;
-    let mut previous_host = false;
     // A quiet run applies the saved Wake-on-LAN choice; an update that did not ask leaves the
     // adapters as they are, as an update from the console does.
     let mut apply_wake = true;
@@ -600,7 +599,7 @@ fn run_install(args: &Arguments) -> i32 {
         // cannot positively report a stream: Vibepollo, Apollo and
         // Sunshine blank the counts, and install ends their processes
         // all the same.
-        previous_host = found.current().is_some()
+        let previous_host = found.current().is_some()
             || (!side_by_side
                 && (!found.other_hosts().is_empty() || !found.other_services.is_empty()));
         let choosable = args.install_dir.is_none() && detect::folder_choosable(&found);
