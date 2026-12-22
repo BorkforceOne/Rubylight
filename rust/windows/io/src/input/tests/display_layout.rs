@@ -579,3 +579,66 @@ fn display_does_not_block_on_rename_lookup_when_rect_is_known() {
         .unwrap()
         .unwrap();
 }
+
+#[test]
+fn a_display_that_changes_its_size_takes_no_positions_until_that_is_over() {
+    let rect = RECT {
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 1000,
+    };
+    let absolute = |x| Event::Absolute {
+        x,
+        y: 20,
+        width: 100,
+        height: 100,
+    };
+    let mut injector = recording();
+    injector.lookup = None;
+    injector.rect = Some(rect);
+    injector.inject_touch = record_touch;
+    injector.touch_device = Some(HSYNTHETICPOINTERDEVICE::default());
+    let down = [finger(1, 1, 0.2), absolute(10), click(8, true)];
+    assert!(injector.apply_all(&down).is_empty());
+    frames();
+    calls();
+
+    injector.hold_positions(true);
+    let lifted = frames();
+    assert!(
+        lifted
+            .iter()
+            .flatten()
+            .any(|(_, flags)| flags.contains(POINTER_FLAG_UP)),
+        "{lifted:?}"
+    );
+    assert_eq!(calls(), [described(&[Injector::button(8, false)])]);
+    assert!(injector.touches.is_empty() && injector.buttons.is_empty());
+
+    // The finger still moves, another comes down, and a tap follows its position.
+    let meanwhile = [
+        finger(3, 1, 0.3),
+        finger(1, 2, 0.6),
+        absolute(50),
+        click(8, true),
+        click(8, false),
+    ];
+    assert!(injector.apply_all(&meanwhile).is_empty());
+    assert!(injector.os_cursor().is_none());
+    assert!(frames().is_empty() && injector.buttons.is_empty());
+    assert!(calls().is_empty());
+    // Relative movement and its buttons need no position.
+    let relative = [Event::Relative { x: 3, y: 0 }, click(8, true)];
+    assert!(injector.apply_all(&relative).is_empty());
+    assert_eq!(calls().len(), 1);
+
+    injector.hold_positions(false);
+    // This display does not exist, so the last rectangle stays.
+    assert_eq!(injector.display(), Some(rect));
+    assert!(injector.apply_all(&[finger(1, 2, 0.6)]).is_empty());
+    assert_eq!(frames().len(), 1);
+    // The fake device is never destroyed.
+    injector.touch_device = None;
+    injector.touches.clear();
+}

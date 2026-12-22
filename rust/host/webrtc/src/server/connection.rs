@@ -1,8 +1,8 @@
 //! WebRTC signalling WebSocket connection loop, authentication and message dispatch.
 
 use super::{
-    LIST_APPS, Limits, PROBE_CHECK, Peer, REPLACED, SignedIn, app_list, artwork, capabilities,
-    gateway_status, pairing::Pairing,
+    LIST_APPS, Limits, Offered, PROBE_CHECK, Peer, REPLACED, SignedIn, app_list, artwork,
+    capabilities, gateway_status, pairing::Pairing,
 };
 use crate::{
     clients::{Close, Registered, Registry},
@@ -10,9 +10,10 @@ use crate::{
     session::{self, Command, Commands, Request},
 };
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
+use butterpollo_session::state::LAUNCH_APPS;
 use butterpollo_session::webrtc::{
     auth::Challenge,
-    capabilities::{EncoderProbe, FrameRateOffer},
+    capabilities::Access,
     protocol::{
         ClientMessage, ErrorCode, ProtocolError, ServerMessage, SessionState, parse_client_message,
     },
@@ -46,8 +47,8 @@ pub(super) struct Connection {
     /// Challenge nonce snapshotted when a sealed `request-pairing` starts so an intervening
     /// `authenticate` cannot invalidate credential sealing.
     pub(super) pairing_nonce: Option<String>,
-    /// What the last `capabilities` was built from: the encoder probe and the frame rate offer.
-    pub(super) offered: Option<(EncoderProbe, FrameRateOffer)>,
+    /// What the last `capabilities` was built from.
+    pub(super) offered: Option<Offered>,
     pub(super) limits: Limits,
     /// When a connection that has not authenticated is closed.
     pub(super) unauthenticated_until: tokio::time::Instant,
@@ -648,6 +649,23 @@ impl Connection {
         })
     }
 
+    /// What the device may do, to tell its page; nothing is decided by it.
+    fn access(&self) -> Option<Access> {
+        use butterpollo_input_policy::input::{
+            CONTROLLER_PERMISSION, KEYBOARD_PERMISSION, MOUSE_PERMISSION,
+        };
+        let client = self
+            .clients
+            .verify(&self.h, &self.client.as_ref()?.client_id)
+            .ok()?;
+        Some(Access {
+            launch: client.allows(LAUNCH_APPS),
+            keyboard: client.allows(KEYBOARD_PERMISSION),
+            mouse: client.allows(MOUSE_PERMISSION),
+            controllers: client.allows(CONTROLLER_PERMISSION),
+        })
+    }
+
     fn authenticate(&mut self, client_id: &str, proof: &str, out: &mut Vec<ServerMessage>) {
         if self.client.is_some() {
             out.push(Self::error(
@@ -705,18 +723,18 @@ impl Connection {
     /// The messages that follow `authenticated` and `paired`.
     pub(super) fn startup(&mut self, out: &mut Vec<ServerMessage>) {
         out.push(gateway_status(&self.h, self.peer.local.ip()));
-        let (capabilities, offered) = capabilities(&self.h);
+        let (capabilities, offered) = capabilities(&self.h, self.access());
         self.offered = Some(offered);
         out.push(capabilities);
     }
 
-    /// `capabilities` again when the encoder probe finished or changed, or `webrtc_frame_rates`
-    /// changed the rates on offer.
+    /// `capabilities` again when the encoder probe finished or changed, `webrtc_frame_rates`
+    /// changed the rates on offer, or the console changed what the device may do.
     pub(super) fn refresh_capabilities(&mut self, out: &mut Vec<ServerMessage>) {
         if self.client.is_none() {
             return;
         }
-        let (capabilities, offered) = capabilities(&self.h);
+        let (capabilities, offered) = capabilities(&self.h, self.access());
         if self.offered.as_ref() != Some(&offered) {
             self.offered = Some(offered);
             out.push(capabilities);

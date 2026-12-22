@@ -158,6 +158,9 @@ pub struct Host {
     /// Whether the installed Rubylight virtual display driver advertises
     /// `CAP_HARDWARE_CURSOR` (probed on startup and refreshed when virtual displays open).
     pub vdisplay_hardware_cursor: std::sync::atomic::AtomicBool,
+    /// Whether that driver makes a display with a second size (`CAP_ADD_PAIR`), for a
+    /// foldable's two screens. Probed with the cursor.
+    pub vdisplay_second_size: std::sync::atomic::AtomicBool,
     /// Why the startup check found an enhancement unavailable, per
     /// enhancement, for the console; empty in other builds.
     pub nvidia_enhancement_errors: Mutex<Vec<(&'static str, String)>>,
@@ -378,7 +381,8 @@ impl Host {
         );
     }
 
-    pub fn refresh_vdisplay_hardware_cursor(&self) {
+    /// Asks the installed virtual display driver again what it can do.
+    pub fn refresh_vdisplay_capabilities(&self) {
         #[cfg(any(test, feature = "test-support"))]
         if self.reconnect_fixture().is_some() {
             return;
@@ -387,6 +391,10 @@ impl Host {
             butterpollo_win_display::display::rubylight_vdd::hardware_cursor_supported();
         self.vdisplay_hardware_cursor
             .store(supported, std::sync::atomic::Ordering::Release);
+        self.vdisplay_second_size.store(
+            butterpollo_win_display::display::rubylight_vdd::second_size_supported(),
+            std::sync::atomic::Ordering::Release,
+        );
     }
 
     /// What [`Host::wake_maintenance`] notifies.

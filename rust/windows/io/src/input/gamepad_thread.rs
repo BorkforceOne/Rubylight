@@ -144,6 +144,15 @@ pub(super) trait Pads {
     fn vhf_xbox_pads(&self) -> u16 {
         0
     }
+    /// Controllers whose pad games can't see yet, though it was asked for: its device still
+    /// starts, or could not.
+    fn unstarted(&self) -> u16 {
+        0
+    }
+    /// When such a start last failed, and why.
+    fn start_failure(&self) -> Option<(Instant, String)> {
+        None
+    }
     fn motion_supported(&self, id: u16) -> bool;
     /// Effective motion capabilities to request on `Arrival` for controller `id`.
     fn motion_capabilities(&self, _id: u16, arrival_capabilities: u16) -> u16 {
@@ -246,6 +255,12 @@ impl Pads for Gamepads {
     }
     fn vhf_xbox_pads(&self) -> u16 {
         Gamepads::vhf_xbox_pads(self)
+    }
+    fn unstarted(&self) -> u16 {
+        Gamepads::unstarted(self)
+    }
+    fn start_failure(&self) -> Option<(Instant, String)> {
+        Gamepads::start_failure(self)
     }
     fn motion_supported(&self, id: u16) -> bool {
         Gamepads::motion_supported(self, id)

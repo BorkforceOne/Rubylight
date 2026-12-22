@@ -1,0 +1,1 @@
+- **Browser play quits only the game you agreed to.** The question before switching games now comes only where quitting the running game helps, and only the game it names quits. Every other refusal shows the PC's own reason.

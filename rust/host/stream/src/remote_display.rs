@@ -299,6 +299,7 @@ pub fn activate(
         mode_list_mhz: config.fps_millihz(),
         skip_hotplug_settle: false,
         d3d12_swap_chain: device_config.boolean("virtual_display_d3d12", false),
+        screens: None,
     };
     // Read while the display is not there yet: Windows can recall a saved layout
     // over the others when it arrives.

@@ -1,6 +1,8 @@
 // The Stream page's protocol v2 client: H.264, HEVC or AV1 and stereo Opus from the host's offer,
 // keyboard and mouse on the `input` channel. Ported from rust/tests/webrtc_client/client.js;
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
+import { sourceText } from '../i18n';
+import { UNKNOWN_ACCESS, type Access } from './access';
 import { stopRumble } from './gamepad';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { consoleFailure, offeredAddress, watchConnection } from './reach';
@@ -37,6 +39,7 @@ export type Capabilities = {
   extensions?: {
     input?: { label: string; version: number; keyboard: boolean; mouse: boolean };
     codecFrameRates?: CodecFrameRates[];
+    access?: Access;
   };
 };
 
@@ -195,12 +198,19 @@ function withTimeout<T>(promises: readonly Promise<T>[], ms: number, what: strin
 }
 
 /**
+ * The one refusal that quitting the running game solves, word for word (`launch_webrtc` in
+ * rust/host/stream/src/nvhttp/launch.rs). The host gives every other conflict the same code: the
+ * co-op helper is busy, another device holds the stream, or the game is another device's.
+ */
+export const ANOTHER_GAME_RUNS = 'Another app is running; switch to this one or stop the host session first';
+
+/**
  * The running game that kept `wanted` from starting, from a list read after the host refused it:
  * the player decides whether it quits. A co-op game may start beside another one, so the page
  * tries first and asks only once it was refused.
  */
 export function inTheWay(error: unknown, apps: readonly AppEntry[], wanted: AppEntry): AppEntry | null {
-  if (!(error instanceof SignallingError) || error.code !== 'session-active') return null;
+  if (!(error instanceof SignallingError) || error.code !== 'session-active' || sourceText(error.message) !== ANOTHER_GAME_RUNS) return null;
   return apps.find((app) => app.running && app.id !== wanted.id) ?? null;
 }
 
@@ -242,8 +252,23 @@ export class ConsoleStream {
   /** The browser blocked unmuted autoplay (`NotAllowedError`), so playback retried muted. */
   onmuted: (() => void) | null = null;
 
+  /** The console changed what this device may do. */
+  onaccess: ((access: Access) => void) | null = null;
+  private newAccess: Access | null = null;
+
   protected constructor(protected sig: Signalling) {
     sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
+    sig.on((message) => {
+      const access = message.type === 'capabilities' && (message as Capabilities).extensions?.access;
+      if (!access) return;
+      this.newAccess = access;
+      this.onaccess?.(access);
+    });
+  }
+
+  /** What the PC lets this device do right now. */
+  get access(): Access {
+    return this.newAccess ?? this.capabilities.extensions?.access ?? UNKNOWN_ACCESS;
   }
 
   /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */
@@ -326,11 +351,13 @@ export class ConsoleStream {
   /**
    * Starts `appId` and plays it in `video`; resolves once the input channel is open. A failure
    * stops the half-started session on the host before it rejects. Call it from the click: up to
-   * `video.play()` it runs within the user's gesture, which Safari needs to play sound. With
-   * `replace` the host quits the game that runs first. Without a `bitrateKbps` of its own the
-   * choice gets the host's default for the resolution.
+   * `video.play()` it runs within the user's gesture, which Safari needs to play sound. Without
+   * a `bitrateKbps` of its own the choice gets the host's default for the resolution.
+   *
+   * `quits` is the id of the game the player agreed to quit for this one. When another game runs
+   * by now, nothing quits and the host refuses the start as if nobody had been asked.
    */
-  async start(appId: string, choice: Choice & { bitrateKbps?: number }, video: HTMLVideoElement, status: (text: string) => void, replace = false): Promise<void> {
+  async start(appId: string, choice: Choice & { bitrateKbps?: number }, video: HTMLVideoElement, status: (text: string) => void, { quits }: { quits?: string } = {}): Promise<void> {
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     const option = optionFor(streamOptions(this.capabilities, receivable), choice);
     if (!option) {
@@ -360,7 +387,7 @@ export class ConsoleStream {
       handlePlayError(error);
     });
     try {
-      await this.connectStream(appId, { ...choice, bitrateKbps: choice.bitrateKbps ?? option.bitrateKbps }, media, status, failed, fail, replace);
+      await this.connectStream(appId, { ...choice, bitrateKbps: choice.bitrateKbps ?? option.bitrateKbps }, media, status, failed, fail, quits);
     } catch (error) {
       // stop() or end() has told the host already when they ended the start.
       if (this.abort === fail) {
@@ -380,8 +407,10 @@ export class ConsoleStream {
     status: (text: string) => void,
     failed: Promise<never>,
     fail: (error: Error) => void,
-    replace: boolean,
+    quits: string | undefined,
   ) {
+    // The question may have waited for hours: only the game it named may quit.
+    const replace = quits !== undefined && (await Promise.race([this.apps(), failed])).some((app) => app.running && app.id === quits);
     const request = replace ? 'switch-session' : 'start-session';
     this.stopListening = this.sig.on((message: Message) => {
       if (message.type === 'error' && STREAM_REQUESTS.includes(String(message.requestType))) {
@@ -416,7 +445,7 @@ export class ConsoleStream {
     const answers = replace ? ['offer', 'host-session-status'] : ['offer'];
     const answered = (message: Message) => message.type !== 'host-session-status' || message.state === 'failed';
     const offer = await Promise.race([
-      this.sig.request(request, { appId, video, audio: { channels: CHANNELS } }, answers, CONNECT_TIMEOUT_MS, answered),
+      this.sig.request(request, { appId, video, audio: { channels: CHANNELS } }, answers, replace ? QUIT_TIMEOUT_MS + CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS, answered),
       failed,
     ]);
     if (offer.type !== 'offer') throw new SignallingError(String(offer.message ?? 'The host did not quit the app.'));

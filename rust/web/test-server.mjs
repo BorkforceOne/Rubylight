@@ -7,9 +7,13 @@ import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { texts } from './i18n/plugin.mjs';
 
 const WEB_ROOT = dirname(fileURLToPath(import.meta.url));
 const CACHE_SCHEMA = 'v1';
+
+/** Server-rendered markup without Svelte's hydration comments, which also sit inside a sentence with tags. */
+export const visible = (markup) => markup.replace(/<!--[\s\S]*?-->/g, '');
 
 function sha256(data) {
   return createHash('sha256').update(data).digest('hex');
@@ -30,7 +34,8 @@ function computeCacheEpoch(configFile) {
   hash.update(process.platform).update('\0');
   hash.update(WEB_ROOT).update('\0');
   hash.update(String(configFile === undefined ? 'default' : configFile)).update('\0');
-  for (const name of ['package-lock.json', 'vite.config.ts', 'svelte.config.js', 'tsconfig.json', 'test-server.mjs']) {
+  for (const name of ['package-lock.json', 'vite.config.ts', 'svelte.config.js', 'tsconfig.json', 'test-server.mjs',
+    'i18n/transform.mjs', 'i18n/words.mjs', 'i18n/plugin.mjs', 'i18n/catalogue.mjs']) {
     const fileHash = readHash(join(WEB_ROOT, name));
     hash.update(name).update('=').update(fileHash ?? 'missing').update('\0');
   }
@@ -166,7 +171,7 @@ export async function createTestServer({ configFile } = {}) {
   try {
     // Default vite.config.ts only adds svelte() for SSR tests; passing it directly skips bundling the config file.
     const serverConfig = configFile === undefined
-      ? { configFile: false, plugins: [svelte()] }
+      ? { configFile: false, plugins: [texts(), svelte()] }
       : { configFile };
     server = await createServer({
       ...serverConfig,

@@ -17,7 +17,8 @@ The paths and names on this page are checked: `python tools/code_map.py check` f
 | Which checks cover my change? | `python3 tools/dev.py check --local --dry-run` or `tools\dev.ps1 check -Local -DryRun` |
 | Check one folder? | `python3 tools/dev.py check --local --paths rust/core/session/src/library` accepts files and directories together |
 | Run one Cargo command in a warm target slot? | `python tools/dev.py cargo -- <args>` ([dev_cargo.py](../tools/dev_cargo.py)) |
-| Batch-edit or verify all locales? | `python tools/i18n.py check` (or `apply`, `rename`, `prune` with `tools/i18n_glossary.json`) |
+| Batch-edit or verify all locales? | `python tools/i18n.py check` (or `apply`, `rename`, `prune` with `tools/i18n_glossary.json`); the web console: `npm run texts check` in `rust/web/` |
+| Read every text changed since a release? | `python tools/i18n_changed.py --out <folder>` writes one checklist per language ([i18n_changed.py](../tools/i18n_changed.py)); `--since <commit>` starts at the last read |
 | Scaffold boilerplate or load a workflow skill? | `python tools/scaffold.py --help` and `.agents/skills/` |
 
 Each Rust module opens with a `//!` header saying what it owns. The index is built from those headers: write one for a new module, and keep it true when a module's job changes.
@@ -125,9 +126,10 @@ Built with Svelte 5 and Vite into three bundles (`dist/` admin console, `dist/gu
 | Area | Where (`rust/web/src/`) |
 | --- | --- |
 | App shell, routing, state | `App.svelte`, `lib/navigation.ts`, `lib/session.svelte.ts`, `lib/api.ts`, `lib/api/`, `lib/errors.ts`, `lib/feedback.svelte.ts`, `styles/tokens.css` (synced to `site/tokens.css` via `tools/sync_site_tokens.py`) |
-| Settings schema | `lib/schema/` (`*.gen.ts` generated from `rust/core/config/settings.toml`; `lib/schema/tiers.ts` and `lib/schema/main.ts` wrap them), `pages/Settings.svelte`, `components/settings/` (`components/settings/Essentials.svelte` and `components/settings/essentials.ts` are the first tab) |
+| Settings schema | `components/settings/search.ts` (search; its words come from `lib/schema/search.gen.ts`), `lib/schema/` (`*.gen.ts` generated from `rust/core/config/settings.toml`; `lib/schema/tiers.ts` and `lib/schema/main.ts` wrap them), `pages/Settings.svelte`, `components/settings/` (`components/settings/Essentials.svelte` and `components/settings/essentials.ts` are the first tab) |
 | Pages & feature panels | `pages/` (`pages/Overview.svelte`, `pages/Library.svelte`, `pages/Devices.svelte`, `pages/Sessions.svelte`, `pages/Clips.svelte`, `pages/Stream.svelte`, `pages/Tokens.svelte`, `pages/Logs.svelte`, `pages/Webhooks.svelte`), `components/` (`components/library/`, `components/devices/`, `components/dvr/`, `components/overview/`, `components/tokens/scopes.ts`, `components/maintenance/`, `components/network/`) |
 | Design | `rust/web/DESIGN.md` (direction, tokens, components), `styles/tokens.css`, `components/library/cover-generator.ts` (drawn covers), `rust/web/scripts/screenshots.cjs` (every page and state against fixtures) |
+| Languages | `rust/web/i18n/` (its `rust/web/i18n/README.md`: the build step, the translations, the check), `lib/i18n.ts` (lookup), `lib/start.ts`, `components/settings/LanguageRow.svelte`, `rust/web/I18n.test.mjs` |
 | WebRTC browser players | `lib/webrtc/` (`lib/webrtc/client.ts`, `lib/webrtc/guest.ts`, `lib/webrtc/play.ts`, `lib/webrtc/input.ts`, `lib/webrtc/surface-input.ts` shared pointer-lock/keyboard/pointer/wheel plumbing), `pages/Stream.svelte`, `guest/Guest.svelte`, `play/Play.svelte` |
 
 ## Checklists

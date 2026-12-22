@@ -44,9 +44,10 @@ pub use topology::{
     Monitor, Topology, active_device_ids, active_displays, edid_refresh, monitors, shown_primary,
 };
 pub use virtual_display::{
-    RenderAdapter, RenderResolver, VirtualDisplay, VirtualOptions, configured_render_adapter_with,
-    ensure_virtual_display_available, joinable_mode, virtual_display_available,
-    virtual_display_installed, virtual_display_os, virtual_display_status, windows_build,
+    RenderAdapter, RenderResolver, ScaleRule, SizeChange, VirtualDisplay, VirtualOptions,
+    configured_render_adapter_with, ensure_virtual_display_available, joinable_mode,
+    virtual_display_available, virtual_display_installed, virtual_display_os,
+    virtual_display_status, windows_build,
 };
 
 fn check(code: i32) -> Result<()> {

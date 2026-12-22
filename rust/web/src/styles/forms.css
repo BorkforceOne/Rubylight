@@ -63,6 +63,10 @@
   background-size: 6px 6px;
   background-repeat: no-repeat;
 }
+/* Other languages say the same choice with longer words: a second line instead of an ellipsis. */
+:root:not(:lang(en)) .select {
+  white-space: normal;
+}
 .select:dir(rtl),
 [dir='rtl'] .select {
   background-position:

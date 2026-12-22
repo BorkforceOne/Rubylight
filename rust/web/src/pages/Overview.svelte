@@ -255,7 +255,7 @@
   const stageGame = $derived(unavailable || checking || nextStep || heroProblem ? null : game);
   const context = $derived.by(() => {
     if (unavailable || checking || !active || !status) return 'Game streaming';
-    if (stageGame && stageGame.state !== 'last') return `${stageGame.name} is ${stageGame.state}`;
+    if (stageGame && stageGame.state !== 'last') return stageGame.state === 'paused' ? `${stageGame.name} is paused` : `${stageGame.name} is running`;
     if (active.length) return 'In use';
     const played = stageGame?.app?.['last-played'];
     return played ? `Idle · Last played ${stageGame.name} ${ago(played)}` : 'Idle';
@@ -586,8 +586,8 @@
       <div class="state">
         <span class="online"><span class="dot" class:ok={metadata && !unavailable} class:warn={unavailable}></span><span id="pc-state">{pcState}</span></span>
         {#if !firstRun && (active || detailsOpen)}
-          <a href="/sessions" use:link><span><span class="which">Active{' '}</span><span class="what">sessions</span></span> <strong class="num">{active?.length ?? '–'}</strong></a>
-          <a href="/devices?view=paired" use:link><span><span class="which">Connected{' '}</span><span class="what">devices</span></span> <strong class="num">{connected ?? '–'}</strong></a>
+          <a href="/sessions" use:link><span><span class="which">Active sessions</span><span class="what" aria-hidden="true">Sessions</span></span> <strong class="num">{active?.length ?? '–'}</strong></a>
+          <a href="/devices?view=paired" use:link><span><span class="which">Connected devices</span><span class="what" aria-hidden="true">Devices</span></span> <strong class="num">{connected ?? '–'}</strong></a>
         {/if}
         <button class="details-link" class:open={detailsOpen} onclick={() => (detailsOpen = !detailsOpen)}
           aria-label={detailsOpen ? 'Hide PC details' : 'PC details'} aria-expanded={detailsOpen}
@@ -1011,14 +1011,15 @@
     .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
     .state { column-gap: var(--space-4); }
   }
+  /* The short word is the phone's; the whole one stays for screen readers there. */
+  .what { display: none; }
   @media (max-width: 520px) {
     /* A name on two lines still stands clear of the button under it. */
     .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
     .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
     .state > * { gap: var(--space-1-5); }
     .which { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .what { display: inline-block; }
-    .what::first-letter { text-transform: uppercase; }
+    .what { display: inline; }
     .lead p { font-size: var(--text); }
     .work-link { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); }
     .work-link .mode { grid-column: 2; grid-row: 2; }

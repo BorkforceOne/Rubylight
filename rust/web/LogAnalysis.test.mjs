@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createTestServer } from './test-server.mjs';
+import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
@@ -66,7 +66,7 @@ test('log analysis escapes log text', () => {
 });
 
 test('the device list names the client and warns only about listed builds', () => {
-  const agent = (client) => render(ClientAgent, { props: { client } }).body;
+  const agent = (client) => visible(render(ClientAgent, { props: { client } }).body);
   const plain = agent({ client_agent: 'Nightjar', client_warning: null });
   assert.match(plain, /App: <span class="mono">Nightjar<\/span>/);
   assert.doesNotMatch(plain, /known problem/);

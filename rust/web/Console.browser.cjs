@@ -257,7 +257,8 @@ test('an unavailable host retries automatically and recovers with a usable navig
   // The older address opens the tab under its own.
   await page.waitForURL(base + '/settings/pc');
   await page.getByLabel('Couch menu language').waitFor();
-  await page.getByText('This console is in English only.', { exact: false }).waitFor();
+  // The console's own language is chosen beside it.
+  await page.getByLabel('Console language').waitFor();
 });
 
 test('Install now needs confirmation and disabled update checks disable automatic installation', async t => {

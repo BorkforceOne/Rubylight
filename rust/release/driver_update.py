@@ -2,11 +2,12 @@
 
 usage: driver_update.py update --candidate DIR --old rubylight-setup-<version>.exe [--signed] [--without-xinput]
        driver_update.py fresh --candidate DIR [--signed] [--without-xinput]
+       driver_update.py input --candidate DIR
        driver_update.py needed
        driver_update.py passed COMMIT
 
-It installs drivers, certificates and an account, so it refuses to run anywhere but on a
-GitHub-hosted runner, which is thrown away afterwards. `--candidate` holds what the windows job
+`update` and `fresh` install drivers, certificates and an account, so they refuse to run anywhere
+but on a GitHub-hosted runner, which is thrown away afterwards. `--candidate` holds what the windows job
 of rust-windows.yml uploads: butterpollo-setup-<version>.exe, butterpollo-rust-release.zip and
 installed_driver_probe.exe. Those drivers are unsigned; setup signs them on the PC, as it does for
 every unsigned build. With `--signed` it holds a release's setup and zip instead: their signatures
@@ -23,6 +24,10 @@ update: installs one of the published versions in OLD quietly, saves settings, a
 fresh: runs the portable package as a standard user and as an administrator, installs the
     candidate on a PC that never had Rubylight, sets the sign-in with `--creds`, and uninstalls it
     with everything it brought.
+input: before a release, on a real PC that has the candidate installed: only the part that reads
+    input back, with XInput, which GitHub's Windows lacks. It installs nothing. It presses F13,
+    moves the mouse, plugs a controller in and ends the gamepad driver's process, which Windows
+    starts again, so nobody may use the PC or stream from it meanwhile.
 needed: whether a push has to run this (see WATCHED), for the workflow.
 passed: before a release, on any PC with gh: ends with 0 only if every part passed for this commit,
     or for an earlier one since which nothing in WATCHED changed.
@@ -36,8 +41,9 @@ What a runner cannot show, and this never claims:
   24H2, without Smart App Control.
 - Setup's windows: every run is quiet, so what a person sees and answers is not covered.
 - XInput, on a Windows without its files, as GitHub's Windows Server 2025 was in December 2026. The
-  controller is still read as raw input, but the run fails for it: that games see the controller is
-  not shown. `--without-xinput`, for a run by hand, lists it as not tested instead.
+  controller is still read as raw input. That games see it fails there, or with `--without-xinput`,
+  as the workflow has it, is listed as not tested; `input` on a real PC shows it. Where the files
+  are there, it is tested with that option too.
 - The console's own download of an update: setup is started as the host starts it, not by it.
 - A real power cut. Setup is killed and the service started again; Windows itself does not restart.
 
@@ -83,7 +89,8 @@ WATCHED = (
     'rust/host/stream/src/updater/', 'rust/windows/io/src/service.rs',
     # Compiled into setup or the service by #[path].
     'rust/core/src/update_recovery.rs', 'rust/core/src/state/file.rs',
-    'rust/core/session/src/acl.rs', 'rust/core/session/src/host_service.rs', 'rust/core/session/src/version.rs',
+    'rust/core/session/src/acl.rs', 'rust/core/session/src/host_service.rs',
+    'rust/core/session/src/installed_by.rs', 'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs', 'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/windows/io/src/net_adapter.rs', 'rust/windows/io/src/wmi.rs',
     'rust/build.ps1', 'rust/release/package.ps1',
@@ -244,6 +251,9 @@ class Report:
         (self.folder / 'result.md').write_text('\n'.join(table) + '\n', encoding='utf-8')
         if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(summary, 'a', encoding='utf-8') as out:
+                for name, passed, detail in self.rows:
+                    if passed is None:
+                        out.write(f'**{cell(name)}: {cell(detail)}**\n\n')
                 out.write('\n'.join(table) + '\n')
         for name, _, detail in failed:
             print(f'::error::{name}: {detail}'.replace('\n', ' '), flush=True)
@@ -988,6 +998,17 @@ def fresh(test):
         check('nothing is left of the installation', not left, left)
 
 
+def input_only(test):
+    """Reads input back through the drivers this PC has, which must be the candidate's."""
+    with test.step("The installed drivers are the candidate's", needed=True):
+        both_devices_run(test, 'This PC')
+    with test.step('Input arrives'):
+        test.input('This PC')
+    with test.step('The gamepad device restarts while in use'):
+        test.input('Restart in use', '--restart')
+        both_devices_run(test, 'After the restart in use')
+
+
 def collect(folder):
     """What a failure needs: the host's and setup's logs and what Windows says about the drivers. No pairing keys."""
     for path in (PROFILE / 'logs').glob('*.log*'):
@@ -1053,6 +1074,7 @@ def passed(commit):
         if files == []:
             print(f'the driver update test passed for {base}' + ('' if base == commit else
                   f', and no setup, service or driver file differs in {commit}'))
+            print("XInput is a step of its own on a real PC (release-prep skill): GitHub's Windows may lack it")
             return 0
         print(f"{base} passed, but {'git does not have it' if files is None else f'{len(files)} files differ: ' + ', '.join(files[:8])}")
     print(f'NOT PASSED: no run has tested the setup, service and drivers of {commit}. '
@@ -1062,7 +1084,7 @@ def passed(commit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('what', choices=['update', 'fresh', 'needed', 'passed'])
+    parser.add_argument('what', choices=['update', 'fresh', 'input', 'needed', 'passed'])
     parser.add_argument('commit', nargs='?')
     parser.add_argument('--candidate', type=pathlib.Path)
     parser.add_argument('--old', type=pathlib.Path)
@@ -1078,7 +1100,10 @@ def main():
     if args.what == 'needed':
         needed()
         return 0
-    if os.name != 'nt' or os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+    if args.what == 'input':
+        if os.name != 'nt' or not args.candidate or args.old or args.signed or args.without_xinput:
+            parser.error('input needs Windows and --candidate, and takes nothing else: XInput is what it is for')
+    elif os.name != 'nt' or os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         parser.error('it installs drivers, certificates and an account: only a GitHub-hosted Windows runner may run it')
     if not args.candidate or (args.what == 'update') != bool(args.old):
         parser.error('it needs --candidate, and --old for the update')
@@ -1087,9 +1112,10 @@ def main():
     # PowerShell 7's module path, which a step's shell passes on, hides Windows PowerShell's own modules from
     # setup's driver scripts. A PC where setup starts from Explorer or the service does not have it.
     os.environ.pop('PSModulePath', None)
-    report = Report(pathlib.Path(os.environ['RUNNER_TEMP']) / 'driver-update' / 'evidence')
+    work = tempfile.mkdtemp(prefix='rubylight-input-') if args.what == 'input' else os.environ['RUNNER_TEMP']
+    report = Report(pathlib.Path(work) / 'driver-update' / 'evidence')
     try:
-        with report.step('This runner', needed=True):
+        with report.step('This PC and the candidate', needed=True):
             print(run(['cmd', '/c', 'ver']).stdout, run(['query', 'session'], ok=None).stdout)
             test = Test(report, args.candidate.resolve(), args.signed, args.without_xinput)
             print(f'candidate {test.version} in {test.setup.name}, drivers {test.driver_versions}')
@@ -1097,12 +1123,19 @@ def main():
                 catalogs = [(test.package / inf).with_suffix('.cat') for inf in INFS.values()]
                 unsigned = signature_problems([test.setup, *catalogs])
                 report.check('setup and both drivers of this release are signed', not unsigned, unsigned)
-        update(test, args.old.resolve()) if args.what == 'update' else fresh(test)
+        if args.what == 'input':
+            input_only(test)
+        elif args.what == 'update':
+            update(test, args.old.resolve())
+        else:
+            fresh(test)
     except Stop as stopped:
         report.check(f'the rest of the run after "{stopped}"', False, 'not run')
     finally:
-        collect(report.folder)
+        if args.what != 'input':
+            collect(report.folder)
         code = report.finish()
+        print('PASSED' if code == 0 else 'FAILED', report.folder, flush=True)
     return code
 
 
