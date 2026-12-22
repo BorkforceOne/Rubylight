@@ -1209,6 +1209,9 @@ def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False
     env.setdefault('NEXTEST_TEST_THREADS', threads)
     env.setdefault('RUST_TEST_THREADS', threads)
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
+    # Nightjar's dev profile aborts on a panic, but tests always unwind: with a program in the same command Cargo
+    # would compile all of its 190 dependencies twice.
+    env.setdefault('CARGO_PROFILE_DEV_PANIC', 'unwind')
     return apply_sccache(apply_gnu_lld(env), start_server=start_server, incremental=incremental)
 
 
@@ -1232,7 +1235,7 @@ def service_env(target, fast=False, lock_directory=None, set_target_dir_env=Fals
     for name in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS',
                  'CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS',
                  'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_INCREMENTAL',
-                 'CARGO_PROFILE_DEV_DEBUG'):
+                 'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_DEV_PANIC'):
         env.pop(name, None)
     return env
 

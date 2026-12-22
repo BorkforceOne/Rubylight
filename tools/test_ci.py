@@ -926,6 +926,24 @@ jobs:
         self.assertEqual(_workflow_doctest_violations(ok_wf, 'synthetic-ok.yml', ci.ROOT), [])
 
 
+class NightjarProfiles(unittest.TestCase):
+    def test_desktop_tests_and_clippy_compile_the_dependencies_for_one_panic_kind_only(self):
+        """Tests unwind; beside a program of a profile that aborts, Cargo compiles every dependency twice."""
+        found = []
+        for folder in ('.github/workflows', 'client/.github/workflows'):
+            for path in sorted((ci.ROOT / folder).glob('*.yml')):
+                workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
+                for name, job in (workflow.get('jobs') or {}).items():
+                    script = '\n'.join(str(step.get('run', '')) for step in job.get('steps', []))
+                    # The five desktop crates together hold a program and tests that start it.
+                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace --all-targets)', script):
+                        env = {**(workflow.get('env') or {}), **(job.get('env') or {})}
+                        found.append(f'{folder}/{path.name} {name}')
+                        with self.subTest(job=found[-1]):
+                            self.assertEqual(env.get('CARGO_PROFILE_DEV_PANIC'), 'unwind')
+        self.assertGreaterEqual(len(found), 6, found)
+
+
 class NightjarPlayWorkflow(unittest.TestCase):
     def test_release_calls_play_workflow_for_ci_published_non_prereleases(self):
         client_wf = ci.ROOT / 'client' / '.github' / 'workflows'

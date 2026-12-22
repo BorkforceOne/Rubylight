@@ -532,6 +532,9 @@ class EnvironmentAndNextest(unittest.TestCase):
                 i_env = dev.interop_env(base / 't', fast=False)
                 s_env = dev.service_env(base / 't', fast=False)
                 self.assertEqual(c_env['NIGHTJAR_ALLOW_UNTRANSLATED'], '1')
+                # One panic kind for tests, Clippy and the programs beside them; the service keeps its release's.
+                self.assertEqual(c_env['CARGO_PROFILE_DEV_PANIC'], 'unwind')
+                self.assertNotIn('CARGO_PROFILE_DEV_PANIC', s_env)
                 self.assertNotIn('NIGHTJAR_ALLOW_UNTRANSLATED', i_env)
                 if os.name == 'nt':
                     self.assertEqual(c_env['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'],

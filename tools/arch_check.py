@@ -80,11 +80,6 @@ OS_INTENT_RE = re.compile(
 )
 
 
-def count_loc(text):
-    """Count lines matching tools/code_map.py:120."""
-    return text.count('\n') + (not text.endswith('\n') and bool(text))
-
-
 def is_checked_source(rel_path):
     return rel_path.endswith(EXTENSIONS) and not FOREIGN.search(rel_path) and not GENERATED.search(rel_path)
 
