@@ -1226,12 +1226,12 @@ test('a device that pairs while Home shows the code becomes its card, and Home i
 const pairingPhone = { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true };
 const focused = locator => locator.evaluate(element => document.activeElement === element);
 
-test('a closed pairing panel keeps Watch only, but never Everything', async t => {
+test('a closed pairing panel opens at Play games again, whatever was chosen', async t => {
   const clients = [{ uuid: 'first', name: 'TV', enabled: true, connected: false, perm: 0x071f1f00 }];
   const { page } = await fixture(t, { clients });
   await page.goto(base + '/devices');
   const access = page.locator('summary', { hasText: 'Pairing access' });
-  for (const [chosen, reopened] of [['Everything', 'Play games'], ['Watch only', 'Watch only']]) {
+  for (const chosen of ['Everything', 'Watch only']) {
     await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
     await access.click();
     await page.getByRole('radio', { name: new RegExp('^' + chosen) }).check();
@@ -1239,9 +1239,9 @@ test('a closed pairing panel keeps Watch only, but never Everything', async t =>
     await page.getByRole('button', { name: 'Close pairing', exact: true }).click();
     await access.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Pair a device', exact: true }).click();
-    await access.getByText(reopened, { exact: true }).waitFor();
+    await access.getByText('Play games', { exact: true }).waitFor();
     await access.click();
-    assert(await page.getByRole('radio', { name: new RegExp('^' + reopened) }).isChecked(), `${chosen} opens as ${reopened}`);
+    assert(await page.getByRole('radio', { name: /^Play games/ }).isChecked(), `Play games after ${chosen}`);
     await page.getByRole('button', { name: 'Close pairing', exact: true }).click();
   }
 });
