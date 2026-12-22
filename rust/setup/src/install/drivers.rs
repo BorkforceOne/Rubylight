@@ -155,6 +155,11 @@ pub(super) fn without_told(notes: &[String], told: impl Fn(Driver) -> bool) -> V
         })
         .collect()
 }
+/// Rubylight is uninstalled, and its drivers may stay: the next installation
+/// says again that a device is turned off.
+pub(crate) fn forget_turned_off_told() {
+    Driver::ALL.into_iter().for_each(forget_told);
+}
 /// The device of `driver` is on (or gone): turned off again later, that is news.
 fn forget_told(driver: Driver) {
     system::delete_value(

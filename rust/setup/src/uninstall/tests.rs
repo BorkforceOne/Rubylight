@@ -50,6 +50,9 @@ fn side_by_side_removing_drivers_keeps_what_another_host_may_use() {
     // The record goes with the rest of the registration, or a later
     // normal installation would look side by side.
     assert!(code.contains("detect::forget_service();"));
+    // So does what setup's window said once about a device that is turned off:
+    // whoever installs Rubylight again has not read it.
+    assert!(code.contains("crate::install::forget_turned_off_told();"));
 }
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

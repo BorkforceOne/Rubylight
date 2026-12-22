@@ -279,6 +279,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     }
     system::delete_key(HKEY_LOCAL_MACHINE, &format!("{UNINSTALL}\\Butterpollo"));
     detect::forget_service();
+    crate::install::forget_turned_off_told();
     let install_safe = match system::trusted_parents(&install)
         .and_then(|()| system::trusted_tree(&install, &[]))
     {
