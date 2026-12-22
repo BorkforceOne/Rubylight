@@ -107,6 +107,8 @@ pub struct Shared {
     /// Why the menu cannot open in this session (read-back encode path,
     /// stream too small), set by the host.
     refusal: Mutex<Option<String>>,
+    /// Whether there is a `refusal`, for the video loop.
+    refused: AtomicBool,
     /// Wakes the stream loop (`capture_wake.set()`).
     wake: Wake,
     /// Wakes the control loop, so its filter sees an open or close from
@@ -157,7 +159,13 @@ impl Shared {
     /// From now on [`Shared::open`] fails with `reason`; `None` allows it again.
     /// Does not close a menu that is open.
     pub fn refuse(&self, reason: Option<String>) {
-        *self.refusal.lock().unwrap() = reason;
+        let mut refusal = self.refusal.lock().unwrap();
+        self.refused.store(reason.is_some(), Ordering::Release);
+        *refusal = reason;
+    }
+    /// Whether [`Shared::open`] would open it now: off or impossible in this session otherwise.
+    pub fn allowed(&self) -> bool {
+        !self.refused.load(Ordering::Acquire)
     }
     /// Opens the menu. `Ok(false)` if it was open already; `Err` with the
     /// reason if this session cannot show it.
@@ -404,7 +412,9 @@ mod tests {
             Err("couch menu: needs wgc_direct_encoder_input".into())
         );
         assert_eq!(shared.load(), 0);
+        assert!(!shared.allowed());
         shared.refuse(None);
+        assert!(shared.allowed());
         assert_eq!(shared.open(), Ok(true));
     }
 

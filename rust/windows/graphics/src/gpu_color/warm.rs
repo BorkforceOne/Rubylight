@@ -11,7 +11,10 @@ use crate::capture::{Device, GpuImage, Pixel};
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::rtsp::Negotiated;
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
@@ -19,9 +22,19 @@ use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
 /// The compute shaders of one D3D11 device by entry point. [`Device`] holds it, never the D3D11
 /// device itself: a shader keeps its device alive, and the two would never be freed.
 #[derive(Default)]
-pub(crate) struct Shaders(Mutex<Vec<(&'static [u8], ID3D11ComputeShader)>>);
+pub(crate) struct Shaders {
+    kept: Mutex<Vec<(&'static [u8], ID3D11ComputeShader)>>,
+    /// [`Device::expect_menu`]: here because every copy of the device shares it.
+    menu_expected: AtomicBool,
+}
 
 impl Shaders {
+    pub(crate) fn expect_menu(&self, expected: bool) {
+        self.menu_expected.store(expected, Ordering::Relaxed);
+    }
+    pub(crate) fn menu_expected(&self) -> bool {
+        self.menu_expected.load(Ordering::Relaxed)
+    }
     /// The shader for `entry`, made on `device` the first time. The lock is held meanwhile, so
     /// that a second encoder waits for the driver's translation instead of asking for another.
     pub(super) fn compute(
@@ -29,7 +42,7 @@ impl Shaders {
         device: &ID3D11Device,
         entry: &'static [u8],
     ) -> Result<ID3D11ComputeShader> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, shader)) = kept.iter().find(|(name, _)| *name == entry) {
             return Ok(shader.clone());
         }
@@ -40,7 +53,7 @@ impl Shaders {
     /// Makes the shader for `entry` unless it is there. The lock is free meanwhile: an encoder
     /// that opens in that time must not wait for a shader it does not need.
     pub(super) fn make_ahead(&self, device: &ID3D11Device, entry: &'static [u8]) -> Result<()> {
-        let kept = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = || self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if kept().iter().any(|(name, _)| *name == entry) {
             return Ok(());
         }
@@ -221,7 +234,7 @@ mod tests {
             let converter = Converter::new(&gpu.clone(), &stream, (128, 128, Pixel::Bgra8))?;
             assert_eq!(converter.compute.as_raw(), made, "hdr {hdr}");
         }
-        assert_eq!(gpu.shaders.0.lock().unwrap().len(), 1);
+        assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 1);
         // Neither does a converter remade with the menu open ask for the menu's shader again.
         for _ in 0..2 {
             let mut menu = crate::gpu_color::menu::Menu::default();
@@ -235,7 +248,7 @@ mod tests {
             let mut values = [0; 20];
             values[2..4].fill(128);
             menu.prepare(&gpu, &values, [2, 2], b"yuv420_menu_cs\0")?;
-            assert_eq!(gpu.shaders.0.lock().unwrap().len(), 2);
+            assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 2);
         }
         Ok(())
     }
@@ -244,19 +257,37 @@ mod tests {
     fn the_menus_shader_is_made_before_the_menu_opens() -> Result<()> {
         const ENTRY: &[u8] = b"yuv420_menu_cs\0";
         let gpu = Device::warp_for_test()?;
-        let made = || gpu.shaders.0.lock().unwrap().len();
+        let made = || gpu.shaders.kept.lock().unwrap().len();
         let mut menu = crate::gpu_color::menu::Menu::default();
         let mut values = [0; 20];
         values[2..4].fill(128);
-        // Not beside the stream's first pictures.
+        let closed = |menu: &mut crate::gpu_color::menu::Menu, pictures| -> Result<()> {
+            for _ in 0..pictures {
+                menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
+            }
+            menu.wait_for(ENTRY);
+            Ok(())
+        };
+        // Never while the menu is off, however long the stream runs.
+        closed(&mut menu, 3 * crate::compute::MAKE_MENU_AFTER)?;
+        assert_eq!(made(), 0);
+        assert!(menu.making.is_none(), "and no thread for it");
+        // Turned on in the console: with the next picture.
+        gpu.clone().expect_menu(true);
+        closed(&mut menu, 1)?;
+        assert_eq!(made(), 1);
+        // A stream that starts with it on makes it, but not beside its first pictures.
+        let gpu = Device::warp_for_test()?;
+        gpu.expect_menu(true);
+        let mut menu = crate::gpu_color::menu::Menu::default();
         for _ in 0..crate::compute::MAKE_MENU_AFTER {
             menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
         }
         menu.wait_for(ENTRY);
-        assert_eq!(made(), 0);
+        assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 0);
         menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
         menu.wait_for(ENTRY);
-        assert_eq!(made(), 1);
+        assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 1);
         Ok(())
     }
 

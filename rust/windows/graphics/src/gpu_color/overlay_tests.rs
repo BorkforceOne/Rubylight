@@ -559,6 +559,7 @@ fn overlay_pass_is_made_before_the_menu_opens() -> Result<()> {
         ..config(Kind::Yuv420, Colour::Sdr709)
     };
     let opened = rig.compute.open(&image.texture)?;
+    image.gpu.expect_menu(true);
     for ahead in [false, true] {
         let mut converter = crate::compute::Converter::new(rig.compute.clone(), 3840, 2160, false)?;
         converter.values = constants(
