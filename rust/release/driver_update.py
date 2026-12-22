@@ -846,8 +846,8 @@ def update(test, old_setup):
     with step('Both driver versions rose'):
         after = devices()
         for name in DEVICES:
-            old_version, new_version = before[name]['version'], after[name]['version']
-            check(f'the {name} driver rose', version(new_version) > version(old_version), f'{old_version} to {new_version}')
+            was, now = before[name]['version'], after[name]['version']
+            check(f'the {name} driver rose', version(now) > version(was), f'{was} to {now}')
         if test.signed:
             check(f"both drivers keep {old}'s publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
     with step(f'What {old} saved is kept'):
