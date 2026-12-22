@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 mod inspect;
 mod restore;
 pub use inspect::inspect_reader;
-pub use restore::{apply, apply_staged, summarize};
+pub use restore::{CutOff, apply, apply_staged, summarize};
 
 /// The manifest's `format`.
 pub const FORMAT: &str = "rubylight-settings";
