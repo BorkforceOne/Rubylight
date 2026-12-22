@@ -289,7 +289,7 @@ test('the player and guest pages read pads between frames only while a game has 
   const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
   const player = source('./src/play/Play.svelte');
   assert.match(player, /padReads\.run\(phase === 'stream' && !menu && connectedPads > 0\);/);
-  assert.match(player, /new PadReads\(\(now\) => \{\s*if \([^)]*phase !== 'stream' \|\| menu \|\|[^)]*stream\.padsWaiting\) return;\s*if \(isPlayGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
+  assert.match(player, /new PadReads\(\(now\) => \{\s*if \([^)]*phase !== 'stream' \|\| menu \|\| menuPress \|\|[^)]*stream\.padsWaiting\) return;\s*if \(isPlayGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
   const page = source('./src/guest/Guest.svelte');
   assert.match(page, /new PadReads\(\(now\) => \{\s*if \([^{]*stream\.padsWaiting \|\| isGuestGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
   for (const [name, text] of Object.entries({ player, page })) {
@@ -550,4 +550,16 @@ test('a game goes on by itself after the network failed, and only then', () => {
   const connect = page.slice(page.indexOf('async function connect()'), page.indexOf('async function pair()'));
   assert.match(connect, /performance\.now\(\) < resume\.until[\s\S]*?setTimeout\(connect, RESUME_EVERY_MS\);\s*return;/);
   assert.match(page.slice(page.indexOf('onDestroy(() => {')), /clearTimeout\(resumeTimer\);/);
+});
+
+test('the press that closes the stream menu is not the game’s', () => {
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  const closeMenu = page.slice(page.indexOf('function closeMenu()'), page.indexOf('function disconnect()'));
+  assert.match(closeMenu, /menuPress = connectedPads > 0;/);
+  const loop = page.slice(page.indexOf('function loop('));
+  // Let go for the game until every button is up, on frames and between them (see above).
+  assert.match(
+    loop,
+    /if \(menuPress\) menuPress = pads\.some\(\(p\) => p\?\.buttons\.some\(\(button\) => button\.pressed\)\);\s*if \(phase === 'stream'\) stream\.pollPads\(pads, now, paused \|\| menuPress\);/,
+  );
 });

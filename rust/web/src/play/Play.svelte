@@ -104,6 +104,8 @@
   const padHold = new Hold();
   const keyHold = new Hold();
   let backKey = false;
+  /** The button that closed the menu may still be down: the game gets the pads once all are up. */
+  let menuPress = false;
   let connectedPads = 0;
   let windowFocused = initialWindowFocused();
   let context = '';
@@ -677,6 +679,7 @@
 
   function closeMenu() {
     menu = false;
+    menuPress = connectedPads > 0;
     clearTimeout(closeMenuTimer);
     // The dock is a modal dialog until it unmounts, so focus cannot move yet: hand it back next tick.
     closeMenuTimer = setTimeout(() => {
@@ -783,7 +786,7 @@
 
   /** The game's pads between two frames; what they do to this page waits for the frame. */
   const padReads = new PadReads((now) => {
-    if (gone || phase !== 'stream' || menu || !stream || stream.padsWaiting) return;
+    if (gone || phase !== 'stream' || menu || menuPress || !stream || stream.padsWaiting) return;
     if (isPlayGamepadPaused(document.hidden, windowFocused)) return;
     stream.pollPads(navigator.getGamepads?.() ?? [], now);
   }, !onTv(agent));
@@ -826,7 +829,8 @@
         context = here;
         pad.poll(pads, now);
       } else if (live && stream && !menu) {
-        if (phase === 'stream') stream.pollPads(pads, now, paused);
+        if (menuPress) menuPress = pads.some((p) => p?.buttons.some((button) => button.pressed));
+        if (phase === 'stream') stream.pollPads(pads, now, paused || menuPress);
         const select = !paused && pads.some((p) => p?.buttons[8]?.pressed);
         if (padHold.update(select, now) || keyHold.update(backKey, now)) void openMenu();
       } else {
