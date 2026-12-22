@@ -36,7 +36,7 @@
   <!-- No art: a drawn stone with the name on it, the same one for the same title. -->
   <div
     class="cover blank {cut}"
-   
+
     data-cover={uuid}
     data-cover-style={cut}
   >
