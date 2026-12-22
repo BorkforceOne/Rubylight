@@ -58,6 +58,8 @@ pub trait Stand: 'static {
         play: u64,
         want: &Want,
     ) -> Result<(Self::Launcher, Self::Worker), Refusal>;
+    /// The session is verified and still empty. Size its display.
+    fn ready(&mut self, session: &ProviderSession) -> Result<(), ProviderError>;
     fn look(&mut self, session: &ProviderSession, app: u32) -> Result<Seen, ProviderError>;
     /// Set what the worker encodes from its next stream on.
     fn format(
@@ -392,6 +394,7 @@ impl<S: Stand> Desk for SessionDesk<S> {
             .cloned()
             .ok_or(Refusal::Session)?;
         let number = session.identity.session_id;
+        self.stand.ready(&session).map_err(|_| Refusal::Session)?;
         open.owner = Some((live.attachment, session));
         self.routes.begin(
             play,

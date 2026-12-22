@@ -30,6 +30,11 @@ impl Stand for Place {
         };
         Ok((Platform(self.calls.clone()), worker))
     }
+    fn ready(&mut self, session: &ProviderSession) -> Result<(), ProviderError> {
+        assert_eq!(session.identity.session_id, 2);
+        assert_eq!(self.calls.media.starts.load(SeqCst), 0);
+        Ok(())
+    }
     fn look(&mut self, _: &ProviderSession, app: u32) -> Result<Seen, ProviderError> {
         let running = self.calls.media.offers.lock().unwrap();
         let gone = self.exits.load(SeqCst) || running.0.target(app.into()).is_none();
