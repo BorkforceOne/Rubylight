@@ -538,15 +538,23 @@ async fn applist(
         .map(|(index, entry)| remote::Entry { index, ..entry })
         .collect();
     let game = remote_game(&h);
-    let projection = remote::project(
-        &client.uuid,
-        remote_owner(&h, &client.uuid),
-        game.as_ref(),
-        config.boolean("enable_input_only_mode", false),
-        configured,
-    );
-    let entries: Vec<_> = projection
+    let listed = if crate::invites::invited(&client).is_some() {
+        let visible = crate::invites::visible_apps(&h, &client);
+        remote::joinable(
+            game.as_ref().filter(|game| visible(game.app.id)),
+            configured,
+        )
+    } else {
+        remote::project(
+            &client.uuid,
+            remote_owner(&h, &client.uuid),
+            game.as_ref(),
+            config.boolean("enable_input_only_mode", false),
+            configured,
+        )
         .entries
+    };
+    let entries: Vec<_> = listed
         .into_iter()
         .filter(|entry| {
             let permission = match remote::identify(entry.id, &entry.uuid) {
@@ -574,9 +582,9 @@ async fn appasset(
     Extension(c): Extension<Connection>,
     Query(args): Query<Args>,
 ) -> Response {
-    if authenticated(&h, &c, 1 << 24).is_err() {
+    let Ok(client) = authenticated(&h, &c, 1 << 24) else {
         return xml(401, &[], None);
-    }
+    };
     let requested_id = args.get("appid").and_then(|id| id.parse::<u32>().ok());
     let app = requested_id.and_then(|id| {
         let id = remote_game(&h)
@@ -605,6 +613,14 @@ async fn appasset(
             butterpollo_session::remote::Control::Input => Some("remote-input.png"),
             _ => None,
         });
+    // No stand-in cover for a game an invited device doesn't see: Nightjar would keep that as the
+    // game's cover.
+    if control_art.is_none()
+        && let Some(id) = app.as_ref().map(App::id).or(requested_id)
+        && !crate::invites::visible_apps(&h, &client)(id)
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let asset_type = args
         .get("AssetType")
         .and_then(|v| v.parse::<u32>().ok())

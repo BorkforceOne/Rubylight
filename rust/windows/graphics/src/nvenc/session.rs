@@ -106,6 +106,7 @@ impl Session {
             api_fallbacks: Vec::new(),
             _runtime: runtime,
             output_thread: None,
+            probe: None,
             cuda,
             surfaces_444: format_444_rtx::Surface444Pool::default(),
             d3d12: fence.map(|fence| D3d12 {
@@ -137,6 +138,7 @@ impl Session {
             retained: 1,
             invalidation: false,
             dynamic_bitrate: false,
+            rate_limit: butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS,
             rate_control: RateControl::Cbr,
             budget: None,
             vbv_ceiling: 0,
@@ -144,8 +146,10 @@ impl Session {
             cap_requested: None,
             cap_refused: false,
             bitrate_requested: None,
+            reset_refused: None,
             raised: false,
             raise_refused: false,
+            in_place_refused: false,
             bitrate_changed_at: None,
             frame_cap_target: None,
             frame_cap_floor: 0,
@@ -225,10 +229,18 @@ impl Session {
     pub(super) fn input_buffer_format(&self) -> NV_ENC_BUFFER_FORMAT {
         input_buffer_format(&self.stream, self.api, self.chroma_packing)
     }
+    /// Before calls into the driver: the session is open, its device is not
+    /// lost, and its CUDA context, if it has one, is current until the guard
+    /// drops.
     pub(super) fn guard(&self) -> Result<Option<cuda::Guard>> {
         if self.raw.is_null() {
             bail!("the NVENC session is closed");
         }
+        self.alive()?;
+        self.enter()
+    }
+    /// [`Self::guard`] without its checks, for teardown.
+    pub(super) fn enter(&self) -> Result<Option<cuda::Guard>> {
         self.cuda.as_ref().map(|ctx| ctx.enter()).transpose()
     }
     /// The session's picture parameters, zeroed once with the fields every
@@ -302,10 +314,11 @@ impl Session {
             .iter()
             .any(|guid| same_guid(guid, &wanted))
         {
-            bail!(
+            return Err(crate::encoder::NotOnThisGpu(format!(
                 "this NVIDIA GPU's NVENC cannot encode {}. Select another codec on the device",
                 codec_name(self.stream.codec)
-            );
+            ))
+            .into());
         }
         Ok(())
     }

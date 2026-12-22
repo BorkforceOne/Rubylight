@@ -276,6 +276,11 @@ pub fn serverinfo_response(
                         butterpollo_session::remote::Confirmation::Replace,
                         &game.generation,
                     )
+                    // An invited device's app list is the game it can join. Nightjar reads the
+                    // list again when this changes.
+                    || (client.perm & VIEW != 0
+                        && crate::invites::invited_live(client)
+                        && crate::invites::visible_apps(h, client)(game.app.id))
             })
         })
         .map_or(0, |game| game.app.id);
@@ -479,7 +484,15 @@ pub fn serverinfo_response(
     ));
     fields.extend(crate::extensions::offered(h, offered_config).serverinfo_fields());
     fields.extend(commands.into_iter().map(|name| ("ServerCommand", name)));
-    xml(200, &fields, None)
+    let mut response = xml(200, &fields, None);
+    // Nightjar then sends a launch's requests over one connection. Moonlight asks for a close
+    // after each answer and gets it.
+    if connection.tls
+        && let Ok(keep) = crate::tls::keep_alive().parse()
+    {
+        response.headers_mut().insert("keep-alive", keep);
+    }
+    response
 }
 
 #[cfg(test)]
@@ -520,6 +533,34 @@ mod tests {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
         serverinfo_xml_with_headers(h, &headers, client).await
+    }
+
+    #[test]
+    fn only_https_says_how_long_an_idle_connection_stays_open() {
+        let f = crate::state::test_support::Fixture::new();
+        for (tls, expected) in [(true, Some("timeout=10")), (false, None)] {
+            let connection = Connection {
+                local: "127.0.0.1:47984".parse().unwrap(),
+                peer: "127.0.0.1:50000".parse().unwrap(),
+                certificate: None,
+                tls,
+                second_screen: false,
+            };
+            let response = serverinfo_response(
+                &f.host,
+                &connection,
+                &axum::http::HeaderMap::new(),
+                &f.host.config_snapshot(),
+                None,
+                None,
+                true,
+                "00:00:00:00:00:00".into(),
+                1000,
+                true,
+            );
+            let header = response.headers().get("keep-alive");
+            assert_eq!(header.map(|value| value.to_str().unwrap()), expected);
+        }
     }
 
     #[tokio::test]

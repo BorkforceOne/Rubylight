@@ -34,7 +34,7 @@ pub(in crate::stream) struct PadSends {
 
 /// Whether `s`'s game is frozen by Quick Suspend, so held keys and controller rumble stop.
 pub(super) fn game_suspended(h: &Shared, s: &Session) -> bool {
-    s.launch.role == Role::Stream && s.launch.nucleus.is_none() && h.quick_suspend.suspended()
+    s.launch.role == Role::Stream && s.launch.nucleus.is_none() && h.quick_suspend.suspended_now()
 }
 
 /// Polls gamepad feedback reports and sends resulting waveforms and reliable feedback

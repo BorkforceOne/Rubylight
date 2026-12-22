@@ -422,6 +422,15 @@ impl EncoderRecovery {
     pub(super) fn take_compute_fell_back(&mut self) -> bool {
         std::mem::take(&mut self.compute_fell_back)
     }
+    /// The device loss for the capture to recover from, within its own deadline
+    /// ([`device_recovery::TIMEOUT`]). The encoder's budget begins with the next encoder's
+    /// first failure: counted from the loss, a GPU that took longer than
+    /// [`ENCODER_RECOVERY`] to come back had its new encoder ended before its first frame.
+    pub(super) fn take_device_loss(&mut self) -> Option<DeviceLost> {
+        let loss = self.device_loss.take()?;
+        self.failing = None;
+        Some(loss)
+    }
     pub(super) fn pending(&self, encoder: &impl EncoderOutput) -> bool {
         if self.device_loss.is_some() {
             return false;
@@ -716,6 +725,7 @@ struct Workers {
     // way out of the stream.
     timing_record: crate::timing_record::Detach,
     keyframe_loss_memory: Option<crate::state::loss_memory::Guard>,
+    wifi_pace_memory: Option<crate::state::pace_memory::Guard>,
     webrtc_sender: Option<Box<dyn crate::webrtc_bridge::WebRtcVideoSink>>,
     pyrowave_sender: Option<crate::pyrowave_send::Sender>,
     audio: Option<thread::JoinHandle<()>>,
@@ -730,6 +740,7 @@ impl Workers {
             fixture_preparation: None,
             timing_record: crate::timing_record::Detach(s.clone()),
             keyframe_loss_memory: None,
+            wifi_pace_memory: None,
             webrtc_sender: None,
             pyrowave_sender: None,
             audio: None,

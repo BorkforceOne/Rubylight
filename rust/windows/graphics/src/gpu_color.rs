@@ -175,6 +175,7 @@ pub(crate) fn constants(
             Pixel::Bgra8 => 0,
             Pixel::RgbaF16 => 1,
             Pixel::Rgba10Pq => 2,
+            Pixel::RgbaF16Pq => 3,
         },
         hdr_constant(config),
         u32::from(config.color_matrix()),
@@ -196,7 +197,7 @@ pub(crate) fn frame_constants(
     image: &GpuImage,
     luminance: [f32; 2],
 ) -> [u32; 20] {
-    let display_in_hdr = image.gpu.display_in_hdr();
+    let display_in_hdr = image.in_hdr();
     let hdr_max_nits = source_max_nits(config.sdr_tone_map && !config.hdr, image);
     frame_constants_for(config, image, luminance, display_in_hdr, hdr_max_nits)
 }
@@ -321,7 +322,8 @@ fn validate_source(
     // takes back to sRGB; PQ has an SDR path only through the tone mapping.
     // Refusing FP16 failed every fallback from the compute queue on such a
     // desktop.
-    if !config.hdr && source.2 == Pixel::Rgba10Pq && !config.sdr_tone_map {
+    if !config.hdr && matches!(source.2, Pixel::Rgba10Pq | Pixel::RgbaF16Pq) && !config.sdr_tone_map
+    {
         bail!("HDR surface supplied to an SDR converter (hdr_sdr_tone_map is off)");
     }
     Ok(())
@@ -353,7 +355,7 @@ fn prepare_source_views(
         values[12..17].copy_from_slice(&pointer_values[..5]);
         *dirty = true;
     }
-    let sdr = sdr_desktop(image.pixel, image.gpu.display_in_hdr());
+    let sdr = sdr_desktop(image.pixel, image.in_hdr());
     if values[18] != sdr {
         values[18] = sdr;
         *dirty = true;
@@ -391,12 +393,7 @@ impl Converter {
                 (false, Layout::Ayuv) => b"yuv444_ayuv_cs\0",
                 (false, Layout::Planes444) => b"yuv444_planes_cs\0",
             };
-            let mut compute = None;
-            gpu.device.CreateComputeShader(
-                &compile(compute_entry, b"cs_5_0\0")?,
-                None,
-                Some(&mut compute),
-            )?;
+            let compute = gpu.shaders.compute(&gpu.device, compute_entry)?;
             let values = constants(config, source, [100., 1.], None);
             let mut constants = None;
             gpu.device.CreateBuffer(
@@ -415,7 +412,7 @@ impl Converter {
             Ok(Self {
                 gpu: gpu.clone(),
                 lock: windows::core::Interface::cast(&gpu.context)?,
-                compute: compute.context("no compute shader")?,
+                compute,
                 constants: [Some(constants.unwrap())],
                 luminance: [100., 1.],
                 values,
@@ -589,7 +586,9 @@ mod hdr_stats;
 mod menu;
 mod planar;
 mod view_cache;
+mod warm;
 pub(crate) use hdr_stats::HdrStats;
 pub(crate) use planar::{PlanarConverter, planar_textures};
+pub(crate) use warm::{Shaders, shader_cache, warm};
 #[cfg(test)]
 mod tests;

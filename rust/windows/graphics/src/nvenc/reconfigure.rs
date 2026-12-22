@@ -3,6 +3,52 @@
 
 use super::rate_control::clamp_vbv_bits;
 use super::*;
+use butterpollo_media_policy::{codec_level::max_bitrate_kbps, nvenc::reported_level};
+
+/// Says once that a stream asks for more than the codec allows
+/// ([`Session::limit_bitrate`]), at which rate it runs, and when that is over.
+#[derive(Default)]
+pub(super) struct LimitNotice {
+    shown: Option<u32>,
+}
+impl LimitNotice {
+    pub(super) fn update(
+        &mut self,
+        requested: u32,
+        limit: u32,
+        codec: u8,
+        warnings: &dyn Warnings,
+    ) {
+        let over = (requested > limit).then_some(requested);
+        if over == self.shown {
+            return;
+        }
+        let codec = codec_name(codec);
+        match over {
+            Some(_) => {
+                if self.shown.is_none() {
+                    tracing::warn!(
+                        requested,
+                        limit,
+                        codec,
+                        "NVENC runs at the highest bitrate the codec allows, not at the requested one"
+                    );
+                }
+                warnings.set("encoder_bitrate_ceiling", &format!("The encoder runs at {limit} Kbps, not the requested {requested} Kbps: that is the most {codec} allows. Lower the bitrate on the device to match."));
+            }
+            None => {
+                tracing::info!(
+                    requested,
+                    limit,
+                    codec,
+                    "NVENC bitrate is back within the codec's limit"
+                );
+                warnings.clear("encoder_bitrate_ceiling");
+            }
+        }
+        self.shown = over;
+    }
+}
 
 impl Session {
     /// Turn the delta map on for encoder focus: a reconfigure without a
@@ -163,22 +209,83 @@ impl Session {
     /// The highest bitrate a raise may ask for, in Kbps: none where a change
     /// resets the encoder, or once the driver refused one.
     pub(super) fn raise_limit(&self) -> Option<u32> {
-        (self.dynamic_bitrate && !self.raise_refused)
-            .then_some(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS)
+        (self.dynamic_bitrate && !self.raise_refused).then_some(self.rate_limit)
+    }
+    /// Find the highest bitrate the codec allows and hold the stream's own to
+    /// it. The driver picks the level by itself (autoselect), so the highest it
+    /// reports decides, in its highest tier. A driver asked for more than that
+    /// refused with `NV_ENC_ERR_INVALID_PARAM` and lost the device.
+    pub(super) fn limit_bitrate(&mut self) {
+        let reported = self.cap(_NV_ENC_CAPS_NV_ENC_CAPS_LEVEL_MAX).ok();
+        let level = reported.and_then(|value| reported_level(self.stream.codec, value));
+        self.rate_limit = max_bitrate_kbps(
+            self.stream.codec,
+            level,
+            self.stream.yuv444,
+            self.stream.ten_bit(),
+        );
+        let requested = self.stream.bitrate_kbps;
+        self.stream.bitrate_kbps = requested.min(self.rate_limit);
+        tracing::info!(
+            codec = codec_name(self.stream.codec),
+            ?reported,
+            limit = self.rate_limit,
+            requested,
+            bitrate = self.stream.bitrate_kbps,
+            "NVENC bitrate limit"
+        );
+    }
+    /// Whether a change the driver refused in place is worth asking for with a
+    /// reset. The bitrate is one the codec allows, so the likely reason is the
+    /// running stream: a rate that needs a higher level or tier than its
+    /// headers name, which only a keyframe can change, or a driver that takes
+    /// no change in place. From a rate on that failed with a reset as well, the
+    /// next reset would only repeat the drain and the refusal.
+    fn reset_may_help(&self, bitrate: u32, error: &anyhow::Error) -> bool {
+        !lost::out_of_memory(error) && self.reset_refused.is_none_or(|refused| bitrate < refused)
+    }
+    /// After a refusal: fails if the device is lost or the driver no longer
+    /// knows the session, so that nothing more is asked of either and the
+    /// encoder is made anew.
+    fn still_usable(&self, error: anyhow::Error) -> Result<anyhow::Error> {
+        self.alive()
+            .map_err(|loss| loss.context(format!("{error:#}")))?;
+        if lost::session_gone(&error) {
+            return Err(error);
+        }
+        Ok(error)
+    }
+    /// Ask once more for a change refused in place, with a reset.
+    fn reset_to(
+        &mut self,
+        bitrate: u32,
+        vbv: u32,
+        error: anyhow::Error,
+    ) -> Result<std::result::Result<(), anyhow::Error>> {
+        let applied = self.stream.bitrate_kbps;
+        if !self.reset_may_help(bitrate, &error) {
+            tracing::warn!(error = %format!("{error:#}"), bitrate, applied, "NVENC refused a bitrate change; continuing at the previous bitrate");
+            return Ok(Err(error));
+        }
+        tracing::warn!(error = %format!("{error:#}"), bitrate, "NVENC refused a bitrate change in place; resetting the encoder with a keyframe");
+        let Err(error) = self.reconfigure(bitrate * 1000, vbv, true, "change bitrate with a reset")
+        else {
+            return Ok(Ok(()));
+        };
+        let error = self.still_usable(error)?;
+        tracing::warn!(error = %format!("{error:#}"), bitrate, applied, "NVENC refused a bitrate change; continuing at the previous bitrate");
+        self.reset_refused = Some(bitrate);
+        Ok(Err(error))
+    }
+    /// Whether the driver takes a new bitrate without a reset, as far as it has shown.
+    pub(super) fn changes_rate_in_place(&self) -> bool {
+        self.dynamic_bitrate && !self.in_place_refused
     }
     pub(super) fn apply_bitrate(&mut self, bitrate: u32, with_cap: bool) -> Result<BitrateOutcome> {
         if bitrate == 0 {
             bail!("NVENC bitrate out of range");
         }
-        let requested = bitrate;
-        let bitrate = bitrate.min(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS);
-        if bitrate != requested {
-            tracing::warn!(
-                requested,
-                bitrate,
-                "NVENC bitrate above the stream's maximum; using the maximum"
-            );
-        }
+        let bitrate = bitrate.min(self.rate_limit);
         if bitrate == self.stream.bitrate_kbps {
             return Ok(self.deferred(with_cap, true));
         }
@@ -270,6 +377,7 @@ impl Session {
             reset,
             "change bitrate",
         ) {
+            let error = self.still_usable(error)?;
             if self.raised {
                 // The latch is for the stream's own rates: a client may ask for this one.
                 self.bitrate_requested = None;
@@ -284,28 +392,27 @@ impl Session {
                 return Ok(BitrateOutcome::Refused(error));
             }
             if capped_vbv.is_some_and(|vbv| vbv != scaled_vbv) {
-                if let Err(err) = self.reconfigure(after, scaled_vbv, false, "change bitrate") {
-                    tracing::warn!(error = %format!("{err:#}"), bitrate, "NVENC refused a bitrate change in place; resetting the encoder with a keyframe");
-                    if let Err(error) =
-                        self.reconfigure(after, scaled_vbv, true, "change bitrate with a reset")
-                    {
-                        tracing::warn!(error = %format!("{error:#}"), bitrate, applied = self.stream.bitrate_kbps, "NVENC refused a bitrate change; continuing at the previous bitrate");
+                if let Err(uncapped) = self.reconfigure(after, scaled_vbv, false, "change bitrate")
+                {
+                    let uncapped = self.still_usable(uncapped)?;
+                    if let Err(error) = self.reset_to(bitrate, scaled_vbv, uncapped)? {
                         return Ok(BitrateOutcome::Refused(error));
                     }
+                    self.in_place_refused = true;
                 }
                 cap_result = Err(error);
             } else {
-                tracing::warn!(error = %format!("{error:#}"), bitrate, "NVENC refused a bitrate change in place; resetting the encoder with a keyframe");
-                if let Err(error) =
-                    self.reconfigure(after, scaled_vbv, true, "change bitrate with a reset")
-                {
-                    tracing::warn!(error = %format!("{error:#}"), bitrate, applied = self.stream.bitrate_kbps, "NVENC refused a bitrate change; continuing at the previous bitrate");
+                if let Err(error) = self.reset_to(bitrate, scaled_vbv, error)? {
                     return Ok(BitrateOutcome::Refused(error));
                 }
+                self.in_place_refused = true;
                 applied_cap = false;
             }
         }
         self.bitrate_changed_at = Some(Instant::now());
+        if self.reset_refused.is_some_and(|refused| bitrate >= refused) {
+            self.reset_refused = None;
+        }
         self.vbv_ceiling = ceiling;
         if let Some((scaled, eff_scale, _)) = planned_cap {
             self.frame_cap_scaled = Some(scaled);
@@ -343,7 +450,13 @@ impl Session {
         }
         let _guard = self.guard()?;
         let mut config = Box::new(*self.config);
-        rate_control::apply_rc_reconfigure(&mut config, self.rate_control, bitrate, vbv);
+        rate_control::apply_rc_reconfigure(
+            &mut config,
+            self.rate_control,
+            bitrate,
+            self.rate_limit,
+            vbv,
+        );
         self.apply(config, reset, false, operation)
     }
     /// Hand the driver `config` in place of the session's. `reset` resets

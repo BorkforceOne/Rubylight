@@ -206,6 +206,9 @@ def _run_elevated_steps(steps, timeout=30):
     req_id = f'e2e-{os.getpid()}-{time.monotonic_ns()}'
     req_file = ELEVATED_REQUEST_DIR / 'request.json'
     res_file = ELEVATED_REQUEST_DIR / 'result.json'
+    # The previous answer goes first: polling it holds it open at times, and the task cannot
+    # write the new answer over an open file.
+    res_file.unlink(missing_ok=True)
     req_file.write_text(json.dumps(dict(id=req_id, steps=steps)), encoding='utf-8')
     # schtasks writes localized console text in the Windows OEM code page.
     # On a German system even a successful launch can contain 0x81 (ü in CP850).

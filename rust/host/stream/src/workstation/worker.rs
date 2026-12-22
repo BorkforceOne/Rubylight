@@ -219,7 +219,7 @@ pub trait Services: Recovery + Send + Sync {
         &self,
         _s: &ProviderSession,
         _revision: clipboard::Revision,
-        _item: clipboard::Item,
+        _item: &mut clipboard::Item,
         _allowed: &dyn Fn() -> bool,
     ) -> Result<std::result::Result<clipboard::Revision, clipboard::Error>> {
         Ok(Err(clipboard::Error::Denied))
@@ -560,7 +560,7 @@ impl clipboard::ClipboardWorker for Worker {
         &mut self,
         s: &ProviderSession,
         revision: clipboard::Revision,
-        item: clipboard::Item,
+        item: &mut clipboard::Item,
         allowed: &dyn Fn() -> bool,
     ) -> Result<std::result::Result<clipboard::Revision, clipboard::Error>> {
         self.check(s)?.paste(s, revision, item, allowed)

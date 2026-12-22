@@ -96,6 +96,43 @@ impl std::fmt::Display for SizeTooLarge {
 }
 impl std::error::Error for SizeTooLarge {}
 
+/// A codec or picture format the GPU's encoder does not have, in words that
+/// say what to choose instead: no driver update or sign in adds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotOnThisGpu(pub String);
+impl std::fmt::Display for NotOnThisGpu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NotOnThisGpu {}
+
+/// The device a check of several codecs hands from one encoder to the next. Only an Intel GPU's is
+/// kept: Quick Sync converts on D3D11, and the driver translates the conversion's shader for every
+/// device again, seven seconds a codec on a UHD 620 (#257). Drop it with the check, because Windows
+/// hands out a stale adapter while a device older than a new display exists.
+#[derive(Default)]
+pub struct SharedDevice(Option<crate::capture::Device>);
+impl SharedDevice {
+    pub(super) fn open(
+        &mut self,
+        make: impl FnOnce() -> Result<crate::capture::Device>,
+    ) -> Result<crate::capture::Device> {
+        let kept = self
+            .0
+            .take()
+            .filter(|gpu| crate::device_loss::DeviceLost::d3d11(&gpu.device).is_none());
+        let device = match kept {
+            Some(device) => device,
+            None => make()?,
+        };
+        if encoder_gpu::is_intel(device.vendor) {
+            self.0 = Some(device.clone());
+        }
+        Ok(device)
+    }
+}
+
 /// The size error in `error`, said once with the adapter, in place of the
 /// driver and sign-in advice that does not apply to it.
 pub(super) fn size_failed(
@@ -130,6 +167,9 @@ pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error
     if let Some(size) = size_failed(&error, "NVENC", adapter) {
         return size;
     }
+    if let Some(missing) = error.downcast_ref::<NotOnThisGpu>() {
+        return anyhow::anyhow!("NVENC could not start on {adapter}: {missing}");
+    }
     // The cause names the apps holding the sessions; a driver update or
     // signing in frees none.
     if crate::nvenc::session_limit(&error) {
@@ -146,6 +186,13 @@ pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error
 pub(super) fn qsv_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
     if let Some(size) = size_failed(&error, "Intel Quick Sync", adapter) {
         return size;
+    }
+    // Still a [`NotOnThisGpu`], so that the startup check can tell it from a driver at fault.
+    if let Some(missing) = error.downcast_ref::<NotOnThisGpu>() {
+        return NotOnThisGpu(format!(
+            "Intel Quick Sync could not start on {adapter}: {missing}"
+        ))
+        .into();
     }
     error.context(format!(
         "Intel Quick Sync could not start on {adapter}. If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry. Otherwise update the Intel graphics driver or select another codec on the device"

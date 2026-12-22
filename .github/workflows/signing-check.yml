@@ -3,10 +3,18 @@
 # latest Windows build with rust/release/sign-local.ps1, exactly as a release's
 # certum job does, then throws the result away. Run it by hand before a release
 # after anything changed on Certum's side (a new SimplySign Desktop, a renewed
-# certificate), or when certum failed.
+# certificate), or when certum failed. With `keep` the signed files stay one day
+# for the Driver update test (driver-update.yml, `signed_run`), under a name that
+# says they are no release. Any GitHub account can download them meanwhile, so it
+# takes only the version of a release still to come.
 name: Signing check
 on:
   workflow_dispatch:
+    inputs:
+      keep:
+        description: Keep the signed files for a day, for the Driver update test
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -17,6 +25,7 @@ jobs:
     environment: release-signing
     env:
       GH_TOKEN: ${{ github.token }}
+      KEEP: ${{ inputs.keep }}
     defaults:
       run:
         shell: pwsh
@@ -30,6 +39,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $setup = Get-ChildItem build -Filter 'butterpollo-setup-*.exe' | Select-Object -First 1
           $version = $setup.BaseName -replace '^butterpollo-setup-', ''
+          if ($env:KEEP -eq 'true') {
+            # Two different signed files of one version must never be about.
+            $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($tags -contains "refs/tags/v$version") { throw "v$version is released already: main needs the next release's version before its signed files are kept" }
+          }
           New-Item -ItemType Directory unsigned | Out-Null
           Move-Item $setup.FullName "unsigned\rubylight-setup-$version.exe"
           Move-Item build\butterpollo-rust-release.zip "unsigned\rubylight-$version-windows-x64.zip"
@@ -45,7 +60,8 @@ jobs:
         env:
           CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
           CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
-        run: .\client\scripts\certum-login.ps1
+        # One attempt: this run is there to find out, and Certum can lock the account after wrong codes.
+        run: .\client\scripts\certum-login.ps1 -Attempts 1
       - name: Sign
         run: .\rust\release\sign-local.ps1 -Tag "v$env:VERSION" -From unsigned -NoUpload -WorkDirectory "$env:RUNNER_TEMP\certum"
       - name: Check the signatures
@@ -55,3 +71,11 @@ jobs:
             if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:CERTUM_THUMBPRINT -or !$signature.TimeStamperCertificate) { throw "$($file.Name): $($signature.Status)" }
             Write-Host "$($file.Name): signed by $($signature.SignerCertificate.Subject.Split(',')[0]), timestamped"
           }
+      # Only now that the signatures are checked, and only when asked.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: inputs.keep
+        with:
+          name: not-a-release-signed-test-files
+          path: ${{ runner.temp }}/certum/out/
+          if-no-files-found: error
+          retention-days: 1

@@ -1,10 +1,17 @@
 """Find the code for a change, and what usually changes with it.
 
-usage: python tools/code_map.py index PATH [PATH ...] [--dirs]
+usage: python tools/code_map.py find WORDS... [--in PATH] [--top N]
+       python tools/code_map.py index PATH [PATH ...] [--dirs]
        python tools/code_map.py with FILE [--since DATE] [--top N]
        python tools/code_map.py hot [PATH ...] [--since DATE] [--top N]
        python tools/code_map.py check [MAP ...]
 
+find   where to start reading: the files whose path, comments and names of
+       functions and types fit the words best, e.g. `find wake a sleeping PC`,
+       and the two rows of the hand-written maps that fit best. It takes four
+       seconds and keeps no index. Given the titles of 400 past changes, it
+       named a file they changed for 272. --in PATH searches one folder only.
+       `git grep` finds an exact name.
 index  one line per source file under PATH: lines, tests, and the
        first sentence of its header comment (`//!` in Rust, the class Javadoc,
        a module docstring, a leading comment). --dirs sums each folder instead.
@@ -17,14 +24,15 @@ hot    the files with the most `fix` commits, as fixes/commits: where bugs
 
 check  what the hand-written maps (docs/code-map.md, client/docs/code-map.md,
        docs/status.md) name that is gone: a file, or a `name` in a link's text
-       that its file no longer contains (the rules are on stale()). Exits 1 if
-       anything is.
+       that its file no longer contains (the rules are on stale()). A table row
+       of a code map may not grow past 750 characters. Exits 1 if anything is
+       wrong.
 
 `with` and `hot` read `git log` since --since (default: 6 months ago). The
 translations of one text count as one file. The maps hold what this tool
 cannot derive: flows, seams and the checklist for each kind of change.
 """
-import argparse, collections, pathlib, re, subprocess, sys
+import argparse, collections, math, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCES = ('.rs', '.java', '.kt', '.svelte', '.ts', '.js', '.mjs', '.cjs', '.py', '.ps1', '.hlsl', '.c', '.cpp', '.h')
@@ -43,7 +51,19 @@ SENTENCE = re.compile(r'(?<=[.!?])\s')
 TYPE = re.compile(r'^\s*(?:public |final |abstract |sealed |data |internal |private |open )*'
                   r'(?:class|interface|enum|object|@interface)\b', re.M)
 LINE_COMMENT = {'.rs': '//!', '.py': '#', '.ps1': '#'}
-MAPS = ('docs/code-map.md', 'client/docs/code-map.md', 'docs/status.md')
+HEADER = re.compile(r'\A(?:\s*(?:#!?\[[^\n]*|#![^\n]*|package [^\n]*|import [^\n]*|<script[^>]*>)?\n)*'
+                    r'\s*(/\*.*?\*/|<!--.*?-->|""".*?"""|(?:[ \t]*(?://|#)[^\n]*\n)+)', re.S)
+DEFINED = re.compile(r'\b(?:fn|class|struct|enum|interface|def|trait|function|record)\s+(\w+)')
+COMMENT = re.compile(r'(?m)^\s*(?://+!?|#|/?\*+)(.*)$')
+TEST_FILE = re.compile(r'(^|/)tests?(/|\.)|_tests?\.|Test\.(java|kt)$|(^|/)test_\w+\.py$')
+FILLERS = frozenset('a an and as at be by do does for from how in into is it its not of on or that the this to '
+                    'what when where which with'.split())
+CODE_MAPS = ('docs/code-map.md', 'client/docs/code-map.md')
+MAPS = (*CODE_MAPS, 'docs/status.md')
+# A table row or list item of a map, and how long a table row may be: find prints whole rows, and what a file does
+# belongs into its own header, where find reads it.
+MAP_ROW = re.compile(r'\|(?!\s*:?-+)|\s*(?:-|\d+\.) ')
+LONGEST_ROW = 750
 AGENT_DOCS = ('AGENTS.md', 'client/AGENTS.md')
 SKILLS_DIR = '.agents/skills'
 # Files that are not indexed, and whose names a map may still cite.
@@ -219,6 +239,73 @@ def index(paths, root=ROOT):
     return rows
 
 
+def words(text):
+    """The words of a text or of camelCase and snake_case names, without fillers and common endings."""
+    found = []
+    for word in re.findall(r'[a-z0-9]+', re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text).lower()):
+        if len(word) < 2 or word in FILLERS:
+            continue
+        for ending in ('ies', 'ied', 'ing', 'ers', 'er', 'ed', 'es', 's', 'e', 'y'):
+            if word.endswith(ending) and len(word) - len(ending) >= 3 and not (ending == 's' and word.endswith('ss')):
+                word = word[:-len(ending)]
+                # dropped, drops; not press, install
+                word = word[:-1] if word[-1] == word[-2] and word[-1] not in 'ls' and len(ending) > 1 else word
+                break
+        found.append(word)
+    return found
+
+
+def terms(path, text):
+    """How much each word says about a file: its path most, then its header comment, what it defines, its comments."""
+    weights = collections.Counter()
+    header = HEADER.match(text[:20000])
+    for source, weight in ((words(path), 4), (words(header[1]) if header else (), 3),
+                           (set(words(' '.join(DEFINED.findall(text)))), 1.5),
+                           (set(words(' '.join(COMMENT.findall(text)))), 1)):
+        for word in source:
+            weights[word] += weight
+    return weights
+
+
+def corpus(paths=(), root=ROOT):
+    """{path: terms()} of our sources under paths: what rank() searches."""
+    files = {}
+    for path in git('ls-files', '--cached', '--others', '--exclude-standard', '--', *paths, root=root).splitlines():
+        if ours(path) and (root / path).is_file():
+            files[path] = terms(path, (root / path).read_text(encoding='utf-8', errors='replace'))
+    return files
+
+
+def rank(query, files):
+    """(score, path) of a corpus, best first: BM25 over terms(), with tests behind what they test."""
+    asked = set(words(query))
+    spread = {word: sum(word in weights for weights in files.values()) for word in asked}
+    average = sum(sum(weights.values()) for weights in files.values()) / max(len(files), 1)
+    ranked = []
+    for path, weights in files.items():
+        length = 0.4 + 0.6 * sum(weights.values()) / average
+        score = sum(math.log(1 + len(files) / spread[word]) * weights[word] * 2.2 / (weights[word] + 1.2 * length)
+                    for word in asked if word in weights)
+        if score:
+            ranked.append((score * (0.6 if TEST_FILE.search(path) else 1), path))
+    return sorted(ranked, key=lambda row: (-row[0], row[1]))
+
+
+def find(query, paths=(), root=ROOT):
+    """rank() of a question over our sources under paths."""
+    return rank(query, corpus(paths, root))
+
+
+def map_rows(query, root=ROOT):
+    """(place, row) of the maps' table rows and list items, the best answer to the question first."""
+    rows = {f'{name}:{number}': line.strip()
+            for name in CODE_MAPS if (root / name).is_file()
+            for number, line in enumerate((root / name).read_text(encoding='utf-8').splitlines(), 1)
+            if MAP_ROW.match(line)}
+    ranked = rank(query, {place: collections.Counter(words(row)) for place, row in rows.items()})
+    return [(place, rows[place]) for _, place in ranked]
+
+
 def folders(rows):
     """index() rows summed per folder: (folder, files, lines, tests)."""
     sums = collections.defaultdict(lambda: [0, 0, 0])
@@ -384,7 +471,11 @@ def check_doc(name, root=ROOT):
         return stale(text, root / 'client', root=root / 'client', extra_roots=(root,))
     if name.startswith(SKILLS_DIR + '/') and name.endswith('/SKILL.md'):
         return stale(text, path.parent, root=root)
-    return stale(text, path.parent)
+    long = [(number, line.split('|')[1].strip(), f'a row of {len(line)} characters, {LONGEST_ROW} at most: name where to '
+             'start and say the rest in the header of the files')
+            for number, line in enumerate(text.splitlines(), 1)
+            if name in CODE_MAPS and line.startswith('|') and len(line) > LONGEST_ROW]
+    return stale(text, path.parent) + long
 
 
 def log(since, paths, full=False, root=ROOT):
@@ -416,16 +507,28 @@ def _hot_rows(history, include_deleted=False, root=ROOT):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('command', choices=['index', 'with', 'hot', 'check'])
+    parser.add_argument('command', choices=['find', 'index', 'with', 'hot', 'check'])
     parser.add_argument('paths', nargs='*')
     parser.add_argument('--dirs', action='store_true', help='index: one line per folder')
+    parser.add_argument('--in', dest='inside', action='append', default=[], metavar='PATH', help='find: only under this path')
     parser.add_argument('--since', default='6 months ago', help='with, hot: how far back to read git log')
-    parser.add_argument('--top', type=int, default=30, help='with, hot: how many lines to print')
+    parser.add_argument('--top', type=int, help='find, with, hot: how many lines to print (10, else 30)')
     parser.add_argument('--all', action='store_true', dest='include_deleted',
                         help='hot: include deleted or moved paths that no longer exist on disk')
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    top = args.top or (10 if args.command == 'find' else 30)
+    if args.command == 'find':
+        if not words(' '.join(args.paths)):
+            parser.error('find needs words that say what the code does')
+        best = [path for _, path in find(' '.join(args.paths), [relative(path) for path in args.inside])[:top]]
+        rows = {row[0]: row for row in index(best)} if best else {}
+        for path, lines, tests, text in (rows[path] for path in best):
+            print(f'{path} ({lines} lines' + (f', {tests} tests' if tests else '') + ')' + (f'  -- {text}' if text else ''))
+        for place, row in [] if args.inside else map_rows(' '.join(args.paths))[:2]:
+            print(f'{place}: {row}')
+        return 0 if best else 1
     paths = [relative(path) for path in args.paths]
     if args.command == 'check':
         found = 0
@@ -452,12 +555,12 @@ def main(argv=None):
             parser.error('with takes one file')
         count, rows = together(log(args.since, paths, full=True), paths[0])
         print(f'{paths[0]}: {count} commits since {args.since}')
-        for n, share, path in rows[:args.top]:
+        for n, share, path in rows[:top]:
             print(f'{n:4} {share:4.0%}  {path}')
     else:
         print('fixes/commits  file')
         rows = _hot_rows(log(args.since, paths), include_deleted=args.include_deleted)
-        for fixed, total, path in rows[:args.top]:
+        for fixed, total, path in rows[:top]:
             print(f'{fixed:5}/{total:<5}  {path}')
     return 0
 

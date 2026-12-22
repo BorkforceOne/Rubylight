@@ -26,6 +26,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             v["status"] = json!(true);
             v["platform"] = json!("windows");
             v["version"] = json!(env!("CARGO_PKG_VERSION"));
+            v["restart_pending"] = json!(restart_pending(h, &c));
             v
         }
         ("POST" | "PATCH", "/api/config") => {
@@ -33,7 +34,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .as_object()
                 .ok_or_else(|| anyhow::anyhow!("configuration must be an object"))?
                 .clone();
-            for key in ["status", "platform", "version"] {
+            for key in ["status", "platform", "version", "restart_pending"] {
                 object.remove(key);
             }
             // The SteamGridDB key is kept in the administrators-only credentials folder, never in
@@ -278,6 +279,19 @@ fn restart_required<'a>(mut keys: impl Iterator<Item = &'a String>) -> bool {
     keys.any(|key| RESTART_KEYS.contains(&butterpollo_config::config::current_name(key)))
 }
 
+/// The settings saved since the host started that it still runs without, for the console to say
+/// beside each one (#329). A change taken back is no longer one of them, and neither is a default
+/// that is now saved as such.
+fn restart_pending(h: &Shared, saved: &butterpollo_config::config::Config) -> Vec<&'static str> {
+    RESTART_KEYS
+        .iter()
+        .copied()
+        // An isolated host was given its port, whatever its file says.
+        .filter(|key| *key != "port" || h.port_override.is_none())
+        .filter(|key| !saved.starts_like(&h.started_config, key))
+        .collect()
+}
+
 /// Saves one setting that a page manages itself: `next` gets the stored text
 /// (None when unset) and returns the text to save, empty to unset it, or an
 /// error that saves nothing. Serialized with the console's other saves.
@@ -391,7 +405,8 @@ fn hardware_inventory(
     let audio = butterpollo_win_io::audio_route::endpoints();
     let gpus = gpu_inventory();
     let displays = display_inventory();
-    let lan_addresses = butterpollo_win_io::net::lan_addresses().unwrap_or_default();
+    let config = shared.config.read().unwrap().clone();
+    let lan_addresses = butterpollo_stream::network::device_addresses(&config).unwrap_or_default();
     let inventory = json!({
         "_hardware_inventory": true,
         "virtual_display": virtual_display,
@@ -428,7 +443,10 @@ fn metadata(
         if port == 47989 {
             host
         } else {
-            format!("{host}:{port}")
+            match host.parse::<std::net::IpAddr>() {
+                Ok(ip) => format!("{}:{port}", butterpollo_stream::network::url_host(&ip)),
+                Err(_) => format!("{host}:{port}"),
+            }
         }
     };
     let addresses = inventory["lan_addresses"]

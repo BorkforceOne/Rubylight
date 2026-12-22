@@ -30,6 +30,7 @@ fn pending_idr_is_served_within_the_short_poll_instead_of_a_stream_period() -> R
             rtsp_encrypted: true,
             rtsp_counter: Default::default(),
             rtsp_received: Default::default(),
+            timeline: Default::default(),
             preparation: Default::default(),
             limiter_policy: Default::default(),
             vrr_requested: false,
@@ -429,6 +430,33 @@ fn recovery_waits_for_all_owners_and_departing_consumers_release_their_lease() -
     assert!(!latest.consumers_released());
     latest.release_generation(&joining);
     assert!(latest.consumers_released());
+    Ok(())
+}
+
+#[test]
+fn a_stream_nobody_watches_ends_a_gpu_recovery_with_its_new_capture() -> Result<()> {
+    let latest = Arc::new(Latest::new());
+    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let recovering = || latest.state.lock().unwrap().recovery.active();
+    let parked = latest.subscribe(Weak::new())?;
+    latest.publish_captured(Arc::new(1u8), Instant::now())?;
+    latest.device_lost(DeviceLost(0x887a0005_u32 as i32), &warnings, Instant::now())?;
+    latest.device_recovered_unwatched(&warnings);
+    assert!(recovering(), "the capture has not restarted");
+    assert!(latest.take_device_restart()?);
+    latest.begin_recovery()?;
+    latest.release_generation(&parked);
+    latest.device_recovered_unwatched(&warnings);
+    assert!(recovering(), "the new capture has no picture yet");
+    // Another stream on this capture still encodes: its output decides.
+    let watched = latest.subscribe(Weak::new())?;
+    latest.publish_captured(Arc::new(2), Instant::now())?;
+    latest.device_recovered_unwatched(&warnings);
+    assert!(recovering());
+    drop(watched);
+    latest.device_recovered_unwatched(&warnings);
+    assert!(!recovering());
+    assert!(warnings.snapshot().iter().all(|w| w.code != "gpu_recovery"));
     Ok(())
 }
 

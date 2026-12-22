@@ -2,6 +2,7 @@
 use super::*;
 use crate::state::Client;
 
+mod burst;
 mod fec;
 mod keyframe_loss;
 mod lifecycle;
@@ -146,6 +147,7 @@ fn launch(id: &str, role: Role) -> Launch {
         rtsp_encrypted: true,
         rtsp_counter: Arc::new(AtomicU32::new(1)),
         rtsp_received: Default::default(),
+        timeline: Default::default(),
         preparation: Default::default(),
         limiter_policy: Default::default(),
         vrr_requested: false,

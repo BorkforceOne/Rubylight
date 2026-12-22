@@ -22,8 +22,11 @@ mod desktop_sound;
 mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
+pub(crate) mod lost_connection;
+pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
+mod rehearsal_note;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
@@ -86,6 +89,8 @@ pub struct Host {
     pub aliases_path: PathBuf,
     pub aliases: Mutex<Value>,
     pub config: RwLock<Config>,
+    /// The settings as they were when the host started, which some are only read from.
+    pub started_config: Config,
     /// What [`Host::config_snapshot`] last handed out.
     config_snapshot: Mutex<Option<Arc<Config>>>,
     pub config_version: std::sync::atomic::AtomicU64,
@@ -234,6 +239,8 @@ pub struct Host {
     pub(crate) retry_until: Mutex<Option<Instant>>,
     /// Each client's game display, kept between its streams while the app runs.
     pub app_display: Mutex<BTreeMap<String, RetainedDisplay>>,
+    /// Watches the PC while a display waits for a device whose connection was lost.
+    pub(crate) lost_connections: lost_connection::LostConnections,
     /// Active primary streams eligible for live monitor switching, keyed by launch ID.
     pub monitor_targets: Mutex<HashMap<String, std::sync::Weak<crate::display_session::Ready>>>,
     /// Shared live monitor-override slots keyed by capture switch scope.
@@ -253,6 +260,8 @@ pub struct Host {
     pub last_failures: Mutex<BTreeMap<String, LastFailure>>,
     /// The encoder family selected by the current probe's first 4:2:0 mode.
     pub probed_encoder: Mutex<&'static str>,
+    /// Whether the encoder's rehearsal runs, for its note on disk.
+    pub rehearsal_note: rehearsal_note::RehearsalNote,
     /// Why each codec the last probe pass did not advertise is missing.
     pub codec_missing: Mutex<Vec<butterpollo_media_policy::codec_support::Unavailable>>,
     /// Which session changed Radeon settings, and when they go back.

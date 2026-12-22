@@ -14,6 +14,8 @@ mod runtime;
 mod session;
 mod surface;
 
+pub(crate) use adapter::driver_version;
+
 use crate::capture::{Device, GpuImage, Image, Pixel};
 use crate::encoder::{Encoded, Unit};
 use anyhow::{Context, Result, bail, ensure};
@@ -39,6 +41,8 @@ use windows::{
 /// Bound on the application's reusable input surfaces. Synchronous encoding
 /// normally uses one slot. Drivers can lock extra reference surfaces.
 const MAX_SURFACES: usize = 8;
+/// A first conversion that takes longer is named in the log with the call that waited.
+const SLOW_CONVERSION: std::time::Duration = std::time::Duration::from_millis(500);
 /// Headroom for static HDR10 SEI/OBU insertion on a keyframe.
 const STATIC_HDR_HEADROOM: usize = 64;
 
@@ -128,7 +132,7 @@ impl RepeatKey {
             acquired: image.acquired,
             origin: image.origin,
             luminance: [luminance[0].to_bits(), luminance[1].to_bits()],
-            display_in_hdr: image.gpu.display_in_hdr(),
+            display_in_hdr: image.in_hdr(),
             hdr_max_nits: crate::gpu_color::source_max_nits(tone_mapped, image),
             surface_width: coded.width,
             surface_height: coded.height,
@@ -396,16 +400,20 @@ impl Encoder {
         }
         // Clear any stale repeat entry before modifying conversion or staging state.
         self.repeat_cache = None;
+        let first = self.surfaces.is_empty();
+        let began = Instant::now();
         if self.converter.is_none() || self.source != Some(source) {
             let converter = crate::gpu_color::Converter::new(&self.gpu, &self.config, source)?;
             self.converter = Some(converter);
             self.source = Some(source);
         }
+        let made = Instant::now();
         image.order_d3d11()?;
         let converter = self.converter.as_mut().context("Quick Sync converter")?;
         converter.set_luminance(self.luminance);
         converter.set_overlay(self.overlay.as_ref());
         let converted = converter.convert(image)?;
+        let dispatched = Instant::now();
         let slot_index = self.acquire_surface()?;
         let slot = self
             .surfaces
@@ -420,6 +428,16 @@ impl Encoder {
             self.shape,
             format,
         )?;
+        if first && began.elapsed() >= SLOW_CONVERSION {
+            tracing::warn!(
+                shader_ms = made.duration_since(began).as_millis() as u64,
+                dispatch_ms = dispatched.duration_since(made).as_millis() as u64,
+                readback_ms = dispatched.elapsed().as_millis() as u64,
+                driver = %driver_version(&self.gpu.device),
+                shader_cache = %crate::gpu_color::shader_cache(&self.gpu.device),
+                "Quick Sync's first colour conversion was slow; the Intel driver translated its shader just now"
+            );
+        }
         if self.overlay.is_none() {
             self.repeat_cache = Some(CachedRepeat::new(image, key, slot_index));
         }

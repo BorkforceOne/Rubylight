@@ -13,7 +13,7 @@ pub(super) static NOTICES: Mutex<Notices> = Mutex::new(Notices::new());
 /// Keeps notices in the order they reach Windows. Held across the call to Windows,
 /// so never taken on the tray's window thread: a callback dispatched during that
 /// call would wait for itself. [`NOTICES`] is only ever held briefly.
-static SHOWING: Mutex<()> = Mutex::new(());
+pub(super) static SHOWING: Mutex<()> = Mutex::new(());
 
 fn notice(title: &str, text: &str, action: Option<NoticeAction>) -> QueuedNotice {
     QueuedNotice {
@@ -91,16 +91,16 @@ pub(super) fn launch_error_notice(app: &str, code: u32) -> butterpollo_session::
     )
 }
 
-/// Keep the detached stream open until the user chooses to end it.
+/// Keep the detached stream open until the user chooses to end it. The host has its running app
+/// locked while it says so, and a stream's start and the devices' requests wait for that app, so
+/// this never waits for Windows to take the notification.
 pub fn launch_error(app: &str, code: u32) {
     super::launch_failed(app);
     let (title, text) = launch_error_notice(app, code);
-    if let Err(error) = post_notice(&notice(title, &text, Some(NoticeAction::QuitApp))) {
-        tracing::warn!(%error, "no tray notification for a launch error");
-    }
+    show_held(vec![notice(title, &text, Some(NoticeAction::QuitApp))]);
 }
 
-/// Put up notices that waited for a launch error's notification to go, on a
+/// Put up a launch error, or notices that waited for its notification to go, on a
 /// thread of their own: callers include the window procedure and the host's loop.
 pub(super) fn show_held(held: Vec<QueuedNotice>) {
     if held.is_empty() {
@@ -111,7 +111,7 @@ pub(super) fn show_held(held: Vec<QueuedNotice>) {
         .spawn(move || {
             for notice in &held {
                 if let Err(error) = post_notice(notice) {
-                    tracing::warn!(%error, title = %notice.title, "no tray notification for a held notice");
+                    tracing::warn!(%error, title = %notice.title, "a tray notification was not shown");
                 }
             }
         });

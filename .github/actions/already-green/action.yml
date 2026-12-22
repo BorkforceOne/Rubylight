@@ -1,0 +1,50 @@
+name: Already green
+description: >-
+  Whether this workflow already passed on this very commit, on a working branch or by hand. main then
+  takes that result over instead of building the same code again. The weekly run always builds, which
+  keeps main's caches fresh.
+inputs:
+  jobs:
+    description: >-
+      Names of jobs that must each have passed in that run, separated by spaces. A run can end green with a
+      job skipped, so name every job whose result is taken over.
+    default: ''
+outputs:
+  green:
+    description: "'true' when an earlier run of this workflow passed on this commit"
+    value: ${{ steps.look.outputs.green }}
+  run:
+    description: The address of that run
+    value: ${{ steps.look.outputs.run }}
+runs:
+  using: composite
+  steps:
+    - id: look
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        JOBS: ${{ inputs.jobs }}
+      run: |
+        green=false
+        if [ "$GITHUB_EVENT_NAME" = push ]; then
+          workflow=${WORKFLOW_REF%@*}
+          # Only this repository's own branches: a fork's pull request can carry a changed workflow.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs?head_sha=$GITHUB_SHA&status=success&per_page=30" \
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .head_sha == \"$GITHUB_SHA\" and .conclusion == \"success\" and (.event == \"push\" or .event == \"workflow_dispatch\") and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | \"\(.id) \(.html_url)\"") || runs=""
+          while read -r id url; do
+            [ -n "$id" ] || continue
+            if [ -n "$JOBS" ]; then
+              passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                --jq '.jobs[] | select(.conclusion == "success") | .name') || continue
+              for job in $JOBS; do
+                grep -qxF -- "$job" <<< "$passed" || continue 2
+              done
+            fi
+            green=true
+            echo "run=$url" >> "$GITHUB_OUTPUT"
+            echo "::notice::$GITHUB_SHA already passed in $url"
+            break
+          done <<< "$runs"
+        fi
+        echo "green=$green" >> "$GITHUB_OUTPUT"

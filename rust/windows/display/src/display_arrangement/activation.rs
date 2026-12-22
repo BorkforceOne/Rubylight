@@ -14,6 +14,16 @@ pub(super) fn activation_state() -> &'static Mutex<State> {
     STATE.get_or_init(Mutex::default)
 }
 impl Activation {
+    /// Whether [`Self::acquire`] would switch `output` on: it is not among the monitors in use.
+    pub fn switches_on(output: &str) -> bool {
+        !output.is_empty()
+            && !Topology::query().is_ok_and(|in_use| {
+                in_use
+                    .available_basic_monitors()
+                    .iter()
+                    .any(|monitor| monitor.matches(output))
+            })
+    }
     pub fn acquire(output: &str) -> Result<Option<Self>> {
         if output.is_empty() {
             return Ok(None);
@@ -134,5 +144,23 @@ impl Drop for Activation {
         state.before = None;
         state.applied.clear();
         state.key.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_monitor_in_use_is_not_switched_on() {
+        assert!(!Activation::switches_on(""));
+        assert!(Activation::switches_on("no such monitor"));
+        // Whatever this PC shows, if anything.
+        for monitor in Topology::query()
+            .map(|in_use| in_use.available_basic_monitors())
+            .unwrap_or_default()
+        {
+            assert!(!Activation::switches_on(&monitor.device_id));
+        }
     }
 }

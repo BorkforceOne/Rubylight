@@ -107,6 +107,24 @@ fn launch_error_says_what_happened_and_what_to_do_with_a_signed_exit_code() {
 }
 
 #[test]
+fn a_launch_error_does_not_wait_for_windows_to_show_it() {
+    // An Explorer that does not answer keeps the notification before this one in the call.
+    let showing = notices::SHOWING.lock().unwrap();
+    // No window has this handle, so nothing goes up once the call is let go.
+    *SHOWN.lock().unwrap() = Some(0x7fff_fff0);
+    let (done, returned) = std::sync::mpsc::channel();
+    let caller = std::thread::spawn(move || {
+        launch_error("Game", 1);
+        let _ = done.send(());
+    });
+    let in_time = returned.recv_timeout(Duration::from_secs(10)).is_ok();
+    *SHOWN.lock().unwrap() = None;
+    drop(showing);
+    caller.join().unwrap();
+    assert!(in_time, "the caller waited for the notification");
+}
+
+#[test]
 fn a_failed_launch_shows_while_its_app_still_runs() {
     let shown = |app: Option<&str>, failed: Option<&str>| Shown {
         icon: if app.is_some() {

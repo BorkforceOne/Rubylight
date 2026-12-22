@@ -39,11 +39,12 @@ pub trait ClipboardWorker: ChildWorker {
         authorized: &dyn Fn() -> bool,
     ) -> Result<Result<Item, Error>, ProviderError>;
 
+    /// A refusal with [`Error::Conflict`] leaves `item` whole for another try.
     fn paste(
         &mut self,
         session: &ProviderSession,
         expected: Revision,
-        item: Item,
+        item: &mut Item,
         authorized: &dyn Fn() -> bool,
     ) -> Result<Result<Revision, Error>, ProviderError>;
 }
@@ -118,6 +119,7 @@ pub(super) struct Bound {
     pub(super) owner: AttachmentId,
     channel: Channel,
     local: Revision,
+    held: Option<(Revision, Item)>,
 }
 
 impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
@@ -226,6 +228,7 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
             owner: owner.id,
             channel,
             local,
+            held: None,
         });
         Ok((link, invite))
     }
@@ -366,11 +369,13 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
         let record = bound.channel.seal(&item)?;
         bound.offer = offer;
         bound.local = revision;
+        bound.held = None;
         Ok(record)
     }
 
     /// The expected revision is sampled by the receiving worker. It is
-    /// never read from the record sent by the other device.
+    /// never read from the record sent by the other device. An item refused
+    /// only because the clipboard was busy waits for [`Self::retry_paste`].
     pub fn paste_clipboard(
         &mut self,
         owner: &Attachment,
@@ -381,14 +386,48 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
         let bound = self.bound(owner, link)?;
         let item = bound.channel.open(record)?;
         bound.offer = None;
+        bound.held = None;
         if expected < bound.local {
             return Err(Error::Conflict);
         }
+        self.apply_paste(owner, link, expected, item)
+    }
+
+    /// The revision a refused paste still waits for, if there is one.
+    pub fn held_paste(&mut self, owner: &Attachment, link: Link) -> Option<Revision> {
+        let (expected, _) = self.bound(owner, link).ok()?.held.as_ref()?;
+        Some(*expected)
+    }
+
+    /// Give a refused paste another try. A newer local copy still wins, and
+    /// the grants and isolation are checked again.
+    pub fn retry_paste(&mut self, owner: &Attachment, link: Link) -> Result<Revision, Error> {
+        let (expected, item) = self.bound(owner, link)?.held.take().ok_or(Error::Stale)?;
+        self.apply_paste(owner, link, expected, item)
+    }
+
+    fn apply_paste(
+        &mut self,
+        owner: &Attachment,
+        link: Link,
+        expected: Revision,
+        mut item: Item,
+    ) -> Result<Revision, Error> {
         self.authorize_clipboard(owner, link, false, item.format() == Format::Files)?;
         let offer = Offer::from_item(&item, false)?;
         let applied = self.with_clipboard(owner, |worker, session, authorized| {
-            worker.paste(session, expected, item, authorized)
+            let applied = worker.paste(session, expected, &mut item, authorized)?;
+            // Nothing was written if the revision is still the same.
+            let busy = applied == Err(Error::Conflict)
+                && worker.revision(session).is_ok_and(|now| now == expected);
+            Ok(applied
+                .map(Some)
+                .or_else(|error| if busy { Ok(None) } else { Err(error) }))
         })?;
+        let Some(applied) = applied else {
+            self.bound(owner, link)?.held = Some((expected, item));
+            return Err(Error::Conflict);
+        };
         if applied <= expected {
             self.clipboard = None;
             return Err(Error::Conflict);
@@ -619,6 +658,7 @@ mod tests {
         rev: u64,
         next_copy: Option<Item>,
         last_paste: Option<Item>,
+        busy: bool,
     }
 
     struct DummyWorker(Rc<RefCell<WorkerState>>);
@@ -730,17 +770,108 @@ mod tests {
             &mut self,
             _: &ProviderSession,
             expected: Revision,
-            item: Item,
+            item: &mut Item,
             authorized: &dyn Fn() -> bool,
         ) -> Result<Result<Revision, Error>, ProviderError> {
             if !authorized() {
                 return Ok(Err(Error::Denied));
             }
             let mut st = self.0.borrow_mut();
-            st.last_paste = Some(item);
+            if st.busy || st.rev != expected.get() {
+                return Ok(Err(Error::Conflict));
+            }
+            st.last_paste = Some(std::mem::replace(item, Item::Text(String::new())));
             st.rev = expected.get() + 1;
             Ok(Ok(Revision::new(st.rev).unwrap()))
         }
+    }
+
+    #[test]
+    fn a_paste_waits_for_a_busy_clipboard_and_gives_way_to_a_newer_copy() {
+        let pres = PresentationId::new();
+        let state = Rc::new(RefCell::new(WorkerState {
+            sample: 0,
+            rev: 1,
+            next_copy: None,
+            last_paste: None,
+            busy: true,
+        }));
+        let mut coord =
+            Coordinator::new(ChildProvider::new(DummyDesktop, DummyWorker(state.clone())));
+        let perms = Permissions {
+            viewer: Some(pres),
+            control: true,
+            clipboard_read: true,
+            clipboard_write: true,
+            ..Permissions::default()
+        };
+        let att = coord
+            .start(StartRequest {
+                device: DeviceSession::new("dev-a", true, true),
+                role: Role::Control,
+                path: AccessPath::Lan,
+                presentation: pres,
+                grant: perms.clone(),
+                lock_policy: LockPolicy::DisconnectOnLock,
+            })
+            .unwrap()
+            .attachment;
+        let req = Request {
+            challenge: [3u8; 16],
+            directions: Access {
+                read: true,
+                write: true,
+                files_read: false,
+                files_write: false,
+            },
+        };
+        let (link, invite) = coord.bind_clipboard(&att, req).unwrap();
+        let mut client = invite
+            .accept(&att.workspace_token(), att.generation, req)
+            .unwrap();
+        let rev = |n| Revision::new(n).unwrap();
+        let mut item = |text: &str| client.seal(&Item::Text(text.into())).unwrap();
+
+        let refused = coord.paste_clipboard(&att, link, rev(1), &item("one"));
+        assert_eq!(refused, Err(Error::Conflict));
+        assert_eq!(coord.held_paste(&att, link), Some(rev(1)));
+        assert_eq!(coord.retry_paste(&att, link), Err(Error::Conflict));
+        state.borrow_mut().busy = false;
+        assert_eq!(coord.retry_paste(&att, link), Ok(rev(2)));
+        assert!(state.borrow().last_paste == Some(Item::Text("one".into())));
+        assert_eq!(coord.held_paste(&att, link), None);
+        assert_eq!(coord.retry_paste(&att, link), Err(Error::Stale));
+
+        // Something newer was copied at the PC while the paste waited.
+        state.borrow_mut().busy = true;
+        let refused = coord.paste_clipboard(&att, link, rev(2), &item("two"));
+        assert_eq!(refused, Err(Error::Conflict));
+        {
+            let mut st = state.borrow_mut();
+            st.busy = false;
+            st.rev = 3;
+        }
+        assert_eq!(coord.retry_paste(&att, link), Err(Error::Conflict));
+        assert_eq!(coord.held_paste(&att, link), None);
+        assert!(state.borrow().last_paste == Some(Item::Text("one".into())));
+
+        // The permission went away while the paste waited.
+        state.borrow_mut().busy = true;
+        let refused = coord.paste_clipboard(&att, link, rev(3), &item("three"));
+        assert_eq!(refused, Err(Error::Conflict));
+        state.borrow_mut().busy = false;
+        coord
+            .grant(
+                "dev-a",
+                Permissions {
+                    clipboard_write: false,
+                    ..perms
+                },
+            )
+            .unwrap();
+        assert!(coord.retry_paste(&att, link).is_err());
+        assert_eq!(coord.held_paste(&att, link), None);
+        assert!(state.borrow().last_paste == Some(Item::Text("one".into())));
     }
 
     #[test]
@@ -751,6 +882,7 @@ mod tests {
             rev: 1,
             next_copy: None,
             last_paste: None,
+            busy: false,
         }));
         let mut coord =
             Coordinator::new(ChildProvider::new(DummyDesktop, DummyWorker(state.clone())));

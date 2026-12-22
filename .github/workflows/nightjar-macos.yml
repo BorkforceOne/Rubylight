@@ -1,12 +1,13 @@
 name: Nightjar macOS
 
-# Nightjar's macos.yml for client/ in this repo: main's CI gates the Mac build before the
-# nightjar mirror publishes to RamazanKara/nightjar. No Mac is available on the development
-# machine, so this job is the Mac check.
+# Nightjar's macos.yml for client/ in this repo. No Mac is available on the development machine, so
+# this is the Mac check. The mirror and the other packages don't wait for it; the Mac packages do
+# (client/.github/workflows/release-apple.yml).
 on:
   push:
-    # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
-    branches: [main, 'wip/**']
+    # Macs are scarce, so a push to a working branch starts none: start this once per finished batch
+    # with `python3 tools/ci.py <branch> --dispatch macos,ios`. main then takes the result over.
+    branches: [main]
     paths:
       - 'client/protocol/**'
       - 'client/scripts/**'
@@ -63,6 +64,9 @@ on:
       - 'rust/codec-patches/pyrowave/**'
       - '.config/nextest.toml'
       - '.github/workflows/nightjar-macos.yml'
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
+  schedule:
+    - cron: '37 2 * * 1'
   workflow_dispatch:
     inputs:
       include_intel:
@@ -70,9 +74,12 @@ on:
         type: boolean
         default: false
 
-# Coalesce superseded runs on main and wip/ branches so rapid pushes do not queue-starve Apple runners.
+# A newer run on the same branch supersedes one in flight, so that rapid pushes do not starve the Mac runners.
+# The commit that sets a release's version keeps its run: the Apple packages wait for exactly that one.
 concurrency:
-  group: nightjar-macos-${{ github.ref }}
+  group: >-
+    nightjar-macos-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' ||
+    startsWith(github.event.head_commit.message, 'release(') && github.sha || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -86,13 +93,34 @@ env:
   DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
 
 jobs:
-  # On pull requests and wip/** pushes, run the 11m+ KosmicKrisp job only when Metal, Vulkan,
-  # PyroWave, macOS packaging, or related dependency files change. Main and manual runs always run it.
-  changes:
-    name: Detect KosmicKrisp changes
-    if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+  # Seconds: whether this commit already passed here (.github/actions/already-green).
+  gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+
+  # Run the 11m+ KosmicKrisp job, which no release ships, only when Metal, Vulkan, PyroWave, macOS
+  # packaging, or related dependency files change. The weekly run always runs it.
+  changes:
+    name: Detect KosmicKrisp changes
+    needs: gate
+    if: needs.gate.outputs.green != 'true' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       kosmickrisp: ${{ steps.filter.outputs.kosmickrisp }}
     steps:
@@ -105,25 +133,20 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Everything since the last run on main that passed, on branches too: main takes a branch's result
+          # over, so it has to cover what main itself did not finish.
+          passed="$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightjar-macos.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
           diff_ok=0
           changed=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             changed="$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")"
             diff_ok=1
-          elif git rev-parse --verify origin/main >/dev/null 2>&1; then
-            # On wip/** pushes, diff the whole branch against origin/main so cancel-in-progress
-            # on rapid pushes can never skip KosmicKrisp for an earlier change on the branch.
-            mb="$(git merge-base origin/main "$HEAD_SHA" || true)"
-            if [ -n "$mb" ]; then
-              changed="$(git diff --no-renames --name-only "$mb" "$HEAD_SHA")"
-              diff_ok=1
-            fi
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            changed="$(git diff --no-renames --name-only "$BEFORE_SHA" "$HEAD_SHA")"
+          elif [ -n "$passed" ] && git cat-file -e "${passed}^{commit}" 2>/dev/null; then
+            changed="$(git diff --no-renames --name-only "$passed" "$HEAD_SHA")"
             diff_ok=1
           fi
           if [ "$diff_ok" -ne 1 ]; then
@@ -140,6 +163,8 @@ jobs:
           fi
 
   desktop:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Desktop on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -155,6 +180,9 @@ jobs:
       RUSTUP_TOOLCHAIN: '1.98.1'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
+      # The dev profile aborts on a panic as the release does, but tests always unwind: with a program in the same
+      # command Cargo would compile all of its 190 dependencies twice.
+      CARGO_PROFILE_DEV_PANIC: unwind
       CARGO_PROFILE_TEST_DEBUG: '0'
     defaults: &mac-defaults
       run:
@@ -186,8 +214,11 @@ jobs:
         id: media-cache
         with:
           path: &media-path client/protocol/target/macos-native/${{ env.MEDIA_ARCH }}-*/prefix
-          key: macos-media-${{ env.MEDIA_ARCH }}-regular-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/event-wakeup-race.patch', 'client/protocol/vendor/sdl3-src/patches/display-hdr-state.patch') }}
+          key: macos-media-${{ env.MEDIA_ARCH }}-regular-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/event-wakeup-race.patch', 'client/protocol/vendor/sdl3-src/patches/display-hdr-state.patch', 'client/protocol/vendor/sdl3-src/patches/texture-headroom.patch') }}
+      # On Apple silicon the Universal job does this, next to the bundle it builds anyway: tests unwind and
+      # an app aborts on a panic, so here it compiled all 235 dependencies a second time, for 6 minutes.
       - name: Build the application and verify a relocated copy
+        if: matrix.runner != 'macos-26'
         run: |
           python3 desktop/package-macos.py --debug
           python3 desktop/tests/verify_macos_bundle.py target/debug/Nightjar.app
@@ -229,6 +260,8 @@ jobs:
   # Build both slices on one machine while the desktop tests run. ditto keeps
   # executable permissions, symlinks and signatures intact for Universal assembly.
   universal:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Universal DMG on macos-26
     runs-on: macos-26
     timeout-minutes: 90
@@ -250,7 +283,7 @@ jobs:
         id: metal-cache
         with:
           path: &metal-path client/protocol/target/macos-native/arm64-*/prefix
-          key: macos-media-arm64-metal-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/event-wakeup-race.patch', 'client/protocol/vendor/sdl3-src/patches/display-hdr-state.patch', 'client/protocol/vendor/sdl3-src/patches/metal-gpu-textures.patch', 'client/protocol/desktop-media/pyrowave-sdk.pin') }}
+          key: macos-media-arm64-metal-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/event-wakeup-race.patch', 'client/protocol/vendor/sdl3-src/patches/display-hdr-state.patch', 'client/protocol/vendor/sdl3-src/patches/texture-headroom.patch', 'client/protocol/vendor/sdl3-src/patches/metal-gpu-textures.patch', 'client/protocol/desktop-media/pyrowave-sdk.pin') }}
       - name: Package the native Metal PyroWave decoder
         run: |
           python3 desktop/package-macos.py --debug --pyrowave-metal
@@ -281,6 +314,16 @@ jobs:
           python3 desktop/tests/verify_macos_bundle.py --arch universal --pyrowave-metal "$dmg"
           python3 -m unittest discover -s desktop/tests -p "test_package_macos_universal.py"
           python3 -m unittest discover -s ../scripts -p "test_gen_homebrew_cask.py"
+      # The bundle without the Metal decoder, on the desktop job's media libraries. Last, because it
+      # replaces target/debug/Nightjar.app, and after the Metal libraries were saved: both share a folder.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *metal-path
+          key: macos-media-arm64-regular-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/event-wakeup-race.patch', 'client/protocol/vendor/sdl3-src/patches/display-hdr-state.patch', 'client/protocol/vendor/sdl3-src/patches/texture-headroom.patch') }}
+      - name: Build the application and verify a relocated copy
+        run: |
+          python3 desktop/package-macos.py --debug
+          python3 desktop/tests/verify_macos_bundle.py target/debug/Nightjar.app
       - *save-media
 
   # The optional Vulkan build on Apple silicon: Mesa's KosmicKrisp Vulkan driver (Metal 4, macOS 26)
@@ -289,11 +332,10 @@ jobs:
   # KosmicKrisp is printed, not required.
   kosmickrisp:
     name: KosmicKrisp on macos-26
-    needs: changes
+    needs: [gate, changes]
     if: >-
-      !cancelled() && (
-        github.ref == 'refs/heads/main' ||
-        github.event_name == 'workflow_dispatch' ||
+      !cancelled() && needs.gate.outputs.green != 'true' && (
+        github.event_name == 'schedule' ||
         needs.changes.result != 'success' ||
         needs.changes.outputs.kosmickrisp == 'true'
       )

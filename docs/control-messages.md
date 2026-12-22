@@ -230,6 +230,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x554B` | Quick Suspend | `quick_suspend::ClientRequest`, `quick_suspend::HostState` | both | while `quick_suspend` is `manual` (not the default) | `QuickSuspendVersion` |
 | `0x5559` | Motion cover | `motion_cover::Request`, `motion_cover::Moves` | both | on a stream whose launch sent `rlMotionCover=1` | `MotionCoverVersion` |
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
+| `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
@@ -412,6 +413,37 @@ Phases `5` to `8` lift the curtain for good. The host looks at the PC every 250 
 
 A client lifts the curtain on any of those phases, and by itself when the state stops coming for 10 s once pictures arrive; the stream runs underneath the curtain the whole time.
 
+### 0x5554 numbered input
+
+Continuous input (sticks, pointer, touch moves) can leave ENet and travel as single UDP datagrams (`a=x-rl-direct-input:1`, `direct_input.rs`). On its own such a datagram must not overtake a button that was lost, so the host refuses it until ENet has sent the button again. A client that asked for numbered input avoids that wait: each datagram repeats every event the host has not confirmed.
+
+- An *event* (button, key, click, wheel, text, a stick or trigger back to neutral, a trigger pulled to 128 or let go below 96, arrival, a finger down or up) gets the next number of its ENet channel, from 1. It is sent reliably as `0x5554` kind 1 instead of `0x0206`, and stands at the front of every direct datagram until it is confirmed.
+- A *state* (held sticks and triggers, pointer position, a finger's move) carries how many events of its channel came before it. The host applies it only after exactly those, only from the newest datagram, and each report once, however often it is repeated. Motion sensors are sent once and not repeated.
+- Relative mouse movement is a running total, so a lost datagram loses no movement and a click lands where the pointer was.
+- On these channels everything is numbered while direct input runs, also a finger's move that had to wait behind an event. Screen touch, pen and the laptop touchpad stay in `0x0206`.
+
+A datagram of this kind has header flag `0x02` (`FLAG_REPEAT`) and up to 1024 bytes of plaintext: the number of events `u8`, the events, then the states up to the end. An event or state is one entry:
+
+| Offset | Type | Field | Rule |
+| --- | --- | --- | --- |
+| 0 | u8 | length | the bytes after this one |
+| 1 | u8 | channel | the ENet channel, below `0x30` |
+| 2 | u32 | number | an event's number, or the events before a state |
+| 6 | u8 | flags and report | bit 0: the mouse total follows. Bits 1 to 7: which report a state is, counted from 1 to 127 and then from 1 again, the same in each repeat; 0 for an event, a sensor reading and the total alone |
+| 7 | i32, i32 | mouse total | only with bit 0; x and y, wrapping |
+| .. | bytes | packet | the `NV_INPUT_*` packet as in `0x0206`; may be empty only for a state that is the total alone |
+
+The control message starts with `0 version u8 = 1`, `1 kind u8`:
+
+| Kind | Direction | Delivery | Body |
+| --- | --- | --- | --- |
+| 1 EVENT | client to host | reliable, on the event's own channel | one entry |
+| 2 CONFIRMED | host to client | unreliable | `2 reserved u16`, `4 seq u32`: the highest direct datagram the host applied completely; it stands for all before it |
+
+The host applies an event once, whichever copy comes first: from a datagram only the next number, from ENet any higher one. It confirms new events at once and states every 8 ms, and never a datagram that a newer one overtook. Without a confirmation the client repeats events after 4 ms and states after 8 ms, more slowly while the host stays silent. A controller button that comes back within 1 ms, because press and release arrived together, is held for 17 ms so that a game sees it. Sticks and the analog way of a trigger don't wait for that.
+
+A client uses this only when serverinfo has `InputRepeatVersion`, it sent `rlInputRepeat=1`, and `DESCRIBE` lists both `0x5554` and `a=x-rl-direct-input:1`. All others keep `0x0206` and single-packet datagrams.
+
 ### 0x5547 transport feedback (20 bytes and the entries)
 
 Per-packet arrival times of the video stream, for the host's congestion control ([configuration](configuration.md#adapt-to-network-congestion)). The client sends them only to a host that lists `0x5547` in `a=x-rl-control`, unreliable and unsequenced, about every 50 ms while video arrives, and drops a report rather than queue it behind a backlog.
@@ -470,10 +502,14 @@ Each is absent until the host offers it.
 | `DESCRIBE` | `a=x-rl-video.hdrFormats:{bits}` | the formats this stream can carry, with the same offer flags (128: HLG on PyroWave; 64: Dolby Vision 8.1 can be full range) |
 | `ANNOUNCE` | `x-rl-video[0].hdrFormat:{bit}` | one format; 0 or absent is Moonlight's HDR (PQ). It needs HDR on; Dolby Vision 8.1 and 8.4 need HEVC, 10.1 needs AV1, and HLG needs HEVC or AV1, or PyroWave when flag 128 was offered. An offer flag is never a format. A Dolby Vision stream is limited range (the host clears the full-range bit of `encoderCscMode`), except 8.1 asked for full range with the row below, and every frame carries an RPU, except while the stream has fallen back to SDR, or for a whole stream that is 4:4:4 or 10-bit SDR. A client must keep frames without one from a Dolby Vision decoder |
 | `ANNOUNCE` | `x-rl-video[0].dolbyVisionFullRange:1` | the Dolby Vision 8.1 stream is full range, and its RPUs carry the full-range YCbCr-to-RGB matrix and offsets (`bl_video_full_range_flag` stays 0). Only with flag 64 offered, `hdrFormat:4`, HEVC, HDR and the full-range bit of `encoderCscMode`; anything else is refused |
+| `DESCRIBE` | `a=x-rl-video.packed444Hdr10Plus:1` | a 10-bit packed 4:4:4 stream can carry HDR10+. Only with a 10-bit packed mode offered, `hdr_dynamic_metadata` on, no `rlHdrDynamic=0`, and an AMF or NVENC encoder |
+| `ANNOUNCE` | `x-rl-video[0].packed444Hdr10Plus:1` | every HDR frame of this 10-bit packed stream carries the HDR10+ of the picture before it was packed, as a T.35 prefix SEI (HEVC) or metadata OBU (AV1). The client takes it out before its decoder, whose output is sample data, and applies it to the unpacked picture. Without the offer or with any other stream it is refused; absent leaves the stream at static HDR10 |
 | serverinfo | `MaxVideoPacket` | the largest video packet this host can accept, in bytes: 8192, a multiple of 16. This is the capability; the per-stream `DESCRIBE` value is what the host accepts for that stream. Absent or 0 without jumbo packets |
 | `DESCRIBE` | `a=x-rl-max-packet-size:{bytes}` | the largest video packet this stream's path carries: the interface MTU Windows routes to the client through (only when the client is on-link, with no gateway), less the 64 bytes of RTP, UDP and IPv6 headers, rounded down to 16. It is a client's packet size including its 32-byte encryption header, so an encrypted client announces 32 less. 0 or absent on a path of 1500 bytes or less; only a path above 1500 offers a jumbo size |
 | `ANNOUNCE` | `x-nv-video[0].packetSize:{bytes}` | Moonlight's video packet size. Above 1400 it must be a multiple of 16, and the host accepts it only up to what that stream offered, refusing anything larger with 400 naming the attribute; the packetizer, its FEC, and the host's PyroWave UDP probe (`packetsize`, up to 8192) carry it |
 | serverinfo | `AudioCodecs` | audio codecs as bits: 1 Opus (always set), 2 PCM, 4 AC-3, 8 E-AC-3 |
+| serverinfo over HTTPS | `Keep-Alive: timeout={seconds}` header | the host keeps an idle HTTPS connection open this long, so a client may send the requests of a launch over one connection. A client that asks for `Connection: close`, as Moonlight does, gets it |
+| `DESCRIBE` | `a=x-rl-rtsp-parallel:1` | the host takes a launch's `SETUP` requests together, each on its own connection and answered in any order. `ANNOUNCE` follows all of them. A client that ignores the line sends them one after the other, as Moonlight does |
 | `DESCRIBE` | `a=x-rl-audio.codecs:{bits}` | the codecs of this stream |
 | `ANNOUNCE` | `x-rl-audio.codec:{bit}` | one codec; 0, 1 or absent is Opus |
 | serverinfo | `AudioLayouts` | 15 (stereo, 5.1, 7.1 and 7.1.4), sent only with 7.1.4 |

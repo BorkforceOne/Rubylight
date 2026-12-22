@@ -161,6 +161,26 @@ impl<P, A> Session<P, A> {
         self.automatic_pacing_seeded.store(false, Ordering::Release);
         self.automatic_pacing_on.store(enabled, Ordering::Release);
     }
+    /// Let automatic pacing reach the pace an earlier stream's Wi-Fi link carried sooner. Only
+    /// before the first picture; the first lost packet ends it.
+    pub fn start_pacing_towards(&self, carried_bps: u64) {
+        self.automatic_pacing
+            .lock()
+            .unwrap()
+            .start_towards(carried_bps);
+    }
+    /// What the Wi-Fi link of this stream carried, for the device's next one. `None` where
+    /// pacing does not adapt to a wireless link of unknown speed, and for a client that does
+    /// not report lost packets: its silence would prove any pace.
+    pub fn carried_pace(&self) -> Option<butterpollo_media_policy::adaptive_pacing::CarriedPace> {
+        let reports = self.config.moonlight_features
+            & butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE
+            != 0;
+        if !reports || !self.client_wireless() {
+            return None;
+        }
+        self.automatic_pacing.lock().unwrap().carried()
+    }
     /// Allow sustained client-reported loss (or a remembered lossy route) to
     /// hand packet pacing over to `AdaptivePacing` on wired conventional streams
     /// whose client announces `ML_FF_FEC_STATUS`.
@@ -605,6 +625,7 @@ mod invalidation_pending_tests {
             rtsp_encrypted: true,
             rtsp_counter: Arc::new(AtomicU32::new(1)),
             rtsp_received: Default::default(),
+            timeline: Default::default(),
             preparation: Default::default(),
             limiter_policy: Default::default(),
             vrr_requested: false,

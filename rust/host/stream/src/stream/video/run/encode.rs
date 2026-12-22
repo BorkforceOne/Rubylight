@@ -493,6 +493,7 @@ pub(super) fn encode_frame(
     // A client-chosen FEC share moves the encoder's part of the
     // budget at a fence (an IDR or a new encoder) or after a
     // statistical FEC report; a new rate needs no keyframe.
+    s.set_rate_in_place(active.changes_rate_in_place());
     let bitrate = s.encoder_bitrate(idr || rebuilt);
     if !fast_repeat {
         // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR

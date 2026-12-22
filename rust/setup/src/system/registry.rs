@@ -174,6 +174,52 @@ pub fn delete_key(root: HKEY, path: &str) {
         let _ = RegDeleteKeyExW(root, PCWSTR(path.as_ptr()), KEY_WOW64_64KEY.0, None);
     }
 }
+/// Delete `path` if nothing is in it, then the keys above it up to `top`, as
+/// long as each is empty. A key with any value or subkey stays, with those
+/// above it, and so does one that cannot be read.
+pub fn delete_empty_keys(root: HKEY, path: &str, top: &str) {
+    let mut path = path;
+    while is_empty_key(root, path) {
+        let name = wide(path);
+        // SAFETY: `root` is a predefined key and `name` is NUL-terminated UTF-16.
+        let status =
+            unsafe { RegDeleteKeyExW(root, PCWSTR(name.as_ptr()), KEY_WOW64_64KEY.0, None) };
+        if status != ERROR_SUCCESS || path == top {
+            return;
+        }
+        let Some((parent, _)) = path.rsplit_once('\\') else {
+            return;
+        };
+        path = parent;
+    }
+}
+/// Whether the key is there and holds neither values nor subkeys. Counted by
+/// Windows: RegDeleteKeyExW deletes a key with its values, so a failed read
+/// must not pass for an empty key.
+fn is_empty_key(root: HKEY, path: &str) -> bool {
+    let Some(key) = open_key(root, path, KEY_READ | KEY_WOW64_64KEY) else {
+        return false;
+    };
+    let (mut subkeys, mut values) = (0u32, 0u32);
+    // SAFETY: `key` is an open key and both counts are valid out-pointers.
+    let status = unsafe {
+        RegQueryInfoKeyW(
+            key.0,
+            None,
+            None,
+            None,
+            Some(&mut subkeys),
+            None,
+            None,
+            Some(&mut values),
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    status == ERROR_SUCCESS && subkeys == 0 && values == 0
+}
 pub enum Value<'a> {
     Text(&'a str),
     Number(u32),

@@ -425,6 +425,22 @@ fn finish_update(
             system::remove_file_later(&payload::safe_join(install, &old.path)?);
         }
     }
+    // What an earlier update that was cut off left beside the files. One still
+    // in use is already on Windows' list for the next restart.
+    let folders = previous
+        .iter()
+        .chain(entries)
+        .filter_map(|entry| {
+            payload::safe_join(install, &entry.path)
+                .ok()?
+                .parent()
+                .map(Path::to_path_buf)
+        })
+        .filter(|folder| folder != install)
+        .collect();
+    crate::uninstall::remove_half_replaced(install, &folders, &mut |path| {
+        let _ = std::fs::remove_file(path);
+    });
     remove_work(work);
     Ok(())
 }

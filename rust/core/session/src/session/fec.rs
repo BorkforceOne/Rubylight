@@ -237,18 +237,25 @@ impl<P, A> Session<P, A> {
                 block,
                 butterpollo_media_policy::performance::Block::Unrecoverable
             );
-            let (keyframe, network_loss, outcome) = {
+            // Read before the keyframe-loss lock: the controller's lock never nests in it.
+            let saved = !failed
+                && self.fec_raised()
+                && self.burst_saved(&status, self.link_reordered(), now);
+            let (keyframe, network_loss, outcome, guarding) = {
                 let mut loss = self.keyframe_loss.lock().unwrap();
                 if loss.is_abandoned(frame) {
                     return;
                 }
                 let keyframe = loss.is_keyframe(frame);
-                let network_loss = failed && loss.network_loss(frame, now);
+                let network_loss = (failed || saved) && loss.network_loss(frame, now);
                 let outcome = failed.then(|| {
                     let latched = loss.unrecoverable(frame, last_sent.unwrap(), period, now);
                     (latched, loss.take_ignored())
                 });
-                (keyframe, network_loss, outcome)
+                // A send pace the guard has not slowed yet may be what loses these pictures:
+                // a raise would hide the losses the guard counts and leave their cause.
+                let guarding = loss.enabled() && !loss.latched();
+                (keyframe, network_loss, outcome, guarding)
             };
             let status_received =
                 u32::from(status.received_data) + u32::from(status.received_parity);
@@ -261,18 +268,27 @@ impl<P, A> Session<P, A> {
                 self.audio_redundancy_active
                     .store(active, Ordering::Release);
             }
-            self.link_status_parsed(&status, network_loss, keyframe, now);
+            if saved && network_loss {
+                self.link_saved(&status, keyframe, now);
+            } else {
+                self.link_status_parsed(&status, network_loss, keyframe, now);
+            }
+            if failed && network_loss && !guarding {
+                self.burst_lost(&status, now);
+            }
             if let Some((latched, ignored)) = outcome {
                 self.report_keyframe_loss_for_epoch(latched, ignored, path_epoch);
-                if self.host_fec_on.load(Ordering::Acquire) {
-                    let sent = self.stats.packets.load(Ordering::Relaxed);
-                    let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
-                        let step = fec.on_unrecoverable(frame, now, sent)?;
-                        Some((step, fec.boosted()))
-                    });
-                    if let Some(((old, new), boosted)) = step {
-                        self.apply_host_fec_step(old, new, boosted);
-                    }
+            }
+            // The slower step for a link that goes on losing pictures, also those that only
+            // the raise saves for now.
+            if (failed || saved && network_loss) && self.host_fec_on.load(Ordering::Acquire) {
+                let sent = self.stats.packets.load(Ordering::Relaxed);
+                let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
+                    let step = fec.on_unrecoverable(frame, now, sent)?;
+                    Some((step, fec.boosted()))
+                });
+                if let Some(((old, new), boosted)) = step {
+                    self.apply_host_fec_step(old, new, boosted);
                 }
             }
             {
@@ -326,6 +342,7 @@ impl<P, A> Session<P, A> {
         self.client_fec_on.store(false, Ordering::Release);
         *self.host_fec.lock().unwrap() = None;
         self.host_fec_on.store(false, Ordering::Release);
+        self.configure_burst(false);
         self.fec_split_on.store(false, Ordering::Release);
         *self.last_fec_report_at.lock().unwrap() = None;
         self.fec_revision.fetch_add(1, Ordering::Release);
@@ -549,7 +566,7 @@ impl<P, A> Session<P, A> {
         }
     }
     /// Data shards of a video frame of `payload_bytes`, as the packetizer splits it.
-    fn fec_shards(&self, payload_bytes: usize) -> usize {
+    pub(super) fn fec_shards(&self, payload_bytes: usize) -> usize {
         let header =
             butterpollo_media_policy::pyrowave::frame_header_bytes(self.config.capture_timing);
         (payload_bytes + header).div_ceil(self.config.packet_size.saturating_sub(16).max(1))
@@ -558,7 +575,7 @@ impl<P, A> Session<P, A> {
     /// be packetized: under `rlFecPercentage=auto` the statistical choice for
     /// its size, and for a recovery frame at least the configured percentage
     /// as [`Self::frame_fec_percent`] gives it; otherwise
-    /// [`Self::frame_fec_percent`].
+    /// [`Self::frame_fec_percent`], and what a burst of loss adds to it.
     pub fn video_fec_percent(&self, recovery: bool, payload_bytes: usize) -> usize {
         if self.client_fec_on.load(Ordering::Acquire) {
             let statistical = self
@@ -575,7 +592,7 @@ impl<P, A> Session<P, A> {
                 };
             }
         }
-        self.frame_fec_percent(recovery)
+        self.burst_fec_percent(self.frame_fec_percent(recovery), recovery, payload_bytes)
     }
     /// Whether the client sizes FEC per frame from its own reports
     /// (`rlFecPercentage=auto`) rather than taking a fixed percentage.
@@ -725,6 +742,8 @@ impl<P, A> Session<P, A> {
             && (self.config.moonlight_features
                 & butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE
                 != 0);
+        // The size limit of a raise counts packets in the GF(2^8) layout.
+        self.configure_burst(allow && !self.config.fec_gf16);
         let mut guard = self.host_fec.lock().unwrap();
         if allow {
             *guard =
@@ -752,6 +771,7 @@ impl<P, A> Session<P, A> {
     /// call regularly. Returns the `(old, new)` percentage to log, at most once a second.
     pub fn tick_fec(&self, now: Instant) -> Option<(usize, usize)> {
         self.tick_audio_redundancy(now);
+        self.tick_burst(now);
         if self.host_fec_on.load(Ordering::Acquire) {
             let sent = self.stats.packets.load(Ordering::Relaxed);
             let step = self.host_fec.lock().unwrap().as_mut().and_then(|fec| {
@@ -812,6 +832,7 @@ mod whole_payload_fec_tests {
             rtsp_encrypted: true,
             rtsp_counter: Arc::new(AtomicU32::new(1)),
             rtsp_received: Default::default(),
+            timeline: Default::default(),
             preparation: Default::default(),
             limiter_policy: Default::default(),
             vrr_requested: false,

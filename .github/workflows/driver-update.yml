@@ -1,0 +1,217 @@
+# The update from published releases with their drivers, going back to them, a fresh installation
+# and the portable package, on machines GitHub throws away afterwards. rust/release/driver_update.py
+# does it and says what a runner cannot show. rust-windows.yml calls this after its build of a
+# wip/** push, and it runs when setup, the service or a driver changed. Started by hand it takes any
+# commit that Rubylight Windows has built, a published release, or the files a Signing check kept.
+# It holds no secrets and can write nothing.
+name: Driver update test
+on:
+  workflow_call:
+    inputs:
+      run:
+        description: The run whose build is tested
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit to test, which Rubylight Windows has built. Empty means this branch's latest.
+        type: string
+        default: ''
+      tag:
+        description: Or a published release or pre-release with signed drivers, such as v8.0.2
+        type: string
+        default: ''
+      signed_run:
+        description: Or the number of a Signing check run on main that kept its signed files
+        type: string
+        default: ''
+      without_xinput:
+        description: Go on without XInput where the runner's Windows lacks it. It is then listed as not tested.
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  find:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+      tag: ${{ steps.find.outputs.tag }}
+      signed_run: ${{ steps.find.outputs.signed_run }}
+      probe: ${{ steps.find.outputs.probe }}
+      needed: ${{ steps.find.outputs.needed }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+          COMMIT: ${{ inputs.commit }}
+          TAG: ${{ inputs.tag }}
+          SIGNED_RUN: ${{ inputs.signed_run }}
+        run: |
+          if [ -n "$RUN" ]; then
+            printf '%s\n' "run=$RUN" "probe=$RUN" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              python3 rust/release/driver_update.py needed
+            else
+              echo "needed=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          chosen=0
+          for input in "$COMMIT" "$TAG" "$SIGNED_RUN"; do [ -z "$input" ] || chosen=$((chosen + 1)); done
+          if [ "$chosen" -gt 1 ]; then
+            echo "::error::give a commit, a tag or a Signing check run, not several"
+            exit 1
+          fi
+          if [ -n "$TAG$SIGNED_RUN" ]; then
+            # Signed files come without the probe. This repository's newest one, never a fork's, reads any
+            # version's drivers.
+            probe=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=butterpollo-driver-probe&per_page=100" \
+              --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty')
+            if [ -z "$probe" ]; then
+              echo "::error::no run has kept the driver probe; start Rubylight Windows on a branch first"
+              exit 1
+            fi
+          fi
+          if [ -n "$TAG" ]; then
+            if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+              echo "::error::the tag must look like v8.0.2 or v8.0.2-rc.90"
+              exit 1
+            fi
+            gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url --jq '"::notice::testing \(.url)"'
+            printf '%s\n' "tag=$TAG" "probe=$probe" needed=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$SIGNED_RUN" ]; then
+            if ! [[ "$SIGNED_RUN" =~ ^[0-9]+$ ]]; then
+              echo "::error::the Signing check run must be its number"
+              exit 1
+            fi
+            made=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNED_RUN" --jq '"\(.path) \(.head_branch) \(.conclusion)"')
+            if [ "$made" != ".github/workflows/signing-check.yml main success" ]; then
+              echo "::error::$SIGNED_RUN is no successful Signing check of main: $made"
+              exit 1
+            fi
+            printf '%s\n' "signed_run=$SIGNED_RUN" "probe=$probe" needed=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "${COMMIT:-$GITHUB_SHA}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "::error::the commit must be a SHA"
+            exit 1
+          fi
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${COMMIT:-$GITHUB_SHA}" --jq .sha)
+          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow rust-windows.yml --commit "$sha" --limit 20 \
+            --json databaseId --jq '.[].databaseId')
+          for run in $runs; do
+            names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .name')
+            if grep -qx butterpollo-rust-windows-x64 <<< "$names" && grep -qx butterpollo-driver-probe <<< "$names"; then
+              echo "::notice::testing the build of $sha in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              printf '%s\n' "run=$run" "probe=$run" needed=true >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::no run of Rubylight Windows has a build of $sha with the driver probe; start Rubylight Windows for it first"
+          exit 1
+  test:
+    needs: find
+    if: ${{ !cancelled() && needs.find.result == 'success' && needs.find.outputs.needed == 'true' }}
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # PARTS in driver_update.py, and what each updates from.
+        include:
+          - part: fresh
+          - part: update from 7.9.7
+            old: 7.9.7
+          - part: update from 8.0.1
+            old: 8.0.1
+          - part: update from 8.0.2
+            old: 8.0.2
+    # Build 26100, as Windows 11 24H2. The display driver needs 22631, which windows-2022 is not.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      # Only these two steps hold the read-only token, never one that runs a downloaded program.
+      - name: Get the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ needs.find.outputs.run }}
+          TAG: ${{ needs.find.outputs.tag }}
+          SIGNED_RUN: ${{ needs.find.outputs.signed_run }}
+          PROBE: ${{ needs.find.outputs.probe }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:TAG) {
+            gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p '*setup-*.exe' -p '*x64.zip' -p SHA256SUMS -D candidate
+            $sums = Get-Content candidate\SHA256SUMS | Where-Object { $_ }
+            foreach ($file in Get-ChildItem candidate\*.exe, candidate\*.zip) {
+              $line = "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant())  $($file.Name)"
+              if ($sums -cnotcontains $line) { throw "$($file.Name) is not what SHA256SUMS says" }
+              $line
+            }
+          } elseif ($env:SIGNED_RUN) {
+            gh run download $env:SIGNED_RUN -R $env:GITHUB_REPOSITORY -n not-a-release-signed-test-files -D candidate
+          } else {
+            gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" --jq '"package from run \(.id), \(.head_branch) \(.head_sha)"'
+            gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D candidate
+          }
+          gh run download $env:PROBE -R $env:GITHUB_REPOSITORY -n butterpollo-driver-probe -D candidate
+      - name: Get the published release
+        if: matrix.old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v${{ matrix.old }} -R $env:GITHUB_REPOSITORY -p rubylight-setup-${{ matrix.old }}.exe -D old
+      - name: Python packages for the console and the pairing
+        run: python -m pip install --quiet 'requests>=2.32,<3.0' 'cryptography>=42.0,<48.0'
+      - name: Update and go back
+        if: matrix.old
+        run: python rust/release/driver_update.py update --candidate candidate --old old/rubylight-setup-${{ matrix.old }}.exe ${{ (needs.find.outputs.tag || needs.find.outputs.signed_run) && '--signed' || '' }} ${{ inputs.without_xinput && '--without-xinput' || '' }}
+      - name: Portable package and fresh installation
+        if: ${{ !matrix.old }}
+        run: python rust/release/driver_update.py fresh --candidate candidate ${{ (needs.find.outputs.tag || needs.find.outputs.signed_run) && '--signed' || '' }} ${{ inputs.without_xinput && '--without-xinput' || '' }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: driver-update-${{ matrix.old || 'fresh' }}-logs
+          path: ${{ runner.temp }}/driver-update/evidence/
+          retention-days: 14
+  # A skipped or cancelled part is no failure to GitHub. Here it is, and a push that needs no test
+  # says so in this job's name.
+  result:
+    needs: [find, test]
+    if: always()
+    name: ${{ needs.find.outputs.needed == 'false' && 'not needed, nothing it covers changed' || 'every part ran and passed' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          FIND: ${{ needs.find.result }}
+          NEEDED: ${{ needs.find.outputs.needed }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "find: $FIND, needed: $NEEDED, test: $TEST"
+          if [ "$FIND" = success ] && [ "$NEEDED" = false ] && [ "$TEST" = skipped ]; then
+            echo "::notice::driver update test: not needed for this push, so nothing was tested"
+            exit 0
+          fi
+          if [ "$FIND" != success ] || [ "$NEEDED" != true ] || [ "$TEST" != success ]; then
+            echo "::error::driver update test: not every part ran and passed"
+            exit 1
+          fi

@@ -448,11 +448,24 @@ pub struct Sender {
     index: usize,
     packetizer: VideoPacketizer,
     pool: PacketPool,
+    /// The receiver asked to hear when this window ends.
+    window_end: bool,
 }
 
 impl Sender {
     pub fn window_key(&self) -> (u64, u64) {
         self.receiver.window_key()
+    }
+
+    /// The last record for this window, if its receiver asked for one and is still subscribed.
+    pub fn end_record<P: WorkstationProvider>(&self, host: &mut Coordinator<P>) -> Option<Vec<u8>> {
+        if !self.window_end {
+            return None;
+        }
+        let stream = self.stream(host).ok()?;
+        let end = rubylight_wire::work_video::end_of_track(&stream.key, &stream.track);
+        let generation = self.receiver.attachment.generation;
+        work_bind::video_record(generation, self.window_key(), &end).ok()
     }
 
     fn stream<'a, P: WorkstationProvider>(
@@ -644,13 +657,18 @@ where
 {
     let id = tls.connection_id();
     let binding = tls.receive(&member.workspace_token(), member.generation, record)?;
-    let work_bind::Request::Video { request, workspace } = binding.request() else {
+    let work_bind::Request::Video {
+        request,
+        workspace,
+        window_end,
+    } = binding.request()
+    else {
         return Err(Error::Invalid);
     };
     if request.viewer != (member.role == Role::Viewer) {
         return Err(Error::Denied);
     }
-    let (senders, _) = subscribe_inner_unlocked(
+    let (mut senders, _) = subscribe_inner_unlocked(
         &mut lock,
         member,
         request,
@@ -664,6 +682,9 @@ where
         },
         |reply| send(reply),
     )?;
+    for sender in &mut senders {
+        sender.window_end = window_end;
+    }
     Ok(senders)
 }
 
@@ -816,6 +837,7 @@ where
                     key: None,
                 },
                 pool: PacketPool::default(),
+                window_end: false,
             });
         }
         (tracks, senders)

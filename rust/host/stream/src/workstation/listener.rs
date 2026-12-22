@@ -1,6 +1,7 @@
 //! Dedicated Work mTLS endpoint. No HTTP, guest, gaming or plaintext
 //! fallback. Frame limits, partial reads, channel sequence and key derivation
 //! belong to the shared Work transport.
+mod layout;
 mod webauthn;
 use super::{
     runtime::{Engine, Live, access_path},
@@ -40,6 +41,14 @@ const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CONTROL_BURST: usize = 16;
 const MAX_DEFERRED_INPUT: usize = 64;
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// How long to wait before each new try to read or write a copy that was refused,
+/// as happens while another program has the clipboard open.
+const COPY_RETRY: [Duration; 4] = [
+    Duration::from_millis(50),
+    Duration::from_millis(200),
+    Duration::from_millis(800),
+    Duration::from_millis(2000),
+];
 const LISTENER_POLL_MAX: Duration = Duration::from_millis(50);
 /// Cumulative wall-clock budget for writing all `RWVD` records of one picture
 /// so a slow/stalled peer cannot renew a fresh 15 s socket timeout per fragment.
@@ -361,7 +370,9 @@ fn finish_browser_driver(
     }
 }
 mod viewers;
-use viewers::{Audience, SharedFeeds, ViewerBudget, ViewerRelay, continue_viewers};
+use viewers::{
+    Audience, SharedFeeds, ViewerBudget, ViewerRelay, continue_viewers, tell_viewers_of_end,
+};
 
 // A pending viewer can outlive its signaller. Until signalling has
 // resolved an exact, approved application there is no eligible track.
@@ -940,6 +951,21 @@ impl<'a> VideoAuthGate<'a> {
     }
 }
 
+/// Input that waits until its window's feed is back from a video worker.
+enum DeferredInput {
+    Record(Route, Vec<u8>),
+    /// Nightjar stopped input. Always the last entry, nothing is read after it.
+    Stop(Route),
+}
+
+/// Whether later control records have to wait until queued input or a new input
+/// binding is dealt with.
+fn input_waits(pending_bind: bool, queued: &VecDeque<DeferredInput>) -> bool {
+    pending_bind
+        || queued.len() >= MAX_DEFERRED_INPUT
+        || matches!(queued.back(), Some(DeferredInput::Stop(_)))
+}
+
 fn should_clear_deferred_input(input_window: Option<(u64, u64)>, retired_key: (u64, u64)) -> bool {
     input_window == Some(retired_key)
 }
@@ -959,6 +985,33 @@ struct ClipboardLoopState<L = clipboard::Link> {
     copy_pending: Option<L>,
     last_clip_poll: Option<Instant>,
     cached_destination: Option<clipboard::Revision>,
+    refused: Option<RefusedCopy>,
+    /// The same for a copy from the client that couldn't be put on the clipboard.
+    refused_paste: Option<RefusedCopy>,
+}
+
+/// A copy the worker refused to read or write. `due` is taken by the try it allows, so
+/// only another refusal can lead to one more.
+struct RefusedCopy {
+    revision: clipboard::Revision,
+    tries: usize,
+    due: Option<Instant>,
+}
+
+impl RefusedCopy {
+    fn note(slot: &mut Option<Self>, at: Instant, revision: clipboard::Revision) -> bool {
+        let tries = slot
+            .as_ref()
+            .filter(|refused| refused.revision == revision)
+            .map_or(0, |refused| refused.tries);
+        let due = COPY_RETRY.get(tries).map(|wait| at + *wait);
+        *slot = Some(Self {
+            revision,
+            tries: tries + 1,
+            due,
+        });
+        due.is_some()
+    }
 }
 
 impl<L> Default for ClipboardLoopState<L> {
@@ -968,6 +1021,8 @@ impl<L> Default for ClipboardLoopState<L> {
             copy_pending: None,
             last_clip_poll: None,
             cached_destination: None,
+            refused: None,
+            refused_paste: None,
         }
     }
 }
@@ -978,6 +1033,8 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         if let Some(kind) = event {
             self.cached_destination = None;
             self.last_clip_poll = None;
+            self.refused = None;
+            self.refused_paste = None;
             if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
                 self.copy_pending = None;
             }
@@ -1010,6 +1067,7 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
 
     // One metadata sample supplies both directions. Never echo an inbound
     // paste, or offer the clipboard contents that predate a fresh binding.
+    // A refused copy is offered again when its next try is due.
     fn sampled(
         &mut self,
         at: Instant,
@@ -1018,7 +1076,29 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
     ) -> Option<clipboard::Format> {
         self.last_clip_poll = Some(at);
         let previous = self.cached_destination.replace(revision)?;
-        format.filter(|_| revision > previous)
+        let format = format?;
+        let retry = self.refused.as_mut().is_some_and(|refused| {
+            refused.revision == revision && refused.due.take_if(|due| at >= *due).is_some()
+        });
+        (retry || revision > previous).then_some(format)
+    }
+
+    fn copy_refused(&mut self, at: Instant, revision: clipboard::Revision) {
+        RefusedCopy::note(&mut self.refused, at, revision);
+    }
+
+    // The host holds the paste. Until it is written, anything newer than the
+    // clipboard it was meant for is a local copy that replaces it. False when
+    // there is no try left.
+    fn paste_refused(&mut self, at: Instant, expected: clipboard::Revision) -> bool {
+        self.cached_destination = Some(expected);
+        RefusedCopy::note(&mut self.refused_paste, at, expected)
+    }
+
+    fn paste_due(&mut self, at: Instant) -> bool {
+        self.refused_paste
+            .as_mut()
+            .is_some_and(|refused| refused.due.take_if(|due| at >= *due).is_some())
     }
 
     fn has_pending_copy(&self) -> bool {
@@ -1372,22 +1452,6 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
         }
     }
 
-    /// Wait for any in-flight advance to return. Callers MUST NOT hold
-    /// `engine.live` while calling this.
-    fn finish_advance(&mut self) -> Option<Result<(bool, Duration), CoordinatorError>> {
-        if self.feed.is_some() {
-            return None;
-        }
-        let rx = self.done_rx.as_ref()?;
-        match rx.recv() {
-            Ok(outcome) => Some(self.finish_with(outcome)),
-            Err(_) => {
-                self.started = None;
-                Some(Err(CoordinatorError::Provider(ProviderError::Unavailable)))
-            }
-        }
-    }
-
     /// Wait for any in-flight advance, stop the worker thread, and recover the
     /// feed, bounding teardown wait so a hung worker cannot wedge shutdown.
     /// Callers MUST NOT hold `engine.live`.
@@ -1569,15 +1633,15 @@ impl WorkerTickBatch {
     fn collect<E>(
         len: usize,
         next_feed: usize,
-        must_sync_workers: bool,
-        mut poll_worker: impl FnMut(usize, bool) -> Option<Result<(bool, Duration), E>>,
+        collect_all: bool,
+        mut poll_worker: impl FnMut(usize) -> Option<Result<(bool, Duration), E>>,
         mut on_elapsed: impl FnMut(usize, Duration),
         mut on_error: impl FnMut(usize, E),
     ) -> Self {
         let mut batch = Self::default();
         for offset in 0..len {
             let i = (next_feed + offset) % len;
-            let Some(result) = poll_worker(i, must_sync_workers) else {
+            let Some(result) = poll_worker(i) else {
                 continue;
             };
             match result {
@@ -1585,7 +1649,7 @@ impl WorkerTickBatch {
                     on_elapsed(i, elapsed);
                     if ready {
                         batch.completed.push(i);
-                        if !must_sync_workers {
+                        if !collect_all {
                             break;
                         }
                     }
@@ -1593,7 +1657,7 @@ impl WorkerTickBatch {
                 Err(error) => {
                     on_error(i, error);
                     batch.failed.push(i);
-                    if !must_sync_workers {
+                    if !collect_all {
                         break;
                     }
                 }
@@ -1715,8 +1779,9 @@ fn serve_loop_inner<
     let mut live_keys = Vec::<(u64, u64)>::new();
     let mut video_scratch = PacketScratch::default();
     let mut viewer_budget = ViewerBudget::new(Instant::now());
-    let mut deferred_input: VecDeque<(Route, Vec<u8>)> = VecDeque::new();
+    let mut deferred_input: VecDeque<DeferredInput> = VecDeque::new();
     let mut pending_input_bind = false;
+    let mut layout = layout::LayoutRequest::default();
     let mut transfer = None;
     let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
     let mut first = true;
@@ -1783,10 +1848,18 @@ fn serve_loop_inner<
                 while deferred_input.front().is_some()
                     && live_ref.input_target_ready(member, &targets)
                 {
-                    let Some((route, record)) = deferred_input.pop_front() else {
+                    let Some(input) = deferred_input.pop_front() else {
                         break;
                     };
-                    match live_ref.deliver_deferred_input(member, &mut targets, &route, &record) {
+                    let delivered = match input {
+                        DeferredInput::Record(route, record) => {
+                            live_ref.deliver_deferred_input(member, &mut targets, &route, &record)
+                        }
+                        DeferredInput::Stop(route) => live_ref
+                            .finish_deferred_input_stop(member, &route)
+                            .map(|()| Some(Event::Stopped(route))),
+                    };
+                    match delivered {
                         Ok(Some(Event::Stopped(stopped)))
                             if stopped.service() == Service::Input =>
                         {
@@ -1807,7 +1880,13 @@ fn serve_loop_inner<
                         }
                     }
                 }
-                if pending_input_bind {
+                if layout.is_waiting() || input_waits(pending_input_bind, &deferred_input) {
+                    // Whatever comes next has to wait for the input or layout before it. The
+                    // checks that normally come before a read still have to run.
+                    if let Err(error) = live_ref.check_channels(member) {
+                        let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                        return Err(error);
+                    }
                     break;
                 }
                 let poll = match live_ref.serve_channels_windows_with_live(
@@ -1827,12 +1906,24 @@ fn serve_loop_inner<
                 let event = match poll {
                     None => None,
                     Some(ChannelPoll::DeferredInput { route, record }) => {
-                        deferred_input.push_back((route, record));
+                        deferred_input.push_back(DeferredInput::Record(route, record));
                         drained = true;
                         first = false;
                         engine.activity(&m);
-                        if deferred_input.len() >= MAX_DEFERRED_INPUT {
-                            break;
+                        continue;
+                    }
+                    Some(ChannelPoll::DeferredInputStop(route)) => {
+                        drained = true;
+                        first = false;
+                        engine.activity(&m);
+                        if !deferred_input.is_empty() {
+                            // The last keys before a window switch still belong to it.
+                            deferred_input.push_back(DeferredInput::Stop(route));
+                        } else if let Err(error) =
+                            live_ref.finish_deferred_input_stop(member, &route)
+                        {
+                            let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                            return Err(error);
                         }
                         continue;
                     }
@@ -1873,12 +1964,21 @@ fn serve_loop_inner<
                     _ => None,
                 };
                 clip_state.on_event(clip_event, clip);
+                if clip_event == Some(ClipboardEvent::Received)
+                    && let Some(link) = clip
+                    && let Some(expected) = live_ref.held_paste(&m, link)
+                {
+                    clip_state.paste_refused(Instant::now(), expected);
+                }
                 (member.transport(), clip, event)
             } else {
                 let socket = viewer.as_mut().ok_or(Error::Stale)?;
                 if check.elapsed() >= Duration::from_millis(500) {
                     live_ref.recheck_isolation().map_err(|_| Error::Denied)?;
                     check = Instant::now();
+                }
+                if layout.is_waiting() {
+                    break;
                 }
                 let event = socket.receive_if_ready()?.map(Event::Other);
                 (socket, None, event)
@@ -1910,114 +2010,7 @@ fn serve_loop_inner<
                         }
                         deferred_input.clear();
                         pending_input_bind = false;
-                        // Drop engine.live before joining background feed workers.
-                        drop(live.take());
-                        let mut feeds = Vec::with_capacity(workers.len());
-                        let stalled = drain_workers(workers, &mut feeds, ids, audience);
-                        if stalled {
-                            *browser = None;
-                            *browser_feed = None;
-                            *browser_member = None;
-                        }
-                        let (_, apps) = engine.windows(&m).ok_or(Error::Denied)?;
-                        let next = apps.iter().map(|app| app.id).collect::<Vec<_>>();
-                        if next != *ids {
-                            let mut re_live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                            if !re_live
-                                .workstation()
-                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                            {
-                                return Err(Error::Denied);
-                            }
-                            let mut refused = None;
-                            let mut retained = std::mem::take(ids)
-                                .into_iter()
-                                .zip(std::mem::take(&mut feeds))
-                                .collect::<std::collections::BTreeMap<_, _>>();
-                            let mut opened = Vec::with_capacity(next.len());
-                            for app in apps {
-                                let feed = match retained.remove(&app.id) {
-                                    Some(feed) => Ok(feed),
-                                    None => open(&mut re_live, app),
-                                };
-                                match feed {
-                                    Ok(feed) => {
-                                        feeds.push(feed);
-                                        opened.push(app.id);
-                                    }
-                                    // A window can close or change while it is opened. The
-                                    // next layout tries again.
-                                    Err(error) => {
-                                        tracing::debug!(
-                                            app_id = app.id,
-                                            ?error,
-                                            "workstation window did not open"
-                                        );
-                                        if !session_healthy(&mut re_live, &m) {
-                                            return Err(error);
-                                        }
-                                        refused = Some(error);
-                                    }
-                                }
-                            }
-                            drop(re_live);
-                            if feeds.is_empty()
-                                && let Some(error) = refused
-                            {
-                                return Err(error);
-                            }
-                            let removed_any = !retained.is_empty();
-                            for mut retired in retained.into_values() {
-                                retired.retire();
-                            }
-                            if removed_any || !senders.is_empty() || stalled {
-                                // A viewer must explicitly subscribe to the new layout.
-                                audience.clear();
-                                *browser = None;
-                                *browser_feed = None;
-                                *browser_member = None;
-                            }
-                            *ids = opened;
-                            if let Some(p) = engine
-                                .publisher
-                                .lock()
-                                .map_err(|_| Error::Unavailable)?
-                                .as_mut()
-                                && p.owner == m
-                            {
-                                p.apps.clone_from(&*ids);
-                            }
-                        } else if stalled {
-                            // A stalled worker was retired and the new layout already matches
-                            // the surviving feeds; drop viewers so they resubscribe cleanly
-                            // to the updated track indices and sync publisher state.
-                            audience.clear();
-                            if let Some(p) = engine
-                                .publisher
-                                .lock()
-                                .map_err(|_| Error::Unavailable)?
-                                .as_mut()
-                                && p.owner == m
-                            {
-                                p.apps.clone_from(&*ids);
-                            }
-                        }
-                        let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
-                        senders = socket
-                            .respond(|tls, r, send| {
-                                video::subscribe_tls_unlocked(
-                                    &*engine.live,
-                                    &m,
-                                    tls,
-                                    r,
-                                    &mut tracks,
-                                    send,
-                                )
-                            })
-                            .map_err(|_| Error::Denied)?;
-                        workers.extend(feeds.drain(..).map(FeedWorker::new));
-                        engine.resources.services.publisher_pinned(&m, ids);
-                        next_feed = 0;
+                        layout.arrived(Instant::now());
                         break;
                     }
                     (Some(b"RWBN"), Some(7 | 8 | 11)) if m.role == Role::Control => {
@@ -2232,12 +2225,30 @@ fn serve_loop_inner<
                         {
                             return Err(Error::Stale);
                         }
-                        if let Some((revision, format)) = status {
+                        if status.is_some() && clip_state.paste_due(Instant::now()) {
+                            let pasted = live_guard.retry_paste(&m, link);
+                            let now = Instant::now();
+                            if let Ok(applied) = pasted {
+                                clip_state.cached_destination = Some(applied);
+                                clip_state.refused_paste = None;
+                                clip_state.note_poll_attempt(now);
+                            } else if let Some(expected) = live_guard.held_paste(&m, link) {
+                                clip_state.note_poll_attempt(now);
+                                if !clip_state.paste_refused(now, expected) {
+                                    // Nightjar has to learn that this copy didn't arrive.
+                                    live_guard.stop_channel(member, &route)?;
+                                    clip_state.on_event(Some(ClipboardEvent::Stopped), None);
+                                }
+                            } else {
+                                // A newer local copy won. The next look offers it.
+                                clip_state.refused_paste = None;
+                            }
+                        } else if let Some((revision, format)) = status {
                             if let Some(format) =
                                 clip_state.sampled(Instant::now(), revision, format)
                                 && live_guard.can_offer_clipboard(&m, link, format)
                             {
-                                let available = if format == clipboard::Format::Files {
+                                let staged = if format == clipboard::Format::Files {
                                     let policy = live_guard.share_policy().map(|p| p.0);
                                     drop(live_guard);
                                     let prepared =
@@ -2249,7 +2260,9 @@ fn serve_loop_inner<
                                 } else {
                                     true
                                 };
-                                if available && member.clipboard_link() == Some(link) {
+                                if !staged {
+                                    clip_state.copy_refused(Instant::now(), revision);
+                                } else if member.clipboard_link() == Some(link) {
                                     let sent = if route.interleaved() {
                                         live_guard.queue_clipboard(member, &route, revision, format)
                                     } else {
@@ -2259,7 +2272,10 @@ fn serve_loop_inner<
                                         Ok(()) if route.interleaved() => {
                                             clip_state.copy_pending = Some(link);
                                         }
-                                        Ok(()) | Err(Error::Conflict) => {}
+                                        Ok(()) => {}
+                                        Err(Error::Conflict) => {
+                                            clip_state.copy_refused(Instant::now(), revision);
+                                        }
                                         Err(error) => return Err(error),
                                     }
                                 }
@@ -2277,23 +2293,82 @@ fn serve_loop_inner<
                 }
             }
         }
-        // `engine.live` is unlocked here; safe to wait on background workers
-        // when required for deferred input bind or bounded deferred RWIP drain.
+        if layout.look_due(Instant::now()) {
+            let socket = if let Some(member) = member.as_mut() {
+                member.transport()
+            } else {
+                viewer.as_mut().ok_or(Error::Stale)?
+            };
+            // The list can fail as a whole while a window closes or changes.
+            let apps = engine.windows(&m).map(|(_, apps)| apps).unwrap_or_default();
+            let mut streams = layout::Streams {
+                workers: &mut *workers,
+                ids: &mut *ids,
+                senders: &mut senders,
+                audience: &mut *audience,
+            };
+            let mut arranged = streams.arrange(engine, &m, &apps, &open)?;
+            if arranged.open {
+                let answer = with_ready_feeds(streams.workers, |feeds| {
+                    let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
+                    socket.respond(|tls, r, send| {
+                        video::subscribe_tls_unlocked(&*engine.live, &m, tls, r, &mut tracks, send)
+                    })
+                });
+                match answer {
+                    Ok(subscribed) => {
+                        *streams.senders = subscribed;
+                        layout.answered();
+                    }
+                    Err(error) => {
+                        tracing::debug!(?error, "workstation layout refused");
+                        layout.refused();
+                        streams.retire_all();
+                        arranged.changed = true;
+                        arranged.viewers_cleared = true;
+                        if !layout::survived(engine, socket, &m) {
+                            return Err(Error::Denied);
+                        }
+                    }
+                }
+                next_feed = 0;
+            } else if layout.found_nothing(Instant::now()) {
+                tracing::debug!("no workstation window is open, layout refused");
+                layout::refuse(socket, &m);
+                if !layout::survived(engine, socket, &m) {
+                    return Err(Error::Denied);
+                }
+            }
+            if arranged.viewers_cleared {
+                *browser = None;
+                *browser_feed = None;
+                *browser_member = None;
+            }
+            if arranged.changed
+                && let Some(p) = engine
+                    .publisher
+                    .lock()
+                    .map_err(|_| Error::Unavailable)?
+                    .as_mut()
+                && p.owner == m
+            {
+                p.apps.clone_from(&*ids);
+            }
+            if arranged.open || arranged.changed {
+                engine.resources.services.publisher_pinned(&m, ids);
+            }
+        }
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
-        let must_sync_workers = pending_input_bind || deferred_input.len() >= MAX_DEFERRED_INPUT;
+        // Never wait for a worker here: one that sets up an encoder takes seconds, and
+        // sound, clipboard and a local stop have to go on.
+        let collect_all = input_waits(pending_input_bind, &deferred_input);
         let mut video_work = false;
         let len = workers.len().min(senders.len());
         let mut tick = WorkerTickBatch::collect(
             len,
             next_feed,
-            must_sync_workers,
-            |i, must_sync| {
-                if must_sync && workers[i].is_advancing() {
-                    workers[i].finish_advance()
-                } else {
-                    workers[i].poll_advance()
-                }
-            },
+            collect_all,
+            |i| workers[i].poll_advance(),
             |i, elapsed| {
                 if tracing::enabled!(tracing::Level::DEBUG) && elapsed >= Duration::from_millis(100)
                 {
@@ -2516,6 +2591,26 @@ fn serve_loop_inner<
             sort_retirement_indices(&mut tick.failed);
             let mut last_retired = 0usize;
             for i in tick.failed {
+                // The owner hears first. Nobody waits for the worker to stop.
+                let end = {
+                    let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                    senders[i].end_record(&mut live)
+                };
+                if let Some(end) = end {
+                    let socket = if let Some(member) = member.as_mut() {
+                        member.transport()
+                    } else {
+                        viewer.as_mut().ok_or(Error::Stale)?
+                    };
+                    let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
+                    if let Err(error) = socket.send_until(&end, deadline) {
+                        if let Some(member) = member.as_mut() {
+                            let _ = keys.stop(member.transport(), CancelReason::Disconnected);
+                        }
+                        return Err(error);
+                    }
+                }
+                tell_viewers_of_end(&engine.live, audience, i, Some(&mut viewer_budget))?;
                 let retired_key = senders[i].window_key();
                 if should_clear_deferred_input(
                     member.as_ref().and_then(|m| m.input_window()),
@@ -2547,8 +2642,9 @@ fn serve_loop_inner<
             };
             video_work = true;
         }
-        // Input may only bind to a picture this viewer has received. The sync above
-        // can finish a newer one, so bind once it is sent and failed tracks are gone.
+        // Input may only bind to a picture this viewer has received. A worker can still
+        // finish a newer one, so bind once all are back, their pictures are sent and
+        // failed tracks are gone.
         if pending_input_bind
             && !workers.iter().any(FeedWorker::is_advancing)
             && !h.stop.load(Ordering::Acquire)
@@ -2953,6 +3049,92 @@ mod tests {
         assert!(!state.poll_due(next + Duration::from_millis(1)));
         assert!(state.poll_due(next + CLIPBOARD_POLL_INTERVAL));
         assert_eq!(state.cached_destination, Some(initial));
+    }
+
+    #[test]
+    fn a_refused_copy_is_offered_again_a_few_times_and_never_after_a_paste() {
+        let text = Some(clipboard::Format::Text);
+        let old = clipboard::Revision::new(1).unwrap();
+        let copied = clipboard::Revision::new(2).unwrap();
+        let newer = clipboard::Revision::new(3).unwrap();
+        let bound = || {
+            let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+            state.on_event(Some(ClipboardEvent::Bound), Some(1));
+            state.cached_destination = Some(old);
+            state
+        };
+        let mut now = Instant::now();
+
+        let mut state = bound();
+        assert_eq!(state.sampled(now, copied, text), text);
+        for wait in COPY_RETRY {
+            state.copy_refused(now, copied);
+            let early = now + wait - Duration::from_millis(1);
+            assert_eq!(state.sampled(early, copied, text), None);
+            now += wait;
+            // The program that has the clipboard open can hide the format too.
+            assert_eq!(state.sampled(now, copied, None), None);
+            assert_eq!(state.sampled(now, copied, text), text);
+            // A try that was not refused again is the last one.
+            assert_eq!(state.sampled(now + wait * 10, copied, text), None);
+        }
+        state.copy_refused(now, copied);
+        now += Duration::from_secs(60);
+        assert_eq!(state.sampled(now, copied, text), None);
+        // Something new gets all its tries.
+        assert_eq!(state.sampled(now, newer, text), text);
+        state.copy_refused(now, newer);
+        assert_eq!(state.sampled(now + COPY_RETRY[0], newer, text), text);
+
+        // A copy replaced while it waits is gone, and only the new one goes out.
+        let mut state = bound();
+        assert_eq!(state.sampled(now, copied, text), text);
+        state.copy_refused(now, copied);
+        now += COPY_RETRY[0];
+        assert_eq!(state.sampled(now, newer, text), text);
+        assert_eq!(state.sampled(now, newer, text), None);
+
+        // A paste from the client, a stop or a new binding ends the tries.
+        for event in [
+            ClipboardEvent::Received,
+            ClipboardEvent::Stopped,
+            ClipboardEvent::Bound,
+        ] {
+            let mut state = bound();
+            assert_eq!(state.sampled(now, copied, text), text);
+            state.copy_refused(now, copied);
+            state.on_event(Some(event), Some(1));
+            state.cached_destination = Some(copied);
+            now += COPY_RETRY[0];
+            assert_eq!(state.sampled(now, copied, text), None);
+        }
+    }
+
+    #[test]
+    fn a_refused_paste_is_tried_again_and_a_newer_local_copy_goes_out() {
+        let text = Some(clipboard::Format::Text);
+        let old = clipboard::Revision::new(1).unwrap();
+        let newer = clipboard::Revision::new(2).unwrap();
+        let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+        state.on_event(Some(ClipboardEvent::Bound), Some(1));
+        let mut now = Instant::now();
+        assert!(!state.paste_due(now));
+        state.on_event(Some(ClipboardEvent::Received), Some(1));
+        for wait in COPY_RETRY {
+            assert!(state.paste_refused(now, old));
+            assert!(!state.paste_due(now + wait - Duration::from_millis(1)));
+            // What the clipboard held before the paste is never sent back.
+            assert_eq!(state.sampled(now, old, text), None);
+            now += wait;
+            assert!(state.paste_due(now));
+            assert!(!state.paste_due(now), "each try is taken once");
+        }
+        assert!(!state.paste_refused(now, old), "no try is left");
+        assert_eq!(state.sampled(now, newer, text), text);
+
+        // The next copy from the client gets all its tries.
+        state.on_event(Some(ClipboardEvent::Received), Some(1));
+        assert!(state.paste_refused(now, newer));
     }
 
     #[test]
@@ -3415,9 +3597,9 @@ mod tests {
     }
 
     #[test]
-    fn must_sync_workers_delivers_all_ready_feeds_and_retires_failures_descending() {
+    fn waiting_input_collects_every_ready_feed_and_retires_failures_descending() {
         // Simulate 4 active app feeds where feeds 1 & 3 BOTH produce encoded frames
-        // and feeds 0 & 2 BOTH fail on a `must_sync_workers == true` tick starting
+        // and feeds 0 & 2 BOTH fail while input waits, on a tick starting
         // from `next_feed = 1`.
         let mut ready_frames: Vec<Option<u64>> = vec![None, Some(101), None, Some(303)];
         let outcomes: [Option<Result<(bool, Duration), &'static str>>; 4] = [
@@ -3431,8 +3613,7 @@ mod tests {
             outcomes.len(),
             1,
             true,
-            |i, must_sync| {
-                assert!(must_sync);
+            |i| {
                 polled.push(i);
                 outcomes[i]
             },
@@ -3443,7 +3624,7 @@ mod tests {
         assert_eq!(
             tick.completed,
             vec![1, 3],
-            "every ready feed under must_sync_workers must be collected for delivery"
+            "every ready feed must be collected for delivery while input waits"
         );
         assert_eq!(tick.failed, vec![2, 0]);
 
@@ -3473,14 +3654,13 @@ mod tests {
         assert_eq!(app_ids, vec![20, 40]);
         assert_eq!(viewer_senders, vec![200, 400]);
 
-        // Under `must_sync_workers == false`, single-feed pacing stops after the first ready feed.
+        // Otherwise single-feed pacing stops after the first ready feed.
         let mut non_sync_polled = Vec::new();
         let non_sync = WorkerTickBatch::collect(
             outcomes.len(),
             1,
             false,
-            |i, must_sync| {
-                assert!(!must_sync);
+            |i| {
                 non_sync_polled.push(i);
                 outcomes[i]
             },

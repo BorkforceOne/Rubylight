@@ -1,5 +1,6 @@
 import argparse, io, json, pathlib, subprocess, sys, tempfile, unittest
 from unittest import mock
+from gpu_hang import EXIT_GPU_HANG, Guard
 try:
     import linkspeed as ls
 except ModuleNotFoundError as exc:
@@ -81,6 +82,61 @@ class LinkSpeedHarness(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'elevated shell'):
                     ls.run(args)
         idle.assert_not_called(); lock.assert_not_called()
+
+    def run_batch(self, log_lines, arm_error=None, stop_error=None):
+        """`run` over two arms, the first of which leaves `log_lines` in the host log."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            host = mock.Mock(log=root / 'butterpollo.log')
+            host.stop.side_effect = stop_error
+            ran = []
+
+            def run_arm(spec, *_):
+                ran.append(spec['name'])
+                host.log.write_text(log_lines, encoding='utf-8')
+                if arm_error:
+                    raise arm_error
+                return {'name': spec['name']}
+
+            args = argparse.Namespace(arms=['r50-hevc-hi', 'r50-hevc-hi@2'], package='pkg', work=str(root / 'work'), wait=60,
+                                      config=[], content_height=0, keep_memory=False)
+            guard = lambda log: Guard(log, reports=root / 'reports', clock=lambda: 100. + 10 * sleep.call_count)
+            with mock.patch.multiple(ls, require_elevated=mock.DEFAULT, installed_idle=mock.DEFAULT, take_lock=mock.DEFAULT,
+                                     shape=mock.DEFAULT, primary_display=lambda _: ('display', 'id'), Host=lambda *_: host,
+                                     Guard=guard, run_arm=run_arm), \
+                    mock.patch.object(ls, 'release_lock') as release, \
+                    mock.patch.object(ls.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
+                    mock.patch.object(ls.subprocess, 'Popen', return_value=mock.Mock(**{'poll.return_value': None})), \
+                    mock.patch.object(ls.time, 'sleep') as sleep, \
+                    mock.patch('sys.stdout', io.StringIO()), mock.patch('sys.stderr', io.StringIO()):
+                try:
+                    return ls.run(args), ran
+                finally:
+                    release.assert_called_once()
+
+    SLOW_CALL = 'WARN slow encoder call call="SubmitInput" elapsed_ms=2950\n'
+    STALL = 'WARN stream thread stopped making progress thread="video" stream_id=1 phase="encoding"\n'
+
+    def test_an_encoder_hang_ends_the_batch(self):
+        for lines in (self.SLOW_CALL, self.STALL):
+            hang, ran = self.run_batch(lines)
+            self.assertIn(lines.strip(), hang)
+            self.assertEqual(ran, ['r50-hevc-hi'], 'no arm runs on a GPU that hung')
+        # Also when the hang failed the arm and the host does not exit.
+        hang, _ = self.run_batch(self.SLOW_CALL, RuntimeError('host exited'), subprocess.TimeoutExpired('host', 60))
+        self.assertIn('SubmitInput', hang)
+
+    def test_a_batch_without_a_hang_runs_on_and_keeps_its_errors(self):
+        self.assertEqual(self.run_batch('INFO stream timings\n'), (None, ['r50-hevc-hi', 'r50-hevc-hi@2']))
+        with self.assertRaisesRegex(RuntimeError, 'host exited'):
+            self.run_batch('INFO stream timings\n', RuntimeError('host exited'))
+
+    def test_a_hang_exits_with_its_own_code(self):
+        with mock.patch.object(ls, 'run', return_value='encoder call took 2950 ms'), \
+                mock.patch('sys.argv', ['linkspeed.py', 'run', 'wifi', '--work', 'w']), mock.patch('sys.stderr', io.StringIO()):
+            with self.assertRaises(SystemExit) as stopped:
+                ls.main()
+        self.assertEqual(stopped.exception.code, EXIT_GPU_HANG)
 
     def test_missing_frames_carries_the_client_error(self):
         with tempfile.TemporaryDirectory() as directory:

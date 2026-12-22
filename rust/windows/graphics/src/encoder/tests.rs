@@ -64,6 +64,62 @@ fn a_size_the_encoder_cannot_take_says_so_and_not_to_update_the_driver() {
     }
 }
 #[test]
+fn a_codec_the_gpu_lacks_says_so_once_and_not_to_update_the_driver() {
+    let message = format!(
+        "{:#}",
+        nvenc_failed(
+            anyhow::Error::new(NotOnThisGpu(
+                "this NVIDIA GPU's NVENC cannot encode AV1. Select another codec on the device"
+                    .into()
+            ))
+            .context("configure NVENC"),
+            "NVIDIA GeForce RTX 2070 SUPER"
+        )
+    );
+    assert_eq!(
+        message,
+        "NVENC could not start on NVIDIA GeForce RTX 2070 SUPER: this NVIDIA GPU's NVENC cannot encode AV1. Select another codec on the device"
+    );
+}
+#[test]
+fn a_codec_quick_sync_lacks_stays_apart_from_a_driver_at_fault() {
+    let adapter = "Intel(R) UHD Graphics 620";
+    let lacking = qsv_failed(
+        NotOnThisGpu("this Intel GPU has no AV1 encoder".into()).into(),
+        adapter,
+    );
+    assert!(lacking.is::<NotOnThisGpu>());
+    assert_eq!(
+        format!("{lacking:#}"),
+        "Intel Quick Sync could not start on Intel(R) UHD Graphics 620: this Intel GPU has no AV1 encoder"
+    );
+    let broken = qsv_failed(anyhow::anyhow!("no usable runtime"), adapter);
+    assert!(!broken.is::<NotOnThisGpu>());
+    assert!(format!("{broken:#}").contains("update the Intel graphics driver"));
+}
+#[test]
+fn only_an_intel_gpus_device_goes_from_one_checked_codec_to_the_next() -> Result<()> {
+    use butterpollo_media_policy::encoder_gpu;
+    for vendor in [0x8086, 0x1002, 0x10de] {
+        let mut made = 0;
+        let mut shared = SharedDevice::default();
+        for _ in 0..3 {
+            shared.open(|| {
+                made += 1;
+                let mut device = crate::capture::Device::warp_for_test()?;
+                device.vendor = vendor;
+                Ok(device)
+            })?;
+        }
+        assert_eq!(
+            made,
+            if encoder_gpu::is_intel(vendor) { 1 } else { 3 },
+            "{vendor:#x}"
+        );
+    }
+    Ok(())
+}
+#[test]
 fn a_size_the_encoder_cannot_take_is_not_retried_on_the_graphics_queue() {
     let size = SizeTooLarge {
         encoder: "AMF",

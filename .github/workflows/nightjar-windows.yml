@@ -38,11 +38,14 @@ on:
   # Same paths as push, so a pull request is gated before it lands.
   pull_request:
     paths: *paths
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
+  schedule:
+    - cron: '17 2 * * 1'
   workflow_dispatch:
 
 # A newer push to the same branch supersedes any in-flight run.
 concurrency:
-  group: nightjar-windows-${{ github.ref }}
+  group: nightjar-windows-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -64,10 +67,33 @@ defaults:
     shell: bash # -e -o pipefail
 
 jobs:
+  # Seconds: whether this commit already passed here (.github/actions/already-green).
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+
   windows-checks:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Clippy and tests
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # The dev profile aborts on a panic as the release does, but tests always unwind: with a program in the same
+      # command Cargo would compile all of its 190 dependencies twice.
+      CARGO_PROFILE_DEV_PANIC: unwind
     steps:
       # The patches are compared byte for byte, and the runner's Git defaults to autocrlf=true.
       - &lf
@@ -132,6 +158,8 @@ jobs:
           echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
           tests
   windows-package:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Package and installer
     runs-on: windows-latest
     timeout-minutes: 60

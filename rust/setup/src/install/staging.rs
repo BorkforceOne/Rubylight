@@ -320,6 +320,16 @@ pub(super) fn is_nsis(program: &Path) -> bool {
         .is_ok()
         && bytes.windows(12).any(|window| window == b"NullsoftInst")
 }
+/// What `winget uninstall` runs. A package manager's removal leaves no drivers behind; the settings
+/// stay, as after every uninstall without a factory reset. Windows' own Apps page asks instead.
+pub(super) fn quiet_uninstall(uninstaller: &str, by_package_manager: bool) -> String {
+    let drivers = if by_package_manager {
+        " --remove-drivers"
+    } else {
+        ""
+    };
+    format!("\"{uninstaller}\" --uninstall --quiet{drivers}")
+}
 pub(crate) fn register(install: &Path, entries: &[payload::Entry]) -> Result<()> {
     // The updater uses canonical paths for file identity and backups. Do not
     // leak their verbatim prefix into the next manual install or shell entry.
@@ -333,7 +343,7 @@ pub(crate) fn register(install: &Path, entries: &[payload::Entry]) -> Result<()>
     let location = format!("{}\\", install.display());
     let uninstaller = install.join("uninstall.exe").display().to_string();
     let uninstall = format!("\"{uninstaller}\" --uninstall");
-    let quiet = format!("\"{uninstaller}\" --uninstall --quiet");
+    let quiet = quiet_uninstall(&uninstaller, detect::installed_by().is_some());
     let icon = install.join("butterpollo.exe").display().to_string();
     system::write_key(
         HKEY_LOCAL_MACHINE,

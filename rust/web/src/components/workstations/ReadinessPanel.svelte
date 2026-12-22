@@ -112,7 +112,7 @@
       return 'Rubylight is applying the requested Workstation repair and re-verifying PC readiness.';
     }
     if (setupState === 'needs_sign_out') {
-      return 'Save your open work, sign out of Windows and sign back in. Then come back here.';
+      return 'Save your open work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint. Then come back here.';
     }
     if (setupState === 'needs_restart') {
       return 'Applied Workstation changes require a Windows restart before isolated sessions can start.';

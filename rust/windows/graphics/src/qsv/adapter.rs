@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 use windows::{
     Win32::{
         Devices::DeviceAndDriverInstallation::SetupGetInfDriverStoreLocationW,
-        Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1},
+        Foundation::LUID,
+        Graphics::{
+            Direct3D11::ID3D11Device,
+            Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1},
+        },
         System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
     },
     core::{HSTRING, Interface, PCWSTR},
@@ -45,9 +49,7 @@ impl Adapter {
                 .context("the Intel capture adapter disappeared")?;
             (index, desc.AdapterLuid)
         };
-        let driver = adapter_pnp_id(luid)
-            .and_then(|id| value(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Driver"))
-            .map(|key| format!(r"SYSTEM\CurrentControlSet\Control\Class\{key}"));
+        let driver = driver_key(luid);
         // Intel drivers may publish separate locations for each media runtime,
         // including subdirectories outside the display INF's directory.
         let installed = |name| value(driver.as_deref()?, name).map(PathBuf::from);
@@ -58,6 +60,26 @@ impl Adapter {
             package: driver.as_deref().and_then(driver_package),
         })
     }
+}
+
+/// The registry key of the driver installed for the adapter.
+fn driver_key(luid: LUID) -> Option<String> {
+    adapter_pnp_id(luid)
+        .and_then(|id| value(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Driver"))
+        .map(|key| format!(r"SYSTEM\CurrentControlSet\Control\Class\{key}"))
+}
+
+/// The version of the graphics driver `device` runs on, for the log.
+pub(crate) fn driver_version(device: &ID3D11Device) -> String {
+    let luid = device
+        .cast::<IDXGIDevice>()
+        // SAFETY: the DXGI device is live; both calls return owned results.
+        .and_then(|dxgi| unsafe { dxgi.GetAdapter()?.GetDesc() })
+        .map(|desc| desc.AdapterLuid);
+    luid.ok()
+        .and_then(driver_key)
+        .and_then(|key| value(&key, "DriverVersion"))
+        .unwrap_or_else(|| "unknown".into())
 }
 
 /// Read a string from the hardware instance or its driver software key.

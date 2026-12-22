@@ -183,9 +183,37 @@ impl OutputThread {
         done.pop_front().transpose()
     }
 
+    /// [`Self::stop`] for a lost device, whose driver may keep the worker in a
+    /// call: false once `limit` passed, with the worker left to itself. What
+    /// it uses must then stay until the host exits.
+    pub(super) fn stop_within(mut self, limit: Duration) -> bool {
+        self.request_stop();
+        let started = Instant::now();
+        while self
+            .thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+        {
+            if started.elapsed() >= limit {
+                self.thread = None;
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.stop();
+        true
+    }
+
     /// Signal the worker to stop and join it so no driver call can run after
     /// this returns.
     pub(super) fn stop(&mut self) {
+        self.request_stop();
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+
+    fn request_stop(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         let _ = self.shared.stop_event.set();
         {
@@ -196,9 +224,6 @@ impl OutputThread {
                 .unwrap_or_else(PoisonError::into_inner);
             jobs.clear();
             self.shared.job_available.notify_all();
-        }
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
         }
     }
 }

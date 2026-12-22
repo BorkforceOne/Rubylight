@@ -1,12 +1,13 @@
 name: Nightjar iOS
 
-# Nightjar's ios.yml for client/ in this repo: main's CI gates the iOS build (device .ipa,
-# simulator .app, and live iOS Simulator launch smoke test) before the nightjar mirror publishes
-# to RamazanKara/nightjar.
+# Nightjar's ios.yml for client/ in this repo: the device .ipa, the simulator .app with a live launch
+# test, and the Apple TV .ipa. The mirror and the other packages don't wait for it; the iPhone and Apple TV
+# packages do (client/.github/workflows/release-apple.yml).
 on:
   push:
-    # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
-    branches: [main, 'wip/**']
+    # Macs are scarce, so a push to a working branch starts none: start this once per finished batch
+    # with `python3 tools/ci.py <branch> --dispatch macos,ios`. main then takes the result over.
+    branches: [main]
     paths:
       - 'client/protocol/**'
       - 'client/scripts/**'
@@ -27,11 +28,17 @@ on:
       - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
       - 'client/app/src/main/assets/bench/**'
       - '.github/workflows/nightjar-ios.yml'
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
+  schedule:
+    - cron: '47 2 * * 1'
   workflow_dispatch:
 
-# Coalesce superseded runs on main and wip/ branches so rapid pushes do not queue-starve Apple runners.
+# A newer run on the same branch supersedes one in flight, so that rapid pushes do not starve the Mac runners.
+# The commit that sets a release's version keeps its run: the Apple packages wait for exactly that one.
 concurrency:
-  group: nightjar-ios-${{ github.ref }}
+  group: >-
+    nightjar-ios-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' ||
+    startsWith(github.event.head_commit.message, 'release(') && github.sha || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -45,7 +52,26 @@ env:
   DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
 
 jobs:
+  # Seconds: whether this commit already passed here (.github/actions/already-green).
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+
   ios-device:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: iOS device on xcode-27
     runs-on: xcode-27
     timeout-minutes: 75
@@ -109,6 +135,8 @@ jobs:
           retention-days: 7
 
   ios-simulator:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: iOS simulator on xcode-27
     runs-on: xcode-27
     timeout-minutes: 75
@@ -181,6 +209,8 @@ jobs:
           retention-days: 7
 
   tvos:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Apple TV
     # The tvOS SDK comes with Xcode but is downloaded on demand; this image has room for it.
     runs-on: xcode-27

@@ -1,6 +1,6 @@
 //! Tests for network interfaces, gateways, link detection, MTU, QoS, and change notifications.
 use super::super::batch::Ancillary;
-use super::super::interfaces::{interface_link, underlying_link};
+use super::super::interfaces::{interface_link, reachable_first, underlying_link};
 use super::super::reply::local_address;
 use super::super::*;
 use anyhow::Result;
@@ -405,6 +405,50 @@ fn an_uplink_is_physical_or_hyper_vs_adapter_with_a_default_gateway() {
     assert!(!interface(false, true, &[]).uplink());
     // A TAP or ZeroTier adapter, with or without a default gateway.
     assert!(!interface(false, false, &["10.8.0.1"]).uplink());
+}
+
+/// The first address is the one the console shows and its first pairing code carries.
+#[test]
+fn the_first_address_is_the_one_other_devices_reach_this_pc_at() {
+    // Address, physical, Hyper-V's, metric, whether it has a router.
+    type Row = (&'static str, bool, bool, u32, bool);
+    let first = |rows: &[Row]| {
+        let mut interfaces: Vec<_> = rows
+            .iter()
+            .map(
+                |&(address, hardware, hyper_v, metric, router)| LanInterface {
+                    address: address.parse().unwrap(),
+                    hardware,
+                    hyper_v,
+                    metric,
+                    gateways: router
+                        .then(|| "192.0.2.1".parse().unwrap())
+                        .into_iter()
+                        .collect(),
+                },
+            )
+            .collect();
+        interfaces.sort_by_key(reachable_first);
+        interfaces[0].address.to_string()
+    };
+    let cable = ("192.168.1.20", true, false, 25, true);
+    let wifi = ("192.168.1.10", true, false, 35, true);
+    // Virtual machines share the network card: only Hyper-V's adapter has its address.
+    let shared_card = ("192.168.1.30", false, true, 25, true);
+    let default_switch = ("172.17.0.1", false, true, 15, false);
+    let zerotier = ("10.147.17.5", false, false, 5, true);
+    let storage_box = ("10.0.0.1", true, false, 5, false);
+    for (rows, expected) in [
+        (vec![default_switch, shared_card], shared_card.0),
+        (vec![zerotier, default_switch, shared_card], shared_card.0),
+        (vec![wifi, cable], cable.0),
+        (vec![storage_box, wifi], wifi.0),
+        (vec![default_switch, zerotier, storage_box], storage_box.0),
+        // Nothing but virtual adapters: the one with a router.
+        (vec![default_switch, zerotier], zerotier.0),
+    ] {
+        assert_eq!(first(&rows), expected, "{rows:?}");
+    }
 }
 
 /// Every address this PC lists is read with its metric and gateways; one with a default route

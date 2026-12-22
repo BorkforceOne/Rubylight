@@ -33,6 +33,11 @@ pub struct Device {
     pub vendor: u32,
     // Capture and all encoder clones read one watched colour snapshot.
     color: Option<std::sync::Arc<output::Color>>,
+    /// The GPU's compute queue made ahead of the stream with this device ([`super::prepared`]),
+    /// kept so that the capture and its encoders share it.
+    _queue: Option<std::sync::Arc<crate::compute::Compute>>,
+    /// The colour conversion's shaders on this D3D11 device, made once for all its encoders.
+    pub(crate) shaders: std::sync::Arc<crate::gpu_color::Shaders>,
 }
 impl Device {
     /// Forget the display's colour, so a test picture counts as an HDR desktop's.
@@ -79,6 +84,8 @@ impl Device {
             }),
             vendor: 0x10de,
             color: None,
+            _queue: None,
+            shaders: Default::default(),
         })
     }
     /// The D3D11 device's identity, to tell a recreated device from this one.
@@ -354,42 +361,15 @@ impl Device {
         output: Option<IDXGIOutput1>,
         display: Display,
     ) -> Result<Self> {
-        // SAFETY: `adapter` is a live DXGI adapter, the out-parameters are live locals, and they
-        // are unwrapped only after D3D11CreateDevice succeeded.
-        unsafe {
-            let mut device: Option<ID3D11Device>;
-            let mut context: Option<ID3D11DeviceContext>;
-            // A device or driver reset can still be settling when capture
-            // (re)opens: retry device-creation losses for about 2 s
-            // instead of failing the capture at once. Permanent errors
-            // (bad adapter, unsupported feature level) fail immediately.
-            let deadline = Instant::now() + Duration::from_secs(2);
-            loop {
-                device = None;
-                context = None;
-                match D3D11CreateDevice(
-                    adapter,
-                    D3D_DRIVER_TYPE_UNKNOWN,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut device),
-                    None,
-                    Some(&mut context),
-                ) {
-                    Ok(()) => break,
-                    Err(error)
-                        if device_create_retryable(error.code())
-                            && Instant::now() + Duration::from_millis(100) < deadline =>
-                    {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                    Err(error) => return Err(error.into()),
-                }
+        let (device, context, queue, shaders) = match super::prepared::take(adapter) {
+            Some(made) => (made.device, made.context, made.queue, made.shaders),
+            None => {
+                let (device, context) = create_d3d11(adapter)?;
+                (device, context, None, Default::default())
             }
-            let device = device.unwrap();
-            let context = context.unwrap();
+        };
+        // SAFETY: `adapter` is a live DXGI adapter and `context` belongs to the live device.
+        unsafe {
             let multithread: ID3D11Multithread = context.cast()?;
             let _ = multithread.SetMultithreadProtected(true);
             let vendor = adapter.GetDesc1()?.VendorId;
@@ -410,7 +390,82 @@ impl Device {
                 display: std::sync::Arc::new(display),
                 vendor,
                 color,
+                _queue: queue,
+                shaders,
             })
+        }
+    }
+    /// A device that only converts, for work before the stream's display is asked about: `vendor`'s
+    /// GPU without a monitor.
+    pub(super) fn converting(
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        vendor: u32,
+        shaders: std::sync::Arc<crate::gpu_color::Shaders>,
+    ) -> Self {
+        Self {
+            device,
+            context,
+            output: None,
+            display: std::sync::Arc::new(Display {
+                device_id: String::new(),
+                display_name: String::new(),
+                friendly_name: String::new(),
+                width: 0,
+                height: 0,
+                x: 0,
+                y: 0,
+                primary: false,
+                adapter: String::new(),
+                adapter_index: 0,
+                output_index: 0,
+            }),
+            vendor,
+            color: None,
+            _queue: None,
+            shaders,
+        }
+    }
+}
+/// A D3D11 device on `adapter` with its immediate context.
+pub(super) fn create_d3d11(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    // A device or driver reset can still be settling when capture
+    // (re)opens: retry device-creation losses for about 2 s
+    // instead of failing the capture at once. Permanent errors
+    // (bad adapter, unsupported feature level) fail immediately.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut device: Option<ID3D11Device> = None;
+        let mut context: Option<ID3D11DeviceContext> = None;
+        // SAFETY: `adapter` is a live DXGI adapter and the out-parameters are live locals, read
+        // only after the call succeeded.
+        let created = unsafe {
+            D3D11CreateDevice(
+                adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        };
+        match created {
+            Ok(()) => {
+                return Ok((
+                    device.context("no D3D11 device")?,
+                    context.context("no D3D11 context")?,
+                ));
+            }
+            Err(error)
+                if device_create_retryable(error.code())
+                    && Instant::now() + Duration::from_millis(100) < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => return Err(error.into()),
         }
     }
 }

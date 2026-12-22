@@ -193,9 +193,11 @@ impl VideoFrameWarp {
 
     /// Releases GPU passes on capture generation reset so no dead
     /// `ID3D11Device` or capture texture survives `release_generation`,
-    /// while preserving `failed_on` and the off-thread learning worker.
+    /// while preserving the off-thread learning worker. `failed_on` goes too: it is the address
+    /// of a device this release lets go, and the next one can be made at the same address.
     pub(crate) fn reset(&mut self) {
         self.passes = None;
+        self.failed_on = None;
         self.mask_due = None;
     }
 
@@ -379,7 +381,8 @@ mod tests {
         };
         warp.reset();
         assert!(warp.passes.is_none());
-        assert_eq!(warp.failed_on, Some(0x1234));
+        // After a GPU reset the new device may sit at the lost one's address.
+        assert_eq!(warp.failed_on, None);
         assert!(warp.mask_due.is_none());
         assert!(warp.stopped);
         assert_eq!(warp.picture, Some(((1920, 1080), (1920, 1080))));

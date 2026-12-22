@@ -373,7 +373,8 @@ keyboard capture across main and external displays (PhysicalKeyboardCapture.java
 Nintendo Joy-Con Left+Right combining and Linux BTN_DPAD_* scan-code fallback
 (JoyConPairing.java, JoyConMapping.java, JoyConControllerSupport.java), password-encrypted
 full-client backup and SAF folder sync workflow (backup/BackupCrypto.java,
-ClientBackupManager.java, BackupSyncActivity.java), configurable Android home-screen PC
+ClientBackupManager.java, BackupSyncActivity.java, and the desktop's
+client/protocol/client/src/backup.rs, which writes the same envelope), configurable Android home-screen PC
 widgets (widget/PcWidgetProvider.java, WidgetConfigurationActivity.java), and embedded
 TLS-pinned host web console viewer (HostWebUiActivity.java, hardened to fail-closed X.509
 SHA-256 pinning) are adapted from or inspired by Moonlight V+ (commit 5840bab3, GPL-3.0).
@@ -782,6 +783,25 @@ and rust/drivers/rubylight-vgamepad/LICENSE-MIT:
   (from driver/src/driver.cpp and driver/VibeshineVhfGamepad.inf.in):
   rust/drivers/rubylight-vgamepad/driver/src/{lib,wdf,vhf,keepalive,device,entry}.rs and
   rust/drivers/rubylight-vgamepad/rubylight_vgamepad.inx.
+
+XInput pad that works without focus (rubylight-vgamepad and rubylight-vgamepad-proto)
+
+The pad that answers XInput itself (rust/drivers/rubylight-vgamepad-proto/src/xinput.rs and
+xinput/, rust/drivers/rubylight-vgamepad/driver/src/xinput.rs and xinput/,
+rust/windows/io/src/input/xinput_pad.rs) was written for Rubylight on 2026-12-22. No code was
+copied. The device interface class, its control codes, the layout and values of its requests
+and replies, and how Windows' libraries use them are facts documented by these projects, all
+used under the MIT License:
+- HIDMaestro (https://github.com/hifihedgehog/HIDMaestro, commit 5cf2311, docs/INTERNALS.md,
+  docs/design/signal-gate.md and driver/companion.c), Copyright (c) 2026 HIDMaestro
+  Contributors: the replies, the container ID rule and where Windows applies focus.
+- Punktfunk (https://github.com/punktfunk/punktfunk, commit f09a232,
+  packaging/windows/drivers/pf-xusb; MIT OR Apache-2.0), Copyright (c) 2026 unom - Enrico
+  Bühler: the same replies from a second UMDF driver, and one software device per pad.
+- Musa.Veil (https://github.com/MiroKaku/Musa.Veil, commit 491b3eb, Veil.System.Device.Xusb.h)
+  and XInputHooker (https://github.com/nefarius/XInputHooker, commit f31d644, XUSB.h,
+  Copyright (c) 2016 Benjamin Höglinger): the control codes and the request structures.
+HIDMaestro's and Punktfunk's MIT notices are in rust/THIRD_PARTY.md.
 
 Android Audio-to-Haptics, Razer Kishi Sensa HD Waveform Haptics, and In-Stream Microphone Switcher
 

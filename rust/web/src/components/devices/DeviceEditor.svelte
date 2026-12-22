@@ -3,7 +3,7 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
-  import BackgroundGameHint from '../BackgroundGameHint.svelte';
+  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
@@ -476,7 +476,9 @@
       <Field
         label="Virtual controller type"
         id="{uid}-gamepad"
-        hint="Controller model shown to games for this device. Choose Switch Pro for clients that do not report a controller type (such as Moonlight on Nintendo Switch)."
+        hint={draft.gamepad === 'xinput_x360'
+          ? 'Keeps working while another window is in front. Every open XInput game on this PC receives its input. Only XInput games see it. Requires the current gamepad driver; re-run Rubylight setup if unavailable.'
+          : 'Controller model shown to games for this device. Choose Switch Pro for clients that do not report a controller type (such as Moonlight on Nintendo Switch).'}
         error={gamepadUnknown ? `“${draft.gamepad}” is not a controller type, so the host ignores it. Choose one.` : undefined}
       >
         <select id="{uid}-gamepad" class="select" bind:value={draft.gamepad}>
@@ -548,6 +550,7 @@
       label="Stream in the background"
       hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
+      disabled={backgroundSwitchLocked(hostConfig, saved.background_stream, draft.background_stream)}
     />
     <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>

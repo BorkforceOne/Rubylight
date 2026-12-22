@@ -80,7 +80,9 @@ fn standard_chroma_is_left_sited_and_pyrowave_remains_center_sited() -> Result<(
 #[ignore = "requires D3D11 P010 conversion"]
 fn sdr_bt2020_gpu_matches_reference_primaries_and_transfer() -> Result<()> {
     let _com = ComGuard::new()?;
-    let gpu = Device::new("")?;
+    let mut gpu = Device::new("")?;
+    // On an SDR monitor 1.0 is white and 1.25 would stay unscaled.
+    gpu.forget_color();
     for (bgra, linear, expected) in [
         ([0, 0, 255, 255], [1.25, 0., 0.], [387_u16, 371, 769]),
         ([128, 128, 128, 255], [0.2698256; 3], [460, 512, 512]),

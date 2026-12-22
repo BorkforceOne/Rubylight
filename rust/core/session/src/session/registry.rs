@@ -458,6 +458,7 @@ mod tests {
             rtsp_encrypted: true,
             rtsp_counter: Default::default(),
             rtsp_received: Default::default(),
+            timeline: Default::default(),
             preparation: Default::default(),
             limiter_policy: Default::default(),
             vrr_requested: false,

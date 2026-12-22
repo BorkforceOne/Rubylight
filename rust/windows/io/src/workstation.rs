@@ -3,6 +3,7 @@
 //! child. Neither path enables Windows features or collects credentials.
 
 use anyhow::{Context, Result};
+use butterpollo_session::workstation::supervisor::RefusalStep;
 use serde::Serialize;
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -25,6 +26,7 @@ pub mod desktop;
 pub mod identity;
 pub mod microphone;
 pub mod rdp;
+pub mod refusal;
 pub mod supervisor;
 pub mod webauthn;
 
@@ -213,13 +215,19 @@ impl Inventory {
     pub fn check_child_parent(&self) -> Result<()> {
         anyhow::ensure!(
             self.child_sessions_enabled == Some(true),
-            "Windows child sessions are disabled or unavailable"
+            refusal::at(
+                RefusalStep::ChildSessionsOff,
+                "Windows child sessions are disabled or unavailable"
+            )
         );
         anyhow::ensure!(
             self.child_session_id_known
                 && self.child_session_id.is_none()
                 && self.sessions.len() == 1,
-            "the proof requires a single interactive console and no existing child"
+            refusal::at(
+                RefusalStep::ChildSlot,
+                "the proof requires a single interactive console and no existing child"
+            )
         );
         let parent = &self.sessions[0];
         anyhow::ensure!(
@@ -231,7 +239,10 @@ impl Inventory {
                 && parent.protocol_type == Some(PROTOCOL_CONSOLE)
                 && parent.connection_status == ConnectionStatus::Active
                 && parent.belongs_to_console_account == Some(true),
-            "run the proof from the signed-in, active physical console"
+            refusal::at(
+                RefusalStep::ConsoleSignIn,
+                "run the proof from the signed-in, active physical console"
+            )
         );
         Ok(())
     }
