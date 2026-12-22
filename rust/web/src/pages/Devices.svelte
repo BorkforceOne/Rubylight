@@ -120,12 +120,9 @@
       const result = await api.clients.list();
       const list = result.clients;
       if (id !== latestLoad) return;
-      if (knownDevices) {
-        for (const client of list) {
-          if (!knownDevices.has(client.uuid)) {
-            void refreshMetadata().catch(() => {});
-          }
-        }
+      const known = knownDevices;
+      if (known && (known.size !== list.length || list.some(client => !known.has(client.uuid)))) {
+        void refreshMetadata().catch(() => {});
       }
       knownDevices = new Set(list.map(client => client.uuid));
       clients = list;

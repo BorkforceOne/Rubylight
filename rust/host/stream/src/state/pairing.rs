@@ -64,14 +64,13 @@ impl OneTimePin {
     pub fn live(&self) -> bool {
         self.created.elapsed() < ONE_TIME_PIN_LIFETIME
     }
-    /// Whether it gives no more than a code with `permission` and `offer`.
-    fn within(&self, permission: Option<u32>, offer: Offer) -> bool {
-        let choice = |chosen: Option<u32>| {
-            chosen.unwrap_or(butterpollo_session::state::LATER_DEVICE_PERMISSION)
-        };
-        choice(self.permission) & !choice(permission) == 0
-            && self.offer.permission & !offer.permission == 0
-            && (offer.approve || !self.offer.approve)
+    /// Whether it gives no more than a code made now for `permission`. What it offered when it
+    /// was shown doesn't matter: a device paired since makes both give less.
+    fn within(&self, permission: Option<u32>) -> bool {
+        const VIEW: u32 = butterpollo_session::state::LATER_DEVICE_PERMISSION;
+        // Without a choice the device may get to approve others, never with Watch only.
+        (self.permission.is_some() || permission != Some(VIEW))
+            && self.permission.unwrap_or(VIEW) & !permission.unwrap_or(VIEW) == 0
     }
 }
 
@@ -82,15 +81,15 @@ impl OneTimePin {
 pub struct OneTimePins {
     pub qr: Option<OneTimePin>,
     pub typed: Option<OneTimePin>,
-    /// QR codes shown before `qr`, with fewer rights: their links may be on
-    /// their way to a device, and work until their own time ends.
+    /// QR codes shown before `qr`, for no more access than it: their links may
+    /// be on their way to a device, and work until their own time ends.
     pub earlier: Vec<OneTimePin>,
 }
 impl OneTimePins {
     /// The QR code for a device with `permission` and `offer`: the live one
     /// with just these while it has `reuse_left`, else one from `make`. A code's
-    /// rights never change, as its link may be sent already. One that gives more
-    /// than is asked for now is withdrawn, one that gives less keeps working.
+    /// rights never change, as its link may be sent already. One for more access
+    /// than is asked for now is withdrawn, any other keeps working.
     pub fn show_qr(
         &mut self,
         permission: Option<u32>,
@@ -106,7 +105,7 @@ impl OneTimePins {
             .position(|otp| otp.permission == permission && otp.offer == offer)
             .map(|at| codes.remove(at))
             .filter(|otp| otp.created.elapsed() + reuse_left <= ONE_TIME_PIN_LIFETIME);
-        codes.retain(|otp| otp.within(permission, offer));
+        codes.retain(|otp| otp.within(permission));
         self.earlier = codes;
         self.qr.insert(shown.unwrap_or_else(make))
     }
