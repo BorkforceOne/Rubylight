@@ -84,7 +84,7 @@ Not built yet: Android comes first, and the geometry and gestures are shared alr
 - **Rotation**: renderers that pre-rotate turn the lens rectangle by the same quarter turns.
 - **Frame Warp**: the lens uses the shift its picture is drawn with. Redraws between pictures draw both.
 - **Picture-in-picture**: the lens is hidden and returns with the other overlays.
-- **Screenshots**: the lens is left out. The renderer drops it for the capture and draws it again after.
+- **Screenshots**: the lens is left out. The renderer drops it for the capture and draws it again as soon as the picture is copied.
 - **Statistics overlay**: unchanged, and readable over the lens, whose view is empty between its border and buttons. GPU time includes the second draw.
 - **Local cursor**: stays at its true position. Inside the lens it is not enlarged and points at the unenlarged picture, because clicks there do not go through the lens.
 - **On-screen controls**: the lens is above them, so a touch on it never presses a button underneath. A keyboard opened later covers it. A press that began on a control stays with it.
@@ -108,6 +108,8 @@ Every finger and the mouse belong to whoever they were pressed on, until they li
 A cancelled gesture keeps what it has reached. Captured (relative) mouse input has no pointer and always goes to the PC.
 
 On Android the lens is a view of its own size above the stream and the on-screen controls. Android then splits a gesture by where each finger lands, so both can be used at once.
+
+Buttons need more, because Android sends each to the view under the pointer. `MagnifierButtons` keeps a button pressed on the lens, or while hovering over it, for the lens until it is let go, wherever that is, and asks which device pressed, not which tool: Android 14 reports a touchpad's click as a finger. It does the same for the keys that Android sends for a pen's buttons and a mouse's Back and Forward. A pen button still held as the pen touches down in the game is the game's from there.
 
 ## 8. Left out of the first version
 
