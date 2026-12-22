@@ -236,11 +236,10 @@ unsafe extern "C" fn initialize(
             // extent is below the picture with `NV_ENC_ERR_INVALID_PARAM`
             // (Rubylight #190).
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
-        } else if d.reject_map
-            && config.rcParams.qpMapMode != _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DISABLED
+        } else if (d.d3d12 && d.reject_d3d12_format == Some(p.bufferFormat))
+            || (d.reject_map
+                && config.rcParams.qpMapMode != _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DISABLED)
         {
-            _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
-        } else if d.d3d12 && d.reject_d3d12_format == Some(p.bufferFormat) {
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
         } else {
             SUCCESS

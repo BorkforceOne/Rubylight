@@ -39,7 +39,7 @@ pub struct EncoderStarts {
 }
 
 impl EncoderStarts {
-    pub(super) fn new(directory: PathBuf) -> Arc<Self> {
+    pub(crate) fn new(directory: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             directory,
             state: Mutex::default(),
