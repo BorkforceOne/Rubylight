@@ -272,6 +272,23 @@ pub(super) fn tidy_downloads(h: &Shared) {
     }
 }
 
+/// Setup's record of the last update, null without one that can be read. The service's
+/// rollback puts back the program's files only and does not mention the drivers: setup
+/// marks the record before it replaces them (`DRIVERS_STARTED` in rust/setup/src/update.rs).
+pub(super) fn last_install(profile: &std::path::Path) -> Value {
+    let mut record =
+        butterpollo_session::state::load_json(&profile.join("update-result.json"), Value::Null)
+            .unwrap_or(Value::Null);
+    if record["phase"] == "rolled_back"
+        && record["drivers_started"] == true
+        && let Some(error) = record["error"].as_str()
+    {
+        record["error"] = json!(format!("{error} {DRIVERS_MAY_BE_NEWER}"));
+    }
+    record
+}
+pub(super) const DRIVERS_MAY_BE_NEWER: &str = "The virtual display and gamepad drivers may already be the newer ones; the next update sets them up again.";
+
 pub(super) fn check_recovery(profile: &std::path::Path) -> Result<Value> {
     let record =
         butterpollo_session::state::load_json(&profile.join("update-result.json"), Value::Null)

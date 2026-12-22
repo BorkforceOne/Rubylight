@@ -546,9 +546,11 @@ class Filters(unittest.TestCase):
             wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
             desktop_steps = wf['jobs']['desktop']['steps']
             first = next(s for s in desktop_steps if s.get('name') in ('Test the desktop client', 'Test and lint the desktop client'))
-            # Clippy covers the workspace in one of the jobs.
-            self.assertIn('cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings',
-                          '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps']), wf_path)
+            # Clippy covers the workspace in one of the jobs: the C library apart, which has no std to unwind with.
+            runs = '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps'])
+            for command in ('cargo clippy --workspace --exclude rubylight-protocol-ffi --all-targets --keep-going',
+                            'CARGO_PROFILE_DEV_PANIC=abort cargo clippy -p rubylight-protocol-ffi --all-targets'):
+                self.assertIn(f'{command} --locked -- -D warnings', runs, wf_path)
             pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
@@ -945,7 +947,7 @@ class NightjarProfiles(unittest.TestCase):
                 for name, job in (workflow.get('jobs') or {}).items():
                     script = '\n'.join(str(step.get('run', '')) for step in job.get('steps', []))
                     # The five desktop crates together hold a program and tests that start it.
-                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace --all-targets)', script):
+                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace )', script):
                         env = {**(workflow.get('env') or {}), **(job.get('env') or {})}
                         found.append(f'{folder}/{path.name} {name}')
                         with self.subTest(job=found[-1]):
@@ -971,6 +973,14 @@ class NightjarPlayWorkflow(unittest.TestCase):
         self.assertIn("!github.event.release.prerelease", upload_if)
         self.assertIn("!contains(inputs.tag, '-')", upload_if)
         self.assertIn("'-rc.'", upload_if)
+
+        # Production only takes a beta release, by hand.
+        self.assertTrue({'promote', 'withdraw_production'} <= set(play_on['workflow_dispatch']['inputs']))
+        self.assertTrue(play['jobs']['upload']['env']['TRACK'].endswith("|| 'beta' }}"))
+        steps = {step.get('name'): step for step in play['jobs']['upload']['steps']}
+        self.assertIn('^(internal|alpha|beta)$', steps['Check auto-upload and service account']['run'])
+        self.assertIn("env.NO_UPLOAD != 'true'", steps['Upload to Google Play']['if'])
+        self.assertIn('--promote', steps['Promote beta to production']['run'])
 
         release_job = release['jobs']['release']
         self.assertIn('published', release_job['outputs'])
@@ -1657,6 +1667,13 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertEqual(re.findall(r'profile\.release\.[^\s\'"]*codegen-units=\d+', build),
                          ['profile.release.package.$($own.name).codegen-units=16'])
 
+    def test_a_mac_run_by_hand_tests_an_intel_mac_too(self):
+        for path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml'):
+            mac = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))
+            self.assertIs(mac.get('on', mac.get(True))['workflow_dispatch']['inputs']['include_intel']['default'], True, path)
+            runner = mac['jobs']['desktop']['strategy']['matrix']['runner']
+            self.assertRegex(runner, r"inputs\.include_intel\)? && '\[\"macos-26\",\"macos-15-intel\"\]'", path)
+
     def test_macos_universal_runs_in_parallel_and_uses_distinct_media_caches(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release-apple.yml').read_text(encoding='utf-8'))
         release_caches = [s['with'] for s in release['jobs']['mac']['steps']
@@ -1670,7 +1687,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertNotIn('--pyrowave-metal', desktop)
             runs = '\n'.join(s.get('run', '') for s in universal['steps'])
             # The plain bundle is built once per architecture: for Apple silicon here, where its dependencies
-            # are compiled anyway, for Intel in the optional native job. Last, as it replaces the Metal bundle.
+            # are compiled anyway, for Intel in the job on an Intel Mac. Last, as it replaces the Metal bundle.
             plain = [s for s in jobs['desktop']['steps'] if 'package-macos.py --debug\n' in s.get('run', '')]
             self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
             self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)

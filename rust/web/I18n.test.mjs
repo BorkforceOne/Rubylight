@@ -71,6 +71,8 @@ test('names, identifiers, paths and what a person typed are no texts', () => {
   const app = transform(readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8'), { file: 'App.svelte', runtime: './lib/i18n' });
   assert.match(app.code, /return 'Settings';/);
   assert.match(app.code, /return 'Overview';/);
+  // The words on the screen pad's buttons are names; "View" is a command elsewhere.
+  assert.deepEqual(step("<script>const MIDDLE = [{ button: 8, name: 'View' }, { button: 16, name: 'Guide' }, { button: 9, name: 'Menu' }];</script>", 'play/PlayScreenPad.svelte').keys, []);
 });
 
 test('a word before a name, a button and a snippet stay inside their sentence', () => {
@@ -212,6 +214,16 @@ test('sentences are read from Rust without comments, logs and tests', () => {
     #[cfg(test)] mod tests { const A: &str = "A test is no message."; }`;
   assert.deepEqual(sentences(rust).map(({ key }) => key), ['The file {path} is too large: {value}']);
   assert.ok(hostTexts().length > 500);
+});
+
+test('what the co-op helper, Battle.net, the tips and the graphics card check answer is found', () => {
+  const said = new Set(hostTexts().map(({ key }) => key));
+  for (const key of [
+    "Player {value}'s game window is not open", 'This Battle.net product is not recognized. Add it manually.', 'There is nothing to undo.',
+    'The check is already running.', 'This proposal is no longer open.',
+  ]) assert.ok(said.has(key), key);
+  // Names of games and the check's report stay as they are.
+  for (const key of ['Overwatch', 'World of Warcraft', 'You stopped it.']) assert.ok(!said.has(key), key);
 });
 
 test('every text has a name of its own, the same in the build and on the page', async () => {

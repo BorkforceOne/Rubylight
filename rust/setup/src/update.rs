@@ -56,11 +56,7 @@ pub fn run(
     let saved = Backup::create(&install, &backup, &paths).and_then(|saved| {
         // From here files change. If this setup cannot finish, setup or
         // the service rolls back from this backup the next time it starts.
-        write_record(
-            &result,
-            &json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installing","error":null,
-                    "backup":backup,"install":install}),
-        )?;
+        write_record(&result, &installing(&backup, &install))?;
         Ok(saved)
     });
     let saved = match saved {
@@ -81,7 +77,7 @@ pub fn run(
         || -> Result<()> {
             progress.set("Installing the update…");
             replace_package(&staged, &install, &entries)?;
-            before_start();
+            set_up_drivers(&result, &backup, &install, before_start)?;
             progress.set("Checking that Rubylight starts…");
             if start {
                 if system::start_service_unless_disabled(service)? {
@@ -128,23 +124,13 @@ pub fn run(
             error,
             recovery: rollback,
         }) => {
-            let message = match &rollback {
-                Ok(()) => format!("Update failed; the previous version was restored. {error:#}"),
-                Err(rollback) => format!(
-                    "Update failed: {error:#}. Recovery failed: {rollback:#}. Backup: {}",
-                    backup.display()
-                ),
-            };
-            let phase = if rollback.is_ok() {
-                "rolled_back"
-            } else {
-                "recovery_failed"
-            };
-            if let Err(record_error) = write_record(
-                &result,
-                &json!({"version":env!("CARGO_PKG_VERSION"),"phase":phase,"error":message,
-                        "backup":backup,"install":install}),
-            ) {
+            // Still the one from before the failure.
+            let unfinished = std::fs::read(&result)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_else(|| installing(&backup, &install));
+            let (message, record) = failed_record(unfinished, &error, &rollback, &backup);
+            if let Err(record_error) = write_record(&result, &record) {
                 line(format!(
                     "the update outcome could not be written: {record_error:#}"
                 ));
@@ -153,6 +139,69 @@ pub fn run(
             bail!("{message}")
         }
     }
+}
+
+/// The record once files change: from it setup or the service rolls back.
+fn installing(backup: &Path, install: &Path) -> serde_json::Value {
+    json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installing","error":null,
+            "backup":backup,"install":install})
+}
+/// In the record from when setup begins to replace the drivers. A rollback puts back
+/// only the program's files. The service's own leaves this mark, and the host adds what
+/// it means (`last_install` in rust/host/stream/src/updater/download.rs); setup's says
+/// [`DRIVERS_MAY_BE_NEWER`] itself.
+const DRIVERS_STARTED: &str = "drivers_started";
+const DRIVERS_MAY_BE_NEWER: &str = "The virtual display and gamepad drivers may already be the newer ones; the next update sets them up again.";
+/// Runs `drivers`, which replaces them, once the record says so.
+fn set_up_drivers(
+    result: &Path,
+    backup: &Path,
+    install: &Path,
+    drivers: &mut dyn FnMut(),
+) -> Result<()> {
+    let mut record = installing(backup, install);
+    record[DRIVERS_STARTED] = json!(true);
+    write_record(result, &record)?;
+    drivers();
+    Ok(())
+}
+/// What a finished rollback of `record` says about the drivers, in place of its mark.
+fn take_drivers_note(record: &mut serde_json::Value) -> String {
+    let started = record
+        .as_object_mut()
+        .and_then(|record| record.remove(DRIVERS_STARTED));
+    if started == Some(json!(true)) {
+        format!(" {DRIVERS_MAY_BE_NEWER}")
+    } else {
+        String::new()
+    }
+}
+/// What a failed update tells, and `record` with it.
+fn failed_record(
+    mut record: serde_json::Value,
+    error: &anyhow::Error,
+    rollback: &Result<()>,
+    backup: &Path,
+) -> (String, serde_json::Value) {
+    let (phase, message) = match rollback {
+        Ok(()) => {
+            let drivers = take_drivers_note(&mut record);
+            (
+                "rolled_back",
+                format!("Update failed; the previous version was restored.{drivers} {error:#}"),
+            )
+        }
+        Err(rollback) => (
+            "recovery_failed",
+            format!(
+                "Update failed: {error:#}. Recovery failed: {rollback:#}. Backup: {}",
+                backup.display()
+            ),
+        ),
+    };
+    record["phase"] = json!(phase);
+    record["error"] = json!(message);
+    (message, record)
 }
 
 struct Prepared {
@@ -710,7 +759,10 @@ fn recover_locked_for(result: &Path, expected_install: Option<&Path>) -> Result<
     let (phase, message) = match &restored {
         Ok(()) => (
             "rolled_back",
-            "The update did not finish; the previous version was restored.".to_owned(),
+            format!(
+                "The update did not finish; the previous version was restored.{}",
+                take_drivers_note(&mut record)
+            ),
         ),
         Err(error) => (
             "recovery_failed",

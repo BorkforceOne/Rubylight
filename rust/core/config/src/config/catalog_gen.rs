@@ -403,6 +403,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("wan_encryption_mode must be between 0 and 2");
     }
+    if changed("mcp_troubleshooting_enabled")
+        && parse_boolean(&next.values["mcp_troubleshooting_enabled"]).is_none()
+    {
+        bail!("mcp_troubleshooting_enabled must be true or false");
+    }
     if changed("mcp_computer_use_enabled")
         && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
     {
@@ -706,6 +711,10 @@ impl Config {
                 UpdatesMode::TellMe
             }
         }
+    }
+    /// Stream tips on the console's start page (`stream_tips`, on unless turned off).
+    pub fn stream_tips(&self) -> bool {
+        self.boolean("stream_tips", true)
     }
     /// Physical monitor privacy curtain mode: `off` (default), `blank`, or `poster`.
     pub fn privacy_curtain_mode(&self) -> PrivacyCurtainMode {

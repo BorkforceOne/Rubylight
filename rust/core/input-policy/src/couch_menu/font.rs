@@ -279,8 +279,9 @@ mod tests {
             let style = Type::new(weight, 40.);
             let mut pixels = Vec::new();
             style.draw("H", [10., 50.], |x, y, c| pixels.push((x, y, c)));
-            // Cap height is 0.7 em: 28 rows that end on the baseline.
-            let rows = pixels.iter().map(|p| p.1);
+            // Cap height is 0.7 em: 28 rows that end on the baseline. Bold's H stands
+            // a thousandth of an em taller, a trace in the row above.
+            let rows = pixels.iter().filter(|p| p.2 > 0.1).map(|p| p.1);
             assert_eq!(rows.clone().min(), Some(22), "{weight:?}");
             assert_eq!(rows.max(), Some(49), "{weight:?}");
             assert!(pixels.iter().any(|p| p.2 > 0.99), "{weight:?}: solid stems");

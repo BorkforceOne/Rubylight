@@ -136,7 +136,7 @@ pub(crate) fn warm(gpu: &Device, ten_bit: bool, limit: Duration) -> Result<Warme
 }
 
 /// Waits until the GPU has done what `gpu`'s context was given.
-fn finished(gpu: &Device, limit: Duration) -> Result<()> {
+pub(crate) fn finished(gpu: &Device, limit: Duration) -> Result<()> {
     let deadline = Instant::now() + limit;
     // SAFETY: the query is made on and read through the live device and context, and `done` is a
     // live BOOL of the size passed.

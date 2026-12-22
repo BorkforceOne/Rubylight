@@ -1,4 +1,4 @@
-import contextlib, functools, io, json, os, pathlib, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, functools, io, json, os, pathlib, re, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -14,6 +14,21 @@ def checks(*paths, platform='win32'):
 
 
 class Plan(unittest.TestCase):
+    def test_a_check_made_elsewhere_stays_in_the_list_as_skipped(self):
+        def dry_run(*elsewhere):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                dev.main(['check', '--dry-run', '--elsewhere', *elsewhere, '--paths', 'client/scripts', 'tools/i18n.py'])
+            return out.getvalue()
+        shown = dry_run('i18n')
+        self.assertRegex(shown, r'i18n +SKIP +made by another run of this commit')
+        self.assertRegex(shown, r'client-scripts +run ')
+        with self.assertRaises(SystemExit):
+            dry_run('i18n', 'nothing-of-that-name')
+        every = re.findall(r'(?m)^  (\S+) +(?:run|SKIP) ', shown)
+        with self.assertRaises(SystemExit):
+            dry_run(*every)
+
     def test_selecting_a_directory_includes_new_files_and_skips_ignored_build_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp).resolve()
@@ -897,6 +912,11 @@ class Execution(unittest.TestCase):
                                          pathlib.Path(directory) / 'check.log', pathlib.Path(directory)))
             self.assertEqual(run.call_count, 1)
             self.assertIn('--locked', run.call_args.args[0])
+            # Before a push both are wanted: round 3 of 8.0.3 reached GitHub with five lint errors nobody had seen.
+            run.reset_mock()
+            self.assertFalse(dev.execute(dev.Check('client', 'client', ['nightjar-desktop']), ROOT,
+                                         pathlib.Path(directory) / 'check.log', pathlib.Path(directory), local=True))
+            self.assertIn('clippy', run.call_args.args[0])
 
     def test_run_logs_and_summaries_are_unique_and_fail_fast_is_optional(self):
         with tempfile.TemporaryDirectory() as directory:
