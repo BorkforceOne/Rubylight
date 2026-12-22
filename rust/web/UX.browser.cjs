@@ -689,7 +689,7 @@ test('an update that setup refused shows setup\'s reason once', async t => {
   await shown.waitFor();
   assert.equal(await shown.count(), 1);
   assert.equal(await shown.getAttribute('role'), 'alert');
-  assert.equal(await panel.getByText(/did not report completion/).count(), 0);
+  assert.equal(await panel.getByText(/did not report that it finished/).count(), 0);
   // After the host restarts, the record alone says it.
   state = { ...state, phase: 'idle', error: null };
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
