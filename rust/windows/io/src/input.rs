@@ -32,6 +32,7 @@ mod gamepad_backend;
 mod gamepad_thread;
 mod gamepads;
 mod keyboard_mouse;
+mod private_pad;
 mod steam_deck_pad;
 mod switch2_pad;
 mod touch_pen;
@@ -58,11 +59,14 @@ pub use gamepads::{Gamepads, open_interface};
 use keyboard_mouse::{
     EXPLICIT_EXTENDED_KEY, inject, is_modifier, keyboard_identity, mapped_keyboard_identity,
 };
+pub use private_pad::PrivatePads;
+pub(crate) use private_pad::{XUSB, owner as pad_owner};
 use touch_pen::{inject_pointer, refresh_due};
 pub use usbip_pad::UsbipDriver;
 pub use usbip_pad::invalidate_usbip_cache;
 pub(crate) use usbip_pad::usbip_exe;
 pub(crate) use virtual_hid::recover_mouse_keys;
+pub(crate) use xinput_pad::interfaces as device_interfaces;
 
 static HELD: std::sync::Mutex<BTreeMap<(bool, u32), usize>> =
     std::sync::Mutex::new(BTreeMap::new());

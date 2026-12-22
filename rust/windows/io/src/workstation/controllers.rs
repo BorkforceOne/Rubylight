@@ -1,13 +1,17 @@
 //! Read-only game controller checks for the calling Windows session.
-//! No input registration, device opens, reports, buttons or vibration.
-//! Only a background game's worker reads its one private pad once, to prove
-//! that the pad arrives there ([`only_pad`]).
+//! No input registration, reports, buttons or vibration, and no device is
+//! opened but Rubylight's own pads, to ask whose they are. Only a background
+//! game's worker reads its one private pad once, to prove that the pad
+//! arrives there ([`only_pad`]).
 //! Raw handles and device paths stay private to the observing worker.
 
 mod watch;
 pub use watch::{ControllerWatch, WorkerDevices};
 
-use crate::process::current_session;
+use crate::{
+    input::{XUSB, device_interfaces, pad_owner},
+    process::current_session,
+};
 use std::collections::BTreeMap;
 use windows::{
     Win32::{
@@ -36,7 +40,7 @@ use windows::{
 };
 
 pub use butterpollo_session::workstation::game::controllers::Exposure;
-use butterpollo_session::workstation::game::pad::State;
+use butterpollo_session::workstation::game::{controllers::Owner, pad::State};
 
 #[derive(PartialEq, Eq)]
 struct Collection {
@@ -50,6 +54,8 @@ struct Snapshot {
     session: u32,
     slots: u8,
     collections: BTreeMap<Vec<u16>, Collection>,
+    /// Whose each XInput device is, for a session that has a private pad.
+    pads: Option<BTreeMap<Vec<u16>, Owner>>,
 }
 
 pub fn observe() -> Exposure {
@@ -95,12 +101,29 @@ fn stable(
 
 impl Snapshot {
     fn exposure(&self) -> Exposure {
-        Exposure::classify(
-            self.session,
-            self.collections.values().map(|device| device.owner),
-            self.slots != 0,
-        )
+        let collections = self.collections.values().map(|device| device.owner);
+        match &self.pads {
+            None => Exposure::classify(self.session, collections, self.slots != 0),
+            Some(pads) => Exposure::with_private_pad(
+                self.session,
+                collections,
+                pads.values().copied(),
+                self.slots.count_ones() as usize,
+            ),
+        }
     }
+}
+
+/// [`sample`] for the session of a game that has a pad of its own.
+fn sample_with_pads() -> Option<Snapshot> {
+    let pads = device_interfaces(&XUSB, None)?
+        .into_iter()
+        .map(|path| pad_owner(&path).map(|owner| (path, owner)))
+        .collect::<Option<_>>()?;
+    Some(Snapshot {
+        pads: Some(pads),
+        ..sample()?
+    })
 }
 
 fn sample() -> Option<Snapshot> {
@@ -175,6 +198,7 @@ fn sample() -> Option<Snapshot> {
         session,
         slots,
         collections,
+        pads: None,
     })
 }
 
@@ -286,6 +310,42 @@ mod tests {
                     owner: Some(2),
                 },
             )]),
+            pads: None,
+        }
+    }
+
+    /// The session of a game with its own pad, and one of the PC's it can't open.
+    pub(super) fn sample_with_pad() -> Snapshot {
+        Snapshot {
+            session: 2,
+            slots: 1,
+            collections: BTreeMap::new(),
+            pads: Some(BTreeMap::from([
+                (vec![1, 0], Owner::Session(2)),
+                (vec![2, 0], Owner::Hidden),
+            ])),
+        }
+    }
+
+    #[test]
+    fn a_private_pad_is_told_from_every_other_one() {
+        assert_eq!(sample_with_pad().exposure(), Exposure::SessionScoped);
+        let without_asking = Snapshot {
+            pads: None,
+            ..sample_with_pad()
+        };
+        assert_eq!(without_asking.exposure(), Exposure::UnmappedXinput);
+        for (owner, refused) in [
+            (Owner::Foreign, Exposure::UnmappedXinput),
+            (Owner::Session(1), Exposure::OtherSession),
+        ] {
+            let mut other = sample_with_pad();
+            other.pads.as_mut().unwrap().insert(vec![3, 0], owner);
+            assert_eq!(other.exposure(), refused);
+            assert!(matches!(
+                stable(|| Some(sample_with_pad()), || Some(other)),
+                Err(Exposure::Changed)
+            ));
         }
     }
 

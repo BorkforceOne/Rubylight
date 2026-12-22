@@ -124,4 +124,11 @@ If the message says that Windows could not sign in to the child session, save yo
 If a check stays blocked, record the check name and the message beside it. If the host log contains a `Workstation helper refused command` entry with `stage="open_err"`, include its `role` and `reason` with your report. For example, `owner_sign_in` means that Windows could not sign in to the child session, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
 
 **Does background gaming use Workstation Mode?**
-Not in this version. To let a device play a game while someone else uses the PC, choose **Co-op helper** under **Settings → Games → Play together → Background game mode**; it works with the games the helper supports, with controllers only ([background streams](nucleus-coop.md#background-streams)). With **Workstation**, the default, these games stay closed, whether Workstation Mode is on or not: Rubylight can't keep a game's sound and controllers separate from the PC's own yet.
+Only if you turn it on. **Games in the background**, under **Workstations → Set up → Port, sound and view**, lets a device play a game in a Windows session of its own while someone else uses the PC. It is off by default and needs **Isolated audio playback** and Rubylight's gamepad driver. Then turn on **Stream in the background** for the device or the game ([background streaming](configuration.md#background-streaming)).
+
+- One device plays at a time, with one controller and stereo sound. Workstation Mode and a background game can't run at the same time.
+- The game stays closed while a controller is connected to the PC. Connecting or removing a controller, mouse or keyboard at the PC ends it, and so does a change of the PC's sound devices. Progress the game has not saved is lost.
+- The device gets the game's picture, sound and controller only. It can't reach the PC's clipboard, desktop or other programs.
+- **Workstations** in the console shows who plays, and **End game** closes the game. If the console says that a game doesn't close, save your work and sign out of Windows on the PC.
+
+Without that switch these games stay closed. For games it supports you can choose **Co-op helper** under **Settings → Games → Play together → Background game mode** instead ([background streams](nucleus-coop.md#background-streams)).
