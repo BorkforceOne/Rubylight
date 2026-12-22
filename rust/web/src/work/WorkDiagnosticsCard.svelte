@@ -171,7 +171,6 @@
     max-height: calc(100dvh - var(--bar-height) - var(--space-6));
     overflow-y: auto;
     padding: var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
     color: var(--ink);
@@ -196,7 +195,7 @@
   .close-btn {
     display: grid;
     place-items: center;
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel-raised);
     color: var(--ink);
@@ -215,15 +214,12 @@
     display: grid;
     gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--sunken);
   }
   .stat-box dt {
     font-size: var(--text-xs);
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: var(--tracking-label);
   }
   .stat-box dd {
     margin: 0;
@@ -254,7 +250,6 @@
     display: grid;
     gap: var(--space-1);
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
   }

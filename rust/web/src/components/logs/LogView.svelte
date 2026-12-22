@@ -275,7 +275,7 @@
   .viewer {
     overflow: auto;
     background: var(--panel);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-lg);
     font-family: var(--mono);
     font-size: var(--text-xs);

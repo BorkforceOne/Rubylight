@@ -933,7 +933,6 @@
     border-color: var(--accent-line);
   }
   .tool-btn.warn-outline {
-    border-color: var(--warn-line);
     background: var(--warn-soft);
     color: var(--warn);
   }
@@ -983,8 +982,6 @@
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     color: var(--muted);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .overflow-btn,
   .overflow-select {

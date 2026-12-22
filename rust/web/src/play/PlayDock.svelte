@@ -411,8 +411,6 @@
     color: var(--media-accent-text);
     font-size: 0.65em;
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   h2 {
     margin: 0;
@@ -500,8 +498,6 @@
     color: var(--media-idle);
     font-size: 0.7em;
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .codec-pills {
     display: flex;

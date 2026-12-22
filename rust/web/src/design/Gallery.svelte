@@ -299,7 +299,6 @@
     place-items: center;
     min-height: 72px;
     padding: var(--space-2);
-    border: 1px solid var(--line);
     background: var(--sunken);
   }
   .plane {

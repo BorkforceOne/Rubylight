@@ -51,8 +51,6 @@
     color: var(--media-accent-text);
     font-size: 0.7em;
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   h1 {
     margin: 0 0 0.7em;

@@ -74,8 +74,6 @@
     color: var(--media-ink-2);
     font-size: 0.75em;
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   h2 {
     margin: 0;

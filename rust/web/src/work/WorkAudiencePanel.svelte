@@ -105,7 +105,6 @@
     align-content: start;
     width: min(24rem, 100%);
     padding: var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
     color: var(--ink);
@@ -131,7 +130,7 @@
   .close-btn {
     display: grid;
     place-items: center;
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel-raised);
     color: var(--ink);
@@ -146,8 +145,6 @@
   }
   h3 {
     font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: var(--tracking-label);
     color: var(--muted);
   }
   .empty {
@@ -168,7 +165,6 @@
     justify-content: space-between;
     gap: var(--space-2);
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
   }

@@ -266,7 +266,6 @@
     gap: var(--space-5);
     width: min(38rem, 100%);
     padding: var(--space-6);
-    border: 1px solid var(--line);
     border-radius: var(--radius-xl);
     background: var(--panel);
     background-image: var(--wash-accent);
@@ -318,7 +317,6 @@
   }
   .recovery-step {
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     color: var(--ink);
@@ -376,7 +374,6 @@
     display: grid;
     gap: var(--space-1);
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     cursor: pointer;
@@ -391,7 +388,7 @@
   .role-choice.selected {
     border-color: var(--accent);
     background: var(--accent-soft);
-    box-shadow: var(--ring-accent);
+    box-shadow: var(--ring-selected);
   }
   @media (max-width: 520px) {
     .auth-card {

@@ -87,7 +87,6 @@
   .forgot code {
     display: block;
     padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--sunken);
     color: var(--ink);

@@ -45,7 +45,7 @@
   }
   code {
     padding: 1px var(--space-1-5);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-xs);
     background: var(--panel);
     white-space: normal;

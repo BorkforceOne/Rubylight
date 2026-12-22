@@ -32,8 +32,6 @@
     color: var(--media-warn);
     font-size: 0.7em;
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   h1 {
     margin: 0;

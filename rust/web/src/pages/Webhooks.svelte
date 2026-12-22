@@ -281,7 +281,7 @@
   }
   code {
     padding: 1px var(--space-1-5);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-xs);
     background: var(--panel);
     white-space: normal;
@@ -315,7 +315,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-4);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   li:last-child {
@@ -323,9 +323,6 @@
   }
   /* Rows line up with the panel title, which moves in on phones. */
   @media (max-width: 520px) {
-    li {
-      padding-inline: var(--space-4);
-    }
     .pad {
       margin-inline: var(--space-4);
     }

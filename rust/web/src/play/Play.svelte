@@ -1147,8 +1147,6 @@
   .chip-label {
     color: var(--media-idle);
     font-size: 0.8em;
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .chip:focus {
     outline: 4px solid var(--media-focus);

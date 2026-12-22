@@ -448,7 +448,6 @@
     max-height: calc(100dvh - var(--bar-height) - var(--space-6));
     overflow-y: auto;
     padding: var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--panel);
     color: var(--ink);
@@ -485,7 +484,7 @@
     display: grid;
     place-items: center;
     flex: none;
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel-raised);
     color: var(--ink);
@@ -504,8 +503,6 @@
   }
   h3 {
     font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: var(--tracking-label);
     color: var(--muted);
   }
   .btn-row {
@@ -550,7 +547,6 @@
     display: grid;
     gap: var(--space-2);
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
   }
@@ -569,7 +565,7 @@
     max-height: 140px;
     overflow: auto;
     padding: var(--space-2);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel);
     font-family: var(--mono);
@@ -582,7 +578,7 @@
     max-width: 100%;
     max-height: 180px;
     object-fit: contain;
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel);
   }

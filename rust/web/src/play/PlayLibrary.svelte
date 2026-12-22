@@ -94,8 +94,6 @@
     color: var(--media-idle);
     font-size: 0.75em;
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .state.running {
     color: var(--media-ok);

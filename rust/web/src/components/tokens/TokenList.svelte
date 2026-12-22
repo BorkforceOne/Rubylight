@@ -92,7 +92,7 @@
 
 <style>
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   ul {
     list-style: none;
@@ -105,7 +105,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-4);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   li:last-child {
@@ -147,11 +147,4 @@
     color: var(--ink);
   }
   /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
-  @media (max-width: 520px) {
-    li,
-    .pad {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
-    }
-  }
 </style>

@@ -2938,7 +2938,6 @@
   .notice-close {
     min-height: var(--control-height);
     padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--sunken);
     color: var(--ink);
