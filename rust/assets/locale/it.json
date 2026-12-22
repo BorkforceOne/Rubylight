@@ -1524,6 +1524,6 @@
     "loss": "Sono andate perse immagini in {lost} degli ultimi {streams} stream a {rate} verso {device}.",
     "missed": "{rate} non ha dato i risultati attesi su {device}. Tornare a {before}?",
     "source": "Misurato da questo PC in base a quanto segnalato dal dispositivo. Non è stato inviato nulla.",
-    "promise": "La modifica limita il bitrate per {device} dal prossimo stream. Dopo altri tre stream Rubylight verifica se è servita."
+    "promise": "La modifica limita il bitrate per {device} dal prossimo stream. Dopo qualche altra serata Rubylight verifica se è servita."
   }
 }

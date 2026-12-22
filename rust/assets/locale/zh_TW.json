@@ -1524,6 +1524,6 @@
     "loss": "最近 {streams} 次以 {rate} 串流到 {device} 時，有 {lost} 次遺失了畫面。",
     "missed": "{rate} 在 {device} 上未達到預期效果。要恢復為 {before} 嗎？",
     "source": "由此電腦根據裝置回報的資料測得。未向任何地方傳送資料。",
-    "promise": "此變更將從下次串流起限制 {device} 的位元率。再串流三次後，Rubylight 會檢查是否有幫助。"
+    "promise": "此變更將從下次串流起限制 {device} 的位元率。再玩幾個晚上後，Rubylight 會檢查是否有幫助。"
   }
 }

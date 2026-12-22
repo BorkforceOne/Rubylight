@@ -34,10 +34,10 @@ The console follows Windows' light or dark theme, or the one you choose. **Ctrl+
 When a device keeps losing pictures at its bitrate, **Home** shows one card after a stream: "Pictures were lost in 4 of the last 5 streams at 80 Mbps to Living room TV." It never appears while a device streams, and nothing changes unless you choose it.
 
 - **Try 55 Mbps** sets that bitrate as the limit of this one device (`max_bitrate` in its settings) from its next stream. **Undo** puts back exactly what the device had before. If you changed the limit yourself in the meantime, yours stays.
-- After three more streams, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
+- After four more evenings, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
 - **Not now** asks again in two weeks at the earliest. **Why?** shows the numbers and has **Never suggest this again**.
 
-A tip needs at least four streams of five minutes or more, three of them with lost pictures. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.2 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
+A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.2 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
 
 The measurements and your answers stay on this PC in `stream-tips.json`, without device names. If that file is lost, the tips start over; a limit you accepted stays in the device's settings. **All settings → This PC › Stream tips** (`stream_tips`) turns the tips off and deletes the file.
 

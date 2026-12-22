@@ -59,10 +59,15 @@ impl Tv {
         h.stream_tips.flush();
     }
 
-    /// The tip after four streams that lost pictures.
+    /// The tip after four evenings that lost pictures.
     fn tip(&self) -> Tip {
-        for days_ago in (0..4).rev() {
-            self.stream(days_ago, Some(90));
+        self.tip_since(0)
+    }
+
+    /// [`Self::tip`], with the last of the evenings `days_ago`.
+    fn tip_since(&self, days_ago: u64) -> Tip {
+        for evening in (0..4).rev() {
+            self.stream(days_ago + evening, Some(90));
         }
         view(&self.f.host).tip.unwrap()
     }
@@ -141,12 +146,17 @@ fn undo_refuses_after_a_newer_change_and_leaves_it() {
 fn a_change_that_did_not_help_offers_the_way_back() {
     let tv = Tv::new();
     let h = &tv.f.host;
-    let tip = tv.tip();
+    let tip = tv.tip_since(6);
     answer(h, &tip.id, Answer::Accept).unwrap();
-    // Streams that ended after the answer; the book takes none from the future.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    for _ in 0..3 {
-        tv.stream(0, Some(120));
+    // The answer was five days ago: four evenings judge a change, and none is in the future.
+    {
+        let mut tips = lock(&h.stream_tips.tips);
+        let mut saved = serde_json::to_value(&*tips).unwrap();
+        saved["book"]["trial"]["started"] = json!(now() - 5 * DAY);
+        *tips = Tips::parse(&serde_json::to_vec(&saved).unwrap());
+    }
+    for days_ago in (0..4).rev() {
+        tv.stream(days_ago, Some(120));
     }
     let back = view(h).tip.unwrap();
     assert!(back.missed);

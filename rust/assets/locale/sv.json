@@ -1524,6 +1524,6 @@
     "loss": "Bilder gick förlorade i {lost} av de senaste {streams} strömmarna med {rate} till {device}.",
     "missed": "{rate} gav inte det väntade resultatet på {device}. Gå tillbaka till {before}?",
     "source": "Uppmätt av den här datorn utifrån det enheten rapporterade. Inget har skickats någonstans.",
-    "promise": "Ändringen begränsar bithastigheten för {device} från nästa ström. Efter ytterligare tre strömmar kontrollerar Rubylight om den hjälpte."
+    "promise": "Ändringen begränsar bithastigheten för {device} från nästa ström. Efter ytterligare några kvällar kontrollerar Rubylight om den hjälpte."
   }
 }

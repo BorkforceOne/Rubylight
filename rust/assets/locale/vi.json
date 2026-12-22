@@ -1524,6 +1524,6 @@
     "loss": "Hình ảnh bị mất trong {lost} trên {streams} lần stream gần nhất ở {rate} tới {device}.",
     "missed": "{rate} không mang lại kết quả như mong đợi trên {device}. Quay lại {before}?",
     "source": "PC này đo dựa trên những gì thiết bị báo về. Không có gì được gửi đi.",
-    "promise": "Thay đổi này giới hạn bitrate cho {device} từ lần stream tiếp theo. Sau ba lần stream nữa, Rubylight kiểm tra xem nó có giúp ích không."
+    "promise": "Thay đổi này giới hạn bitrate cho {device} từ lần stream tiếp theo. Sau vài buổi tối nữa, Rubylight kiểm tra xem nó có giúp ích không."
   }
 }

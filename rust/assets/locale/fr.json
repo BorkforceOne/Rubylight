@@ -1524,6 +1524,6 @@
     "loss": "Des images ont été perdues dans {lost} des {streams} derniers streams à {rate} vers {device}.",
     "missed": "{rate} n’a pas apporté ce qui était attendu sur {device}. Revenir à {before} ?",
     "source": "Mesuré par ce PC d’après ce que l’appareil a signalé. Rien n’a été envoyé.",
-    "promise": "Le changement limite le débit pour {device} dès le prochain stream. Après trois autres streams, Rubylight vérifie s’il a aidé."
+    "promise": "Le changement limite le débit pour {device} dès le prochain stream. Après quelques soirées de plus, Rubylight vérifie s’il a aidé."
   }
 }

@@ -1524,6 +1524,6 @@
     "loss": "V {lost} z posledních {streams} streamů s {rate} se ztrácely snímky. Zařízení: {device}.",
     "missed": "{rate} nepřineslo očekávaný výsledek. Zařízení: {device}. Vrátit se na {before}?",
     "source": "Změřeno tímto počítačem z hlášení zařízení. Nic se nikam neodeslalo.",
-    "promise": "Změna od příštího streamu omezí datový tok. Zařízení: {device}. Po dalších třech streamech Rubylight ověří, zda pomohla."
+    "promise": "Změna od příštího streamu omezí datový tok. Zařízení: {device}. Po několika dalších večerech Rubylight ověří, zda pomohla."
   }
 }

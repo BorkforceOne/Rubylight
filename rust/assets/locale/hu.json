@@ -1524,6 +1524,6 @@
     "loss": "Az utolsó {streams} streamből {lost} során vesztek el képek {rate} mellett. Eszköz: {device}.",
     "missed": "{rate} nem hozta a várt eredményt itt: {device}. Visszaállítja erre: {before}?",
     "source": "Ez a számítógép mérte az eszköz jelentései alapján. Semmit sem küldött el sehová.",
-    "promise": "A módosítás a következő streamtől korlátozza a bitrátát itt: {device}. További három stream után a Rubylight ellenőrzi, hogy segített-e."
+    "promise": "A módosítás a következő streamtől korlátozza a bitrátát itt: {device}. További néhány este után a Rubylight ellenőrzi, hogy segített-e."
   }
 }

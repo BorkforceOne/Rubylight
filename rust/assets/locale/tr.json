@@ -1524,6 +1524,6 @@
     "loss": "{device} cihazına {rate} ile yapılan son {streams} yayının {lost} tanesinde görüntü kaybı oldu.",
     "missed": "{rate}, {device} cihazında bekleneni vermedi. {before} ayarına dönülsün mü?",
     "source": "Bu bilgisayar, cihazın bildirdiklerine göre ölçtü. Hiçbir yere bir şey gönderilmedi.",
-    "promise": "Değişiklik, bir sonraki yayından itibaren {device} için bit hızını sınırlar. Üç yayın daha yapıldıktan sonra Rubylight işe yarayıp yaramadığını denetler."
+    "promise": "Değişiklik, bir sonraki yayından itibaren {device} için bit hızını sınırlar. Birkaç akşam daha oynandıktan sonra Rubylight işe yarayıp yaramadığını denetler."
   }
 }

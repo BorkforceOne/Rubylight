@@ -90,7 +90,7 @@
         <ul>{#each tipNumbers(tip) as line}<li>{line}</li>{/each}</ul>
         <p>Measured by this PC from what the device reported. Nothing was sent anywhere.</p>
         {#if !tip.missed}
-          <p>The change sets a bitrate limit for {tip.device} from the next stream. After three more streams, Rubylight checks whether it helped.</p>
+          <p>The change sets a bitrate limit for {tip.device} from the next stream. After a few more evenings, Rubylight checks whether it helped.</p>
           <Button size="sm" variant="ghost" busy={busy === 'never'} disabled={Boolean(busy)} onclick={() => act('never')}>Never suggest this again</Button>
         {/if}
       </div>

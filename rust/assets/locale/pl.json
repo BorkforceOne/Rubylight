@@ -1524,6 +1524,6 @@
     "loss": "W {lost} z ostatnich {streams} transmisji do {device} przy {rate} gubiły się klatki.",
     "missed": "{rate} nie dało oczekiwanego efektu na {device}. Wrócić do {before}?",
     "source": "Zmierzone przez ten komputer na podstawie zgłoszeń urządzenia. Nic nigdzie nie wysłano.",
-    "promise": "Zmiana ogranicza bitrate dla {device} od następnej transmisji. Po trzech kolejnych transmisjach Rubylight sprawdzi, czy pomogła."
+    "promise": "Zmiana ogranicza bitrate dla {device} od następnej transmisji. Po kilku kolejnych wieczorach Rubylight sprawdzi, czy pomogła."
   }
 }

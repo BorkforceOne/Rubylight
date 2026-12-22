@@ -14,7 +14,7 @@
 //! converted. A device that reported nothing stays unmeasured, and supports no tip.
 //!
 //! **What is kept.** The whole [`Book`], its records included. So the session history can be lost
-//! without a trace here. When the tips' file is lost, they start over after four new streams; a
+//! without a trace here. When the tips' file is lost, they start over after four new evenings; a
 //! limit set on a tip stays in the device's settings, and the card can no longer undo it.
 use crate::{
     client_warnings::version_of,
