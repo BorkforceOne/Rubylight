@@ -42,6 +42,9 @@ impl Log {
             }
         }
     }
+    fn forget_copy(&mut self) {
+        self.kept = None;
+    }
 }
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
@@ -169,6 +172,14 @@ fn copy_to(folder: &Path) -> Result<()> {
     )?;
     log.kept = Some(target);
     Ok(())
+}
+/// Stop writing to the copy until [`keep`] has checked its folder again. Before the settings root is
+/// moved aside: until setup makes it anew, any user can put a folder of theirs in its place, and
+/// the copy is opened by name.
+pub fn forget_copy() {
+    if let Some(log) = LOG.lock().unwrap().as_mut() {
+        log.forget_copy();
+    }
 }
 /// This run holds the setup-wide lock: its copy replaces no other running setup's.
 pub fn only_setup() {
@@ -305,6 +316,40 @@ mod tests {
         log.write("== Copying files");
         assert!(!logs.exists());
         assert!(std::fs::read_to_string(&path)?.contains("== Copying files"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_forgotten_copy_is_not_written_through_a_folder_put_in_its_place() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let logs = temp.path().join("logs");
+        std::fs::create_dir(&logs)?;
+        let path = temp.path().join("temp.log");
+        let mut log = Log {
+            file: std::fs::OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .open(&path)?,
+            path: path.clone(),
+            started: Instant::now(),
+            kept: None,
+            only_setup: true,
+        };
+        store(&mut log.file, &logs, true)?;
+        log.kept = Some(logs.join(KEPT));
+        // Setup moves the profile aside, and another account's folder takes its place.
+        log.forget_copy();
+        std::fs::rename(&logs, temp.path().join("aside"))?;
+        std::fs::create_dir(&logs)?;
+        std::fs::write(logs.join(KEPT), "somebody else's")?;
+        log.write("error: the profile could not be made");
+        assert_eq!(std::fs::read_to_string(logs.join(KEPT))?, "somebody else's");
+        assert!(std::fs::read_to_string(&path)?.contains("could not be made"));
+        // The move itself does so first.
+        let profile = include_str!("install/profile.rs");
+        let forgets = profile.find("crate::log::forget_copy();").unwrap();
+        assert!(forgets < profile.find("std::fs::rename(root, &aside)").unwrap());
         Ok(())
     }
 
