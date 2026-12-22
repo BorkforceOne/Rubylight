@@ -2476,9 +2476,12 @@ async fn keys_typed_right_before_a_window_switch_still_arrive() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
+    use host::presentation::feed::input::Event as Delivered;
     let work = Work::new().await?;
     let mut windows = TwoWindows::subscribed(&work).await?;
     let mut input = None;
+    // The host numbers its windows at random. The first key held shows whose window it is.
+    let mut apps = [None; 2];
     for switch in 0..30u16 {
         let key = windows.keys[usize::from(switch % 2)];
         if let Some(old) = input.take() {
@@ -2512,11 +2515,18 @@ async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
             .dispatch(&mut live.windows, input.as_ref().unwrap(), press)
             .unwrap();
         if switch % 3 != 0 {
+            let mut app = 0;
             until("the key is held", Duration::from_secs(5), || {
                 windows.event();
-                *held.lock().unwrap() == [(key.window.raw(), code)]
+                match held.lock().unwrap()[..] {
+                    [(holder, pressed)] if pressed == code => app = holder,
+                    _ => return false,
+                }
+                true
             })
             .await;
+            let known = *apps[usize::from(switch % 2)].get_or_insert(app);
+            assert_eq!(known, app, "switch {switch} typed into the other window");
         }
     }
     windows
@@ -2527,9 +2537,18 @@ async fn no_key_stays_held_after_a_window_switch() -> Result<()> {
     until("the last key is let go", Duration::from_secs(5), || {
         windows.event();
         work.child.held_keys.lock().unwrap().is_empty()
-            && work.child.delivered_input.lock().unwrap().len() == 30
+            && work
+                .child
+                .delivered_input
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, Delivered::Key { down: true, .. }))
+                .count()
+                == 30
     })
     .await;
+    assert!(apps[0].is_some() && apps[1].is_some() && apps[0] != apps[1]);
     Ok(())
 }
 
