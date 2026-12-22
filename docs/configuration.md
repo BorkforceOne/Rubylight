@@ -1306,7 +1306,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | After a stream: On device disconnect | `dd_disconnect_behavior` | `restore` | Restore displays after the delay (`restore`) or keep the stream display active while paused (`keep_while_paused`). |
 | After a stream: Paused display timeout | `dd_paused_virtual_display_timeout_secs` | `7200` s | Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits). |
 | After a stream: Keep monitors off while paused | `dd_hold_layout_while_paused` | `false` | With Exclusive layout, keep physical monitors off while a device is disconnected until reconnect or timeout. |
-| After a stream: Display restore delay | `dd_config_revert_delay` | `3000` ms | Wait time after a stream ends before your monitors come back. After a lost connection the display waits up to 60 seconds for the device to return, unless you set this delay yourself. |
+| After a stream: Display restore delay | `dd_config_revert_delay` | `3000` ms | Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker. |
 | After a stream: Excluded displays | `dd_snapshot_exclude_devices` | none | JSON list of display device IDs skipped when restoring the saved layout. |
 | After a stream: Emergency restore hotkey | `dd_snapshot_restore_hotkey` | empty | Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck. |
 | After a stream: Restore hotkey modifiers | `dd_snapshot_restore_hotkey_modifiers` | `ctrl+alt+shift` | Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger. |
