@@ -230,6 +230,9 @@ struct ProcessPriority {
     /// The class before it was raised, while it is raised.
     previous: Option<i32>,
     configured: Option<i32>,
+    /// The highest class given to those who hold it now. A second device's launch on another
+    /// graphics card, or after a changed setting, does not lower it for a running stream.
+    held: Option<i32>,
     /// How many [`Raised`] exist. The last one gives the class back.
     holders: usize,
     /// A denied realtime class has been warned about.
@@ -240,29 +243,45 @@ impl ProcessPriority {
         Self {
             previous: None,
             configured: None,
+            held: None,
             holders: 0,
             realtime_warned: false,
         }
     }
-    /// Raises the class to `wanted`, or to high where realtime is denied. Returns the class set.
+    /// Raises the class to `wanted`, or to high where realtime is denied, but never below what a
+    /// holder was given. Returns the class set.
     fn raise(&mut self, kernel: &impl Kernel, wanted: i32) -> Result<i32> {
         let before = self
             .previous
             .unwrap_or_else(|| kernel.class().unwrap_or(NORMAL));
         let class = apply_priority(
             |class| kernel.set_class(class),
-            wanted,
+            self.held.map_or(wanted, |held| wanted.max(held)),
             &mut self.realtime_warned,
         )?;
         self.previous = Some(before);
         self.configured = Some(class);
+        if self.holders > 0 {
+            self.held = Some(class);
+        }
         Ok(class)
     }
-    /// Raises the class to what the last capture had.
-    fn resume(&mut self, kernel: &impl Kernel) -> Result<()> {
+    /// [`Self::raise`] for a new holder.
+    fn raise_and_hold(&mut self, kernel: &impl Kernel, wanted: i32) -> Result<i32> {
+        let class = self.raise(kernel, wanted)?;
+        self.holders += 1;
+        self.held = Some(class);
+        Ok(class)
+    }
+    /// A stream holds the class, which returns to what the last capture had; the stream's own
+    /// capture may still ask for less, after a changed setting. It counts even when Windows
+    /// refuses. `kernel` is only asked for when there is something to set.
+    fn hold_for_stream<K: Kernel>(&mut self, kernel: impl FnOnce() -> Result<K>) -> Result<()> {
+        self.holders += 1;
         let Some(class) = self.configured else {
             return Ok(());
         };
+        let kernel = kernel()?;
         let before = self
             .previous
             .unwrap_or_else(|| kernel.class().unwrap_or(NORMAL));
@@ -276,7 +295,11 @@ impl ProcessPriority {
     /// One [`Raised`] is gone; the last one gives back the class from before.
     fn let_go<K: Kernel>(&mut self, kernel: impl FnOnce() -> Result<K>) -> Result<()> {
         self.holders = self.holders.saturating_sub(1);
-        let Some(class) = self.previous.filter(|_| self.holders == 0) else {
+        if self.holders > 0 {
+            return Ok(());
+        }
+        self.held = None;
+        let Some(class) = self.previous else {
             return Ok(());
         };
         let code = kernel()?.set_class(class);
@@ -306,8 +329,8 @@ impl Drop for Raised {
     }
 }
 
-/// Whether the class is raised now. A queue made while it was not may stay slower for its life
-/// ([`crate::compute::Compute`]).
+/// Whether the class is raised now. A stream's queue is made while it is
+/// ([`crate::compute::Compute`]), as in a capture that makes its own.
 pub(crate) fn raised() -> bool {
     state().previous.is_some()
 }
@@ -315,11 +338,7 @@ pub(crate) fn raised() -> bool {
 /// For a stream's life. A reconnect may reuse a capture after the last stream gave the class back,
 /// so what the last capture had returns at once.
 pub(crate) fn for_stream() -> Raised {
-    let mut state = state();
-    state.holders += 1;
-    if state.configured.is_some()
-        && let Err(error) = Gdi::open().and_then(|kernel| state.resume(&kernel))
-    {
+    if let Err(error) = state().hold_for_stream(Gdi::open) {
         tracing::debug!(%error, "resuming GPU process scheduling failed");
     }
     Raised(())
@@ -335,8 +354,7 @@ pub(crate) fn raise_ahead(
     let kernel = Gdi::open()?;
     let wanted = wanted(vendor, kernel.hags(vendor, luid), config);
     let mut state = state();
-    let class = state.raise(&kernel, wanted)?;
-    state.holders += 1;
+    let class = state.raise_and_hold(&kernel, wanted)?;
     tracing::info!(
         vendor = format!("{vendor:#x}"),
         wanted,
@@ -603,8 +621,7 @@ mod tests {
         // Not the default, so that a guess instead of the class from before shows.
         let process = &Fake::new(3);
         let mut state = ProcessPriority::new();
-        state.raise(&process, HIGH)?;
-        state.holders += 1;
+        state.raise_and_hold(&process, HIGH)?;
         assert_eq!(process.class.get(), HIGH);
         state.let_go(|| Ok(process))?;
         assert_eq!(process.class.get(), 3);
@@ -616,16 +633,13 @@ mod tests {
         let process = &Fake::new(3);
         let mut state = ProcessPriority::new();
         // The launch's devices, then the stream, whose capture takes them and asks once more.
-        state.raise(&process, HIGH)?;
-        state.holders += 1;
-        state.holders += 1;
-        state.resume(&process)?;
+        state.raise_and_hold(&process, HIGH)?;
+        state.hold_for_stream(|| Ok(process))?;
         state.let_go(|| Ok(process))?;
         state.raise(&process, HIGH)?;
         assert_eq!(*process.sets.borrow(), [HIGH, HIGH, HIGH]);
         // The next launch makes its devices before this stream ends, and is given up later.
-        state.raise(&process, HIGH)?;
-        state.holders += 1;
+        state.raise_and_hold(&process, HIGH)?;
         state.let_go(|| Ok(process))?;
         assert_eq!(process.class.get(), HIGH, "the launch still needs it");
         state.let_go(|| Ok(process))?;
@@ -636,11 +650,31 @@ mod tests {
             "given back once"
         );
         // A reconnect to the capture that is still there.
-        state.holders += 1;
-        state.resume(&process)?;
+        state.hold_for_stream(|| Ok(process))?;
         assert_eq!(process.class.get(), HIGH);
         state.let_go(|| Ok(process))?;
         assert_eq!(process.class.get(), 3);
+        Ok(())
+    }
+    #[test]
+    fn another_devices_launch_never_lowers_the_class_of_a_running_stream() -> Result<()> {
+        let process = &Fake::new(NORMAL);
+        let mut state = ProcessPriority::new();
+        // A stream on a card with realtime, then a launch and its capture that want high.
+        state.hold_for_stream(|| Ok(process))?;
+        assert_eq!(state.raise(&process, REALTIME)?, REALTIME);
+        assert_eq!(state.raise_and_hold(&process, HIGH)?, REALTIME);
+        assert_eq!(state.raise(&process, HIGH)?, REALTIME);
+        assert!(process.sets.borrow().iter().all(|c| *c == REALTIME));
+        state.let_go(|| Ok(process))?;
+        state.let_go(|| Ok(process))?;
+        assert_eq!(process.class.get(), NORMAL);
+        // Realtime was turned off since: the next stream starts with what the last one had, and
+        // its own capture lowers it.
+        state.hold_for_stream(|| Ok(process))?;
+        assert_eq!(process.class.get(), REALTIME);
+        assert_eq!(state.raise(&process, HIGH)?, HIGH);
+        assert_eq!(process.class.get(), HIGH);
         Ok(())
     }
     #[test]
