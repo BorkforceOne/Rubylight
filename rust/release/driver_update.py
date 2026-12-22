@@ -81,7 +81,11 @@ SETTINGS = {'gamepad': 'vhf_xbox', 'fec_percentage': '33', 'mouse_mode': 'virtua
 # Log lines that only say what a runner lacks. Anything else fails the check.
 EXPECTED_HOST_LOG = (
     r'no graphics adapter yet',
+    # Said only when Windows names no graphics card. 7.9.7 left Intel out of the sentence, so its log does not cover it.
+    r'and Windows lists no graphics card with a working driver on this PC\.',
 )
+# 7.9.7's display driver bears the driver kit's version, 10.0.28000, above every Rubylight version.
+KIT_VERSION = {('7.9.7', 'display')}
 EXPECTED_SETUP_LOG = (
     # taskkill's own answer about a program that does not run.
     r'^ERROR: The process "[^"]+" not found\.$',
@@ -110,6 +114,11 @@ WATCHED = (
 def version(text):
     """A dotted version as numbers, for comparing."""
     return tuple(int(part) for part in text.split('.'))
+
+
+def rose(old, name, was, now, expected):
+    """Whether a driver of the earlier version `old` gave way to the candidate's."""
+    return now == expected != was and ((old, name) in KIT_VERSION or version(now) > version(was))
 
 
 def inf_version(data):
@@ -958,7 +967,7 @@ def update(test, old_setup):
         after = devices()
         for name in DEVICES:
             was, now = before[name]['version'], after[name]['version']
-            check(f'the {name} driver rose', version(now) > version(was), f'{was} to {now}')
+            check(f'the {name} driver rose', rose(old, name, was, now, test.driver_versions[name]), f'{was} to {now}')
         if test.signed:
             check(f"both drivers keep {old}'s publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
     with step(f'What {old} saved is kept'):

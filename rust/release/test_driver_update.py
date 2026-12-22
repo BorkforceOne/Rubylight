@@ -57,6 +57,24 @@ class Reading(unittest.TestCase):
         self.assertEqual(len(du.host_problems(log)), 3)
         self.assertEqual(du.host_problems(log, levels=('ERROR',)), ['ERROR butterpollo_y: driver lost'])
 
+    def test_only_a_missing_graphics_card_excuses_a_codec(self):
+        line = ('2026-12-22T02:00:00.000001Z  WARN butterpollo_stream::state::codec_probe: codec not advertised codec="HEVC" '
+                'reason=HEVC encoding is not available: the encoder driver refused it.')
+        missing = ' Rubylight needs an AMD Radeon, NVIDIA or Intel graphics card, and Windows lists no graphics card with a working driver on this PC.'
+        self.assertEqual(du.host_problems(line + missing), [])
+        self.assertEqual(len(du.host_problems(line)), 1)
+
+    def test_a_driver_rises_to_the_candidates_version(self):
+        kit, new = '10.0.28000.2526', '8.0.3.8540'
+        self.assertTrue(du.rose('8.0.2', 'display', '8.0.2.8537', new, new))
+        self.assertFalse(du.rose('8.0.2', 'display', new, new, new), 'the version stayed')
+        self.assertFalse(du.rose('8.0.2', 'display', '8.0.2.8537', '8.0.2.8538', new), "not the candidate's")
+        # 7.9.7's display driver bears the driver kit's version; nothing else may start higher.
+        self.assertTrue(du.rose('7.9.7', 'display', kit, new, new))
+        self.assertFalse(du.rose('7.9.7', 'display', kit, kit, new), 'the old driver stayed')
+        self.assertFalse(du.rose('7.9.7', 'gamepad', kit, new, new))
+        self.assertFalse(du.rose('8.0.2', 'display', kit, new, new))
+
     def test_leftovers_name_only_what_is_new(self):
         before = {'services': ['a', 'b'], 'files': ['x']}
         after = {'services': ['b', 'ApolloService'], 'files': ['x'], 'tasks': ['t']}
