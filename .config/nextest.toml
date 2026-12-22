@@ -25,6 +25,16 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 
 # Stack-overflow crash-dump test: spawns a child that overflows and writes a minidump;
 # can exceed the default 60s when the gate stages run in parallel on a loaded machine.
+# Nothing but computing: how long it takes says how busy the PC is.
+[[profile.default.overrides]]
+filter = 'test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)'
+slow-timeout = { period = "30s", terminate-after = 8 }
+
+# They count ticks 20 and 30 ms apart.
+[[profile.default.overrides]]
+filter = 'test(=process::tests::wait_handle_with_progress_reports_heartbeats_until_timeout) | test(=supervisor::tests::stop_tracker_and_bounded_join_advance_checkpoints_while_waiting)'
+threads-required = "num-test-threads"
+
 [[profile.default.overrides]]
 filter = 'test(=crash_dump::tests::a_stack_overflow_gets_its_dump_too)'
 slow-timeout = { period = "30s", terminate-after = 4 }

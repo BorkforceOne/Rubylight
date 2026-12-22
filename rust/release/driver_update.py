@@ -17,10 +17,12 @@ the PC.
 update: installs one of the published versions in OLD quietly, saves settings, a pairing and a
     gamepad choice, then runs the candidate's setup as the host does for an update from the console
     (as SYSTEM, `--quiet --update --install-dir`). The first time it is ended while it replaces
-    files, as by a power cut, and the service must bring the old version back. Reads input back
+    files, as by a power cut, and the second time once it has replaced a driver. The service must
+    bring the old version back, and the third update both drivers in line. Reads input back
     through the drivers, ends the gamepad driver's process while its devices are in use, removes
     both devices for `--repair-drivers`, repairs, and uninstalls, keeping the settings. Last, it
-    goes back: the old installer refuses while the newer version is there and installs after it.
+    goes back: the old installer refuses while the newer version is there and installs after it,
+    with its own drivers, and input arrives through them.
 fresh: runs the portable package as a standard user and as an administrator, installs the
     candidate on a PC that never had Rubylight, sets the sign-in with `--creds`, and uninstalls it
     with everything it brought.
@@ -65,6 +67,7 @@ OLD = {
 PARTS = {'fresh', *(f'update from {old}' for old in OLD)}
 PROFILE = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Butterpollo' / 'config'
 INSTALL = pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Rubylight'
+PORTABLE = pathlib.Path(r'C:\RubylightPortable')
 SERVICE = 'ApolloService'
 HTTP, HTTPS, WEB = 47989, 47984, 47990
 DEVICES = {'gamepad': r'Root\RubylightVirtualGamepad', 'display': r'Root\RubylightVDisplay'}
@@ -314,6 +317,7 @@ class StandardUser:
     def __init__(self):
         # By environment, so that no command line shows it.
         self.environment = {**os.environ, 'TEST_PASSWORD': secrets.token_urlsafe(18) + 'aA1!'}
+        self.profile = pathlib.Path(rf'C:\Users\{self.NAME}\AppData\Local\ButterpolloRust\config')
         powershell(rf'''
             $password = ConvertTo-SecureString $env:TEST_PASSWORD -AsPlainText -Force
             New-LocalUser {self.NAME} -Password $password | Out-Null
@@ -620,14 +624,14 @@ class Test:
                 self.check(name, False, f'not tested, {why}')
         return not missing
 
-    def input(self, label, *options):
-        """Reads the input of all four virtual devices back, as another program."""
+    def input(self, label, *options, older_driver=False):
+        """Reads the input of all four virtual devices back, as another program. Drivers before 8.0.3 have no XInput."""
         if not self.probe:
             # Never a quiet gap: a run without it has not shown that controllers work.
             self.check(f'{label}: controller, keyboard, mouse and touchpad arrive', False,
                        'not tested, there is no installed_driver_probe.exe beside the candidate')
             return
-        xinput = self.xinput(label)
+        xinput = not older_driver and self.xinput(label)
         command = [str(self.probe), '--gamepad', SETTINGS['gamepad'], *(['--xinput'] if xinput else []), *options]
         lines, output = queue.Queue(), []
         errors = open(self.report.folder / f'probe-{re.sub(r"[^a-z0-9]+", "-", label.lower())}.log', 'w', encoding='utf-8')
@@ -765,52 +769,116 @@ class Saved:
                    and all(now.get(name) == self.identity[name] for name in ('cacert.pem', 'cakey.pem')), sorted(now))
 
 
-def cut_off(test, old, drivers):
-    """Ends setup while it replaces the files, as a power cut would, and starts the service, as Windows does then."""
-    check, record_file = test.check, PROFILE / 'update-result.json'
-    files, logs = program_files(tree(INSTALL)), test.logs()
-    written = lambda: {path: (path.stat().st_mtime_ns, path.stat().st_ino) for path in map(INSTALL.joinpath, files)
-                       if path.is_file()}
-    first, ended = written(), queue.Queue()
+def update_record():
+    """What setup or the service last wrote about an update."""
+    try:
+        return json.loads((PROFILE / 'update-result.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
 
-    def record():
+
+def end_update(test, label, what, happened):
+    """Starts the update as the host does and ends setup, with all it started, as soon as `happened` says so."""
+    ended, logs = queue.Queue(), test.logs()
+
+    def setup():
         try:
-            return json.loads(record_file.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {}
+            ended.put(as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL]))
+        except Exception as error:
+            ended.put(error)
 
-    def replacing():
+    def now():
         if not ended.empty():
             raise RuntimeError(f'setup ended by itself: {ended.get()}')
+        return happened()
+
+    threading.Thread(target=setup, daemon=True).start()
+    wait_until(what, now, 300, .02)
+    # Its own exit code is no answer: a program setup started may have ended meanwhile, which it calls an error.
+    run(['taskkill', '/f', '/t', '/im', test.setup.name], ok=None)
+    code = ended.get(timeout=60)
+    test.new_logs(label, logs)
+    test.check(f'{label}: setup was ended before it was done', isinstance(code, int) and code != 0, code)
+
+
+def old_version_is_back(test, label, old, files):
+    """The service, started after a cut as Windows does then, puts the old version's program files back."""
+    test.check(f'{label}: the service was stopped for it', (state := service()) == 'Stopped', state)
+    powershell(f'Start-Service {SERVICE}')
+    found = wait_until('an answer from the host', host_version, 120)
+    test.check(f'{label}: {old} answers again', found == old, found)
+    changed = differences(files, program_files(tree(INSTALL)))
+    test.check(f"{label}: every program file is {old}'s again", not changed, changed)
+    record = update_record()
+    test.check(f'{label}: the record says what happened', record.get('phase') == 'rolled_back' and record.get('error'), record)
+    return record
+
+
+def cut_off(test, old, drivers):
+    """Ends setup while it replaces the files, as a power cut would."""
+    files = program_files(tree(INSTALL))
+    written = lambda: {path: (path.stat().st_mtime_ns, path.stat().st_ino) for path in map(INSTALL.joinpath, files)
+                       if path.is_file()}
+    first = written()
+
+    def replacing():
         # Only looked at, not opened: an open record could keep setup from writing it.
         with contextlib.suppress(OSError):  # A file is being replaced at this moment.
             return written() != first
 
-    def setup():
-        try:
-            ended.put(f"exit code {as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL])}")
-        except Exception as error:
-            ended.put(error)
-
-    threading.Thread(target=setup, daemon=True).start()
-    wait_until('setup to replace the first file', replacing, 300, .02)
-    run(['taskkill', '/f', '/t', '/im', test.setup.name])
-    print('setup was ended:', ended.get(timeout=60), flush=True)
-    test.new_logs('Cut off', logs)
-    now = tree(INSTALL)
+    end_update(test, 'Cut off', 'setup to replace the first file', replacing)
+    now, record = tree(INSTALL), update_record()
     changed = differences(files, program_files(now))
-    check('Cut off: it was in the middle', record().get('phase') == 'installing' and changed,
-          f'{record()}, {len(changed)} files of {len(files)} changed, half written: {half_replaced(now)}')
-    check('Cut off: the service was stopped for it', service() == 'Stopped', service())
-    powershell(f'Start-Service {SERVICE}')
-    found = wait_until('an answer from the host', host_version, 120)
-    check(f'Cut off: {old} answers again', found == old, found)
-    now = tree(INSTALL)
-    changed = differences(files, program_files(now))
-    check(f"Cut off: every program file is {old}'s again", not changed, changed)
-    check('Cut off: the record says what happened', record().get('phase') == 'rolled_back' and record().get('error'), record())
+    test.check('Cut off: it was in the middle', record.get('phase') == 'installing' and changed,
+               f'{record}, {len(changed)} files of {len(files)} changed, half written: {half_replaced(now)}')
+    old_version_is_back(test, 'Cut off', old, files)
     found = devices()
-    check('Cut off: both devices are as before', found == drivers, f'{drivers} to {found}')
+    test.check('Cut off: both devices are as before', found == drivers, f'{drivers} to {found}')
+
+
+def driver_in_use(instance):
+    """A device's driver version, and whether the device runs. At once, where devices() takes a second."""
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf'SYSTEM\CurrentControlSet\Enum\{instance}') as key:
+        driver = winreg.QueryValueEx(key, 'Driver')[0]
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf'SYSTEM\CurrentControlSet\Control\Class\{driver}') as key:
+        number = winreg.QueryValueEx(key, 'DriverVersion')[0]
+    manager, node, status, problem = ctypes.windll.cfgmgr32, ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_ulong()
+    started = manager.CM_Locate_DevNodeW(ctypes.byref(node), ctypes.c_wchar_p(instance), 0) == 0 \
+        and manager.CM_Get_DevNode_Status(ctypes.byref(status), ctypes.byref(problem), node, 0) == 0 \
+        and bool(status.value & 0x8)  # DN_STARTED
+    return number, started
+
+
+def cut_off_at_the_drivers(test, old, drivers):
+    """Ends setup once it has replaced a driver. The service puts back the program files, not that driver."""
+    label, files, since = 'Cut off at the drivers', program_files(tree(INSTALL)), {}
+    for name, device in drivers.items():
+        found = driver_in_use(device['instance'])
+        test.check(f'{label}: the {name} driver is read right', found == (device['version'], True), found)
+
+    def replaced():
+        for name, device in drivers.items():
+            number, started = None, False
+            with contextlib.suppress(OSError):  # Windows is replacing it at this moment.
+                number, started = driver_in_use(device['instance'])
+            if not started or number == device['version']:
+                since.pop(name, None)
+            # Half a second, so that it is the new one that runs, not the old one about to stop.
+            elif time.monotonic() - since.setdefault(name, time.monotonic()) > .5:
+                return True
+        return False
+
+    end_update(test, label, 'setup to replace a driver', replaced)
+    record = update_record()
+    test.check(f'{label}: the record said so beforehand', record.get('phase') == 'installing'
+               and record.get('drivers_started') is True, record)
+    record = old_version_is_back(test, label, old, files)
+    found = {name: device['version'] for name, device in devices().items()}
+    changed = [name for name in DEVICES if found.get(name) != drivers[name]['version']]
+    # The older host shows only the error. From 8.0.3 on it adds what this mark means.
+    test.check(f'{label}: the record tells that the drivers may be newer', changed and record.get('drivers_started') is True,
+               f'{record}, drivers {found}, changed: {changed}')
 
 
 def update(test, old_setup):
@@ -821,8 +889,8 @@ def update(test, old_setup):
         stand_in_graphics_card()
     with step(f'Install {old}', needed=True):
         # A restart it asks for on a fresh PC is no fault of the update.
-        test.run_setup(f'Install {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
-                       clean=False, ok=(0, 3010))
+        first_log = test.run_setup(f'Install {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
+                                   clean=False, ok=(0, 3010))
         check(f'{old} answers', wait_until(old, host_version, 90) == old, host_version())
         before = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
         check(f'both {old} devices are started', all(d['status'] == 'OK' for d in before.values()), before.values())
@@ -833,21 +901,24 @@ def update(test, old_setup):
     with step('An update cut off in the middle'):
         cut_off(test, old, before)
         saved.kept('Cut off')
+    with step('An update cut off at the drivers'):
+        cut_off_at_the_drivers(test, old, before)
+        saved.kept('Cut off at the drivers')
     old_log = host_log()
     started = utc()
     with step('Update', needed=True):
         test.run_setup('Update', lambda: as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL]))
-        record = json.loads((PROFILE / 'update-result.json').read_text(encoding='utf-8'))
+        record = update_record()
         check('the update is recorded as installed', record.get('phase') == 'installed' and not record.get('error')
               and not record.get('warning'), record)
         half = half_replaced(tree(INSTALL))
-        check('nothing half written is left of the update that was cut off', not half, half)
+        check('nothing half written is left of the updates that were cut off', not half, half)
     test.installed('Update')
     with step('Both driver versions rose'):
         after = devices()
         for name in DEVICES:
-            old_version, new_version = before[name]['version'], after[name]['version']
-            check(f'the {name} driver rose', version(new_version) > version(old_version), f'{old_version} to {new_version}')
+            was, now = before[name]['version'], after[name]['version']
+            check(f'the {name} driver rose', version(now) > version(was), f'{was} to {now}')
         if test.signed:
             check(f"both drivers keep {old}'s publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
     with step(f'What {old} saved is kept'):
@@ -923,8 +994,12 @@ def update(test, old_setup):
         check('the settings stay', all(re.search(rf'(?m)^{k}\s*=\s*{v}\s*$', text) for k, v in SETTINGS.items()))
         check('the drivers stay', devices().keys() == DEVICES.keys(), list(devices()))
     with step(f'Back to {old}'):
-        test.run_setup(f'Back to {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
-                       clean=False, ok=(0, 3010))
+        text = test.run_setup(f'Back to {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
+                              clean=False, ok=(0, 3010))
+        # What it said on the fresh PC too is the PC's or its own, not the way back's.
+        known = {shape(line) for line in setup_problems(first_log)}
+        problems = [line for line in setup_problems(text) if shape(line) not in known]
+        check(f"Back: {old}'s setup warns of nothing it did not warn of at first", not problems, problems[:12])
         found = wait_until('an answer from the host', host_version, 90)
         check(f'Back: {old} answers', found == old, found)
         found = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
@@ -932,6 +1007,7 @@ def update(test, old_setup):
             check(f"Back: the {name} device runs with {old}'s driver", found[name]['status'] == 'OK'
                   and found[name]['version'] == before[name]['version'], f"{found[name]}, before {before[name]['version']}")
         saved.kept('Back')
+        test.input('Back', older_driver=not newer(old, '8.0.2'))
 
 
 def portable(test, label, profile, start, stop):
@@ -955,16 +1031,13 @@ def portable(test, label, profile, start, stop):
 
 def fresh(test):
     check, step = test.check, test.step
-    stop = lambda: run(['taskkill', '/f', '/t', '/im', 'butterpollo.exe'], ok=None)
+    stop, folder = lambda: run(['taskkill', '/f', '/t', '/im', 'butterpollo.exe'], ok=None), PORTABLE
     with step('Portable as a standard user'):
-        folder = pathlib.Path(r'C:\RubylightPortable')
         shutil.copytree(test.package, folder)
         user = StandardUser()
-        portable(test, 'Portable as a standard-user',
-                 pathlib.Path(rf'C:\Users\{user.NAME}\AppData\Local\ButterpolloRust\config'),
+        portable(test, 'Portable as a standard-user', user.profile,
                  lambda: user.start(folder / 'butterpollo.exe', '--no-tray', folder), stop)
     with step('Portable as an administrator'):
-        folder = pathlib.Path(r'C:\RubylightPortable')
         # A config folder beside the program keeps the profile there.
         (folder / 'config').mkdir()
         start = lambda: subprocess.Popen([str(folder / 'butterpollo.exe'), '--no-tray'], cwd=folder, stdin=subprocess.DEVNULL,
