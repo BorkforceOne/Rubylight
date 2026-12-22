@@ -3,7 +3,10 @@
 //! [`super::recv_buf_pace_cap_bps`] spreads every picture so that a client whose receive thread
 //! stalls does not overflow its socket. A picture that fits the socket whole needs no spreading.
 use super::{Pacer, RECV_BUF_DRAIN_WINDOW, overhead, recv_buf_burst_bytes};
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// The largest picture, in wire bytes, sent at the route's pace to a client that granted
 /// `recv_buf_kib`: half the grant. `None` for a buffer that is never capped.
@@ -14,6 +17,21 @@ use std::{collections::VecDeque, time::Instant};
 /// quarters of the socket. Three quarters of a grant would overflow it.
 pub fn recv_burst_limit_bytes(recv_buf_kib: u32) -> Option<u64> {
     recv_buf_burst_bytes(recv_buf_kib).map(|burst| burst * 2 / 3)
+}
+
+/// Whether nearly every ordinary picture of a stream would fit, so that bursts make its delivery
+/// steadier. Nearer the limits, pictures would alternate between the route's pace and the cap,
+/// which arrives less evenly than capping them all. An average picture, and what the stream
+/// sends in one [`RECV_BUF_DRAIN_WINDOW`], must each leave a fifth of their limit free.
+pub fn recv_burst_suits(recv_buf_kib: u32, needed_bps: u64, period: Duration) -> bool {
+    let (Some(limit), Some(window)) = (
+        recv_burst_limit_bytes(recv_buf_kib),
+        recv_buf_burst_bytes(recv_buf_kib),
+    ) else {
+        return false;
+    };
+    let sent_in = |span: Duration| needed_bps as f64 / 8. * span.as_secs_f64();
+    sent_in(period) <= limit as f64 * 0.8 && sent_in(RECV_BUF_DRAIN_WINDOW) <= window as f64 * 0.8
 }
 
 /// Decides, picture by picture, whether one may skip the small-buffer cap. No 16 ms carries more

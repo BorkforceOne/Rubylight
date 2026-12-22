@@ -100,9 +100,9 @@ fn an_ordinary_picture_that_fits_a_small_buffer_leaves_at_the_route_pace() {
     // batch to the last, all capped and with bursts.
     for (kib, kbps, fps, packets, capped_ms, burst_ms) in [
         (208, 20_000, 60, 35, 4.0..5.2, 0.0..0.7),
-        (208, 40_000, 60, 68, 8.0..10.1, 0.0..1.2),
+        (208, 30_000, 60, 50, 5.5..7.3, 0.0..1.0),
         (208, 50_000, 120, 42, 4.5..6.3, 0.0..0.8),
-        (256, 50_000, 60, 84, 8.0..10.1, 0.0..1.4),
+        (256, 40_000, 60, 67, 6.5..8.1, 0.0..1.2),
         // 124 KB is past half of 208 KiB: this stream stays as it was.
         (208, 50_000, 60, 84, 10.5..12.5, 10.5..12.5),
         // So does one whose pictures need most of the period.
@@ -110,6 +110,8 @@ fn an_ordinary_picture_that_fits_a_small_buffer_leaves_at_the_route_pace() {
     ] {
         let pictures = steady(120, fps, packets);
         let cap = cap(kib, kbps, packets, fps);
+        let suits = recv_burst_suits(kib, demand(packets, fps), Duration::from_secs(1) / fps);
+        assert_eq!(suits, burst_ms.end < 2., "{kib} KiB {kbps} kbps {fps} fps");
         for (bursts, expected) in [(false, capped_ms), (true, burst_ms)] {
             let replay = Replay::run(&pictures, kib, cap, bursts);
             for (n, (first, last)) in replay.spans.iter().enumerate() {
@@ -195,11 +197,68 @@ fn bursts_never_delay_a_picture_nor_exceed_the_capped_window() {
     assert!(admitted > 5_000, "only {admitted} bursts");
 }
 
+/// The mean change of the last batch's delay from one picture to the next, in milliseconds.
+fn unevenness(replay: &Replay) -> f64 {
+    let steps = replay.spans.windows(2);
+    let count = steps.len() as f64;
+    steps
+        .map(|pair| pair[0].1.abs_diff(pair[1].1).as_secs_f64() * 1000.)
+        .sum::<f64>()
+        / count
+}
+
+#[test]
+fn a_stream_that_gets_bursts_arrives_more_evenly() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % 1_000) as f64 / 1_000.
+    };
+    let (mut suited, mut refused) = (0, 0);
+    for kib in [208u32, 256, 512] {
+        for fps in [60u32, 90, 120, 144] {
+            for share in 5..60 {
+                let average = u64::from(kib) * 1024 * share / 100 / WIRE;
+                let needed = demand(average as usize, fps);
+                if !recv_burst_suits(kib, needed, Duration::from_secs(1) / fps) {
+                    refused += 1;
+                    continue;
+                }
+                suited += 1;
+                let mut pictures = steady(600, fps, 0);
+                for picture in &mut pictures {
+                    // 0.6 to 1.4 of the average, most of them near it.
+                    let scale = 0.6 + 0.4 * (random() + random());
+                    picture.packets = (average as f64 * scale).ceil() as usize;
+                }
+                let cap = cap(kib, 10_000, average as usize, fps);
+                let before = Replay::run(&pictures, kib, cap, false);
+                let after = Replay::run(&pictures, kib, cap, true);
+                assert!(
+                    after.bursts * 100 >= pictures.len() * 80,
+                    "{kib} KiB {fps} fps {share} %: {} bursts",
+                    after.bursts
+                );
+                assert!(
+                    unevenness(&after) <= unevenness(&before),
+                    "{kib} KiB {fps} fps {share} %: {} after {}",
+                    unevenness(&after),
+                    unevenness(&before)
+                );
+            }
+        }
+    }
+    assert!(suited > 100 && refused > 100, "{suited} and {refused}");
+}
+
 #[test]
 fn large_and_unknown_buffers_are_never_touched() {
     let start = Instant::now();
     for kib in [0, SMALL_RECV_BUF_THRESHOLD_KIB, 5632] {
         assert_eq!(recv_burst_limit_bytes(kib), None);
+        assert!(!recv_burst_suits(kib, 1, Duration::from_millis(16)));
         let mut burst = RecvBurst::new(kib, start);
         let mut pacer = Pacer::new(start);
         for n in 1..50u32 {

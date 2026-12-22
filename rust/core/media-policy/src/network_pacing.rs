@@ -2,7 +2,7 @@
 use std::time::{Duration, Instant};
 
 mod recv_burst;
-pub use recv_burst::{RecvBurst, recv_burst_limit_bytes};
+pub use recv_burst::{RecvBurst, recv_burst_limit_bytes, recv_burst_suits};
 
 /// Whether to pace as a Wi-Fi route: the host's own route is wireless, or the
 /// client says its route to the host is (`x-rl-video[0].clientWireless:1`).
