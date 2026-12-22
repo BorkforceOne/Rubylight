@@ -31,18 +31,17 @@ export function rovingIndex(
   return null;
 }
 
-const FIELD = 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)';
-
 /**
  * For a row of buttons that goes away with what it did (Save, Reset): the focus it held returns to
- * the form it belongs to, instead of falling to the page. `within` names another ancestor to look in,
- * and `find` what to focus there before its first field.
+ * the form it belongs to, or to `target`, instead of falling to the page.
  */
-export function returnFocus(node: HTMLElement, { within = 'form', find = FIELD }: { within?: string; find?: string } = {}): { destroy(): void } {
-  const home = node.closest(within) ?? node.parentElement;
+export function returnFocus(node: HTMLElement, target?: () => HTMLElement | null | undefined): { destroy(): void } {
+  const home = node.closest('form') ?? node.parentElement;
   let held = node.contains(document.activeElement);
   const enter = () => (held = true);
-  const leave = () => (held = false);
+  // Only a move to another control lets go: a button that is disabled or removed under the focus also
+  // reports it leaving, to nowhere.
+  const leave = (event: FocusEvent) => (held = !event.relatedTarget);
   node.addEventListener('focusin', enter);
   node.addEventListener('focusout', leave);
   return {
@@ -52,7 +51,8 @@ export function returnFocus(node: HTMLElement, { within = 'form', find = FIELD }
       if (!held) return;
       requestAnimationFrame(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        (home?.querySelector<HTMLElement>(find) ?? home?.querySelector<HTMLElement>(FIELD))?.focus({ preventScroll: within !== 'form' });
+        if (target) return target()?.focus();
+        home?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus();
       });
     },
   };

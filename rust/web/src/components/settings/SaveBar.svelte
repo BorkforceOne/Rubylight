@@ -9,6 +9,7 @@
     saved,
     restarting,
     saveError = '',
+    content,
     onreview,
     ondiscard,
     onsave,
@@ -24,6 +25,8 @@
     restarting: boolean;
     /** Keep a refusal alongside the draft until the user can retry. */
     saveError?: string;
+    /** The settings, which take the focus of a button that goes away. */
+    content?: HTMLElement;
     onreview: () => void;
     ondiscard: () => void;
     onsave: () => void;
@@ -31,8 +34,17 @@
     ondismiss: () => void;
   } = $props();
 
-  /** Every button here can go away with what it did; the keyboard goes on in the settings. */
-  const toSettings = { within: 'main', find: '.content' };
+  /** Every button here can go away with what it did; the keyboard goes on in the settings, where they are scrolled to. */
+  const toSettings = () => {
+    content?.focus({ preventScroll: true });
+    return null;
+  };
+  /** The button was off while it saved, which dropped the focus: a refused save gives it back for the retry. */
+  let actions = $state<HTMLElement>();
+  $effect(() => {
+    if (saving || !saveError || document.activeElement !== document.body) return;
+    actions?.querySelector<HTMLElement>('.primary')?.focus();
+  });
 
   // The browser can tab to a field that is in the viewport but covered
   // by a sticky bar. Check after its own focus scroll, and when adding
@@ -91,7 +103,7 @@
         </span>
         <span class="review-label">{review}</span>
       </button>
-      <div class="actions" use:returnFocus={toSettings}>
+      <div class="actions" bind:this={actions} use:returnFocus={toSettings}>
         <Button variant="ghost" disabled={saving} onclick={ondiscard}>Discard</Button>
         <Button variant="primary" busy={saving} disabled={invalid > 0} onclick={onsave}>{saveError ? 'Retry save' : 'Save changes'}</Button>
       </div>

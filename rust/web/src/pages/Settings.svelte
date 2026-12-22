@@ -110,7 +110,7 @@
   let reviewKeys = $state<string[]>([]);
   // Only the settings changed from their defaults, saved or not.
   let customizedOnly = $state(false);
-  let contentElement: HTMLDivElement;
+  let contentElement = $state<HTMLElement>();
   let saving = $state(false);
   let saveError = $state('');
   let saved = $state(false);
@@ -726,6 +726,7 @@
     invalid={invalidCount}
     {saving}
     {saveError}
+    content={contentElement}
     {saved}
     {restarting}
     onreview={() => reviewChanges(invalidCount ? 'invalid' : 'changed')}

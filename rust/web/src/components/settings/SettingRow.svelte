@@ -85,6 +85,7 @@
 
   const uid = $props.id();
   const id = `${uid}-control`;
+  let row = $state<HTMLElement>();
   const kind = $derived(setting.control.kind);
   const description = $derived(kind === 'rom-profiles'
     ? 'Each profile scans one folder and opens its ROMs with the chosen emulator. Games keep this PC’s stream defaults unless overridden.'
@@ -110,7 +111,7 @@
   /** Reset only when it does something Undo does not. */
   const canReset = $derived(differs && !resetting && (stored || !marked));
   /** Undo and Reset go away with what they did: the focus moves to the value they changed. */
-  const toControl = { within: '.setting', find: '.control :is(input, select, textarea, button):not(:disabled)' };
+  const toControl = () => row?.querySelector<HTMLElement>('.control :is(input, select, textarea, button):not(:disabled)');
   const hasMeta = $derived(showKey || marked || resetting || (!compact && differs));
 </script>
 
@@ -122,6 +123,7 @@
   class:full
   class:switch-row={kind === 'toggle'}
   data-setting={setting.key}
+  bind:this={row}
 >
   <div class="layout" class:has-meta={hasMeta}>
     <div class="text">
