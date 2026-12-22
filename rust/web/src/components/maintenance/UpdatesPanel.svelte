@@ -33,7 +33,7 @@
   const queued = $derived(['waiting', 'downloading', 'ready', 'installing'].includes(updates?.phase ?? ''));
   /** The last install's outcome, unless the failure notice above already says it. */
   const lastInstall = $derived(queued || (updates?.phase === 'failed' && updates.last_install?.error === updates.error) ? null : updates?.last_install ?? null);
-  const driversFailed = $derived(Object.keys(lastInstall?.drivers_failed ?? {}).length > 0);
+  const driversFailed = $derived(Boolean(lastInstall?.drivers_failed));
   const progress = $derived(Math.min(100, Math.floor(100 * (updates?.downloaded_bytes ?? 0) / (updates?.download_size || 1))));
 
   async function load() {
@@ -124,7 +124,7 @@
       {/if}
       {#if lastInstall}
         <p class:warn={lastInstall.phase !== 'installed' || driversFailed} class="notice" role="status">
-          {#if lastInstall.phase === 'installed' && driversFailed}Rubylight {lastInstall.version} is installed, but a driver could not be updated. Run Rubylight’s setup again on this PC.
+          {#if lastInstall.phase === 'installed' && driversFailed}Rubylight {lastInstall.version} is installed, but a driver is not set up for it. Run the installer of this version from the release page on this PC.
           {:else if lastInstall.phase === 'installed'}Installed {lastInstall.version} successfully.
           {:else if lastInstall.error}{lastInstall.error}
           {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}

@@ -765,20 +765,21 @@ fn a_service_left_disabled_is_a_warning_on_the_installed_record() -> Result<()> 
     }
     Ok(())
 }
+const OLDER_DISPLAY: FailedDriver = FailedDriver {
+    driver: Driver::Display,
+    older_works: true,
+};
+const NO_GAMEPAD: FailedDriver = FailedDriver {
+    driver: Driver::Gamepad,
+    older_works: false,
+};
 /// The files are this version's, a driver is not: the record says so, until a repair or another
 /// installation brings the driver along.
 #[test]
 fn the_record_names_the_drivers_that_were_not_updated_until_they_are() -> Result<()> {
     let root = tempfile::tempdir()?;
     let result = root.path().join("update-result.json");
-    let older_display = FailedDriver {
-        driver: Driver::Display,
-        older_works: true,
-    };
-    let no_gamepad = FailedDriver {
-        driver: Driver::Gamepad,
-        older_works: false,
-    };
+    let version = env!("CARGO_PKG_VERSION");
     let finish = |failed: &[FailedDriver]| {
         finish_update(
             root.path(),
@@ -790,32 +791,35 @@ fn the_record_names_the_drivers_that_were_not_updated_until_they_are() -> Result
             failed,
         )
     };
-    let both = json!({"display":"older","gamepad":"missing"});
+    let both = json!({"version":version,"display":"older","gamepad":"missing"});
     // What the driver step returns is what the update records.
     let failed = set_up_drivers(&result, root.path(), root.path(), &mut || {
-        vec![older_display, no_gamepad]
+        vec![OLDER_DISPLAY, NO_GAMEPAD]
     })?;
     finish(&failed)?;
     let record = read_result(&result);
     assert_eq!(record["phase"], "installed");
     assert_eq!(record[DRIVERS_FAILED], both);
     // One of them works again; the other is still named.
-    drivers_repaired(root.path(), &[Driver::Gamepad]);
+    drivers_settled(root.path(), &[Driver::Gamepad]);
     let record = read_result(&result);
-    assert_eq!(record[DRIVERS_FAILED], json!({"display":"older"}));
-    assert_eq!(record["version"], env!("CARGO_PKG_VERSION"));
-    drivers_repaired(root.path(), &[Driver::Display]);
+    assert_eq!(
+        record[DRIVERS_FAILED],
+        json!({"version":version,"display":"older"})
+    );
+    assert_eq!(record["version"], version);
+    drivers_settled(root.path(), &[Driver::Display]);
     assert!(read_result(&result)[DRIVERS_FAILED].is_null());
     // A repair that has nothing to correct leaves the record alone, also where there is none.
     let untouched = std::fs::read(&result)?;
-    drivers_repaired(root.path(), &Driver::ALL);
+    drivers_settled(root.path(), &Driver::ALL);
     assert_eq!(std::fs::read(&result)?, untouched);
     std::fs::remove_file(&result)?;
-    drivers_repaired(root.path(), &Driver::ALL);
+    drivers_settled(root.path(), &Driver::ALL);
     assert!(!result.exists());
     // The next update succeeds, and so does a complete installation.
     for complete in [false, true] {
-        record_installed(root.path(), &[older_display, no_gamepad]);
+        record_installed(root.path(), &[OLDER_DISPLAY, NO_GAMEPAD]);
         assert_eq!(read_result(&result)[DRIVERS_FAILED], both);
         if complete {
             record_installed(root.path(), &[]);
@@ -826,27 +830,41 @@ fn the_record_names_the_drivers_that_were_not_updated_until_they_are() -> Result
     }
     Ok(())
 }
+/// An update that is refused, fails or is rolled back sets no driver up, unless it got so far.
 #[test]
-fn a_wanted_way_back_to_an_older_version_is_marked() -> Result<()> {
+fn a_failed_update_keeps_naming_the_drivers_an_earlier_one_left() -> Result<()> {
     let root = tempfile::tempdir()?;
     let result = root.path().join("update-result.json");
-    for (version, phase, back) in [
-        ("999.0.0", "installed", true),
-        // It was never installed, so nobody left it.
-        ("999.0.0", "rolled_back", false),
-        ("8.0.2", "installed", false),
-        (env!("CARGO_PKG_VERSION"), "installed", false),
+    let left = json!({"version":"7.0.0","display":"older","gamepad":"missing"});
+    let earlier = json!({"version":"7.0.0","phase":"installed","drivers_failed":left});
+    write_record(&result, &earlier)?;
+    refuse(&result, &anyhow::anyhow!("Disconnect all streams"))?;
+    let record = read_result(&result);
+    assert_eq!(record["phase"], "failed");
+    assert_eq!(record[DRIVERS_FAILED], left);
+    // The driver step: the display driver fails again, the gamepad's works now. Then the host
+    // does not start.
+    write_record(&result, &started(root.path()))?;
+    write_record(&result, &installing(root.path(), root.path()))?;
+    assert_eq!(read_result(&result)[DRIVERS_FAILED], left);
+    for (failed, still) in [
+        (
+            vec![OLDER_DISPLAY],
+            json!({"version":"7.0.0","display":"older"}),
+        ),
+        (vec![], json!(null)),
     ] {
-        write_record(&result, &json!({"version":version,"phase":phase}))?;
-        record_installed(root.path(), &[]);
-        let record = read_result(&result);
-        assert_eq!(record["went_back"] == true, back, "{version} {phase}");
+        let returned = set_up_drivers(&result, root.path(), root.path(), &mut || failed.clone())?;
+        assert_eq!(returned, failed);
+        let error = anyhow::anyhow!("The host did not start");
+        let (_, record) = failed_record(read_result(&result), &error, &Ok(()), root.path());
+        write_record(&result, &record)?;
+        assert_eq!(record["phase"], "rolled_back");
+        assert_eq!(read_result(&result)[DRIVERS_FAILED], still);
     }
-    let from = |version: &str| json!({"version":version,"phase":"installed"});
-    for old in ["7.9.7", "8.0.0", "8.0.1", "8.0.2"] {
-        assert!(!went_back(&from(old), "8.1.0"), "{old}");
-        assert!(went_back(&from("8.1.0"), old), "{old}");
-    }
+    // Repaired for good: what comes next does not bring them back.
+    refuse(&result, &anyhow::anyhow!("Disconnect all streams"))?;
+    assert!(read_result(&result)[DRIVERS_FAILED].is_null());
     Ok(())
 }
 /// Power loss while a package file was replaced leaves the new one half

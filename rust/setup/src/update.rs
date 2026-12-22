@@ -171,7 +171,17 @@ fn set_up_drivers(
     let mut record = installing(backup, install);
     record[DRIVERS_STARTED] = json!(true);
     write_record(result, &record)?;
-    Ok(drivers())
+    let failed = drivers();
+    // Should this update still be rolled back, its drivers stay: what an earlier one could not
+    // set up and this one could is not to be told any more.
+    let settled: Vec<_> = Driver::ALL
+        .into_iter()
+        .filter(|driver| failed.iter().all(|failed| failed.driver != *driver))
+        .collect();
+    if let Err(error) = settle(result, &settled) {
+        line(format!("the update record was not written: {error:#}"));
+    }
+    Ok(failed)
 }
 /// What a finished rollback of `record` says about the drivers, in place of its mark.
 fn take_drivers_note(record: &mut serde_json::Value) -> String {
@@ -430,13 +440,7 @@ pub fn record_installed(profile: &Path, drivers_failed: &[FailedDriver]) {
     let result = profile.join("update-result.json");
     let recorded = open_lock(profile)
         .map_err(anyhow::Error::from)
-        .and_then(|_lock| {
-            let mut record = installed_record(drivers_failed);
-            if went_back(&read_result(&result), env!("CARGO_PKG_VERSION")) {
-                record["went_back"] = json!(true);
-            }
-            write_record(&result, &record)
-        });
+        .and_then(|_lock| write_record(&result, &installed_record(drivers_failed)));
     if let Err(error) = recorded {
         line(format!("the update record was not written: {error:#}"));
     }
@@ -448,21 +452,16 @@ fn read_result(result: &Path) -> serde_json::Value {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
-/// Whether `previous`, the record a removed Rubylight left, says that a version newer than
-/// `version` was installed: the person went back on purpose, and the host warns of no driver.
-fn went_back(previous: &serde_json::Value, version: &str) -> bool {
-    previous["phase"] == "installed"
-        && previous["version"]
-            .as_str()
-            .is_some_and(|installed| crate::version::newer(installed, version))
-}
-/// In an installed record: the drivers that are not this version's, each `"older"` when the one
-/// before still works, else `"missing"`. The host's console tells it (`driver_warnings` in
-/// rust/host/stream/src/updater/warnings.rs) until a repair or the next update succeeds.
+/// In the record: the drivers the installed `version` could not set up, each `"older"` when the
+/// one before still works, else `"missing"`. The host's console tells it (`driver_warnings` in
+/// rust/host/stream/src/updater/warnings.rs) until a repair or the next update succeeds; an
+/// update that fails carries it along ([`write_record`]).
 const DRIVERS_FAILED: &str = "drivers_failed";
 fn installed_record(drivers_failed: &[FailedDriver]) -> serde_json::Value {
-    let mut record = json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installed","error":null});
+    let version = env!("CARGO_PKG_VERSION");
+    let mut record = json!({"version":version,"phase":"installed","error":null});
     for failed in drivers_failed {
+        record[DRIVERS_FAILED]["version"] = json!(version);
         record[DRIVERS_FAILED][failed.driver.key()] = json!(if failed.older_works {
             "older"
         } else {
@@ -471,35 +470,36 @@ fn installed_record(drivers_failed: &[FailedDriver]) -> serde_json::Value {
     }
     record
 }
-/// `drivers` were set up again after all: the record stops naming them.
-pub(crate) fn drivers_repaired(profile: &Path, drivers: &[Driver]) {
-    let result = profile.join("update-result.json");
-    let named = |record: &serde_json::Value| {
-        drivers
-            .iter()
-            .any(|driver| record[DRIVERS_FAILED][driver.key()].is_string())
+/// Takes `drivers` out of the record's [`DRIVERS_FAILED`]. The caller holds update.lock.
+fn settle(result: &Path, drivers: &[Driver]) -> Result<()> {
+    let mut record = read_result(result);
+    let Some(failed) = record[DRIVERS_FAILED].as_object_mut() else {
+        return Ok(());
     };
-    if !named(&read_result(&result)) {
+    let before = failed.len();
+    failed.retain(|key, _| drivers.iter().all(|driver| driver.key() != key));
+    if failed.len() == before {
+        return Ok(());
+    }
+    if !Driver::ALL
+        .iter()
+        .any(|driver| failed.contains_key(driver.key()))
+    {
+        // Null, not gone: an unfinished record without the key would take it over again.
+        record[DRIVERS_FAILED].take();
+    }
+    write_record(result, &record)
+}
+/// A repair set `drivers` up after all, or found them turned off by the user: the record stops
+/// naming them.
+pub(crate) fn drivers_settled(profile: &Path, drivers: &[Driver]) {
+    let result = profile.join("update-result.json");
+    if drivers.is_empty() || !read_result(&result)[DRIVERS_FAILED].is_object() {
         return;
     }
     let recorded = open_lock(profile)
         .map_err(anyhow::Error::from)
-        .and_then(|_lock| {
-            // Another setup may have written it before the lock was free.
-            let mut record = read_result(&result);
-            if !named(&record) {
-                return Ok(());
-            }
-            if let Some(failed) = record[DRIVERS_FAILED].as_object_mut() {
-                for driver in drivers {
-                    failed.remove(driver.key());
-                }
-                if failed.is_empty() {
-                    record[DRIVERS_FAILED].take();
-                }
-            }
-            write_record(&result, &record)
-        });
+        .and_then(|_lock| settle(&result, drivers));
     if let Err(error) = recorded {
         line(format!("the update record was not written: {error:#}"));
     }
@@ -917,10 +917,19 @@ fn write_result(path: &Path, phase: &str, error: Option<&str>) -> Result<()> {
         &json!({"version":env!("CARGO_PKG_VERSION"),"phase":phase,"error":error}),
     )
 }
+/// Writes `value` whole or not at all. Until an update is installed, the drivers the version
+/// before it could not set up are still not set up, so its record keeps naming them.
 fn write_record(path: &Path, value: &serde_json::Value) -> Result<()> {
+    let mut value = value.clone();
+    if value["phase"] != "installed" && value.get(DRIVERS_FAILED).is_none() {
+        let failed = read_result(path)[DRIVERS_FAILED].take();
+        if failed.is_object() {
+            value[DRIVERS_FAILED] = failed;
+        }
+    }
     let temporary = path.with_extension("tmp");
     let mut file = std::fs::File::create(&temporary)?;
-    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(value)?)?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&value)?)?;
     // A record that names a backup must survive a power loss.
     file.sync_all()?;
     drop(file);

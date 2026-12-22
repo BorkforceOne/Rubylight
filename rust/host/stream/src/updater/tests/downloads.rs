@@ -100,27 +100,29 @@ fn the_failed_update_warning_goes_once_that_release_is_installed() -> Result<()>
 #[test]
 fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Result<()> {
     let f = Fixture::new();
+    // As the maintenance loop does, each time its turn has come.
     let shown = || {
-        driver_warnings(&f.host);
+        NEXT_REPORT.store(0, Ordering::Relaxed);
+        poll(&f.host);
         crate::host_warnings::visible(&f.directory, &f.host.warnings)
             .into_iter()
             .filter(|warning| [DISPLAY_DRIVER, GAMEPAD_DRIVER].contains(&warning.code.as_str()))
             .map(|warning| (warning.code, warning.message))
             .collect::<Vec<_>>()
     };
-    let record = |version: &str, phase: &str, failed: Value| {
-        butterpollo_session::state::write_json(
-            &f.directory.join("update-result.json"),
-            &json!({"version":version,"phase":phase,"error":null,"drivers_failed":failed}),
-        )
+    let write = |record: &Value| {
+        butterpollo_session::state::write_json(&f.directory.join("update-result.json"), record)
     };
-    let both = || json!({"display":"older","gamepad":"missing"});
+    let record = |version: &str, failed: Value| {
+        write(&json!({"version":version,"phase":"installed","error":null,"drivers_failed":failed}))
+    };
+    let both = || json!({"version":"8.1.0","display":"older","gamepad":"missing"});
     // No record, and an update that went well.
     assert!(shown().is_empty());
-    record("8.1.0", "installed", Value::Null)?;
+    record("8.1.0", Value::Null)?;
     assert!(shown().is_empty());
 
-    record("8.1.0", "installed", both())?;
+    record("8.1.0", both())?;
     let told = shown();
     let [(display, first), (gamepad, second)] = &told[..] else {
         panic!("{told:?}");
@@ -132,10 +134,10 @@ fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Resu
     assert!(second.contains(
         "could not be set up for Rubylight 8.1.0. Until it works, controllers may not work"
     ));
-    assert!(
-        told.iter()
-            .all(|(_, text)| text.contains("Run Rubylight's setup again on this PC"))
-    );
+    // An older installer, all that someone who updates in the console has, would refuse.
+    assert!(told.iter().all(|(_, text)| {
+        text.contains("Run the Rubylight 8.1.0 installer from the release page on this PC")
+    }));
     let record_shown = status(&f.host)["last_install"].clone();
     assert_eq!(
         record_shown["drivers_failed"],
@@ -143,13 +145,26 @@ fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Resu
         "the Updates panel reads it"
     );
 
+    // The next update starts, is refused or is rolled back: nothing was repaired.
+    let before = check_recovery(&f.directory)?;
+    let mut next = installing_record("8.1.1", std::path::Path::new("installed"), None, &before);
+    for phase in ["installing", "failed", "rolled_back"] {
+        next["phase"] = json!(phase);
+        write(&next)?;
+        assert_eq!(shown(), told, "{phase}");
+    }
+    let clean = json!({"version":"8.1.0","phase":"installed"});
+    let next = installing_record("8.1.1", std::path::Path::new("installed"), None, &clean);
+    assert!(next.get("drivers_failed").is_none());
+
     // Dismissed, it does not come back: not at the next look, not after a restart, and not when
     // the same version is installed again with the same outcome.
+    record("8.1.0", both())?;
     crate::host_warnings::dismiss(&f.directory, &f.host.warnings, DISPLAY_DRIVER)?;
     assert_eq!(shown(), told[1..]);
     f.host.warnings.clear(DISPLAY_DRIVER);
     f.host.warnings.clear(GAMEPAD_DRIVER);
-    record("8.1.0", "installed", both())?;
+    record("8.1.0", both())?;
     assert_eq!(shown(), told[1..]);
     // Nothing is left that an older host would show after a way back.
     let restored = butterpollo_session::session::Warnings::default();
@@ -157,18 +172,12 @@ fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Resu
     assert!(restored.snapshot().is_empty());
 
     // The repair took the gamepad driver out of the record.
-    record("8.1.0", "installed", json!({"display":"older"}))?;
+    record("8.1.0", json!({"version":"8.1.0","display":"older"}))?;
     assert!(shown().is_empty());
     // Another update that leaves a driver behind is news.
-    record("8.2.0", "installed", json!({"display":"older"}))?;
+    record("8.2.0", json!({"version":"8.2.0","display":"older"}))?;
     assert_eq!(shown().len(), 1);
-    // A failed update says so itself.
-    record("8.2.0", "rolled_back", both())?;
-    assert!(shown().is_empty());
-    // The person wanted the older version back.
-    let mut back = json!({"version":"8.1.0","phase":"installed","went_back":true});
-    back["drivers_failed"] = json!({"display":"missing","gamepad":"older"});
-    butterpollo_session::state::write_json(&f.directory.join("update-result.json"), &back)?;
+    record("8.2.1", Value::Null)?;
     assert!(shown().is_empty());
     Ok(())
 }
@@ -673,7 +682,7 @@ fn an_update_the_host_started_but_setup_never_took_over_ends_as_failed() -> Resu
     let me = std::process::id();
     let started = butterpollo_win_io::process::creation_time(me);
     assert_ne!(started, 0);
-    let live = installing_record("9.9.9", &install, Some((me, started)));
+    let live = installing_record("9.9.9", &install, Some((me, started)), &Value::Null);
     assert_eq!(live["setup_pid"], me);
     assert_eq!(live["setup_started"], started);
     butterpollo_session::state::write_json(&path, &live)?;
@@ -687,7 +696,10 @@ fn an_update_the_host_started_but_setup_never_took_over_ends_as_failed() -> Resu
     );
 
     // Once setup is gone (or a legacy record has no setup identity), recovery ends it as failed.
-    butterpollo_session::state::write_json(&path, &installing_record("9.9.9", &install, None))?;
+    butterpollo_session::state::write_json(
+        &path,
+        &installing_record("9.9.9", &install, None, &Value::Null),
+    )?;
     // Another installation's service leaves it alone.
     let other = f.directory.join("other");
     std::fs::create_dir_all(&other)?;

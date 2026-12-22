@@ -286,8 +286,8 @@ export interface UpdatesState {
     version: string;
     phase: string;
     error?: string;
-    /** Drivers an installed version could not set up: the one before still works, or none does. */
-    drivers_failed?: Partial<Record<'display' | 'gamepad', 'older' | 'missing'>> | null;
+    /** Drivers that `version` could not set up: the one before still works, or none does. */
+    drivers_failed?: { version: string } & Partial<Record<'display' | 'gamepad', 'older' | 'missing'>> | null;
   } | null;
 }
 export interface BrowseEntry {
