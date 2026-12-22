@@ -34,8 +34,7 @@ pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
-const SIGN_OUT: &str =
-    "Save your work, sign out of Windows and sign back in to enable automatic child sign-in.";
+const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
     "End the current workstation after saving your work, then apply these settings again.";
 const MEASURE: &str = "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying.";
@@ -44,7 +43,7 @@ const CLIPBOARD_ROAMING: &str = "Windows Clipboard sync across devices is turned
 const CLIPBOARD_PRIVACY: &str = "Windows could not verify that Clipboard history and cloud sync are turned off. Open Windows Settings → System → Clipboard (or use Repair), then try again.";
 const OWNER_CONSOLE: &str = "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running.";
 const OWNER_CONTROL: &str = "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC.";
-const OWNER_SIGN_IN: &str = "Windows could not connect or sign in to the child session. If child sessions were enabled after sign-in, save your work, sign out of Windows and sign back in.";
+const OWNER_SIGN_IN: &str = "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password.";
 const OWNER_IDENTITY: &str = "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying.";
 const OWNER_REDIRECTION: &str = "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection.";
 const OWNER_PLAYBACK: &str = "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry.";

@@ -435,7 +435,7 @@ fn repair(kind: SetupRepairKind) -> Value {
     use SetupRepairKind::*;
     let action = SetupRepairAction::for_kind(kind);
     let summary = match kind {
-        EnableChildSessions => "Enable Windows child sessions. Save work and sign out and back in for automatic child sign-in.".to_owned(),
+        EnableChildSessions => "Enable Windows child sessions. Save your work, sign out of Windows and sign in again with your password.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
         ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),

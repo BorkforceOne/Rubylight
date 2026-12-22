@@ -291,7 +291,7 @@
         title: 'Sign out and back in to finish setup',
         body:
           setupMessage ||
-          'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign back in.',
+          'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.',
       };
     }
     if (setupState === 'needs_restart') {
