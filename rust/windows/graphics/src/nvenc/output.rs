@@ -565,11 +565,14 @@ impl Session {
         Ok(())
     }
     pub(super) fn drain(&mut self) -> Result<()> {
+        self.drain_within(DRAIN_TIMEOUT)
+    }
+    pub(super) fn drain_within(&mut self, budget: Duration) -> Result<()> {
         let mut waiter = SessionDrain {
             session: self,
             started: Instant::now(),
         };
-        drain::drain_pending(&mut waiter, DRAIN_TIMEOUT)
+        drain::drain_pending(&mut waiter, budget)
     }
     /// Blocks at most `timeout` on the oldest frame in flight: on its D3D12
     /// output fence, through `drain_event` set when the fence reaches the

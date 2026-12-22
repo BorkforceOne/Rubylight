@@ -798,7 +798,7 @@ impl Encoder {
             if format_changed {
                 // Pixel format or dimensions changed (e.g., SDR <-> FP16 RTX HDR):
                 // drain in-flight slots deterministically before converting the new surface.
-                self.session.drain()?;
+                self.session.drain_for_new_surface()?;
             }
             let converter = self.compute.as_deref_mut().unwrap();
             let texture = converter.compute().open(&image.texture)?;

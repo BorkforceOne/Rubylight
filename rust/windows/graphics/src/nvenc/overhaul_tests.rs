@@ -560,6 +560,28 @@ fn d3d12_async_ring_reuses_slots_and_enforces_bounded_overlap_across_apis() -> R
 }
 
 #[test]
+fn a_new_picture_size_on_a_busy_gpu_waits_instead_of_leaving_the_compute_queue() -> Result<()> {
+    reset_driver();
+    with_state(|d| d.d3d12 = true);
+    let fence = Rc::new(AtomicFakeFence::new(0));
+    let done = fence.0.clone();
+    let mut s = open_session(&Negotiated::default(), ApiVersion(13, 0), "", Some(fence))?;
+    let slot = add_slot(&mut s, 0x701, true)?;
+    s.submit(slot, d3d12_kept(1), true, Instant::now())?;
+    // The game changes its resolution and holds the GPU for longer than
+    // DRAIN_TIMEOUT (100 ms) with one picture in flight.
+    let waker = std::thread::spawn(move || {
+        std::thread::sleep(DRAIN_TIMEOUT + Duration::from_millis(100));
+        done.store(1, Ordering::Release);
+    });
+    let drained = s.drain_for_new_surface();
+    waker.join().unwrap();
+    drained?;
+    assert_eq!((s.pending.len(), s.ready.len()), (0, 1));
+    Ok(())
+}
+
+#[test]
 fn d3d12_device_not_exist_and_fence_timeout_demote_stickily_unlike_session_limit() -> Result<()> {
     reset_driver();
     with_state(|d| d.d3d12 = true);
