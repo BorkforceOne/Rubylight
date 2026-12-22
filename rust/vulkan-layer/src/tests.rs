@@ -16,6 +16,85 @@ fn state_test_lock() -> std::sync::MutexGuard<'static, ()> {
     STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Each name leads to its function.
+///
+/// # Safety
+/// `handle` is null, unknown to the layer or a live mock.
+#[track_caller]
+unsafe fn assert_resolves(lookup: Gipa, handle: Handle, routes: &[(&CStr, *const ())]) {
+    for (name, expected) in routes {
+        // SAFETY: the caller vouches for `handle`; `name` is NUL-terminated.
+        let found = unsafe { lookup(handle, name.as_ptr()) };
+        assert_eq!(found.map(|f| f as *const ()), Some(*expected), "{name:?}");
+    }
+}
+
+/// Each name leads nowhere.
+///
+/// # Safety
+/// As for [`assert_resolves`].
+#[track_caller]
+unsafe fn assert_refuses(lookup: Gipa, handle: Handle, names: &[&CStr]) {
+    for name in names {
+        // SAFETY: the caller vouches for `handle`; `name` is NUL-terminated.
+        let found = unsafe { lookup(handle, name.as_ptr()) };
+        assert!(found.is_none(), "{name:?} must not resolve");
+    }
+}
+
+/// Gives `create` the info a loader passes, of the kinds (info, chain) and with `link` as the next
+/// layer.
+fn with_info<L>(kinds: (u32, u32), mut link: L, create: impl FnOnce(&CreateInfo) -> i32) {
+    let chain = Chain {
+        kind: kinds.1,
+        next: ptr::null(),
+        function: 0,
+        link: &mut link,
+    };
+    let info = CreateInfo {
+        kind: kinds.0,
+        next: (&raw const chain).cast(),
+        flags: 0,
+        app: ptr::null(),
+        layers: 0,
+        layer_names: ptr::null(),
+        extensions: 0,
+        extension_names: ptr::null(),
+    };
+    assert_eq!(create(&info), SUCCESS);
+}
+
+fn with_instance_info(
+    gipa: Gipa,
+    physical_gipa: Function,
+    create: impl FnOnce(&CreateInfo) -> i32,
+) {
+    let link = Link {
+        next: ptr::null_mut(),
+        gipa,
+        physical_gipa,
+    };
+    with_info((1, 47), link, create);
+}
+
+/// An instance created through the layer's vkCreateInstance hook; [`free`] it after `destroy`.
+fn new_instance(gipa: Gipa, physical_gipa: Function) -> Handle {
+    let mut instance: Handle = ptr::null_mut();
+    // SAFETY: the info and its layer link are valid; `instance` receives an owned mock.
+    with_instance_info(gipa, physical_gipa, |info| unsafe {
+        create(info, ptr::null(), &mut instance)
+    });
+    assert!(!instance.is_null());
+    instance
+}
+
+/// # Safety
+/// `mock` came from a fake create function and is not used again.
+unsafe fn free(mock: Handle) {
+    // SAFETY: the fake create functions box every handle they return.
+    drop(unsafe { Box::from_raw(mock.cast::<FakeDispatchable>()) });
+}
+
 fn fn_ptr(f: *const ()) -> Function {
     // SAFETY: test helpers expose valid `unsafe extern "system" fn()` pointers.
     Some(unsafe { std::mem::transmute::<*const (), unsafe extern "system" fn()>(f) })
@@ -286,159 +365,119 @@ fn gipa_gdpa_and_physical_gipa_route_commands_correctly() {
         assert!(vkGetInstanceProcAddr(ptr::null_mut(), ptr::null()).is_none());
         assert!(vkGetPhysicalDeviceProcAddr(ptr::null_mut(), ptr::null()).is_none());
         assert!(vkGetDeviceProcAddr(ptr::null_mut(), ptr::null()).is_none());
-        assert_eq!(
-            vkGetInstanceProcAddr(ptr::null_mut(), c"vkGetInstanceProcAddr".as_ptr())
-                .map(|p| p as usize),
-            Some(vkGetInstanceProcAddr as *const () as usize)
+        assert_resolves(
+            vkGetInstanceProcAddr,
+            ptr::null_mut(),
+            &[
+                (c"vkGetInstanceProcAddr", vkGetInstanceProcAddr as *const ()),
+                (c"vkCreateInstance", create as *const ()),
+                (
+                    c"vk_layerGetPhysicalDeviceProcAddr",
+                    vkGetPhysicalDeviceProcAddr as *const (),
+                ),
+                (c"vkCreateDevice", create_device as *const ()),
+            ],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(ptr::null_mut(), c"vkCreateInstance".as_ptr())
-                .map(|p| p as usize),
-            Some(create as *const () as usize)
+        assert_refuses(
+            vkGetInstanceProcAddr,
+            ptr::null_mut(),
+            &[c"vkUnknownGlobal"],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(
-                ptr::null_mut(),
-                c"vk_layerGetPhysicalDeviceProcAddr".as_ptr()
-            )
-            .map(|p| p as usize),
-            Some(vkGetPhysicalDeviceProcAddr as *const () as usize)
+        assert_refuses(
+            vkGetInstanceProcAddr,
+            ptr::null_mut(),
+            &[
+                c"vkGetDeviceProcAddr",
+                c"vkDestroyInstance",
+                c"vkCreateWin32SurfaceKHR",
+                c"vkDestroySurfaceKHR",
+                c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+            ],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(ptr::null_mut(), c"vkCreateDevice".as_ptr()).map(|p| p as usize),
-            Some(create_device as *const () as usize)
+        assert_refuses(
+            vkGetPhysicalDeviceProcAddr,
+            ptr::null_mut(),
+            &[
+                c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+            ],
         );
-        assert!(vkGetInstanceProcAddr(ptr::null_mut(), c"vkUnknownGlobal".as_ptr()).is_none());
-        for non_global in [
-            c"vkGetDeviceProcAddr",
-            c"vkDestroyInstance",
-            c"vkCreateWin32SurfaceKHR",
-            c"vkDestroySurfaceKHR",
-            c"vkGetPhysicalDeviceSurfaceFormatsKHR",
-            c"vkGetPhysicalDeviceSurfaceFormats2KHR",
-        ] {
-            assert!(
-                vkGetInstanceProcAddr(ptr::null_mut(), non_global.as_ptr()).is_none(),
-                "null instance gipa must reject non-global {non_global:?}"
-            );
-        }
-        assert!(
-            vkGetPhysicalDeviceProcAddr(
-                ptr::null_mut(),
-                c"vkGetPhysicalDeviceSurfaceFormatsKHR".as_ptr()
-            )
-            .is_none()
+        assert_refuses(
+            vkGetDeviceProcAddr,
+            ptr::null_mut(),
+            &[c"vkGetDeviceProcAddr", c"vkDestroyDevice"],
         );
-        assert!(
-            vkGetPhysicalDeviceProcAddr(
-                ptr::null_mut(),
-                c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr()
-            )
-            .is_none()
-        );
-        assert!(vkGetDeviceProcAddr(ptr::null_mut(), c"vkGetDeviceProcAddr".as_ptr()).is_none());
-        assert!(vkGetDeviceProcAddr(ptr::null_mut(), c"vkDestroyDevice".as_ptr()).is_none());
     }
 
     // Create a fake instance through the layer's vkCreateInstance hook.
-    let mut link = Link {
-        next: ptr::null_mut(),
-        gipa: fake_next_gipa,
-        physical_gipa: fn_ptr(fake_next_physical_gipa as *const ()),
-    };
-    let chain = Chain {
-        kind: 47,
-        next: ptr::null(),
-        function: 0,
-        link: &mut link,
-    };
-    let info = CreateInfo {
-        kind: 1,
-        next: (&raw const chain).cast(),
-        flags: 0,
-        app: ptr::null(),
-        layers: 0,
-        layer_names: ptr::null(),
-        extensions: 0,
-        extension_names: ptr::null(),
-    };
-    let mut inst: Handle = ptr::null_mut();
-    // SAFETY: `info` points to valid layer-link structs and `inst` receives an owned dispatchable mock.
-    assert_eq!(unsafe { create(&info, ptr::null(), &mut inst) }, SUCCESS);
-    assert!(!inst.is_null());
+    let inst = new_instance(fake_next_gipa, fn_ptr(fake_next_physical_gipa as *const ()));
 
     // Physical-device GIPA returns our physical-device hooks and next layer's physical-device
     // commands, NEVER global/instance/device commands via vkGetInstanceProcAddr.
     // SAFETY: `inst` is live until destroyed below and every command name is a valid C string literal.
     unsafe {
-        assert_eq!(
-            vkGetPhysicalDeviceProcAddr(inst, c"vkGetPhysicalDeviceSurfaceFormatsKHR".as_ptr())
-                .map(|p| p as usize),
-            Some(formats as *const () as usize)
+        assert_resolves(
+            vkGetPhysicalDeviceProcAddr,
+            inst,
+            &[
+                (
+                    c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                    formats as *const (),
+                ),
+                (
+                    c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+                    formats2 as *const (),
+                ),
+                (
+                    c"vkGetPhysicalDeviceFeatures",
+                    fake_physical_feature_proc as *const (),
+                ),
+            ],
         );
-        assert_eq!(
-            vkGetPhysicalDeviceProcAddr(inst, c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr())
-                .map(|p| p as usize),
-            Some(formats2 as *const () as usize)
+        assert_refuses(
+            vkGetPhysicalDeviceProcAddr,
+            inst,
+            &[
+                c"vkCreateInstance",
+                c"vkDestroyInstance",
+                c"vkCreateDevice",
+                c"vkGetDeviceProcAddr",
+                c"vkGetInstanceProcAddr",
+                c"vkCreateWin32SurfaceKHR",
+                c"vkDestroySurfaceKHR",
+                c"vkInstanceOnlyCmd",
+                c"vkCreateSwapchainKHR",
+            ],
         );
-        assert_eq!(
-            vkGetPhysicalDeviceProcAddr(inst, c"vkGetPhysicalDeviceFeatures".as_ptr())
-                .map(|p| p as usize),
-            Some(fake_physical_feature_proc as *const () as usize)
-        );
-        for non_physical in [
-            c"vkCreateInstance",
-            c"vkDestroyInstance",
-            c"vkCreateDevice",
-            c"vkGetDeviceProcAddr",
-            c"vkGetInstanceProcAddr",
-            c"vkCreateWin32SurfaceKHR",
-            c"vkDestroySurfaceKHR",
-            c"vkInstanceOnlyCmd",
-            c"vkCreateSwapchainKHR",
-        ] {
-            assert!(
-                vkGetPhysicalDeviceProcAddr(inst, non_physical.as_ptr()).is_none(),
-                "physical_gipa must not return non-physical command {non_physical:?}"
-            );
-        }
 
         // GIPA exposes bootstrap commands and enabled hooks on valid instances,
         // and forwards unknown instance commands through `d.next`.
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkCreateInstance".as_ptr()).map(|p| p as usize),
-            Some(create as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkGetInstanceProcAddr".as_ptr()).map(|p| p as usize),
-            Some(vkGetInstanceProcAddr as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vk_layerGetPhysicalDeviceProcAddr".as_ptr())
-                .map(|p| p as usize),
-            Some(vkGetPhysicalDeviceProcAddr as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkCreateWin32SurfaceKHR".as_ptr()).map(|p| p as usize),
-            Some(create_surface as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkDestroySurfaceKHR".as_ptr()).map(|p| p as usize),
-            Some(destroy_surface as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkGetPhysicalDeviceSurfaceFormatsKHR".as_ptr())
-                .map(|p| p as usize),
-            Some(formats as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr())
-                .map(|p| p as usize),
-            Some(formats2 as *const () as usize)
-        );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst, c"vkInstanceOnlyCmd".as_ptr()).map(|p| p as usize),
-            Some(fake_instance_fallback_proc as *const () as usize)
+        assert_resolves(
+            vkGetInstanceProcAddr,
+            inst,
+            &[
+                (c"vkCreateInstance", create as *const ()),
+                (c"vkGetInstanceProcAddr", vkGetInstanceProcAddr as *const ()),
+                (
+                    c"vk_layerGetPhysicalDeviceProcAddr",
+                    vkGetPhysicalDeviceProcAddr as *const (),
+                ),
+                (c"vkCreateWin32SurfaceKHR", create_surface as *const ()),
+                (c"vkDestroySurfaceKHR", destroy_surface as *const ()),
+                (
+                    c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                    formats as *const (),
+                ),
+                (
+                    c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+                    formats2 as *const (),
+                ),
+                (
+                    c"vkInstanceOnlyCmd",
+                    fake_instance_fallback_proc as *const (),
+                ),
+            ],
         );
     }
 
@@ -447,77 +486,59 @@ fn gipa_gdpa_and_physical_gipa_route_commands_correctly() {
         // SAFETY: `inst` points to our FakeDispatchable created above.
         dispatch_table: unsafe { *inst.cast::<usize>() },
     };
-    let mut dev_link = DeviceLink {
+    let mut dev: Handle = ptr::null_mut();
+    let link = DeviceLink {
         next: ptr::null_mut(),
         gipa: fake_next_gipa,
         gdpa: fake_next_gdpa,
     };
-    let dev_chain = DeviceChain {
-        kind: 48,
-        next: ptr::null(),
-        function: 0,
-        link: &mut dev_link,
-    };
-    let dev_info = CreateInfo {
-        kind: 3,
-        next: (&raw const dev_chain).cast(),
-        flags: 0,
-        app: ptr::null(),
-        layers: 0,
-        layer_names: ptr::null(),
-        extensions: 0,
-        extension_names: ptr::null(),
-    };
-    let mut dev: Handle = ptr::null_mut();
-    assert_eq!(
-        // SAFETY: `phys` shares `inst`'s dispatch key and `dev_info` carries a valid DeviceChain.
-        unsafe {
-            create_device(
-                (&raw mut phys).cast(),
-                (&raw const dev_info).cast(),
-                ptr::null(),
-                &mut dev,
-            )
-        },
-        SUCCESS
-    );
+    // SAFETY: `phys` shares `inst`'s dispatch key and the info carries a valid DeviceChain.
+    with_info((3, 48), link, |info| unsafe {
+        create_device(
+            (&raw mut phys).cast(),
+            (&raw const *info).cast(),
+            ptr::null(),
+            &mut dev,
+        )
+    });
     assert!(!dev.is_null());
 
     // SAFETY: `dev` and `inst` are owned mock dispatchable handles created above and cleaned up here.
     unsafe {
-        assert_eq!(
-            vkGetDeviceProcAddr(dev, c"vkGetDeviceProcAddr".as_ptr()).map(|p| p as usize),
-            Some(vkGetDeviceProcAddr as *const () as usize)
+        assert_resolves(
+            vkGetDeviceProcAddr,
+            dev,
+            &[
+                (c"vkGetDeviceProcAddr", vkGetDeviceProcAddr as *const ()),
+                (c"vkDestroyDevice", destroy_device as *const ()),
+                (c"vkQueuePresentKHR", fake_device_fallback_proc as *const ()),
+            ],
         );
-        assert_eq!(
-            vkGetDeviceProcAddr(dev, c"vkDestroyDevice".as_ptr()).map(|p| p as usize),
-            Some(destroy_device as *const () as usize)
-        );
-        assert_eq!(
-            vkGetDeviceProcAddr(dev, c"vkQueuePresentKHR".as_ptr()).map(|p| p as usize),
-            Some(fake_device_fallback_proc as *const () as usize)
-        );
-        assert!(vkGetDeviceProcAddr(dev, c"vkUnknownDeviceCmd".as_ptr()).is_none());
+        assert_refuses(vkGetDeviceProcAddr, dev, &[c"vkUnknownDeviceCmd"]);
 
         // Tear down device and instance cleanly, verifying lookups return None afterward.
         destroy_device(dev, ptr::null());
-        assert!(vkGetDeviceProcAddr(dev, c"vkDestroyDevice".as_ptr()).is_none());
-        drop(Box::from_raw(dev.cast::<FakeDispatchable>()));
+        assert_refuses(vkGetDeviceProcAddr, dev, &[c"vkDestroyDevice"]);
+        free(dev);
         assert!(
             key(inst).is_some(),
             "instance key remains valid until vkDestroyInstance"
         );
         destroy(inst, ptr::null());
-        assert!(vkGetInstanceProcAddr(inst, c"vkDestroyInstance".as_ptr()).is_none());
-        assert!(
-            vkGetInstanceProcAddr(inst, c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr())
-                .is_none()
+        assert_refuses(
+            vkGetInstanceProcAddr,
+            inst,
+            &[
+                c"vkDestroyInstance",
+                c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+            ],
         );
-        assert!(
-            vkGetPhysicalDeviceProcAddr(inst, c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr())
-                .is_none()
+        assert_refuses(
+            vkGetPhysicalDeviceProcAddr,
+            inst,
+            &[c"vkGetPhysicalDeviceSurfaceFormats2KHR"],
         );
-        drop(Box::from_raw(inst.cast::<FakeDispatchable>()));
+        free(inst);
     }
     let _ = PHYSICAL_DISPATCH.load(Ordering::Relaxed);
 }
@@ -535,43 +556,35 @@ fn proc_addr_gates_extensions_on_instance_support_and_rejects_unknown_handles() 
         // The Khronos Vulkan loader queries `vkCreateInstance` with a non-null,
         // not-yet-registered `*created_instance` pointer (`loader/loader.c`),
         // so bootstrap entry points must resolve even before `create()` runs (#292).
-        assert_eq!(
-            vkGetInstanceProcAddr(unknown_handle, c"vkCreateInstance".as_ptr()).map(|p| p as usize),
-            Some(create as *const () as usize)
+        assert_resolves(
+            vkGetInstanceProcAddr,
+            unknown_handle,
+            &[
+                (c"vkCreateInstance", create as *const ()),
+                (c"vkGetInstanceProcAddr", vkGetInstanceProcAddr as *const ()),
+                (
+                    c"vk_layerGetPhysicalDeviceProcAddr",
+                    vkGetPhysicalDeviceProcAddr as *const (),
+                ),
+            ],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(unknown_handle, c"vkGetInstanceProcAddr".as_ptr())
-                .map(|p| p as usize),
-            Some(vkGetInstanceProcAddr as *const () as usize)
+        assert_refuses(
+            vkGetInstanceProcAddr,
+            unknown_handle,
+            &[
+                c"vkCreateDevice",
+                c"vkGetDeviceProcAddr",
+                c"vkDestroyInstance",
+                c"vkCreateWin32SurfaceKHR",
+                c"vkDestroySurfaceKHR",
+                c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+            ],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(
-                unknown_handle,
-                c"vk_layerGetPhysicalDeviceProcAddr".as_ptr()
-            )
-            .map(|p| p as usize),
-            Some(vkGetPhysicalDeviceProcAddr as *const () as usize)
-        );
-        for cmd in [
-            c"vkCreateDevice",
-            c"vkGetDeviceProcAddr",
-            c"vkDestroyInstance",
-            c"vkCreateWin32SurfaceKHR",
-            c"vkDestroySurfaceKHR",
-            c"vkGetPhysicalDeviceSurfaceFormatsKHR",
-            c"vkGetPhysicalDeviceSurfaceFormats2KHR",
-        ] {
-            assert!(
-                vkGetInstanceProcAddr(unknown_handle, cmd.as_ptr()).is_none(),
-                "unknown handle gipa must return None for {cmd:?}"
-            );
-        }
-        assert!(
-            vkGetPhysicalDeviceProcAddr(
-                unknown_handle,
-                c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr()
-            )
-            .is_none()
+        assert_refuses(
+            vkGetPhysicalDeviceProcAddr,
+            unknown_handle,
+            &[c"vkGetPhysicalDeviceSurfaceFormats2KHR"],
         );
     }
 
@@ -588,60 +601,40 @@ fn proc_addr_gates_extensions_on_instance_support_and_rejects_unknown_handles() 
             _ => None,
         }
     }
-    let mut link1 = Link {
-        next: ptr::null_mut(),
-        gipa: core_only_gipa,
-        physical_gipa: fn_ptr(fake_next_physical_gipa as *const ()),
-    };
-    let chain1 = Chain {
-        kind: 47,
-        next: ptr::null(),
-        function: 0,
-        link: &mut link1,
-    };
-    let info1 = CreateInfo {
-        kind: 1,
-        next: (&raw const chain1).cast(),
-        flags: 0,
-        app: ptr::null(),
-        layers: 0,
-        layer_names: ptr::null(),
-        extensions: 0,
-        extension_names: ptr::null(),
-    };
-    let mut inst1: Handle = ptr::null_mut();
-    // SAFETY: `info1` points to valid layer-link structs and `inst1` receives an owned mock.
+    let inst1 = new_instance(core_only_gipa, fn_ptr(fake_next_physical_gipa as *const ()));
+    // SAFETY: `inst1` is a live mock until it is freed below.
     unsafe {
-        assert_eq!(create(&info1, ptr::null(), &mut inst1), SUCCESS);
         assert!(vkGetInstanceProcAddr(inst1, c"vkCreateDevice".as_ptr()).is_some());
         assert!(vkGetInstanceProcAddr(inst1, c"vkGetDeviceProcAddr".as_ptr()).is_some());
         assert!(vkGetInstanceProcAddr(inst1, c"vkDestroyInstance".as_ptr()).is_some());
-        for disabled in [
-            c"vkCreateWin32SurfaceKHR",
-            c"vkDestroySurfaceKHR",
-            c"vkGetPhysicalDeviceSurfaceFormatsKHR",
-            c"vkGetPhysicalDeviceSurfaceFormats2KHR",
-        ] {
-            assert!(
-                vkGetInstanceProcAddr(inst1, disabled.as_ptr()).is_none(),
-                "core-only instance must not expose {disabled:?}"
-            );
-        }
-        assert!(
-            vkGetPhysicalDeviceProcAddr(inst1, c"vkGetPhysicalDeviceSurfaceFormatsKHR".as_ptr())
-                .is_none()
+        assert_refuses(
+            vkGetInstanceProcAddr,
+            inst1,
+            &[
+                c"vkCreateWin32SurfaceKHR",
+                c"vkDestroySurfaceKHR",
+                c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+            ],
         );
-        assert!(
-            vkGetPhysicalDeviceProcAddr(inst1, c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr())
-                .is_none()
+        assert_refuses(
+            vkGetPhysicalDeviceProcAddr,
+            inst1,
+            &[
+                c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                c"vkGetPhysicalDeviceSurfaceFormats2KHR",
+            ],
         );
-        assert_eq!(
-            vkGetPhysicalDeviceProcAddr(inst1, c"vkGetPhysicalDeviceFeatures".as_ptr())
-                .map(|p| p as usize),
-            Some(fake_physical_feature_proc as *const () as usize)
+        assert_resolves(
+            vkGetPhysicalDeviceProcAddr,
+            inst1,
+            &[(
+                c"vkGetPhysicalDeviceFeatures",
+                fake_physical_feature_proc as *const (),
+            )],
         );
         destroy(inst1, ptr::null());
-        drop(Box::from_raw(inst1.cast::<FakeDispatchable>()));
+        free(inst1);
     }
 
     // Instance 2: KHR_surface + KHR_win32_surface enabled, KHR_get_surface_capabilities2 NOT enabled.
@@ -662,71 +655,50 @@ fn proc_addr_gates_extensions_on_instance_support_and_rejects_unknown_handles() 
             _ => None,
         }
     }
-    let mut link2 = Link {
-        next: ptr::null_mut(),
-        gipa: surface_v1_only_gipa,
-        physical_gipa: fn_ptr(fake_next_physical_gipa as *const ()),
-    };
-    let chain2 = Chain {
-        kind: 47,
-        next: ptr::null(),
-        function: 0,
-        link: &mut link2,
-    };
-    let info2 = CreateInfo {
-        kind: 1,
-        next: (&raw const chain2).cast(),
-        flags: 0,
-        app: ptr::null(),
-        layers: 0,
-        layer_names: ptr::null(),
-        extensions: 0,
-        extension_names: ptr::null(),
-    };
-    let mut inst2: Handle = ptr::null_mut();
-    // SAFETY: `info2` points to valid layer-link structs and `inst2` receives an owned mock.
+    let inst2 = new_instance(
+        surface_v1_only_gipa,
+        fn_ptr(fake_next_physical_gipa as *const ()),
+    );
+    // SAFETY: `inst2` is a live mock until it is freed below.
     unsafe {
-        assert_eq!(create(&info2, ptr::null(), &mut inst2), SUCCESS);
         let phys2 = FakeDispatchable {
             dispatch_table: *inst2.cast::<usize>(),
         };
         let phys2_handle = (&raw const phys2).cast_mut().cast();
 
-        assert_eq!(
-            vkGetInstanceProcAddr(inst2, c"vkCreateWin32SurfaceKHR".as_ptr()).map(|p| p as usize),
-            Some(create_surface as *const () as usize)
+        assert_resolves(
+            vkGetInstanceProcAddr,
+            inst2,
+            &[
+                (c"vkCreateWin32SurfaceKHR", create_surface as *const ()),
+                (c"vkDestroySurfaceKHR", destroy_surface as *const ()),
+                (
+                    c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                    formats as *const (),
+                ),
+            ],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst2, c"vkDestroySurfaceKHR".as_ptr()).map(|p| p as usize),
-            Some(destroy_surface as *const () as usize)
+        assert_resolves(
+            vkGetPhysicalDeviceProcAddr,
+            phys2_handle,
+            &[(
+                c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+                formats as *const (),
+            )],
         );
-        assert_eq!(
-            vkGetInstanceProcAddr(inst2, c"vkGetPhysicalDeviceSurfaceFormatsKHR".as_ptr())
-                .map(|p| p as usize),
-            Some(formats as *const () as usize)
+        assert_refuses(
+            vkGetInstanceProcAddr,
+            inst2,
+            &[c"vkGetPhysicalDeviceSurfaceFormats2KHR"],
         );
-        assert_eq!(
-            vkGetPhysicalDeviceProcAddr(
-                phys2_handle,
-                c"vkGetPhysicalDeviceSurfaceFormatsKHR".as_ptr()
-            )
-            .map(|p| p as usize),
-            Some(formats as *const () as usize)
-        );
-        assert!(
-            vkGetInstanceProcAddr(inst2, c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr())
-                .is_none()
-        );
-        assert!(
-            vkGetPhysicalDeviceProcAddr(
-                phys2_handle,
-                c"vkGetPhysicalDeviceSurfaceFormats2KHR".as_ptr()
-            )
-            .is_none()
+        assert_refuses(
+            vkGetPhysicalDeviceProcAddr,
+            phys2_handle,
+            &[c"vkGetPhysicalDeviceSurfaceFormats2KHR"],
         );
 
         destroy(inst2, ptr::null());
-        drop(Box::from_raw(inst2.cast::<FakeDispatchable>()));
+        free(inst2);
     }
 }
 
@@ -780,31 +752,9 @@ fn formats2_preserves_caller_pnext_and_fills_known_injected_structs() {
         }
     }
 
-    let mut link = Link {
-        next: ptr::null_mut(),
-        gipa: fake_sdr_gipa,
-        physical_gipa: None,
-    };
-    let chain = Chain {
-        kind: 47,
-        next: ptr::null(),
-        function: 0,
-        link: &mut link,
-    };
-    let info = CreateInfo {
-        kind: 1,
-        next: (&raw const chain).cast(),
-        flags: 0,
-        app: ptr::null(),
-        layers: 0,
-        layer_names: ptr::null(),
-        extensions: 0,
-        extension_names: ptr::null(),
-    };
-    let mut inst: Handle = ptr::null_mut();
-    // SAFETY: `info` has valid CreateInfo + LayerLink; `inst` receives owned FakeDispatchable.
+    let inst = new_instance(fake_sdr_gipa, None);
+    // SAFETY: `inst` is a live mock until it is freed below.
     unsafe {
-        assert_eq!(create(&info, ptr::null(), &mut inst), SUCCESS);
         let key_val = key(inst).unwrap();
         let fake_surface = 0xDEAD_BEEF_u64;
         state()
@@ -875,7 +825,7 @@ fn formats2_preserves_caller_pnext_and_fills_known_injected_structs() {
 
         state().lock().unwrap().surfaces.remove(&fake_surface);
         destroy(inst, ptr::null());
-        drop(Box::from_raw(inst.cast::<FakeDispatchable>()));
+        free(inst);
     }
 }
 
@@ -949,27 +899,6 @@ fn loader_bootstrap_queries_create_instance_with_unregistered_non_null_handle() 
         dispatch_table: 0xDEAD_10AD,
     };
     let pre_created: Handle = (&raw const loader_stub).cast_mut().cast();
-    let mut link = Link {
-        next: ptr::null_mut(),
-        gipa: fake_next_gipa,
-        physical_gipa: fn_ptr(fake_next_physical_gipa as *const ()),
-    };
-    let chain = Chain {
-        kind: 47,
-        next: ptr::null(),
-        function: 0,
-        link: &mut link,
-    };
-    let info = CreateInfo {
-        kind: 1,
-        next: (&raw const chain).cast(),
-        flags: 0,
-        app: ptr::null(),
-        layers: 0,
-        layer_names: ptr::null(),
-        extensions: 0,
-        extension_names: ptr::null(),
-    };
     // SAFETY: `pre_created` points to a live FakeDispatchable, `info` holds valid layer chain
     // links, and the returned `vkCreateInstance` entry point matches `Create`.
     unsafe {
@@ -977,11 +906,15 @@ fn loader_bootstrap_queries_create_instance_with_unregistered_non_null_handle() 
             .expect("vkGetInstanceProcAddr must resolve vkCreateInstance for loader pre-created handles (#292)");
         let create_fn: Create = std::mem::transmute(create_fn);
         let mut inst: Handle = pre_created;
-        assert_eq!(create_fn(&info, ptr::null(), &mut inst), SUCCESS);
+        with_instance_info(
+            fake_next_gipa,
+            fn_ptr(fake_next_physical_gipa as *const ()),
+            |info| create_fn(info, ptr::null(), &mut inst),
+        );
         assert_ne!(inst, pre_created);
         assert!(vkGetInstanceProcAddr(inst, c"vkDestroyInstance".as_ptr()).is_some());
         destroy(inst, ptr::null());
-        drop(Box::from_raw(inst.cast::<FakeDispatchable>()));
+        free(inst);
     }
 }
 

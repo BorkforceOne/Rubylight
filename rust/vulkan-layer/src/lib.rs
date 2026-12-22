@@ -145,8 +145,6 @@ struct DeviceLink {
     gipa: Gipa,
     gdpa: Gipa,
 }
-#[cfg(test)]
-type DeviceChain = Chain<DeviceLink>;
 trait LinkNext: Sized {
     fn next_link(&self) -> *mut Self;
 }
