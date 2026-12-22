@@ -616,9 +616,7 @@ pub(super) fn host_count(response: &str, field: &str) -> Option<u32> {
 fn check_nonzero_counts(response: &str) -> Result<()> {
     for field in IDLE_FIELDS {
         if host_count(response, field).is_some_and(|count| count != 0) {
-            bail!(
-                "Disconnect all streams and close games started from Moonlight before installing, then run setup again. Nothing has been changed."
-            );
+            return Err(crate::exit::streaming());
         }
     }
     Ok(())
@@ -636,9 +634,7 @@ pub(super) fn check_idle(response: &str) -> Result<()> {
     // non-Rust answer (no RustHostVersion) or no answer at all stays
     // permissive, as before.
     if is_rust_host(response) && missing_idle_count(response) {
-        bail!(
-            "Disconnect all streams and close games started from Moonlight before installing, then run setup again. Nothing has been changed."
-        );
+        return Err(crate::exit::streaming());
     }
     Ok(())
 }

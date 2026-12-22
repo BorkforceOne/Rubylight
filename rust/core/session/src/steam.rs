@@ -21,6 +21,7 @@ mod launch;
 mod shortcuts;
 mod sync;
 mod tracker;
+mod updates;
 mod vdf;
 pub use artwork::{artwork, hashed_store_portrait_url, hero_artwork, store_portrait_url};
 use collections::collections_file;
@@ -29,9 +30,10 @@ pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_ch
 pub use sync::{
     FALLBACK_IMAGE, Settings, app_id_of, canonical_uuid, command_is_shortcut, game_of, id_names,
     importable, is_excluded, is_shortcut_app, launch_command, launch_command_for, launch_uri,
-    launched_through_steam, reconcile, reconcile_checked, select, shortcut_rungameid,
+    launched_through_steam, reconcile, reconcile_checked, select, shortcut_rungameid, update_uri,
 };
 pub use tracker::{Process, Tracked, Tracker};
+pub use updates::{add_updates, apps_of, updates};
 use vdf::appinfo_entries;
 pub use vdf::{Vdf, appinfo};
 
@@ -543,7 +545,8 @@ fn manifests_checked(steamapps: &Path) -> Option<Vec<PathBuf>> {
     Some(names)
 }
 
-/// How old a `steamapps` folder's time must be before its manifest names are cached.
+/// How old a `steamapps` folder's time must be before its manifest names are cached, and a
+/// manifest's before its state is ([`updates`]).
 const MANIFESTS_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 /// The folder's manifest names, `None` when they cannot be read completely.
 fn manifest_names(steamapps: &Path) -> Option<Vec<PathBuf>> {

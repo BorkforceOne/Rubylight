@@ -6,6 +6,14 @@ impl<P, A> Session<P, A> {
     pub fn hdr_active(&self) -> bool {
         self.hdr_active.load(Ordering::Acquire)
     }
+    /// Whether the player has this stream's game picture read as HDR10 although Windows calls it
+    /// ordinary: the `hdr_picture` setting, or the Stream Doctor's remedy since.
+    pub fn reads_hdr10(&self) -> bool {
+        self.reads_hdr10.load(Ordering::Acquire)
+    }
+    pub fn set_reads_hdr10(&self, reads: bool) {
+        self.reads_hdr10.store(reads, Ordering::Release);
+    }
     /// Negotiated stream parameters adjusted for whether HDR stayed active.
     pub fn effective_config(&self) -> Negotiated {
         let mut config = self.config.clone();

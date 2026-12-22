@@ -82,15 +82,17 @@ pub(crate) fn hold_off_wake_watch() -> display_arrangement::WakeWatchOff {
 /// screen it allows display configuration only from that screen's desktop,
 /// so the work moves there (issue #6). If the virtual display or its layout
 /// still cannot be set up, the stream shows the physical display, as
-/// Vibepollo does while Windows is locked.
+/// Vibepollo does while Windows is locked. `stop` says that nobody needs the display any more.
 pub fn prepare_stream(
     h: &Shared,
     launch: &Launch,
     stream: &Negotiated,
     config: &Config,
+    stop: &Stop,
 ) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
     // No GPU device may be older than the display this makes, not even an earlier launch's.
+    // `create_display` waits for those that are still in the driver.
     butterpollo_win_graphics::capture::prepared::release();
     if let Some(target) = configured_window(config)? {
         configured_window_open(&target)?;
@@ -107,12 +109,19 @@ pub fn prepare_stream(
     }
     let prepare = |physical_only: bool| {
         butterpollo_win_io::input::on_input_desktop(|| {
-            Ready::prepare(Prepared::create(h, launch, stream, config, physical_only)?)
+            Ready::prepare(Prepared::create(
+                h,
+                launch,
+                stream,
+                config,
+                physical_only,
+                stop,
+            )?)
         })
     };
     let prepared = retry_refused_layout(|| prepare(false));
     match prepared {
-        Err(error) if butterpollo_win_io::input::secure_desktop_shown() => {
+        Err(error) if !stop() && butterpollo_win_io::input::secure_desktop_shown() => {
             tracing::warn!(error = %format!("{error:#}"), "stream display could not be prepared while Windows is locked; trying the physical display");
             prepare(true).map_err(|fallback| {
                 tracing::warn!(error = %format!("{fallback:#}"), "physical display could not be prepared either");
@@ -174,6 +183,20 @@ impl Drop for RemoteMonitorRollback<'_> {
     }
 }
 
+/// Whether the launch or the stream a display is prepared for has ended.
+pub type Stop<'a> = dyn Fn() -> bool + Sync + 'a;
+
+/// Whether preparing this stream makes a display arrive: a virtual one, a remote monitor, or a
+/// physical one that is off (`switches_on`). A stream that joins a display makes none.
+fn display_arrives(
+    virtual_mode: bool,
+    remote: bool,
+    joined: bool,
+    switches_on: impl FnOnce() -> bool,
+) -> bool {
+    !joined && (virtual_mode || remote || switches_on())
+}
+
 impl Prepared {
     pub(super) fn create(
         h: &Shared,
@@ -181,6 +204,7 @@ impl Prepared {
         stream: &Negotiated,
         config: &Config,
         physical_only: bool,
+        stop: &Stop,
     ) -> Result<(Self, limiter::Lease)> {
         butterpollo_win_io::wake::wake_console_if_idle("launch");
         let guest_room = launch.is_guest_room();
@@ -233,6 +257,7 @@ impl Prepared {
                     &selection,
                     joining_physical,
                     (framegen, device_mode),
+                    stop,
                 )
             },
         )?;
@@ -255,6 +280,7 @@ impl Prepared {
         selection: &VirtualSelection<'_>,
         joining_physical: bool,
         (framegen, device_mode): (Policy, Option<super::DeviceMode>),
+        stop: &Stop,
     ) -> Result<(Self, RemoteMonitorRollback<'a>)> {
         let output_override = display_output_override(launch, app.as_ref());
         let client_display = client_display(launch);
@@ -337,6 +363,23 @@ impl Prepared {
         };
         let ((width, height), rate, display_hdr) =
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
+        let activates = !virtual_mode
+            && !joining_physical
+            && launch.role != Role::RemoteMonitor
+            && matches!(
+                config.get("dd_configuration_option", "verify_only"),
+                "ensure_active" | "ensure_primary" | "ensure_only_display"
+            );
+        crate::stream::first_picture::wait_for_older_devices(
+            launch,
+            || {
+                let remote = launch.role == Role::RemoteMonitor;
+                display_arrives(virtual_mode, remote, joined_any, || {
+                    activates && display_arrangement::Activation::switches_on(output)
+                })
+            },
+            stop,
+        )?;
         let remote_before = if launch.role == Role::RemoteMonitor {
             display::Snapshot::capture()
                 .inspect_err(|error| {
@@ -363,13 +406,7 @@ impl Prepared {
             client: &launch.client.uuid,
             armed: created_remote,
         };
-        let activation = if !virtual_mode
-            && !joining_physical
-            && retained.is_none()
-            && matches!(
-                config.get("dd_configuration_option", "verify_only"),
-                "ensure_active" | "ensure_primary" | "ensure_only_display"
-            ) {
+        let activation = if activates {
             display_arrangement::Activation::acquire(output)?
         } else {
             None
@@ -671,5 +708,37 @@ impl Prepared {
             .map(|p| hdr_profile::Lease::acquire(&prepared.output, p))
             .transpose()?;
         Ok((prepared, remote_rollback))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_arrives;
+
+    #[test]
+    fn only_a_display_that_arrives_waits_for_older_devices() {
+        let (on, off) = (|| false, || true);
+        assert!(display_arrives(true, false, false, on));
+        assert!(display_arrives(false, true, false, on));
+        assert!(display_arrives(false, false, false, off));
+        assert!(!display_arrives(false, false, false, on));
+        assert!(!display_arrives(true, false, true, off));
+    }
+
+    #[test]
+    fn older_devices_go_before_any_way_a_display_arrives() {
+        let source = include_str!("apply.rs").replace("\r\n", "\n");
+        let source = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let released = source.find("prepared::release();").unwrap();
+        assert!(released < source.find("Prepared::create(\n").unwrap());
+        let create = &source[source.find("fn create_display<'a>(").unwrap()..];
+        let waits = create.find("wait_for_older_devices(\n").unwrap();
+        for makes in [
+            "remote_display::activate(",
+            "Activation::acquire(",
+            "Guard::new_virtual_options(",
+        ] {
+            assert!(waits < create.find(makes).unwrap(), "{makes}");
+        }
     }
 }

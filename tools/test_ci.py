@@ -48,6 +48,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.github/actions/setup-windows-rust/cache_keys.py']), ['host', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['.github/scripts/trim_caches.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools'])
@@ -195,10 +196,54 @@ class Filters(unittest.TestCase):
         wait_step = next(s for s in jobs['windows']['steps'] if s.get('name') == 'Wait for tests and clippy')
         self.assertIn('.name == "test" or .name == "lint"', wait_step['run'])
 
-        # rc, certum, and publish all require web-lint to pass.
+        # rc, certum, and publish all require checks, which requires all three to pass.
+        self.assertLessEqual({'test', 'lint', 'web-lint'}, set(jobs['checks']['needs']))
         for downstream in ('rc', 'certum', 'publish'):
-            self.assertIn('web-lint', jobs[downstream]['needs'], downstream)
-            self.assertIn("needs.web-lint.result == 'success'", jobs[downstream]['if'], downstream)
+            self.assertIn('checks', jobs[downstream]['needs'], downstream)
+            self.assertIn("needs.checks.result == 'success' && needs.windows.result == 'success'", jobs[downstream]['if'], downstream)
+
+    def test_the_host_run_takes_over_only_tests_that_passed_on_this_commit(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        self.assertIn('schedule', jobs[True])
+        self.assertIn("github.event_name == 'schedule' && 'weekly'", jobs['concurrency']['group'])
+        jobs = jobs['jobs']
+        # Only a push to main asks; a tag, a release by hand and the weekly run always test.
+        self.assertEqual(jobs['gate']['if'], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        look = next(s for s in jobs['gate']['steps'] if s.get('id') == 'green')
+        self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint'])
+        self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
+                         {'test', 'lint', 'web-lint'})
+        # main's own package is always built here: a branch's is for validation only.
+        self.assertNotIn('gate', jobs['windows']['needs'])
+        checks = jobs['checks']
+        self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}')
+        for job in ('test', 'lint', 'web-lint'):
+            self.assertNotIn('continue-on-error', jobs[job])
+
+    @unittest.skipUnless(shutil.which('bash'), 'runs the step with bash')
+    def test_a_host_run_with_skipped_tests_ends_red(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        step = jobs['checks']['steps'][0]
+        self.assertEqual(step['env']['RESULTS'],
+                         '${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }}')
+
+        def passes(results, green='', earlier='', event='push', ref='refs/heads/main'):
+            env = dict(os.environ, RESULTS=results, GREEN=green, EARLIER=earlier, GITHUB_EVENT_NAME=event,
+                       GITHUB_REF=ref, GITHUB_SHA='abc')
+            return subprocess.run(['bash', '-e', '-c', step['run']], env=env, capture_output=True, timeout=30).returncode == 0
+
+        run = 'https://example.org/1'
+        self.assertTrue(passes('success success success'))
+        self.assertTrue(passes('success success success', event='pull_request', ref='refs/pull/1/merge'))
+        self.assertTrue(passes('skipped skipped skipped', 'true', run))
+        self.assertFalse(passes('skipped skipped skipped'))
+        self.assertFalse(passes('skipped skipped skipped', 'false', run))
+        self.assertFalse(passes('skipped skipped skipped', 'true'))
+        self.assertFalse(passes('skipped skipped skipped', 'true', run, ref='refs/tags/v8.0.3'))
+        self.assertFalse(passes('skipped skipped skipped', 'true', run, event='workflow_dispatch'))
+        self.assertFalse(passes('success skipped success', 'true', run))
+        for bad in ('failure', 'cancelled', 'skipped', ''):
+            self.assertFalse(passes(f'success success {bad}', 'true', run), bad)
 
     def test_rust_windows_skips_package_job_on_code_only_pr_and_wip(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
@@ -214,7 +259,7 @@ class Filters(unittest.TestCase):
 
         # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
         for fast_job in ('test', 'lint', 'web-lint'):
-            self.assertEqual(jobs[fast_job]['needs'], 'tag', fast_job)
+            self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 
         # windows runs on main, tags, workflow_dispatch, failed changes, or when package == 'true'.
         windows = jobs['windows']
@@ -887,6 +932,24 @@ jobs:
           cargo test --doc --locked --manifest-path core/Cargo.toml
 """)
         self.assertEqual(_workflow_doctest_violations(ok_wf, 'synthetic-ok.yml', ci.ROOT), [])
+
+
+class NightjarProfiles(unittest.TestCase):
+    def test_desktop_tests_and_clippy_compile_the_dependencies_for_one_panic_kind_only(self):
+        """Tests unwind; beside a program of a profile that aborts, Cargo compiles every dependency twice."""
+        found = []
+        for folder in ('.github/workflows', 'client/.github/workflows'):
+            for path in sorted((ci.ROOT / folder).glob('*.yml')):
+                workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
+                for name, job in (workflow.get('jobs') or {}).items():
+                    script = '\n'.join(str(step.get('run', '')) for step in job.get('steps', []))
+                    # The five desktop crates together hold a program and tests that start it.
+                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace --all-targets)', script):
+                        env = {**(workflow.get('env') or {}), **(job.get('env') or {})}
+                        found.append(f'{folder}/{path.name} {name}')
+                        with self.subTest(job=found[-1]):
+                            self.assertEqual(env.get('CARGO_PROFILE_DEV_PANIC'), 'unwind')
+        self.assertGreaterEqual(len(found), 6, found)
 
 
 class NightjarPlayWorkflow(unittest.TestCase):
@@ -1603,9 +1666,18 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertNotIn('desktop', universal.get('needs', ''))
             self.assertEqual(universal['env']['MEDIA_ARCH'], 'x86_64')
             desktop = '\n'.join(s.get('run', '') for s in jobs['desktop']['steps'])
-            self.assertIn('package-macos.py --debug\n', desktop)
             self.assertNotIn('--pyrowave-metal', desktop)
             runs = '\n'.join(s.get('run', '') for s in universal['steps'])
+            # The plain bundle is built once per architecture: for Apple silicon here, where its dependencies
+            # are compiled anyway, for Intel in the optional native job. Last, as it replaces the Metal bundle.
+            plain = [s for s in jobs['desktop']['steps'] if 'package-macos.py --debug\n' in s.get('run', '')]
+            self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
+            self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)
+            self.assertIn('verify_macos_bundle.py target/debug/Nightjar.app', runs[runs.index('package-macos.py --debug\n'):], path)
+            shared = next(s['with']['key'] for s in universal['steps']
+                          if s.get('with', {}).get('key', '').startswith('macos-media-arm64-regular-'))
+            own = next(s['with']['key'] for s in jobs['desktop']['steps'] if s.get('id') == 'media-cache')
+            self.assertEqual(shared, own.replace('${{ env.MEDIA_ARCH }}', 'arm64'), path)
             for check in ('--debug --pyrowave-metal', 'pyrowave_mode::tests', '--arch x86_64 --zip',
                           'package-macos-universal.py', '--arch universal --pyrowave-metal'):
                 self.assertIn(check, runs, path)
@@ -1701,7 +1773,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 # Then a branch must build all that main would; only filling main's caches may differ.
                 for step in job['steps']:
                     if 'refs/heads/main' in str(step.get('if', '')) + str(step.get('env', '')):
-                        self.assertRegex(f"{step.get('uses', '')} {step.get('run', '')}", 'cache', f'{name}/{job_name}')
+                        self.assertRegex(f"{step.get('uses', '')} {step.get('run', '')}",
+                                         r'cache|:app:downloadDependencies\s*$', f'{name}/{job_name}')
         # The release's commit is built once, by the dry run that its tag publishes.
         mirror = (ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8')
         self.assertIn('client_payload[release]=$release', mirror)
@@ -1718,24 +1791,41 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
     def test_already_green_trusts_only_this_repositorys_own_runs(self):
         action = yaml.safe_load((ci.ROOT / '.github/actions/already-green/action.yml').read_text(encoding='utf-8'))
         script = action['runs']['steps'][0]['run']
-        ours = dict(id=1, event='push', head_repository=dict(full_name='o/r'), html_url='https://example.org/1')
+        ours = dict(id=1, event='push', head_repository=dict(full_name='o/r'), html_url='https://example.org/1',
+                    head_sha='abc', conclusion='success')
 
-        def green(*runs, event='push', answers=True):
+        def green(*runs, event='push', answers=True, jobs='', passed=None):
             with tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 (root / 'runs.json').write_text(json.dumps(dict(workflow_runs=list(runs))))
                 gh = root / 'gh'
-                gh.write_text(f'#!/usr/bin/env bash\n[[ $2 == */nightjar-ios.yml/runs?head_sha=abc* ]] || exit 1\n'
+                for run, names in (passed or {}).items():
+                    (root / f'{run}.json').write_text(json.dumps(dict(jobs=[dict(name=n, conclusion=c) for n, c in names.items()])))
+                gh.write_text('#!/usr/bin/env bash\n'
+                              f'if [[ $2 =~ /runs/([0-9]+)/jobs ]]; then jq -r "$4" "{root}/${{BASH_REMATCH[1]}}.json"; exit; fi\n'
+                              '[[ $2 == */nightjar-ios.yml/runs?head_sha=abc* ]] || exit 1\n'
                               + (f'jq -r "$4" {root}/runs.json\n' if answers else 'exit 1\n'))
                 gh.chmod(0o755)
                 env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', GITHUB_OUTPUT=str(root / 'out'), GITHUB_SHA='abc',
-                           GITHUB_RUN_ID='9', GITHUB_REPOSITORY='o/r', GITHUB_EVENT_NAME=event,
+                           GITHUB_RUN_ID='9', GITHUB_REPOSITORY='o/r', GITHUB_EVENT_NAME=event, JOBS=jobs,
                            WORKFLOW_REF='o/r/.github/workflows/nightjar-ios.yml@refs/heads/main')
                 subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script], env=env, check=True, capture_output=True, timeout=30)
                 return (root / 'out').read_text().strip()
 
-        self.assertEqual(green(ours), 'green=true')
-        self.assertEqual(green(dict(ours, event='workflow_dispatch')), 'green=true')
+        yes = 'run=https://example.org/1\ngreen=true'
+        self.assertEqual(green(ours), yes)
+        self.assertEqual(green(dict(ours, event='workflow_dispatch')), yes)
+        self.assertEqual(green(dict(ours, head_sha='abd')), 'green=false')
+        self.assertEqual(green(dict(ours, conclusion='failure')), 'green=false')
+        # Each named job must have passed in one and the same run: a green run can have skipped it.
+        full, partial = dict(test='success', lint='success', rc='skipped'), dict(test='success', lint='skipped')
+        self.assertEqual(green(ours, jobs='test lint', passed={1: full}), yes)
+        self.assertEqual(green(ours, jobs='test lint', passed={1: partial}), 'green=false')
+        self.assertEqual(green(ours, jobs='test lint', passed={1: {'test': 'success', 'web-lint': 'success'}}), 'green=false')
+        self.assertEqual(green(ours, jobs='test lint'), 'green=false')
+        other = dict(ours, id=2, html_url='https://example.org/2')
+        self.assertEqual(green(other, ours, jobs='test lint', passed={2: partial, 1: full}), yes)
+        self.assertEqual(green(other, ours, jobs='test lint', passed={2: partial, 1: {'lint': 'success'}}), 'green=false')
         self.assertEqual(green(), 'green=false')
         self.assertEqual(green(dict(ours, id=9)), 'green=false')
         self.assertEqual(green(dict(ours, event='pull_request')), 'green=false')

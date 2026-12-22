@@ -16,7 +16,7 @@ use butterpollo_session::{
     hub_sync::{HubError, etag_matches, parse_if_match_revision},
     native::{self, LAUNCH, LIST},
 };
-use butterpollo_stream::{hub_store::CoverRead, state::Shared, tls::Connection};
+use butterpollo_stream::{hub_store::CoverRead, invites, state::Shared, tls::Connection};
 use rubylight_native_api::{
     error::ErrorCode,
     hub::{
@@ -67,10 +67,16 @@ pub(super) async fn snapshot(
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let assets = h_for_job.assets.parent().unwrap_or(&h_for_job.assets);
-        let projection =
+        let mut projection =
             h_for_job
                 .hub
                 .project(&apps, assets, &client_for_job, all_devices, host_control)?;
+        // After the projection: it remembers every game's cover, whoever asks.
+        let visible = invites::visible_apps(&h_for_job, &client_for_job);
+        projection.covers.retain(|cover| visible(cover.app_id));
+        projection
+            .host_overrides_summary
+            .retain(|overrides| visible(overrides.app_id));
         let mask = h_for_job.codecs.load(Ordering::Acquire);
         let codecs = codec_labels(mask);
         let windows_11 = butterpollo_win_display::display::virtual_display_os();
@@ -249,6 +255,9 @@ pub(super) async fn cover(
             .iter()
             .find(|a| a.id() == app_id || a.aliases.contains(&app_id))
             .cloned()?;
+        if !invites::visible_apps(&h, &client)(app.id()) {
+            return None;
+        }
         let assets = h.assets.parent().unwrap_or(&h.assets);
         h.hub
             .read_cover_for_app(&app, assets, if_none_match.as_deref())

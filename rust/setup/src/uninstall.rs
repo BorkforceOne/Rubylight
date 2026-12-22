@@ -286,6 +286,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     system::delete_key(HKEY_LOCAL_MACHINE, &format!("{UNINSTALL}\\Butterpollo"));
     detect::forget_service();
     crate::install::forget_turned_off_told();
+    detect::forget_installed_by();
     // Drivers that stay keep their records there, and the key with them.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, host_service::KEY, host_service::KEY);
     let install_safe = match system::trusted_parents(&install)

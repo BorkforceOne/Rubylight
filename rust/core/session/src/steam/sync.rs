@@ -281,6 +281,12 @@ pub fn launch_command(appid: u32) -> String {
 pub fn launch_command_for(game: &Game) -> String {
     format!("cmd /c start \"\" {}", launch_uri(game))
 }
+/// The link that asks Steam to download an app without starting it: its install link. What Steam
+/// does with it for an installed app is not written down anywhere, so nobody may be told that the
+/// update runs before the app's manifest says so ([`updates`](super::updates)).
+pub fn update_uri(appid: u32) -> String {
+    format!("steam://install/{appid}")
+}
 /// The fallback cover for Steam apps without artwork.
 pub const FALLBACK_IMAGE: &str = "./assets/steam.png";
 fn generic(path: &Path) -> String {

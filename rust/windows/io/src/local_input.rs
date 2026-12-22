@@ -1019,6 +1019,68 @@ pub fn watch(on_input: impl Fn() + Send + 'static) -> Result<Watch> {
     })
 }
 
+/// Whether someone uses the PC itself: any key, button, wheel, touch or pen stroke at once, a
+/// mouse once it really moves. A bump against the desk or a restless sensor is nobody.
+#[derive(Default)]
+struct Anyone {
+    moved: u32,
+    since: Option<Instant>,
+}
+
+impl Anyone {
+    /// Mouse counts within [`Self::WITHIN`] that are a hand on the mouse, under a millimetre.
+    const MOVED: u32 = 20;
+    const WITHIN: Duration = Duration::from_secs(1);
+
+    fn takes(&mut self, packet: RawInputPacket, now: Instant) -> bool {
+        match packet {
+            RawInputPacket::Mouse {
+                is_local_device: true,
+                button_flags,
+                last_x,
+                last_y,
+                ..
+            } => {
+                if button_flags != 0 {
+                    return true;
+                }
+                if self
+                    .since
+                    .is_none_or(|since| now.saturating_duration_since(since) > Self::WITHIN)
+                {
+                    self.since = Some(now);
+                    self.moved = 0;
+                }
+                self.moved = self
+                    .moved
+                    .saturating_add(last_x.unsigned_abs())
+                    .saturating_add(last_y.unsigned_abs());
+                self.moved >= Self::MOVED
+            }
+            RawInputPacket::Keyboard {
+                is_local_device, ..
+            }
+            | RawInputPacket::Digitizer { is_local_device } => is_local_device,
+            RawInputPacket::Mouse { .. } => false,
+        }
+    }
+}
+
+/// Calls `on_input` when someone uses the PC's own keyboard, mouse, touch screen or pen. Input a
+/// program injects or a stream's device sends never calls it, and it says nothing about the keys.
+pub fn watch_anyone(on_input: impl Fn() + Send + Sync + 'static) -> Result<RawInputSubscription> {
+    let anyone = Mutex::new(Anyone::default());
+    subscribe_raw_input(move |packet| {
+        let used = anyone
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .takes(packet, Instant::now());
+        if used {
+            on_input();
+        }
+    })
+}
+
 /// Registers mouse (`1:2`) and keyboard (`1:6`) Raw Input on the shared hidden
 /// window, plus device arrival/removal notifications so freed handles are
 /// evicted before Windows reuses them.
@@ -1190,6 +1252,44 @@ fn device_name(device: HANDLE) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn someone_at_the_pc_is_a_key_a_button_a_touch_or_a_hand_on_the_mouse() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mouse = |is_local_device, button_flags, last_x, last_y| RawInputPacket::Mouse {
+            has_device: true,
+            is_local_device,
+            button_flags,
+            last_x,
+            last_y,
+            extra_info: 0,
+        };
+        let key = |is_local_device| RawInputPacket::Keyboard {
+            has_device: true,
+            is_local_device,
+            vkey: 65,
+            flags: 0,
+            extra_info: 0,
+        };
+        let touch = |is_local_device| RawInputPacket::Digitizer { is_local_device };
+        for used in [key(true), mouse(true, 1, 0, 0), touch(true)] {
+            assert!(Anyone::default().takes(used, start), "{used:?}");
+        }
+        // What a stream's device or a program sends.
+        for foreign in [key(false), mouse(false, 1, 500, 500), touch(false)] {
+            assert!(!Anyone::default().takes(foreign, start), "{foreign:?}");
+        }
+        // A hand moves the mouse on; a bump or a restless sensor does not add up.
+        let mut anyone = Anyone::default();
+        assert!(!anyone.takes(mouse(true, 0, 9, 0), at(0)));
+        assert!(!anyone.takes(mouse(true, 0, 0, -9), at(10)));
+        assert!(anyone.takes(mouse(true, 0, -2, 0), at(20)));
+        let mut anyone = Anyone::default();
+        for second in 0..60 {
+            assert!(!anyone.takes(mouse(true, 0, 3, 1), at(second * 1100)));
+        }
+    }
 
     #[test]
     fn the_hosts_virtual_mouse_touchpad_and_keyboard_are_not_the_pcs_own() {

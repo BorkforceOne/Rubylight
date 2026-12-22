@@ -77,6 +77,15 @@ impl Encoder {
             Self::Qsv(_) | Self::Pyrowave(_) => {}
         }
     }
+    /// Whether a new bitrate takes effect without a keyframe. Quick Sync starts a new sequence
+    /// for one, and PyroWave has no use for the question: all its pictures are whole.
+    pub fn changes_rate_in_place(&self) -> bool {
+        match self {
+            Self::Amf(_) => true,
+            Self::Nvenc(encoder) => encoder.changes_rate_in_place(),
+            Self::Qsv(_) | Self::Pyrowave(_) => false,
+        }
+    }
     /// Inter frames encoded again as keyframes since the encoder opened.
     pub fn reencoded_cuts(&self) -> u64 {
         match self {

@@ -15,6 +15,11 @@ pub enum Pixel {
     Bgra8,
     RgbaF16,
     Rgba10Pq,
+    /// FP16 as [`Self::RgbaF16`], but the game drew HDR10 (PQ, BT.2020) without telling Windows,
+    /// which took the codes for sRGB: linear 1.0 at Windows' SDR brightness is code 1.0. Never a
+    /// capture's own format: the stream labels a picture so when the player chose it
+    /// ([`GpuImage::read_as_hdr10`]).
+    RgbaF16Pq,
 }
 
 #[cfg(test)]
@@ -29,6 +34,11 @@ impl Pixel {
             DXGI_FORMAT_R10G10B10A2_UNORM => Some(Self::Rgba10Pq),
             _ => None,
         }
+    }
+
+    /// Four half floats a pixel.
+    pub fn is_fp16(self) -> bool {
+        matches!(self, Self::RgbaF16 | Self::RgbaF16Pq)
     }
 
     /// [`Self::try_from_dxgi`] from a raw DXGI / WinRT `DirectXPixelFormat` integer.
@@ -176,6 +186,24 @@ impl GpuImage {
         self.origin = source.origin;
         self.desktop_updated = source.desktop_updated;
     }
+    /// Whether this picture is HDR: as its display says ([`Device::display_in_hdr`]), or because
+    /// the player has it read as HDR10.
+    pub fn in_hdr(&self) -> Option<bool> {
+        if self.pixel == Pixel::RgbaF16Pq {
+            Some(true)
+        } else {
+            self.gpu.display_in_hdr()
+        }
+    }
+    /// This picture with its FP16 values read as the HDR10 codes Windows took for sRGB
+    /// ([`Pixel::RgbaF16Pq`]): the same texture under another label, no copy. `None` for a
+    /// format that cannot hold them: 8 bits are too few, and a 10-bit capture already is HDR10.
+    pub fn read_as_hdr10(&self) -> Option<Self> {
+        (self.pixel == Pixel::RgbaF16).then(|| Self {
+            pixel: Pixel::RgbaF16Pq,
+            ..self.clone()
+        })
+    }
     /// Clears any per-cursor HDR white level (`sdr_white_nits`) so downstream
     /// compositing falls back to the frame's own `sdrWhiteScale` (used when RTX HDR
     /// generates an FP16 scRGB picture from an SDR desktop).
@@ -243,6 +271,8 @@ impl GpuImage {
         }
         self.order_d3d11()?;
         let mut image = read_texture(&self.gpu, &self.texture, staging)?;
+        // The texture's format alone does not say how the player has it read.
+        image.pixel = self.pixel;
         image.captured = self.captured;
         if let Some(cursor) = &self.cursor {
             cursor.blend(&mut image);
@@ -252,10 +282,10 @@ impl GpuImage {
     pub fn upload(gpu: &Device, image: &Image) -> Result<Self> {
         let format = match image.pixel {
             Pixel::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
-            Pixel::RgbaF16 => DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Pixel::RgbaF16 | Pixel::RgbaF16Pq => DXGI_FORMAT_R16G16B16A16_FLOAT,
             Pixel::Rgba10Pq => DXGI_FORMAT_R10G10B10A2_UNORM,
         };
-        let bytes = if image.pixel == Pixel::RgbaF16 { 8 } else { 4 };
+        let bytes = if image.pixel.is_fp16() { 8 } else { 4 };
         let min_stride = (image.width as usize).checked_mul(bytes);
         let required_len = image.stride.checked_mul(image.height as usize);
         if image.width == 0

@@ -1,6 +1,6 @@
 //! Recent, authenticated route loss history. Disk writes happen at stream
 //! boundaries, never from packet delivery or the control feedback callback.
-use super::{Host, Session, Shared};
+use super::{Host, Session, Shared, pace_memory};
 use anyhow::{Context, Result};
 use butterpollo_session::state::{Client, PairedSnapshot, PairedState};
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,8 @@ impl Route {
         self.observed_at <= now && now - self.observed_at < RETENTION
     }
 }
-fn now() -> u64 {
+/// Seconds since 1970 on this PC's clock.
+pub(super) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -100,45 +101,44 @@ fn read(state: &PairedState, now: u64) -> Vec<Route> {
     routes.truncate(MAX_ROUTES);
     routes
 }
-/// Puts `routes` in the state, for the paths a stream runs through: what is returned is written
-/// once the paired lock is released (`Pending::save`), so other requests do not wait for the disk.
-fn update(state: &mut PairedState, routes: &[Route]) -> Result<Pending> {
-    let after = serde_json::to_value(routes)?;
-    let before = std::mem::replace(&mut state.document["root"][FIELD], after.clone());
+/// Puts `entries` in the state's `field`, for the paths a stream runs through: what is returned
+/// is written once the paired lock is released (`Pending::save`), so other requests do not wait
+/// for the disk.
+pub(super) fn update<T: Serialize>(
+    state: &mut PairedState,
+    field: &'static str,
+    entries: &[T],
+) -> Result<Pending> {
+    let after = serde_json::to_value(entries)?;
+    let before = std::mem::replace(&mut state.document["root"][field], after.clone());
     Ok(Pending {
         snapshot: state.snapshot(),
+        field,
         before,
         after,
     })
 }
-/// Routes put in the state by `update`, still to be written.
-struct Pending {
+/// Entries put in the state by `update`, still to be written.
+pub(super) struct Pending {
     snapshot: PairedSnapshot,
+    field: &'static str,
     before: Value,
     after: Value,
 }
 impl Pending {
-    /// Writes the routes. A write that fails takes them back out of memory too, unless
+    /// Writes the entries. A write that fails takes them back out of memory too, unless
     /// something changed them since, so memory never holds what the file does not.
-    fn save(self, h: &Host) -> Result<()> {
+    pub(super) fn save(self, h: &Host) -> Result<()> {
         let result = self.snapshot.save(&h.paired_path);
         if result.is_err() {
             let mut state = h.paired.write().unwrap();
-            if state.document["root"][FIELD] == self.after {
-                state.document["root"][FIELD] = self.before;
+            if state.document["root"][self.field] == self.after {
+                state.document["root"][self.field] = self.before;
             }
         }
         result
     }
 }
-fn save(h: &Host, state: &mut PairedState, routes: &[Route]) -> Result<()> {
-    let mut next = state.clone();
-    next.document["root"][FIELD] = serde_json::to_value(routes)?;
-    next.save(&h.paired_path)?;
-    *state = next;
-    Ok(())
-}
-
 struct Token {
     client: Client,
     scope: Scope,
@@ -176,7 +176,7 @@ impl Drop for Guard {
         if observed.is_none() && !healthy_probe {
             return;
         }
-        let now = now();
+        let now = unix_now();
         let observed_at = observed.map(|at| now.saturating_sub(at.elapsed().as_secs()));
         if let Err(error) = self
             .host
@@ -243,7 +243,7 @@ impl Host {
             client_link_mbps: session.config.pyrowave_client_link_mbps,
         };
         let address = scope.address;
-        let mut routes = read(&state, now());
+        let mut routes = read(&state, unix_now());
         let mut remembered = false;
         let mut probe_revision = None;
         if let Some(route) = routes.iter_mut().find(|r| r.matches(&client.uuid, &scope)) {
@@ -254,7 +254,7 @@ impl Host {
             } else {
                 remembered = true;
             }
-            let pending = update(&mut state, &routes);
+            let pending = update(&mut state, FIELD, &routes);
             drop(state);
             if let Err(error) = pending.and_then(|pending| pending.save(self)) {
                 tracing::warn!(%error, "could not save the video pacing probe count");
@@ -331,7 +331,7 @@ impl Host {
         } else {
             return Ok(());
         }
-        let pending = update(&mut state, &routes)?;
+        let pending = update(&mut state, FIELD, &routes)?;
         drop(state);
         // Still under the epoch lock: a reset waits for this write.
         pending.save(self)
@@ -345,9 +345,13 @@ impl Host {
             .iter()
             .find(|c| c.uuid == client_id)
             .context("client not found")?;
-        let mut routes = read(&state, now());
+        let mut routes = read(&state, unix_now());
         routes.retain(|r| r.client_id != client_id);
-        save(self, &mut state, &routes)?;
+        let mut next = state.clone();
+        next.document["root"][FIELD] = serde_json::to_value(routes)?;
+        pace_memory::forget(&mut next.document, |id| id == client_id);
+        next.save(&self.paired_path)?;
+        *state = next;
         let epoch = epochs.entry(client_id.to_owned()).or_default();
         *epoch = epoch.wrapping_add(1);
         Ok(())
@@ -369,10 +373,13 @@ impl Host {
             .filter(|c| ids.contains(&c.uuid))
             .map(|c| crate::webhooks::device(&c.uuid, &c.name))
             .collect();
-        let mut routes = read(&state, now());
+        let mut routes = read(&state, unix_now());
         routes.retain(|r| client_id.is_some_and(|id| r.client_id != id));
         let mut next = state.clone();
         next.document["root"][FIELD] = serde_json::to_value(routes)?;
+        pace_memory::forget(&mut next.document, |id| {
+            client_id.is_none_or(|gone| gone == id)
+        });
         if let Some(id) = client_id {
             next.remove(&self.paired_path, id)?;
         } else {
@@ -409,7 +416,7 @@ impl Host {
     }
 
     pub fn keyframe_loss_routes(&self) -> BTreeMap<String, Value> {
-        let now = now();
+        let now = unix_now();
         let state = self.paired.read().unwrap();
         let mut clients = BTreeMap::<String, Vec<Value>>::new();
         for route in read(&state, now) {
