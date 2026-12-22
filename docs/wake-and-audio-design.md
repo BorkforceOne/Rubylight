@@ -431,7 +431,7 @@ Validation: the audio keys and `sleep_while_suspended` are booleans. `sleep_afte
 **Precedence, highest first**
 
 1. A live change in this session.
-2. The session choice: `audioNightMode=on|off` and `audioHeadphoneSurround=on|off` on `/launch` or `/resume`. They're read from `launch.options` like `hostDisplay`. Unknown values are logged and ignored.
+2. The session choice: `audioNightMode=on|off` and `audioHeadphoneSurround=on|off` on `/launch` or `/resume`. They're read from `launch.options` like `hostDisplay`. Unknown values are logged and ignored. Nightjar's **Spatial sound** names `audioHeadphoneSurround` itself: `off` where the device places the surround, `on` for other headphones. A session that names it doesn't remember a live change either, since that change follows the output, not a taste.
 3. The app.
 4. The device.
 5. The host.

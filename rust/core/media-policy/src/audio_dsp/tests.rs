@@ -302,6 +302,23 @@ fn a_remembered_live_choice_sits_between_the_launch_and_the_config() {
 }
 
 #[test]
+fn a_choice_made_at_the_launch_is_not_remembered_from_live_changes() {
+    let live = Live {
+        night_mode: Some(true),
+        headphone_surround: Some(false),
+    };
+    assert_eq!(live.worth_remembering(&BTreeMap::new()), live);
+    let options = BTreeMap::from([("audioHeadphoneSurround".to_owned(), "on".to_owned())]);
+    assert_eq!(
+        live.worth_remembering(&options),
+        Live {
+            night_mode: Some(true),
+            headphone_surround: None
+        }
+    );
+}
+
+#[test]
 fn surround_renders_8_to_2_and_switches_live_with_a_crossfade() {
     let mut chain = Chain::new(8, 2).unwrap();
     chain.set_source(8, SEVEN_ONE).unwrap();
