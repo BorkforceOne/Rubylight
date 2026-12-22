@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../Button.svelte';
+  import { returnFocus } from '../../lib/design/keys';
 
   let {
     pending,
@@ -29,6 +30,9 @@
     onrestart: () => void;
     ondismiss: () => void;
   } = $props();
+
+  /** Every button here can go away with what it did; the keyboard goes on in the settings. */
+  const toSettings = { within: 'main', find: '.content' };
 
   // The browser can tab to a field that is in the viewport but covered
   // by a sticky bar. Check after its own focus scroll, and when adding
@@ -87,13 +91,13 @@
         </span>
         <span class="review-label">{review}</span>
       </button>
-      <div class="actions">
+      <div class="actions" use:returnFocus={toSettings}>
         <Button variant="ghost" disabled={saving} onclick={ondiscard}>Discard</Button>
         <Button variant="primary" busy={saving} disabled={invalid > 0} onclick={onsave}>{saveError ? 'Retry save' : 'Save changes'}</Button>
       </div>
     {:else}
       <p class="status" role="status">Saved. Some changes apply after Rubylight restarts.</p>
-      <div class="actions">
+      <div class="actions" use:returnFocus={toSettings}>
         <Button icon="refresh" busy={restarting} onclick={onrestart}>Restart now</Button>
         <Button variant="ghost" icon="x" title="Dismiss" onclick={ondismiss}>
           <span class="visually-hidden">Dismiss</span>

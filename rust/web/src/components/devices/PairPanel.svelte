@@ -311,7 +311,7 @@
         {:else if device.perm & PERM.LAUNCH_APPS}
           Pick a game on the device to start playing.
         {:else}
-          This device can’t start games. To let it, choose Play games in its settings below.
+          This device can’t start games. To let it, open its access below and choose Play games.
         {/if}
       </p>
     {/if}

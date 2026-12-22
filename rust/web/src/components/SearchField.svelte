@@ -22,6 +22,7 @@
   } = $props();
 
   function keydown(event: KeyboardEvent) {
+    if (event.isComposing) return;
     if (event.key === 'Escape' && value) {
       event.preventDefault();
       value = '';

@@ -39,7 +39,7 @@ Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. W
 
 ## Layout
 
-- The rail holds Home, Games, Workstations, Devices, Settings and Help, then Advanced. The PC, its address, version, theme and Sign out are behind the PC button at its foot. On a phone the first five are a tab bar and the rest is under Menu.
+- The rail holds Home, Games, Workstations, Devices, Settings and Help, then Advanced. The PC, its address, version, theme and Sign out are behind the PC button at its foot. On a phone Home, Games, Devices and Settings are a tab bar, and everything else is under its fifth button, Menu.
 - One column (`--page-width`) on every page, so nothing jumps. `PageHeader`: title, at most one line under it, at most two actions.
 - A row is: art or mark, name with a muted line under it, facts, actions at the end. On a phone the actions move under the text.
 - Tables become blocks with their labels when they no longer fit (`Table stack`). No page scrolls sideways at 360 px.

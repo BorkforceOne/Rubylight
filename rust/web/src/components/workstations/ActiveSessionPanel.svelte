@@ -451,6 +451,12 @@
   .metric {
     min-width: 0;
   }
+  /* On a phone two stand side by side; the odd last one, with the longest value, takes the line. */
+  @container (max-width: 560px) {
+    .metric:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
   .metric dt {
     font-size: var(--text-xs);
     color: var(--muted);

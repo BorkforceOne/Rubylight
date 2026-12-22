@@ -139,3 +139,28 @@ test('a named hue colours a cover in place of the title’s own', () => {
   assert.match(draw('ruby'), /#b3123c/);
   assert.equal(draw('no-such-hue'), draw(undefined), 'an unknown name keeps the title’s own');
 });
+
+test('“yesterday” is the calendar’s, not twenty-four hours', async () => {
+  const { ago } = await server.ssrLoadModule('/src/lib/format.ts');
+  const real = Date.now;
+  const at = (day, hour) => new Date(2024, 4, day, hour).getTime();
+  try {
+    Date.now = () => at(22, 1);
+    const said = (day, hour) => ago(at(day, hour) / 1000);
+    assert.equal(said(21, 22), '3 h ago');
+    assert.equal(said(20, 14), '2 days ago');
+    Date.now = () => at(22, 23);
+    assert.equal(said(21, 20), 'yesterday');
+    assert.equal(said(21, 1), 'yesterday');
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('a wide character takes the room of two letters', async () => {
+  const { textWidth } = await server.ssrLoadModule('/src/lib/format.ts');
+  assert.equal(textWidth(' Blender '), 7);
+  assert.equal(textWidth('設計ツール 2'), 12);
+  assert.equal(textWidth('한글'), 4);
+  assert.equal(textWidth('🎮'), 2);
+});

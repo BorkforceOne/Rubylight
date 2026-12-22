@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import PageHeader from '../components/PageHeader.svelte';
@@ -262,6 +262,8 @@
   let jumped = '';
   $effect(() => {
     const target = route.path + route.search;
+    // Back on Essentials, the same link may be followed again.
+    if (start) jumped = '';
     if (stored === null || start || section !== active.id || jumped === target) return;
     jumped = target;
     const key = new URLSearchParams(route.search).get('setting');
@@ -403,7 +405,6 @@
     review = 'all';
   }
 
-  /** A category by its id, or the essentials for an empty one. */
   const FIRST_CONTROL = '.setting :is(input, select, textarea, button):not(:disabled)';
 
   /** Its Close button goes with the results: the focus returns to what opened them. */
@@ -414,14 +415,31 @@
     (document.querySelector<HTMLElement>(opener) ?? document.querySelector<HTMLElement>('.side input[type="search"]'))?.focus();
   }
 
+  function clearView() {
+    query = '';
+    review = 'all';
+    customizedOnly = false;
+  }
+
+  // Settings in the rail, the tab bar or the switcher always leads to Essentials, also out of a search.
+  let lastPath = route.path;
+  $effect(() => {
+    const path = route.path;
+    if (path !== lastPath && path === '/settings' && !queryParam('q')) untrack(clearView);
+    lastPath = path;
+  });
+  function backToStart(event: MouseEvent) {
+    const to = event.target instanceof Element ? event.target.closest('a[href="/settings"]') : null;
+    if (to && page.isPlainClick(event)) clearView();
+  }
+
+  /** A category by its id, or the essentials for an empty one. */
   function open(id: string, event?: MouseEvent) {
     if (event) {
       if (!page.isPlainClick(event)) return;
       event.preventDefault();
     }
-    query = '';
-    review = 'all';
-    customizedOnly = false;
+    clearView();
     navigate(id ? `/settings/${id}` : '/settings');
   }
 
@@ -590,6 +608,8 @@
   {/if}
 {/snippet}
 
+<svelte:window onclick={backToStart} />
+
 <PageHeader title="Settings" subtitle="For every stream from this PC. A game or a device can have its own." />
 
 <div
@@ -668,10 +688,8 @@
 
         {#if active.id === 'advanced'}
           <section class="security" id={groupAnchor(SECURITY)} aria-label={SECURITY}>
-            <div class="pair">
-              <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
-              <PasswordPanel {username} />
-            </div>
+            <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
+            <PasswordPanel {username} />
             <Panel title="Other apps" level={3} flush>
               <PlaceList
                 places={[
@@ -781,16 +799,6 @@
     min-width: 0;
     scroll-margin-top: var(--sticky-offset, var(--space-4));
     container-type: inline-size;
-  }
-  /* Two panels side by side on wide screens, each as tall as its content. */
-  .pair {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-5);
-    align-items: start;
-  }
-  @container (min-width: 900px) {
-    .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .load-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .placeholder { font-size: var(--text-sm); }

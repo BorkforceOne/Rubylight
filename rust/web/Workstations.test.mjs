@@ -398,20 +398,19 @@ test('Background games explain a blocked launch and show the saved helper choice
       background_mode: mode,
       access: { revision: 1, profile: 'balanced', devices: [] },
     });
-    return render(BackgroundGames, { props: { enabled: status.enabled, mode: status.background_mode } }).body;
+    return render(BackgroundGames, { props: { mode: status.background_mode } }).body;
   };
-  const blocked = panel('workstation');
-  assert.match(blocked, /unavailable in this build/);
-  assert.match(blocked, /separate game audio and controllers/);
-  assert.match(blocked, /select Co-op helper and save/);
-  assert.match(blocked, /href="[^"]*background_mode"/);
-  assert.doesNotMatch(blocked, /You selected Co-op helper/);
-  const ready = panel('workstation', true);
-  assert.match(ready, /isolated Windows session/);
-  assert.doesNotMatch(ready, /unavailable in this build|select Co-op helper and save/);
+  // Turning Workstation Mode on doesn't change it: no Work provider can run these games yet.
+  for (const blocked of [panel('workstation'), panel('workstation', true)]) {
+    assert.match(blocked, /can’t play in the background in this mode/);
+    assert.match(blocked, /separate game audio and controllers/);
+    assert.match(blocked, /choose Co-op helper and save/);
+    assert.match(blocked, /href="[^"]*background_mode"/);
+    assert.doesNotMatch(blocked, /You selected Co-op helper/);
+  }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);
-  assert.doesNotMatch(selected, /unavailable in this build|select Co-op helper and save/);
+  assert.doesNotMatch(selected, /can’t play in the background in this mode|choose Co-op helper and save/);
   assert.match(panel('invalid'), /Choose a valid mode/);
   for (const mode of [undefined, 'auto', 'nucleus', 'unrecognized']) {
     assert.doesNotMatch(panel(mode), /Background game mode|You selected Co-op helper/);
@@ -854,7 +853,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Bandwidth ceiling/);
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
-  assert.match(withoutGpu, /Leave a field empty to let Rubylight decide/);
+  assert.match(withoutGpu, /Leave a field empty to let Rubylight decide\./);
   assert.doesNotMatch(withoutGpu, /Workstation GPU budget/);
 
   const withGpu = render(ProfilePanel, {
@@ -1647,7 +1646,7 @@ test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom hos
   const { readFileSync } = await import('node:fs');
   const setupSource = readFileSync(new URL('./src/components/workstations/SetupPanel.svelte', import.meta.url), 'utf8');
   const snippet = (name) => setupSource.match(new RegExp(`\\{#snippet ${name}\\([\\s\\S]*?\\{/snippet\\}`))[0];
-  assert.match(snippet('value'), /\{#if text\.trim\(\)\.length > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
+  assert.match(snippet('value'), /\{#if textWidth\(text\) > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
   assert.match(snippet('path'), /\{#if text\.trim\(\)\}\s*<p class="full-path-preview"[\s\S]*?><code>\{text\}<\/code>/);
   assert.match(setupSource, /render value\('new-app-name', 'Display name', newAppName,/);
   assert.match(setupSource, /'new-app', 'Executable path \(\.exe\)', 'executable', newAppPath,/);

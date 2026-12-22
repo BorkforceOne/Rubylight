@@ -28,7 +28,7 @@
   } = $props();
 
   function searchKey(event: KeyboardEvent) {
-    if (!browsingResults || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
+    if (event.isComposing || !browsingResults || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
     event.preventDefault();
     onresults();
   }

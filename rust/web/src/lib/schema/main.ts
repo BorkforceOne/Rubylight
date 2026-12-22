@@ -69,8 +69,6 @@ export function streamPreset(setting: Setting): Setting {
   if (setting.control.kind !== 'select') return setting;
   return {
     ...setting,
-    description:
-      'Balances latency and picture quality in one setting. A setting you change yourself overrides this preset.',
     control: {
       kind: 'select',
       options: setting.control.options.map((option) =>

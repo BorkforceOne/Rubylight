@@ -92,6 +92,7 @@
       display: block;
       grid-area: 1 / 1 / 3 / 2;
       width: 100%;
+      height: calc(100vh - 2 * var(--space-4));
       height: calc(100dvh - 2 * var(--space-4));
       border-radius: var(--radius-xl);
       object-fit: cover;

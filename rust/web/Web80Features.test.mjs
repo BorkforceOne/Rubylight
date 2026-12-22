@@ -497,7 +497,7 @@ test('McpSetupCard renders exact safe MCP JSON config without --dev or secrets, 
   assert.match(settingsSrc, /import McpSetupCard from '\.\.\/components\/settings\/McpSetupCard\.svelte'/);
   assert.match(settingsSrc, /setting\.key === 'mcp_computer_use_enabled' && flagOn\(values, 'mcp_computer_use_enabled', false\)[\s\S]*?<McpSetupCard/);
 
-  // 8.0 enhancements: where the entry goes, a ready-to-copy doctor command, and live hotkey status.
+  // 8.0 enhancements: where the entry goes, ready-to-copy doctor command, and live hotkey status.
   assert.equal(mcpConfig.MCP_DOCTOR_COMMAND, 'rubylight-mcp --doctor');
   assert.match(activeHtml, /MCP settings of Claude Desktop, Cursor or Codex/);
   assert.match(activeHtml, /rubylight-mcp --doctor/);

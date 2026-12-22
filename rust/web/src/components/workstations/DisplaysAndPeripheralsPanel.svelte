@@ -106,7 +106,7 @@
                   · {PERIPHERAL_CLASS_LABELS[item.kind]}
                   {#if item.direction} · {item.direction}{/if}
                   {#if item.active}
-                    · <span class="live">{item.kind === 'microphone' || item.kind === 'webcam' ? 'Recording / live' : 'Active'}</span>
+                    <span class="live">·&nbsp;{item.kind === 'microphone' || item.kind === 'webcam' ? 'Recording / live' : 'Active'}</span>
                   {/if}
                 </p>
               </div>

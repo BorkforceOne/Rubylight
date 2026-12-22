@@ -30,3 +30,30 @@ export function rovingIndex(
   }
   return null;
 }
+
+const FIELD = 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)';
+
+/**
+ * For a row of buttons that goes away with what it did (Save, Reset): the focus it held returns to
+ * the form it belongs to, instead of falling to the page. `within` names another ancestor to look in,
+ * and `find` what to focus there before its first field.
+ */
+export function returnFocus(node: HTMLElement, { within = 'form', find = FIELD }: { within?: string; find?: string } = {}): { destroy(): void } {
+  const home = node.closest(within) ?? node.parentElement;
+  let held = node.contains(document.activeElement);
+  const enter = () => (held = true);
+  const leave = () => (held = false);
+  node.addEventListener('focusin', enter);
+  node.addEventListener('focusout', leave);
+  return {
+    destroy() {
+      node.removeEventListener('focusin', enter);
+      node.removeEventListener('focusout', leave);
+      if (!held) return;
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        (home?.querySelector<HTMLElement>(find) ?? home?.querySelector<HTMLElement>(FIELD))?.focus({ preventScroll: within !== 'form' });
+      });
+    },
+  };
+}

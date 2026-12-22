@@ -49,7 +49,7 @@
       {#each processes as proc (`${proc.pid}-${proc.start_time_ms}`)}
         <li>
           <div class="info">
-            <p class="name"><strong>{proc.name}</strong>{#if proc.title} · {proc.title}{/if}</p>
+            <p class="name"><strong>{proc.name}</strong>{proc.title ? ` · ${proc.title}` : ''}</p>
             <p class="meta num">PID {proc.pid}{usage(proc)} · Started {formatActivityTime(proc.start_time_ms).label}</p>
           </div>
           <!-- Windows' own processes keep the session alive, so they get no button. -->

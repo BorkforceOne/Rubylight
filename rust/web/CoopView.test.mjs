@@ -804,8 +804,8 @@ test('helper status cannot promise background delivery with the isolated default
   for (const mode of ['workstation', null, 'nucleus']) {
     const chosen = { mode: { mode, label: '', reason: '', setting: '' } };
     const setup = html({ ...fixtures.setup, ...chosen });
-    assert.match(setup, /Workstation is the default/);
-    assert.match(setup, /select Co-op helper in <a [^>]*background_mode/);
+    assert.match(setup, /choose Co-op helper/);
+    assert.match(setup, /choose Co-op helper in <a [^>]*background_mode/);
     assert.doesNotMatch(setup, /play it while someone uses this PC/);
     const handler = playTogether(status(chosen, { status: 'no_handler' }), 'portal');
     assert.equal(handler.kind, 'handler');

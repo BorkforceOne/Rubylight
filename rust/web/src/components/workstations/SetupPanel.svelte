@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type App } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
+  import { textWidth } from '../../lib/format';
   import Badge from '../Badge.svelte';
   import { keepRowFocus } from '../../lib/design/focus';
   import Banner from '../Banner.svelte';
@@ -13,6 +14,7 @@
   import Toggle from '../Toggle.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
+    isOptionalWorkstationCheck,
     DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORK_PORT,
@@ -536,8 +538,8 @@
       {placeholder}
       oninput={(event) => enter(event.currentTarget.value)}
     />
-    {#if text.trim().length > 18}
-      <p class="full-value-preview" class:long={text.trim().length > 28}>{text}</p>
+    {#if textWidth(text) > 18}
+      <p class="full-value-preview" class:long={textWidth(text) > 28}>{text}</p>
     {/if}
     {#if error}<p id="{uid}-{id}-err" class="field-error" role="alert">{error}</p>{/if}
   </div>
@@ -560,7 +562,7 @@
       />
     </PathPicker>
     {#if text.trim()}
-      <p class="full-path-preview" class:long={text.trim().length > 42}><code>{text}</code></p>
+      <p class="full-path-preview" class:long={textWidth(text) > 38}><code>{text}</code></p>
     {/if}
     {#if error}<p id="{uid}-{id}-err" class="field-error" role="alert">{error}</p>{/if}
   </div>
@@ -607,6 +609,7 @@
                 <li>
                   <WorkCheck
                     {check}
+                    optional={setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })}
                     {stale}
                     primary={check.state === 'blocked'}
                     disabled={locked}
@@ -739,7 +742,7 @@
                     err.path ?? '', 'C:\\Users\\Name\\Documents\\Work', locked,
                   )}
                   <div class="item-actions">
-                    <Toggle label="Read-only" checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
+                    <Toggle label="Read-only" hint={folder.read_only ? undefined : 'Devices can change and upload files here.'} checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
                     <Button size="sm" variant="ghost" icon="trash" title="Remove {folder.name || 'folder'}" disabled={locked} onclick={() => removeFolder(folder.id)}>
                       <span class="visually-hidden">Remove</span>
                     </Button>

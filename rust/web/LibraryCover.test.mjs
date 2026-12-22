@@ -102,7 +102,7 @@ test('AppCover renders deterministic generated SVG covers and supports a style o
 
 test('each card names its one action for screen readers and keeps it reachable on touch', () => {
   assert.match(grid, /Launch \{app\.name\} on PC/);
-  assert.match(grid, /Close \{app\.name\}/);
+  assert.match(grid, /Quit \{app\.name\}/);
   assert.match(grid, /Remove \{app\.name\}/);
   // Hidden until hover only where there is a mouse and no touch screen; hidden, it takes no taps.
   assert.match(grid, /@media \(hover: hover\) and \(pointer: fine\) and \(not \(any-pointer: coarse\)\)\s*\{\s*\.reveal \{\s*opacity: 0;[^}]*pointer-events: none;/);

@@ -4,6 +4,7 @@
   import SettingControl from './SettingControl.svelte';
   import type { ConfigValue } from '../../lib/api';
   import type { Setting } from '../../lib/settings-types';
+  import { returnFocus } from '../../lib/design/keys';
   import { describeDefault } from './values';
 
   let {
@@ -108,6 +109,8 @@
   const fallback = $derived(describeDefault(setting));
   /** Reset only when it does something Undo does not. */
   const canReset = $derived(differs && !resetting && (stored || !marked));
+  /** Undo and Reset go away with what they did: the focus moves to the value they changed. */
+  const toControl = { within: '.setting', find: '.control :is(input, select, textarea, button):not(:disabled)' };
   const hasMeta = $derived(showKey || marked || resetting || (!compact && differs));
 </script>
 
@@ -136,7 +139,7 @@
         {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
-            aria-label="Reset to default for {setting.label}" onclick={onreset}>Reset</button>
+            aria-label="Reset to default for {setting.label}" onclick={onreset} use:returnFocus={toControl}>Reset</button>
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
@@ -205,7 +208,7 @@
           <span class="previous">Saved <bdi>{previous}</bdi></span>
         {/if}
         {#if marked || resetting}
-          <button type="button" class="link" onclick={onundo}>
+          <button type="button" class="link" onclick={onundo} use:returnFocus={toControl}>
             Undo<span class="visually-hidden">{` ${setting.label}`}</span>
           </button>
         {/if}
@@ -213,7 +216,7 @@
           <span>Default: <span class="default" class:mono={fallback.literal}>{fallback.text}</span></span>
         {/if}
         {#if !compact && canReset}
-          <button type="button" class="link" onclick={onreset}>
+          <button type="button" class="link" onclick={onreset} use:returnFocus={toControl}>
             Reset to default<span class="visually-hidden">{` for ${setting.label}`}</span>
           </button>
         {/if}

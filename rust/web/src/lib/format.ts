@@ -39,7 +39,9 @@ export function ago(unix: number): string {
   if (seconds < 90) return 'just now';
   if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
   if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
-  const days = Math.round(seconds / 86400);
+  // By the calendar, so "yesterday" is yesterday.
+  const day = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  const days = Math.max(1, Math.round((day(new Date(Date.now())) - day(new Date(unix * 1000))) / 86_400_000));
   if (days < 7) return days === 1 ? 'yesterday' : `${days} days ago`;
   return new Date(unix * 1000).toLocaleDateString();
 }
@@ -98,4 +100,12 @@ export function poll(task: () => Promise<unknown> | void, interval: number, onEr
       timer = undefined;
     }
   };
+}
+
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/gu;
+
+/** About how much room a text takes, in Latin letters: a Chinese, Japanese or Korean character counts as two. */
+export function textWidth(text: string): number {
+  const whole = text.trim();
+  return [...whole].length + (whole.match(WIDE)?.length ?? 0);
 }

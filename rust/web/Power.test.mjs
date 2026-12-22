@@ -30,7 +30,7 @@ test('readiness follows the adapter devices are sent, and says what to do', () =
   assert.match(readiness(status()).text, /through the wired adapter aa:bb:cc:dd:ee:01/);
   const needs = readiness(status({ wake: { targets: [{ ...wired, state: 'needs_setup' }] } }));
   assert.deepEqual([needs.status, needs.tone], ['warning', 'warn']);
-  assert.match(needs.text, /Apply the changes below/);
+  assert.match(needs.text, /is off\./);
   const onlyWifi = readiness(status({ wake: { primary: wifi.mac, targets: [{ ...wifi, connected: true }] } }));
   assert.equal(onlyWifi.label, 'Depends on Wi-Fi');
   assert.doesNotMatch(onlyWifi.text, /Experimental/);

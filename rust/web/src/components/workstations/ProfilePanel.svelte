@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { returnFocus } from '../../lib/design/keys';
   import WorkSection from './WorkSection.svelte';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
@@ -193,7 +194,7 @@
             Updated custom workstation limits will apply when saved.
           {/if}
         </p>
-        <div class="buttons">
+        <div class="buttons" use:returnFocus>
           <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
           <Button size="sm" variant="primary" type="submit" {disabled} busy={saving}>Save preference</Button>
         </div>

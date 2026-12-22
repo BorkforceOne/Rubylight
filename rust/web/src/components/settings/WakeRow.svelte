@@ -134,9 +134,9 @@
     text-wrap: pretty;
     color: var(--muted);
   }
-  /* Padding on inline text: a full target that leaves the line its height. */
+  /* Padding on inline text: a full target that leaves the line its height. The font itself is 1.2em high. */
   .description a {
-    padding-block: calc((var(--control-height) - 1.4em) / 2);
+    padding-block: calc((var(--control-height) - 1.2em) / 2);
     color: var(--ink-2);
     white-space: nowrap;
   }

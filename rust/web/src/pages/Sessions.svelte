@@ -17,6 +17,7 @@
   import { confirm, failed } from '../lib/feedback.svelte';
   import { ago, duration, marked, poll, when } from '../lib/format';
   import { isSuspended } from '../lib/quick-suspend';
+  import { link } from '../lib/router.svelte';
   import { fetchSessionStatus } from '../lib/session.svelte';
   import {
     aStreamEnded,
@@ -267,6 +268,7 @@
                     <p>{entry.end_detail}</p>
                   </details>
                 {/if}
+                {#if tone === 'danger'}<a class="help" href="/help" use:link>Get help<span class="visually-hidden"> with {entry.app || 'this session'}</span></a>{/if}
               </td>
             </tr>
           {/each}
@@ -338,6 +340,13 @@
   }
   .session {
     min-width: 180px;
+  }
+  .help {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
   }
   td.num {
     white-space: nowrap;

@@ -60,7 +60,7 @@ test('display switches say when another choice takes their place', () => {
   const set = display(new AppDraft(app({ 'virtual-display-layout': 'exclusive' })));
   assert.match(toggle(set, 'Make the virtual display primary'), /disabled/);
   assert.match(toggle(set, 'Keep a separate identity for each device'), /disabled/);
-  assert.match(set, /Not used: Virtual display layout below is set/);
+  assert.match(set, /Not used: Monitor layout while streaming below is set/);
   assert.match(set, /Not used: turn on Keep one display identity for this app first/);
 });
 
