@@ -349,6 +349,9 @@ pub(super) fn apply_input(
                 .extend(p.inputs.iter().cloned());
         }
     }
+    if s.launch.nucleus.is_none() && p.injector.is_some() {
+        crate::mcp_bridge::note_stream_input(h, &p.inputs);
+    }
     let injecting = Instant::now();
     let batch =
         crate::couch_menu::apply_batch(&mut p.couch, p.injector.as_mut(), &mut p.inputs, injecting);

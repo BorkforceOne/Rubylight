@@ -46,6 +46,9 @@ fn bridge_registry() -> &'static RwLock<Vec<ActiveBridgeEntry>> {
 /// modules can read HUD snapshots and invoke safety controls without holding
 /// extra fields on [`Host`].
 pub fn install_bridge(host: &Arc<Host>, bridge: Arc<StreamMcpBridge>) {
+    if bridge.dispatcher.is_agent_control_enabled() {
+        COMPUTER_USE_SEEN.store(true, Ordering::Release);
+    }
     let mut reg = bridge_registry()
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -73,6 +76,55 @@ pub fn remove_bridge(host: &Arc<Host>) -> Option<Arc<StreamMcpBridge>> {
     reg.retain(|(weak, _)| weak.strong_count() > 0);
     let pos = reg.iter().position(|(weak, _)| weak.ptr_eq(&target))?;
     Some(reg.swap_remove(pos).1)
+}
+
+/// Set once computer use was on in this process. Until then a stream's input costs one
+/// atomic read in [`note_stream_input`].
+static COMPUTER_USE_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Tells the host's agent about `events` of a person at the other end of a stream, before
+/// they are injected. They take over from it like somebody at the PC does. Raw Input doesn't
+/// see them, because Windows names no device for what `SendInput` injects. Controllers don't
+/// count: they play along with whoever has the mouse.
+pub fn note_stream_input(host: &Arc<Host>, events: &[butterpollo_input_policy::input::Input]) {
+    if events.is_empty() || !COMPUTER_USE_SEEN.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(pressed) = events.iter().filter_map(presses).reduce(|a, b| a || b) else {
+        return;
+    };
+    let Some(bridge) = active_bridge(host) else {
+        return;
+    };
+    let _ = if pressed {
+        bridge.dispatcher.note_human_input(unix_time_ms())
+    } else {
+        bridge.dispatcher.note_human_motion(unix_time_ms())
+    };
+}
+
+/// Whether a stream's `event` presses something (`true`) or only moves or lets go (`false`).
+/// `None` for what isn't a person's keyboard, mouse, touch or pen.
+fn presses(event: &butterpollo_input_policy::input::Input) -> Option<bool> {
+    use butterpollo_input_policy::input::Input;
+    match event {
+        Input::Relative { x: 0, y: 0 } => None,
+        Input::Relative { .. } | Input::Absolute { .. } => Some(false),
+        Input::MouseButton { down, .. } | Input::Keyboard { down, .. } => Some(*down),
+        Input::Scroll { .. }
+        | Input::Text(_)
+        | Input::Touch { .. }
+        | Input::Pen { .. }
+        | Input::Touchpad { .. } => Some(true),
+        Input::Controller { .. }
+        | Input::Arrival { .. }
+        | Input::ControllerTouch { .. }
+        | Input::Motion { .. }
+        | Input::Battery { .. }
+        | Input::Haptics(_)
+        | Input::SteamAttributes(_)
+        | Input::ControllerIdentity(_) => None,
+    }
 }
 
 /// Win32 `RegisterHotKey` modifier flags (portable numeric values so parsing is
@@ -3156,6 +3208,9 @@ impl StreamMcpBridge {
     pub fn update_config(&self, config: AgentGuardConfig) -> HeldRelease {
         let enabled = config.enabled;
         let panic_hotkey = config.panic_hotkey.clone();
+        if enabled {
+            COMPUTER_USE_SEEN.store(true, Ordering::Release);
+        }
         let held = self.dispatcher.update_config(config);
         if self.server_running.load(Ordering::Acquire) {
             self.sync_watchers(enabled, &panic_hotkey);
@@ -5349,6 +5404,71 @@ mod tests {
     use rubylight_native_api::mcp_ipc::{
         AgentControlAction, IPC_PROTOCOL_VERSION, McpIpcRequest, McpOp, McpProfile,
     };
+
+    #[test]
+    fn a_person_on_a_stream_takes_over_from_the_agent() {
+        use butterpollo_input_policy::input::Input;
+        let key = |down| Input::Keyboard {
+            key: 0x41,
+            modifiers: 0,
+            flags: 0,
+            down,
+        };
+        let pad = Input::Battery {
+            id: 0,
+            state: 1,
+            percent: 50,
+        };
+        for (events, state) in [
+            (vec![], AgentState::Active),
+            (vec![pad.clone()], AgentState::Active),
+            (vec![Input::Relative { x: 0, y: 0 }], AgentState::Active),
+            (
+                vec![Input::Relative { x: 4, y: 0 }],
+                AgentState::HumanPaused,
+            ),
+            (vec![pad, key(true)], AgentState::HumanPaused),
+            (vec![Input::Text("a".into())], AgentState::HumanPaused),
+        ] {
+            let f = Fixture::new();
+            let config = AgentGuardConfig {
+                enabled: true,
+                require_session_approval: false,
+                prefer_spectator_virtual_display: false,
+                ..AgentGuardConfig::default()
+            };
+            let bridge = Arc::new(StreamMcpBridge::new(Arc::clone(&f.host), config, false));
+            bridge
+                .backend
+                .physical_input_monitor
+                .set_test_state(true, true);
+            install_bridge(&f.host, Arc::clone(&bridge));
+            let asked = bridge.dispatcher().handle_request(
+                McpIpcRequest {
+                    id: 1,
+                    version: IPC_PROTOCOL_VERSION,
+                    profile: McpProfile::ComputerUse,
+                    op: McpOp::AgentControl {
+                        action: AgentControlAction::RequestControl,
+                        reason: None,
+                        limit: None,
+                    },
+                },
+                unix_time_ms(),
+            );
+            assert!(asked.ok, "{asked:?}");
+            note_stream_input(&f.host, &events);
+            assert_eq!(
+                bridge.hud_snapshot(unix_time_ms()).state,
+                state,
+                "{events:?}"
+            );
+            remove_bridge(&f.host);
+        }
+        // Right after an approval, movement and letting go are part of the click.
+        assert_eq!(presses(&key(false)), Some(false));
+        assert_eq!(presses(&key(true)), Some(true));
+    }
 
     #[test]
     fn a_release_windows_did_not_take_is_sent_again() {

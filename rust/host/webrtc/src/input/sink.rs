@@ -115,6 +115,7 @@ impl NativeSink {
 
 impl Sink for NativeSink {
     fn apply(&mut self, events: &[Input]) -> Vec<anyhow::Error> {
+        butterpollo_stream::mcp_bridge::note_stream_input(&self.h, events);
         if self.pads.retry_at().is_none() {
             return self.injector.apply_all(events);
         }
