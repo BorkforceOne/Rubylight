@@ -335,37 +335,7 @@ fn plane_conversions_drop_the_slot_map_they_reuse() -> Result<()> {
     rig.convert(&mut converter, &image)?;
     assert!(converter.latest_map(0).is_some());
     let device = &rig.compute.device;
-    let plane = || -> Result<ID3D12Resource> {
-        let mut resource = None;
-        // SAFETY: A valid UAV texture description on this test's live device.
-        unsafe {
-            device.CreateCommittedResource(
-                &D3D12_HEAP_PROPERTIES {
-                    Type: D3D12_HEAP_TYPE_DEFAULT,
-                    ..Default::default()
-                },
-                D3D12_HEAP_FLAG_NONE,
-                &D3D12_RESOURCE_DESC {
-                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                    Width: 64,
-                    Height: 32,
-                    DepthOrArraySize: 1,
-                    MipLevels: 1,
-                    Format: DXGI_FORMAT_R8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                    ..Default::default()
-                },
-                D3D12_RESOURCE_STATE_COMMON,
-                None,
-                &mut resource,
-            )?;
-        }
-        resource.context("no test plane")
-    };
+    let plane = || super::tests::uav_plane(device, 64, 32);
     // SAFETY: The test owns this fence on its compute device.
     let fence: ID3D12Fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? };
     let source = GpuImage::upload_settled(&rig.gpu, &image)?;

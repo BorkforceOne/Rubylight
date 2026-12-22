@@ -192,18 +192,7 @@ fn restore_journals_the_temporary_switch_before_it_writes() {
         d.excludes = vec![("chill.enabled", "anti_lag.enabled")];
     }
     fake.set("chill.max_fps", Value::Int(150));
-    let mut journal = Journal::default();
-    journal.record(Entry {
-        user: me(),
-        gpu: 1,
-        id: "chill.max_fps".into(),
-        session: "s1".into(),
-        original: Value::Int(140),
-        written: Value::Int(150),
-        side_effect: false,
-        raw: None,
-    });
-    journal.save(&c.journal).unwrap();
+    leave_journal(&c, "chill.max_fps", 140, 150);
     let report = c.restore(Scope::All).unwrap();
     assert!(report.is_clean(), "{report:?}");
     let seen = fake.0.borrow().journal_at_first_write.clone().unwrap();
@@ -228,18 +217,7 @@ fn a_failed_restore_through_the_feature_leaves_the_temporary_entries() {
     fake.set("chill.max_fps", Value::Int(150));
     // The field write fails, so the feature stays on and the entries stay.
     fake.0.borrow_mut().refuse = Some("chill.max_fps");
-    let mut journal = Journal::default();
-    journal.record(Entry {
-        user: me(),
-        gpu: 1,
-        id: "chill.max_fps".into(),
-        session: "s1".into(),
-        original: Value::Int(140),
-        written: Value::Int(150),
-        side_effect: false,
-        raw: None,
-    });
-    journal.save(&c.journal).unwrap();
+    leave_journal(&c, "chill.max_fps", 140, 150);
     let report = c.restore(Scope::All).unwrap();
     assert_eq!(report.failed().count(), 1);
     // The feature the restore switched on is switched back off before it gives up.
@@ -576,18 +554,7 @@ fn failed_temporary_toggle_revert_is_not_masked_by_pass_two() {
         d.refuse_value = Some(("chill.enabled", on(false)));
     }
     fake.set("chill.max_fps", Value::Int(150));
-    let mut journal = Journal::default();
-    journal.record(Entry {
-        user: me(),
-        gpu: 1,
-        id: "chill.max_fps".into(),
-        session: "s1".into(),
-        original: Value::Int(140),
-        written: Value::Int(150),
-        side_effect: false,
-        raw: None,
-    });
-    journal.save(&c.journal).unwrap();
+    leave_journal(&c, "chill.max_fps", 140, 150);
 
     let report = c.restore(Scope::Session("s1")).unwrap();
     assert!(
@@ -613,18 +580,7 @@ fn failed_temporary_toggle_revert_is_not_masked_by_pass_two() {
     // Partner revert failure alone must also stay unclean and journaled across pass 2.
     fake.set("chill.max_fps", Value::Int(150));
     fake.0.borrow_mut().refuse = Some("anti_lag.enabled");
-    let mut journal = Journal::default();
-    journal.record(Entry {
-        user: me(),
-        gpu: 1,
-        id: "chill.max_fps".into(),
-        session: "s1".into(),
-        original: Value::Int(140),
-        written: Value::Int(150),
-        side_effect: false,
-        raw: None,
-    });
-    journal.save(&c.journal).unwrap();
+    leave_journal(&c, "chill.max_fps", 140, 150);
 
     let report = c.restore(Scope::Session("s1")).unwrap();
     assert!(
@@ -715,18 +671,7 @@ fn restore_through_refuses_to_displace_a_non_configurable_excluded_partner() {
     let (mut c, _dir) = controller(&fake);
     fake.0.borrow_mut().needs_on = vec![("boost.min_resolution", "boost.enabled")];
     fake.set("boost.min_resolution", Value::Int(70));
-    let mut journal = Journal::default();
-    journal.record(Entry {
-        user: me(),
-        gpu: 1,
-        id: "boost.min_resolution".into(),
-        session: "s1".into(),
-        original: Value::Int(80),
-        written: Value::Int(70),
-        side_effect: false,
-        raw: None,
-    });
-    journal.save(&c.journal).unwrap();
+    leave_journal(&c, "boost.min_resolution", 80, 70);
 
     let report = c.restore(Scope::All).unwrap();
     assert_eq!(report.failed().count(), 1);
