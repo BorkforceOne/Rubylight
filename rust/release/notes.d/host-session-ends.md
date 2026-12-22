@@ -1,1 +1,2 @@
 - **Close on disconnect no longer closes a game you are reconnecting to.** When a device reconnected before the PC had noticed its old stream was gone, the PC could close the game between the two streams.
+- **End session gives the PC its sound back** also when the stream takes long to close. Before, the PC could stay on the virtual speakers until the game ended.

@@ -645,12 +645,14 @@ impl Host {
         drop(display);
         self.wait_for_streams(Some(&owner));
         // The route is shared by the streams of the game: a device that
-        // still streams keeps it.
+        // still streams keeps it. A stream that outlived the wait gives it
+        // back when it ends, instead of leaving it held while the game runs.
+        let streaming = locked(&self.sessions).has_stream_session();
         let audio = {
             let mut audio = locked(&self.app_audio);
             if audio
                 .as_ref()
-                .is_some_and(|route| std::sync::Arc::strong_count(route) == 1)
+                .is_some_and(|route| !streaming || std::sync::Arc::strong_count(route) == 1)
             {
                 audio.take()
             } else {
