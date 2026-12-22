@@ -115,16 +115,41 @@ pub(crate) fn closed(install: &Path) -> Option<PathBuf> {
         .filter_map(|entry| payload::safe_join(install, &entry.path).ok())
         .find(|file| std::fs::File::open(file).is_err_and(denied))
 }
+/// Program Files' folder for Rubylight, unless `install` is that one.
+fn elsewhere(install: &Path) -> Result<Option<PathBuf>> {
+    let new = super::install_path(&detect::default_folder())?;
+    let install = super::install_path(install)?;
+    let same = new.as_os_str().eq_ignore_ascii_case(install.as_os_str());
+    Ok((!same).then_some(new))
+}
+/// Stops the update of an installation that stays [`closed`] before anything changes.
+pub(crate) fn refuse_closed(install: &Path) -> Result<()> {
+    let Some(file) = closed(install) else {
+        return Ok(());
+    };
+    bail!(
+        "Rubylight in {} keeps running, but Windows doesn't let setup open {}. {}",
+        install.display(),
+        file.display(),
+        help_for_closed(install)?
+    )
+}
+pub(super) fn help_for_closed(install: &Path) -> Result<&'static str> {
+    Ok(if elsewhere(install)?.is_some() {
+        "Run the Rubylight installer: it moves Rubylight to Program Files and keeps your settings and paired devices."
+    } else {
+        "Restart the PC and try again. If that doesn't help, uninstall Rubylight without the factory reset, which keeps your settings and paired devices, and install it again."
+    })
+}
 /// Where Rubylight goes from `install` if that stays [`closed`]: to Program Files, as from behind
 /// somebody else's link. `None` if it can stay, or is there already.
 pub(super) fn way_out(install: &Path) -> Result<Option<PathBuf>> {
     let Some(file) = closed(install) else {
         return Ok(None);
     };
-    let new = super::install_path(&detect::default_folder())?;
-    if new.as_os_str().eq_ignore_ascii_case(install.as_os_str()) {
+    let Some(new) = elsewhere(install)? else {
         return Ok(None);
-    }
+    };
     line(format!(
         "leaving {} for {}: Windows lets nobody open {}",
         install.display(),
@@ -140,7 +165,11 @@ pub(crate) fn lock_down(install: &Path) -> Result<()> {
     let check = || {
         own_entries(install)
             .iter()
-            .try_for_each(|entry| system::trusted_tree(entry, &[]))
+            .try_for_each(|entry| system::trusted_tree(entry, &[]))?;
+        // Nobody else may change it, but administrators may not read it either.
+        closed(install).map_or(Ok(()), |file| {
+            bail!("setup may not open {}", file.display())
+        })
     };
     let Err(error) = check() else {
         return Ok(());

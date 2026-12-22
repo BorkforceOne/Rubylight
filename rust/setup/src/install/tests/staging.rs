@@ -242,9 +242,18 @@ fn what_is_closed_to_administrators_in_the_install_folder_is_taken_back() -> Res
         system::trusted_tree(&install, &[])?;
         assert_eq!(std::fs::read(&page)?, b"page");
     }
-    // What stays closed all the same moves to Program Files.
+    // An administrator's own file that only SYSTEM may read is no reason to move either.
+    system::set_permissions(&page, "O:BAD:P(A;;FA;;;SY)")?;
+    assert_eq!(closed(&install).as_ref(), Some(&page));
+    prepare_install(&install)?;
+    assert_eq!(closed(&install), None);
+    refuse_closed(&install)?;
+    // What stays closed all the same moves to Program Files; from there it has nowhere to go.
     system::set_permissions(&page, &closed_to_all)?;
     let program_files = install_path(&detect::default_folder())?;
+    let error = refuse_closed(&install).unwrap_err().to_string();
+    assert!(error.contains("Run the Rubylight installer"), "{error}");
+    assert!(help_for_closed(&program_files)?.starts_with("Restart the PC"));
     assert_eq!(way_out(&install)?, Some(program_files));
     Ok(())
 }

@@ -14,7 +14,7 @@ pub(crate) use drivers::{
     RUBYLIGHT_GAMEPAD_SCRIPT, forget_turned_off_told, install_drivers, notes_to_show,
 };
 pub(crate) use profile::{
-    closed, lock_down, prepare_install, prepare_profile, reopen, trust_console,
+    lock_down, prepare_install, prepare_profile, refuse_closed, reopen, trust_console,
     trust_console_or_warn, unrepairable, untrust_console, updates_in_place,
 };
 pub(crate) use side_by_side::{

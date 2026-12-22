@@ -253,13 +253,7 @@ fn prepare(
     // refuse links, which would lead the update elsewhere.
     install::prepare_profile(profile, true)?;
     install::prepare_install(folder)?;
-    if let Some(file) = install::closed(folder) {
-        bail!(
-            "Rubylight in {} keeps running, but Windows doesn't let setup open {}. Run the Rubylight installer: it moves Rubylight to Program Files and keeps your settings and paired devices.",
-            folder.display(),
-            file.display()
-        );
-    }
+    install::refuse_closed(folder)?;
     // A reinstall may find the profile folder deleted; the lock lives in it.
     std::fs::create_dir_all(profile)?;
     // A non-shared handle rejects another updater until this transaction ends.
