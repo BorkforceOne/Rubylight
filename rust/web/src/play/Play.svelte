@@ -45,7 +45,7 @@
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, inTheWay, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
-  import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
+  import { CachedRect, chordMessages, cropPadding, exitPointerLock, lockKeyboard, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -573,11 +573,11 @@
     if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
   }
 
-  /** Full screen, with Escape kept for the game where the browser can (it opens the dock when held). */
+  /** Full screen, with every key kept for the game where the browser can (Escape opens the dock when held). */
   function enterFullscreen() {
     document.documentElement
       .requestFullscreen?.()
-      .then(() => (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard?.lock?.(['Escape']))
+      .then(() => lockKeyboard(true))
       .catch(() => {});
   }
 
@@ -739,6 +739,12 @@
       surface?.focus();
       if (pointerLockPref && source === 'mouse' && surface) void requestPointerLock(surface);
     });
+  }
+
+  /** Presses keys on the PC from the menu, and goes back to see what they did. */
+  function pressChord(codes: readonly string[]) {
+    for (const message of chordMessages(codes)) stream?.send(message);
+    closeMenu();
   }
 
   function disconnect() {
@@ -1209,6 +1215,7 @@
         onmute={toggleMute}
         onstats={toggleStats}
         ontype={phase === 'stream' ? () => (typing = true) : undefined}
+        onchord={phase === 'stream' ? pressChord : undefined}
         ondisconnect={disconnect}
         onquit={quit}
       />

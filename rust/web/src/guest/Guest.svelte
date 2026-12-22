@@ -15,7 +15,7 @@
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { GuestStream, Rejoins, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
-  import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
+  import { CachedRect, cropPadding, exitPointerLock, lockKeyboard, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
@@ -327,11 +327,7 @@
     } else {
       player
         ?.requestFullscreen?.()
-        .then(() =>
-          (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard
-            ?.lock?.(['Escape'])
-            .catch(() => {}),
-        )
+        .then(() => lockKeyboard(typing))
         .catch(() => {});
     }
     surface?.focus();

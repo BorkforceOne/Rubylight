@@ -819,3 +819,33 @@ test('the play page finds a game by its name and shows the last played ones firs
   const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
   assert.match(page, /querySelector<HTMLElement>\('\[data-nav\]:not\(input\)'\)\?\.focus\(\);/);
 });
+
+test('the menu presses the keys a player’s own computer keeps, and full screen hands them over', async (t) => {
+  assert.deepEqual(input.chordMessages(['ControlLeft', 'ShiftLeft', 'Escape']), [
+    key('ControlLeft', true), key('ShiftLeft', true), key('Escape', true),
+    key('Escape', false), key('ShiftLeft', false), key('ControlLeft', false),
+  ]);
+  // The host drops a code its table does not have.
+  const rust = readFileSync(new URL('../core/session/src/webrtc/input.rs', import.meta.url), 'utf8');
+  for (const code of input.CHORDS.flatMap((chord) => chord.codes)) assert.ok(rust.includes(`"${code}"`), code);
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch' };
+  const body = render(Dock, { props: { ...dock, onchord() {} } }).body;
+  for (const { name } of input.CHORDS) assert.ok(body.includes(`>${name}</button>`), name);
+  assert.doesNotMatch(render(Dock, { props: dock }).body, />Alt\+Tab</, 'not before the stream runs');
+
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', real));
+  const locked = [];
+  const pretend = (value) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value });
+  pretend({ keyboard: { lock: async (...keys) => void locked.push(keys) } });
+  await input.lockKeyboard(true);
+  await input.lockKeyboard(false);
+  assert.deepEqual(locked, [[], [['Escape']]]);
+  pretend({ keyboard: { lock: () => Promise.reject(new Error('no')) } });
+  await input.lockKeyboard(true);
+  pretend({});
+  assert.equal(input.lockKeyboard(true), undefined, 'Firefox and Safari');
+  // A guest who may not type keeps the keys on their own computer.
+  assert.match(readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8'), /lockKeyboard\(typing\)/);
+});

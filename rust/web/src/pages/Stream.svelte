@@ -31,7 +31,7 @@
     type StreamOption,
   } from '../lib/webrtc/client';
   import { CursorController } from '../lib/webrtc/cursor';
-  import { CachedRect, cropPadding, exitPointerLock } from '../lib/webrtc/input';
+  import { CachedRect, cropPadding, exitPointerLock, lockKeyboard } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { RefusedError } from '../lib/webrtc/signalling';
 
@@ -372,11 +372,7 @@
   function fullscreen() {
     surface
       ?.requestFullscreen()
-      .then(() =>
-        (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard
-          ?.lock?.(['Escape'])
-          .catch(() => {}),
-      )
+      .then(() => lockKeyboard(true))
       .catch((cause: unknown) => (error = `Full screen did not open: ${message(cause)}`));
     surface?.focus();
   }

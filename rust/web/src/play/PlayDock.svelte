@@ -10,6 +10,7 @@
    */
   import { onDestroy } from 'svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
+  import { CHORDS } from '../lib/webrtc/input';
   import PlayGlyphBar from './PlayGlyphBar.svelte';
   import type { InputSource } from './play-input-source';
 
@@ -50,6 +51,7 @@
     onmute,
     onstats,
     ontype,
+    onchord,
     ondisconnect,
     onquit,
   }: {
@@ -110,6 +112,8 @@
     onstats: () => void;
     /** Opens the field for text; none where the page cannot send any. */
     ontype?: () => void;
+    /** Presses keys on the PC together, given by their DOM codes. */
+    onchord?: (codes: readonly string[]) => void;
     ondisconnect: () => void;
     onquit: () => void;
   } = $props();
@@ -231,7 +235,7 @@
         </button>
       {/if}
     </div>
-    {#if showPictureRow || onvolume}
+    {#if showPictureRow || onvolume || onchord}
       <div class="lines">
         {#if onvolume}
           <div class="line" role="group" aria-label="Stream volume">
@@ -249,6 +253,16 @@
                 oninput={(event) => onvolume(Number(event.currentTarget.value))}
               />
               <span class="volume-value num" aria-hidden="true">{volumePercent}%</span>
+            </div>
+          </div>
+        {/if}
+        {#if onchord}
+          <div class="line" role="group" aria-label="Keys to press on the PC">
+            <span class="line-label">Keys</span>
+            <div class="options">
+              {#each CHORDS as chord (chord.name)}
+                <button type="button" class="option" data-nav onclick={() => onchord(chord.codes)}>{chord.name}</button>
+              {/each}
             </div>
           </div>
         {/if}

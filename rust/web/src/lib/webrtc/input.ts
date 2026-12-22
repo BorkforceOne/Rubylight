@@ -32,6 +32,35 @@ export function keyMessage(code: string, down: boolean): InputMessage | null {
   return code ? { v: 1, type: 'key', code, down } : null;
 }
 
+/** Keys pressed together: down in order, up in reverse. */
+export function chordMessages(codes: readonly string[]): InputMessage[] {
+  const message = (down: boolean) => (code: string): InputMessage => ({ v: 1, type: 'key', code, down });
+  return [...codes.map(message(true)), ...[...codes].reverse().map(message(false))];
+}
+
+/**
+ * Key combinations for a player without the keys, or whose computer keeps them for itself. Not
+ * Ctrl+Alt+Del: Windows takes that from a real keyboard only.
+ */
+export const CHORDS: readonly { name: string; codes: readonly string[] }[] = [
+  { name: 'Esc', codes: ['Escape'] },
+  { name: 'Windows', codes: ['MetaLeft'] },
+  { name: 'Alt+Tab', codes: ['AltLeft', 'Tab'] },
+  { name: 'Alt+Enter', codes: ['AltLeft', 'Enter'] },
+  { name: 'Alt+F4', codes: ['AltLeft', 'F4'] },
+  { name: 'Ctrl+Shift+Esc', codes: ['ControlLeft', 'ShiftLeft', 'Escape'] },
+];
+
+/**
+ * In full screen, hands the page the keys that the browser and the system otherwise act on: Alt+Tab,
+ * the Windows key, Ctrl+W, a short press of Escape. Chromium only, over https; holding Escape still
+ * leaves full screen. Without `all` it takes Escape alone, for a page that sends no keys.
+ */
+export function lockKeyboard(all: boolean): Promise<void> | undefined {
+  const keyboard = (navigator as Navigator & { keyboard?: { lock?: (keys?: string[]) => Promise<void> } }).keyboard;
+  return (all ? keyboard?.lock?.() : keyboard?.lock?.(['Escape']))?.catch(() => {});
+}
+
 /** DOM buttons 0 to 4: left, middle, right, back, forward. */
 export function buttonMessage(button: number, down: boolean): InputMessage | null {
   return Number.isInteger(button) && button >= 0 && button <= 4 ? { v: 1, type: 'mouse-button', button, down } : null;
