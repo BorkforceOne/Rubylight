@@ -269,6 +269,7 @@ pub(super) struct Server {
     pipe: WorkstationMedia,
     fence: Arc<WorkstationMedia>,
     playback: PlaybackService,
+    game: bool,
     sequence: u64,
     routes: Option<Routes>,
 }
@@ -278,9 +279,11 @@ impl Server {
         ids: (String, String, String),
         host: u32,
         playback: bool,
+        game: bool,
         gate: PlaybackGate<Vec<PlaybackSource>>,
     ) -> Result<Self> {
         Ok(Self {
+            game,
             pipe: WorkstationMedia::client(&ids.0, host)?,
             fence: Arc::new(WorkstationMedia::client(&ids.1, host)?),
             playback: PlaybackService::new(
@@ -394,6 +397,10 @@ impl Server {
             }
         };
         let _fence_scope = service::FenceScope::enter(fence_tripped);
+        if !request.body.serves(self.game) {
+            send(Answer::Denied)?;
+            return Ok(true);
+        }
         if let Operation::Release { input, media } = request.body {
             if media {
                 self.playback.stop_all();
@@ -552,6 +559,22 @@ impl Server {
                         .context("frame counter exhausted")?;
                     Answer::Frame(routes.frames)
                 }
+                Operation::GameProbe {
+                    generation: requested,
+                } => {
+                    ensure!(requested == generation);
+                    routes.check(worker)?;
+                    measure(worker, &mut video.factory)?;
+                    routes.check(worker)?;
+                    routes.frames = routes
+                        .frames
+                        .checked_add(1)
+                        .context("frame counter exhausted")?;
+                    Answer::Frame(routes.frames)
+                }
+                // A stream that is still open keeps what it agreed on.
+                Operation::GameVideo { .. } if !video.feeds.is_empty() => Answer::Denied,
+                Operation::GamePad => Answer::Pad(crate::workstation::controllers::only_pad()),
                 Operation::ClearClipboard { pending } => routes
                     .clipboard
                     .clear_except_pending(pending)

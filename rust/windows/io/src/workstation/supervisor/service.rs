@@ -26,6 +26,9 @@ pub(super) struct Setup {
     pub display: Option<(String, String, [u8; 16])>,
     pub pipes: Option<(String, String, String)>,
     pub microphone: Option<String>,
+    /// The library ID of the one game this worker is for. Work has none.
+    #[serde(default)]
+    pub game: Option<u32>,
 }
 #[derive(Serialize, Deserialize)]
 pub enum Operation {
@@ -75,6 +78,29 @@ pub enum Operation {
         input: bool,
         media: bool,
     },
+    /// Capture and encode a picture of the game worker's own test window.
+    GameProbe {
+        generation: u64,
+    },
+    /// What the running game's next stream is encoded as.
+    GameVideo {
+        app: u32,
+        video: Box<butterpollo_media_policy::workstation::app_video::AppVideo>,
+    },
+    /// What a program in this session reads from its only controller.
+    GamePad,
+}
+
+impl Operation {
+    /// A game's worker does nothing for Work, and the other way round. Both
+    /// only observe, list what runs, size their own display and let go.
+    pub(super) fn serves(&self, game: bool) -> bool {
+        match self {
+            Self::Observe | Self::Inventory | Self::Resize { .. } | Self::Release { .. } => true,
+            Self::GameProbe { .. } | Self::GameVideo { .. } | Self::GamePad => game,
+            _ => !game,
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct Process {
@@ -111,6 +137,8 @@ pub enum Answer {
     Revision(u32, Option<Kind>),
     Data(Payload),
     Audio(Vec<PlaybackPacket>),
+    /// `None` unless the session has exactly one controller.
+    Pad(Option<butterpollo_session::workstation::game::pad::State>),
     Done,
     Denied,
     Authorize,
@@ -335,6 +363,7 @@ pub struct WorkerLink(
     Arc<Mutex<Option<Arc<Client>>>>,
     Arc<Mutex<Option<Arc<Owner>>>>,
     pub(super) Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
+    pub(super) Option<u32>,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -349,6 +378,11 @@ impl WorkerLink {
         video: butterpollo_media_policy::workstation::app_video::AppVideo,
     ) -> Self {
         self.2 = Some(video);
+        self
+    }
+    /// Make the worker behind this link one game's. It refuses all of Work.
+    pub fn for_game(mut self, app: u32) -> Self {
+        self.3 = Some(app);
         self
     }
     pub(super) fn display_owner(
@@ -911,6 +945,39 @@ mod tests {
                 rx: worker_rx,
             },
         )
+    }
+
+    #[test]
+    fn a_games_worker_and_a_work_worker_refuse_each_others_operations() {
+        let both = [
+            Operation::Observe,
+            Operation::Inventory,
+            Operation::Release {
+                input: true,
+                media: true,
+            },
+        ];
+        let game = [Operation::GameProbe { generation: 1 }, Operation::GamePad];
+        let work = [
+            Operation::First,
+            Operation::Desktop {
+                app: 1,
+                generation: 1,
+            },
+            Operation::Terminal {
+                app: 1,
+                generation: 1,
+            },
+            Operation::Restart { generation: 1 },
+            Operation::Clipboard,
+            Operation::ClearClipboard { pending: None },
+            Operation::Playback { route: 1, limit: 1 },
+            Operation::StopPlayback(1),
+            Operation::ReleaseBrowser(1),
+        ];
+        assert!(both.iter().all(|op| op.serves(true) && op.serves(false)));
+        assert!(game.iter().all(|op| op.serves(true) && !op.serves(false)));
+        assert!(work.iter().all(|op| !op.serves(true) && op.serves(false)));
     }
 
     #[test]
