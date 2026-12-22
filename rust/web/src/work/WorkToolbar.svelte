@@ -58,6 +58,7 @@
   import WorkTool from './WorkTool.svelte';
   import WorkVolume from './WorkVolume.svelte';
   import WorkWhat from './WorkWhat.svelte';
+  import { percent } from '../lib/i18n';
   import { INPUT_RELEASE_SHORTCUT_LABEL, formatRemainingGrant } from '../lib/webrtc/work';
 
   let {
@@ -262,7 +263,7 @@
         <WorkTool
           icon="monitor"
           name="Display"
-          fact={`${display.width}×${display.height}${display.scalePercent ? ` · ${display.scalePercent}%` : ''}`}
+          fact={`${display.width}×${display.height}${display.scalePercent ? ` · ${percent(display.scalePercent)}` : ''}`}
           pressed={controls.displayOpen === true}
           onclick={() => pick(controls.ontoggledisplay!)}
         />

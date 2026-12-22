@@ -4,6 +4,7 @@
   import WorkButton from './WorkButton.svelte';
   import WorkPanel from './WorkPanel.svelte';
   import WorkSegments from './WorkSegments.svelte';
+  import { percent } from '../lib/i18n';
   import {
     WORK_DISPLAY_MAX_DIM,
     WORK_DISPLAY_MAX_SCALE,
@@ -59,7 +60,7 @@
   );
   const preset = $derived(PRESETS.find((p) => p.width === width && p.height === height)?.value ?? null);
 
-  const SCALES = [100, 125, 150, 200].map((value) => ({ value, label: `${value}%` }));
+  const SCALES = [100, 125, 150, 200].map((value) => ({ value, label: percent(value) }));
 
   const ORIENTATIONS: readonly { value: WorkDisplayOrientation; label: string }[] = [
     { value: 0, label: 'Landscape' },

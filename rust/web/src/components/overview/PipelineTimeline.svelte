@@ -3,6 +3,7 @@
    * Where a new picture's time goes on this PC: one bar, a segment per phase, as wide as its share.
    * A phase the host did not time is not drawn; with none, nothing is.
    */
+  import { percent } from '../../lib/i18n';
   import { shortMs, type Phase } from './studio-telemetry';
 
   let { phases }: { phases: Phase[] } = $props();
@@ -10,7 +11,7 @@
   let activeId = $state<string | null>(null);
   const total = $derived(phases.reduce((sum, phase) => sum + phase.ms, 0));
   const summary = $derived(phases.map((phase) => `${phase.label} ${shortMs(phase.ms)} milliseconds`).join(', '));
-  const pct = (share: number) => `${Math.round(share * 100)}%`;
+  const pct = (share: number) => percent(Math.round(share * 100));
 </script>
 
 {#if phases.length}

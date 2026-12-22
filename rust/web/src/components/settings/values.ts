@@ -15,6 +15,7 @@ import {
   type Aliases,
   type Setting,
 } from '../../lib/settings-types';
+import { percent } from '../../lib/i18n';
 import { readFolders, storedFolders } from '../../lib/shared-folders';
 import { readRomProfiles, storedRomProfiles } from '../../lib/rom-profiles';
 
@@ -330,7 +331,7 @@ export interface DefaultText {
 }
 
 /** 20%, 1000 ms. */
-export const withUnit = (number: number, unit?: string) => (!unit ? String(number) : unit === '%' ? `${number}%` : `${number} ${unit}`);
+export const withUnit = (number: number, unit?: string) => (!unit ? String(number) : unit === '%' ? percent(number) : `${number} ${unit}`);
 
 const word = (text: string): DefaultText => ({ text, literal: false });
 const literal = (text: string, otherwise: string): DefaultText =>
