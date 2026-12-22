@@ -406,11 +406,16 @@ mod tests {
         // Too slow: the launch answers all the same.
         preparing.wait(Duration::from_millis(60), &|| false);
         assert!(began.elapsed() >= Duration::from_millis(60));
-        std::thread::scope(|scope| {
-            let launch = scope.spawn(|| preparing.wait(STUCK, &|| false));
-            assert!(!launch.is_finished());
-            drop(making);
+        let (waiting, waits) = std::sync::mpsc::channel();
+        let launch = std::thread::spawn(move || {
+            // Asked once at the start, so the wait has begun.
+            preparing.wait(STUCK, &|| waiting.send(()).is_err());
+            preparing
         });
+        waits.recv().expect("the launch waits");
+        assert!(!launch.is_finished());
+        drop(making);
+        let preparing = launch.join().expect("the launch went on");
         // Ready, or never made: at once from then on.
         preparing.wait(STUCK, &|| false);
         assert!(began.elapsed() < STUCK);
