@@ -41,8 +41,7 @@
   }
   .rail {
     display: grid;
-    /* As wide as their words need, then sharing what is left. */
-    grid-template-columns: repeat(3, auto);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-2);
     max-width: 480px;
     margin: 0;
@@ -73,6 +72,10 @@
   .title { display: inline-flex; align-items: flex-start; gap: var(--space-1); }
   .title :global(svg) { flex: none; height: 1lh; color: var(--ok); }
   .done .line { background: var(--ok); }
+  /* A phone: each as wide as its words need, so none of them breaks. */
+  @container (max-width: 420px) {
+    .rail { grid-template-columns: repeat(3, auto); }
+  }
   .lead span { animation: console-fade var(--duration-base) var(--ease-enter); }
   .lead {
     max-width: 60ch;
