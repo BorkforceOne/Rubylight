@@ -744,7 +744,6 @@ fn start(
             link_bps: link.bps,
             wireless: link.wireless,
         },
-        bitrate_adaptation,
         video_queue: GUEST_VIDEO_QUEUE,
         loss_permille: 0,
         ..TransportOptions::default()

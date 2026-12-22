@@ -3,6 +3,7 @@
 use super::super::*;
 use super::*;
 use butterpollo_media_policy::audio::OpusLayout;
+use butterpollo_media_policy::network_pacing;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
@@ -651,65 +652,71 @@ fn live_bitrate_updates_adjust_pacing_rate_and_backlog_for_owner_and_guests() {
     assert!(!owner_queue.backlog_exceeded());
 }
 
-#[test]
-fn remote_bwe_target_caps_automatic_wan_pacing_rate_and_keeps_idr_backlog_exception() {
-    let now = Instant::now();
-    let huge = 300_000;
-    let mut queue = SendQueue::new(Pacing::DEFAULT, 20_000, PERIOD, false, now);
-    queue.set_bwe_target_kbps(5_000);
-    queue.note_frame(huge);
-    // On-link/LAN keeps the routed ceiling (800 Mbps wired with no known link speed).
-    assert_eq!(queue.rate(), 800_000_000);
-    // A remote (off-link) ICE destination is bounded to 1.25x the 5 Mbps BWE target.
+/// Sends a remote browser one frame per interval, each this many times the nominal size at
+/// 20 Mbps. Returns the longest any of them took to leave, in intervals (1 when the next frame
+/// came first), and how much a link a quarter faster than the stream had to buffer at most, in
+/// milliseconds.
+fn send_to_a_remote_browser(sizes: impl IntoIterator<Item = f64>) -> (f64, f64) {
+    const LINK: f64 = 25e6 / 8.;
+    let mut ready = Instant::now();
+    let mut queue = SendQueue::new(Pacing::DEFAULT, 20_000, PERIOD, false, ready);
     queue.set_remote(true);
-    assert_eq!(queue.rate(), 6_250_000);
-
-    // A 300 KB IDR at 6.25 Mbps takes ~384 ms, far beyond the 50 ms backlog window, but the
-    // two-largest-frames exception keeps a lone keyframe from being dropped.
-    for _ in 0..270 {
-        queue.push(rtp_packet(1100));
+    let (mut longest, mut buffered, mut most, mut last) = (0f64, 0f64, 0f64, ready);
+    for size in sizes {
+        let packets = (20e6 / 8. * PERIOD.as_secs_f64() * size / 1200.).ceil() as usize;
+        queue.note_frame(packets * (1200 + network_pacing::overhead(false)));
+        for _ in 0..packets {
+            queue.push(rtp_packet(1200));
+        }
+        assert!(!queue.backlog_exceeded(), "gave up on a frame of {size}");
+        let mut now = ready;
+        while let Some(due) = queue.due(now).filter(|due| *due < ready + PERIOD) {
+            now = now.max(due);
+            let batch = queue.next_batch(now);
+            queue.sent(now, &batch);
+            buffered =
+                (buffered - LINK * (now - last).as_secs_f64()).max(0.) + batch.paced_bytes as f64;
+            (most, last) = (most.max(buffered), now);
+        }
+        longest = longest.max(if queue.is_empty() {
+            (now - ready).as_secs_f64() / PERIOD.as_secs_f64()
+        } else {
+            1.
+        });
+        ready += PERIOD;
     }
-    assert!(queue.paced_wire_bytes > huge);
-    assert!(!queue.backlog_exceeded());
-    // More than two frames' worth is still a real backlog.
-    for _ in 0..300 {
-        queue.push(rtp_packet(1100));
-    }
-    assert!(queue.backlog_exceeded());
+    (longest, most / LINK * 1000.)
 }
 
 #[test]
-fn explicit_configured_cap_and_lan_peers_keep_existing_pacing_behavior() {
-    let now = Instant::now();
-    let huge = 300_000;
-    let rate = |pacing: Pacing, bwe_kbps: u32, remote: bool| {
-        let mut queue = SendQueue::new(pacing, 20_000, PERIOD, false, now);
-        queue.set_bwe_target_kbps(bwe_kbps);
+fn a_frame_to_a_remote_browser_leaves_in_half_its_interval_and_fits_the_way_there() {
+    // The browser can show a frame only once its last packet is there.
+    let (steady, buffered) = send_to_a_remote_browser([1.; 60]);
+    assert!(steady < 0.45 && buffered < 8., "{steady}, {buffered} ms");
+    // Half a second of large frames, then half a second of small ones: the bitrate a rate
+    // controller was asked for, and nothing piles up.
+    let busy = (0..600).map(|frame| if frame / 30 % 2 == 0 { 1.5 } else { 0.5 });
+    let (busy, _) = send_to_a_remote_browser(busy);
+    assert!(busy < 0.65, "{busy}");
+    // The largest keyframe such a stream usually has, and the frames after it.
+    let keyframe = std::iter::once(4.5).chain([1.; 10]);
+    let (_, buffered) = send_to_a_remote_browser(keyframe);
+    assert!(buffered < 50., "{buffered} ms");
+}
+
+#[test]
+fn a_remote_browsers_rate_follows_the_stream_and_a_configured_cap_wins() {
+    let rate = |pacing: Pacing, stream_kbps: u32, frame: usize, remote: bool| {
+        let mut queue = SendQueue::new(pacing, stream_kbps, PERIOD, false, Instant::now());
         queue.set_remote(remote);
-        queue.note_frame(huge);
+        queue.note_frame(frame);
         queue.rate()
     };
-    // A LAN/on-link peer keeps the existing 800 Mbps ceiling even with a low BWE target.
-    assert_eq!(rate(Pacing::DEFAULT, 5_000, false), 800_000_000);
-    // Explicit configured cap stays authoritative on a remote path.
-    assert_eq!(rate(capped(50_000), 5_000, true), 50_000_000);
-    // Adaptation off leaves the route ceiling unchanged.
-    let mut adaptation_off = SendQueue::new(Pacing::DEFAULT, 20_000, PERIOD, false, now);
-    adaptation_off.set_bwe_target_kbps(5_000);
-    adaptation_off.set_remote(true);
-    adaptation_off.set_bitrate_adaptation(false);
-    adaptation_off.note_frame(huge);
-    assert_eq!(adaptation_off.rate(), 800_000_000);
-    // Pacing::Off hands everything over at once.
-    let mut off = SendQueue::new(Pacing::Off, 20_000, PERIOD, false, now);
-    off.set_bwe_target_kbps(5_000);
-    off.set_remote(true);
-    off.note_frame(huge);
-    assert_eq!(off.rate(), u64::MAX);
-    // A guest's per-stream uplink allocation caps below its transport's own BWE target.
-    let mut guest = SendQueue::new(Pacing::DEFAULT, 4_000, PERIOD, false, now);
-    guest.set_bwe_target_kbps(10_000);
-    guest.set_remote(true);
-    guest.note_frame(huge);
-    assert_eq!(guest.rate(), 5_000_000);
+    // In this network the route's own ceiling holds.
+    assert_eq!(rate(Pacing::DEFAULT, 20_000, 10_000, false), 800_000_000);
+    assert_eq!(rate(Pacing::DEFAULT, 20_000, 10_000, true), 50_000_000);
+    // A cut bitrate or a guest's smaller share slows it down as well, whatever a frame needs.
+    assert_eq!(rate(Pacing::DEFAULT, 5_000, 300_000, true), 12_500_000);
+    assert_eq!(rate(capped(50_000), 20_000, 10_000, true), 50_000_000);
+    assert_eq!(rate(Pacing::Off, 20_000, 10_000, true), u64::MAX);
 }
