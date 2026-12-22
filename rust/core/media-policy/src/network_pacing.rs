@@ -308,8 +308,10 @@ pub(crate) fn newer_frame(frame: u32, previous: u32) -> bool {
     distance > 0 && distance < (1 << 31)
 }
 
-/// Whether observed video traffic is busy: at least 60 % of nominal frame cadence and
-/// `byte_share` of encoder bitrate over `elapsed`.
+/// Whether video is busy over `elapsed`: pictures keep coming, at 60 % of the stream rate or
+/// more than the 20 a second of a still picture with a set rate, and carry `byte_share` of the
+/// bitrate that many frames get. Held against the whole stream rate, a game at half of it was
+/// never busy, and a bitrate cut while it ran did not come back.
 pub(crate) fn traffic_busy(
     elapsed: Duration,
     frames: u64,
@@ -318,9 +320,12 @@ pub(crate) fn traffic_busy(
     kbps: u32,
     byte_share: f64,
 ) -> bool {
+    const RUNNING_FPS: f64 = 22.;
     let seconds = elapsed.as_secs_f64();
-    frames as f64 >= seconds / period.as_secs_f64().max(0.001) * 0.6
-        && bytes as f64 * 8. >= f64::from(kbps) * 1000. * seconds * byte_share
+    let expected = seconds / period.as_secs_f64().max(0.001);
+    let sent = (frames as f64 / expected).min(1.);
+    frames as f64 >= (expected * 0.6).min(seconds * RUNNING_FPS)
+        && bytes as f64 * 8. >= f64::from(kbps) * 1000. * seconds * sent * byte_share
 }
 
 /// A client that says its link is slower than the stream still has to get the
@@ -865,6 +870,27 @@ pub fn fec_whole_frame_limit(fec_whole: usize, bitrate_kbps: u32, period: Durati
 /// gives, and the least the keyframe cap scale lowers a cap to.
 pub fn two_frames(bitrate_kbps: u32, period: Duration) -> u64 {
     (f64::from(bitrate_kbps) * 125. * period.as_secs_f64() * 2.).ceil() as u64
+}
+
+/// The bitrate at which two nominal frames are `bytes`, [`two_frames`] the
+/// other way round. A stream's ordinary frames keep to a frame cap up to it:
+/// they vary by up to twice their mean.
+pub fn two_frame_kbps(bytes: u64, period: Duration) -> u32 {
+    (bytes as f64 / (250. * period.as_secs_f64().max(1e-6))) as u32
+}
+
+/// How much longer than an ordinary picture one may take to send that gets more
+/// than the stream's bits ([`crate::stream_policy::BitrateShare`]). Sharper
+/// pictures are no reason for a default that adds noticeable delay.
+pub const RAISE_DELAY: Duration = Duration::from_micros(1500);
+
+/// The bitrate at which a picture takes [`RAISE_DELAY`] longer to send at
+/// `pace_bps` than one at `bitrate_kbps`, whose stream needs `needed_bps` on
+/// the wire with FEC and headers.
+pub fn raised_kbps(bitrate_kbps: u32, needed_bps: u64, pace_bps: u64, period: Duration) -> u32 {
+    let picture = needed_bps.max(1) as f64 * period.as_secs_f64().max(1e-6);
+    let more = pace_bps as f64 * RAISE_DELAY.as_secs_f64();
+    (f64::from(bitrate_kbps) * (1. + more / picture)) as u32
 }
 
 /// The send buffer every video socket starts with (Vibepollo's 1 MiB), and

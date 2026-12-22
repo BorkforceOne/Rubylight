@@ -207,6 +207,8 @@ struct Parsed {
     device: usize,
     pixel: Pixel,
     stream_hdr: bool,
+    /// The capture runs on an NVIDIA card.
+    nvidia: bool,
     wanted: Enhancement,
     warning: Option<String>,
     /// RTX HDR's NGX values, compared against the filter's on every picture.
@@ -250,6 +252,7 @@ fn parse(
         device,
         pixel,
         stream_hdr,
+        nvidia: butterpollo_media_policy::encoder_gpu::is_nvidia(vendor),
         wanted: nvidia_enhance::select(config, runs, stream_hdr, source),
         warning: nvidia_enhance::unavailable(config, offered, stream_hdr, source, elsewhere),
         parameters: nvidia_enhance::rtx_parameters(config),
@@ -337,6 +340,17 @@ impl Enhancer {
         image: &GpuImage,
     ) -> bool {
         self.resolve_choice(s, config, revision, image) == Enhancement::RtxHdr
+    }
+
+    /// Whether RTX HDR can make this capture's pictures: only on an NVIDIA card, and not once it
+    /// failed on this capture. The stream's display goes to SDR for it only then.
+    pub(crate) fn rtx_hdr_usable(&self) -> bool {
+        self.inner.failed != Some(Enhancement::RtxHdr)
+            && self
+                .inner
+                .parsed
+                .as_ref()
+                .is_none_or(|parsed| parsed.nvidia)
     }
 
     fn resolve_choice(

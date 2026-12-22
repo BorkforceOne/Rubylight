@@ -24,12 +24,37 @@ pub use file::{json_bytes, load_json};
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("state path has no parent")?;
     std::fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name().unwrap().to_string_lossy(),
-        uuid::Uuid::new_v4()
-    ));
-    file::write_through(&tmp, path, bytes)
+    let write = || {
+        let tmp = parent.join(format!(
+            ".{}.{}.tmp",
+            path.file_name().unwrap().to_string_lossy(),
+            uuid::Uuid::new_v4()
+        ));
+        file::write_through(&tmp, path, bytes)
+    };
+    #[cfg(windows)]
+    for wait in [10, 20, 40, 80] {
+        match write() {
+            Err(error) if in_use(&error, path) => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+            }
+            done => return done,
+        }
+    }
+    write()
+}
+/// Whether Windows refused to replace `path` because a program has it or the new file open, as
+/// virus scanners and backup programs do for a moment: `ERROR_SHARING_VIOLATION`,
+/// `ERROR_LOCK_VIOLATION`, or `ERROR_ACCESS_DENIED` for a file that is there.
+#[cfg(windows)]
+fn in_use(error: &anyhow::Error, path: &Path) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| match error.raw_os_error() {
+            Some(32 | 33) => true,
+            Some(5) => path.is_file(),
+            _ => false,
+        })
 }
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_write(path, &serde_json::to_vec_pretty(value)?)

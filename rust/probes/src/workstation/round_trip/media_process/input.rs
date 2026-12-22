@@ -308,15 +308,20 @@ fn focus_shift_during_key_delivery_retires_the_worker_without_replay() {
     let (mut client, _, link, mut input) = start(&mut feed, &mut host, &mut receiver, &owner, 1);
     let token = client.queue_key(4, true).unwrap();
     let packet = input.dispatch(&mut client, token).unwrap();
+    // What the app made of the key is uncertain, so this window stops and the key is
+    // never sent again. Its release is certain: the worker released it at the control
+    // that got it and named this input stream. That is as good as for a closed window,
+    // so only the route is stale and the member stays attached.
     assert_eq!(
         feed.dispatch_input(&mut host, &receiver, link, &packet),
-        Err(Error::Unavailable)
+        Err(Error::Stale)
     );
     assert_eq!(client.emergency_release().released.len(), 1);
     assert!(
         feed.dispatch_input(&mut host, &receiver, link, &packet)
             .is_err()
     );
+    assert_eq!(host.phase(), host::provider::CoordinatorPhase::Active);
     assert!(feed.run_due(&mut host).is_err());
     assert_eq!(calls.media.reaped.load(super::SeqCst), 1);
     assert_eq!(calls.media.bindings.load(super::SeqCst), 1);

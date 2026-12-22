@@ -2,7 +2,7 @@
 
 `rubylight-mcp` is a standalone dual-mode Model Context Protocol (MCP) server for **Nightjar Desktop** and **Rubylight Host**. It lives in its own workspace crate (`rust/mcp`) so neither `butterpollo` nor `nightjar-desktop` depends on `rmcp`.
 
-All communication with the running streaming host or desktop client uses the shared, `serde`-only localhost IPC wire protocol in `client/protocol/native-api/src/mcp_ipc.rs` (`MAX_IPC_REQUEST_BYTES = 64 KiB`, `MAX_IPC_RESPONSE_BYTES = 16 MiB`, 5 s capture timeout, 2 s control timeout).
+All communication with the running streaming host or desktop client uses the shared, `serde`-only localhost IPC wire protocol in `client/protocol/native-api/src/mcp_ipc.rs` (`MAX_IPC_REQUEST_BYTES = 64 KiB`, `MAX_IPC_RESPONSE_BYTES = 16 MiB`, the bridge answers a capture within 5 s and a control action within 2 s; the client waits 1 s longer, and up to 20 s for `request_control`, `select_spectator_display` and `keyboard_type`).
 
 ## Build & Stage
 
@@ -115,7 +115,7 @@ python3 tools/mcp.py print-config --dev
 
 1. `session_status` — active mode, virtual display dimensions/DPI scale, agent state, human-override cooldown, held keys/buttons.
 2. `screen_capture` — `{ max_width?, format?: "webp"|"jpeg"|"png", crop?: { x, y, width, height } }` → MCP `ImageContent` + geometry/DPI/hash metadata. Local IPC fetches PNG directly (unless the bridge advertises `capture_webp`/`capture_jpeg`) and transcodes to WebP/JPEG inside `rubylight-mcp`, consuming a single bridge rate-limit action.
-3. `wait_for_visual_change` — `{ since_hash?, timeout_ms?, min_diff_pct?, region?, format?, max_width? }` → polls frames (`150 ms` minimum interval, scaled to leave headroom under `max_actions_per_sec`, capped at 30 s) and returns real pixel delta % + updated `ImageContent`.
+3. `wait_for_visual_change` — `{ since_hash?, timeout_ms?, min_diff_pct?, region?, format?, max_width? }` → polls frames (`150 ms` minimum interval, scaled to leave headroom under `max_actions_per_sec`, capped at 30 s) and returns real pixel delta % + updated `ImageContent`. A screen that stays still until the timeout returns `changed: false` without an image.
 4. `mouse_action` — `move`, `click`, `double_click`, `right_click`, `down`, `up`, `drag`, `scroll`. Logical coordinates are validated against `DisplayGeometry::logical_to_stream` before forwarding.
    - Note: `MouseActionReq` carries validated **logical** coordinates (`f64`) so bridges applying `DisplayGeometry::logical_to_stream` do not double-scale on HiDPI displays. The tool response also includes the computed physical stream coordinates (`stream`, `stream_to`).
 5. `keyboard_type` — Unicode text input over the reliable channel.
@@ -131,7 +131,7 @@ Registered only when `--dev` is passed:
 1. `dev_process` — `status`, `launch`, `stop`, `restart`, `force_kill` for allowlisted `butterpollo` / `nightjar` processes only (no arbitrary shell execution). Destructive actions (`stop`, `restart`, `force_kill`) fail closed and verify ownership strictly against PIDs launched by this `rubylight-mcp` instance or declared in `--manifest` by checking both canonical full executable path and a required non-zero OS process creation timestamp (`host_started_unix_ms` / `client_started_unix_ms`, verified via `OpenProcess` + `QueryFullProcessImageNameW` + `GetProcessTimes` on Windows and `/proc/<pid>/exe` + `/proc/<pid>/stat` on Linux). `launch` and `restart` refuse bare executables, propagate `RUBYLIGHT_RUN_ID` (and `NIGHTJAR_MCP_RUN_ID` + `NIGHTJAR_CONFIG_DIR` for Nightjar), verify consistent `Ports::from_base` manifest offsets, and require target-specific isolated `launch_args`: `--config-dir` + `--port <base_port>` + `--mcp-pipe`/`--mcp-socket` for `butterpollo`, and `--enable-mcp-bridge` + `--mcp-socket` (rejecting `--config-dir`/`--profile-dir`) for `nightjar`.
 2. `dev_telemetry` — lock-free `TelemetrySnapshot` (via `Stats::mcp_snapshot` on the host).
 3. `dev_logs` — filtered tracing log tail (`level`, `target_prefix`, `limit`).
-4. `dev_config` — `get`, `diff`, `patch`, `switch_profile` (`gaming` | `workstation`), `verify_migration`. All `mcp_*` guardrail settings are human-managed and read-only (rejected by `patch`).
+4. `dev_config` — `get`, `diff`, `patch`, `switch_profile` (`gaming` | `workstation`), `verify_migration`. `patch` changes settings of the stream only: switches, choices and numbers for picture, sound, display, encoder, HDR, frame limit and input, and a few names such as the display's. Everything else, including `mcp_*` guardrails, programs, files, sign-in, pairing and network, can only be changed in the console.
 5. `dev_fault_inject` — `idr_request`, `bandwidth_cap_kbps` (with optional `duration_ms` auto-expiry and full bitrate/FEC/controller restore), and `clear_all` (`packet_loss_pct`, `jitter_ms`, and `disconnect_reconnect` return `Unsupported` on the host).
 6. `dev_watchdogs` — live virtual-display, audio-route, and stuck-key watchdog health report.
 7. `dev_wait_for_state` — polls `session_status` with rate-limit backoff until a dotted JSON field matches `equals` or times out.
@@ -150,7 +150,7 @@ Registered only when `--dev` is passed:
 | `dev_telemetry` | Supported (client pipeline snapshot) | Supported (`Stats::mcp_snapshot` lock-free host telemetry) |
 | `dev_logs` | Supported (bounded persistent log tail) | Supported (opt-in host tracing log ring) |
 | `dev_watchdogs` | Supported (held-input and session watchdogs) | Supported (virtual-display, audio-route, and stuck-key watchdogs) |
-| `dev_config` | **`Unsupported` in 8.0** | Supported (`--dev` only): `get` (sanitized config & status), `diff` (against defaults), `patch` (validated, unknown/secret/`mcp_*` guardrail keys rejected, persisted to active `--config-dir`, bumps `config_version`), `switch_profile` (`gaming` \| `workstation`), and `verify_migration` (round-trip & schema check) |
+| `dev_config` | **`Unsupported` in 8.0** | Supported (`--dev` only): `get` (sanitized config & status), `diff` (against defaults), `patch` (validated, settings of the stream only, everything else rejected, persisted to active `--config-dir`, bumps `config_version`), `switch_profile` (`gaming` \| `workstation`), and `verify_migration` (round-trip & schema check) |
 | `dev_fault_inject` | **`Unsupported` in 8.0** | Supported (`--dev` only): `idr_request`, `bandwidth_cap_kbps` (with optional `duration_ms` auto-expiry and full bitrate/FEC/controller restore without clobbering intervening client changes), and `clear_all` (`packet_loss_pct`, `jitter_ms`, and `disconnect_reconnect` return `Unsupported`) |
 | `dev_process`, `dev_wait_for_state` | Handled inside `rubylight-mcp` (`--dev`, manifest-scoped) | Handled inside `rubylight-mcp` (`--dev`, manifest-scoped) |
 
@@ -224,8 +224,8 @@ See [`.agents/skills/mcp-e2e/SKILL.md`](../.agents/skills/mcp-e2e/SKILL.md) for 
 Enforced in the bridge via `rubylight_native_api::mcp_ipc::AgentGuard`:
 
 - **Disabled by default**: agent control starts in `Disabled` and rejects lease requests and input until explicitly enabled in the host/client UI.
-- **Explicit session approval**: requesting control transitions to `AwaitingApproval`; input actions fail until the human approves.
-- **Immediate human preemption**: local human input immediately transitions `Active` → `HumanPaused`, releases all held keys/buttons, and enforces a takeover cooldown (default 5 s). After cooldown expiry, state returns to `Idle` and requires a fresh `request_control`.
+- **Explicit session approval**: requesting control transitions to `AwaitingApproval`; input actions fail until the human approves. A request nobody answers expires after 5 minutes. After a denial the agent has to wait as long as after a takeover before it can ask again (`preempted`). Nightjar and the console only approve the request that is on the screen.
+- **Immediate human preemption**: local human input immediately transitions `Active` → `HumanPaused`, releases all held keys/buttons, and enforces a takeover cooldown (default 5 s). After cooldown expiry, state returns to `Idle` and requires a fresh `request_control`. On the host, human input is the PC's own mouse, keyboard, touch screen and pen, and the keyboard, mouse, text, touch and pen of anyone streaming that desktop, but not controllers. For 2 seconds after an approval, and only until the agent's first action, mouse movement and the release of a key or button don't count, because they belong to the click on Approve. Nightjar types the agent's text in pieces of 64 characters and stops between two of them; the error says how much was typed.
 - **Global panic kill switch**: default `Ctrl+Alt+Esc` immediately enters `Killed`, releases all held keys/buttons, and cannot be cleared by the agent.
 - **Rate limiting**: sliding 1-second window (default 10 actions/s, clamped to `1..=60`).
 - **Stuck-key watchdog & disconnect cleanup**: held keys/buttons are released after inactivity timeout or immediately on IPC disconnect.

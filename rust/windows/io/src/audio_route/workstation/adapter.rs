@@ -160,7 +160,7 @@ fn started(node: u32) -> bool {
     }
 }
 
-fn parent(node: u32) -> Option<u32> {
+pub(in crate::audio_route) fn parent(node: u32) -> Option<u32> {
     let mut parent = 0;
     // SAFETY: parent is a writable local for the duration of this call.
     (unsafe { CM_Get_Parent(&mut parent, node, 0) } == CR_SUCCESS).then_some(parent)
@@ -185,7 +185,7 @@ fn guid(node: u32, key: &DEVPROPKEY) -> Option<GUID> {
         .then_some(value)
 }
 
-fn text(node: u32, key: &DEVPROPKEY) -> Option<String> {
+pub(in crate::audio_route) fn text(node: u32, key: &DEVPROPKEY) -> Option<String> {
     let mut value = [0u16; 512];
     let mut kind = DEVPROPTYPE::default();
     let mut len = size_of_val(&value) as u32;

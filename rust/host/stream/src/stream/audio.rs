@@ -187,20 +187,21 @@ impl RouteUpkeep {
                 let _com = match ComGuard::new() {
                     Ok(com) => com,
                     Err(error) => {
+                        // No session warning: the audio thread takes the rounds over
+                        // (`finished`), so sound goes on, and `audio_route` tells the
+                        // player that there is none.
                         tracing::warn!(%error, "audio route upkeep unavailable");
-                        warnings.set(
-                            "audio_route",
-                            format!(
-                                "Audio route upkeep failed ({error:#}); playback device changes may not be tracked."
-                            ),
-                        );
                         return;
                     }
                 };
                 // Endpoint changes wake the next round at once; the poll stays the safety net.
                 let upkeep = thread::current();
                 let _watch = notify::EndpointWatch::new(Arc::new(move || upkeep.unpark()))
-                    .inspect_err(|error| tracing::warn!("audio endpoint notifications unavailable; polling only: {error:#}"))
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            "audio endpoint notifications unavailable; polling only: {error:#}"
+                        )
+                    })
                     .ok();
                 let mut last_round = Instant::now();
                 loop {

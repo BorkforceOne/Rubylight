@@ -344,8 +344,7 @@
 <style>
   .bar {
     position: fixed;
-    /* Under the agent's line, which keeps its place. */
-    top: calc(max(var(--space-2), env(safe-area-inset-top)) + var(--work-agent-space, 0px));
+    top: max(var(--space-2), env(safe-area-inset-top));
     inset-inline: var(--space-2);
     /* Over the panels, so the menu that hangs from it is too. */
     z-index: calc(var(--z-dock) + 1);
@@ -444,9 +443,11 @@
     flex: 1 1 0;
     min-width: 0;
   }
+  /* Where the keys go is never cut: on a small phone, or in a longer language, it takes a second line. */
   .narrow .state {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    white-space: normal;
   }
   .narrow .alerts {
     order: 1;

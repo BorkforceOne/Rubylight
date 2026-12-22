@@ -8,13 +8,24 @@ use super::timings::{TimingsWindow, emit_claim_trace};
 use crate::stream::capture::Consumer;
 use crate::stream::capture_worker::CursorPolicy;
 
+/// What the picture given to the encoder was to the stream's pacing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Picture {
+    /// A new one from the source.
+    New,
+    /// The last one, with another panel or pointer or as a keyframe or repair.
+    Changed,
+    /// The last one as it was.
+    Resend,
+}
+
 /// Result of submitting one captured picture to the active encoder.
 pub(super) enum EncodeStep {
     Encoded {
         output: Vec<butterpollo_win_graphics::encoder::Encoded>,
         begin: Instant,
         fresh: bool,
-        recovering: bool,
+        picture: Picture,
         presented_captured: Instant,
         last_submitted: Option<Instant>,
     },
@@ -35,7 +46,7 @@ pub(super) enum EncodeStep {
         output: Vec<butterpollo_win_graphics::encoder::Encoded>,
         begin: Instant,
         fresh: bool,
-        recovering: bool,
+        picture: Picture,
     },
     /// Cursor-only update on a static desktop whose pointer is drawn client-side: out-of-band
     /// cursor state was already noted, so GPU encode and packet transmission were skipped (#195).
@@ -267,12 +278,14 @@ pub(super) fn encode_frame(
     sending: usize,
     encoding_limit: usize,
     rebuilt: bool,
-    repeat_due: bool,
+    still: &butterpollo_media_policy::stream_policy::StillRefresh,
+    share: &mut butterpollo_media_policy::stream_policy::BitrateShare,
     peer: SocketAddr,
     period: Duration,
 ) -> Result<EncodeStep> {
     let SessionThread { m, s, .. } = *thread;
     let begin = Instant::now();
+    let repeat_due = begin >= still.due();
     let has_previous_frame = last_image.is_some();
     let fresh = last_image
         .as_ref()
@@ -455,23 +468,28 @@ pub(super) fn encode_frame(
         pointer_toggled,
         menu.dirty,
     );
-    // With static resends now running at the client's stream rate, an
-    // unchanged picture reaches this function every period. When nothing that
-    // configures the encoder changed, leave its luminance, overlay and HDR
-    // metadata alone and take the encoder's repeat cache directly. Anything
-    // that may change those state fields (a rebuild, keyframe/recovery,
-    // metadata tick, overlay or pointer transition) takes the full path.
-    // Frame caps and encoder focus still run every frame so FEC/link budget
-    // and `encoder_focus` changes take effect immediately.
-    let now = Instant::now();
-    let fast_repeat = repeat_fast_path(
+    let picture = if fresh && (desktop_updated || !leave_pointer_out) {
+        Picture::New
+    } else if repeat_fast_path(
         repeat_picture,
         rebuilt,
         keyframe,
         recovering,
         menu.dirty,
         pointer_toggled,
-    ) && now < *metadata_due;
+    ) {
+        Picture::Resend
+    } else {
+        Picture::Changed
+    };
+    // When nothing that configures the encoder changed, a resend leaves its
+    // luminance, overlay and HDR metadata alone and takes the encoder's repeat
+    // cache directly. Anything that may change those state fields (a rebuild,
+    // keyframe/recovery, metadata tick, overlay or pointer transition) takes
+    // the full path. Frame caps and encoder focus still run every frame so
+    // FEC/link budget and `encoder_focus` changes take effect immediately.
+    let now = Instant::now();
+    let fast_repeat = picture == Picture::Resend && now < *metadata_due;
     // A client-chosen FEC share moves the encoder's part of the
     // budget at a fence (an IDR or a new encoder) or after a
     // statistical FEC report; a new rate needs no keyframe.
@@ -511,6 +529,7 @@ pub(super) fn encode_frame(
             *metadata_due = now + Duration::from_secs(1);
         }
     }
+    let mut cap_kbps = 0;
     // PyroWave owns its frame budget. Skip both the recovery cap and its
     // cache key, including the per-frame reads of FEC and link state.
     if s.config.codec != 3 {
@@ -540,7 +559,7 @@ pub(super) fn encode_frame(
                 })
             });
         if !reuse_frame_cap {
-            apply_frame_cap(
+            cap_kbps = apply_frame_cap(
                 s,
                 inline_sender.pacing_config,
                 active,
@@ -556,6 +575,16 @@ pub(super) fn encode_frame(
             FRAME_CAP_CACHE.with(|cache| cache.set(Some((cap_key, now))));
         }
     }
+    // A game below the stream's rate leaves bits unused: its pictures get them.
+    // Everything but the encoder's own rate goes on by the stream's `bitrate`.
+    let picture_bitrate = if picture == Picture::New && !recovering && !rebuilt {
+        let most = active.raise_limit().map_or(0, |limit| limit.min(cap_kbps));
+        share.new_picture(begin, pacing.source_rate, bitrate, most)
+    } else {
+        share.end(begin);
+        bitrate
+    };
+    active.set_raised(picture_bitrate > bitrate);
     // A map that failed on a frame turned focus off in
     // the encoder; keep it off for the stream, loudly.
     if let Some(error) = active.take_focus_failure() {
@@ -575,9 +604,10 @@ pub(super) fn encode_frame(
     checks.record(frame_checks);
     active.set_repeat(repeat_picture);
     let mut modified_image = None;
-    let presented_image = if !fresh || leave_pointer_out {
+    let stamped_now = !fresh || still.beat().is_some();
+    let presented_image = if stamped_now || leave_pointer_out {
         let copy = modified_image
-            .insert(image.clone_for_encode((!fresh).then_some(now), !leave_pointer_out));
+            .insert(image.clone_for_encode(stamped_now.then_some(now), !leave_pointer_out));
         &*copy
     } else {
         image.as_ref()
@@ -595,7 +625,7 @@ pub(super) fn encode_frame(
         crate::soak_fault::check("encoder failure")?;
         #[cfg(debug_assertions)]
         crate::soak_fault::check("DXGI_ERROR_DEVICE_REMOVED")?;
-        active.encode_gpu(presented_image, keyframe, bitrate)
+        active.encode_gpu(presented_image, keyframe, picture_bitrate)
     })();
     if let Some(at) = encode_trace_started {
         tracing::trace!(
@@ -613,6 +643,8 @@ pub(super) fn encode_frame(
             ok = encoded.is_ok(),
             idr,
             fresh,
+            bitrate_kbps = bitrate,
+            picture_kbps = picture_bitrate,
             "encode returned"
         );
     }
@@ -634,17 +666,20 @@ pub(super) fn encode_frame(
                     output,
                     begin,
                     fresh,
-                    recovering,
+                    picture,
                 }),
                 EncodeOutcome::Shed => Ok(EncodeStep::Shed { output, begin }),
-                EncodeOutcome::Accepted => Ok(EncodeStep::Encoded {
-                    output,
-                    begin,
-                    fresh,
-                    recovering,
-                    presented_captured: presented_image.captured,
-                    last_submitted,
-                }),
+                EncodeOutcome::Accepted => {
+                    share.sent(begin);
+                    Ok(EncodeStep::Encoded {
+                        output,
+                        begin,
+                        fresh,
+                        picture,
+                        presented_captured: presented_image.captured,
+                        last_submitted,
+                    })
+                }
             }
         }
         Err(error) => {
@@ -768,8 +803,8 @@ fn can_leave_pointer_out(backend: &str, cursor_separated: bool) -> bool {
 /// Whether a fresh cursor-only update on a static desktop can skip GPU encoding and packet
 /// transmission after noting out-of-band client-cursor state (`#195`).
 ///
-/// Never skips periodic static repeats (`!fresh`), due static repeats / fixed-grid non-VRR
-/// cadence ticks (`repeat_due`), the stream's first frame or post-recovery frame
+/// Never skips static repeats (`!fresh`), due ones a cursor move arrives with (`repeat_due`),
+/// the stream's first frame or post-recovery frame
 /// (`!has_previous_frame`), real desktop updates (`desktop_updated`), host-composited cursor
 /// streams (`!leave_pointer_out`), client-cursor toggles (`pointer_toggled`), Couch Menu
 /// overlay updates (`menu_dirty`), keyframes/recovery (`keyframe || recovering`), or freshly
@@ -995,12 +1030,12 @@ mod tests {
             true, true, false, true, false, false, false, false, false, false
         ));
 
-        // Periodic static repeat (`!fresh`): must still encode so static cadence keeps flowing.
+        // Static repeat (`!fresh`): must still encode so the picture is sharpened.
         assert!(!should_skip_cursor_only_encode(
             false, true, false, true, false, false, false, false, false, false
         ));
-        // Due static repeat / non-VRR fixed-grid cadence tick (`repeat_due`): must encode so
-        // continuous mouse motion never starves static repeats or fixed-grid cadence.
+        // Due static repeat (`repeat_due`): must encode so continuous mouse motion never
+        // starves static repeats.
         assert!(!should_skip_cursor_only_encode(
             true, true, false, true, false, false, false, false, false, true
         ));

@@ -100,6 +100,12 @@ fn nanos(at: Instant, origin: Instant) -> i64 {
     }
 }
 
+/// Whether this Windows version can capture a whole display with WGC at all.
+pub fn wgc_captures_displays() -> bool {
+    use butterpollo_media_policy::os_gate::{Feature, missing};
+    missing(crate::process_info::windows_build(), Feature::WgcMonitor).is_none()
+}
+
 /// Whether WGC can capture the input desktop without crossing into Winlogon.
 pub fn wgc_desktop_available() -> bool {
     bridge::desktop_available()
@@ -145,26 +151,34 @@ fn open_stream_capture<T>(
     open_stream_capture_inner(kind, warnings, &mut open).map(|(capture, _)| capture)
 }
 
+/// The capture backend asked for opened, so nothing stands in for it any longer: end the
+/// warning that said so. Returns the backend's name, empty for one that is no backend.
+fn opened_as_asked(
+    kind: &str,
+    warnings: &dyn butterpollo_media_policy::WarningSink,
+) -> &'static str {
+    let opened = match kind {
+        "idd-push" => "idd-push",
+        "wgc" => "wgc",
+        "ddx" => "ddx",
+        "dxgi" => "dxgi",
+        "dda" => "dda",
+        "amd" => "amd",
+        _ => "",
+    };
+    if !opened.is_empty() {
+        warnings.clear("capture_backend");
+    }
+    opened
+}
+
 fn open_stream_capture_inner<T>(
     kind: &str,
     warnings: &dyn butterpollo_media_policy::WarningSink,
     open: &mut impl FnMut(&str) -> Result<T>,
 ) -> Result<(T, &'static str)> {
     match open(kind) {
-        Ok(capture) => {
-            let selected = match kind {
-                "wgc" => "wgc",
-                "ddx" => "ddx",
-                "dxgi" => "dxgi",
-                "dda" => "dda",
-                "amd" => "amd",
-                _ => "",
-            };
-            if !selected.is_empty() {
-                warnings.clear("capture_backend");
-            }
-            Ok((capture, selected))
-        }
+        Ok(capture) => Ok((capture, opened_as_asked(kind, warnings))),
         Err(error) if crate::device_loss::DeviceLost::from_error(&error).is_some() => Err(error),
         Err(error) if kind == "amd" => {
             // A display on another GPU, an old driver or a driver without

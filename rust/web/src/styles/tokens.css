@@ -131,11 +131,9 @@
   --viz-4: #006940;
   --skeleton: #e7e5ea;
   /* AI Agent Active / Paused: opaque, zero-blur autonomous teal/amber semantic hues. */
-  --agent-active-border: #0f766e;
   --agent-active-fill: #042f2e;
   --agent-active-rim: #14b8a6;
   --agent-active-ink: #f0fdfa;
-  --agent-paused-border: #b45309;
   --agent-paused-fill: #2d1b06;
   --agent-paused-rim: #f59e0b;
   --agent-paused-ink: #fef3c7;
@@ -220,11 +218,9 @@
   --viz-3: #fa809a;
   --viz-4: #52db9c;
   --skeleton: #201e24;
-  --agent-active-border: #14b8a6;
   --agent-active-fill: #042f2e;
   --agent-active-rim: #2dd4bf;
   --agent-active-ink: #f0fdfa;
-  --agent-paused-border: #f59e0b;
   --agent-paused-fill: #2d1b06;
   --agent-paused-rim: #fbbf24;
   --agent-paused-ink: #fef3c7;
@@ -273,11 +269,9 @@
     --viz-3: #fa809a;
     --viz-4: #52db9c;
     --skeleton: #201e24;
-    --agent-active-border: #14b8a6;
     --agent-active-fill: #042f2e;
     --agent-active-rim: #2dd4bf;
     --agent-active-ink: #f0fdfa;
-    --agent-paused-border: #f59e0b;
     --agent-paused-fill: #2d1b06;
     --agent-paused-rim: #fbbf24;
     --agent-paused-ink: #fef3c7;
@@ -313,11 +307,9 @@
     --line: var(--line-strong);
     --edge: inset 0 0 0 1px var(--line-strong);
     --ring-art: inset 0 0 0 1px var(--line-strong);
-    --agent-active-border: #ffffff;
     --agent-active-fill: #000000;
     --agent-active-rim: #ffffff;
     --agent-active-ink: #ffffff;
-    --agent-paused-border: #ffffff;
     --agent-paused-fill: #000000;
     --agent-paused-rim: #ffffff;
     --agent-paused-ink: #ffffff;

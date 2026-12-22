@@ -42,6 +42,11 @@ impl DeckPad {
             _slot: slot,
         }
     }
+    #[cfg(test)]
+    pub(super) fn on_detach(mut self, run: impl FnOnce() + Send + 'static) -> Self {
+        self.usb.on_detach = Some(Box::new(run));
+        self
+    }
     pub(super) fn plug(exe: &Path, slot: Slot) -> Result<Self> {
         Ok(Self {
             usb: UsbPad::plug(exe, SteamDeck::new(&serial(&slot)), REPORT_PERIOD)?,

@@ -27,10 +27,19 @@ use crate::process::RunManifest;
 const IPC_READ_BUFFER_BYTES: usize = 64 * 1024;
 pub(crate) const CAPTURE_CHANGED: &str = "This capture or wait is no longer valid: control or the target changed, or the connection was lost. Start a new one.";
 
+/// A bridge gives up on a slow action itself and answers with the reason. Wait a little
+/// longer than it does: giving up first drops the connection, which ends the agent's
+/// approved session.
+const BRIDGE_ANSWER_MARGIN_MS: u64 = 1_000;
 /// Timeout for `screen_capture` IPC round-trips.
-pub const CAPTURE_REQUEST_TIMEOUT: Duration = Duration::from_millis(DEFAULT_CAPTURE_DEADLINE_MS);
+pub const CAPTURE_REQUEST_TIMEOUT: Duration =
+    Duration::from_millis(DEFAULT_CAPTURE_DEADLINE_MS + BRIDGE_ANSWER_MARGIN_MS);
 /// Timeout for control, input, clipboard, and diagnostic IPC round-trips.
-pub const CONTROL_REQUEST_TIMEOUT: Duration = Duration::from_millis(DEFAULT_CONTROL_DEADLINE_MS);
+pub const CONTROL_REQUEST_TIMEOUT: Duration =
+    Duration::from_millis(DEFAULT_CONTROL_DEADLINE_MS + BRIDGE_ANSWER_MARGIN_MS);
+/// The host answers these only when they are done: taking control can create the spectator
+/// display and rearrange the others, and long text is typed in checked pieces.
+const SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Target bridge selection mode for `--target`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -586,6 +595,18 @@ struct FramedConn {
     path: PathBuf,
 }
 
+fn request_timeout(op: &McpOp) -> Duration {
+    match op {
+        McpOp::ScreenCapture { .. } => CAPTURE_REQUEST_TIMEOUT,
+        McpOp::KeyboardType { .. }
+        | McpOp::AgentControl {
+            action: AgentControlAction::RequestControl | AgentControlAction::SelectSpectatorDisplay,
+            ..
+        } => SLOW_REQUEST_TIMEOUT,
+        _ => CONTROL_REQUEST_TIMEOUT,
+    }
+}
+
 /// On cancellation, timeout or a broken frame, the next caller must
 /// reconnect. A partial write or unread reply cannot be reused, and a
 /// reconnect can select a different bridge even at the same endpoint.
@@ -718,10 +739,7 @@ impl McpIpcClient {
         op: McpOp,
         capture_selection: Option<u64>,
     ) -> Result<(McpResult, Value, u64), IpcError> {
-        let timeout = match op {
-            McpOp::ScreenCapture { .. } => CAPTURE_REQUEST_TIMEOUT,
-            _ => CONTROL_REQUEST_TIMEOUT,
-        };
+        let timeout = request_timeout(&op);
 
         let mut guard = self.conn.lock().await;
         // Selection changes and outgoing requests are serialized here. A
@@ -1099,6 +1117,65 @@ mod tests {
         };
         assert!(client.connected_endpoint().await.is_none());
         assert_eq!(client.retired_captures(), id);
+    }
+
+    #[tokio::test]
+    async fn a_bridge_that_reports_its_own_timeout_keeps_the_session_connected() {
+        let client = McpIpcClient::new(IpcTargetMode::Host, None);
+        let (endpoint, bridge) = tokio::io::duplex(4096);
+        *client.conn.lock().await = Some(FramedConn {
+            reader: BufReader::new(Box::new(endpoint)),
+            path: "test-bridge".into(),
+        });
+        let mut bridge = BufReader::new(bridge);
+        let answer = async {
+            let mut line = Vec::new();
+            bridge.read_until(b'\n', &mut line).await.unwrap();
+            let id = serde_json::from_slice::<McpIpcRequest>(&line).unwrap().id;
+            // The bridge's own deadline starts when it reads the request.
+            tokio::time::sleep(Duration::from_millis(DEFAULT_CONTROL_DEADLINE_MS + 50)).await;
+            let reply = McpIpcResponse::err(id, McpErrorCode::Internal, "timed out");
+            let mut bytes = serde_json::to_vec(&reply).unwrap();
+            bytes.push(b'\n');
+            bridge.get_mut().write_all(&bytes).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(
+            client.call(McpProfile::ComputerUse, McpOp::ClipboardGet),
+            answer
+        );
+        assert!(matches!(result, Err(IpcError::Remote(_))));
+        assert!(client.connected_endpoint().await.is_some());
+    }
+
+    #[test]
+    fn requests_wait_longer_than_the_bridge_does() {
+        let control = |action| McpOp::AgentControl {
+            action,
+            reason: None,
+            limit: None,
+        };
+        let capture = McpOp::ScreenCapture {
+            crop: None,
+            max_width: None,
+            max_height: None,
+            format: None,
+            quality: None,
+            raw_rgba: false,
+        };
+        assert!(request_timeout(&capture) > Duration::from_millis(DEFAULT_CAPTURE_DEADLINE_MS));
+        let status = request_timeout(&McpOp::SessionStatus);
+        assert!(status > Duration::from_millis(DEFAULT_CONTROL_DEADLINE_MS));
+        for op in [
+            control(AgentControlAction::RequestControl),
+            control(AgentControlAction::SelectSpectatorDisplay),
+            McpOp::KeyboardType { text: "x".into() },
+        ] {
+            assert_eq!(request_timeout(&op), SLOW_REQUEST_TIMEOUT);
+        }
+        assert_eq!(
+            request_timeout(&control(AgentControlAction::Status)),
+            CONTROL_REQUEST_TIMEOUT
+        );
     }
 
     #[tokio::test]

@@ -139,6 +139,9 @@ pub struct Ready {
     client_display: Option<HostDisplay>,
     virtual_layout: Option<String>,
     pub(super) exclusive_layout: bool,
+    /// What the device or its app chose for the time after the stream
+    /// (`stream::after_stream_overrides`), over the host's settings.
+    after_stream: Mutex<std::collections::BTreeMap<String, String>>,
     /// The identity of the virtual display it streams, and whether that is a
     /// running game's it joined ([`super::record_game_display`]).
     pub(super) identity: Option<String>,
@@ -263,6 +266,7 @@ impl Ready {
             client_display,
             virtual_layout,
             exclusive_layout,
+            after_stream: Mutex::default(),
             identity,
             joined,
             game_window: false,
@@ -358,6 +362,7 @@ impl Ready {
             client_display: None,
             virtual_layout: None,
             exclusive_layout: false,
+            after_stream: Mutex::default(),
             identity: None,
             joined: false,
             game_window: true,
@@ -606,6 +611,33 @@ impl Ready {
 
     pub fn exclusive_layout(&self) -> bool {
         self.exclusive_layout
+    }
+
+    /// Keep what the launch's device or app chose for the time after the stream.
+    pub(crate) fn set_after_stream(&self, chosen: std::collections::BTreeMap<String, String>) {
+        *self.after_stream.lock().unwrap() = chosen;
+    }
+
+    /// How long this display is kept without a stream (None: until its app closes), with the
+    /// device's or app's own choice over `host`. `suspended` is a game Quick Suspend paused.
+    pub(crate) fn kept_for(&self, host: &Config, suspended: bool) -> Option<Duration> {
+        let chosen = self.after_stream.lock().unwrap();
+        let config = if chosen.is_empty() {
+            std::borrow::Cow::Borrowed(host)
+        } else {
+            let mut config = host.clone();
+            config.values.extend(
+                chosen
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+            std::borrow::Cow::Owned(config)
+        };
+        if suspended {
+            crate::quick_suspend::paused_display_timeout(&config)
+        } else {
+            config.display_disconnect_delay(self.exclusive_layout)
+        }
     }
 
     pub fn capture_target(&self) -> (String, u64) {
@@ -915,7 +947,9 @@ impl Ready {
     }
 
     /// Changes the HDR state of this stream's own display while it streams, and says on its card
-    /// how that went. `generation` is from [`Self::next_live_hdr_gen`]: a later change wins.
+    /// how that went. `generation` is from [`Self::next_live_hdr_gen`]: a later change wins. Also
+    /// while the stream shows another monitor of the PC, which keeps its state: the stream comes
+    /// back to its own display, and needs it in the new one then.
     /// None when there was one; false when the display kept its state.
     pub fn switch_hdr_live(
         &self,

@@ -378,8 +378,8 @@ test('frame rates the host parses reject a fourth decimal place', () => {
 test('a fixed resolution must be WIDTHxHEIGHT within the host limits', () => {
   assert.equal(typeof values.textError, 'function');
   const setting = settings.get('dd_manual_resolution');
-  for (const ok of ['', '2560x1440', ' 1920 x 1080 ', '320x200', '7680x4320']) assert.equal(values.textError(setting, ok), '', ok);
-  for (const bad of ['2560*1440', '2560X1440', '2560x', 'x1440', '2560x1440x60']) {
+  for (const ok of ['', '2560x1440', '2560X1440', ' 1920 x 1080 ', '320x200', '7680x4320']) assert.equal(values.textError(setting, ok), '', ok);
+  for (const bad of ['2560*1440', '2560x', 'x1440', '2560x1440x60']) {
     assert.equal(values.textError(setting, bad), 'Enter WIDTHxHEIGHT, for example 2560x1440.', bad);
   }
   for (const bad of ['319x200', '7681x1080', '1920x199', '1920x4321']) {
@@ -461,9 +461,9 @@ test('the still-picture resend rate is not named like a floor on game frame rate
   assert.equal(setting.label, 'Static screen refresh rate');
   assert.equal(setting.default, '');
   assert.equal(setting.defaultText, 'Automatic');
-  assert.match(setting.description, /Desktop.*48 fps.*games.*20 fps/);
-  assert.match(setting.description, /unchanged screen/);
-  assert.match(setting.description, /client's stream rate/);
+  assert.match(setting.description, /picture that has stopped changing/);
+  assert.match(setting.details, /VRR.*48 fps.*Desktop/);
+  assert.match(setting.details, /running game are not repeated/);
 });
 
 test('activating a virtual display is offered only where it changes the stream', () => {

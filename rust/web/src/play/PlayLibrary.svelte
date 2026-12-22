@@ -1,8 +1,11 @@
 <script lang="ts">
   // The games as covers a couch can read. The title over them is the one the focus is on. Buttons
-  // stay in library order, so arrows, a remote and a pad all follow the same grid.
+  // stay in the order of `apps`, so arrows, a remote and a pad all follow the same grid. A library
+  // that does not fit the screen gets a search field.
   import Cover from '../components/library/Cover.svelte';
+  import Icon from '../components/Icon.svelte';
   import type { AppEntry } from '../lib/webrtc/client';
+  import { matching, SEARCH_FROM } from './play-library';
 
   let {
     apps,
@@ -19,13 +22,26 @@
 
   /** The tile with the focus or under the pointer; the first game until one has it. */
   let focusedId = $state('');
-  const focused = $derived(apps.find((app) => app.id === focusedId) ?? apps[0]);
+  let query = $state('');
+  const searchable = $derived(apps.length >= SEARCH_FROM);
+  const shown = $derived(searchable ? matching(apps, query) : apps);
+  const focused = $derived(shown.find((app) => app.id === focusedId) ?? shown[0]);
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing || !query) return;
+    event.preventDefault();
+    event.stopPropagation();
+    query = '';
+  }
 </script>
 
 <section class="library" aria-label="Games">
   <header class="now">
     {#if loading}
       <p class="state" role="status">Loading games…</p>
+    {:else if !focused && apps.length}
+      <h1>No match</h1>
+      <p class="state" role="status">No game on this PC has “{query.trim()}” in its name.</p>
     {:else if !focused}
       <h1>No games yet</h1>
       <p class="state">Add them in the Rubylight console on your PC.</p>
@@ -36,8 +52,14 @@
       <h1>{focused.title}</h1>
     {/if}
   </header>
+  {#if searchable}
+    <div class="search">
+      <Icon name="search" />
+      <input type="search" data-nav aria-label="Search games" placeholder="Search games" autocomplete="off" spellcheck="false" bind:value={query} onkeydown={keydown} />
+    </div>
+  {/if}
   <ul class="grid">
-    {#each apps as app (app.id)}
+    {#each shown as app (app.id)}
       <li>
         <button
           class="tile"
@@ -68,6 +90,41 @@
     align-content: end;
     gap: 0.2em;
     min-height: 4em;
+  }
+  .search {
+    position: relative;
+    max-width: 24em;
+    color: var(--media-idle);
+  }
+  .search > :global(svg) {
+    position: absolute;
+    inset-inline-start: 0.8em;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .search input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: max(44px, 2.4em);
+    margin: 0;
+    padding: 0.3em 0.9em;
+    padding-inline-start: 2.6em;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--media-control);
+    color: var(--media-ink);
+    font: inherit;
+    /* iOS zooms the page into a field smaller than 16 px. */
+    font-size: max(16px, 0.85em);
+  }
+  .search input::placeholder {
+    opacity: 1;
+    color: var(--media-idle);
+  }
+  .search input:focus {
+    outline: 3px solid var(--media-focus);
+    outline-offset: 3px;
   }
   h1 {
     margin: 0;

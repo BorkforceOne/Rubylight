@@ -499,3 +499,83 @@ async fn announce_retains_mic_setup_until_play_and_clears_stale_config_on_refusa
 
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
 }
+
+/// A device whose own settings turn HEVC off is offered the other codecs only, and asking for
+/// HEVC anyway is refused with the setting named, not with a missing encoder.
+#[tokio::test]
+async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
+    let f = crate::state::test_support::Fixture::new();
+    let h = f.host.clone();
+    h.codecs
+        .store(1 | 0x100 | 0x10000, std::sync::atomic::Ordering::Release);
+    let mut client = f.client(0);
+    client.extra.insert(
+        "config_overrides".into(),
+        serde_json::json!({"hevc_mode": 1}),
+    );
+    let uuid = client.uuid.clone();
+    let mut launch = f.launch(client, butterpollo_session::session::Role::Stream);
+    launch.peer = "127.0.0.1".parse().unwrap();
+    launch.rtsp_encrypted = false;
+    let launch_id = launch.id.clone();
+    let warnings = launch.warnings.clone();
+    h.sessions.lock().unwrap().queue(launch).unwrap();
+    let media = media_fixture(&f, "");
+    let configs = Arc::new(Mutex::new(HashMap::new()));
+    let send = |method: &'static str, sdp: &'static str| {
+        let (h, media, configs) = (h.clone(), media.clone(), configs.clone());
+        async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (socket, accepted) =
+                tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
+            let (server, peer) = accepted.unwrap();
+            let mut socket = socket.unwrap();
+            let task = tokio::spawn(connection(
+                server,
+                peer,
+                tokio::time::Instant::now(),
+                h,
+                media,
+                configs,
+                Arc::new(Mutex::new(HashSet::new())),
+            ));
+            let request = format!(
+                "{method} rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
+                addr.port(),
+                sdp.len()
+            );
+            socket.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = Vec::new();
+            socket.read_to_end(&mut reply).await.unwrap();
+            let _ = task.await;
+            String::from_utf8_lossy(&reply).into_owned()
+        }
+    };
+    let described = send("DESCRIBE", "").await;
+    assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
+    assert!(!described.contains("sprop-parameter-sets"), "{described}");
+    assert!(described.contains("AV1/90000"), "{described}");
+    let refused = send(
+        "ANNOUNCE",
+        "a=x-nv-video[0].clientViewportWd:1920\r\n\
+         a=x-nv-video[0].clientViewportHt:1080\r\n\
+         a=x-nv-video[0].maxFPS:60\r\n\
+         a=x-nv-vqos[0].bitStreamFormat:1\r\n",
+    )
+    .await;
+    assert!(refused.starts_with("RTSP/1.0 406 "), "{refused}");
+    assert!(configs.lock().unwrap().is_empty());
+    assert!(
+        warnings
+            .snapshot()
+            .iter()
+            .any(|warning| warning.code == "codec_unavailable"
+                && warning
+                    .message
+                    .starts_with("HEVC is turned off for this device")),
+        "{uuid}: {:?}",
+        warnings.snapshot()
+    );
+    let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
+}

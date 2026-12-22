@@ -100,9 +100,9 @@ pub struct Gamepads {
     /// that was ([`Gamepads::replace_unlinked_usb_pads`]).
     usb_unlinked: BTreeSet<u16>,
     usb_checked_at: Option<Instant>,
-    /// Controllers whose USB/IP pad was attached again after its connection broke. The next
-    /// break counts as a failed attach until they arrive again.
-    usb_replugged: BTreeSet<u16>,
+    /// When a controller's USB/IP pad last lost its connection. It is attached again, but a loss
+    /// soon after another counts as a failed attach until the controller arrives again.
+    usb_lost_at: BTreeMap<u16, Instant>,
     /// Controllers that lost their pad so, whose client is still to be told to stop rumbling.
     usb_stopped: Vec<u16>,
     /// The battery state and percentage each controller's client last reported. Clients report
@@ -143,6 +143,7 @@ pub struct Gamepads {
     /// spurious motion packets to non-gyro controllers.
     motion_seen: u16,
     /// Background USB/IP pad detaches still holding a [`Slot`], joined before reusing `id` or teardown.
+    /// Those of [`LOST_PAD`] are joined at teardown only, or when every slot is taken.
     pub(super) detaching: Vec<(u16, std::thread::JoinHandle<()>)>,
     next_attach_gen: u64,
     /// Wakes the owning gamepad thread when a background attach finishes.
@@ -176,6 +177,11 @@ pub(super) struct PadMemory {
 /// driver keeps refusing, so a sleep that leaves the driver gone is not asked
 /// at every controller state or 8 ms feedback poll.
 const RECREATE_RETRY: Duration = Duration::from_secs(1);
+
+/// The ID in [`Gamepads::detaching`] of pads whose connection broke, no controller's own. Windows
+/// has unplugged them already, so the controller's next pad need not wait for usbip.exe, which
+/// would hold up the client's other controllers for as long.
+const LOST_PAD: u16 = u16::MAX;
 
 fn retain_usb_pads<T: Send + 'static>(
     pads: &mut BTreeMap<u16, T>,
@@ -332,7 +338,7 @@ impl Gamepads {
             switch2_failed: BTreeSet::new(),
             usb_unlinked: BTreeSet::new(),
             usb_checked_at: None,
-            usb_replugged: BTreeSet::new(),
+            usb_lost_at: BTreeMap::new(),
             usb_stopped: Vec::new(),
             batteries: BTreeMap::new(),
             identities: BTreeMap::new(),
@@ -381,7 +387,7 @@ impl Gamepads {
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
         self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
         self.switch2_failed.retain(|i| active & (1 << *i) != 0);
-        self.usb_replugged.retain(|i| active & (1 << *i) != 0);
+        self.usb_lost_at.retain(|i, _| active & (1 << *i) != 0);
         self.usb_stopped.retain(|i| active & (1 << *i) != 0);
         self.retain_attaching_active(active);
         self.pending_motion_requests
@@ -633,7 +639,7 @@ impl Gamepads {
                 // Switch 2 Pro Controller again, and asks again whether Steam runs.
                 self.deck_failed.remove(&id);
                 self.switch2_failed.remove(&id);
-                self.usb_replugged.remove(&id);
+                self.usb_lost_at.remove(&id);
                 // An arrival replayed on pads opened after the driver refused
                 // the last ones' handle keeps their answer: Steam starting
                 // meanwhile must not make the pad a Steam Controller (#138).

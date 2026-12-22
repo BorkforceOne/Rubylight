@@ -235,9 +235,15 @@ pub(super) fn launch_with_environment(
         app.extra
             .insert("state-cmd".into(), serde_json::to_value(global)?);
     }
+    let fallback_mode = h
+        .config
+        .read()
+        .unwrap()
+        .get("fallback_mode", "1920x1080x60")
+        .to_owned();
     let mode: Vec<_> = args
         .get("mode")
-        .map_or("1920x1080x60", String::as_str)
+        .unwrap_or(&fallback_mode)
         .split('x')
         .collect();
     let (render_width, render_height) = butterpollo_media_policy::display_policy::render_dimensions(
@@ -413,6 +419,13 @@ pub(super) fn launch_with_environment(
         .map(str::to_owned);
     let fullscreen = app.cmd.trim().is_empty() && playnite_fullscreen(&app);
     let config = h.config.read().unwrap().clone();
+    // Without this the device was left on the desktop, and nothing said why.
+    if !fullscreen && playnite_id.is_some() && !config.boolean("playnite_enabled", true) {
+        anyhow::bail!(
+            "{}: Playnite integration is turned off on this PC, and only Playnite can start this game. Turn it on in the Rubylight console, under Settings, Games.",
+            app.name
+        );
+    }
     let sdl_gamepad = !fullscreen
         && playnite_id.is_none()
         && match args.get(SDL_GAMEPAD_ARG) {
@@ -487,7 +500,7 @@ pub(super) fn launch_with_environment(
     running.background = background;
     running.terminate_on_pause = terminate_on_pause;
     running.exit_timeout = exit_timeout;
-    if fullscreen || (playnite_id.is_some() && config.boolean("playnite_enabled", true)) {
+    if fullscreen || playnite_id.is_some() {
         let launch = crate::playnite::Launch::start(
             h,
             if fullscreen {

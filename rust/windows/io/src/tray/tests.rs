@@ -70,7 +70,7 @@ fn the_first_tray_icon_added_is_logged() {
 
 #[test]
 fn the_pairing_pages_lead_to_the_devices_page() {
-    assert_eq!(console_url(47990, "/"), "https://localhost:47990/");
+    assert_eq!(console_url(47990, PAGE_HOME), "https://localhost:47990/");
     assert_eq!(
         console_url(47990, PAGE_ENTER_PIN),
         "https://localhost:47990/devices?pair=pin"
@@ -235,6 +235,66 @@ fn a_newer_release_is_named_in_the_menu_and_at_rest_in_the_tooltip() {
     assert!(state.set_update(None));
     assert_eq!(updates(&state), check);
     assert_eq!(state.tooltip(), "Rubylight — Ready");
+}
+
+#[test]
+fn a_problem_takes_the_place_of_ready_and_leads_to_its_page() {
+    const FIREWALL: &str = "Needs a look: Windows Firewall blocks Rubylight";
+    let mut state = ShownState::new();
+    let quiet = state.menu(false);
+    assert!(state.set_problem(Some(FIREWALL)));
+    assert!(!state.set_problem(Some(FIREWALL)), "unchanged");
+    assert_eq!(state.badge_status(), Status::Attention);
+    assert_eq!(state.tooltip(), format!("Rubylight — {FIREWALL}"));
+    let named = Item::Entry {
+        action: Action::ShowProblem,
+        label: format!("{FIREWALL}..."),
+        enabled: true,
+        checked: false,
+    };
+    // Also with the controls hidden: it only opens a page.
+    for hide_controls in [false, true] {
+        let items = state.menu(hide_controls);
+        assert_eq!(items[0], named);
+        assert_eq!(items[1], Item::Separator);
+        assert!(!items.contains(&Item::Header("Ready".into())));
+    }
+    assert_eq!(state.menu(false)[1..], quiet[1..], "the rest is unchanged");
+    for label in [FIREWALL, "Something needs a look", "2 things need a look"] {
+        assert!(with_mnemonic(label, Action::ShowProblem).contains("&look"));
+    }
+    // It matters more than a newer release, which the menu still names.
+    state.set_update(Some("9.9.9"));
+    assert_eq!(state.tooltip(), format!("Rubylight — {FIREWALL}"));
+    state.set_update(None);
+
+    // What runs keeps its badge, its tooltip and the first line.
+    state.set_app(Icon::Streaming, Some("Game"), Some("Streaming Game"));
+    assert_eq!(state.badge_status(), Status::Streaming);
+    assert_eq!(state.tooltip(), "Rubylight — Streaming Game");
+    let items = state.menu(false);
+    assert_eq!(items[0], Item::Header("Streaming Game".into()));
+    assert_eq!(items[1], named);
+    assert_eq!(items[2], Item::Separator);
+
+    // Solved: as before.
+    state.set_app(Icon::Idle, None, None);
+    assert!(state.set_problem(None));
+    assert_eq!(state.badge_status(), Status::Idle);
+    assert_eq!(state.tooltip(), "Rubylight — Ready");
+    assert_eq!(state.menu(false), quiet);
+}
+
+#[test]
+fn quit_says_how_to_start_rubylight_again() {
+    let installed = quit_question(true);
+    assert!(
+        installed.contains("Running streams will end"),
+        "{installed}"
+    );
+    assert!(installed.ends_with("open Rubylight from the Start menu."));
+    // A portable copy has no Start menu entry.
+    assert!(quit_question(false).ends_with("open Start Rubylight.exe."));
 }
 
 #[test]

@@ -87,7 +87,7 @@ pub fn host_owned(name: &str, adapter: &str) -> bool {
 /// True for the speaker of a PlayStation controller, by its friendly or adapter
 /// name. The host's own virtual DualSense has one too, and Windows can make it
 /// the default when it arrives. It leaves with the controller, so a stream
-/// never takes it for a device the user chose.
+/// takes it for a device the user chose only when Windows cannot have.
 pub fn controller_speaker(name: &str, adapter: &str) -> bool {
     let (name, adapter) = (name.to_ascii_lowercase(), adapter.to_ascii_lowercase());
     // "Speakers (2- Wireless Controller)": Windows numbers a second one.

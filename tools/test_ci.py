@@ -38,11 +38,12 @@ class Filters(unittest.TestCase):
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), [])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'ios', 'webos', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'ios', 'webos', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'ios', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'ios', 'webos', 'windows', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'ios', 'webos', 'windows', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', 'windows', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'ios', 'windows', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/.github/actions/webos-package/action.yml']), ['webos', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/.github/actions/windows-package/action.yml']), ['windows', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.github/actions/setup-windows-rust/cache_keys.py']), ['host', 'tools'])
@@ -144,7 +145,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(jobs['desktop-lint']['runs-on'], jobs['desktop']['runs-on'])
 
     def test_nightjar_dependency_caches_survive_manifest_edits(self):
-        for name in ('android', 'ios', 'macos', 'webos'):
+        for name in ('android', 'ios', 'macos', 'webos', 'windows'):
             workflow = yaml.safe_load((ci.ROOT / f'.github/workflows/nightjar-{name}.yml').read_text(encoding='utf-8'))
             self.assertRegex(workflow['env']['DEPENDENCY_CACHE'], r'^[0-9a-f]{64}$')
             for job_name, job in workflow['jobs'].items():
@@ -1721,6 +1722,39 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertIn('("webos44-release", "webos44", False)', promoted)
         standard = next(s['run'] for s in pages['steps'] if s.get('name') == 'Generate the LG webOS Homebrew Channel repository')
         self.assertNotIn('arm-webos44', standard)
+
+    def test_the_windows_app_is_built_on_every_push_as_the_release_builds_it(self):
+        def load(path):
+            return yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))
+
+        def used(job, prefix):
+            return [(s['uses'].rsplit('/', 1)[1], s['with']['arch']) for s in job['steps'] if s.get('uses', '').startswith(prefix)]
+
+        workflow = load('.github/workflows/nightjar-windows.yml')
+        arm = load('.github/workflows/nightjar-windows-arm64.yml')
+        release = load('client/.github/workflows/release.yml')['jobs']['desktop-windows']
+        self.assertEqual(used(release, './.github/actions/'),
+                         [('windows-libraries', '${{ matrix.arch }}'), ('windows-package', '${{ matrix.arch }}')])
+        shared = './client/.github/actions/'
+        self.assertEqual(used(workflow['jobs']['windows-checks'], shared), [('windows-libraries', 'x86_64')])
+        self.assertEqual(used(workflow['jobs']['windows-package'], shared), [('windows-libraries', 'x86_64'), ('windows-package', 'x86_64')])
+        self.assertEqual(used(arm['jobs']['windows-arm64'], shared), [('windows-libraries', 'arm64')])
+        rust = {leg['arch']: leg['rust'] for leg in release['strategy']['matrix']['include']}
+        self.assertEqual(rust, {'x86_64': workflow['env']['RUSTUP_TOOLCHAIN'], 'arm64': arm['env']['RUSTUP_TOOLCHAIN']})
+        # Read only, no secrets, and nothing leaves the jobs.
+        self.assertEqual(workflow['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertEqual(arm['permissions'], {'contents': 'read'})
+        for text in (str(workflow), str(arm)):
+            self.assertNotIn('secrets.', text)
+            self.assertNotIn('upload-artifact', text)
+        # The release's own build and pins are in the actions, so they can't drift from a copy.
+        runs = '\n'.join(s.get('run', '') for s in release['steps'])
+        for moved in ('package-windows.ps1', 'pacman', 'ffmpeg-decode-only.sh', 'build-pyrowave-sdk.ps1'):
+            self.assertNotIn(moved, runs)
+        # A branch saves compiled dependencies only while there are none; main keeps them up to date.
+        for job in workflow['jobs'].values():
+            [cache] = [s for s in job['steps'] if s.get('uses', '').startswith('Swatinem/rust-cache@')]
+            self.assertEqual(cache['with']['save-if'], '${{ steps.dependencies.outputs.save }}')
 
     def test_lg_tv_packages_are_built_on_every_push_as_the_release_builds_them(self):
         action = 'client/.github/actions/webos-package'

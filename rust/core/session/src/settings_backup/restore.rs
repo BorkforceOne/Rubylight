@@ -784,22 +784,67 @@ fn apply_staged_zip(path: &Path, directory: &Path, fresh: impl FnMut() -> String
     }
 }
 
+/// The archive while it is applied.
+const APPLYING: &str = "restore-applying.zip";
+/// Which try at [`APPLYING`] runs. Written before the first file changes and removed after the
+/// last one, so a start that finds it knows that the one before was cut off in between.
+const ATTEMPT: &str = "restore-attempt";
+
+/// A restore failed after an earlier start had been cut off in the middle of it: some files are
+/// the backup's already, and the settings from before are only in the `before-restore` archive.
+#[derive(Clone, Copy, Debug)]
+pub struct CutOff;
+impl std::fmt::Display for CutOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the restore was cut off before and could not be finished")
+    }
+}
+
 /// Applies a restore the console staged, if there is one, before the host
 /// loads anything: true when one was applied. A staged archive that fails is
 /// moved aside as `restore-failed.zip`, and the host starts with what it had.
+/// One that a power cut stopped halfway is applied once more from its first
+/// file: half of it can leave a certificate without its key, and then the
+/// host does not start. Only once, so an archive that stops the host itself
+/// does not do so at every start. That failure is a [`CutOff`].
 pub fn apply_staged(directory: &Path, fresh: impl FnMut() -> String) -> Result<bool> {
     let backups = directory.join(BACKUPS);
     let staged = backups.join(STAGED);
-    let applying = backups.join("restore-applying.zip");
-    let _ = std::fs::remove_file(&applying);
+    let applying = backups.join(APPLYING);
+    let attempt = backups.join(ATTEMPT);
+    let mut again = false;
+    // Before the claim, so that a cut between the two still finds one or the other.
+    let mut noted = Ok(());
+    if staged.exists() {
+        noted = crate::state::atomic_write(&attempt, b"1");
+    }
     match std::fs::rename(&staged, &applying) {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            again = attempt.exists() && applying.exists();
+            if !again {
+                // Applied whole, only not cleared away.
+                let _ = std::fs::remove_file(&applying);
+                let _ = std::fs::remove_file(&attempt);
+                return Ok(false);
+            }
+        }
         Err(error) => {
             return Err(error).context("the staged restore could not be claimed");
         }
     }
-    let result = apply_staged_zip(&applying, directory, fresh);
+    let result = (|| -> Result<()> {
+        noted?;
+        if again {
+            if std::fs::read(&attempt)? != b"1" {
+                bail!("the second try was cut off too");
+            }
+            crate::state::atomic_write(&attempt, b"2")?;
+        }
+        apply_staged_zip(&applying, directory, fresh)
+    })();
+    // Before the archive goes: one that stays without this is not applied again.
+    let _ = std::fs::remove_file(&attempt);
     match result {
         Ok(()) => {
             if let Err(error) = std::fs::remove_file(&applying) {
@@ -813,7 +858,7 @@ pub fn apply_staged(directory: &Path, fresh: impl FnMut() -> String) -> Result<b
         }
         Err(error) => {
             let _ = std::fs::rename(&applying, backups.join("restore-failed.zip"));
-            Err(error)
+            Err(if again { error.context(CutOff) } else { error })
         }
     }
 }

@@ -103,6 +103,7 @@ impl Media {
         )> = Vec::new();
         let mut enet_packet: Vec<u8> = Vec::new();
         while !h.stop.load(Ordering::Acquire) {
+            let pass_started = Instant::now();
             while control_wake_receiver.recv(&mut [0]).is_ok() {}
             let Some(m) = media.upgrade() else {
                 break;
@@ -362,6 +363,14 @@ impl Media {
                     h.sessions.lock().unwrap().active.is_empty(),
                 );
             let now = Instant::now();
+            // For `stream timings`: a pass, or a driver call in it, that held input up.
+            let calls = butterpollo_input_policy::input_latency::DRIVER_CALLS.take();
+            for session in peers.values().filter_map(|p| p.session.as_ref()) {
+                session
+                    .stats
+                    .control_stalls
+                    .record(now - pass_started, calls);
+            }
             let timeout = if idle_park {
                 -1
             } else {

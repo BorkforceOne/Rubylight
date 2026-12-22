@@ -41,6 +41,11 @@ pub fn apply_staged(directory: &Path) -> std::result::Result<(), String> {
         Ok(false) => Ok(()),
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "the staged settings restore failed");
+            if error.downcast_ref::<core::CutOff>().is_some() {
+                return Err(format!(
+                    "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error:#}. To go back, restore the newest backups\\before-restore file."
+                ));
+            }
             Err(format!(
                 "The settings restore failed and the previous settings were kept: {error:#}. The archive was kept as backups\\restore-failed.zip."
             ))

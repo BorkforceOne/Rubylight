@@ -581,6 +581,8 @@ impl Media {
                 let mut user_desktop = opens_with_wgc(&kind)
                     && butterpollo_win_graphics::capture::wgc_desktop_available();
                 let mut refused_wgc = RefusedWgc::default();
+                let wgc_captures_displays =
+                    butterpollo_win_graphics::capture::wgc_captures_displays();
                 let mut on_primary = false;
                 let poll_interval = Duration::from_micros(500);
                 let mut last_frame = Instant::now();
@@ -639,7 +641,12 @@ impl Media {
                             &kind,
                             current_backend,
                             switched_to_duplication || stall.switched_to_ddx,
-                            available && !on_primary,
+                            available && !on_primary && wgc_captures_displays,
+                            || {
+                                butterpollo_win_graphics::foreground::exclusive_fullscreen()
+                                    && butterpollo_win_graphics::foreground::in_front(&target.0)
+                                        == butterpollo_media_policy::capture_policy::InFront::Covering
+                            },
                         );
                         if retry_wgc {
                             tracing::info!(

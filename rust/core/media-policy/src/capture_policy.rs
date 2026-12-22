@@ -150,6 +150,10 @@ pub struct Freshness {
     next: usize,
     median: Option<u64>,
     mean: Option<u64>,
+    /// The mean interval between pictures over about a second, and how many
+    /// it has seen: see `sustained_interval`.
+    sustained: u64,
+    sustained_count: u64,
     polling_window: Option<(u64, u64)>,
     /// The latest picture's first capture, and the intervals between the
     /// first captures of recent pictures: see `picture_interval`.
@@ -159,6 +163,8 @@ pub struct Freshness {
     picture_next: usize,
     picture_median: Option<u64>,
     picture_mean: Option<u64>,
+    /// The plain mean of `pictures` without pauses: see `recent_interval`.
+    recent: Option<u64>,
     picture_late: Option<u64>,
     /// When the latest counted source picture was captured, and whether the
     /// latest observation counted as a new source picture (`new_source_picture`).
@@ -194,16 +200,24 @@ impl Freshness {
     /// The focus window animates while its pictures come at least this often
     /// and have come so for `FOCUS_SUSTAINED`; other windows' updates then
     /// extend its latest picture for twice its latest interval, and at least
-    /// this long.
+    /// `FOCUS_LATE`: taken for pictures of their own from 50 ms on, a video
+    /// beside a hitching game used up the credit of the frames that followed.
     const FOCUS_ANIMATING: u64 = 50_000_000;
+    const FOCUS_LATE: u64 = 100_000_000;
     /// A window that repaints in short bursts (a terminal printing, a caret,
     /// a chat app) does not animate. Counted as animating from its second
     /// picture, such a window in front of the check's motion strip made the
     /// strip's updates wait for the static repeat: a 50 ms hold about every
     /// half second, 56.5 fps of 60 (rust/PERFORMANCE.md, November 20). A game
-    /// or video presents without such pauses; after a hitch longer than
-    /// `FOCUS_ANIMATING` it goes without the extension for this long.
+    /// or video presents without such pauses. A game that hitches is no
+    /// stranger: a pause longer than `FOCUS_ANIMATING` takes eight times its
+    /// length off the time the window has animated, of which at most
+    /// `FOCUS_RUN` counts.
     const FOCUS_SUSTAINED: u64 = 500_000_000;
+    const FOCUS_RUN: u64 = 4_000_000_000;
+    /// Intervals `sustained_interval` averages over, and how many it needs.
+    const SUSTAINED: u64 = 64;
+    const SUSTAINED_MIN: u64 = 16;
     /// The median interval between pictures, once a few are known: a capture
     /// less than 2 ms after the previous one counts as part of its picture.
     /// WGC on a 240 Hz VRR display delivers each frame of a 120 Hz game with
@@ -286,6 +300,27 @@ impl Freshness {
     pub fn mean_interval(&self) -> Option<u64> {
         self.mean
     }
+    /// The mean interval between the last 16 pictures while they came: without
+    /// pauses (`FOCUS_ANIMATING`, and four times the median), one of which made
+    /// a 120 fps game look slower than 60 for 16 pictures. Unlike
+    /// `picture_mean_interval` it counts both parts of a split picture, which
+    /// may as well be another window's update.
+    pub fn recent_interval(&self) -> Option<u64> {
+        self.recent
+    }
+    /// The same over about a second: each new picture weighs 1/64. A frame that
+    /// came late and the early ones that caught up with it cancel out for good,
+    /// where the last 16 look faster than the source is from when the late
+    /// frame has left them until the early ones have. It survives a stall,
+    /// after which a game usually goes on at the rate it had.
+    pub fn sustained_interval(&self) -> Option<u64> {
+        (self.sustained_count >= Self::SUSTAINED_MIN).then_some(self.sustained)
+    }
+    fn sustain(&mut self, interval: u64) {
+        self.sustained_count = (self.sustained_count + 1).min(Self::SUSTAINED);
+        let step = (interval as i64 - self.sustained as i64) / self.sustained_count as i64;
+        self.sustained = self.sustained.saturating_add_signed(step);
+    }
     /// Use a short polling window around one predicted publication. Once that
     /// window passes, a source that becomes static returns to the normal wait.
     pub fn poll_wait(&self, age: u64, normal: u64) -> u64 {
@@ -301,8 +336,8 @@ impl Freshness {
         }
     }
     /// Whether the latest capture changed only pixels outside the focus window
-    /// while that window kept changing (`observe_focus`): it extends the
-    /// focus window's latest picture instead of starting one.
+    /// while that window kept changing (`observe_focus`), or shows the same
+    /// composition again: it extends the latest picture instead of starting one.
     pub fn extends_picture(&self) -> bool {
         self.extends
     }
@@ -324,10 +359,11 @@ impl Freshness {
         self.observe_focus(captured, delay, None);
     }
     /// Observe a capture with both its focus-window classification and whether
-    /// the captured desktop surface actually updated (`desktop_updated`).
-    /// Pointer-only Desktop Duplication acquisitions (`desktop_updated == false`)
-    /// during active display motion still publish immediately to keep cursor
-    /// motion smooth, without splitting the active picture's interval history.
+    /// the captured desktop surface actually updated (`desktop_updated`). A
+    /// pointer-only Desktop Duplication acquisition is no picture of the
+    /// source: counted as one every 50 ms on a still desktop, it had the
+    /// pointer wait for the next of them. `new_source_picture` still counts it
+    /// there.
     pub fn observe_capture(
         &mut self,
         captured: u64,
@@ -335,16 +371,16 @@ impl Freshness {
         focus: Option<bool>,
         desktop_updated: bool,
     ) {
-        if !desktop_updated
-            && self
-                .picture
-                .is_some_and(|start| captured > start && captured - start < Self::FOCUS_ANIMATING)
-        {
-            self.extends = false;
-            self.new_source_picture = false;
-            return;
+        if desktop_updated {
+            return self.observe_focus(captured, delay, focus);
         }
-        self.observe_focus(captured, delay, focus);
+        let since = |at: Option<u64>| at.map_or(u64::MAX, |at| captured.saturating_sub(at));
+        self.extends = false;
+        self.new_source_picture = since(self.picture) >= Self::FOCUS_ANIMATING
+            && since(self.source_picture) >= Self::PICTURE_GAP;
+        if self.new_source_picture {
+            self.source_picture = Some(captured);
+        }
     }
     /// Observe a capture and whether it changed the focus window (the
     /// foreground window): `None` when the capture cannot tell. A 60 Hz game
@@ -370,7 +406,7 @@ impl Freshness {
         ) {
             (Some(at), Some(interval), Some(start), Some(run)) => {
                 interval <= Self::FOCUS_ANIMATING
-                    && captured.saturating_sub(at) <= (2 * interval).max(Self::FOCUS_ANIMATING)
+                    && captured.saturating_sub(at) <= (2 * interval).max(Self::FOCUS_LATE)
                     && start.saturating_sub(run) >= Self::FOCUS_SUSTAINED
             }
             _ => false,
@@ -385,10 +421,15 @@ impl Freshness {
                 if !same_picture {
                     self.focus_interval =
                         self.focus_start.map(|start| captured.saturating_sub(start));
-                    if self
+                    if let Some(pause) = self
                         .focus_interval
-                        .is_none_or(|interval| interval > Self::FOCUS_ANIMATING)
+                        .filter(|interval| *interval > Self::FOCUS_ANIMATING)
                     {
+                        // Each pause costs the run eight times its length.
+                        let run = self.focus_run.unwrap_or(captured);
+                        let run = run.max(captured.saturating_sub(Self::FOCUS_RUN));
+                        self.focus_run = Some((run + 8 * pause).min(captured));
+                    } else if self.focus_interval.is_none() {
                         self.focus_run = Some(captured);
                     }
                     self.focus_start = Some(captured);
@@ -402,10 +443,13 @@ impl Freshness {
                 same_picture = true;
                 self.extends = true;
             }
-            _ => {}
+            // Beside a window that does not animate, another one's change is a
+            // picture of its own, however soon it comes.
+            Some(false) => same_picture = same_timestamp,
+            None => {}
         }
+        self.extends |= same_timestamp && same_picture;
         let new_picture = !self.extends
-            && !same_timestamp
             && (!same_picture
                 || self
                     .source_picture
@@ -417,13 +461,17 @@ impl Freshness {
         self.published(captured, same_picture);
     }
     /// Record the interval since the previous publication, and whether the
-    /// capture belongs to the previous picture. Clears all history after a
-    /// gap of half a second or more.
+    /// capture belongs to the previous picture. A second capture with the same
+    /// timestamp is no publication of its own: beside a playing video, Windows
+    /// 11 26H2 handed out each composition with a new game frame twice. Clears
+    /// all history after a gap of half a second or more, and when time goes back.
     fn record(&mut self, captured: u64, delay: u64) -> bool {
         let mut same_picture = false;
         if let Some(previous) = self.last {
             let interval = captured.saturating_sub(previous);
-            if captured > previous && interval <= 500_000_000 {
+            if captured == previous {
+                same_picture = true;
+            } else if captured > previous && interval <= 500_000_000 {
                 self.intervals[self.next] = interval;
                 self.delays[self.next] = delay;
                 self.next = (self.next + 1) % self.intervals.len();
@@ -437,9 +485,7 @@ impl Freshness {
                 self.focus_start = None;
                 self.focus_interval = None;
                 self.same_picture_run = 0;
-                if captured != previous {
-                    self.source_picture = None;
-                }
+                self.source_picture = None;
             }
         }
         same_picture
@@ -451,7 +497,10 @@ impl Freshness {
         if !same_picture {
             self.same_picture_run = 0;
             match self.picture {
+                // The composition's second capture, which has the focus change.
+                Some(start) if captured == start => {}
                 Some(start) if captured - start <= 500_000_000 => {
+                    self.sustain(captured - start);
                     self.pictures[self.picture_next] = captured - start;
                     self.picture_next = (self.picture_next + 1) % self.pictures.len();
                     self.picture_count = (self.picture_count + 1).min(self.pictures.len());
@@ -465,25 +514,34 @@ impl Freshness {
             self.picture_median = None;
             self.picture_mean = None;
             self.picture_late = None;
+            self.recent = None;
             if self.picture_count >= 4 {
                 let mut pictures = self.pictures;
                 pictures[..self.picture_count].sort_unstable();
                 let median = pictures[self.picture_count / 2];
+                let pause = (4 * median).max(Self::FOCUS_ANIMATING);
+                let run = pictures[..self.picture_count].partition_point(|i| *i <= pause);
+                self.recent = Some(pictures[..run].iter().sum::<u64>() / run as u64);
                 self.picture_median = Some(median);
                 self.picture_late = Some(pictures[self.picture_count * 7 / 8]);
                 self.picture_mean = self.whole_picture_mean(median);
             }
         } else if self.extends {
-            self.same_picture_run = 0;
-        } else if !same_timestamp {
+            // A repeat says nothing about how fast captures come.
+            if !same_timestamp {
+                self.same_picture_run = 0;
+            }
+        } else {
             self.same_picture_run = self.same_picture_run.saturating_add(1);
             if self.same_picture_run >= Self::STALE_PICTURE_RUN {
+                self.sustained_count = 0;
                 self.picture = None;
                 self.picture_count = 0;
                 self.picture_next = 0;
                 self.picture_median = None;
                 self.picture_mean = None;
                 self.picture_late = None;
+                self.recent = None;
                 self.focus_start = None;
                 self.focus_interval = None;
                 self.focus_run = None;
@@ -589,19 +647,202 @@ pub fn focus_on_display(window: [i32; 4], display: [i32; 4]) -> Option<[i32; 4]>
         ]
     })
 }
-/// Whether a composition with the dirty rectangles `dirty` changed the focus
-/// window `focus` ([left, top, right, bottom] in the display's pixels), for
-/// `Freshness::observe_focus`. `None` without a focus window on the display
-/// or without dirty rectangles (only the cursor moved): the composition
-/// cannot tell, and extends a picture only while the focus window animates.
-pub fn focus_changed(dirty: &[[i32; 4]], focus: Option<[i32; 4]>) -> Option<bool> {
-    let focus = focus?;
-    (!dirty.is_empty()).then(|| {
-        dirty.iter().any(|rect| {
-            rect[0].max(focus[0]) < rect[2].min(focus[2])
-                && rect[1].max(focus[1]) < rect[3].min(focus[3])
-        })
-    })
+/// The focus (foreground) window on the captured display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusWindow {
+    /// Which window it is: another one has frames of its own to learn.
+    pub id: usize,
+    /// [left, top, right, bottom] in the display's pixels (`focus_on_display`).
+    pub bounds: [i32; 4],
+}
+/// Tells the focus window's own frames from changes of something else on the
+/// display, for `Freshness::observe_focus`, by the rectangles Windows reports
+/// for each composition.
+///
+/// A change beside the window is never its frame. A change inside it can still
+/// be another window's: a video, a chat or an overlay on top of a full-screen
+/// game. A game presents its whole picture, a window on top changes only its own
+/// part, so a composition is judged by the share of the focus window it changed
+/// against the share that window's own frames change (`usual`). It is another
+/// window's only while all of this holds, and the focus window's otherwise:
+///
+/// - it changed at most 3/8 of the usual share,
+/// - usual frames have come without a pause for `Freshness::FOCUS_SUSTAINED`,
+/// - such small changes came between them, so they come in addition to the
+///   window's frames and not instead of them (`BESIDE`),
+/// - no change lay between a small one and a usual one lately (`MIXED`), as with
+///   a game that redraws now less and now more of its window.
+///
+/// The usual share is learned rather than taken as the whole window: a
+/// letterboxed game or a video player leaves the bars alone, a title bar does not
+/// change, and Windows may leave out what a window on top covers.
+///
+/// A capture without rectangles (WGC before Windows 11 24H2, the virtual display
+/// driver) stays unlabelled. The game's present events (`present_timing`) cannot
+/// stand in for them: they tell when the game asked for a frame to be shown, not
+/// when its GPU finished it, a refresh or more later. "No present since the last
+/// capture" would then be said of many captures that do have a new frame.
+#[derive(Debug, Default)]
+pub struct FocusFrames {
+    /// The window the rest was learned from, and its size.
+    window: Option<(usize, i32, i32)>,
+    /// The largest share its frames changed in the current run, in 1/`WHOLE`.
+    usual: u32,
+    /// The first and the latest usual frame of the current run.
+    run: Option<(Instant, Instant)>,
+    /// Usual frames that followed a small change, up to `BESIDE`.
+    beside: u32,
+    /// Whether a small change came since the latest usual frame.
+    small: bool,
+    /// The latest change between a small and a usual one.
+    mixed: Option<Instant>,
+    /// The share the latest composition changed, for the trace.
+    share: u32,
+}
+impl FocusFrames {
+    /// A share of the whole window.
+    pub const WHOLE: u32 = 1024;
+    /// How often a small change must have come before a usual frame.
+    const BESIDE: u32 = 3;
+    /// How long a change between small and usual keeps every change the window's.
+    const MIXED: Duration = Duration::from_secs(1);
+    /// More rectangles than this inside the window count as its own frame,
+    /// without working out what they cover.
+    const RECTANGLES: usize = 16;
+    /// The pause that ends a run of usual frames, as `Freshness` judges a pause,
+    /// but at most half a second: what a window's frames change is soon learned
+    /// again, and may be different after a pause.
+    fn pause(run: Duration) -> Duration {
+        (run / 8).clamp(
+            Duration::from_nanos(Freshness::FOCUS_ANIMATING),
+            Duration::from_millis(500),
+        )
+    }
+    /// Whether the composition seen at `now` with the changed rectangles `dirty`
+    /// has a new frame of the focus window. `None` without a focus window on the
+    /// display or without rectangles: the composition cannot tell.
+    pub fn observe(
+        &mut self,
+        now: Instant,
+        dirty: &[[i32; 4]],
+        focus: Option<FocusWindow>,
+    ) -> Option<bool> {
+        let focus = focus?;
+        if dirty.is_empty() {
+            return None;
+        }
+        let size = |low: usize, high: usize| focus.bounds[high] - focus.bounds[low];
+        let window = Some((focus.id, size(0, 2), size(1, 3)));
+        if self.window != window {
+            *self = Self {
+                window,
+                ..Default::default()
+            };
+        }
+        let Some(share) = changed_share(dirty, focus.bounds) else {
+            return Some(true);
+        };
+        self.share = share;
+        if share == 0 {
+            return Some(false);
+        }
+        if self
+            .run
+            .is_some_and(|(first, last)| now - last > Self::pause(last - first))
+        {
+            self.run = None;
+            self.usual = 0;
+        }
+        if share * 8 <= self.usual * 3 {
+            self.small = true;
+            let steady = self.run.is_some_and(|(first, last)| {
+                last - first >= Duration::from_nanos(Freshness::FOCUS_SUSTAINED)
+            });
+            let apart = self.mixed.is_none_or(|at| now - at >= Self::MIXED);
+            return Some(!(steady && apart && self.beside >= Self::BESIDE));
+        }
+        if share * 2 <= self.usual {
+            self.mixed = Some(now);
+            return Some(true);
+        }
+        match self.run {
+            Some((first, _)) if share < self.usual * 2 => {
+                self.run = Some((first, now));
+                self.usual = self.usual.max(share);
+                self.beside = (self.beside + u32::from(self.small)).min(Self::BESIDE);
+            }
+            // The window's first frame, or one next to which all before it were small.
+            _ => {
+                self.run = Some((now, now));
+                self.usual = share;
+                self.beside = 0;
+            }
+        }
+        self.small = false;
+        Some(true)
+    }
+    /// `observe` for a capture that hands over the pointer on its own (Desktop
+    /// Duplication): a desktop update without rectangles is no pointer move there,
+    /// but a change Windows did not name, and counts as the focus window's.
+    pub fn observe_update(
+        &mut self,
+        now: Instant,
+        dirty: &[[i32; 4]],
+        focus: Option<FocusWindow>,
+    ) -> Option<bool> {
+        if dirty.is_empty() {
+            return focus.map(|_| true);
+        }
+        self.observe(now, dirty, focus)
+    }
+    /// The share of the focus window the latest composition changed and the
+    /// share its own frames usually change, in 1/`WHOLE`, for the trace.
+    pub fn shares(&self) -> (u32, u32) {
+        (self.share, self.usual)
+    }
+}
+/// How much of `window` the rectangles `dirty` cover together, in
+/// 1/`FocusFrames::WHOLE`, and at least 1 when they touch it. `None` when more
+/// than `FocusFrames::RECTANGLES` of them do.
+fn changed_share(dirty: &[[i32; 4]], window: [i32; 4]) -> Option<u32> {
+    let mut inside = [[0; 4]; FocusFrames::RECTANGLES];
+    let mut count = 0;
+    for rect in dirty {
+        let rect = [
+            rect[0].max(window[0]),
+            rect[1].max(window[1]),
+            rect[2].min(window[2]),
+            rect[3].min(window[3]),
+        ];
+        if rect == window {
+            return Some(FocusFrames::WHOLE);
+        }
+        if rect[0] < rect[2] && rect[1] < rect[3] {
+            *inside.get_mut(count)? = rect;
+            count += 1;
+        }
+    }
+    let inside = &inside[..count];
+    // In bands between the rectangles' upper and lower edges, so that what two
+    // of them share counts once.
+    let mut area = 0i64;
+    let mut top = window[1];
+    while top < window[3] {
+        let edges = inside.iter().flat_map(|rect| [rect[1], rect[3]]);
+        let bottom = edges.filter(|y| *y > top).min().unwrap_or(window[3]);
+        let band = || inside.iter().filter(|r| r[1] <= top && top < r[3]);
+        let mut left = window[0];
+        while let Some(start) = band().filter(|r| r[2] > left).map(|r| r[0].max(left)).min() {
+            let reached = band().filter(|r| r[0] <= start).map(|r| r[2]).max();
+            let right = reached.unwrap_or(window[2]);
+            area += i64::from(right - start) * i64::from(bottom - top);
+            left = right;
+        }
+        top = bottom;
+    }
+    let whole = i64::from(window[2] - window[0]) * i64::from(window[3] - window[1]);
+    let share = area * i64::from(FocusFrames::WHOLE) / whole.max(1);
+    Some((share as u32).max(u32::from(count > 0)))
 }
 /// The focus label of compositions published as one picture (a capture
 /// drops older ones for the newest): a change of the focus window in any of

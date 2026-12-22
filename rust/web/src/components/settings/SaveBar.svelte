@@ -89,6 +89,8 @@
   }
 </script>
 
+<!-- Always there, so a screen reader hears it change. Words inside a button are only part of its name. -->
+<p class="visually-hidden" role="status">{pending > 0 ? 'This page has unsaved changes.' : saved ? 'Settings saved.' : ''}</p>
 {#if pending > 0 || saved}
   <div class="save-bar" class:editing={pending > 0} use:keepFocusVisible>
     {#if pending > 0}
@@ -97,7 +99,7 @@
       {/if}
       {@const review = invalid ? 'Review errors' : 'Review changes'}
       <button class="review" type="button" disabled={saving} onclick={onreview} aria-label={review} aria-describedby="pending-status">
-        <span class="status" id="pending-status" role="status">
+        <span class="status" id="pending-status">
           <span>{pending} unsaved {pending === 1 ? 'change' : 'changes'}</span>
           {#if invalid}<span class="problem">{invalid} {invalid === 1 ? 'needs' : 'need'} correction</span>{/if}
         </span>
@@ -108,7 +110,7 @@
         <Button variant="primary" busy={saving} disabled={invalid > 0} onclick={onsave}>{saveError ? 'Retry save' : 'Save changes'}</Button>
       </div>
     {:else}
-      <p class="status" role="status">Saved. Some changes apply after Rubylight restarts.</p>
+      <p class="status">Saved. Some changes apply after Rubylight restarts.</p>
       <div class="actions" use:returnFocus={toSettings}>
         <Button icon="refresh" busy={restarting} onclick={onrestart}>Restart now</Button>
         <Button variant="ghost" icon="x" title="Dismiss" onclick={ondismiss}>

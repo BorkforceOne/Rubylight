@@ -470,6 +470,23 @@ fn newest_frame_selection_closes_the_replacement_when_superseded_close_fails() {
     assert_eq!(closed, [1, 2]);
 }
 
+/// #247: the driver push came back after Desktop Duplication had stood in for it, and the
+/// stream card went on naming Desktop Duplication.
+#[test]
+fn a_backend_that_opened_as_asked_ends_the_warning_about_its_stand_in() {
+    let warnings = butterpollo_media_policy::RecordedWarnings::default();
+    for backend in ["idd-push", "wgc", "ddx"] {
+        open_stream_capture("wgc", &warnings, |kind| match kind {
+            "wgc" => bail!("CreateForMonitor: 0x80070057"),
+            _ => Ok(()),
+        })
+        .unwrap();
+        assert_eq!(warnings.snapshot()[0].code, "capture_backend");
+        assert_eq!(opened_as_asked(backend, &warnings), backend);
+        assert!(warnings.snapshot().is_empty(), "{backend}");
+    }
+}
+
 #[test]
 fn wgc_startup_failure_uses_the_same_fallback_as_recovery() {
     let policy = butterpollo_media_policy::framegen::Policy::resolve(

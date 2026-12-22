@@ -238,6 +238,14 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 tracing::warn!(%error, page, "could not open the administration console");
             }
         }
+        Action::ShowProblem => {
+            // Asked again: it may have been solved since the menu opened.
+            let page = crate::host_warnings::problem(&h.directory, &h.warnings)
+                .map_or(butterpollo_win_io::tray::PAGE_HOME, |found| found.page);
+            if let Err(error) = butterpollo_win_io::tray::open_web_page(web_port, page) {
+                tracing::warn!(%error, page, "could not open the administration console");
+            }
+        }
         Action::DisconnectWork => crate::workstation::local::disconnect(h),
         Action::StopSessions => {
             let h = h.clone();
@@ -722,6 +730,8 @@ pub async fn maintain(
             {
                 let h = h.clone();
                 housekeeping = Some(tokio::task::spawn_blocking(move || {
+                    // Before the lock: it asks Windows, and a launch must not wait for that.
+                    h.listen_after_desktop();
                     let Ok(_transition) = h.launch_transition.try_lock() else {
                         return;
                     };
@@ -839,6 +849,14 @@ pub async fn maintain(
         }
         if actions.is_some() {
             show_app(&h, &mut tray);
+            // Only while the host rests, whose loop runs a few times a minute: a stream pays
+            // nothing for it, and the tray then says what streams.
+            if resting {
+                let found = crate::host_warnings::problem(&h.directory, &h.warnings);
+                butterpollo_win_io::tray::show_problem(
+                    found.as_ref().map(|found| found.text.as_str()),
+                );
+            }
             butterpollo_win_io::tray::release_overdue_notices();
         }
         if let Some(actions) = &actions {

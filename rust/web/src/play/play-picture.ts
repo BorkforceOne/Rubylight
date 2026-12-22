@@ -5,10 +5,13 @@
 import { fitChoice, optionFor, type Choice, type Codec, type StreamOption } from '../lib/webrtc/client';
 
 export const CHOICE_KEY = 'rubylight.play.picture';
+export const BITRATE_KEY = 'rubylight.play.bitrate';
 export const VOLUME_STEP = 0.05;
 
 export type SizeOption = { id: string; label: string; width: number; height: number };
 export type RateOption = { fps: number; label: string };
+/** `kbps` 0 leaves the bitrate to the resolution. */
+export type BitrateOption = { kbps: number; label: string };
 
 export const sizeId = (width: number, height: number): string => `${width}x${height}`;
 
@@ -48,6 +51,40 @@ export function rateOptionsFor(options: readonly StreamOption[], choice: Choice 
     }
   }
   return [...rates].sort((a, b) => a - b).map((fps) => ({ fps, label: `${fps} fps` }));
+}
+
+/** Of the host's eleven bitrates the ones far enough apart to see, so they fit one or two lines. */
+const SHOWN_BITRATES_KBPS = [10_000, 15_000, 20_000, 30_000, 50_000, 80_000, 100_000];
+
+/** Automatic, named with what it means for `choice`, then the bitrates `offered`; none when the host offers none. */
+export function bitrateOptionsFor(offered: readonly number[] | undefined, options: readonly StreamOption[], choice: Choice | null): BitrateOption[] {
+  const automatic = choice && optionFor(options, choice)?.bitrateKbps;
+  const shown = SHOWN_BITRATES_KBPS.filter((kbps) => offered?.includes(kbps));
+  if (!automatic || !shown.length) return [];
+  return [
+    { kbps: 0, label: `Automatic (${automatic / 1000} Mbps)` },
+    ...shown.map((kbps) => ({ kbps, label: `${kbps / 1000} Mbps` })),
+  ];
+}
+
+/** The saved bitrate, or 0 for automatic when there is none this page knows. */
+export function loadSavedBitrate(storage: Pick<Storage, 'getItem'> | null | undefined = safeStorage()): number {
+  try {
+    const kbps = Number(storage?.getItem(BITRATE_KEY));
+    return SHOWN_BITRATES_KBPS.includes(kbps) ? kbps : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Keeps the bitrate for the next visit; 0 forgets it. */
+export function saveBitrate(kbps: number, storage: Pick<Storage, 'setItem' | 'removeItem'> | null | undefined = safeStorage()): void {
+  try {
+    if (kbps) storage?.setItem(BITRATE_KEY, String(kbps));
+    else storage?.removeItem(BITRATE_KEY);
+  } catch {
+    // Storage unavailable or blocked.
+  }
 }
 
 /** Picks a new resolution while preserving codec and picking the closest supported frame rate <= current. */

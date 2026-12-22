@@ -174,6 +174,21 @@ impl ModeReport {
         state.primary_stopped = Some(why);
         state.report();
     }
+    /// The stream's display is on but not the primary one. While the watch still takes it back
+    /// that says nothing; once it stopped, the card says where games open until the display is
+    /// the primary one again.
+    pub(super) fn primary_elsewhere(&self) {
+        let mut state = self.0.lock().unwrap();
+        let why = match state.primary_stopped {
+            Some(PrimaryStop::Refused) => "Windows refused it before",
+            Some(PrimaryStop::KeptTaking) => "Windows kept taking it back",
+            None => return,
+        };
+        if state.primary_refused.is_none() {
+            state.primary_refused = Some(why.to_owned());
+            state.report();
+        }
+    }
     /// How putting back what Windows recalled when a display left went.
     pub(super) fn repaired(&self, failure: Option<String>) {
         let mut state = self.0.lock().unwrap();

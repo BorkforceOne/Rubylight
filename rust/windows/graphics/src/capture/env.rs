@@ -19,7 +19,10 @@ pub(super) fn try_idd_push(
         return None;
     }
     match idd_push::Session::new(name, hdr, config, warnings.clone(), env.vdd.as_deref()) {
-        Ok(session) => Some(Ok(Capture::IddPush(Box::new(session)))),
+        Ok(session) => {
+            opened_as_asked("idd-push", &**warnings);
+            Some(Ok(Capture::IddPush(Box::new(session))))
+        }
         Err(error) if crate::device_loss::DeviceLost::from_error(&error).is_some() => {
             Some(Err(error))
         }

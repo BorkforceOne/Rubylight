@@ -580,16 +580,11 @@ pub fn host_choice(found: &Found) -> Option<HostChoice> {
         keep: format!("Keep {hosts} and install alongside"),
     })
 }
-/// Why a side-by-side installation is not converted in place. The other host
-/// is untouched, and its import needs an empty profile.
-pub fn conversion_refusal(names: &[String]) -> String {
-    let hosts = if names.is_empty() {
-        "another host".to_owned()
-    } else {
-        in_words(names)
-    };
+/// How an installed side-by-side Rubylight comes to replace `hosts`: setup does not convert it in
+/// place, because importing another host's settings needs an empty profile.
+fn replace_instead(hosts: &str) -> String {
     format!(
-        "Rubylight stays side by side: setup does not convert it in place. To replace {hosts} instead, uninstall Rubylight and delete its settings when asked, then run setup again and choose Replace. Nothing has been changed."
+        "To replace {hosts} instead, cancel, uninstall Rubylight and delete its settings when asked, then run setup again and choose Replace."
     )
 }
 /// A short description for the confirmation dialog. `side_by_side`: this run
@@ -639,6 +634,9 @@ pub fn summary(
         } else {
             format!("{hosts} and its drivers are not changed.")
         });
+        if !hosts.is_empty() && found.installed_side_by_side() {
+            lines.push(replace_instead(&hosts));
+        }
     } else if in_place && !hosts.is_empty() {
         lines.push(format!("This update does not change {hosts}."));
     }

@@ -304,8 +304,13 @@ async fn connection(
                     "OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, TEARDOWN".to_owned(),
                 )),
                 "DESCRIBE" => {
-                    let flags = h.codecs.load(std::sync::atomic::Ordering::Acquire);
                     let config = crate::stream::effective_config(&h, &launch)?;
+                    // HEVC or AV1 turned off for this device or game is not offered, so the
+                    // client takes the next codec it knows.
+                    let flags = butterpollo_media_policy::codec_support::allowed(
+                        h.codecs.load(std::sync::atomic::Ordering::Acquire),
+                        &config,
+                    );
                     let encryption_mode = crate::network::encryption_mode(&config, peer);
                     let input_capabilities = butterpollo_win_io::input::capabilities(&config);
                     if config.boolean("mouse", true)
@@ -367,7 +372,8 @@ async fn connection(
                         );
                     }
                     // Last: the lines after an m= line describe its stream.
-                    let modes = h.packed_modes.load(std::sync::atomic::Ordering::Acquire);
+                    let modes = h.packed_modes.load(std::sync::atomic::Ordering::Acquire)
+                        & crate::state::packed_modes_allowed(&config);
                     if modes != 0 {
                         use rubylight_protocol::packed444;
                         body.extend_from_slice(
@@ -591,17 +597,29 @@ async fn connection(
                         reason = "Required control, audio and video encryption was not negotiated";
                         // The device reads why from `/serverinfo`, as for a refused launch.
                         h.record_launch_failure(&launch.client.uuid, &encryption_refusal(peer));
-                    } else if (negotiated.ten_bit() && negotiated.codec == 0) || flags & bit == 0 {
+                    } else if (negotiated.ten_bit() && negotiated.codec == 0)
+                        || flags & bit == 0
+                        || butterpollo_media_policy::codec_support::turned_off(
+                            &config,
+                            negotiated.codec,
+                        )
+                    {
                         code = 406;
                         reason = "Requested codec is unavailable";
                         // The RTSP reason line is fixed text: put the cause in
                         // the log and in the launch warning the console shows.
-                        let detail = butterpollo_media_policy::codec_support::refusal_for(
-                            &h.codec_missing.lock().unwrap(),
-                            negotiated.codec,
-                            negotiated.ten_bit(),
-                            negotiated.yuv444,
-                        );
+                        let detail = if flags & bit != 0 && negotiated.codec != 0 {
+                            butterpollo_media_policy::codec_support::turned_off_reason(
+                                negotiated.codec,
+                            )
+                        } else {
+                            butterpollo_media_policy::codec_support::refusal_for(
+                                &h.codec_missing.lock().unwrap(),
+                                negotiated.codec,
+                                negotiated.ten_bit(),
+                                negotiated.yuv444,
+                            )
+                        };
                         tracing::warn!(codec = negotiated.codec, ten_bit = negotiated.ten_bit(), %detail, "refusing stream: requested codec is unavailable");
                         h.record_launch_failure(&launch.client.uuid, &detail);
                         note_codec_refusal(&launch.warnings, Some(detail));

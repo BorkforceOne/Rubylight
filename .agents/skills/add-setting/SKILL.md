@@ -10,7 +10,7 @@ Prefer measured defaults, merge related switches and hide irrelevant ones. Expla
 ## Host
 
 1. `python3 tools/scaffold.py setting <key> --type bool --default true --group "…" --label "…" --description "…" --dry-run` prints a template. Set `--extension`, `--settings-30`, `--override-allowed` or `--restart` as applicable.
-2. In `rust/core/config/settings.toml` add `[[setting]]`, relevant `[[docs.sections]]` keys, web tiers/groups and Rust order lists (`settings_30_order`, `override_order`, `restart_order`). Use `[retired]` for removals/renames. Keep restart keys aligned with `rust/host/web/src/web/config.rs`. Prefer `rust_accessor` and `validate` to custom parsers.
+2. In `rust/core/config/settings.toml` add `[[setting]]`, relevant `[[docs.sections]]` keys, web tiers/groups and Rust order lists (`settings_30_order`, `override_order`, `restart_order`). Use `[retired]` for removals/renames. Keep restart keys aligned with `rust/host/web/src/web/config.rs`. Prefer `rust_accessor` and `validate` to custom parsers. Every select and every number with limits needs `validate`; `tools/test_generated_docs.py` checks that and that the host reads the key.
 3. Read effective settings via `rust/host/stream/src/stream/config.rs` only. Precedence is app+device, app, device, host, preset. Update tests in `catalog_parity.rs`, `settings30.rs` and `SettingsSchema.test.mjs`, including counts and extension/override lists.
 4. Run `python3 tools/generated_docs.py`. Update topic prose in `docs/configuration.md` and add a fragment under `rust/release/notes.d/`. Test `butterpollo-config` and run `node --test SettingsSchema.test.mjs SettingsHome.test.mjs SettingsTiers.test.mjs` in `rust/web/`.
 

@@ -306,7 +306,20 @@ fn the_streams_warnings_reach_its_player_as_problems_until_the_host_clears_them(
         "the kinds, never the host's own error text: {wire}"
     );
     warnings.clear("audio_capture");
+    warnings.set("audio_game_only", "Game-only audio is unavailable");
+    assert_eq!(
+        problems(&warnings.snapshot()),
+        [HostProblem::AppSoundMissing, HostProblem::ControllerDriver],
+        "the PC's sound output is fine, so nobody is sent there"
+    );
+    warnings.clear("audio_game_only");
     warnings.clear("input_gamepad");
     warnings.clear("input_gamepad_driver");
     assert!(problems(&warnings.snapshot()).is_empty());
+    // A co-op player's stream shows one window, and waits while that is gone.
+    warnings.set(
+        "capture_window",
+        "The window closed; the stream waits for it to return",
+    );
+    assert_eq!(problems(&warnings.snapshot()), [HostProblem::WindowLost]);
 }

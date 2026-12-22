@@ -191,7 +191,7 @@
   <PageHeader title="Logs" subtitle="Messages from Rubylight, updated every second. The latest {MAX_LINES} lines are kept.">
     {#snippet actions()}
       <Button href={api.logs.downloadUrl} icon="download">Download log</Button>
-      <Button href={api.logs.supportBundleUrl} icon="download"><span class="lead">Download&nbsp;</span><span class="what">support bundle</span></Button>
+      <Button href={api.logs.supportBundleUrl} icon="download"><span class="long">Download support bundle</span><span class="short">Support bundle</span></Button>
     {/snippet}
   </PageHeader>
 
@@ -294,24 +294,19 @@
   .down {
     transform: rotate(90deg);
   }
-  .what {
-    display: inline-block;
-    margin-inline-start: calc(-1 * var(--space-2));
+  .short {
+    display: none;
   }
   @media (max-width: 600px) {
     /* Both downloads on one line, so the log starts higher. The icon says what they do. */
     .page > :global(.page-header .button) {
       padding-inline: var(--space-3);
     }
-    .lead {
-      position: absolute;
-      clip-path: inset(50%);
+    .long {
+      display: none;
     }
-    .what {
-      margin-inline-start: 0;
-    }
-    .what::first-letter {
-      text-transform: uppercase;
+    .short {
+      display: inline;
     }
     .search {
       flex-basis: 100%;

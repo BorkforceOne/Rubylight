@@ -1,0 +1,1 @@
+- **Quitting from the tray says how to start Rubylight again.** The question now names the way back: the Start menu, or **Start Rubylight.exe** for a portable copy.

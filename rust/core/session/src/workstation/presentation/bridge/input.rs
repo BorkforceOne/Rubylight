@@ -366,6 +366,8 @@ impl Route {
         }
         // A change during delivery leaves an uncertain outcome. Stop the
         // endpoint and never report that the event can be safely replayed.
+        // The release is a separate question. It goes to the target that got
+        // the press, so `interrupt` confirms it unless this close fails.
         if !self.focus_matches(Some(target)) {
             self.close_endpoint()?;
             return Err(ProviderError::Unavailable);
@@ -521,6 +523,73 @@ mod tests {
                 assert_eq!(route.status(9).is_err(), fails == "check");
             }
             assert_eq!(route.interrupt().ok(), (fails == "nothing").then_some(9));
+        }
+    }
+
+    #[test]
+    fn a_focus_shift_during_delivery_never_replays_and_confirms_only_a_real_release() {
+        use crate::workstation::presentation::feed::Output;
+        use std::sync::atomic::AtomicBool;
+
+        /// A control that loses focus because of the key it gets.
+        #[derive(Clone)]
+        struct Control {
+            shifted: Arc<AtomicBool>,
+            closes: Arc<AtomicUsize>,
+            fail_close: bool,
+        }
+        impl Endpoint for Control {
+            fn recheck_input(&mut self) -> Result<bool> {
+                unreachable!()
+            }
+            fn deliver(&mut self, _: Event) -> Result<bool> {
+                assert!(!self.shifted.swap(true, Ordering::SeqCst), "key replayed");
+                Ok(true)
+            }
+            fn close(self: Box<Self>) -> Result<()> {
+                self.closes.fetch_add(1, Ordering::SeqCst);
+                require(!self.fail_close)
+            }
+        }
+        impl WindowSource for Control {
+            type Image = ();
+            type Encoded = Vec<u8>;
+            fn recheck(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
+                let shifted = self.shifted.clone();
+                Ok(Some(Box::new(move |_| !shifted.load(Ordering::SeqCst))))
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+                unreachable!()
+            }
+            fn encode(&mut self, (): (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+            fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+        }
+
+        let press = Event::Key {
+            code: 4,
+            down: true,
+        }
+        .encode()
+        .unwrap();
+        for fail_close in [false, true] {
+            let mut control = Control {
+                shifted: Arc::default(),
+                closes: Arc::default(),
+                fail_close,
+            };
+            let mut route = Route::new(9, Box::new(control.clone()));
+            assert!(route.deliver(9, &mut control, press).is_err());
+            assert_eq!(control.closes.load(Ordering::SeqCst), 1);
+            assert_eq!(route.deliver(9, &mut control, press).ok(), Some(false));
+            assert_eq!(route.interrupt().ok(), (!fail_close).then_some(9));
+            assert_eq!(control.closes.load(Ordering::SeqCst), 1);
         }
     }
 

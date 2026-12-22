@@ -899,7 +899,8 @@
     inset: auto 0 0;
     z-index: var(--z-dock);
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    /* As wide as its name, with the rest shared out, so the long names of other languages keep apart. */
+    grid-template-columns: repeat(5, auto);
     padding: 0 var(--space-2) env(safe-area-inset-bottom, 0px);
     background: var(--panel-raised);
     box-shadow: var(--rule-above);
@@ -920,6 +921,7 @@
     font-weight: var(--weight-medium);
     line-height: var(--leading-snug);
     text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
   }
   .dock > :is(a, button):focus-visible {

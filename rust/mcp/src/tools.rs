@@ -933,7 +933,7 @@ impl RubylightMcpServer {
     /// Never fabricates `diff_pct: 100.0` when no cached baseline frame exists.
     #[tool(
         name = "wait_for_visual_change",
-        description = "Waits for a visual pixel change inside an optional region, respecting rate limits and never fabricating diff_pct without a cached baseline."
+        description = "Waits for a visual pixel change inside an optional region, respecting rate limits and never fabricating diff_pct without a cached baseline. Returns the new image after a change. If the screen stays still until timeout_ms, returns changed=false and no image: use screen_capture to see it."
     )]
     async fn wait_for_visual_change(
         &self,

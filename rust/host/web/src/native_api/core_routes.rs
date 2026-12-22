@@ -46,6 +46,8 @@ fn library_of(h: &Shared) -> native_api::library::Library {
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .map(|app| app.id);
+    // As this list has it: a new name or cover gives an app another id while its game runs.
+    let current = current.map(|id| h.app_id_now(id));
     let scan = library::installed(h);
     if let Some(scan) = &scan {
         library::tell_collections_cut(&apps, scan);
@@ -286,6 +288,35 @@ fn usb_token(hex: &str) -> Option<[u8; native_api::usb::TOKEN_BYTES]> {
         *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
     }
     Some(token)
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+    use butterpollo_stream::{process::RunningApp, state::test_support::Fixture};
+
+    #[test]
+    fn a_running_game_is_marked_after_its_app_got_a_new_id() {
+        let f = Fixture::new();
+        library::seed(&f.host, native::Scan::default());
+        let mut app = App::desktop();
+        app.name = "Game".into();
+        let running = RunningApp::with_environment(&app, Default::default()).unwrap();
+        let old = running.id;
+        *f.host.current_app.lock().unwrap() = Some(running);
+        app.computed_id = Some(old + 1);
+        app.aliases = vec![old];
+        let mut other = App::desktop();
+        other.name = "Another game".into();
+        *f.host.apps.write().unwrap() = vec![other, app];
+        let marked: Vec<u32> = library_of(&f.host)
+            .games
+            .iter()
+            .filter(|game| game.running)
+            .map(|game| game.app_id)
+            .collect();
+        assert_eq!(marked, [old + 1]);
+    }
 }
 
 #[cfg(test)]

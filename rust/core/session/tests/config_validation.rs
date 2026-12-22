@@ -246,6 +246,14 @@ fn display_policies_keep_resolution_and_refresh_independent() {
     let requested = display_policy::display_request(&config, 1920, 1080, 120).unwrap();
     assert_eq!(requested.resolution, Some((2560, 1440)));
     assert_eq!(requested.refresh, None);
+    // Every spelling a save accepts is one the stream reads.
+    for size in ["2560X1440", "\"2560x1440\"", " 2560 x 1440 "] {
+        let mut config = Config::parse("dd_resolution_option = manual").unwrap();
+        let sent = serde_json::json!({"dd_manual_resolution": size});
+        config.update(sent.as_object().unwrap()).unwrap();
+        let requested = display_policy::display_request(&config, 1920, 1080, 120).unwrap();
+        assert_eq!(requested.resolution, Some((2560, 1440)), "{size}");
+    }
     for value in ["NaN", "inf", "0", "1001"] {
         let config = Config::parse(&format!(
             "dd_refresh_rate_option = manual\ndd_manual_refresh_rate = {value}\n"
