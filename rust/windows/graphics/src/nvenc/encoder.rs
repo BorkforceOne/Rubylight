@@ -70,7 +70,8 @@ const READBACK_ALIGN_BYTES: u64 = 64 * 1024;
 
 /// A D3D12 session's READBACK buffer: sized to `max(8x one-frame VBV, 2x configured VBV)`
 /// (clamped to 2–8 MiB and 64 KiB aligned), giving headroom for IDR spikes and `"reference"`
-/// preset VBV expansion without pinning 16 MiB per conversion slot at 4K.
+/// preset VBV expansion without pinning 16 MiB per conversion slot at 4K. A VBV that lets one
+/// picture outgrow 8 MiB raises the limit to a quarter over that VBV, up to `MAX_FRAME_BYTES`.
 pub(super) fn readback_size(stream: &Negotiated, vbv_increase: u32) -> u32 {
     let one_frame_vbv_bytes = u64::from(Tuning::vbv_bits(
         stream.bitrate_kbps,
@@ -87,7 +88,11 @@ pub(super) fn readback_size(stream: &Negotiated, vbv_increase: u32) -> u32 {
     let target = one_frame_vbv_bytes
         .saturating_mul(8)
         .max(configured_vbv_bytes.saturating_mul(2))
-        .clamp(READBACK_MIN_BYTES, READBACK_MAX_BYTES);
+        .clamp(
+            READBACK_MIN_BYTES,
+            (configured_vbv_bytes + configured_vbv_bytes / 4)
+                .clamp(READBACK_MAX_BYTES, MAX_FRAME_BYTES as u64),
+        );
     target.next_multiple_of(READBACK_ALIGN_BYTES) as u32
 }
 /// Extra buffer headroom reserved for static HDR10 SEI/OBU fallback when

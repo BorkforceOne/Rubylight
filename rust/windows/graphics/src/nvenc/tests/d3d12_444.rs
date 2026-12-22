@@ -268,3 +268,29 @@ fn d3d12_readback_buffer_is_right_sized_from_bitrate_vbv_and_clamped_to_2_to_8_m
     assert_eq!(readback_size(&ultra_600m, 0), 8 * MIB);
     assert_eq!(readback_size(&ultra_600m, 400), 8 * MIB);
 }
+
+#[test]
+fn d3d12_readback_buffer_holds_the_largest_picture_the_vbv_allows() {
+    for (bitrate_kbps, fps, vbv_increase) in [
+        (1_000_000, 60, 400),
+        (800_000, 30, 400),
+        (2_000_000, 60, 400),
+        (2_000_000, 60, 0),
+    ] {
+        let stream = Negotiated {
+            width: 3840,
+            height: 2160,
+            fps,
+            bitrate_kbps,
+            ..Default::default()
+        };
+        let vbv = Tuning::vbv_bits(bitrate_kbps, stream.fps_millihz(), vbv_increase).div_ceil(8);
+        let size = readback_size(&stream, vbv_increase);
+        // No picture over MAX_FRAME_BYTES is sent, however large the VBV.
+        assert!(
+            size >= vbv.min(MAX_FRAME_BYTES as u32),
+            "{bitrate_kbps} kbps at {fps} fps: {size} bytes for a VBV of {vbv}"
+        );
+        assert!(size <= MAX_FRAME_BYTES as u32);
+    }
+}
