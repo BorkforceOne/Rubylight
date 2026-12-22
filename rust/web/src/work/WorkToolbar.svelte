@@ -443,9 +443,11 @@
     flex: 1 1 0;
     min-width: 0;
   }
+  /* Where the keys go is never cut: on a small phone, or in a longer language, it takes a second line. */
   .narrow .state {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    white-space: normal;
   }
   .narrow .alerts {
     order: 1;
