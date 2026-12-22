@@ -154,6 +154,12 @@ pub(super) fn second_monitor(configured: &str) -> Option<String> {
     pick_second_monitor(&candidates, first).map(str::to_owned)
 }
 
+/// The app of a launch, as the running game's id is compared with it: the launch was resolved to the
+/// id the game started under, while a new name or cover may have given `app` another one since.
+fn launched_app(launch: &Launch, app: Option<&butterpollo_session::state::App>) -> Option<u32> {
+    app.map(|_| launch.app_id)
+}
+
 /// The display this launch would join, by [`joined_display`], whether or not it is
 /// still there.
 pub(super) fn asked_game_display(
@@ -168,7 +174,7 @@ pub(super) fn asked_game_display(
         client: &launch.client.uuid,
         role: launch.role,
         resumes: launch.options.contains_key(RESUMES_GAME),
-        launched: app.map(|a| a.id()),
+        launched: launched_app(launch, app),
         virtual_mode,
         display_mode,
         identity,
@@ -200,7 +206,7 @@ pub(super) fn joining_physical_game(
         background,
         h.claim_live(),
         is_second_screen(&launch.client.uuid),
-        app.map(|a| a.id()),
+        launched_app(launch, app),
         h.current_app.lock().unwrap().as_ref().map(|r| JoinedGame {
             id: r.id,
             display: r.display.as_deref(),

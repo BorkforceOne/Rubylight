@@ -348,6 +348,52 @@ fn a_resume_leaves_its_own_kept_display_for_the_one_the_game_is_on() {
     host.app_display.lock().unwrap().clear();
 }
 
+/// A new name or cover gives the app another id while its game runs on under the old one, which is
+/// the one a launch of the app is resolved to.
+#[test]
+fn a_device_joins_the_running_game_where_it_is_after_its_app_got_a_new_id() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let host = &fixture.host;
+    let mut app = host.apps.read().unwrap()[0].clone();
+    app.cmd = "game.exe".into();
+    let mut running =
+        crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    running.owner = "a".into();
+    let old = running.id;
+    *host.current_app.lock().unwrap() = Some(running);
+    app.computed_id = Some(old + 1);
+    app.aliases = vec![old];
+
+    let client = fixture.client(u32::MAX);
+    let launch = |app_id: u32, option: &str| {
+        let mut launch = fixture.launch(client.clone(), Role::Stream);
+        launch.app_id = app_id;
+        launch.options.insert(option.into(), "1".into());
+        launch
+    };
+    // On the PC's own monitor: a guest shows that one instead of turning it off.
+    let guest = butterpollo_session::multiclient::LAUNCH_OPTION;
+    assert!(joining_physical_game(
+        host,
+        &launch(old, guest),
+        Some(&app),
+        false
+    ));
+    assert!(!joining_physical_game(
+        host,
+        &launch(old + 2, guest),
+        Some(&app),
+        false
+    ));
+    // On another device's display: the one that joins gets it instead of an empty one.
+    host.current_app.lock().unwrap().as_mut().unwrap().display = Some("a".into());
+    let asked = |launch: Launch| {
+        asked_game_display(host, &launch, Some(&app), true, "per_client", &client.uuid)
+    };
+    assert_eq!(asked(launch(old, RESUMES_GAME)).as_deref(), Some("a"));
+    assert_eq!(asked(launch(old + 2, RESUMES_GAME)), None);
+}
+
 #[test]
 fn a_retained_guest_display_is_not_reused_when_reconnecting_independently_to_desktop() {
     let fixture = crate::state::test_support::Fixture::new();
