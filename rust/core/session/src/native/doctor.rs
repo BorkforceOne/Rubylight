@@ -9,10 +9,51 @@
 use butterpollo_media_policy::pipeline_rates::PipelineRates as Rates;
 use butterpollo_media_policy::stutter_report::{Report, Stage};
 use rubylight_native_api::doctor::{
-    ActiveTrial, DoctorSnapshot, EligibleRemedy, EncoderFacts, HostStage, HostStages,
+    ActiveTrial, DoctorSnapshot, EligibleRemedy, EncoderFacts, HostProblem, HostStage, HostStages,
     PipelineRates, RemedyId, SCHEMA_VERSION, StageTimes, TRIAL_FLOOR_KBPS, WINDOW_SECONDS,
 };
 use rubylight_native_api::error::ErrorCode;
+
+use crate::session::Warning;
+
+/// The session warnings a player on the couch notices, with the problem each one is. Only
+/// warnings the host clears once their cause is gone, or that last until the device reconnects,
+/// are here; the console keeps the full text of all of them.
+const PROBLEMS: &[(&str, HostProblem)] = &[
+    ("capture_recovery", HostProblem::PictureStopped),
+    ("encoder_recovery", HostProblem::PictureStopped),
+    ("gpu_recovery", HostProblem::PictureStopped),
+    ("capture_display", HostProblem::DisplayLost),
+    ("audio_stopped", HostProblem::SoundStopped),
+    ("audio_capture", HostProblem::SoundUnavailable),
+    ("audio_game_only", HostProblem::SoundUnavailable),
+    ("audio_route", HostProblem::SoundUnavailable),
+    ("audio_ping", HostProblem::SoundNotConnected),
+    ("input_gamepad", HostProblem::ControllerDriver),
+    ("input_gamepad_driver", HostProblem::ControllerDriver),
+    ("input_initialization", HostProblem::InputNotReady),
+    ("input_injection", HostProblem::InputBlocked),
+    ("input_permission_controller", HostProblem::InputNotAllowed),
+    ("input_permission_keyboard", HostProblem::InputNotAllowed),
+    ("input_permission_mouse", HostProblem::InputNotAllowed),
+    ("input_permission_pen", HostProblem::InputNotAllowed),
+    ("input_permission_touch", HostProblem::InputNotAllowed),
+    ("display_primary", HostProblem::GamesOnMonitor),
+    ("display_primary_kept", HostProblem::GamesOnMonitor),
+];
+
+/// What the stream's own warnings mean to its player, each problem once, the most disruptive
+/// first.
+pub fn problems(warnings: &[Warning]) -> Vec<HostProblem> {
+    let mut problems: Vec<_> = PROBLEMS
+        .iter()
+        .filter(|(code, _)| warnings.iter().any(|warning| warning.code == *code))
+        .map(|&(_, problem)| problem)
+        .collect();
+    problems.sort_unstable();
+    problems.dedup();
+    problems
+}
 
 /// The wire's name of a stutter report stage.
 pub fn host_stage(stage: Stage) -> HostStage {
@@ -411,6 +452,8 @@ pub struct Facts {
     pub live_keepawake_ms: u16,
     pub encoder: Option<EncoderFacts>,
     pub stages: Option<HostStages>,
+    /// [`problems`] of the stream's warnings.
+    pub problems: Vec<HostProblem>,
 }
 
 /// `GET /stream/doctor`'s answer.
@@ -443,6 +486,7 @@ pub fn snapshot(facts: Facts, trials: &Trials) -> DoctorSnapshot {
         } else {
             Vec::new()
         },
+        problems: facts.problems,
     }
 }
 
