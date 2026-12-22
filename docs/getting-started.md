@@ -30,7 +30,7 @@ The installer sets up the host, the Windows service, Rubylight's virtual display
 
 **The virtual display driver.** Rubylight's driver replaces libvirtualdisplay (SudoVDA), which setup removes once Rubylight's driver is running, unless you install alongside another host. Releases after 4.7.1 carry the driver signed with the maintainer's certificate ([Code signing policy](code-signing-policy.md)). For an unsigned driver (releases up to 4.7.1, or a build of your own), setup signs it on this PC with a key it deletes immediately afterwards; Windows needs neither test mode nor a restart. Smart App Control, Windows in S mode and App Control policies refuse such a locally signed driver. Setup and the console then say so, nothing is left half-installed, and streams use a physical display.
 
-- **Install folder.** New installations go to `C:\Program Files\Rubylight`; **Change folder…** picks another folder on a local drive. A folder that already holds other files gets a `Rubylight` folder inside it. A folder outside Program Files receives the same permissions as Program Files, so only administrators can change the programs the service runs. Updates install in place. To move an installation, uninstall it (settings and paired devices stay in `%PROGRAMDATA%\Butterpollo`) and install again. An installation in a folder that non-administrators own, such as `D:\Games\Rubylight`, cannot be updated in place; the installer moves it to `C:\Program Files\Rubylight` ([Troubleshooting](troubleshooting.md#an-update-says-rubylight-cannot-be-updated-in-its-folder)).
+- **Install folder.** New installations go to `C:\Program Files\Rubylight`; **Change folder…** picks another folder on a local drive. A folder that already holds other files gets a `Rubylight` folder inside it. A folder outside Program Files receives the same permissions as Program Files, so only administrators can change the programs the service runs. Updates install in place. To move an installation, uninstall it (settings and paired devices stay in `%PROGRAMDATA%\Butterpollo`) and install again. Who may change the folder, or one above it, doesn't stop setup, but some links do ([Troubleshooting](troubleshooting.md#setup-stops-because-of-a-folder)).
 - **Installing during a stream.** Setup reports a running stream; **Install** ends it, closes games started from a client, installs and starts Rubylight again. Reconnect when setup has finished; the setup window shows the result on the host's desktop. **Install now** under **Settings → This PC → Updates** does the same from the console.
 
 **Command-line options.** `rubylight-setup-<version>.exe --help` lists them all:
@@ -38,7 +38,7 @@ The installer sets up the host, the Windows service, Rubylight's virtual display
 | Option | Effect |
 | --- | --- |
 | `--quiet` | Installs without the setup window. A quiet install refuses to stop a stream, or a game or Work that is still open, unless you add `--end-streams`, and replaces another host unless you add `--side-by-side`. |
-| `--install-dir <folder>` | The folder for a new installation. |
+| `--install-dir <folder>` | The folder for a new installation. If it already holds other files, Rubylight goes into its subfolder `Rubylight`. |
 | `--side-by-side`, `--replace-host` | Keeps another streaming host, or replaces it. |
 | `--installed-by winget`, `--installed-by chocolatey` | For their packages; see [Install with a package manager](#install-with-a-package-manager). |
 | `--no-gamepad-driver`, `--no-display-driver` | Skips that driver. |

@@ -291,7 +291,7 @@ it with the reason, saving nothing, when:
   it is a link (a junction or symbolic link; only inside Nucleus' game
   instance folders, `content\<game>\InstanceN`, which link to the game's
   files); or anyone but SYSTEM, Administrators and TrustedInstaller
-  owns or may change a file or folder in it, or any folder above it (**Folder
+  owns or may change that folder or anything in it (**Folder
   refused**). Nucleus Co-op runs elevated and the host writes into its folder
   as SYSTEM, so a folder you can change without elevation would hand both to
   any program you run. A folder unpacked under `C:\Program Files` passes; one

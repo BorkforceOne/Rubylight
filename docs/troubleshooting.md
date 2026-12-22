@@ -6,7 +6,7 @@ Start with the stream card on **Home**, **Help → Log analysis** and the host l
 
 | Area | Symptoms |
 | --- | --- |
-| Install and start | [This PC cannot run Rubylight](#setup-or-the-host-says-this-pc-cannot-run-rubylight) · [Console or port](#the-console-will-not-open-or-a-port-is-occupied) · [Profile folder owner](#setup-rejects-the-profile-folders-owner) · [Install folder](#an-update-says-rubylight-cannot-be-updated-in-its-folder) · [Queued update](#an-update-stays-queued) · [Drivers](#a-driver-is-missing-or-out-of-date) |
+| Install and start | [This PC cannot run Rubylight](#setup-or-the-host-says-this-pc-cannot-run-rubylight) · [Console or port](#the-console-will-not-open-or-a-port-is-occupied) · [Setup stops because of a folder](#setup-stops-because-of-a-folder) · [Queued update](#an-update-stays-queued) · [Drivers](#a-driver-is-missing-or-out-of-date) |
 | Connecting | [Pairing](#moonlight-cannot-find-or-pair-with-the-pc) · [Outside your network](#clients-outside-your-network-cannot-connect) · [Browser stream or guest link](#the-browser-stream-or-a-guest-link-fails-to-connect) · [os error 10035](#the-stream-disconnects-after-a-second-with-os-error-10035) · [Drops and timeouts](#the-stream-breaks-up-drops-or-times-out-on-the-network) |
 | Picture | [Stream card warnings](#what-the-stream-card-warnings-mean) · [Codec not available](#the-client-asks-for-a-codec-this-gpu-cannot-encode) · [Black screen](#black-picture-no-display-or-wgc-fails) · [HDR colour](#hdr-looks-washed-out-too-bright-or-different-between-clients) · [Rainbow bands](#rainbow-bands-or-wrong-colours-on-the-virtual-display-with-a-radeon-gpu) · [Blurred PyroWave](#pyrowave-shows-blurred-grey-blocks) · [Stutter](#low-latency-is-reported-but-motion-still-stutters) · [Frozen picture](#the-picture-freezes-while-audio-and-input-continue) · [GPU reset](#the-picture-freezes-and-the-gpu-resets-during-a-stream) |
 | Displays | [Layout not restored](#monitors-stay-on-or-the-display-layout-does-not-return) · [Mode refused](#windows-refuses-the-virtual-displays-requested-mode) · [Display not active](#virtual-display-did-not-become-active-before-the-deadline) |
@@ -38,20 +38,23 @@ The default base port is `47989`; the console uses `47990`. A changed **Base por
 
 For an installed host, check **Rubylight** in Windows Services. Its internal service name is `ApolloService`, or `RubylightService` when it is [installed alongside another host](getting-started.md#keep-another-host-and-install-alongside); that installation's console is at the port setup reported, by default `48590`. If it is stopped, read `service.log` before starting it again. An update keeps the startup type you set for the service (Manual or Disabled stay as they are; setup does not start a disabled service), and **Start Rubylight.exe** offers to start a stopped service after a Windows permission prompt. `rubylight-setup-<version>.exe --repair` starts a stopped or silent service again and puts back the firewall rule and the drivers ([A driver is missing or out of date](#a-driver-is-missing-or-out-of-date)). The [log locations below](#logs-and-a-useful-report) distinguish service and portable profiles.
 
-## Setup rejects the profile folder's owner
+<a id="setup-rejects-the-profile-folders-owner"></a><a id="an-update-says-rubylight-cannot-be-updated-in-its-folder"></a>
 
-Installers up to 2.2.1 set the profile folder's access permissions but could leave an individual user as its owner. Changing access permissions alone does not change ownership, and an upgrade then fails with `C:\ProgramData\Butterpollo must be owned by Administrators, SYSTEM or TrustedInstaller`.
+## Setup stops because of a folder
 
-Setup repairs that ownership and the profile permissions during an in-place service upgrade, keeping settings and paired devices. Credentials remain restricted to SYSTEM and Administrators. Upgrade in the existing installation folder.
+Since 8.1, the owner and the permissions of a folder don't stop setup. It installs, updates, repairs and removes Rubylight whoever may change `C:\`, a folder above Rubylight or Rubylight's own folder, also when that account no longer exists. Setup up to 8.0.2 refused with "... must be owned by Administrators, SYSTEM or TrustedInstaller" or "Rubylight cannot be updated in ...". If you see that, run the current installer from the release page.
 
-Setup still rejects reparse points (including links and junctions) and untrusted parent folders. The repair does not apply to a fresh install, or to a damaged installation whose missing or unreadable package manifest forces a full reinstall. If setup still refuses the path, keep the profile backup and include the setup log from [the locations below](#logs-and-a-useful-report) in your report.
+The Rubylight service runs as SYSTEM, so setup protects Rubylight's own folders itself: only administrators can change the program folder, and only SYSTEM and administrators can open the saved credentials. If Windows doesn't allow a change, setup goes on and notes it in [its log](#logs-and-a-useful-report). It never changes the folders above. In a program folder that also holds other files, it touches only Rubylight's own, so a folder just for Rubylight is better.
 
-## An update says Rubylight cannot be updated in its folder
+Setup still stops in these cases, because it would otherwise change files somewhere else or can't change them at all. It names the link or file, and an installed Rubylight keeps running:
 
-The Rubylight service runs as SYSTEM from the install folder, so setup only updates a folder that no one but Administrators, SYSTEM or TrustedInstaller owns. The system drive's root (`C:\`) may also belong to an account in the Administrators group, for example after taking its ownership in Explorer or through a tweak, because whoever owns it could already change Program Files. When setup refuses a folder, the error names the owner it found.
+- **A link on the way to Rubylight's folders that an ordinary account made** (a junction or a symbolic link): setup follows only links and mounted drives of an administrator. Make the link again from a command prompt run as administrator, then try again.
+- **A link inside the program folder,** whoever made it: put a normal folder in its place, then try again.
+- **A file in the program folder that Windows doesn't let even setup open:** let the installer move Rubylight.
 
-- **The install folder itself belongs to a user** (for example `D:\Rubylight`, created in Explorer, or locked down by an installer up to 2.2.1 without taking it from the user who created it): an update gives it to Administrators, locks it down again as it does for the profile folder, and carries on.
-- **A folder above it belongs to a user** (for example `D:\Games` for `D:\Games\Rubylight`): that user could put another folder in its place, so Rubylight cannot stay there. **Settings → This PC → Updates** says so. Run the installer from the release page: it offers `C:\Program Files\Rubylight` (or another folder through **Change folder…**) and moves Rubylight there, keeping the service, settings, paired devices and drivers. If Rubylight does not start from the new folder, setup returns the service to the old one. Afterwards nothing uses the old folder; delete it yourself. A quiet setup without `--install-dir` moves to `C:\Program Files\Rubylight` as well.
+If an installed Rubylight can't be updated where it is for one of these reasons, the installer from the release page moves it to `C:\Program Files\Rubylight`, also with `--quiet`, and keeps the service, settings, paired devices and drivers. When a link is the reason, you can pick another folder with **Change folder…** or `--install-dir`. If Rubylight does not start from the new folder, setup returns the service to the old one. Afterwards nothing uses the old folder; delete it yourself.
+
+A first installation can find an earlier Rubylight settings folder that other accounts may change. Setup then moves that folder aside, says where it is, and starts with new settings.
 
 ## An update stays queued
 
