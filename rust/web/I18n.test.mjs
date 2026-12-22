@@ -328,6 +328,31 @@ test('the play page knows every reason why a game does not start', () => {
   }
 });
 
+test('an answer of the host is a text, a line of its log is none', () => {
+  const read = (source) => sentences(source).map(({ key }) => key);
+  for (const call of ['error(StatusCode::NOT_FOUND, ', 'ServerMessage::error(KIND, ErrorCode::SessionActive, ']) {
+    assert.deepEqual(read(`fn f() { ${call}"There is no such clip."); }`), ['There is no such clip.'], call);
+  }
+  for (const call of ['error!(', 'tracing::error!(%why, ', 'x.expect(']) assert.deepEqual(read(`fn f() { ${call}"The clip could not be read."); }`), [], call);
+  assert.deepEqual(read('fn f() { error(StatusCode::BAD_REQUEST, "CSRF token required"); }'), [], 'the console looks for these words');
+});
+
+test('the play page says in the language why the host refused a start or a pairing', () => {
+  try {
+    i18n.useLanguage('de', languageFile('de', [], 'play'));
+    for (const text of [
+      'End the current game before changing background streaming mode',
+      'This background game belongs to another device; end it before starting a background game here',
+      'Another device is streaming over WebRTC', 'Too many pairing requests from this device; wait a minute and try again',
+    ]) {
+      assert.notEqual(i18n.hostText(text), text);
+      assert.equal(i18n.sourceText(i18n.hostText(text)), text, 'the page still finds the host’s own words');
+    }
+  } finally {
+    inEnglish();
+  }
+});
+
 test('a warning put together from parts is shown whole in the language', () => {
   const de = readLocale('de');
   i18n.useLanguage('de', languageFile('de', null));

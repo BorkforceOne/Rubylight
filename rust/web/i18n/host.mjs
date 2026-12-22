@@ -36,7 +36,7 @@ const PLACES = [
 const WARNINGS = [
   'core/media-policy/src/audio_dsp/mod.rs', 'core/media-policy/src/display_policy.rs', 'host/src/server.rs',
   'host/stream/src/controller_sessions.rs', 'host/stream/src/dsu.rs', 'host/stream/src/game_settings.rs', 'host/stream/src/hub_store.rs',
-  'host/stream/src/mic.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
+  'host/stream/src/mic.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/nvhttp/launch_steps.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
   'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs', 'host/stream/src/session_history.rs',
   'host/stream/src/state/codec_probe.rs', 'host/stream/src/steamgriddb.rs', 'host/stream/src/stream/app_window.rs',
   'host/stream/src/stream/audio.rs', 'host/stream/src/stream/audio_haptics.rs', 'host/stream/src/stream/audio_sink.rs',
@@ -64,7 +64,18 @@ const SKIP = /nucleus\/fake\.rs$/;
 const NAMES = /library\/battlenet\.rs$/;
 /** Written into the co-op helper's own files or searched in its answers, or into the graphics card check's report, which is English for whoever reads it. */
 const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*|You stopped it\.|It made way for a stream\..*|Rubylight was checking this PC's encoders\..*|Mandatory ASLR|Player \{value\}'s game instance)$/;
-const LOGGED = /(?:tracing::|log::)?\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|expect|todo)!?\s*\($/;
+/** Answers no page shows: to a request none of them makes, to an API token, and the refusals of a start that only Nightjar and Moonlight get. */
+const FOR_CLIENTS = new RegExp(`^(${[
+  /CSRF token required|(POST|GET) required|Use GET or POST\.|Messages must be text|Unknown assistant action\./,
+  /The (Work (permissions )?)?request is too large\.|Invalid Work permissions request\.|The setup check takes no body\./,
+  /Playnite game ID and cover key are required|(Workstations|AI troubleshooting) requires a signed-in console\.|Sign in to the console to open this PC to guests\./,
+  /Authenticate or pair first|This connection is already authenticated|Cannot authenticate while a pairing request is pending/,
+  /Pairing over the unencrypted WebSocket needs .*|Reconnect and pair again: .*/,
+  /This will close the active stream but leave .*|This device already has a Remote Input or Remote Monitor session\. .*|Remote Input is off on this PC\. .*/,
+  /Remote Input or Remote Monitor is running\. .*|An app is already running\. .*|The previous stream is still closing\. .*/,
+].map((part) => part.source).join('|')})$`);
+/** Macros, and `.expect(…)`. A plain `error(…)` is an answer: `error(StatusCode::NOT_FOUND, "There is no such clip.")`. */
+const LOGGED = /(?:\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|todo)!|\bexpect)\s*\($/;
 
 /** Throws where a listed file is gone: its sentences would stay English and nobody would notice. */
 function files(path) {
@@ -184,7 +195,7 @@ const camel = (name) => name.replace(/_+(\w)/g, (_, next) => next.toUpperCase())
 /** Something to read: starts like a sentence and has at least three words, or two and no code signs. */
 export function isSentence(text) {
   const value = text.trim();
-  if (!/\s/.test(value) || NOT_SHOWN.test(value)) return false;
+  if (!/\s/.test(value) || NOT_SHOWN.test(value) || FOR_CLIENTS.test(value)) return false;
   if (!/^[“"{]?[\p{Lu}{]/u.test(value) || /\\0$|^[A-Z]:\\|\.pdf$|[<>]\w|::|=>|\b\w+=\S|;\s*$|^[A-Z0-9_ ]+$|\\\\|^SELECT |^HK|\{$/.test(value) || /\n\s*\n/.test(value)) return false;
   const plain = value.replace(/\{[^}]*\}/g, ' ');
   // "{adapter}: wake on magic packet": a change the host names for a device.
