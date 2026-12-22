@@ -274,6 +274,35 @@ class Repository(unittest.TestCase):
             self.assertEqual(set(found), {'host/power.rs', 'host/power/tests.rs', 'host/list.rs', 'host/audio.rs'})
             self.assertEqual([path for _, path in code_map.find('sound', ['host/power'], root=root)], [])
 
+    def test_find_answers_with_the_rows_of_the_maps_that_fit_best(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve()
+            (root / 'docs').mkdir()
+            (root / 'docs/code-map.md').write_text(
+                '# Map\n\nWake a sleeping PC.\n\n| Area | File |\n| --- | --- |\n| Sound | `audio.rs` |\n'
+                '| Wake, sleep | `power.rs` |\n\n- A sleeping test needs a clock.\n', encoding='utf-8')
+            self.assertEqual(code_map.map_rows('wake a sleeping PC', root),
+                             [('docs/code-map.md:8', '| Wake, sleep | `power.rs` |'),
+                              ('docs/code-map.md:10', '- A sleeping test needs a clock.')])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code_map.main(['find', 'audio', 'microphone', '--top', '1'])
+        self.assertIn('code-map.md:', out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as one_folder:
+            code_map.main(['find', 'audio', 'microphone', '--top', '1', '--in', 'tools'])
+        self.assertNotIn('code-map.md:', one_folder.getvalue())
+
+    def test_a_row_of_a_map_stays_short_enough_to_print(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve()
+            (root / 'docs').mkdir()
+            for size, found in ((code_map.LONGEST_ROW, 0), (code_map.LONGEST_ROW + 1, 1)):
+                with self.subTest(size=size):
+                    row = '| Sound | ' + 'x' * (size - 12) + ' |'
+                    (root / 'docs/code-map.md').write_text(row + '\n', encoding='utf-8')
+                    self.assertEqual(len(row), size)
+                    self.assertEqual(len(code_map.check_doc('docs/code-map.md', root)), found)
+
     def test_find_reads_the_header_after_attributes_and_the_package_line(self):
         for path, text in (('a.rs', '#![cfg(windows)]\n//! Retries input.\nfn f() {}\n'),
                            ('A.java', 'package a;\n\nimport b.C;\n/** Retries input. */\nclass A {}\n'),

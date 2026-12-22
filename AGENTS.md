@@ -7,7 +7,7 @@ Windows Moonlight host by [RamazanKara](https://github.com/RamazanKara/Rubylight
 ## Workflow
 
 - For nontrivial work use the assigned worktree or create one from `origin/main`. Preserve unrelated edits. Fetch and fast-forward root main only when clean, before starting and after pushing. Remove finished worktrees and local branches right after merge.
-- Start with `python3 tools/code_map.py find <what it does>`, then search `docs/code-map.md` for the row and its narrowest test. Load only the matching `.agents/skills/<name>/SKILL.md`. Search long docs by topic, never read them in full. Keep verbose logs on disk.
+- Start with `python3 tools/code_map.py find <what it does>`: it prints the files and the map rows that fit. Search `docs/code-map.md` for the narrowest test. Load only the matching `.agents/skills/<name>/SKILL.md`. Search long docs by topic, never read them in full. Keep verbose logs on disk.
 - Check current code first, not notes. Settle crate, module and protocol boundaries against `docs/architecture.md` before substantial changes. Set provider, model or effort only when prompted, including for delegates.
 - One lead, at most four builders, one independent reader. A builder owns a whole area from cause to device test and returns paths, results and risks. Do small things yourself. Authors never review their own change. Require independent read-only adversarial review before merge or release.
 - Keep one page of current state and overwrite it. Rules live here and in skills, nowhere else.
