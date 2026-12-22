@@ -40,7 +40,7 @@ class Plan(unittest.TestCase):
         with mock.patch.object(dev, 'workspace', side_effect=AssertionError('unexpected Cargo scan')):
             planned, _ = checks('client/app/build.gradle', 'rust/web/src/App.svelte', 'tools/dev.py',
                                 'rust/core/README.md', 'rust/release/e2e.py')
-        self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'tools-py', 'release-py'})
+        self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'tools-py', 'release-py', 'client-scripts'})
 
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')
@@ -1890,8 +1890,13 @@ class LinuxTier0(unittest.TestCase):
             self.assertEqual(unchecked, [], wf_path)
 
         # client/scripts and client/decky have their own test lanes.
-        cs, _ = checks('client/scripts/play_upload.py', platform='linux')
-        self.assertIn('client-scripts', cs)
+        for path in (
+            'client/scripts/play_upload.py',
+            'client/app/build.gradle',
+            'client/protocol/desktop/packaging/linux/io.github.ramazankara.nightjar.metainfo.xml',
+        ):
+            cs, _ = checks(path, platform='linux')
+            self.assertIn('client-scripts', cs, path)
         dk, _ = checks('client/decky/main.py', platform='linux')
         self.assertIn('decky', dk)
 
