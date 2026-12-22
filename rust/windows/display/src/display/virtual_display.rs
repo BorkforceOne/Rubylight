@@ -656,6 +656,17 @@ impl VirtualDisplay {
                 // A live lease can be switched off by a Windows layout
                 // recall. Activate that same target; creating its ID again
                 // returns BUSY.
+                // #334: the displays Windows has connected and shows while
+                // this one is off. One query, and a failed one only logs None.
+                let listed = Topology::query_all().map(|t| t.available_basic_monitors());
+                let connected: Option<Vec<_>> = listed
+                    .as_ref()
+                    .ok()
+                    .map(|all| all.iter().map(|m| &m.device_id).collect());
+                let active: Option<Vec<_>> = listed.as_ref().ok().map(|all| {
+                    let shown = all.iter().filter(|m| !m.display_name.is_empty());
+                    shown.map(|m| &m.device_id).collect()
+                });
                 activate_target(&self.routes()?)?
                     .context("owned virtual display has no connected route yet")?;
                 // Publish the change before the name lookup, which can lag
@@ -665,7 +676,7 @@ impl VirtualDisplay {
                 // takes the display's new desktop name itself.
                 self.generation = self.generation.wrapping_add(1);
                 self.refresh_name()?;
-                tracing::info!(output=%self.name, "owned virtual display reactivated");
+                tracing::info!(output=%self.name, ?active, ?connected, "owned virtual display reactivated");
                 return Ok(());
             }
             Heartbeat::Recreate => {}
