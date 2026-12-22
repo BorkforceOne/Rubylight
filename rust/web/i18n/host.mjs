@@ -22,16 +22,20 @@ const PLACES = [
   'host/stream/src/radeon_session.rs', 'host/stream/src/settings_backup.rs', 'host/stream/src/wake_relay.rs',
   'host/stream/src/webhooks.rs', 'host/stream/src/dvr_store.rs', 'host/stream/src/dvr_store', 'host/stream/src/quick_suspend.rs',
   'host/stream/src/workstation', 'host/stream/src/coop.rs', 'host/stream/src/coop', 'host/stream/src/updates.rs',
+  'host/web/src/card_hdr.rs', 'host/stream/src/stream_tips.rs', 'host/stream/src/state/graphics_check.rs',
+  '../client/protocol/native-api/src/mcp_ipc/assist/proposals.rs',
+  'windows/io/src/nucleus/session.rs', 'windows/io/src/nucleus/session/launch.rs',
   'core/config/src', 'core/session/src/log_analysis.rs', 'core/session/src/usbip_doctor.rs', 'core/session/src/quick_suspend',
   'core/session/src/settings_backup.rs', 'core/session/src/settings_backup', 'core/session/src/device_overrides.rs',
   'core/session/src/library', 'core/session/src/invites.rs', 'core/session/src/nucleus', 'core/session/src/wake',
   'core/session/src/workstation', 'core/session/src/session_state.rs', 'core/session/src/hub_sync.rs',
   'core/media-policy/src/nvidia_component.rs', 'core/media-policy/src/encoder_gpu.rs', 'core/media-policy/src/radeon_profile.rs',
 ];
-/** Names of games, not sentences. */
-const SKIP = /library\/battlenet\.rs$|nucleus\/fake\.rs$/;
-/** Written into the co-op helper's own files or searched in its answers. */
-const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*)$/;
+const SKIP = /nucleus\/fake\.rs$/;
+/** Mostly names of games: only what ends as a sentence counts. */
+const NAMES = /library\/battlenet\.rs$/;
+/** Written into the co-op helper's own files or searched in its answers, or into the graphics card check's report, which is English for whoever reads it. */
+const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*|You stopped it\.|It made way for a stream\..*|Rubylight was checking this PC's encoders\..*|Mandatory ASLR|Player \{value\}'s game instance)$/;
 const LOGGED = /(?:tracing::|log::)?\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|expect|todo)!?\s*\($/;
 
 function files(path) {
@@ -58,7 +62,9 @@ function read() {
     for (const path of files(join(RUST, place))) {
       if (!path.endsWith('.rs') || SKIP.test(path) || /[\\/](tests?|.*_tests?)(\.rs$|[\\/])/.test(path)) continue;
       const file = relative(RUST, path).replaceAll('\\', '/');
-      for (const text of sentences(readFileSync(path, 'utf8'))) found.push({ ...text, file, kind: 'host' });
+      for (const text of sentences(readFileSync(path, 'utf8'))) {
+        if (!NAMES.test(path) || text.key.endsWith('.')) found.push({ ...text, file, kind: 'host' });
+      }
     }
   }
   return found;
