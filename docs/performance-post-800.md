@@ -65,7 +65,9 @@ Two further ABBA blocks used the same Windows builds, stream settings and receiv
 
 The gap includes one normal frame period. It spans the last distinct decoded picture before the interruption and the next distinct one. The medians pool eight gaps per build. Recovery was similar on both builds.
 
-In the second block, each 14-second stream requested five keyframes at least 500 ms apart without injecting loss. All ten requests per build produced distinct decoded keyframes. Including requests during warm-up, the median and maximum times from request to decoded keyframe were 34.824 and 45.673 ms for A, and 33.730 and 43.930 ms for B.
+In the second block, each 14-second stream requested five keyframes at least 500 ms apart without injecting loss. Each request matched a separate decoded keyframe in its stream. Across all ten requests per build, including those during warm-up, the median and maximum times from request to decoded keyframe were 34.824 and 45.673 ms for A, and 33.730 and 43.930 ms for B.
+
+The host reported a new capture for every request. On A, eight of ten requested keyframes repeated the previous picture's motion barcode and render timestamp. On B, nine of ten did. In all 17 cases the next decoded output showed new motion 1.599 to 3.349 ms later. A successful keyframe request alone does not establish when motion resumed.
 
 Motion was less even for B in this block. After warm-up, A had 14 late intervals out of 1,295 and one repeat followed by a skip. B had 37 out of 1,300 and 32 such pairs. The third run (B) accounted for 29 pairs and 373 waits over 3 ms from acquisition to claim. The other runs had 49, 49 and 45 such waits, respectively. That third run also had the shortest claim-to-output p99 of the four at 11.689 ms. These trials cannot establish a change in display latency.
 
