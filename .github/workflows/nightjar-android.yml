@@ -134,6 +134,9 @@ jobs:
       - *desktop-checkout
       - *desktop-sdl
       # The desktop job's cache, read only: the same name rust-cache gives it from its key and job id.
+      # That job runs no Clippy, so nothing saves what Clippy checks of the dependencies: once the lock
+      # file has changed, every lint run checks them again (4:14 instead of 1:51 minutes). A cache of
+      # its own would avoid that, but the repository's caches are at GitHub's size limit.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
