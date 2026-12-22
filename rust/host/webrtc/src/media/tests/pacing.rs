@@ -694,7 +694,7 @@ fn a_frame_to_a_remote_browser_leaves_in_half_its_interval_and_fits_the_way_ther
     let (steady, buffered) = send_to_a_remote_browser([1.; 60]);
     assert!(steady < 0.45 && buffered < 8., "{steady}, {buffered} ms");
     // Half a second of large frames, then half a second of small ones: the bitrate a rate
-    // controller was asked for, and nothing piles up.
+    // controller was asked for, and nothing piles up at the sender.
     let busy = (0..600).map(|frame| if frame / 30 % 2 == 0 { 1.5 } else { 0.5 });
     let (busy, _) = send_to_a_remote_browser(busy);
     assert!(busy < 0.65, "{busy}");
