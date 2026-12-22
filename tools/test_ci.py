@@ -116,12 +116,19 @@ class Filters(unittest.TestCase):
             (tmp / 'Cargo.toml').write_text(cargo_text, encoding='utf-8')
             (tmp / 'rust-toolchain.toml').write_text(toolchain_text.replace('1.98.1', '1.99.0', 1), encoding='utf-8')
             self.assertNotEqual(run_key(), base)
-        for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml'):
+        # A patch missing from the key would leave the cached SDL without it.
+        deps = (ci.ROOT / 'client/protocol/desktop-media/ios-deps.sh').read_text(encoding='utf-8')
+        shared, ios_only = (re.findall(r'sdl3-src/patches/([\w-]+\.patch)', part)
+                            for part in deps.split('if [[ "$cmake_sys" == iOS ]]; then', 1))
+        self.assertIn('metal-command-queue.patch', shared)
+        self.assertTrue(ios_only)
+        for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml',
+                        'client/.github/workflows/release-apple.yml'):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
             for line in text.splitlines():
-                if 'key: ios-media-' in line:
-                    self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
-                    self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
+                if 'key: ios-media-' in line or 'key: tvos-media-' in line:
+                    for name in ('ios-deps.sh', *shared, *(ios_only if 'key: ios-' in line else ())):
+                        self.assertIn(name, line, f'{wf_path}: {line}')
 
     def test_a_nightjar_release_shares_its_apple_library_caches(self):
         # Only a pull request, a manual run of ios.yml or macos.yml, and an earlier dry run fill these in
