@@ -131,6 +131,34 @@ class Filters(unittest.TestCase):
                     for name in ('ios-deps.sh', *shared, *(ios_only if 'key: ios-' in line else ())):
                         self.assertIn(name, line, f'{wf_path}: {line}')
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the script with stand-ins for its tools')
+    def test_the_mac_media_libraries_answer_with_their_folder_alone_also_when_they_are_built(self):
+        # nightjar-macos.yml takes the folder from the script's output. Only a run without the cache builds here.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            tools = {name: 'echo "$0 $*"; echo progress >&2' for name in
+                     ('cmake', 'meson', 'ninja', 'pkg-config', 'make', 'patch', 'curl', 'clang')}
+            tools['shasum'] = 'cat >/dev/null; case "$*" in *--check*) ;; *) echo 0123456789abcdef ;; esac'
+            tools['tar'] = """echo unpacking
+while [ "$1" != -C ]; do shift; done
+for name in LICENSE.txt LICENSE.md COPYING COPYING.LGPLv2.1; do : > "$2/$name"; done
+printf '#!/bin/sh\necho configuring\n' > "$2/configure"
+chmod +x "$2"/configure"""
+            (tmp / 'bin').mkdir()
+            for name, body in tools.items():
+                (tmp / 'bin' / name).write_text(f'#!/bin/sh\n{body}\n', encoding='utf-8')
+                (tmp / 'bin' / name).chmod(0o755)
+            env = {**os.environ, 'PATH': f'{tmp / "bin"}{os.pathsep}{os.environ["PATH"]}', 'JOBS': '1'}
+            env.pop('NIGHTJAR_PYROWAVE_METAL', None)
+            script = ci.ROOT / 'client/protocol/desktop-media/macos-deps.sh'
+            run = lambda: subprocess.run(['bash', str(script), str(tmp / 'cache'), 'arm64'], env=env,
+                                         capture_output=True, text=True, check=True)
+            built, kept = run(), run()
+            self.assertIn('configuring', built.stderr)
+            self.assertEqual(kept.stderr, '')
+            for answer in (built, kept):
+                self.assertTrue((pathlib.Path(answer.stdout.removesuffix('\n')) / '.complete').is_file(), answer.stdout)
+
     def test_a_nightjar_release_shares_its_apple_library_caches(self):
         # Only a pull request, a manual run of ios.yml or macos.yml, and an earlier dry run fill these in
         # the nightjar repository. One key per library set lets release-apple.yml use what any of them built.
@@ -546,9 +574,11 @@ class Filters(unittest.TestCase):
             wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
             desktop_steps = wf['jobs']['desktop']['steps']
             first = next(s for s in desktop_steps if s.get('name') in ('Test the desktop client', 'Test and lint the desktop client'))
-            # Clippy covers the workspace in one of the jobs.
-            self.assertIn('cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings',
-                          '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps']), wf_path)
+            # Clippy covers the workspace in one of the jobs: the C library apart, which has no std to unwind with.
+            runs = '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps'])
+            for command in ('cargo clippy --workspace --exclude rubylight-protocol-ffi --all-targets --keep-going',
+                            'CARGO_PROFILE_DEV_PANIC=abort cargo clippy -p rubylight-protocol-ffi --all-targets'):
+                self.assertIn(f'{command} --locked -- -D warnings', runs, wf_path)
             pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
@@ -704,6 +734,53 @@ class Watch(unittest.TestCase):
             code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))])
         self.assertEqual(code, 2, out)
         self.assertIn('Not started: Rubylight Windows', out)
+
+    def test_mac_jobs_without_a_machine_wait_again_and_real_failures_do_not(self):
+        failed = self.runs(('Nightjar macOS', 'completed', 'failure', 'workflow_dispatch'))
+        passed = self.runs(('Nightjar macOS', 'completed', 'success', 'workflow_dispatch'))
+        none = dict(name='DMG', conclusion='cancelled', steps=[])
+        built = dict(name='gate', conclusion='success', steps=[{}])
+
+        def watch(lists, *jobs, name='Nightjar macOS', heads=lambda: 'abc'):
+            calls = []
+
+            def gh(*args, check=True):
+                self.assertFalse(check and args[:2] == ('run', 'rerun'), 'a refused restart ends no wait')
+                calls.append(args)
+                if args[:2] == ('run', 'list'):
+                    return (lists.pop(0) if len(lists) > 1 else lists[0]).replace('Nightjar macOS', name)
+                return json.dumps(dict(jobs=jobs)) if args[:2] == ('run', 'view') else ''
+            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', side_effect=lambda _: heads()), \
+                    mock.patch.object(ci, 'branch_files', return_value=[]), mock.patch.object(ci.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--digest-lines', '0'])
+            return code, calls.count(('run', 'rerun', '0', '--failed'))
+
+        self.assertEqual(watch([failed, passed], built, none), (0, 1))
+        self.assertEqual(watch([failed], built, none), (1, 3), 'no more than three times')
+        self.assertEqual(watch([failed], none, dict(none, conclusion='failure', steps=[{}])), (1, 0))
+        self.assertEqual(watch([failed], built, dict(none, steps=[{}])), (1, 0), 'stopped while it ran')
+        self.assertEqual(watch([failed], built, none, name='Nightjar Windows'), (1, 0))
+        moved = iter(['abc', 'def'])
+        self.assertEqual(watch([failed], built, none, heads=lambda: next(moved)), (1, 0), "a newer commit's Macs go on")
+
+    def test_a_question_outlives_a_short_outage_and_a_start_is_never_repeated(self):
+        def answers(*items):
+            return mock.patch.object(ci.subprocess, 'run', side_effect=[
+                mock.Mock(returncode=code, stdout=out, stderr=err) for code, out, err in items])
+        away = (1, '', 'failed to get runs: HTTP 503: No server is currently available')
+        with mock.patch.object(ci.time, 'sleep') as sleep:
+            with answers(away, away, (0, '[]', '')):
+                self.assertEqual(ci.gh('run', 'list'), '[]')
+            self.assertEqual(sleep.call_count, 2)
+            sleep.reset_mock()
+            for args, answer in ((('run', 'list'), (1, '', 'HTTP 404: Not Found')), (('workflow', 'run', 'x.yml'), away)):
+                with answers(answer), self.assertRaises(SystemExit):
+                    ci.gh(*args)
+            with answers(*[away] * 6), self.assertRaises(SystemExit) as end:
+                ci.gh('run', 'list')
+            self.assertIn('503', str(end.exception))
+            self.assertEqual(sleep.call_count, 5)
 
     def test_an_unpushed_branch_pushes_nothing(self):
         out = io.StringIO()
@@ -945,7 +1022,7 @@ class NightjarProfiles(unittest.TestCase):
                 for name, job in (workflow.get('jobs') or {}).items():
                     script = '\n'.join(str(step.get('run', '')) for step in job.get('steps', []))
                     # The five desktop crates together hold a program and tests that start it.
-                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace --all-targets)', script):
+                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace )', script):
                         env = {**(workflow.get('env') or {}), **(job.get('env') or {})}
                         found.append(f'{folder}/{path.name} {name}')
                         with self.subTest(job=found[-1]):

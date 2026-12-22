@@ -98,11 +98,11 @@ async fn default_background_checks_the_paired_device_again_before_start() -> Res
             launch: Launch,
             game: Game,
             _: (u32, u32),
-            resume: bool,
+            _: &mut dyn FnMut(),
         ) -> Result<Launch> {
             assert_eq!(game.id(), self.game);
             assert_eq!(launch.app_id, self.game);
-            assert!(!resume && !launch.host_audio && launch.nucleus.is_none());
+            assert!(!launch.host_audio && launch.nucleus.is_none());
             self.started.store(true, Ordering::SeqCst);
             anyhow::bail!("isolated game audio unavailable")
         }

@@ -8,6 +8,7 @@ globalThis.window = new EventTarget();
 const server = await createTestServer();
 const { render } = await server.ssrLoadModule('svelte/server');
 const { default: StreamTipCard } = await server.ssrLoadModule('/src/components/overview/StreamTipCard.svelte');
+const i18n = await server.ssrLoadModule('/src/lib/i18n.ts');
 const { mbps, tipChoices, tipNumbers, tipText } = await server.ssrLoadModule('/src/lib/stream-tip.ts');
 
 const tip = {
@@ -62,6 +63,16 @@ test('the numbers name both sides, and an unmeasured one claims no loss figure',
   assert.deepEqual(tipNumbers({ ...tip, now: { streams: 4, minutes: 60, troubled: 0 } }), ['80 Mbps · Streams: 4 · 60 min']);
   assert.equal(tipChoices({ ...tip, other: tip.now })[0].label, 'Switch to 55 Mbps');
   assert.equal(mbps(7_500), '7.5 Mbps');
+});
+
+test('its numbers get the decimal sign of the language', () => {
+  i18n.useLanguage('de', { texts: {}, host: [] });
+  try {
+    assert.equal(mbps(7_500), '7,5 Mbps');
+    assert.match(tipNumbers(tip)[0], /lost in 4,8 %/);
+  } finally {
+    i18n.useLanguage('en', null);
+  }
 });
 
 test('a device name is text, never markup', () => {

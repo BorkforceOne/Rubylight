@@ -56,7 +56,7 @@
   });
 </script>
 
-<Panel id="graphics-check" title="Graphics card check" description="Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about half a minute. Close games first. Nothing is sent anywhere: you read the report and decide.">
+<Panel id="graphics-check" title="Graphics card check" description="Tries a few made-up streams on this PC’s graphics card and writes down how it did. It takes about a minute. Close games first. Nothing is sent anywhere: you read the report and decide.">
   <div class="stack">
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     {#if check?.running}

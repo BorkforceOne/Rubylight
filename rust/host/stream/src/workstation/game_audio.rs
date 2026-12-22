@@ -2,7 +2,7 @@
 //! never a device mix. A child render endpoint by itself says nothing about
 //! sound escaping to the console, so require a separate live route check.
 
-use super::{BoundWindow, WindowOffers, WorkerIdentity};
+use super::{BoundWindow, WorkerIdentity};
 use anyhow::{Result, ensure};
 use butterpollo_session::{
     audio_scope::Identity,
@@ -29,33 +29,28 @@ pub(super) struct Route {
     lost: Cell<bool>,
 }
 
-impl WindowOffers {
-    /// Local provider entry point. The provider must pin a private sink and
-    /// check it continuously, including while detached. The installed Work
-    /// helper uses Default and has no access to this route through IPC.
-    pub fn for_background_game(
+impl Route {
+    /// The provider must pin a private sink and check it continuously,
+    /// including while detached. A Work worker never gets here: its host
+    /// names no game in the setup it sends.
+    pub(super) fn new(
         worker: &WorkerIdentity,
         game: u32,
-        private: impl Fn() -> bool + 'static,
+        private: Box<dyn Fn() -> bool>,
     ) -> Result<Self> {
         ensure!(game != 0 && private(), "private game output unavailable");
-        let route = Route {
+        let route = Self {
             game,
             controllers: ControllerWatch::acquire()
                 .map_err(|_| anyhow::anyhow!("controller access could not be verified"))?,
             endpoint: ChildPlaybackPin::acquire(worker)?,
-            private: Box::new(private),
+            private,
             lost: Cell::new(false),
         };
         route.check(game.into())?;
-        Ok(Self {
-            game: Some(Rc::new(route)),
-            ..Self::default()
-        })
+        Ok(route)
     }
-}
 
-impl Route {
     /// Only at launch and capture boundaries. The provider must separately
     /// maintain private routing throughout play and while detached.
     pub(super) fn check_devices(&self, id: u64) -> Result<()> {

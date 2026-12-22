@@ -1287,18 +1287,21 @@ pub(crate) struct VideoOverlay {
     /// The published panel while the menu is open.
     frame: Option<Arc<Frame>>,
     overlay: Option<Overlay>,
+    /// The menu may open in this stream.
+    pub allowed: bool,
     /// The overlay changed: give it to the encoder and encode a new frame,
     /// not a repeat.
     pub dirty: bool,
 }
 
 impl VideoOverlay {
-    /// One atomic load while nothing changed. The worker draws at the
+    /// Two atomic loads while nothing changed. The worker draws at the
     /// session's mode, which can differ from the `target` encode size (a mode
     /// the client just asked for, or one the encoder refused): a panel laid
     /// out for another size waits for a redraw. One laid out for this size
     /// that does not fit closes the menu.
     pub(crate) fn poll(&mut self, shared: &menu::Shared, target: [u32; 2]) {
+        self.allowed = shared.allowed();
         let state = shared.load();
         if state == self.state && target == self.target {
             return;

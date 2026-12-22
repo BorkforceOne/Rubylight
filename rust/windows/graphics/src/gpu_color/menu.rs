@@ -15,7 +15,7 @@ pub(super) struct Menu {
     image: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, [u32; 2], u64)>,
     /// The entry whose shader a thread of its own makes or made for the device, and what ends
     /// with that thread.
-    making: Option<(&'static [u8], Receiver<()>)>,
+    pub(super) making: Option<(&'static [u8], Receiver<()>)>,
     /// Conversions with the menu closed, up to `MAKE_MENU_AFTER`.
     closed: u32,
     /// Since when the menu is closed.
@@ -43,11 +43,14 @@ impl Menu {
         }
     }
     /// While the menu is closed: has `entry`'s shader made on another thread, once per entry and
-    /// after the stream's first pictures. Intel's driver can take seconds for it, and the stream
-    /// would stand still that long when the menu opens.
+    /// after the stream's first pictures, unless the menu is off. Intel's driver can take seconds
+    /// for it, and the stream would stand still that long when the menu opens.
     fn make_ahead(&mut self, gpu: &Device, entry: &'static [u8]) {
         if self.closed < crate::compute::MAKE_MENU_AFTER {
             self.closed += 1;
+            return;
+        }
+        if !gpu.menu_expected() {
             return;
         }
         if self.making.as_ref().is_some_and(|(made, _)| *made == entry) {
@@ -56,15 +59,13 @@ impl Menu {
         let (sender, receiver) = channel();
         let (device, shaders) = (gpu.device.clone(), gpu.shaders.clone());
         // Without a thread the sender is dropped, and the first open makes it.
-        let _ = std::thread::Builder::new()
-            .name("couch-menu-pass".into())
-            .spawn(move || {
-                let _done = sender;
-                if let Err(error) = shaders.make_ahead(&device, entry) {
-                    let error = format!("{error:#}");
-                    tracing::warn!(error, "couch menu: D3D11 shader not made ahead");
-                }
-            });
+        let _ = crate::capture::ahead::on_the_side("couch-menu-pass", move || {
+            let _done = sender;
+            if let Err(error) = shaders.make_ahead(&device, entry) {
+                let error = format!("{error:#}");
+                tracing::warn!(error, "couch menu: D3D11 shader not made ahead");
+            }
+        });
         self.making = Some((entry, receiver));
     }
     /// Waits for `entry`'s shader if another thread is still making it.
