@@ -61,6 +61,7 @@ from datetime import datetime, timedelta, timezone
 # A release joins once it is published; driver-update.yml has one part for each.
 OLD = {
     '7.9.7': '28c9caa956628375a851762c40f0ed5cde48ef7d144e7b3649814fb6fbae8347',
+    '8.0.0': '5ea1abb2fb9d4ae83e16ccaf976f090d2eba1dddd7441b7f6f17628e574e70ed',
     '8.0.1': '09c4ceee9674f5e9b90dae6b750123176e6fbe7849374fdaa0d28323205e8ae2',
     '8.0.2': '99db38b053fa5397909fd07442f2f6e34cabfffeeec74eb2b3986ed068c6f503',
 }
