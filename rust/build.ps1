@@ -36,6 +36,10 @@ if ($Package -and $env:RLVD_IDDCX_LIB) {
     # A driver built against that IddCx stub is probe-only: IddCxDeviceInitConfig rejects its client config.
     throw 'RLVD_IDDCX_LIB is set (a probe-only driver build); unset it before packaging'
 }
+if ($Package -and $env:BUTTERPOLLO_SHADER_PLACEHOLDERS) {
+    # The build script refuses it for release builds only; -DebugBuild would package empty shaders.
+    throw 'BUTTERPOLLO_SHADER_PLACEHOLDERS is set (shaders for Clippy only); unset it before packaging'
+}
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 # Stay in this shell so callers retain the SDK environment, as before.
 . (Join-Path $repo 'rust\release\check_streams.ps1')
@@ -336,10 +340,15 @@ try {
     $profile = 'debug'
     if (!$DebugBuild) { $buildArgs += '--release'; $profile = 'release' }
     if ($ValidationBuild) {
-        # Keep main's cached dependencies reusable. Scope overrides to the host Cargo
-        # invocation so the service, drivers and shipping profile stay unchanged.
-        $buildArgs += @('--config', 'profile.release.codegen-units=16',
-                        '--config', 'profile.release.package."*".codegen-units=1')
+        # Only for this repository's own packages, each by name, so that main's cached
+        # dependencies fit. A wider override with the dependencies set back to 1 also
+        # changed build scripts and proc macros, whose default is not 1, and with them
+        # recompiled 244 cached crates. The service, drivers and shipping profile stay as they are.
+        $graph = & cargo $toolchain metadata --format-version 1 --locked
+        Assert-NativeExit 'Dependency graph'
+        foreach ($own in (($graph | ConvertFrom-Json).packages | Where-Object { !$_.source })) {
+            $buildArgs += @('--config', "profile.release.package.$($own.name).codegen-units=16")
+        }
     }
     & cargo $toolchain @buildArgs
     Assert-NativeExit 'Rust host build'

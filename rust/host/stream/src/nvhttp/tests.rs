@@ -56,6 +56,111 @@ fn a_launch_that_replaces_the_game_logs_the_stop_and_who_launched() {
         assert!(stops[0].contains(field), "{field} missing: {log}");
     }
 }
+/// A new cover or name changes an app's id, also while its game runs or is paused: a launch of the
+/// app is still of that game, and no device is asked to close it first.
+#[test]
+fn a_running_game_whose_app_got_a_new_id_is_not_another_game() {
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::{remote::Owner, session::Role};
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    running_app(&f, &client.uuid);
+    let running = || {
+        let current = f.host.current_app.lock().unwrap();
+        let app = current.as_ref().unwrap();
+        (app.id, app.generation.clone())
+    };
+    let (old, generation) = running();
+    let new = old + 1;
+    {
+        let mut apps = f.host.apps.write().unwrap();
+        apps[0].computed_id = Some(new);
+        apps[0].aliases = vec![old];
+        apps[0]
+            .extra
+            .insert("uuid".into(), serde_json::json!("the-app"));
+    }
+    // Every device is told the id its app list has, and may still use the one of an older list.
+    // Either names the game, so that a device joining it asks its owner (`multiclient`).
+    let game = super::remote_game(&f.host).unwrap();
+    assert_eq!((game.app.id, game.app.uuid.as_str()), (new, "the-app"));
+    for requested in [new, old] {
+        assert!(super::names_game(&f.host, requested, Some(&game)));
+        let (_, app, app_id, _) = super::resolve_launch_app(
+            &f.host,
+            &super::Args::new(),
+            &client,
+            requested,
+            None,
+            Owner::None,
+            false,
+        )
+        .unwrap();
+        assert!(app.is_some());
+        let mut launch = f.launch(client.clone(), Role::Stream);
+        launch.app_id = app_id;
+        super::replace_launch_app(&f.host, &launch, false, Owner::None).unwrap();
+        // The game goes on, as the one it was.
+        assert_eq!(running(), (old, generation.clone()));
+        assert_eq!(app_id, old);
+    }
+    assert!(!super::names_game(&f.host, new + 1, Some(&game)));
+    assert!(!super::names_game(&f.host, 0, Some(&game)));
+    // Once it is over the app starts under its own id.
+    f.host.current_app.lock().unwrap().take();
+    let (_, _, app_id, _) = super::resolve_launch_app(
+        &f.host,
+        &super::Args::new(),
+        &client,
+        old,
+        None,
+        Owner::None,
+        false,
+    )
+    .unwrap();
+    assert_eq!(app_id, new);
+}
+#[test]
+fn a_running_game_is_resumed_after_its_app_was_removed_from_the_library() {
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::{remote::Owner, session::Role};
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    running_app(&f, &client.uuid);
+    let id = f.host.current_app.lock().unwrap().as_ref().unwrap().id;
+    f.host.apps.write().unwrap().clear();
+    let resolve = |resume| {
+        super::resolve_launch_app(
+            &f.host,
+            &super::Args::new(),
+            &client,
+            id,
+            None,
+            Owner::None,
+            resume,
+        )
+    };
+    let (role, app, resumed, coop) = resolve(true).unwrap();
+    assert_eq!((role, resumed), (Role::Stream, id));
+    assert!(app.is_none() && coop.is_none());
+    // Starting it is not possible any more, nor is it another device's to resume unseen.
+    assert_eq!(
+        resolve(false).unwrap_err().to_string(),
+        super::APPLICATION_NOT_FOUND
+    );
+    let mut current = f.host.current_app.lock().unwrap();
+    current.as_mut().unwrap().owner = "another-device".into();
+    drop(current);
+    assert_eq!(
+        resolve(true).unwrap_err().to_string(),
+        super::APPLICATION_NOT_FOUND
+    );
+    f.host.current_app.lock().unwrap().take();
+    assert_eq!(
+        resolve(true).unwrap_err().to_string(),
+        super::NOTHING_TO_RESUME
+    );
+}
 #[test]
 fn a_client_that_sends_the_confirmation_replaces_only_on_that_request() {
     use crate::state::test_support::Fixture;

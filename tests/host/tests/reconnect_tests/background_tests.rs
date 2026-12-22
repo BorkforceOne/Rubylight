@@ -46,7 +46,7 @@ async fn default_background_refusal_preserves_the_host_and_never_uses_an_install
         let refused = launch_app(&h, 0, game).await?;
         assert!(refused.contains("status_code=\"503\""), "{refused}");
         assert!(
-            refused.contains("isolated Windows session")
+            refused.contains("run in the background with Workstation yet")
                 && refused.contains("select Co-op helper")
                 && refused.contains("Background game mode and save")
                 && !refused.contains("<sessionUrl0>"),
@@ -129,7 +129,7 @@ async fn default_background_checks_the_paired_device_again_before_start() -> Res
         );
         let response = launch_app(&h, 0, game).await?;
         let reason = if disable {
-            "device is disabled"
+            "This device is switched off on the PC"
         } else {
             "isolated game audio unavailable"
         };

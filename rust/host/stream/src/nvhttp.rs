@@ -66,6 +66,7 @@ use launch::*;
 pub use launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
 #[cfg(any(test, feature = "test-support"))]
 pub use launch::{keep_background_sound_off_the_pc, start};
+pub(crate) use launch_steps::still_closing;
 use launch_steps::*;
 pub use launch_steps::{
     NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
@@ -108,6 +109,17 @@ impl std::fmt::Display for LaunchFailure {
     }
 }
 impl std::error::Error for LaunchFailure {}
+/// This device has no pairing record (or presents another device's certificate).
+pub(crate) const CLIENT_NOT_PAIRED: &str =
+    "This PC does not know this device. Pair it again, then start the stream.";
+/// This device's pairing record exists but the PC has it switched off.
+pub const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.";
+/// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
+/// certificate is no secret, so this doesn't say that the PC knows it.
+const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
+/// This device is paired and enabled but lacks the permission this launch needs.
+pub const CLIENT_NOT_PERMITTED: &str =
+    "Turn on Launch apps for this device in the Rubylight console, under Devices.";
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
 pub(crate) fn wait_for_teardown(
     sessions: &Mutex<Sessions>,
@@ -177,6 +189,8 @@ fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
             app.generation.clone(),
         )
     })?;
+    // As the devices' app lists have it.
+    let id = h.app_id_now(id);
     let uuid = h
         .apps
         .read()
@@ -198,6 +212,15 @@ fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
         owner,
         generation,
     })
+}
+/// Whether `requested` names the running game, also by an id its app had before: a device can have
+/// an older app list, and joining a game asks its owner whatever the device calls it.
+fn names_game(
+    h: &Shared,
+    requested: u32,
+    game: Option<&butterpollo_session::remote::Game>,
+) -> bool {
+    requested != 0 && game.is_some_and(|game| game.app.id == h.app_id_now(requested))
 }
 fn is_xml10_char(c: char) -> bool {
     matches!(
@@ -237,6 +260,15 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
     )
         .into_response()
 }
+/// Whether the device with this certificate is paired but switched off in the console. Pairing it
+/// again would change nothing: its record is kept as it is.
+fn switched_off(h: &Shared, der: &[u8]) -> bool {
+    let state = h.paired.read().unwrap();
+    state.client_by_certificate(der).is_none()
+        && state
+            .refused_by_certificate(der)
+            .is_some_and(|known| !known.enabled)
+}
 pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Result<Client> {
     if !connection.tls {
         bail!("TLS client authentication required");
@@ -246,17 +278,21 @@ pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Re
         .as_deref()
         .context("client certificate required")?;
     let state = h.paired.read().unwrap();
-    let c = state
-        .client_by_certificate(der)
-        .context("client is not paired or is disabled")?;
+    let Some(c) = state.client_by_certificate(der) else {
+        bail!(match state.refused_by_certificate(der) {
+            Some(known) if !known.enabled => CLIENT_DISABLED,
+            Some(_) => CLIENT_NOT_PERMITTED,
+            None => CLIENT_NOT_PAIRED,
+        });
+    };
     if !c.allows(permission) {
         let permission = match permission {
-            0x0100_0000 => "List applications",
+            0x0100_0000 => "List apps",
             0x0200_0000 => "View streams",
-            0x0400_0000 => "Launch applications",
-            _ => "the requested operation",
+            0x0400_0000 => "Launch apps",
+            _ => "this permission",
         };
-        bail!("client permission denied: enable {permission} for this device in the host console");
+        bail!("Turn on {permission} for this device in the Rubylight console, under Devices.");
     }
     crate::wake::note_client_request(h);
     Ok(as_requested(c.clone(), connection))
@@ -343,7 +379,7 @@ pub fn authenticated_viewer(h: &Shared, connection: &Connection) -> Result<Clien
     let client = authenticated(h, connection, 0)?;
     if client.perm & VIEW == 0 {
         bail!(
-            "client permission denied: enable View streams or Launch applications for this device in the host console"
+            "Turn on View streams or Launch apps for this device in the Rubylight console, under Devices."
         );
     }
     Ok(client)
@@ -448,7 +484,7 @@ async fn applist(
     };
     if !client.allows(1 << 24) {
         // As in Vibepollo: one entry that tells the user what to change.
-        return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Permission denied - enable &quot;List applications&quot; for this device in the host's Web UI</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
+        return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Turn on &quot;List apps&quot; for this device in the Rubylight console</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
     }
     h.request_codec_probe();
     h.wait_for_startup_codecs(STARTUP_CODEC_WAIT).await;

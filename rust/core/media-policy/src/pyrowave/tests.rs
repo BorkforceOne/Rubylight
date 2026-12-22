@@ -553,6 +553,43 @@ fn critical_and_adaptive_parity_obey_wire_and_block_limits() {
     );
 }
 #[test]
+fn streamed_detail_sample_matches_framed_decisions_and_checks_the_tail() {
+    let mut raw = DetailFec::new(120_000);
+    let mut framed = DetailFec::new(120_000);
+    let mut now = Instant::now();
+    let mut active = false;
+    for i in 0..60 {
+        now += Duration::from_millis(20);
+        let mut bytes = frame(&(0..1024).map(|index| (index, 20)).collect::<Vec<_>>());
+        for packet in bytes[8..].as_chunks_mut::<20>().0 {
+            packet[8] = i.min(20);
+        }
+        let list = records(&bytes).unwrap();
+        if i == 12 {
+            // Even a moving picture with a different sample mask needs full validation.
+            bytes[4..8].copy_from_slice(&513u32.to_le_bytes());
+            assert!(raw.observe(&bytes, None, now, 800_000).is_err());
+            assert!(framed.observe(&bytes, None, now, 800_000).is_err());
+            continue;
+        }
+        if i == 15 {
+            bytes.truncate(bytes.len() - 4);
+            assert!(raw.observe(&bytes, None, now, 800_000).is_err());
+            assert!(framed.observe(&bytes, None, now, 800_000).is_err());
+            continue;
+        }
+        let result = raw.observe(&bytes, None, now, 800_000).unwrap();
+        let expected = framed.observe(&bytes, Some(&list), now, 800_000).unwrap();
+        assert_eq!(result, expected);
+        active |= result.0 > 0;
+    }
+    assert!(
+        active,
+        "a stationary picture eventually receives detail FEC"
+    );
+}
+
+#[test]
 fn detail_fec_matches_pre_pipeline_decisions() {
     let mut controller = DetailFec::new(120_000);
     let start = Instant::now();

@@ -17,30 +17,26 @@
     justify-items: center;
     text-align: center;
     gap: var(--space-2);
-    padding: var(--space-6) var(--space-5);
+    padding: var(--space-7) var(--space-5);
     color: var(--muted);
   }
-  /* The icon sits in a soft well sized to the block, a step above the title. */
   .icon {
     display: grid;
     place-items: center;
-    width: 56px;
-    height: 56px;
-    margin-bottom: var(--space-2);
-    border-radius: var(--radius-lg);
-    background: var(--sunken);
-    border: 1px solid var(--line);
-    color: var(--ink-2);
+    margin-bottom: var(--space-1);
+    color: var(--muted);
   }
   h3 {
     color: var(--ink);
-    font-size: var(--text-md);
+    font-size: var(--text-lg);
+    text-wrap: balance;
   }
   .body {
     max-width: 52ch;
     font-size: var(--text-sm);
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-4);
     justify-items: center;
+    text-wrap: pretty;
   }
 </style>

@@ -37,6 +37,26 @@ impl Obu<'_> {
         self.header.len() + leb128_len(self.payload.len() as u64) + self.payload.len()
     }
 
+    /// The original bytes can be written verbatim when the size is present and
+    /// uses the shortest LEB128 representation. Both slices come from `obus(data)`.
+    pub(super) fn sized_range(&self, data: &[u8]) -> Option<std::ops::Range<usize>> {
+        let start = self
+            .header
+            .as_ptr()
+            .addr()
+            .checked_sub(data.as_ptr().addr())?;
+        let end = self
+            .payload
+            .as_ptr()
+            .addr()
+            .checked_sub(data.as_ptr().addr())?
+            .checked_add(self.payload.len())?;
+        (self.header.first()? & 2 != 0
+            && end <= data.len()
+            && end.checked_sub(start)? == self.sized_len())
+        .then_some(start..end)
+    }
+
     /// Streams the OBU with `obu_has_size_field` set directly into `out`.
     pub fn write_sized_to<W: std::io::Write>(&self, out: &mut W) -> std::io::Result<()> {
         if let Some((&first, extension)) = self.header.split_first() {

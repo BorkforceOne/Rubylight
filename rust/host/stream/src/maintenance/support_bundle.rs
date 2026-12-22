@@ -37,7 +37,7 @@ pub fn bundle(h: &Shared, include_dump: bool) -> Result<PathBuf> {
     bundle_with_dump(h, || include_dump.then(|| newest_dump(h)).flatten())
 }
 
-/// Every name of a user, the PC, a paired device or an app the logs may hold.
+/// Every name of a user, the PC, a web address of the user's, a device or an app the logs may hold.
 fn redactor(h: &Host) -> Redactor {
     let mut redactor = Redactor::new();
     if let Some(name) = std::env::var_os("USERNAME") {
@@ -60,12 +60,32 @@ fn redactor(h: &Host) -> Redactor {
     if let Some(name) = butterpollo_win_io::net::host_name() {
         redactor.pc(&name);
     }
-    redactor.pc(&crate::network::host_name(&h.config.read().unwrap()));
+    let config = h.config.read().unwrap().clone();
+    redactor.pc(&crate::network::host_name(&config));
+    // The console's own address behind a proxy, and the receivers the webhook lines name.
+    let hooks = butterpollo_session::webhook::parse_webhooks_allow_empty_secrets(
+        config.get("webhooks", "[]"),
+    )
+    .unwrap_or_default();
+    let addresses = config.list("csrf_allowed_origins");
+    for address in addresses.iter().chain(hooks.iter().map(|hook| &hook.url)) {
+        if let Ok(address) = url::Url::parse(address)
+            && let Some(url::Host::Domain(name)) = address.host()
+            && name != "localhost"
+        {
+            redactor.host(name);
+        }
+    }
     for client in &h.paired.read().unwrap().clients {
         redactor.device(&client.name);
     }
     for app in h.apps.read().unwrap().iter() {
         redactor.app(&app.name);
+    }
+    // The logs reach further back than the lists: a device or a game removed since.
+    for stream in h.session_history.entries() {
+        redactor.device(&stream.device_name);
+        redactor.app(&stream.app);
     }
     redactor
 }
@@ -170,6 +190,14 @@ pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) 
             butterpollo_session::logfile::RotatingFile::rotated(&host_log, 1),
         ),
         ("logs/service.log", h.directory.join("logs/service.log")),
+        // Setup leaves these here itself (`rust/setup/src/log.rs`): the host, which may run as
+        // SYSTEM, never looks for logs in a %TEMP% that others can write to.
+        ("logs/setup.log", h.directory.join("logs/setup.log")),
+        ("logs/setup.log.1", h.directory.join("logs/setup.log.1")),
+        (
+            "logs/driver-repair.log",
+            h.directory.join("logs/driver-repair.log"),
+        ),
         ("crashes/panic.txt", h.directory.join("crashes/panic.txt")),
     ] {
         if source.is_file() {
@@ -196,7 +224,7 @@ pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) 
     let diagnostics = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "platform": "windows",
-        "redacted": "IP and MAC addresses, user names and folders, the PC's and devices' names, game titles and secrets are replaced by marks such as [lan-ip], [ip], [mac], [user], [pc], [device-1], [app-1] and [redacted].",
+        "redacted": "IP and MAC addresses, user names and folders, the PC's and devices' names, game titles, the host names of your own web addresses and secrets are replaced by marks such as [lan-ip], [ip], [mac], [user], [pc], [host], [device-1], [app-1] and [redacted].",
         "crash_dump_included": dump.is_some(),
         "config": values,
         "codecs": h.codecs.load(std::sync::atomic::Ordering::Acquire),
@@ -248,7 +276,7 @@ mod tests {
         std::fs::create_dir(&logs).unwrap();
         std::fs::write(
             logs.join("butterpollo.log"),
-            "2026-11-26T10:00:00.000000Z  INFO butterpollo::nvhttp: launch client=\"Parity device\" peer=192.168.4.20:50123 app=\"Secret Game Title\" mac=AA:BB:CC:DD:EE:FF wan=203.0.113.9 path=C:\\Users\\someone\\Games pin=4821 codec=hevc driver=32.0.12033.1030 elapsed_ms=12 code=\"video_encoder\"\n",
+            "2026-11-26T10:00:00.000000Z  INFO butterpollo::nvhttp: launch client=\"Parity device\" peer=192.168.1.20:50123 app=\"Secret Game Title\" mac=AA:BB:CC:DD:EE:FF wan=203.0.113.9 path=C:\\Users\\someone\\Games pin=4821 codec=hevc driver=32.0.12033.1030 elapsed_ms=12 code=\"video_encoder\"\n",
         )
         .unwrap();
         std::fs::write(logs.join("service.log"), "service log fixture\n").unwrap();
@@ -287,7 +315,7 @@ mod tests {
         let everything: String = entries.iter().map(|(_, text)| text.as_str()).collect();
         for leaked in [
             "Parity device",
-            "192.168.4.20",
+            "192.168.1.20",
             "Secret Game Title",
             "AA:BB:CC:DD:EE:FF",
             "203.0.113.9",
@@ -318,6 +346,78 @@ mod tests {
         assert_eq!(diagnostics["config"]["server_cmd"], "[redacted]");
         assert_eq!(manifest(&f.host, false)["include_dump"], false);
         let _ = dump;
+    }
+
+    #[test]
+    fn the_users_own_web_addresses_leave_the_bundle() {
+        let (f, _) = fixture();
+        std::fs::write(
+            f.host.directory.join("logs/butterpollo.log"),
+            "2026-11-26T10:00:00Z  WARN butterpollo_stream::webhooks: webhook delivery failed hook=https://Home.alice.example:8123 event=\"app.started\"\n",
+        )
+        .unwrap();
+        *f.host.config.write().unwrap() = butterpollo_config::config::Config::parse(
+            "csrf_allowed_origins=[\"https://console.alice.example\",\"https://localhost:8443\"]\nwebhooks=[{\"url\":\"https://home.alice.example:8123/api/hook\",\"events\":[\"app.started\"]}]",
+        )
+        .unwrap();
+        let entries = entries(&bundle(&f.host, false).unwrap());
+        let everything: String = entries.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(!everything.to_lowercase().contains("alice"), "{everything}");
+        assert!(entries[0].1.contains("hook=https://[host]:8123 event="));
+        let diagnostics: Value = serde_json::from_str(&entries.last().unwrap().1).unwrap();
+        assert_eq!(
+            diagnostics["config"]["csrf_allowed_origins"],
+            "[\"https://[host]\",\"https://localhost:8443\"]"
+        );
+    }
+
+    #[test]
+    fn a_device_and_a_game_removed_since_leave_the_bundle() {
+        let (f, _) = fixture();
+        std::fs::write(
+            f.host.directory.join("logs/butterpollo.log"),
+            "2026-11-26T10:00:00Z  INFO butterpollo::nvhttp: launch client=Old Tablet app=Removed Game codec=hevc\n",
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        f.host
+            .session_history
+            .push(butterpollo_session::session_history::Entry {
+                id: "ended".into(),
+                device_name: "Old Tablet".into(),
+                app: "Removed Game".into(),
+                ended_unix_ms: now,
+                ..Default::default()
+            });
+        let log = &entries(&bundle(&f.host, false).unwrap())[0].1;
+        assert!(
+            log.contains("client=[device-2] app=[app-2] codec=hevc"),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn setups_logs_come_redacted() {
+        let (f, _) = fixture();
+        let logs = f.host.directory.join("logs");
+        std::fs::write(
+            logs.join("setup.log"),
+            "[   1.250] error: Update failed; the previous version was restored. C:\\\\Users\\\\someone\\\\Rubylight 192.168.1.20 \"nucleus-user\\S-1-5-21-1111111111-2222222222-3333333333-1001\"\n",
+        )
+        .unwrap();
+        std::fs::write(logs.join("setup.log.1"), "[   0.000] exit code 3010\n").unwrap();
+        std::fs::write(logs.join("driver-repair.log"), "[   0.000] pnputil 5\n").unwrap();
+        let entries = entries(&bundle(&f.host, false).unwrap());
+        let text = |name: &str| &entries.iter().find(|(n, _)| n == name).unwrap().1;
+        assert!(text("logs/setup.log").contains("the previous version was restored"));
+        for leaked in ["someone", "192.168.1.20", "1111111111"] {
+            assert!(!text("logs/setup.log").contains(leaked), "{leaked} leaked");
+        }
+        assert!(text("logs/setup.log.1").contains("exit code 3010"));
+        assert!(text("logs/driver-repair.log").contains("pnputil 5"));
     }
 
     #[test]

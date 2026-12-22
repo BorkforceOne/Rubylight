@@ -500,6 +500,7 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
         !matches!(otp_res, PairResult::Paired { .. }),
         "bogus OTP (no active OTP) must never pair: {otp_res:?}"
     );
+    let offer = h.h.paired.read().unwrap().offer(None);
     h.h.otp.lock().unwrap().qr = Some(butterpollo_stream::state::OneTimePin {
         pin: "7777".into(),
         passphrase: "correct-passphrase".into(),
@@ -507,6 +508,7 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
         created: std::time::Instant::now(),
         misses: Default::default(),
         permission: None,
+        offer,
     });
     let info_otp2 = info.clone();
     let client_otp2 = HostClient::new("127.0.0.1", h.ports.http, identity.clone())?

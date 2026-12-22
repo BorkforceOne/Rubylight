@@ -184,6 +184,37 @@ test('every page that shows a stream crops the padding and maps the pointer to t
   }
 });
 
+test('CachedRect skips cursor mutations but notices transforms, removed styles and class changes', () => {
+  const original = globalThis.MutationObserver;
+  let changed;
+  globalThis.MutationObserver = class {
+    constructor(callback) { changed = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  let reads = 0;
+  const el = { style: [], getBoundingClientRect() { return { left: ++reads, top: 0, width: 10, height: 10 }; } };
+  const cache = new input.CachedRect();
+  try {
+    cache.setElement(el);
+    assert.equal(cache.read().left, 1);
+    el.style = ['cursor'];
+    changed([{ attributeName: 'style' }]);
+    assert.equal(cache.read().left, 1);
+    el.style.push('transform');
+    changed([{ attributeName: 'style' }]);
+    assert.equal(cache.read().left, 2);
+    el.style = ['cursor'];
+    changed([{ attributeName: 'style' }]);
+    assert.equal(cache.read().left, 3);
+    changed([{ attributeName: 'class' }]);
+    assert.equal(cache.read().left, 4);
+  } finally {
+    cache.disconnect();
+    globalThis.MutationObserver = original;
+  }
+});
+
 test('CachedRect reuses measured bounds across reads and invalidates on resize, scroll, and fullscreenchange', () => {
   const listeners = new Map();
   const docListeners = new Map();
@@ -1008,7 +1039,7 @@ test('all three stream pages wire createSurfaceInput, pointer lock, cursor suppr
   const guestSrc = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
   assert.match(guestSrc, /\{#if typing && canPointerLock\}/, 'Guest.svelte gates Lock mouse button on typing permission');
   assert.match(guestSrc, /canLock:\s*\(\)\s*=>\s*typing/, 'Guest.svelte guards togglePointerLock on typing');
-  assert.match(guestSrc, /overlayCursor && phase === 'streaming' && !pointerLocked/, 'Guest.svelte suppresses overlay cursor while locked');
+  assert.match(guestSrc, /overlayCursor && phase === 'streaming' && \(pointerLocked \|\| !typing \|\| !surfaceFocused\)/, 'Guest.svelte draws the overlay cursor while locked');
   assert.match(guestSrc, /function stagePointerMove[\s\S]*?if \(pointerLocked\) return;/, 'Guest.svelte keeps floating bar hidden while locked');
   const stoppedBody = guestSrc.slice(guestSrc.indexOf('function stopped()'), guestSrc.indexOf('function over('));
   assert.match(stoppedBody, /exitPointerLock\(\);/, 'Guest.svelte exits pointer lock on stop/leave');

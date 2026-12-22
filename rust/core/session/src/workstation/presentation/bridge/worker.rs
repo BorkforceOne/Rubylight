@@ -71,6 +71,8 @@ struct Active<P, S: WindowSource> {
     port: P,
     key: [u8; 16],
     sequence: u64,
+    // The host waits for the reply to this sequence and has received none of it.
+    unanswered: bool,
     last: Option<Instant>,
     last_picture: Option<u64>,
     activity: Instant,
@@ -95,6 +97,7 @@ where
                 port,
                 key: binding.key(),
                 sequence: 0,
+                unanswered: false,
                 last: None,
                 last_picture: None,
                 activity: Instant::now(),
@@ -157,7 +160,10 @@ where
         let active = self.active.as_mut().ok_or(ProviderError::Unavailable)?;
         let result = active.pump();
         if result.is_err() {
-            self.active = None;
+            self.released = self.active.take().and_then(Active::end);
+            if self.released.is_some() {
+                return Ok(true);
+            }
         }
         result
     }
@@ -169,6 +175,28 @@ impl<P: Port, S: WindowSource> Active<P, S>
 where
     S::Encoded: AsRef<[u8]>,
 {
+    /// The window ended, usually because it was closed or resized. A waiting host
+    /// can keep its other windows only if it knows that input was released here, so
+    /// answer its request with exactly that. Stay silent whenever it isn't certain.
+    /// Silence makes the host fence the whole session.
+    fn end(mut self) -> Option<Released<P>> {
+        if !self.unanswered {
+            return None;
+        }
+        let stream = self.input.take()?.interrupt().ok()?;
+        let deadline = Instant::now() + WAIT;
+        let reply = encode(self.key, self.sequence, Reply::InputReleased { stream }).ok()?;
+        send(&mut self.port, &reply, deadline).ok()?;
+        // Keep the pipe until the host has read the reply and closed its end.
+        Some(Released {
+            port: self.port,
+            key: self.key,
+            sequence: self.sequence,
+            stream,
+            deadline,
+        })
+    }
+
     fn workspace_displays(&mut self) -> Result<&Topology> {
         require(self.application.is_some() && self.format.window().is_some())?;
         let observed = self.source.workspace_displays()?;
@@ -204,14 +232,19 @@ where
             .checked_add(1)
             .ok_or(ProviderError::Unavailable)?;
         let request = decode(self.key, self.sequence, &message)?;
+        self.unanswered = true;
         require(matches!(request, Request::Describe {}) == (self.sequence == 1))?;
         // A Check request is itself the read-only full check: verify any pinned
         // workspace topology and the source once before replying, instead of
         // bracketing that no-op with a second duplicate pre/post pair.
         let check_only = matches!(request, Request::Check {});
         let poll_request = matches!(request, Request::Poll { .. });
-        let checks_workspace_after =
-            matches!(request, Request::Encode { .. } | Request::Poll { .. });
+        // SendInput acknowledges both the exact target and the post-delivery
+        // workspace/source check, including when a refusal closed the route.
+        let checks_workspace_after = matches!(
+            request,
+            Request::Encode { .. } | Request::Poll { .. } | Request::SendInput { .. }
+        );
         if !check_only {
             if poll_request {
                 self.verify_workspace()?;
@@ -243,6 +276,7 @@ where
                     length,
                     age_ns,
                 };
+                self.unanswered = false;
                 send(
                     &mut self.port,
                     &encode(self.key, self.sequence, reply)?,
@@ -398,6 +432,7 @@ where
             self.source.recheck()?;
         }
         let deadline = Instant::now() + WAIT;
+        self.unanswered = false;
         send(
             &mut self.port,
             &encode(self.key, self.sequence, reply)?,
@@ -458,6 +493,124 @@ mod tests {
         }
         fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
             Ok(self.request.take())
+        }
+    }
+
+    #[test]
+    fn input_acknowledgement_requires_post_delivery_topology_and_source() {
+        use super::super::{
+            ApprovalScope, Selection,
+            tests::{counting_stream, counting_topology},
+        };
+        use crate::workstation::presentation::feed::{
+            InputTarget, TargetPin,
+            input::{Endpoint, Event},
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        struct Sink(Arc<AtomicBool>);
+        impl Endpoint for Sink {
+            fn recheck_input(&mut self) -> Result<bool> {
+                Ok(true)
+            }
+            fn deliver(&mut self, _: Event) -> Result<bool> {
+                self.0.store(true, Ordering::SeqCst);
+                Ok(true)
+            }
+        }
+        struct Source {
+            delivered: Arc<AtomicBool>,
+            fault: &'static str,
+        }
+        impl WindowSource for Source {
+            type Image = ();
+            type Encoded = Vec<u8>;
+            fn stream_format(&self) -> Result<StreamFormat> {
+                Ok(counting_stream(true))
+            }
+            fn recheck(&mut self) -> Result<()> {
+                require(self.fault != "source" || !self.delivered.load(Ordering::SeqCst))
+            }
+            fn workspace_displays(&mut self) -> Result<Topology> {
+                Ok(counting_topology(i32::from(
+                    self.fault == "topology" && self.delivered.load(Ordering::SeqCst),
+                )))
+            }
+            fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>> {
+                Ok(Some(Box::new(Sink(self.delivered.clone()))))
+            }
+            fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
+                Ok(Some(Box::new(|_| true)))
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+                unreachable!()
+            }
+            fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+            fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+        }
+        for fault in ["none", "topology", "source"] {
+            let delivered = Arc::new(AtomicBool::new(false));
+            let binding = Binding::new(
+                5,
+                Selection::new(5, ApprovalScope([9; 16]))
+                    .unwrap()
+                    .for_application(42.try_into().unwrap()),
+                [64; 16],
+            )
+            .unwrap();
+            let key = binding.key();
+            let mut worker = Worker::new(
+                Pipe::default(),
+                binding,
+                Source {
+                    delivered: delivered.clone(),
+                    fault,
+                },
+            )
+            .unwrap();
+            let active = worker.active.as_mut().unwrap();
+            active.sequence = 4;
+            active.last_picture = Some(3);
+            active.workspace_displays().unwrap();
+            active.input = super::super::input::Route::open(4, &mut active.source).unwrap();
+            active.port.request = Some(
+                encode(
+                    key,
+                    5,
+                    Request::SendInput {
+                        stream: 4,
+                        image: 3,
+                        event: Event::Move { x: 2, y: 3 }.encode().unwrap(),
+                    },
+                )
+                .unwrap(),
+            );
+            assert!(worker.pump().unwrap());
+            assert!(delivered.load(Ordering::SeqCst));
+            if fault == "none" {
+                let reply = worker.active.unwrap().port.reply.unwrap();
+                assert!(matches!(
+                    decode::<Reply>(key, 5, &reply),
+                    Ok(Reply::InputResult {
+                        stream: 4,
+                        delivered: true
+                    })
+                ));
+            } else {
+                // No delivery result, only the release of this stream.
+                assert!(worker.active.is_none());
+                let reply = worker.released.unwrap().port.reply.unwrap();
+                assert!(matches!(
+                    decode::<Reply>(key, 5, &reply),
+                    Ok(Reply::InputReleased { stream: 4 })
+                ));
+            }
         }
     }
 

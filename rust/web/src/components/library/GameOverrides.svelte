@@ -36,7 +36,7 @@
 
 <div class="overrides">
   <div class="intro">
-    <p>Changes apply only to this game. <a href="/settings" use:link>Blanket host defaults</a> apply unless a game or device sets its own value.</p>
+    <p>Changes apply only to this game. Your <a href="/settings" use:link>default settings</a> apply unless a game or device sets its own value.</p>
     {#if overrides.count || draft.gameOverrideInvalid}
       <Button size="sm" onclick={reset}>Reset game overrides</Button>
     {/if}
@@ -60,7 +60,6 @@
   {/each}
   {#key `${draft.resetCount}-${resets}`}
     <OverrideCascadeCards
-      compact
       id="{uid}-game"
       layers={[{ id: 'app', name: 'This game', values: config }, { id: 'host', name: 'Host', values: host }]}
       {skip}
@@ -82,7 +81,6 @@
     gap: var(--space-3);
   }
   .intro p { color: var(--ink-2); max-width: 68ch; }
-  a { color: var(--accent-text); }
   .preset { font-weight: var(--weight-semibold); }
   .select { max-width: 100%; width: min(100%, 20rem); font-weight: var(--weight-regular); }
 </style>

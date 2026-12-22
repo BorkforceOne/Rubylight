@@ -46,7 +46,7 @@ fn sign_in(f: &Fixture) -> SignIn {
     }
 }
 
-fn configure(f: &Fixture, settings: Value) {
+pub(super) fn configure(f: &Fixture, settings: Value) {
     f.host
         .config
         .write()

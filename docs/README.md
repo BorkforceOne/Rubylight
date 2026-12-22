@@ -26,7 +26,7 @@ Start with the [everyday use guide](everyday-use.md). **Home** shows live stream
 
 | I want to | Read |
 | --- | --- |
-| Find my way around the console and Blanket defaults | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
+| Find my way around the console and its settings | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
 | Stream isolated Windows apps or manage Work permissions | [Workstation Mode](workstation-mode.md) · [Workstations in the console](everyday-use.md#workstations) |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
 | Sync per-game profiles, library metadata and covers across Nightjar devices | [Games and apps](everyday-use.md#games-and-apps) · [Host Hub Sync](native-api.md#host-hub-sync-hubsync) |
@@ -51,7 +51,7 @@ Streaming from outside your home. Start with the [play anywhere guide](play-anyw
 | Play away from home with the least setup | [Tailscale or another VPN](play-anywhere.md#tailscale-or-another-vpn) |
 | Reach the PC without a VPN | [Automatic port forwarding](play-anywhere.md#automatic-port-forwarding) · [Play over the internet](play-anywhere.md#play-over-the-internet) |
 | Understand how a device finds the PC over the internet | [Play over the internet: how it works](internet-play.md) |
-| Wake the sleeping PC while I am away | [Wake the PC from away](play-anywhere.md#wake-the-pc-from-away) · [Away wake relay](internet-play.md#away-wake-relay) |
+| Wake the sleeping PC while I am away | [Wake the PC from away](play-anywhere.md#wake-the-pc-from-away) · [Remote wake relay](internet-play.md#away-wake-relay) |
 | Keep a phone's stream when it leaves Wi-Fi | [Roaming](configuration.md#roaming) |
 | Fix a device that cannot connect from outside | [Clients outside your network cannot connect](troubleshooting.md#clients-outside-your-network-cannot-connect) |
 

@@ -485,6 +485,7 @@ fn failed_virtual_mouse_press_stops_batch_without_sticking_trailing_keys() {
                     flags: 0,
                     counted: true,
                     repeat: None,
+                    virtual_key: None,
                 }),
             ));
         } else {

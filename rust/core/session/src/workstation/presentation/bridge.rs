@@ -24,7 +24,10 @@ use crate::workstation::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -348,6 +351,11 @@ enum Reply {
     InputClosed {
         stream: u64,
     },
+    /// Answers any request after the window is gone or changed. The worker has
+    /// released exactly this input stream and serves nothing else on this pipe.
+    InputReleased {
+        stream: u64,
+    },
     TargetObserved {
         image: u64,
         observation: TargetObservation,
@@ -432,6 +440,12 @@ struct Exchange<P> {
     pending: Option<u64>,
     captured: Option<u64>,
     last_picture: Option<u64>,
+    // Consumed once after the exact authenticated SendInput reply. Any
+    // intervening request forces a separate source check.
+    input_checked: bool,
+    // The input stream the worker released when its window ended, or zero.
+    // Outlives this exchange, which every failure drops.
+    released: Arc<AtomicU64>,
 }
 
 impl<P: Port> Exchange<P> {
@@ -473,6 +487,7 @@ impl<P: Port> Exchange<P> {
     }
 
     fn call(&mut self, request: Request, deadline: Instant) -> Result<Reply> {
+        self.input_checked = false;
         self.sequence = self
             .sequence
             .checked_add(1)
@@ -483,7 +498,14 @@ impl<P: Port> Exchange<P> {
             deadline,
         )?;
         let bytes = receive(&mut self.port, deadline)?;
-        decode(self.key, self.sequence, &bytes)
+        let reply = decode(self.key, self.sequence, &bytes)?;
+        if let Reply::InputReleased { stream } = reply {
+            // The window has ended, so the request fails like any other. Only the
+            // endpoint of exactly this stream may take it as a confirmed release.
+            self.released.store(stream, Ordering::Release);
+            return Err(ProviderError::Unavailable);
+        }
+        Ok(reply)
     }
 
     fn output(&mut self, request: Request, expected: u64) -> Result<Output<AccessUnit>> {
@@ -631,6 +653,16 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
         exchange(&self.exchange, Exchange::recheck)
     }
 
+    fn recheck_after_input(&mut self) -> Result<()> {
+        exchange(&self.exchange, |worker| {
+            if std::mem::take(&mut worker.input_checked) {
+                Ok(())
+            } else {
+                worker.recheck()
+            }
+        })
+    }
+
     fn refresh_capture(&mut self) -> Result<()> {
         exchange(&self.exchange, |worker| {
             require(worker.pending.is_none())?;
@@ -713,6 +745,8 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         pending: None,
         captured: None,
         last_picture: None,
+        input_checked: false,
+        released: Arc::default(),
     };
     let Reply::Format {
         rate_millihz,

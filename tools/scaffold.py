@@ -168,9 +168,9 @@ mod tests {{
 # ---- 2. Native API v1 endpoint generator ----
 
 PERM_EXPRS = {
-    'list': ('LIST', 'require(&client, LIST, "List applications")?;', 'LIST'),
+    'list': ('LIST', 'require(&client, LIST, "List apps")?;', 'LIST'),
     'view': ('VIEW', 'require(&client, VIEW, "View streams")?;', 'VIEW_BIT'),
-    'launch': ('LAUNCH', 'require(&client, LAUNCH, "Launch applications")?;', 'LAUNCH'),
+    'launch': ('LAUNCH', 'require(&client, LAUNCH, "Launch apps")?;', 'LAUNCH'),
     'host_control': ('LIST', 'require_host_control(&client)?;', 'LIST'),
 }
 

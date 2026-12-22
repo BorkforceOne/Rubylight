@@ -37,6 +37,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The compiled-dependency caches' name. Fixed, not a hash of client/protocol/Cargo.toml: rust-cache
+  # restores by this prefix, so hashing the file threw every cache away on a branch that touched it
+  # (564 crates compiled instead of 33). Cargo itself rebuilds what a manifest, profile or lock file
+  # change affects. The value is the name main's caches had when it became fixed. Change it to start over.
+  DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
+
 jobs:
   ios-device:
     name: iOS device on xcode-27
@@ -68,7 +75,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ios-device-${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ios-device-${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Static media libraries built by ios-deps.sh (SDL3, Opus, libde265, dav1d, decode-only FFmpeg)
       # for iphoneos, restored and saved apart so later packaging/verification failures keep a warm cache.
@@ -76,7 +83,7 @@ jobs:
         id: media-cache
         with:
           path: client/protocol/target/ios-native/iphoneos-*/prefix
-          key: ios-media-device-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-highlight-shoulder.patch', 'client/protocol/vendor/sdl3-src/patches/metal-sharp-downscale.patch') }}
+          key: ios-media-device-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-highlight-shoulder.patch', 'client/protocol/vendor/sdl3-src/patches/metal-sharp-downscale.patch', 'client/protocol/vendor/sdl3-src/patches/ios-display-rest.patch') }}
       - name: Build static iOS device media libraries
         if: steps.media-cache.outputs.cache-hit != 'true'
         run: bash desktop-media/ios-deps.sh "$PWD/target/ios-native" iphoneos arm64
@@ -139,7 +146,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ios-simulator-${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ios-simulator-${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Static media libraries built by ios-deps.sh (SDL3, Opus, libde265, dav1d, decode-only FFmpeg)
       # for iphonesimulator, restored and saved apart so later build/smoke failures keep a warm cache.
@@ -147,7 +154,7 @@ jobs:
         id: media-cache
         with:
           path: client/protocol/target/ios-native/iphonesimulator-*/prefix
-          key: ios-media-simulator-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-highlight-shoulder.patch', 'client/protocol/vendor/sdl3-src/patches/metal-sharp-downscale.patch') }}
+          key: ios-media-simulator-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-highlight-shoulder.patch', 'client/protocol/vendor/sdl3-src/patches/metal-sharp-downscale.patch', 'client/protocol/vendor/sdl3-src/patches/ios-display-rest.patch') }}
       - name: Build static iOS Simulator media libraries
         if: steps.media-cache.outputs.cache-hit != 'true'
         run: bash desktop-media/ios-deps.sh "$PWD/target/ios-native" iphonesimulator "$SIM_ARCH"
@@ -203,7 +210,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: tvos-${{ hashFiles('client/protocol/Cargo.toml') }}
+          # Downloads only. -Zbuild-std compiles the standard library in every run, and Cargo then
+          # rebuilds all that links it: the 210 MB of cached objects were never used.
+          key: tvos-crates-${{ env.DEPENDENCY_CACHE }}
+          cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: media-cache

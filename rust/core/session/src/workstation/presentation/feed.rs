@@ -100,6 +100,11 @@ pub trait WindowSource {
         Err(ProviderError::Unavailable)
     }
     fn recheck(&mut self) -> Result<(), ProviderError>;
+    /// Revalidate the source immediately after endpoint delivery. A remote
+    /// source may consume a full check from that same acknowledged operation.
+    fn recheck_after_input(&mut self) -> Result<(), ProviderError> {
+        self.recheck()
+    }
     fn observe_target(&mut self, _target: InputTarget) -> Result<TargetObservation, ProviderError> {
         Ok(TargetObservation::Unconfirmed)
     }
@@ -107,6 +112,17 @@ pub trait WindowSource {
     /// key or button. Workers without this guard must refuse input.
     fn pin_target(&mut self, _target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
         Ok(None)
+    }
+    /// Observe the event's target and acquire its continuity guard. A source
+    /// whose pin operation itself observes focus can do both in one call.
+    fn observe_and_pin_target(
+        &mut self,
+        target: InputTarget,
+    ) -> Result<Option<TargetPin>, ProviderError> {
+        if self.observe_target(target)? != TargetObservation::Matched {
+            return Ok(None);
+        }
+        self.pin_target(target)
     }
     fn application_id(&self) -> Option<u64> {
         None
@@ -864,6 +880,89 @@ mod tests {
         fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
             Ok(Output::Pending)
         }
+    }
+
+    #[test]
+    fn a_fast_retry_keeps_the_poll_rhythm_and_a_slow_one_never_leaves_a_past_deadline() {
+        let now = Instant::now();
+        let after = |us| now + Duration::from_micros(us);
+        for (done, due) in [
+            (0, 1_000),
+            (300, 1_000),
+            (999, 1_000),
+            (1_000, 2_000),
+            (2_500, 3_500),
+        ] {
+            assert_eq!(pacing::retry_due(now, after(done)), Some(after(due)));
+        }
+        // The caller's logical clock may run ahead of the real one.
+        assert_eq!(pacing::retry_due(after(5_000), now), Some(after(6_000)));
+    }
+
+    #[test]
+    fn pending_retry_waits_a_full_interval_after_a_slow_poll() {
+        struct SlowPoll {
+            completed: Option<Instant>,
+        }
+        impl WindowSource for SlowPoll {
+            type Image = ();
+            type Encoded = ();
+
+            fn recheck(&mut self) -> Result<(), ProviderError> {
+                Ok(())
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, ())>, ProviderError> {
+                Ok(Some((Instant::now(), ())))
+            }
+            fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<()>, ProviderError> {
+                Ok(Output::Pending)
+            }
+            fn poll(&mut self) -> Result<Output<()>, ProviderError> {
+                std::thread::sleep(Duration::from_millis(2));
+                self.completed = Some(Instant::now());
+                Ok(Output::Pending)
+            }
+        }
+
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = TestHost::start();
+        let surface = Surface::open(&mut host, &owner, pres).unwrap();
+        let mut feed = Feed::paced(surface, SlowPoll { completed: None }, test_video_format());
+        let start = feed.next_tick().unwrap();
+        let interval = Duration::from_millis(1);
+        // Let the capture clock advance while the caller stays at the submission time.
+        std::thread::sleep(interval);
+        let submit = feed.tick(&mut host, start, Default::default()).unwrap();
+        assert_eq!(submit.state, TickState::Encoding);
+        assert_eq!(submit.next_due, start + interval);
+
+        let retry = feed
+            .tick(&mut host, submit.next_due, Default::default())
+            .unwrap();
+        assert_eq!(retry.state, TickState::Encoding);
+        let completed = feed.source.as_ref().unwrap().completed.unwrap();
+        assert!(retry.next_due >= completed + interval);
+        assert!(retry.next_due <= Instant::now() + interval);
+        assert_eq!(feed.next_tick().unwrap(), retry.next_due);
+        let early = feed
+            .tick(
+                &mut host,
+                retry.next_due - Duration::from_nanos(1),
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(early.state, TickState::Waiting);
+        assert_eq!(early.next_due, retry.next_due);
+
+        // A caller advancing logical time must never get a deadline in its past.
+        let ahead = retry.next_due + ENCODE_LIMIT;
+        let later = feed.tick(&mut host, ahead, Default::default()).unwrap();
+        assert_eq!(later.state, TickState::Encoding);
+        assert_eq!(later.next_due, ahead + interval);
     }
 
     #[test]

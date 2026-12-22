@@ -18,6 +18,7 @@ use std::{
 
 mod auth;
 mod codec_probe;
+mod desktop_sound;
 mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
@@ -73,6 +74,9 @@ pub type Sessions = butterpollo_session::session::Sessions<
 pub struct Host {
     #[cfg(any(test, feature = "test-support"))]
     reconnect_fixture: std::sync::OnceLock<Arc<crate::stream::reconnect_harness::Fixture>>,
+    /// How long End session and Close game wait for stand-in streams.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) teardown_wait: Mutex<Option<std::time::Duration>>,
     pub directory: PathBuf,
     pub config_path: PathBuf,
     pub paired_path: PathBuf,
@@ -119,7 +123,7 @@ pub struct Host {
     /// Shared network/port-mapping state for browser guests.
     pub guest_net: Arc<crate::webrtc_bridge::GuestNetworkState>,
     /// Installed WebRTC web-service implementation (`butterpollo_webrtc::WebRtcRuntime`).
-    webrtc_service: Mutex<Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>>>,
+    pub(crate) webrtc_service: Mutex<Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>>>,
     /// Paired devices joining another device's game as guests (`multiclient`).
     pub device_guests: crate::multiclient::DeviceGuests,
     /// Invites to play over the internet (`invites`).
@@ -222,6 +226,11 @@ pub struct Host {
             Instant,
         )>,
     >,
+    /// What still plays on an idle `app_audio` route after a disconnect from Desktop.
+    pub(crate) desktop_sound: Mutex<desktop_sound::DesktopSound>,
+    /// Until when a device that was told to try its launch again in a few seconds may do so
+    /// ([`crate::nvhttp::still_closing`]).
+    pub(crate) retry_until: Mutex<Option<Instant>>,
     /// Each client's game display, kept between its streams while the app runs.
     pub app_display: Mutex<BTreeMap<String, RetainedDisplay>>,
     /// Active primary streams eligible for live monitor switching, keyed by launch ID.

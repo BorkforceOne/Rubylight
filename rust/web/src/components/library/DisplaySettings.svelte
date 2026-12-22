@@ -3,6 +3,7 @@
   import Toggle from '../Toggle.svelte';
   import DisplayLayoutPreview from '../settings/DisplayLayoutPreview.svelte';
   import ChoiceField, { type Choice } from './ChoiceField.svelte';
+  import MonitorField from './MonitorField.svelte';
   import NumberField from './NumberField.svelte';
   import { ALWAYS, type AppDraft, type FlagKey } from './draft.svelte';
 
@@ -116,7 +117,7 @@
       'virtual-display-primary',
       'Make the virtual display primary',
       layoutSet
-        ? 'Not used: Virtual display layout below is set, and its choice decides which screen is primary.'
+        ? 'Not used: Monitor layout while streaming below is set, and its choice decides which screen is primary.'
         : 'The virtual display becomes the main screen beside your monitors, so this app opens on the stream. A device’s or client’s display choice comes first.',
       layoutSet,
     )}
@@ -161,26 +162,10 @@
     />
     {#if layoutSet}
       <div class="layout-preview">
-        <DisplayLayoutPreview
-          value={draft.text('virtual-display-layout').trim()}
-          onchange={(next) => draft.setText('virtual-display-layout', next)}
-        />
+        <DisplayLayoutPreview value={draft.text('virtual-display-layout').trim()} />
       </div>
     {/if}
-    <Field
-      label="Display"
-      id="{uid}-output"
-      hint="Device ID or name of the physical monitor to stream. Leave empty to use the device or host setting."
-    >
-      <input
-        id="{uid}-output"
-        class="input mono"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="Use the host setting"
-        bind:value={() => draft.text('display-output'), (value) => draft.setText('display-output', value)}
-      />
-    </Field>
+    <MonitorField {draft} />
     <ChoiceField
       {draft}
       key="dd-configuration-option"

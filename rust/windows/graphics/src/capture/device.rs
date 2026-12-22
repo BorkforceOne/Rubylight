@@ -553,10 +553,11 @@ mod tests {
         let dxgi: IDXGIDevice1 = gpu.device.cast().expect("IDXGIDevice1");
         // SAFETY: `dxgi` is a live IDXGIDevice1 obtained from `gpu.device`.
         let initial = unsafe { dxgi.GetGPUThreadPriority() }.ok();
-        // If the driver accepts priority 7, `Device::create` already applied it.
+        // If the driver accepts priority 7, `Device::create` already applied it, on AMD only
+        // (#315).
         // SAFETY: `dxgi` is a live IDXGIDevice1 obtained from `gpu.device`.
         if unsafe { dxgi.SetGPUThreadPriority(7) }.is_ok() {
-            assert_eq!(initial, Some(7));
+            assert_eq!(initial == Some(7), gpu.vendor == 0x1002);
         }
     }
 }

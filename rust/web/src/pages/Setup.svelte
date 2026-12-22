@@ -1,6 +1,5 @@
 <script lang="ts">
   import AuthLayout from '../components/AuthLayout.svelte';
-  import SessionDisplay from '../components/overview/SessionDisplay.svelte';
   import Button from '../components/Button.svelte';
   import Field from '../components/Field.svelte';
   import PasswordField from '../components/shell/PasswordField.svelte';
@@ -20,6 +19,8 @@
   let tried = $state(false);
 
   // The button stays a ready primary button; what is missing shows on the field when it is pressed.
+  /** The host takes the first account from this PC only; an address other than localhost may be a phone's. */
+  const local = typeof location === 'undefined' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const problems = $derived({
     username: username.trim() ? '' : 'Enter a username.',
     password: password.length >= 8 ? '' : 'Use at least 8 characters.',
@@ -74,8 +75,7 @@
   }
 </script>
 
-<AuthLayout>
-  {#snippet illustration()}<SessionDisplay idle />{/snippet}
+<AuthLayout art>
   {#if created}
     <header>
       <h1>Account created</h1>
@@ -86,13 +86,9 @@
   {:else}
     <header>
       <h1>Set up Rubylight</h1>
-      <p>Create a console account on this PC. Next, pair a device with Nightjar or Moonlight.</p>
+      <p>Choose a username and password for this PC. Then pair a device and play.</p>
+      {#if !local}<p class="elsewhere">On another device? Open this page on the PC itself: only there can the first account be made.</p>{/if}
     </header>
-    <ol aria-label="Setup steps">
-      <li aria-current="step"><span aria-hidden="true">1</span>Account</li>
-      <li><span aria-hidden="true">2</span>Pair</li>
-      <li><span aria-hidden="true">3</span>Play</li>
-    </ol>
     <form onsubmit={submit} novalidate>
       <Field label="Username" id="new-username" error={usernameError || undefined}>
         <input id="new-username" name="username" class="input" autocomplete="username" autocapitalize="none" spellcheck="false" required readonly={busy}
@@ -108,35 +104,12 @@
 </AuthLayout>
 
 <style>
-  header { display: grid; gap: var(--space-2); }
-  ol, li { display: flex; align-items: center; gap: var(--space-2); }
-  ol { margin: 0; padding: 0; list-style: none; }
-  li { color: var(--muted); font-weight: var(--weight-medium); }
-  li:not(:last-child) { flex: 1; }
-  li:not(:last-child)::after {
-    content: '';
-    flex: 1;
-    height: 1px;
-    background: var(--line-strong);
+  .elsewhere {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
-  li[aria-current] { color: var(--ink); font-weight: var(--weight-semibold); }
-  li span {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
-    color: var(--ink-2);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
+  .input[aria-invalid='true'] {
+    border-color: var(--danger);
   }
-  li[aria-current] span {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-  form :global(.button) { width: 100%; }
-  .input[aria-invalid='true'] { border-color: var(--danger); }
 </style>

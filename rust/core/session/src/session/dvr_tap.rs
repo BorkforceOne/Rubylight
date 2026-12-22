@@ -51,7 +51,7 @@ pub enum TapItem {
     },
     /// One Opus packet.
     Audio {
-        bytes: Vec<u8>,
+        bytes: Arc<[u8]>,
         /// When its samples were captured.
         at: Instant,
         /// The stream's 48 kHz sample position of the packet.
@@ -187,7 +187,7 @@ impl DvrTap {
     pub fn audio(&self, packet: &[u8], at: Instant, position: u64, interleaved: usize) {
         if self.is_armed() {
             let _ = self.send(TapItem::Audio {
-                bytes: packet.to_vec(),
+                bytes: Arc::from(packet),
                 at,
                 position,
                 interleaved: interleaved as u32,

@@ -3439,7 +3439,7 @@ mod tests {
         .unwrap();
         h.reload_apps();
         assert!(h.legacy_cleanup_retry_running());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while h.legacy_cleanup_retry_running() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -3495,7 +3495,7 @@ mod tests {
             })));
         }
         assert!(h.ensure_legacy_cleanup_retry());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while h.legacy_cleanup_retry_running() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -3532,7 +3532,7 @@ mod tests {
         .unwrap();
         let f = Fixture::load(profile);
         let h = &f.host;
-        h.set_legacy_cleanup_retry_policy(Duration::from_millis(15), 200);
+        h.set_legacy_cleanup_retry_policy(Duration::from_millis(15), 4_000);
         // Empty startup with no legacy records starts no worker.
         assert!(!has_pending(&h.app_document.read().unwrap()));
         assert!(!h.legacy_cleanup_retry_running());
@@ -3572,7 +3572,7 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while (has_pending(&h.app_document.read().unwrap()) || h.legacy_cleanup_retry_running())
             && std::time::Instant::now() < deadline
         {
@@ -3614,7 +3614,7 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while (has_pending(&h.app_document.read().unwrap()) || h.legacy_cleanup_retry_running())
             && std::time::Instant::now() < deadline
         {

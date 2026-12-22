@@ -1,4 +1,4 @@
-//! Shared slot, backlog accounting, and block-pool recycling between the encode loop,
+//! Shared slot, backlog accounting, and slab recycling between the encode loop,
 //! video packetizer thread, and paced transport thread.
 
 use super::*;
@@ -22,69 +22,9 @@ pub(super) struct Frame {
     pub(super) slice_blocks: usize,
 }
 
-/// Prepared FEC blocks: contiguous pooled slabs for whole frames and early
-/// blocks, or per-packet shard buffers for streamed slices and legacy tests.
-/// Both variants stay inline so whole-frame handoff avoids heap allocation.
-#[allow(clippy::large_enum_variant)]
-pub(super) enum PreparedBlocks {
-    Blocks(InlineBlocks<PacketBlock>),
-    Slabs(InlineBlocks<PacketSlab>),
-}
-
-impl PreparedBlocks {
-    pub(super) fn len(&self) -> usize {
-        match self {
-            Self::Blocks(blocks) => blocks.len(),
-            Self::Slabs(slabs) => slabs.len(),
-        }
-    }
-
-    /// Packets stored in block `index` before clamping to its filled count.
-    #[cfg(test)]
-    pub(super) fn stored_packets(&self, index: usize) -> usize {
-        match self {
-            Self::Blocks(blocks) => blocks[index].len(),
-            Self::Slabs(slabs) => slabs[index].len(),
-        }
-    }
-
-    /// Packet payload bytes of the selected `counts` packets in these blocks.
-    pub(super) fn used_bytes(&self, counts: &[usize]) -> usize {
-        match self {
-            Self::Blocks(blocks) => blocks
-                .iter()
-                .zip(counts)
-                .map(|(block, &count)| block[..count].iter().map(Vec::len).sum::<usize>())
-                .sum(),
-            Self::Slabs(slabs) => slabs
-                .iter()
-                .zip(counts)
-                .map(|(slab, &count)| count * slab.stride())
-                .sum(),
-        }
-    }
-
-    /// Returns block packets to the sender's block pool, handing excess
-    /// [`PacketBlock`]s to `spill` and detached contiguous slabs to the caller
-    /// so both are freed or returned after the state lock is released.
-    pub(super) fn recycle(
-        self,
-        state: &mut State,
-        spill: &mut Vec<PacketBlock>,
-    ) -> Option<InlineBlocks<PacketSlab>> {
-        match self {
-            Self::Blocks(blocks) => {
-                state.recycle(blocks, spill);
-                None
-            }
-            Self::Slabs(slabs) => Some(slabs),
-        }
-    }
-}
-
 /// Fully prepared packets. Their Moonlight timing is immutable before the send queue.
 pub(super) struct Prepared {
-    pub(super) blocks: PreparedBlocks,
+    pub(super) blocks: InlineBlocks<PacketSlab>,
     pub(super) counts: InlineBlocks<usize>,
     pub(super) layout: InlineBlocks<(usize, usize)>,
     pub(super) packetizer: VideoPacketizer,
@@ -145,12 +85,6 @@ pub(super) struct Part {
     pub(super) last: bool,
 }
 
-/// Blocks kept for reuse. A frame's layout takes at most four blocks, and
-/// up to four frames hold blocks at once: the one being packetized, the
-/// ready one, and the two the paced sender is sending or has in flight. Four
-/// times four is 16; blocks past that are freed outside the lock.
-pub(super) const RECYCLED_BLOCKS: usize = 16;
-
 pub(super) struct State {
     pub(super) pending: Option<Frame>,
     pub(super) sending: bool,
@@ -164,10 +98,9 @@ pub(super) struct State {
     /// The stream thread's last recovery lead: send progress wakes it only
     /// when the remaining time crosses it.
     pub(super) recovery_lead: Option<Duration>,
-    /// Blocks the packetizer fills again instead of allocating their shard
-    /// buffers. Kept per block, so a whole frame and a block-by-block frame
-    /// draw on the same pool.
-    pub(super) recycled: Vec<PacketBlock>,
+    /// Only a timed keep-awake wait needs the Win32 event. All transitions
+    /// and notifications are serialized by the slot's state mutex.
+    pub(super) timed_wait: bool,
     /// A streamed frame is open on the packetizer thread: some of its blocks
     /// may be out and the encoder still produces the rest. It counts toward
     /// the claim backlog only, so a new picture is not claimed (and aged)
@@ -191,14 +124,8 @@ impl State {
     /// A streamed frame's units and blocks are not skipped: the frame is
     /// already half on the wire, and dropping a piece of it would leave a
     /// frame the client cannot finish and an index nobody consumed.
-    /// Blocks past the pool's cap go to `spill`, which the caller drops after
-    /// releasing the state lock. Detached slab blocks go to `slab_spills` so
-    /// the caller returns them to the slot's slab pool after unlocking too.
-    pub(super) fn skip_pending(
-        &mut self,
-        spill: &mut Vec<PacketBlock>,
-        slab_spills: &mut Vec<InlineBlocks<PacketSlab>>,
-    ) -> bool {
+    /// Detached slabs go back to the slot pool after releasing the state lock.
+    pub(super) fn skip_pending(&mut self, slab_spills: &mut Vec<InlineBlocks<PacketSlab>>) -> bool {
         let raw = self
             .pending
             .as_ref()
@@ -215,48 +142,9 @@ impl State {
         if prepared {
             // Packetization has already spent this frame's numbers and IVs.
             let frame = self.ready.take().unwrap();
-            if let Some(slabs) = frame.blocks.recycle(self, spill) {
-                slab_spills.push(slabs);
-            }
+            slab_spills.push(frame.blocks);
         }
         raw || prepared
-    }
-
-    /// Takes a block from the pool, or an empty one that allocates on use.
-    pub(super) fn take_block(&mut self) -> PacketBlock {
-        self.recycled.pop().unwrap_or_default()
-    }
-
-    /// Returns blocks to the pool up to [`RECYCLED_BLOCKS`] and
-    /// [`butterpollo_media_policy::packet::RECYCLED_POOL_MAX_PACKETS`]; excess
-    /// blocks and oversized burst tails go to `spill`, so that nothing is freed
-    /// while the state lock is held.
-    pub(super) fn recycle(
-        &mut self,
-        blocks: impl IntoIterator<Item = PacketBlock>,
-        spill: &mut Vec<PacketBlock>,
-    ) {
-        let mut pooled_packets: usize = self.recycled.iter().map(Vec::len).sum();
-        for mut block in blocks {
-            if block.is_empty() && block.capacity() == 0 {
-                continue;
-            }
-            if block.len() > butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS {
-                let tail =
-                    block.split_off(butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS);
-                block.shrink_to(butterpollo_media_policy::packet::RECYCLED_BLOCK_MAX_PACKETS);
-                spill.push(tail);
-            }
-            if self.recycled.len() < RECYCLED_BLOCKS
-                && pooled_packets.saturating_add(block.len())
-                    <= butterpollo_media_policy::packet::RECYCLED_POOL_MAX_PACKETS
-            {
-                pooled_packets += block.len();
-                self.recycled.push(block);
-            } else {
-                spill.push(block);
-            }
-        }
     }
 
     pub(super) fn try_open_whole(&mut self, wire_frame: u32) -> bool {
@@ -328,9 +216,9 @@ pub(super) struct Slot {
     /// ([`NO_RECOVERY_LEAD`] when unset) so per-batch IDR progress checks skip
     /// `state.lock()` unless the open/closed state actually changes.
     pub(super) recovery_lead_nanos: AtomicU64,
-    /// Contiguous slabs the packetizer fills again for conventional whole
-    /// frames, early blocks and GF(2^16) frames. The pool has its own lock, so
-    /// trimming and freeing slabs never runs under the sender `state` mutex.
+    /// Whole frames, streamed slices and early blocks share the same slabs.
+    /// A separate lock keeps trimming and freeing slabs outside the
+    /// sender `state` mutex.
     pub(super) slabs: SlabPool,
     /// The pending slot and the backlog: the packetizer waits here for a
     /// frame, the stream thread for room. The paced sender never does.
@@ -401,7 +289,7 @@ impl Slot {
     }
 
     pub(super) fn finish(&self, result: Result<()>) {
-        let (recycled, pending, ready) = {
+        let (pending, ready) = {
             let mut state = self
                 .state
                 .lock()
@@ -411,7 +299,7 @@ impl Slot {
             }
             self.stop.store(true, Ordering::Release);
             let _ = self.stop_signal.set();
-            let _ = self.ready_signal.set();
+            self.signal_timed_wait(&state);
             let pending = state.pending.take();
             let ready = state.ready.take();
             state.sending = false;
@@ -424,18 +312,21 @@ impl Slot {
             state.transmitting_keyframe = false;
             state.transmitting_remaining = None;
             state.dvr_discontinuity = false;
-            let recycled = std::mem::take(&mut state.recycled);
             self.changed.notify_all();
             self.ready_changed.notify_all();
-            (recycled, pending, ready)
+            (pending, ready)
         };
-        drop(recycled);
         drop(pending);
         if let Some(frame) = ready {
-            match frame.blocks {
-                PreparedBlocks::Slabs(slabs) => self.recycle_slabs(slabs),
-                PreparedBlocks::Blocks(blocks) => drop(blocks),
-            }
+            self.recycle_slabs(frame.blocks);
+        }
+    }
+
+    /// The condvar handles parked waits. Keep the event check under the
+    /// same mutex as the reset and arm in `transmit_with_idle`.
+    fn signal_timed_wait(&self, state: &State) {
+        if state.timed_wait {
+            let _ = self.ready_signal.set();
         }
     }
 
@@ -448,7 +339,7 @@ impl Slot {
         if !self.stop.load(Ordering::Acquire) {
             // The backlog does not shrink: the frame was counted as being sent.
             state.ready = Some(frame);
-            let _ = self.ready_signal.set();
+            self.signal_timed_wait(&state);
             self.ready_changed.notify_one();
         }
         Ok(())
@@ -505,18 +396,18 @@ impl Slot {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.wake_idle = true;
-        let _ = self.ready_signal.set();
+        self.signal_timed_wait(&state);
         self.ready_changed.notify_one();
     }
 
     pub(super) fn stop(&self) {
-        let _state = self
+        let state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.stop.store(true, Ordering::Release);
         let _ = self.stop_signal.set();
-        let _ = self.ready_signal.set();
+        self.signal_timed_wait(&state);
         self.changed.notify_all();
         self.ready_changed.notify_all();
     }

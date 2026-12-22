@@ -206,10 +206,9 @@ fn end_session_waits_for_the_stream_worker_to_release_its_resources() {
     // The deadline only reports the session idle; it removes nothing. So an
     // empty map well before it means End session waited for the worker.
     let wait = Duration::from_secs(30);
-    TEARDOWN_WAIT_OVERRIDE.set(Some(wait));
+    *setup.host().teardown_wait.lock().unwrap() = Some(wait);
     let started = Instant::now();
     assert_eq!(setup.host().end_session(None), Ok(Outcome::Done));
-    TEARDOWN_WAIT_OVERRIDE.set(None);
     assert!(setup.host().sessions.lock().unwrap().active.is_empty());
     assert!(started.elapsed() < wait, "it did not wait for nothing");
     worker.join().unwrap();
@@ -585,7 +584,7 @@ fn close_game_leaves_concurrent_nucleus_streams_running() {
 
 mod wedged_reap_tests {
     use super::super::*;
-    use crate::state::test_support::Fixture;
+    use crate::state::test_support::{Fixture, returns_while_locked};
     use std::time::Instant;
 
     fn seed_app(f: &Fixture, owner: &str, generation: &str) {
@@ -614,25 +613,22 @@ mod wedged_reap_tests {
             .insert("wedged-1".into(), stale_teardown);
 
         // Concurrent `/launch` or `/resume` holds `launch_transition` before inserting `pending`.
-        let transition = f.host.launch_transition.lock().unwrap();
-        let started = Instant::now();
-        f.host.session_tick();
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "session_tick must not block waiting on launch_transition or stop_app_if"
-        );
-        assert!(f.host.sessions.lock().unwrap().teardown.is_empty());
+        // `session_tick` must not wait for it, or for the `stop_app_if` behind it.
+        let id = returns_while_locked(&f.host.launch_transition, || {
+            f.host.session_tick();
+            assert!(f.host.sessions.lock().unwrap().teardown.is_empty());
 
-        // The launch resumes the same running app and registers its live pending launch.
-        let pending = f.launch(client, Role::Stream);
-        let id = pending.id.clone();
-        f.host
-            .sessions
-            .lock()
-            .unwrap()
-            .pending
-            .insert(id.clone(), pending);
-        drop(transition);
+            // The launch resumes the same running app and registers its live pending launch.
+            let pending = f.launch(client, Role::Stream);
+            let id = pending.id.clone();
+            f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .pending
+                .insert(id.clone(), pending);
+            id
+        });
 
         // Give the reaper worker time to run once `launch_transition` is released;
         // verify it leaves the resumed app and its audio route intact.

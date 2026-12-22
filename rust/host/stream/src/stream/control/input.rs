@@ -259,7 +259,7 @@ pub(super) fn ensure_input_ready(
             Err(e) => s.launch.warnings.set(
                 "input_initialization",
                 format!(
-                    "Input initialization failed ({e:#}); controls are unavailable. Check Input settings and the selected display, then reconnect."
+                    "Input initialization failed ({e:#}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect."
                 ),
             ),
         }

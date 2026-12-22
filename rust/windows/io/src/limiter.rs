@@ -775,24 +775,77 @@ impl Drop for Lease {
             (state.directory.clone(), state.process.take())
         };
         let restored = restore(&directory, &mut process, false);
-        if restored.is_ok() {
-            let _ = hooks::mark_external(false);
-        }
         let mut guard = state().lock().unwrap();
-        let state = &mut *guard;
-        state.process = process;
-        match restored {
-            Ok(()) => {
-                state.active = "none".into();
-                state.rate = None;
-                state.message.clear();
-            }
-            Err(error) => {
-                state.message = format!("{error:#}");
-                tracing::warn!(error = %state.message, "frame limiter restoration remains pending");
-            }
+        if !restore_ended(&mut guard, process, restored) {
+            retry_restore(directory, guard.lease_gen);
         }
     }
+}
+
+/// Records how giving the user's frame limit back went. True once it is back.
+fn restore_ended(state: &mut State, process: ManagedProcess, restored: Result<()>) -> bool {
+    state.process = process;
+    match restored {
+        Ok(()) => {
+            let _ = hooks::mark_external(false);
+            state.active = "none".into();
+            state.rate = None;
+            state.message.clear();
+            true
+        }
+        Err(error) => {
+            state.message = format!("{error:#}");
+            tracing::warn!(error = %state.message, "frame limiter restoration remains pending");
+            false
+        }
+    }
+}
+
+/// RTSS did not confirm the user's frame limit when the last stream ended, so games on the PC may
+/// still run at the stream's. Ask again, less and less often, until it does or a stream takes the
+/// limiter over.
+fn retry_restore(directory: PathBuf, lease_gen: u64) {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(5);
+    const LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
+    let spawned = std::thread::Builder::new()
+        .name("restore-frame-limit".into())
+        .spawn(move || {
+            let mut wait = FIRST;
+            loop {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(LONGEST);
+                let _op = rtss_op().lock().unwrap();
+                if retry_restore_once(state(), lease_gen, |process| {
+                    restore(&directory, process, false)
+                }) {
+                    return;
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not start the thread that restores the frame limit");
+    }
+}
+
+/// One more try. True when there is nothing left to do.
+fn retry_restore_once(
+    state: &Mutex<State>,
+    lease_gen: u64,
+    restore: impl FnOnce(&mut ManagedProcess) -> Result<()>,
+) -> bool {
+    let mut process = {
+        let mut state = state.lock().unwrap();
+        if state.users != 0 || state.lease_gen != lease_gen {
+            return true;
+        }
+        state.process.take()
+    };
+    let restored = restore(&mut process);
+    let ended = restore_ended(&mut state.lock().unwrap(), process, restored);
+    if ended {
+        tracing::info!("RTSS has the user's frame limit back");
+    }
+    ended
 }
 type ManagedProcess = Option<(PathBuf, crate::process::Process)>;
 

@@ -1,4 +1,4 @@
-// Pure helpers, storage, scroll-spy and dialog guards for the All settings page.
+// Pure helpers, storage, scroll-spy and dialog guards for the Settings page.
 import type { Config, ConfigValue, Metadata } from '../../lib/api';
 import { confirm } from '../../lib/feedback.svelte';
 import { guardNavigation } from '../../lib/router.svelte';
@@ -92,6 +92,18 @@ export function buildTabSections(
     ...(tabId === 'picture' ? [names.integrations] : []),
     ...(tabId === 'advanced' ? [names.customKeys] : []),
   ];
+}
+
+/** The tab's parts in runs: folded ones that follow each other together, every other one alone. */
+export function foldRuns(groups: LayoutGroup[], folds: (name: string) => boolean): { folded: boolean; groups: LayoutGroup[] }[] {
+  const runs: { folded: boolean; groups: LayoutGroup[] }[] = [];
+  for (const group of groups) {
+    const folded = folds(group.name);
+    const last = runs.at(-1);
+    if (folded && last?.folded) last.groups.push(group);
+    else runs.push({ folded, groups: [group] });
+  }
+  return runs;
 }
 
 /** The NVIDIA components panel: on a PC with an NVIDIA graphics card, or wherever they are installed. */
@@ -197,7 +209,13 @@ export function buildSearchResults(
   words: string[],
   inReview: (key: string) => boolean,
   listed: (setting: Setting) => Setting,
+  /** Whether the setting did something with this PC's choices and hardware when the search was typed. */
+  applies: (setting: Setting) => boolean = () => true,
 ): TabSearchResult[] {
+  // What was asked for by name comes first, what does nothing on this PC last.
+  const rank = (setting: Setting) =>
+    !words.length ? 0 : !applies(setting) ? 2 : matchesWords(`${setting.label}\n${setting.key}`, words) ? 0 : 1;
+  const best = (result: TabSearchResult) => Math.min(...result.settings.map(rank), ...(result.unknown.length ? [0] : []));
   return tabs
     .map((tab) => ({
       tab,
@@ -212,10 +230,11 @@ export function buildSearchResults(
             )
             .map(listed),
         ),
-      ],
+      ].sort((a, b) => rank(a) - rank(b)),
       unknown: tab.id === 'advanced' ? unknownKeys.filter((key) => inReview(key) && matchesWords(key, words)) : [],
     }))
-    .filter((result) => result.settings.length > 0 || result.unknown.length > 0);
+    .filter((result) => result.settings.length > 0 || result.unknown.length > 0)
+    .sort((a, b) => best(a) - best(b));
 }
 
 export function countSearchResults(results: TabSearchResult[]): number {
@@ -237,10 +256,10 @@ export function customizedReviewKeys(
   ];
 }
 
+/** How much of the window's top the narrow layout's bar covers; the section bar and jumps stop below it. */
 export function measureStickyHeader(): number {
-  // The console's navigation sticks to the top of narrow windows; the contents stick below it.
-  const aside = document.querySelector('aside');
-  return aside && getComputedStyle(aside).position === 'sticky' ? Math.round(aside.getBoundingClientRect().height) : 0;
+  const bar = document.querySelector('.topbar');
+  return bar ? Math.round(bar.getBoundingClientRect().height) : 0;
 }
 
 /** Follow a visible, focused control after a search jump, otherwise the first section under the sticky bars. */
@@ -278,10 +297,6 @@ export function scrollSectionIntoTrack(track: HTMLElement | undefined, current: 
 
 export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): () => void {
   onMeasure();
-  // The header grows while its menu is open on a narrow window.
-  const aside = document.querySelector('aside');
-  const observer = typeof ResizeObserver === 'function' && aside ? new ResizeObserver(() => onMeasure()) : null;
-  if (aside) observer?.observe(aside);
   let frameRequest = 0;
   const onScroll = () => {
     cancelAnimationFrame(frameRequest);
@@ -296,7 +311,6 @@ export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): (
   window.addEventListener('resize', onResize);
   return () => {
     cancelAnimationFrame(frameRequest);
-    observer?.disconnect();
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('focusin', onScroll);
     window.removeEventListener('resize', onResize);
@@ -368,8 +382,8 @@ export function installUnsavedGuard(getCount: () => number): () => void {
   const warn = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener('beforeunload', warn);
   const unguard = guardNavigation((to) => {
-    // Other tabs keep the edits; the Settings home is another page.
-    if (to.startsWith('/settings/')) return true;
+    // The essentials and every category share the edits.
+    if (/^\/settings(?:[/?#]|$)/.test(to)) return true;
     const count = getCount();
     return confirm({
       title: 'Leave without saving?',

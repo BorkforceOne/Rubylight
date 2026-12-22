@@ -6,6 +6,7 @@
   import AgentActiveOverlay, { type WorkAgentState } from './AgentActiveOverlay.svelte';
   import WorkAudiencePanel from './WorkAudiencePanel.svelte';
   import WorkAuthCard from './WorkAuthCard.svelte';
+  import WorkButton from './WorkButton.svelte';
   import WorkClipboardPanel from './WorkClipboardPanel.svelte';
   import WorkDiagnosticsCard from './WorkDiagnosticsCard.svelte';
   import WorkDisplayPanel from './WorkDisplayPanel.svelte';
@@ -52,6 +53,7 @@
   } from '../lib/webrtc/work';
 
   const BAR_HIDE_MS = 4000;
+  const NOTICE_MS = 8000;
   const WAKE_BAND_PX = 64;
   const STATS_INTERVAL_MS = 1000;
   const MAX_TRANSFER_HISTORY = 24;
@@ -73,7 +75,14 @@
   let connectionState = $state('disconnected');
   let now = $state(Date.now());
   let notice = $state('');
-  let noticeHeight = $state(0);
+  /** It says that something failed or waits for an answer, so it does not leave by itself. */
+  let noticeStays = $state(false);
+  /** The panel that shows the same: opening it answers the notice. */
+  let noticeDrawer = $state<WorkDrawer | null>(null);
+  /** What an open panel already shows: spoken for screen readers, not drawn a second time. */
+  let spoken = $state('');
+  let drawerHeight = $state(0);
+  let agentHeight = $state(0);
 
   // Per-attachment immutable generation token + AbortController (B2, H6).
   let activeAttachmentId = $state(0);
@@ -215,6 +224,10 @@
     viewerCount,
     inputCaptured,
   });
+  /** Where the bar and the agent's line end, so panels and hints stand under them. */
+  const barSpace = $derived(barVisible || barPinned ? toolbarHeight + 8 : 0);
+  const agentSpace = $derived(agentHeight > 0 ? agentHeight + 12 : 0);
+  const soundBlocked = $derived(audioBlocked && Boolean(effectiveCaps?.playback) && !muted && volume > 0);
   const diagnosticItems = $derived(
     activeDrawer === 'diagnostics'
       ? buildWorkDiagnostics(grant, browserCaps, effectiveCaps, connectionState, now)
@@ -237,6 +250,34 @@
     canLock: () => canControl && browserCaps.pointerLock,
     onUnlocked: () => wakeToolbar(),
     onEscape: () => releaseLocalInput(),
+  });
+
+  function say(message: string, stays = false, drawer: WorkDrawer | null = null) {
+    notice = message;
+    noticeStays = stays;
+    noticeDrawer = drawer;
+  }
+
+  /** Says what a panel's own action did: in the panel while it is open, as a notice otherwise. */
+  function tell(drawer: WorkDrawer, message: string, stays = false) {
+    if (activeDrawer === drawer) {
+      notice = '';
+      spoken = message;
+    } else {
+      say(message, stays, drawer);
+    }
+  }
+
+  // Passing news leaves by itself; the desktop's own corner is underneath.
+  $effect(() => {
+    if (!notice) return;
+    if (noticeDrawer !== null && activeDrawer === noticeDrawer) {
+      notice = '';
+      return;
+    }
+    if (noticeStays) return;
+    const timer = setTimeout(() => (notice = ''), NOTICE_MS);
+    return () => clearTimeout(timer);
   });
 
   function beginAttachment(): { id: number; signal: AbortSignal } {
@@ -503,7 +544,7 @@
     surface?.blur();
     wakeToolbar();
     if (!silent) {
-      notice = 'Local keyboard and pointer released.';
+      say('Your keyboard and mouse are yours again.');
     }
   }
 
@@ -590,6 +631,7 @@
     audioBlocked = false;
     if (options?.clearNotice !== false) {
       notice = '';
+      spoken = '';
     }
     cursor.reset();
     surfaceInput.reset();
@@ -735,7 +777,7 @@
       if (controlReady) {
         void loadSharesAndInitialListing(activeAttachmentId, activeAttachmentSignal);
       } else {
-        folderError = 'Waiting for workstation control channel…';
+        folderError = 'Not ready yet. Give it a moment.';
       }
     }
     wakeToolbar();
@@ -885,7 +927,9 @@
         if (result.hasPayload) {
           agentState = parseWorkAgentPayload(result.payload);
         }
-        notice = successNotice;
+        // The agent's own line shows the new state.
+        notice = '';
+        spoken = successNotice;
       }
     } catch (error) {
       if (!isStillCurrent()) return;
@@ -894,7 +938,7 @@
         : error instanceof Error
           ? error.message
           : String(error);
-      notice = `${failurePrefix}: ${neutral(msg)}`;
+      say(`${failurePrefix}: ${neutral(msg)}`, true);
     } finally {
       bounded.cleanup();
       if (activeTakeoverController === reqController) {
@@ -961,17 +1005,17 @@
   function handleClipboardTextReceived(myId: number, mySignal: AbortSignal, text: string) {
     if (!isAttachmentCurrent(myId, mySignal) || !effectiveCaps?.clipboardRead) return;
     receivedClipboardText = text;
-    clipboardStatus = 'Received text from workstation clipboard.';
+    clipboardStatus = '';
     if (activeDrawer !== 'clipboard') clipboardUnread = true;
-    notice = 'Workstation clipboard text received. Open Clipboard to copy.';
+    tell('clipboard', 'Text from the workstation is in Clipboard.');
   }
 
   function handleClipboardImageReceived(myId: number, mySignal: AbortSignal, image: WorkClipboardImage) {
     if (!isAttachmentCurrent(myId, mySignal) || !effectiveCaps?.clipboardRead || !effectiveCaps.clipboardImage) return;
     receivedClipboardImage = image;
-    clipboardStatus = 'Received image from workstation clipboard.';
+    clipboardStatus = '';
     if (activeDrawer !== 'clipboard') clipboardUnread = true;
-    notice = 'Workstation clipboard image received. Open Clipboard to view or save.';
+    tell('clipboard', 'A picture from the workstation is in Clipboard.');
   }
 
   function upsertTransfer(record: WorkTransferRecord) {
@@ -982,9 +1026,7 @@
       if (prev.downloadUrl && nextRecord.downloadUrl && prev.downloadUrl !== nextRecord.downloadUrl) {
         revokeObjectUrl(prev.downloadUrl);
       }
-      const next = [...transfers];
-      next[index] = nextRecord;
-      transfers = next;
+      transfers[index] = nextRecord;
     } else {
       const combined = [record, ...transfers];
       if (combined.length > MAX_TRANSFER_HISTORY) {
@@ -1004,7 +1046,7 @@
     fileOffers = [offer, ...fileOffers].slice(0, 16);
     const first = offer.files[0];
     const summary = offer.files.length === 1 && first ? `"${first.name}"` : `${offer.files.length} files`;
-    notice = `Host offered ${summary} for download. Open Files to accept.`;
+    tell('files', `The PC offers ${summary}. Open Files to take it.`, true);
   }
 
   function handleFileTransferUpdate(myId: number, mySignal: AbortSignal, update: WorkFileTransferUpdate) {
@@ -1053,31 +1095,31 @@
     const label = `"${name}"`;
     switch (update.state) {
       case 'completed':
-        notice = `Completed workstation transfer for ${label}.`;
+        tell('files', `${label} is done.`);
         break;
       case 'verifying':
-        notice = update.message || `Verifying ${label}…`;
+        tell('files', update.message || `Checking ${label}…`);
         break;
       case 'rejected':
-        notice = update.message || `Host rejected workstation transfer for ${label}.`;
+        tell('files', update.message || `The PC refused ${label}.`, true);
         break;
       case 'failed':
-        notice = update.message || `Workstation transfer failed for ${label}.`;
+        tell('files', update.message || `${label} could not be moved.`, true);
         break;
       case 'cancelled':
-        notice = update.message || `Workstation transfer cancelled for ${label}.`;
+        tell('files', update.message || `${label} was cancelled.`);
         break;
       case 'accepted':
       case 'in_progress':
         if (update.bytesTransferred !== undefined && update.totalBytes && update.totalBytes > 0) {
           const pct = Math.min(100, Math.round((update.bytesTransferred / update.totalBytes) * 100));
-          notice = `Transferring ${label} (${pct}%)…`;
+          tell('files', `Moving ${label}: ${pct}%`);
         } else if (update.message) {
-          notice = update.message;
+          tell('files', update.message);
         }
         break;
       case 'offered':
-        if (update.message) notice = update.message;
+        if (update.message) tell('files', update.message);
         break;
     }
   }
@@ -1090,9 +1132,7 @@
 
     let downloadUrl: string | undefined;
     if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      const copy = new Uint8Array(file.bytes.byteLength);
-      copy.set(file.bytes);
-      const blob = new Blob([copy.buffer], { type: file.mime });
+      const blob = new Blob([file.bytes], { type: file.mime });
       downloadUrl = URL.createObjectURL(blob);
       objectUrls.add(downloadUrl);
       if (typeof document !== 'undefined') {
@@ -1111,7 +1151,7 @@
       totalBytes: file.totalBytes,
       downloadUrl,
     });
-    notice = `Downloaded "${file.name}" from workstation.`;
+    tell('files', `Downloaded "${file.name}".`);
   }
 
   async function attachWorkstation(issued: WorkAuthGrant) {
@@ -1171,11 +1211,11 @@
               surfaceInput.resetButtons();
               surfaceFocused = false;
               surface?.blur();
-              notice = 'Workstation connection interrupted — pausing input while reconnecting…';
+              notice = '';
             } else {
               // H4: Reconcile DOM focus on transport recovery so indicator and forwarding always agree.
               surfaceFocused = Boolean(surface && document.activeElement === surface);
-              notice = 'Workstation connection restored.';
+              say('You’re connected again.');
             }
           },
           onApproved: (patch) => {
@@ -1231,7 +1271,7 @@
                 void loadSharesAndInitialListing(myId, mySignal);
               }
             }
-            notice = message;
+            say(message, true);
           },
           onEnded: (why) => {
             if (myId !== activeAttachmentId) return;
@@ -1327,8 +1367,8 @@
     releaseHeldInputOnly();
     void sendAgentControlAction(
       'pause_agent',
-      'AI agent paused and held inputs released.',
-      'Could not pause AI agent',
+      'The AI agent is paused.',
+      'Could not pause the AI agent',
     );
   }
 
@@ -1336,25 +1376,25 @@
     releaseLocalInput(true);
     void sendAgentControlAction(
       'takeover_agent',
-      'Took over workstation control from AI agent.',
-      'Could not take over from AI agent',
+      'You’re in control again.',
+      'Could not take over from the AI agent',
     );
   }
 
   function handleApproveAgent(boundRequestId: string) {
     const requestId = boundRequestId.trim();
     if (!requestId) {
-      notice = 'Could not approve AI agent session: Approval request is no longer pending.';
+      say('Not approved: the request is no longer pending.', true);
       return;
     }
     if (!agentState?.awaiting_approval || agentState.pending_request_id?.trim() !== requestId) {
-      notice = 'Could not approve AI agent session: Approval request changed before confirmation.';
+      say('Not approved: the request changed before confirmation. Look again.', true);
       return;
     }
     void sendAgentControlAction(
       'approve_agent',
-      'AI agent session approved.',
-      'Could not approve AI agent session',
+      'The AI agent may work now.',
+      'Could not approve the AI agent',
       requestId,
     );
   }
@@ -1363,16 +1403,16 @@
     releaseHeldInputOnly();
     void sendAgentControlAction(
       'deny_agent',
-      'AI agent session denied and held inputs released.',
-      'Could not deny AI agent session',
+      'The AI agent was turned away.',
+      'Could not turn the AI agent away',
     );
   }
 
   function handleResetAgent() {
     void sendAgentControlAction(
       'reset_agent',
-      'AI agent stop cleared.',
-      'Could not reset AI agent',
+      'The AI agent may ask again.',
+      'Could not reset the AI agent',
     );
   }
 
@@ -1397,21 +1437,19 @@
           );
         }
       }
-      notice = requested
-        ? 'Requested a fresh workstation keyframe.'
-        : 'Workstation control channel is reconnecting. Use Re-authorize if the picture does not recover.';
+      say(requested
+        ? 'Asked the PC for a fresh picture.'
+        : 'Still reconnecting. If the picture does not come back, use a new code.');
       return;
     }
+    // Re-authorize: a used code never opens a second connection.
     invalidateAttachment('reauthorize-required');
     stream?.teardown();
     stream = null;
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
     connectionState = 'disconnected';
-    ending = describeWorkEnding(
-      'disconnected',
-      'Workstation connection closed. Re-authorize with a fresh code to reconnect.',
-    );
+    ending = describeWorkEnding('connection-lost');
     phase = 'disconnected';
   }
 
@@ -1437,10 +1475,7 @@
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
     connectionState = 'disconnected';
-    ending = describeWorkEnding(
-      'restart-unconfirmed',
-      'Workstation restart was requested and this browser disconnected locally, but the host has not confirmed the restart yet.',
-    );
+    ending = describeWorkEnding('restart-unconfirmed');
     phase = 'disconnected';
     if (!activeStream) return;
     const result = await activeStream.restartWorkstation();
@@ -1451,14 +1486,11 @@
     } else if (result.rejected) {
       ending = describeWorkEnding(
         'disconnected',
-        result.message || 'The host refused the workstation restart. Disconnected locally.',
+        result.message || 'The PC refused the restart. This browser is disconnected.',
       );
       phase = 'disconnected';
     } else {
-      ending = describeWorkEnding(
-        'restart-unconfirmed',
-        'Workstation restart was requested and this browser disconnected locally, but the host has not confirmed the restart yet.',
-      );
+      ending = describeWorkEnding('restart-unconfirmed');
       phase = 'disconnected';
     }
   }
@@ -1474,10 +1506,7 @@
     teardownSession({ clearNotice: true, invalidateToken: false });
     grant = null;
     connectionState = 'disconnected';
-    ending = describeWorkEnding(
-      'end-unconfirmed',
-      'End workstation was requested and this browser disconnected locally, but the host has not confirmed sign-out yet.',
-    );
+    ending = describeWorkEnding('end-unconfirmed');
     phase = 'disconnected';
     if (!activeStream) return;
     const result = await activeStream.endWorkstation();
@@ -1488,14 +1517,11 @@
     } else if (result.rejected) {
       ending = describeWorkEnding(
         'disconnected',
-        result.message || 'The host refused ending the workstation session. Disconnected locally.',
+        result.message || 'The PC refused to end the workstation. This browser is disconnected.',
       );
       phase = 'disconnected';
     } else {
-      ending = describeWorkEnding(
-        'end-unconfirmed',
-        'End workstation was requested and this browser disconnected locally, but the host has not confirmed sign-out yet.',
-      );
+      ending = describeWorkEnding('end-unconfirmed');
       phase = 'disconnected';
     }
   }
@@ -1511,10 +1537,11 @@
       if (grant) {
         grant = { ...grant, activeDisplayId: confirmed.displayId, displays: confirmed.displays };
       }
-      notice = `Switched active display to ${confirmed.displayId}.`;
+      const label = confirmed.displays.find((d) => d.id === confirmed.displayId)?.label ?? confirmed.displayId;
+      say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
     }
   }
 
@@ -1537,13 +1564,14 @@
       }
       const updated = confirmed.displays.find((d) => d.id === confirmed.displayId);
       activeDrawer = null;
-      notice = updated
-        ? `Applied display ${updated.width}×${updated.height} (${updated.scalePercent ?? config.scalePercent}% scale, ${updated.orientation ?? config.orientation}°).`
-        : `Applied display ${config.width}×${config.height} (${config.scalePercent}% scale, ${config.orientation}°).`;
+      say(updated
+        ? `The display is now ${updated.width}×${updated.height} at ${updated.scalePercent ?? config.scalePercent}%.`
+        : `The display is now ${config.width}×${config.height} at ${config.scalePercent}%.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
       displayError = error instanceof Error ? error.message : String(error);
-      notice = displayError;
+      // The panel shows it; without the panel (Reset display) it is a notice.
+      tell('display', displayError, true);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         applyingDisplay = false;
@@ -1563,6 +1591,17 @@
     void commitPresentation(presentationId, {});
   }
 
+  /** The answer to "Show the whole desktop?", for the visit that asked it. */
+  function confirmDesktop(options: { disconnectViewers?: boolean; reauthorizeViewers?: string[] }) {
+    if (!isAttachmentCurrent(confirmAttachmentId, activeAttachmentSignal)) {
+      closeConfirmDialog();
+      return;
+    }
+    const nextId = pendingPresentationId;
+    closeConfirmDialog();
+    if (nextId) void commitPresentation(nextId, options);
+  }
+
   async function commitPresentation(
     presentationId: string,
     options: { disconnectViewers?: boolean; reauthorizeViewers?: string[] },
@@ -1579,10 +1618,10 @@
         grant = { ...grant, activePresentationId: confirmedId };
       }
       const label = grant?.presentations.find((p) => p.id === confirmedId)?.label ?? confirmedId;
-      notice = `Switched presentation to ${label}.`;
+      say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         switchingPresentation = false;
@@ -1626,8 +1665,8 @@
     }
     await activeStream.sendClipboardText(text, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
-    clipboardStatus = 'Workstation clipboard updated.';
-    notice = 'Sent clipboard text to the workstation.';
+    clipboardStatus = '';
+    tell('clipboard', 'Sent the text to the workstation.');
   }
 
   async function handleSendClipboardImage(mime: string, bytes: Uint8Array): Promise<void> {
@@ -1639,8 +1678,8 @@
     }
     await activeStream.sendClipboardImage(mime, bytes, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
-    clipboardStatus = 'Workstation clipboard image updated.';
-    notice = 'Sent clipboard image to the workstation.';
+    clipboardStatus = '';
+    tell('clipboard', 'Sent the picture to the workstation.');
   }
 
   async function handleRequestClipboardText(): Promise<void> {
@@ -1650,7 +1689,7 @@
     if (!effectiveCaps?.clipboardRead || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
       throw new SignallingError('Clipboard reads are not available in this workstation session.', 'clipboard-read-denied');
     }
-    clipboardStatus = 'Requested text from workstation clipboard…';
+    clipboardStatus = 'Asking for the text…';
     await activeStream.requestClipboardText({ signal: mySignal ?? undefined });
   }
 
@@ -1661,7 +1700,7 @@
     if (!effectiveCaps?.clipboardRead || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
       throw new SignallingError('Clipboard image reads are not available in this workstation session.', 'clipboard-read-denied');
     }
-    clipboardStatus = 'Requested image from workstation clipboard…';
+    clipboardStatus = 'Asking for the picture…';
     await activeStream.requestClipboardImage({ signal: mySignal ?? undefined });
   }
 
@@ -1706,9 +1745,9 @@
         bytesTransferred: 0,
         totalBytes: entry.size,
       });
-      notice = `Downloading "${entry.name}"…`;
+      tell('files', `Downloading "${entry.name}"…`);
     } catch (error) {
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
     }
   }
 
@@ -1729,7 +1768,7 @@
       stream.acceptFileOffer(offer.transferId);
     } catch (error) {
       requestedDownloadIds.delete(offer.transferId);
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
       return;
     }
     fileOffers = fileOffers.filter((item) => item.transferId !== offer.transferId);
@@ -1755,7 +1794,7 @@
     stream?.cancelFileTransfer(transferId);
     const existing = transfers.find((item) => item.transferId === transferId);
     if (existing) {
-      upsertTransfer({ ...existing, state: 'cancelled', message: 'Cancelled by you.' });
+      upsertTransfer({ ...existing, state: 'cancelled', message: undefined });
     }
   }
 
@@ -1784,7 +1823,7 @@
       bytesTransferred: 0,
       totalBytes: file.size,
     });
-    notice = `Sending "${displayName}" to the workstation…`;
+    tell('files', `Uploading "${displayName}"…`);
     try {
       const result = await activeStream.sendFile(
         file,
@@ -1800,10 +1839,10 @@
             message: progress.message,
           });
           if (progress.state === 'verifying') {
-            notice = `Verifying "${displayName}" on the workstation…`;
+            tell('files', `Checking "${displayName}"…`);
           } else if (progress.totalBytes && progress.totalBytes > 0) {
             const pct = Math.min(100, Math.round(((progress.bytesTransferred ?? 0) / progress.totalBytes) * 100));
-            notice = `Sending "${displayName}" (${pct}%)…`;
+            tell('files', `Uploading "${displayName}": ${pct}%`);
           }
         },
         undefined,
@@ -1822,8 +1861,7 @@
         bytesTransferred: result.totalBytes,
         totalBytes: result.totalBytes,
       });
-      const chunkLabel = result.totalChunks === 1 ? 'chunk' : 'chunks';
-      notice = `Verified and saved "${neutral(result.name)}" (${result.totalChunks} ${chunkLabel}) on workstation.`;
+      tell('files', `"${neutral(result.name)}" is saved on the workstation.`);
       return true;
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream) return false;
@@ -1838,9 +1876,7 @@
         totalBytes: file.size,
         message: neutral(msg),
       });
-      notice = cancelled
-        ? `Cancelled upload of "${displayName}".`
-        : `Could not send "${displayName}": ${neutral(msg)}`;
+      tell('files', cancelled ? `"${displayName}" was cancelled.` : `Could not upload "${displayName}": ${neutral(msg)}`, !cancelled);
       return true;
     } finally {
       mySignal?.removeEventListener('abort', onAttachmentAbort);
@@ -1861,9 +1897,7 @@
       hasWritableShare: sharedFolders.some((f) => !f.readOnly),
     });
     if (!activeStream || !destination.allowed || !isAttachmentCurrent(myId, mySignal)) {
-      notice = destination.allowed
-        ? 'File uploads are not granted for this workstation session.'
-        : destination.reason;
+      say(destination.allowed ? 'You may not upload files here.' : destination.reason, true);
       return;
     }
     for (const file of files) {
@@ -1902,40 +1936,34 @@
       teardownSession({ clearNotice: true, invalidateToken: false });
       grant = null;
       connectionState = 'disconnected';
-      ending = describeWorkEnding(
-        'handoff-unconfirmed',
-        'Controller handoff was requested and this browser disconnected locally, but the host has not confirmed it yet.',
-      );
+      ending = describeWorkEnding('handoff-unconfirmed');
       phase = 'disconnected';
       const result = await activeStream.requestHandoff();
       if (phase !== 'disconnected') return;
       if (result.confirmed) {
         ending = describeWorkEnding(
           'disconnected',
-          'Released workstation control for handoff to another authorized device.',
+          'Another device can continue now.',
         );
       } else if (result.rejected) {
         ending = describeWorkEnding(
           'disconnected',
-          result.message || 'Host refused controller handoff — disconnected locally.',
+          result.message || 'The PC refused to hand off control. This browser is disconnected.',
         );
       } else {
-        ending = describeWorkEnding(
-          'handoff-unconfirmed',
-          'Controller handoff was requested and this browser disconnected locally, but the host has not confirmed it yet.',
-        );
+        ending = describeWorkEnding('handoff-unconfirmed');
       }
       return;
     }
-    notice = 'Requesting controller handoff (Continue here)…';
+    say('Asking for control…', true);
     const result = await activeStream.requestHandoff();
     if (!isAttachmentCurrent(myId, mySignal)) return;
     if (result.confirmed) {
-      notice = 'Controller handoff confirmed by host.';
+      say('You’re in control.');
     } else if (result.rejected) {
-      notice = result.message || 'Host refused controller handoff.';
+      say(result.message || 'The PC refused to give you control.', true);
     } else {
-      notice = 'Requested controller handoff (awaiting host confirmation).';
+      say('Asked for control. The PC has not answered yet.', true);
     }
   }
 
@@ -2457,7 +2485,7 @@
 
 <main class="work-root" class:streaming={phase === 'streaming'}>
   {#if phase !== 'streaming'}
-    <div class="auth-stage">
+    <div class="entry">
       <WorkAuthCard
         {phase}
         bind:code
@@ -2481,24 +2509,27 @@
       />
 
       {#if activeDrawer === 'diagnostics'}
-        <WorkDiagnosticsCard
-          items={diagnosticItems}
-          {stats}
-          onclose={() => (activeDrawer = null)}
-        />
+        <!-- Over the stone, so the words it is about stay in sight. -->
+        <div class="drawer start">
+          <WorkDiagnosticsCard items={diagnosticItems} {stats} onclose={() => (activeDrawer = null)} />
+        </div>
       {/if}
     </div>
   {:else if grant && effectiveCaps}
     <section
       class="stream-stage"
       bind:this={stage}
-      aria-label="Browser workstation surface"
+      aria-label="Workstation"
+      style:--work-bar-space={`${barSpace}px`}
+      style:--work-agent-space={`${agentSpace}px`}
+      style:--work-drawer-h={`${activeDrawer ? drawerHeight : 0}px`}
       onpointermove={onStagePointerMove}
     >
       <AgentActiveOverlay
         agent={agentState}
         busy={agentBusy}
         takeoverBusy={agentTakeoverBusy}
+        bind:height={agentHeight}
         onpause={handlePauseAgent}
         ontakeover={handleTakeOverAgent}
         onapprove={handleApproveAgent}
@@ -2560,24 +2591,18 @@
       />
 
       {#if !barVisible && !barPinned}
-        <button
-          type="button"
-          class="wake-handle"
-          aria-label="Show workstation controls"
-          onclick={wakeToolbar}
-        >
-          Workstation controls · {INPUT_RELEASE_SHORTCUT_LABEL}
-        </button>
+        <button type="button" class="handle" aria-label="Show controls" onclick={wakeToolbar}><span aria-hidden="true"></span></button>
+      {:else if inputCaptured}
+        <p class="escape-hint">{INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page</p>
       {/if}
 
       {#if notice}
-        <div class="live-notice" role="status" bind:clientHeight={noticeHeight}>
+        <div class="live-notice" role={noticeStays ? 'alert' : 'status'}>
           <span>{notice}</span>
-          <button type="button" class="notice-close" aria-label="Dismiss notice" onclick={() => (notice = '')}>
-            Dismiss
-          </button>
+          <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={() => (notice = '')} />
         </div>
       {/if}
+      <div class="visually-hidden" role="status">{spoken}</div>
 
       <!-- Dedicated audio element for the WebRTC work-audio track (volume & mute synced). -->
       <audio bind:this={audioEl} autoplay class="visually-hidden"></audio>
@@ -2588,7 +2613,9 @@
         class="video-surface"
         bind:this={surface}
         role="application"
-        aria-label={canControl ? 'Interactive workstation display' : 'View-only workstation display'}
+        aria-label={canControl
+          ? `Workstation. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
+          : 'Workstation, view only'}
         tabindex="0"
         style:cursor={cursorCss || undefined}
         onfocus={onSurfaceFocus}
@@ -2623,12 +2650,18 @@
             style:transform={`translate(${overlayCursor.x}px, ${overlayCursor.y}px)`}
           />
         {/if}
-        {#if paused || (audioBlocked && effectiveCaps.playback && !muted && volume > 0)}
-          <div class="media-prompts">
+        {#if transportSuspended}
+          <div class="over" role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            <strong>Reconnecting…</strong>
+            <span>Your apps keep running.</span>
+          </div>
+        {:else if paused || soundBlocked}
+          <div class="over">
             {#if paused}
-              <button
-                type="button"
-                class="resume-play"
+              <WorkButton
+                variant="primary"
+                icon="play"
                 onclick={() => {
                   paused = false;
                   void video?.play().catch(() => {
@@ -2636,25 +2669,16 @@
                   });
                 }}
               >
-                Click to start workstation video
-              </button>
+                Show the picture
+              </WorkButton>
             {/if}
-            {#if audioBlocked && effectiveCaps.playback && !muted && volume > 0}
-              <button type="button" class="resume-play audio-prompt" onclick={handleResumeAudio}>
-                Click to enable workstation audio
-              </button>
-            {/if}
+            {#if soundBlocked}<WorkButton icon="sound" onclick={handleResumeAudio}>Turn on sound</WorkButton>{/if}
           </div>
         {/if}
       </div>
 
       {#if activeDrawer}
-        <div
-          class="drawer-stack"
-          class:with-notice={Boolean(notice)}
-          style:--work-toolbar-h={barVisible || barPinned ? `${toolbarHeight}px` : '0px'}
-          style:--work-notice-h={notice ? `${noticeHeight}px` : '0px'}
-        >
+        <div class="drawer" bind:clientHeight={drawerHeight}>
           {#if activeDrawer === 'display' && activeDisplay && grant.role === 'controller'}
             <WorkDisplayPanel
               display={activeDisplay}
@@ -2717,7 +2741,6 @@
               items={diagnosticItems}
               {stats}
               onclose={() => (activeDrawer = null)}
-              onreleaseinput={() => releaseLocalInput()}
               onreauthorize={handleDisconnect}
               onretrystream={handleRetryStream}
               canFallbackHevc={false}
@@ -2733,125 +2756,62 @@
         class="visually-hidden"
         type="file"
         multiple
-        aria-label="Choose file for workstation transfer"
+        tabindex="-1"
+        aria-label="Files to upload"
         onchange={handleFileSelected}
       />
     </section>
   {/if}
 </main>
 
+{#snippet closingApps()}
+  {#if grant && grant.affectedApps.length > 0}
+    <p>Open now: {grant.affectedApps.map((app) => app.replace(/\.exe$/i, '')).join(', ')}</p>
+  {/if}
+{/snippet}
+
 <Dialog
   open={confirmDialog === 'restart'}
-  title="Restart workstation?"
-  description="Restarts only the workstation session and its worker. This never reboots the PC or disturbs local games on the physical desktop."
+  title="Restart the workstation?"
+  description="Its apps close, and what is not saved is lost. The PC itself and games on it keep running."
   onclose={closeConfirmDialog}
 >
-  <div class="confirm-content">
-    {#if grant && grant.affectedApps.length > 0}
-      <p>The following workstation applications will stop:</p>
-      <ul>
-        {#each grant.affectedApps as app, index (`${index}-${app}`)}
-          <li>{app}</li>
-        {/each}
-      </ul>
-    {:else}
-      <p>All applications currently running inside the workstation will stop. Save open documents before continuing.</p>
-    {/if}
-  </div>
+  {@render closingApps()}
   {#snippet actions()}
-    <button type="button" class="dialog-btn" onclick={closeConfirmDialog}>Cancel</button>
-    <button type="button" class="dialog-btn primary" onclick={() => void handleConfirmRestart()}>
-      Restart workstation
-    </button>
+    <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart workstation</WorkButton>
   {/snippet}
 </Dialog>
 
 <Dialog
   open={confirmDialog === 'end'}
-  title="End workstation session?"
-  description="Signs out the workstation session and closes every running workstation application. Any unsaved documents will be lost."
+  title="End the workstation?"
+  description="Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead."
   onclose={closeConfirmDialog}
 >
-  <div class="confirm-content">
-    {#if grant && grant.affectedApps.length > 0}
-      <p>Applications that will close:</p>
-      <ul>
-        {#each grant.affectedApps as app, index (`${index}-${app}`)}
-          <li>{app}</li>
-        {/each}
-      </ul>
-    {/if}
-    <p>Choose Disconnect instead if you want to leave your work running in the background.</p>
-  </div>
+  {@render closingApps()}
   {#snippet actions()}
-    <button type="button" class="dialog-btn" onclick={closeConfirmDialog}>Cancel</button>
-    <button type="button" class="dialog-btn danger" onclick={() => void handleConfirmEnd()}>
-      End workstation
-    </button>
+    <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End workstation</WorkButton>
   {/snippet}
 </Dialog>
 
 <Dialog
   open={confirmDialog === 'share-desktop'}
-  title="Switch to full workstation desktop?"
+  title="Show the whole desktop?"
   description={viewerCount > 0
-    ? 'Viewers are currently watching shared applications. Switching to the full workstation desktop will disconnect attached viewers first so private desktop windows are never exposed without consent.'
-    : 'You are about to expose the full workstation desktop instead of only selected applications.'}
+    ? `${viewerCount === 1 ? 'Someone is' : `${viewerCount} people are`} watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.`
+    : 'Everything on it will be in the picture, not only the shared apps.'}
   onclose={closeConfirmDialog}
 >
   {#snippet actions()}
-    <button type="button" class="dialog-btn" onclick={closeConfirmDialog}>Cancel</button>
-    {#if viewerCount > 0}
-      {#if effectiveCaps?.manageAudience}
-        <button
-          type="button"
-          class="dialog-btn"
-          onclick={() => {
-            if (!isAttachmentCurrent(confirmAttachmentId, activeAttachmentSignal)) {
-              closeConfirmDialog();
-              return;
-            }
-            const nextId = pendingPresentationId;
-            const viewerIds = viewerMembers.map((m) => m.id);
-            closeConfirmDialog();
-            if (nextId) void commitPresentation(nextId, { reauthorizeViewers: viewerIds });
-          }}
-        >
-          Re-authorize current viewers
-        </button>
-      {/if}
-      <button
-        type="button"
-        class="dialog-btn primary"
-        onclick={() => {
-          if (!isAttachmentCurrent(confirmAttachmentId, activeAttachmentSignal)) {
-            closeConfirmDialog();
-            return;
-          }
-          const nextId = pendingPresentationId;
-          closeConfirmDialog();
-          if (nextId) void commitPresentation(nextId, { disconnectViewers: true });
-        }}
-      >
-        Disconnect viewers &amp; switch to desktop
-      </button>
-    {:else}
-      <button
-        type="button"
-        class="dialog-btn primary"
-        onclick={() => {
-          if (!isAttachmentCurrent(confirmAttachmentId, activeAttachmentSignal)) {
-            closeConfirmDialog();
-            return;
-          }
-          const nextId = pendingPresentationId;
-          closeConfirmDialog();
-          if (nextId) void commitPresentation(nextId, {});
-        }}
-      >
-        Switch to desktop
-      </button>
+    <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
+    {#if viewerCount > 0 && effectiveCaps?.manageAudience}
+      <WorkButton onclick={() => confirmDesktop({ reauthorizeViewers: viewerMembers.map((m) => m.id) })}>Let them see it too</WorkButton>
     {/if}
+    <WorkButton variant="primary" onclick={() => confirmDesktop(viewerCount > 0 ? { disconnectViewers: true } : {})}>
+      {viewerCount > 0 ? 'Show it without them' : 'Show the desktop'}
+    </WorkButton>
   {/snippet}
 </Dialog>
 
@@ -2861,32 +2821,23 @@
     background: var(--bg);
     color: var(--ink);
   }
-  .auth-stage {
-    min-height: 100dvh;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-5);
-    padding: var(--space-5);
-  }
   .stream-stage {
     position: relative;
-    width: 100vw;
+    width: 100%;
     height: 100dvh;
     overflow: hidden;
     background: var(--media-black);
   }
   .video-surface {
     position: relative;
-    width: 100%;
-    height: 100%;
     display: grid;
     place-items: center;
+    width: 100%;
+    height: 100%;
     outline: none;
   }
   .video-surface:focus-visible {
-    box-shadow: var(--ring-media-focus);
+    box-shadow: none;
   }
   video {
     width: 100%;
@@ -2898,29 +2849,62 @@
     position: absolute;
     top: 0;
     left: 0;
-    pointer-events: none;
     z-index: var(--z-raised);
+    pointer-events: none;
   }
-  .wake-handle {
+  /* What is left of the bar while it is away: a grip at the top edge that brings it back. */
+  .handle {
     position: fixed;
     top: 0;
     left: 50%;
-    transform: translateX(-50%);
     z-index: var(--z-dock);
-    min-height: var(--control-height);
-    padding: var(--space-1-5) var(--space-4);
-    border: 1px solid var(--line-strong);
-    border-top: 0;
+    display: grid;
+    place-items: start center;
+    width: 96px;
+    padding: var(--space-1-5) 0 0;
+    transform: translateX(-50%);
+    border: 0;
     border-radius: 0 0 var(--radius) var(--radius);
-    background: var(--panel);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
+    background: none;
     cursor: pointer;
-    box-shadow: var(--shadow);
   }
-  .wake-handle:hover {
-    background: var(--panel-raised);
+  .handle span {
+    width: 56px;
+    height: 7px;
+    border: 1px solid var(--media-line-strong);
+    border-radius: var(--radius-pill);
+    background: var(--media-ink-2);
+  }
+  .handle:hover span {
+    background: var(--media-ink);
+  }
+  /* The way back from the keyboard, said with the bar and gone with it. */
+  .escape-hint {
+    position: fixed;
+    top: calc(var(--work-bar-space, 0px) + var(--work-agent-space, 0px) + var(--space-2));
+    left: 50%;
+    z-index: var(--z-sticky);
+    width: max-content;
+    max-width: calc(100vw - var(--space-5));
+    padding: var(--space-1-5) var(--space-3);
+    transform: translateX(-50%);
+    border-radius: var(--radius-pill);
+    background: var(--media-panel);
+    color: var(--media-ink);
+    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
+    text-align: center;
+    pointer-events: none;
+  }
+  /* The open menu hangs over it. */
+  .stream-stage:has(:global(.menu)) .escape-hint {
+    display: none;
+  }
+  /* A touch screen has no such keys. */
+  @media (hover: none) {
+    .escape-hint {
+      display: none;
+    }
   }
   .live-notice {
     position: fixed;
@@ -2929,108 +2913,109 @@
     z-index: var(--z-toast);
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    max-width: min(32rem, calc(100vw - var(--space-5)));
-    padding: var(--space-2) var(--space-4);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--panel);
+    gap: var(--space-2);
+    max-width: min(28rem, calc(100vw - 2 * var(--space-3)));
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+    border-radius: var(--radius-lg);
+    background: var(--panel-raised);
     color: var(--ink);
+    box-shadow: var(--edge), var(--shadow-pop);
     font-size: var(--text-sm);
-    box-shadow: var(--shadow-raised);
+    line-height: var(--leading-snug);
+    animation: appear var(--duration-base) var(--ease-enter);
   }
-  .notice-close {
-    min-height: var(--control-height);
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    cursor: pointer;
-    flex: none;
+  .live-notice > span {
+    min-width: 0;
   }
-  .drawer-stack {
+  /* A sheet at the side, under the bar; the notice in the other corner keeps clear of it. */
+  .drawer {
+    --drawer-width: 25rem;
     position: fixed;
-    top: calc(var(--work-toolbar-h, var(--bar-height)) + var(--space-3));
-    bottom: var(--space-4);
+    top: calc(var(--work-bar-space, 0px) + var(--work-agent-space, 0px) + var(--space-3));
+    bottom: var(--space-3);
     inset-inline-end: var(--space-3);
-    z-index: var(--z-overlay);
+    z-index: var(--z-dock);
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--space-3);
-    max-width: calc(100vw - var(--space-5));
+    align-items: flex-start;
+    width: min(var(--drawer-width), calc(100vw - 2 * var(--space-3)));
     pointer-events: none;
   }
-  .drawer-stack.with-notice {
-    bottom: calc(var(--space-5) + var(--work-notice-h, 0px));
-  }
-  .drawer-stack > :global(*) {
+  .drawer > :global(*) {
     pointer-events: auto;
-    max-height: 100%;
-    overflow-y: auto;
   }
-  .media-prompts {
+  .drawer.start {
+    inset-inline: var(--space-6) auto;
+    top: var(--space-6);
+    bottom: var(--space-6);
+  }
+  .stream-stage:has(> .drawer) .live-notice {
+    max-width: min(28rem, calc(100vw - 25rem - 3 * var(--space-3)));
+  }
+  @media (max-width: 700px) {
+    .drawer,
+    .drawer.start {
+      top: auto;
+      bottom: 0;
+      inset-inline: 0;
+      /* Its own height ends at the maximum, so the panel fills it and its content scrolls. */
+      align-items: stretch;
+      width: 100%;
+      max-height: min(72dvh, calc(100dvh - var(--work-bar-space, 0px) - var(--work-agent-space, 0px) - var(--space-4)));
+    }
+    .live-notice,
+    .stream-stage:has(> .drawer) .live-notice {
+      bottom: calc(var(--work-drawer-h, 0px) + var(--space-3));
+      inset-inline-end: var(--space-3);
+      justify-content: space-between;
+      max-width: none;
+    }
+  }
+  /* Over the picture: that it is on its way back, or the press the browser asks for. */
+  .over {
     position: absolute;
+    inset: 0;
     z-index: var(--z-sticky);
     display: flex;
     flex-wrap: wrap;
+    align-content: center;
+    align-items: center;
     justify-content: center;
     gap: var(--space-3);
-    padding: var(--space-4);
+    background: var(--media-scrim);
+    color: var(--media-ink-2);
   }
-  .resume-play {
-    min-height: var(--control-height);
-    padding: var(--space-3) var(--space-5);
-    border: 1px solid var(--accent);
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    cursor: pointer;
+  .over strong {
+    color: var(--media-ink);
+    font-size: var(--text-lg);
+    letter-spacing: var(--tracking-tight);
   }
-  .resume-play.audio-prompt {
-    border-color: var(--warn-line);
-    background: var(--panel);
-    color: var(--ink);
-  }
-  .confirm-content {
-    display: grid;
+  .over:has(strong) {
+    flex-direction: column;
     gap: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--ink-2);
   }
-  .confirm-content ul {
-    margin: 0;
-    padding-inline-start: var(--space-5);
-    display: grid;
-    gap: var(--space-1);
-    color: var(--ink);
+  .spinner {
+    width: 26px;
+    height: 26px;
+    margin-bottom: var(--space-2);
+    border: 3px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin var(--spin-duration) linear infinite;
   }
-  .dialog-btn {
-    min-height: var(--control-height);
-    padding: var(--space-2) var(--space-4);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--panel);
-    color: var(--ink);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
-    cursor: pointer;
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
-  .dialog-btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(var(--space-2));
+    }
   }
-  .dialog-btn.danger {
-    border-color: var(--danger-line);
-    color: var(--danger);
-  }
-  .dialog-btn.danger:hover {
-    background: var(--danger-soft);
-    border-color: var(--danger);
+  @media (forced-colors: active) {
+    .live-notice {
+      border: 1px solid CanvasText;
+    }
   }
 </style>

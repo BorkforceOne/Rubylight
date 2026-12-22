@@ -1,0 +1,6 @@
+# A new look
+- **The console is redesigned around your games.** Home shows the running game lit by its own cover, who plays and how well it runs. Games without a cover get a drawn one instead of a grey tile. Light and dark share one calm set of colours and one typeface, and on phones the main pages sit in a bar at the bottom.
+- **Settings are one page now.** It opens on **Essentials**, the settings most people come for. The other tabs hold the rest, and the search lists what it finds right there, ready to change. What used to be **All settings → Picture** is now **Settings → Picture**.
+- **Less to read, less to scroll.** Pairing, a game's page, a device's settings, Workstations, Sessions, Clips, Troubleshoot, API tokens and adding games are rebuilt: a state, one sentence, and a button only when there is something to do.
+- **The browser player and guest invites match.** The player shows your games as large covers a TV can read, pairing is one PIN in big digits, and the menu during a stream opens on **Back to game**.
+- **Work in the browser has one slim bar.** Screen size, clipboard, files and people open beside the desktop, or from the bottom on a phone, and the bar covers only its own width.

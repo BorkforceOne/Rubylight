@@ -303,6 +303,34 @@ async fn usb_and_shared_folders_show_what_the_device_holds_and_list_no_feature()
     assert_eq!(granted.features, none.features);
 }
 
+/// The refusal sends the owner to a switch, so it has to carry the console's name for it.
+#[tokio::test]
+async fn a_refusal_names_the_permission_as_the_console_does() {
+    for (perm, method, path, switch) in [
+        (VIEW_BIT, "GET", "/hub/snapshot", "List apps"),
+        (VIEW_BIT, "GET", "/hub/covers/1", "List apps"),
+        (LIST, "PUT", "/hub/profiles/couch", "Launch apps"),
+        (LIST, "POST", "/session/continue-here", "View streams"),
+        (
+            LIST | VIEW_BIT,
+            "POST",
+            "/session/continue-here",
+            "Launch apps",
+        ),
+        (LIST, "GET", "/audio/party", "View streams"),
+        (LIST, "POST", "/audio/party", "Launch apps"),
+    ] {
+        let s = Setup::with(perm);
+        let reply = api(&s.f, &s.connection, method, path).await;
+        reply.assert_error(403, "permission_required");
+        assert_eq!(
+            reply.json()["error"]["message"],
+            format!("Turn on {switch} for this device in the Rubylight console."),
+            "{method} {path}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_missing_permission_is_403_and_names_what_to_turn_on() {
     // Library needs List apps.
@@ -313,7 +341,7 @@ async fn a_missing_permission_is_403_and_names_what_to_turn_on() {
         reply.json()["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("List applications")
+            .contains("List apps")
     );
     // The session is readable by any paired device.
     assert_eq!(s.get("/session").await.status, StatusCode::OK);

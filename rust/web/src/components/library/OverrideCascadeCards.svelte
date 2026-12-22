@@ -1,20 +1,18 @@
 <script lang="ts">
   /**
-   * Override cascade cards: one card per stream setting, showing which layer decides it
-   * (game on device, game, device, host), each layer's own value, a control for the layer
-   * this page edits and a "Reset to inherited" pill.
+   * The stream settings a layer (a game on a device, a game, a device) can set for itself: one row
+   * each, folded by topic. An empty control says what applies instead, and which layer below
+   * decides that when it is not the host.
    *
-   * The cards only write the first layer, through `onset`; the page saves it with the rest of
+   * The rows only write the first layer, through `onset`; the page saves it with the rest of
    * its form. Resolution is override-cascade.ts, the keys are the catalog's overridable ones.
    */
-  import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
   import type { Setting } from '../../lib/settings-types';
   import {
     CASCADE_GROUPS,
-    OWNER_TAG,
     cascadeSetting,
     controlText,
     isSet,
@@ -31,25 +29,22 @@
     id,
     layers,
     onset,
-    compact = false,
     groups = CASCADE_GROUPS,
     skip = [],
     hostError = '',
     onretry,
     invalid = $bindable(false),
   }: {
-    /** Unique on the page: the cards' controls take their ids from it. */
+    /** Unique on the page: the controls take their ids from it. */
     id: string;
-    /** Winner first: the layer these cards edit, then the ones below it, the host last. */
+    /** Winner first: the layer these rows edit, then the ones below it, the host last. */
     layers: readonly Layer[];
     /** Set the first layer's value; `undefined` clears it, so the next layer decides. */
     onset: (key: string, value: string | number | boolean | undefined) => void;
-    /** The game-wide editor shows one row per setting and the host fallback. */
-    compact?: boolean;
     groups?: readonly CascadeGroup[];
     /** Keys the page already offers with a field of their own. */
     skip?: readonly string[];
-    /** Why the host's settings could not be read; the cards still set overrides. */
+    /** Why the host's settings could not be read; the rows still set overrides. */
     hostError?: string;
     onretry?: () => void;
     /** Whether any field currently shows a range error. */
@@ -58,7 +53,6 @@
 
   const top = $derived(layers[0]);
   const below = $derived(layers.slice(1));
-  const hostUnread = $derived(layers.some((layer) => layer.id === 'host' && layer.values === null));
   const folds = $derived(
     groups
       .map((group) => {
@@ -100,14 +94,17 @@
     if (text !== undefined && !rangeError(setting, text)) delete typing[setting.key];
   }
 
+  /** What applies while this layer says nothing: "Inherit: 10%", "Inherit: 10% (This game)". */
   function inherit(setting: Setting): string {
     if (!below.length) return 'Not set';
     const next = resolve(setting, below);
-    return next.unknown || !isSet(next.value) ? 'Inherit' : `Inherit: ${shown(setting, next.value)}`;
+    const text = next.unknown ? '' : shown(setting, next.value);
+    if (!text || text === 'Not set') return 'Inherit';
+    return `Inherit: ${text}${next.layer.id === 'host' ? '' : ` (${next.layer.name})`}`;
   }
 </script>
 
-<div class="cascade" class:compact>
+<div class="cascade">
   {#if hostError}
     <Banner tone="warn" title="The host’s settings could not be read">
       Inherited values are not shown. Overrides can still be set. {hostError}
@@ -124,46 +121,18 @@
       open={opened[fold.id] ?? fold.own > 0}
       ontoggle={(open) => (opened[fold.id] = open)}
     >
-      <div class="cards">
+      <div>
         {#each fold.settings as setting (setting.key)}
-          {@const resolved = resolve(setting, layers)}
           {@const own = top?.values?.[setting.key]}
           {@const text = typing[setting.key] ?? controlText(setting, own)}
           {@const control = setting.control}
           {@const field = `${id}-${setting.key}`}
           {@const error = rangeError(setting, text)}
-          <article class="card" class:own={isSet(own)} aria-labelledby="{field}-label">
+          <article class="row" aria-labelledby="{field}-label">
             <header>
               <h4 id="{field}-label">{setting.label}</h4>
-              {#if compact}
-                {#if isSet(own)}<span class="muted">{inherit(setting)}</span>{/if}
-              {:else}
-                <Badge tone={resolved.owner === top?.id ? 'accent' : 'neutral'}>{OWNER_TAG[resolved.owner]}</Badge>
-              {/if}
+              {#if isSet(own)}<span class="muted">{inherit(setting)}</span>{/if}
             </header>
-            {#if !compact}
-              <p class="value" class:unread={resolved.unknown}>
-                {resolved.unknown ? (hostError ? 'Not read' : 'Reading…') : shown(setting, resolved.value)}
-              </p>
-              <ol class="chain" aria-label="Where it comes from, the deciding one first">
-                {#each resolved.steps as step (step.layer.id)}
-                  <li class:wins={step.wins} class:over={step.set && !step.wins}>
-                    <span class="dot" aria-hidden="true"></span>
-                    <span class="layer" title={step.layer.name}>{step.layer.name}</span>
-                    <span class="at">
-                      {#if !step.set}
-                        Not set
-                      {:else if step.layer.id === 'host' && hostUnread}
-                        {hostError ? 'Not read' : 'Reading…'}
-                      {:else}
-                        {shown(setting, step.value)}
-                      {/if}
-                    </span>
-                    {#if step.wins}<span class="visually-hidden">, decides</span>{/if}
-                  </li>
-                {/each}
-              </ol>
-            {/if}
             <div class="edit">
               <label class="visually-hidden" for={field}>{setting.label} for {top?.name}</label>
               {#if control.kind === 'toggle' || control.kind === 'select'}
@@ -203,7 +172,7 @@
                     oninput={(event) => type(setting, event.currentTarget.value)}
                     onblur={() => finishTyping(setting)}
                   />
-                  {#if control.kind === 'number' && control.unit && (!compact || text)}<span class="unit">{control.unit}</span>{/if}
+                  {#if control.kind === 'number' && control.unit && text}<span class="unit">{control.unit}</span>{/if}
                   {#if control.kind === 'text' && control.presets}
                     <datalist id="{field}-presets">
                       {#each control.presets as preset (preset.value)}
@@ -234,31 +203,11 @@
 <style>
   .cascade {
     display: grid;
-    gap: var(--space-2);
     min-width: 0;
+    container-type: inline-size;
   }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr));
-    gap: var(--space-3);
-    min-width: 0;
-  }
-  .card {
-    display: grid;
-    align-content: start;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    min-width: 0;
-    transition: border-color var(--duration-fast) var(--ease-standard);
-  }
-  .card.own {
-    border-color: var(--accent-line);
-  }
-  .compact { container-type: inline-size; gap: 0; }
-  .compact :global(.disclosure.inline > summary) {
+  /* A topic is a line of the page it stands on, its count at the end. */
+  .cascade :global(.disclosure.inline > summary) {
     display: flex;
     width: 100%;
     margin: 0;
@@ -267,108 +216,40 @@
     border-top: 1px solid var(--line);
     border-radius: 0;
   }
-  .compact :global(summary .meta) { margin-inline-start: auto; }
-  .compact .cards { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .compact .card {
-    grid-template-columns: minmax(0, 1fr) min(60%, 29rem);
-    padding: var(--space-3) 0;
-    align-items: center;
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 0;
+  .cascade :global(summary .meta) {
+    margin-inline-start: auto;
   }
-  .compact header { display: grid; }
-  .compact h4 { color: var(--ink); }
-  .compact .error { grid-column: 1 / -1; }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(60%, 29rem);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--line);
+    min-width: 0;
+  }
   @container (max-width: 580px) {
-    .compact .card { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-2);
+    }
   }
   header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-1) var(--space-2);
+    display: grid;
+    gap: var(--space-1);
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   h4 {
     margin: 0;
-    color: var(--ink-2);
     font-size: var(--text-sm);
     font-weight: var(--weight-medium);
-  }
-  .value {
-    overflow-wrap: anywhere;
-    color: var(--ink);
-    font-family: var(--font-display);
-    font-size: var(--text-lg);
-    font-weight: var(--weight-bold);
-    font-variant-numeric: tabular-nums;
-    letter-spacing: var(--tracking-tight);
-    line-height: var(--leading-tight);
-  }
-  .value.unread {
-    color: var(--muted);
-  }
-  /* The chain: a rail of four stops, the deciding one filled. */
-  .chain {
-    position: relative;
-    display: grid;
-    gap: var(--space-1);
-    margin: 0;
-    padding: var(--space-3);
-    list-style: none;
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
-  }
-  .chain li {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-2);
-    color: var(--muted);
-    font-size: var(--text-xs);
-    line-height: var(--leading-snug);
-  }
-  .dot {
-    width: 8px;
-    height: 8px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-pill);
-    background: var(--panel);
-  }
-  .layer {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .at {
-    max-width: 22ch;
-    overflow: hidden;
-    text-align: end;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .chain .wins {
-    color: var(--ink);
-    font-weight: var(--weight-medium);
-  }
-  .chain .wins .dot {
-    border-color: var(--accent);
-    background: var(--accent);
-  }
-  .chain .over .at {
-    text-decoration: line-through;
-  }
-  .chain .over .dot {
-    border-color: var(--muted);
   }
   .edit {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: 0 var(--space-3);
     min-width: 0;
   }
   .edit .select,
@@ -394,21 +275,23 @@
   }
   .reset {
     min-height: var(--control-height);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius-pill);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: var(--text-xs);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
     font-weight: var(--weight-medium);
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color var(--duration-fast) var(--ease-standard);
   }
   .reset:hover {
-    background: color-mix(in oklab, var(--accent-soft), var(--accent) 12%);
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .error {
+    grid-column: 1 / -1;
     color: var(--danger);
     font-size: var(--text-xs);
     line-height: var(--leading-snug);

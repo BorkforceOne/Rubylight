@@ -189,6 +189,9 @@ fn the_thumbnail_is_the_mean_of_its_samples() -> Result<()> {
         (512, 288, (256, 144)),
         (3840, 2160, (256, 144)),
         (200, 100, (256, 128)),
+        // Partial groups at the right and bottom, down to one packed word.
+        (509, 239, (36, 9)),
+        (13, 7, (4, 1)),
     ] {
         let image = grey(width, height, |x, y| ((x * 7 + y * 13) % 251) as u8);
         let pass = Pass {
@@ -211,6 +214,67 @@ fn the_thumbnail_is_the_mean_of_its_samples() -> Result<()> {
                 "{width}x{height} pixel {i}: {got} vs {want}"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires D3D12 compute"]
+fn hud_counts_cover_full_tiles_and_partial_edges() -> Result<()> {
+    let mut rig = Rig::new()?;
+    let mut at = 0;
+    // A checkerboard textures every pixel except a tile containing a
+    // single pixel with neither a horizontal nor a vertical neighbour.
+    for (width, height, grid, expected) in [
+        // All 256 pixels of one tile contribute to a single counter.
+        (16, 16, (1, 1), vec![1]),
+        // Cells shared across tiles, with odd sizes on both axes.
+        (47, 31, (7, 5), vec![0x7f; 5]),
+        // One cell per pixel, including a final tile of just one pixel.
+        (
+            33,
+            17,
+            (33, 17),
+            [[u32::MAX, 1].repeat(16), vec![u32::MAX, 0]].concat(),
+        ),
+        (17, 1, (17, 1), vec![0xffff]),
+        (1, 17, (1, 17), [vec![1; 16], vec![0]].concat()),
+    ] {
+        let board = |phase: u32| {
+            grey(
+                width,
+                height,
+                |x, y| if (x + y) % 2 == phase { 16 } else { 240 },
+            )
+        };
+        let image = board(0);
+        let mut pass = Pass {
+            thumbnail: (4, 1),
+            hud: Some(Hud {
+                grid,
+                read: false,
+                every_us: 0,
+            }),
+        };
+        for _ in 0..HUD_SCORE {
+            rig.run(&image, &pass, at)?;
+            at += 1;
+        }
+        pass.hud.as_mut().unwrap().read = true;
+        let (_, mask) = rig.run(&image, &pass, at)?;
+        at += 1;
+        assert_eq!(mask.context("static mask")?.words, expected, "{grid:?}");
+        // Invert every edge. Changed, textured and moved counts all hit
+        // 256 for the single-cell case and its score must drop.
+        let (_, mask) = rig.run(&board(1), &pass, at)?;
+        at += 1;
+        assert!(
+            mask.context("moving mask")?
+                .words
+                .iter()
+                .all(|&word| word == 0),
+            "{grid:?}"
+        );
     }
     Ok(())
 }

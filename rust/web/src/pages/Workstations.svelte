@@ -5,6 +5,7 @@
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
   import LoadState from '../components/LoadState.svelte';
+  import PageHeader from '../components/PageHeader.svelte';
   import Skeleton from '../components/Skeleton.svelte';
   import BackgroundGames from '../components/workstations/BackgroundGames.svelte';
   import ActiveSessionPanel from '../components/workstations/ActiveSessionPanel.svelte';
@@ -232,7 +233,7 @@
     if (!count) return suggestAccess
       ? 'Pair a device, then return to Workstations and choose Edit access. Pairing alone gives no Work access.'
       : 'No paired devices. Pairing alone gives no Work access.';
-    if (!devices.some((device) => device.enabled)) return 'Enable a trusted device in Devices before granting it Work access.';
+    if (!devices.some((device) => device.enabled)) return 'All paired devices are switched off. In Devices, turn on Allow this device to connect for one you trust.';
     if (!suggestAccess) return 'Saving permissions won’t enable Work or change game access.';
     if (!grantedDevices.length) return 'Choose Edit access to allow viewing or control. Game permissions are separate.';
     if (count === 1) return 'This device has saved Work access. Game permissions are separate.';
@@ -906,17 +907,15 @@
 </script>
 
 <div class="page">
-  <header class="heading">
-    <h1>Workstations</h1>
-    {#if status && !stale}
-      <div class="refresh">
-        <span role="status">{refreshing ? 'Checking…' : `Checked ${checkedAt}`}</span>
-        <Button variant="secondary" icon="refresh" disabled={mutating} busy={refreshing} onclick={() => void load(true)}>
-          Refresh
-        </Button>
-      </div>
-    {/if}
-  </header>
+  {#snippet refresh()}
+    <span class="checked" role="status">{refreshing ? 'Checking…' : `Checked ${checkedAt}`}</span>
+    <Button icon="refresh" disabled={mutating} busy={refreshing} onclick={() => void load(true)}>Refresh</Button>
+  {/snippet}
+  <PageHeader
+    title="Workstations"
+    subtitle="A second Windows desktop on this PC, for work from your other devices."
+    actions={status && !stale ? refresh : undefined}
+  />
 
   {#if conflict}
     <div class="conflict" tabindex="-1" use:revealConflict>
@@ -938,7 +937,7 @@
       <a class="home" href="/" use:link>Back to Home</a>
     {:else}
       <div class="loading-stack">
-        <p class="muted">Check this PC and prepare device access for a separate Windows desktop.</p>
+        <p class="visually-hidden">Check this PC and prepare device access for a separate Windows desktop.</p>
         <Skeleton shape="block" height="148px" label="Loading workstation setup" />
         <Skeleton shape="block" height="164px" />
         <Skeleton shape="block" height="200px" />
@@ -1005,20 +1004,6 @@
       {/key}
     {/if}
 
-    <ReadinessPanel
-      enabled={status.enabled}
-      checks={status.checks}
-      capabilities={workstationCapabilities}
-      setupState={status.setup_state}
-      setupMessage={status.setup_message}
-      {stale}
-      repair={status.repair ?? null}
-      {repairing}
-      disabled={actionsLocked}
-      onrepair={(action) => (pendingRepair = action)}
-      onopensetup={() => void openAndScrollToSetup()}
-    />
-
     {#if status.access.emergency && !stale}
       <Banner tone="warn" title={status.access.emergency === 'disconnecting' ? 'Disconnecting everyone from Work' : 'Work disconnected at this PC'}>
         All new connections need approval at this PC until Rubylight restarts. Saved permissions still apply after restart.
@@ -1045,134 +1030,147 @@
       />
     {/if}
 
-    <SetupPanel
-      saved={savedProvisioning}
-      bind:draft={provisioningDraft}
-      checks={status.checks}
-      capabilities={workstationCapabilities}
-      {portReservations}
-      setupState={status.setup_state}
-      setupMessage={status.setup_message}
-      repair={status.repair ?? null}
-      activeSessionRunning={Boolean(activeSession)}
-      endingSession={sessionBusyAction === 'end_session'}
-      bind:open={setupOpen}
-      bind:composerDirty={setupComposerDirty}
-      bind:portDirty={setupPortDirty}
-      resetSignal={setupResetSignal}
-      saving={savingSetup}
-      {repairing}
-      {refreshing}
-      disabled={actionsLocked}
-      {stale}
-      serverError={setupError}
-      onrefresh={() => void load(true, { preserveDirty: true })}
-      onrepair={(action) => (pendingRepair = action)}
-      onendsession={handleEndSession}
-      onsave={saveSetup}
-      onreset={() => {
-        provisioningDraft = cloneProvisioning(savedProvisioning);
-        draftBaseRevision = status?.provisioning_revision;
-        setupError = '';
-        setupResetSignal += 1;
-      }}
-    />
+    <div class="mode">
+      <ReadinessPanel
+        enabled={status.enabled}
+        checks={status.checks}
+        capabilities={workstationCapabilities}
+        setupState={status.setup_state}
+        setupMessage={status.setup_message}
+        {stale}
+        repair={status.repair ?? null}
+        {repairing}
+        disabled={actionsLocked}
+        listed={!setupOpen}
+        onrepair={(action) => (pendingRepair = action)}
+      />
+      <SetupPanel
+        saved={savedProvisioning}
+        bind:draft={provisioningDraft}
+        checks={status.checks}
+        capabilities={workstationCapabilities}
+        {portReservations}
+        setupState={status.setup_state}
+        setupMessage={status.setup_message}
+        repair={status.repair ?? null}
+        activeSessionRunning={Boolean(activeSession)}
+        endingSession={sessionBusyAction === 'end_session'}
+        bind:open={setupOpen}
+        bind:composerDirty={setupComposerDirty}
+        bind:portDirty={setupPortDirty}
+        resetSignal={setupResetSignal}
+        saving={savingSetup}
+        {repairing}
+        {refreshing}
+        disabled={actionsLocked}
+        {stale}
+        serverError={setupError}
+        onrefresh={() => void load(true, { preserveDirty: true })}
+        onrepair={(action) => (pendingRepair = action)}
+        onendsession={handleEndSession}
+        onsave={saveSetup}
+        onreset={() => {
+          provisioningDraft = cloneProvisioning(savedProvisioning);
+          draftBaseRevision = status?.provisioning_revision;
+          setupError = '';
+          setupResetSignal += 1;
+        }}
+      />
+    </div>
 
-    <div class="preferences">
-      <section id="device-access" aria-labelledby="access-title" tabindex="-1" use:showLinkedAccess>
-        <div class="heading">
-          <h2 id="access-title">Device access</h2>
-          {#if grantedDevices.length > 0}
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={actionsLocked}
-              busy={revokingAll}
-              onclick={() => (revokeDialogOpen = true)}
-            >
-              Revoke all access
-            </Button>
-          {/if}
-        </div>
-        <p class="summary">{deviceSummary}</p>
-        {#if devices.length === 0}
-          <Button href="/devices?pair=qr" variant={suggestAccess ? 'primary' : 'secondary'} icon="link">Pair a device</Button>
-        {:else}
-          <ul class="device-list">
-            {#each devices as device (device.id)}
-              <DeviceGrantCard
-                {device}
-                primary={suggestAccess && devices.length === 1 && grantedDevices.length === 0}
-                temporaryApproval={Boolean(status.access.emergency)}
-                draft={draftFor(device)}
-                open={Boolean(openDevices[device.id])}
-                saving={savingDeviceId === device.id}
-                disabled={actionsLocked && savingDeviceId !== device.id}
-                ontoggleopen={() => toggleDeviceOpen(device.id)}
-                ondraftchange={(next) => setDeviceDraft(device, next)}
-                onreset={() => resetDeviceDraft(device)}
-                onsave={(next) => requestSaveGrant(device, next)}
-              />
-            {/each}
-          </ul>
-        {/if}
-      </section>
-
-      <div class="options">
-        {#if !stale}
-          <BackgroundGames mode={status.background_mode} enabled={status.enabled} />
-        {/if}
-        <ProfilePanel
-          saved={status.access.profile}
-          bind:draft={profileDraft}
-          savedCustom={savedCustomProfile}
-          bind:customDraft={customProfileDraft}
-          capabilities={profileCapabilities}
-          enabled={status.enabled}
-          saving={savingProfile}
-          disabled={actionsLocked}
-          onsave={saveProfile}
-          onreset={() => {
-            profileDraft = status?.access.profile ?? 'balanced';
-            customProfileDraft = normalizeCustomProfile(status?.access.custom_profile);
-          }}
-        />
-        {#if status.access.idle_policy !== undefined || status.enabled}
-          <IdlePolicyPanel
-            saved={savedIdlePolicy}
-            bind:draft={idlePolicyDraft}
-            saving={savingIdlePolicy}
+    <section id="device-access" aria-labelledby="access-title" tabindex="-1" use:showLinkedAccess>
+      <div class="access-head">
+        <h2 id="access-title">Device access</h2>
+        {#if grantedDevices.length > 0}
+          <Button
+            size="sm"
+            variant="danger"
             disabled={actionsLocked}
-            onsave={saveIdlePolicy}
-            onreset={() => {
-              idlePolicyDraft = normalizeIdlePolicy(status?.access.idle_policy) ?? { ...DEFAULT_IDLE_POLICY };
-            }}
-          />
-        {/if}
-        {#if status.displays !== undefined || status.peripherals !== undefined || activeSession}
-          <DisplaysAndPeripheralsPanel
-            displays={status.displays ?? []}
-            peripherals={status.peripherals ?? []}
-            generation={activeSession?.generation ?? null}
-            disabled={actionsLocked}
-            busyKey={peripheralBusyKey}
-            ondetach={handleDetachPeripheral}
-            onrevoke={handleRevokePeripheral}
-          />
-        {/if}
-        {#if status.processes !== undefined || activeSession}
-          <ProcessesPanel
-            processes={status.processes ?? []}
-            generation={activeSession?.generation ?? null}
-            disabled={actionsLocked}
-            {terminatingPid}
-            onterminate={handleTerminateProcess}
-          />
-        {/if}
-        {#if status.access.activity !== undefined}
-          <ActivityPanel activity={status.access.activity} />
+            busy={revokingAll}
+            onclick={() => (revokeDialogOpen = true)}
+          >
+            Revoke all access
+          </Button>
         {/if}
       </div>
+      <p class="summary">{deviceSummary}</p>
+      {#if devices.length === 0}
+        <Button href="/devices?pair=qr" variant={suggestAccess ? 'primary' : 'secondary'} icon="link">Pair a device</Button>
+      {:else}
+        <ul class="device-list">
+          {#each devices as device (device.id)}
+            <DeviceGrantCard
+              {device}
+              primary={suggestAccess && devices.length === 1 && grantedDevices.length === 0}
+              temporaryApproval={Boolean(status.access.emergency)}
+              draft={draftFor(device)}
+              open={Boolean(openDevices[device.id])}
+              saving={savingDeviceId === device.id}
+              disabled={actionsLocked && savingDeviceId !== device.id}
+              ontoggleopen={() => toggleDeviceOpen(device.id)}
+              ondraftchange={(next) => setDeviceDraft(device, next)}
+              onreset={() => resetDeviceDraft(device)}
+              onsave={(next) => requestSaveGrant(device, next)}
+            />
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <div class="options">
+      {#if !stale}
+        <BackgroundGames mode={status.background_mode} />
+      {/if}
+      <ProfilePanel
+        saved={status.access.profile}
+        bind:draft={profileDraft}
+        savedCustom={savedCustomProfile}
+        bind:customDraft={customProfileDraft}
+        capabilities={profileCapabilities}
+        enabled={status.enabled}
+        saving={savingProfile}
+        disabled={actionsLocked}
+        onsave={saveProfile}
+        onreset={() => {
+          profileDraft = status?.access.profile ?? 'balanced';
+          customProfileDraft = normalizeCustomProfile(status?.access.custom_profile);
+        }}
+      />
+      {#if status.access.idle_policy !== undefined || status.enabled}
+        <IdlePolicyPanel
+          saved={savedIdlePolicy}
+          bind:draft={idlePolicyDraft}
+          saving={savingIdlePolicy}
+          disabled={actionsLocked}
+          onsave={saveIdlePolicy}
+          onreset={() => {
+            idlePolicyDraft = normalizeIdlePolicy(status?.access.idle_policy) ?? { ...DEFAULT_IDLE_POLICY };
+          }}
+        />
+      {/if}
+      {#if status.displays !== undefined || status.peripherals !== undefined || activeSession}
+        <DisplaysAndPeripheralsPanel
+          displays={status.displays ?? []}
+          peripherals={status.peripherals ?? []}
+          generation={activeSession?.generation ?? null}
+          disabled={actionsLocked}
+          busyKey={peripheralBusyKey}
+          ondetach={handleDetachPeripheral}
+          onrevoke={handleRevokePeripheral}
+        />
+      {/if}
+      {#if status.processes !== undefined || activeSession}
+        <ProcessesPanel
+          processes={status.processes ?? []}
+          generation={activeSession?.generation ?? null}
+          disabled={actionsLocked}
+          {terminatingPid}
+          onterminate={handleTerminateProcess}
+        />
+      {/if}
+      {#if status.access.activity !== undefined}
+        <ActivityPanel activity={status.access.activity} />
+      {/if}
     </div>
   {/if}
 </div>
@@ -1298,7 +1296,7 @@
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
       {/if}
       {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in so child sessions activate.</p>
+        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>
@@ -1321,74 +1319,55 @@
 <style>
   .page {
     display: grid;
-    gap: var(--space-4);
-    min-width: 0;
-    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
     container-type: inline-size;
-    --inset: var(--space-5);
   }
   .conflict { scroll-margin-block: var(--bar-height); }
-  .heading {
+  .checked {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    font-size: var(--text-xs);
+  }
+  /* Under the title the button starts the line. */
+  @media (max-width: 600px) {
+    .checked { order: 1; }
+  }
+  .home {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    min-height: var(--control-height);
+  }
+  .mode,
+  .options,
+  #device-access {
+    min-width: 0;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+  }
+  #device-access {
+    padding: var(--inset);
+    scroll-margin-block-start: calc(var(--bar-height) + var(--space-3));
+  }
+  #device-access:has(.device-list) { padding-bottom: 0; }
+  .access-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-2);
   }
-  .refresh {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    font-size: var(--text-xs);
-  }
-  .home {
-    display: inline-flex;
-    align-items: center;
-    justify-self: start;
-    color: var(--accent-text);
-    min-height: var(--control-height);
-  }
-  .preferences {
-    display: grid;
-    gap: var(--space-4);
-    min-width: 0;
-  }
-  #device-access {
-    padding: var(--inset);
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--line);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-    scroll-margin-block-start: calc(var(--bar-height) + var(--space-3));
-  }
-  #device-access:has(.device-list) { padding-bottom: 0; }
-  #access-title { font-size: var(--text-md); }
   .summary {
     max-width: 70ch;
-    margin-block: var(--space-2) var(--space-4);
+    margin-block: var(--space-1) var(--space-4);
     color: var(--ink-2);
+    font-size: var(--text-sm);
   }
-  .options {
-    min-width: 0;
-    padding-inline: var(--inset);
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--line);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-  }
+  .options { padding-inline: var(--inset); }
   .options > :global(:first-child) {
     border-top: 0;
-  }
-  @container (max-width: 560px) {
-    h1 { font-size: min(var(--text-xl), 14cqw); }
-    .refresh { flex-direction: column-reverse; align-items: end; }
-    .heading :global(.button) { padding-inline: var(--space-3); }
-  }
-  @media (max-width: 600px) {
-    .page { --inset: var(--space-4); }
   }
   .loading-stack {
     display: grid;
@@ -1415,7 +1394,6 @@
     display: grid;
     gap: var(--space-1);
     padding: var(--space-3);
-    border: 1px solid var(--warn-line);
     border-radius: var(--radius);
     background: var(--warn-soft);
   }

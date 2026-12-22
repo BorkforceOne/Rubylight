@@ -15,6 +15,11 @@ const files = dir => readdirSync(dir).flatMap(name => {
   return statSync(path).isDirectory() ? files(path) : /\.(svelte|css)$/.test(name) ? [path] : [];
 });
 
+const scriptFiles = dir => readdirSync(dir).flatMap(name => {
+  const path = join(dir, name);
+  return statSync(path).isDirectory() ? scriptFiles(path) : /\.ts$/.test(name) ? [path] : [];
+});
+
 /** A file's CSS with comments blanked, so offsets still give line numbers. */
 function styles(path, source) {
   const blank = text => text.replace(/[^\n]/g, ' ');
@@ -108,6 +113,23 @@ test('the walk finds the console, /play and /guest', () => {
 test('no stylesheet or component outside tokens.css carries a raw colour, shadow, radius, layer, duration, type size or space', () => {
   const found = sources.filter(([path]) => path !== TOKENS).flatMap(([path, source]) => faults(path.replaceAll('\\', '/'), source));
   assert.deepEqual(found, []);
+});
+
+test('every token that is read exists, and every token that exists is read', () => {
+  const tokens = readFileSync(join(root, TOKENS), 'utf8');
+  const scripts = scriptFiles(root).map(path => readFileSync(path, 'utf8'));
+  const pages = ['index.html', 'play/index.html', 'guest/index.html', 'work/index.html'].map(page => readFileSync(new URL(`./${page}`, import.meta.url), 'utf8'));
+  const site = ['style.css', 'page.html', 'index.html'].map(name => readFileSync(new URL(`../../site/${name}`, import.meta.url), 'utf8'));
+  const all = [...sources.map(([, source]) => source), ...scripts, ...pages];
+  const names = (text, pattern) => [...text.matchAll(pattern)].map(match => match[1]);
+  const defined = new Set(names(tokens, /^\s*(--[\w-]+):/gm));
+  // A component's own custom properties: declared in a style, bound with style:--name or set by a script.
+  const local = new Set(all.flatMap(text => names(text, /(?<![\w(-])(--[\w-]+)\s*[:=]|setProperty\(\s*['"`](--[\w-]+)/g).filter(Boolean)));
+  const missing = sources.flatMap(([path, source]) => names(source, /var\((--[\w-]+)/g).filter(name => !defined.has(name) && !local.has(name)).map(name => `${path}: ${name}`));
+  assert.deepEqual([...new Set(missing)], []);
+  const read = new Set([...all, tokens, ...site].flatMap(text => names(text, /var\((--[\w-]+)/g)));
+  // The QR code's ink is the host's drawing; the pair documents what it is drawn on.
+  assert.deepEqual([...defined].filter(name => !read.has(name) && name !== '--qr-ink'), []);
 });
 
 test('the rule catches what it is for', () => {

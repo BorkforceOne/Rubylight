@@ -241,7 +241,7 @@ pub fn diagnose(probe: &UsbipProbe) -> Diagnosis {
             detail: format!(
                 "{missing}. {}",
                 if probe.installer_bundle_present {
-                    "One-click repair can reinstall the verified usbip-win2 package."
+                    "Repair installs it again."
                 } else {
                     "Run the complete Rubylight installer to restore the missing components."
                 }
@@ -298,7 +298,7 @@ pub fn diagnose(probe: &UsbipProbe) -> Diagnosis {
                     findings.push(Finding {
                         code: "vhci_restart_required".into(),
                         severity: Severity::Warning,
-                        title: "Windows restart required to finish USB/IP setup".into(),
+                        title: "Restart Windows to finish installing the USB driver".into(),
                         detail: format!(
                             "Device {} reports Windows problem code 14 (restart required).",
                             dev.hardware_id
@@ -390,7 +390,7 @@ pub fn diagnose(probe: &UsbipProbe) -> Diagnosis {
         HealthStatus::Healthy => "USB/IP driver and virtual hub are healthy.".into(),
         HealthStatus::NotInstalled => {
             if probe.installer_bundle_present {
-                "usbip-win2 is not installed. One-click repair can install it.".into()
+                "Ordinary streams work without it.".into()
             } else {
                 "usbip-win2 is not installed and the bundled installer is missing.".into()
             }

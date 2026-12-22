@@ -56,12 +56,13 @@
     padding-inline: var(--space-3);
     border: 0;
     border-radius: var(--radius);
-    color: var(--accent-text);
     background: none;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     cursor: pointer;
   }
   button:focus-visible { outline-offset: -3px; }
-  button:hover { text-decoration: underline; }
+  button:hover { color: var(--ink); }
   button:disabled { color: var(--muted); cursor: default; }
 </style>

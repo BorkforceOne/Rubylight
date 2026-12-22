@@ -79,16 +79,32 @@ impl<'a> Reader<'a> {
     }
     pub fn bits(&mut self, count: u32) -> Result<u32> {
         debug_assert!(count <= 32);
-        let mut value = 0u32;
-        for _ in 0..count {
-            let byte = *self.bytes.get(self.at / 8).ok_or(TRUNCATED)?;
-            value = (value << 1) | u32::from((byte >> (7 - self.at % 8)) & 1);
-            self.at += 1;
+        if count == 0 {
+            return Ok(0);
         }
-        Ok(value)
+        let offset = self.at & 7;
+        let remaining = self.bytes.get(self.at / 8..).ok_or(TRUNCATED)?;
+        // Up to 32 bits starting at any of the eight bit positions fit in five
+        // bytes. Most header reads have a full word available, even unaligned.
+        let word = if let Some(bytes) = remaining.first_chunk::<8>() {
+            u64::from_be_bytes(*bytes)
+        } else {
+            if remaining.len() * 8 < offset + count as usize {
+                self.at = self.bytes.len() * 8;
+                return Err(TRUNCATED);
+            }
+            let mut bytes = [0; 8];
+            bytes[..remaining.len()].copy_from_slice(remaining);
+            u64::from_be_bytes(bytes)
+        };
+        self.at += count as usize;
+        Ok(((word << offset) >> (64 - count)) as u32)
     }
     pub fn flag(&mut self) -> Result<bool> {
-        Ok(self.bits(1)? == 1)
+        let byte = *self.bytes.get(self.at >> 3).ok_or(TRUNCATED)?;
+        let mask = 0x80 >> (self.at & 7);
+        self.at += 1;
+        Ok(byte & mask != 0)
     }
     pub fn ue(&mut self) -> Result<u32> {
         let mut zeros = 0;
@@ -126,7 +142,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Writer {
     pub(crate) bytes: Vec<u8>,
     at: usize,
@@ -176,14 +192,22 @@ impl Writer {
         self.bytes.resize(self.at.div_ceil(8), 0);
     }
     pub fn put_bytes(&mut self, data: &[u8]) {
-        if self.at.is_multiple_of(8) {
+        let shift = self.at & 7;
+        if shift == 0 {
             self.bytes.extend_from_slice(data);
-            self.at += data.len() * 8;
-        } else {
-            for &byte in data {
-                self.put(8, u64::from(byte));
+        } else if let Some((&first, rest)) = data.split_first() {
+            // Complete the current byte, then join adjacent input bytes at the
+            // same bit offset. Leave the final low bits clear for the next field.
+            self.bytes.reserve(data.len());
+            *self.bytes.last_mut().unwrap() |= first >> shift;
+            let mut carry = first << (8 - shift);
+            for &byte in rest {
+                self.bytes.push(carry | (byte >> shift));
+                carry = byte << (8 - shift);
             }
+            self.bytes.push(carry);
         }
+        self.at += data.len() * 8;
     }
     /// Two's complement in `count` bits.
     pub fn signed(&mut self, count: u32, value: i64) {
@@ -321,38 +345,9 @@ pub fn units(bytes: &[u8]) -> Vec<(usize, usize)> {
 pub fn units_into(bytes: &[u8], starts: &mut Vec<usize>, out: &mut Vec<(usize, usize)>) {
     starts.clear();
     out.clear();
-    let len = bytes.len();
-    let mut index = 0;
-    while index + 2 < len {
-        // Jump straight to the next zero byte using SIMD `memchr` (no start code can
-        // begin at a non-zero byte).
-        let Some(rel) = memchr::memchr(0, &bytes[index..len - 2]) else {
-            break;
-        };
-        index += rel;
-        let b1 = bytes[index + 1];
-        if b1 != 0 {
-            index += 2;
-        } else {
-            let b2 = bytes[index + 2];
-            if b2 == 1 {
-                starts.push(index + 3);
-                index += 3;
-            } else if b2 == 0 {
-                // Fast-skip runs of 3+ consecutive zeros (`00 00 00 ... 01` or padding).
-                let mut j = index + 3;
-                while j < len && bytes[j] == 0 {
-                    j += 1;
-                }
-                if j < len && bytes[j] == 1 {
-                    starts.push(j + 1);
-                }
-                index = j + 1;
-            } else {
-                index += 3;
-            }
-        }
-    }
+    // Match the whole prefix in one pass. The previous NAL's trailing-zero trim
+    // below handles both three- and four-byte start codes and arbitrary padding.
+    starts.extend(memchr::memmem::find_iter(bytes, &[0, 0, 1]).map(|at| at + 3));
     out.reserve(starts.len());
     for (position, &start) in starts.iter().enumerate() {
         let mut end = starts
@@ -380,6 +375,12 @@ pub fn unescape_into(payload: &[u8], limit: usize, rbsp: &mut Vec<u8>, from: &mu
     let capacity = limit.min(payload.len());
     rbsp.reserve(capacity);
     from.reserve(capacity);
+    let head = &payload[..capacity];
+    if memchr::memmem::find(head, &[0, 0, 3]).is_none() {
+        rbsp.extend_from_slice(head);
+        from.extend(0..capacity);
+        return;
+    }
     let mut zeros = 0;
     for (index, &byte) in payload.iter().enumerate() {
         if rbsp.len() >= limit {
@@ -487,6 +488,36 @@ pub fn ceil_log2(value: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn word_reads_and_unaligned_writes_match_individual_bits() {
+        let data = [0x81, 0x7f, 0, 0xfe, 0x35, 0xca, 0xe7, 0x9b, 0xff];
+        for offset in 0..8 {
+            for len in 0..=data.len() {
+                let mut bulk = Writer::default();
+                bulk.put(offset, (1 << offset) - 1);
+                let mut scalar = bulk.clone();
+                bulk.put_bytes(&data[..len]);
+                for &byte in &data[..len] {
+                    scalar.put(8, byte.into());
+                }
+                assert_eq!(bulk.position(), scalar.position());
+                assert_eq!(bulk.finish(), scalar.finish());
+
+                for width in 0..=32 {
+                    let mut r = Reader::new(&data[..len]);
+                    let start = (offset as usize).min(len * 8);
+                    r.at = start;
+                    let want = (start..start + width).try_fold(0u32, |acc, bit| {
+                        let byte = *data[..len].get(bit / 8).ok_or(TRUNCATED)?;
+                        Ok((acc << 1) | u32::from((byte >> (7 - bit % 8)) & 1))
+                    });
+                    assert_eq!(r.bits(width as u32), want);
+                    assert_eq!(r.at, (start + width).min(8 * len));
+                }
+            }
+        }
+    }
+
     #[test]
     fn codes_round_trip_through_the_writer_and_reader() {
         let mut writer = Writer::default();

@@ -7,7 +7,7 @@
    * tiles can be dragged with a pointer or nudged with arrow keys, with snapping, overlap
    * prevention, Apply, and Reset.
    */
-  import Badge from '../Badge.svelte';
+  import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import LoadState from '../LoadState.svelte';
@@ -98,13 +98,10 @@
   const dirty = $derived(Boolean(initialBoxes && draftBoxes && arrangementChanged(initialBoxes, draftBoxes)));
   const validationError = $derived(activeBoxes && dirty ? validateBoxes(normalizeOrigin(activeBoxes)) : null);
   const selectedTile = $derived(map?.tiles.find((t) => t.id === selected) ?? null);
-  const activeTile = $derived(
-    (drag ? map?.tiles.find((t) => t.id === drag?.id) : null) ??
-      selectedTile ??
-      (lit ? map?.tiles.find((t) => t.id === lit) : null) ??
-      null,
-  );
   const compactMode = (tile: Tile) => (tile.pxWidth > 0 && tile.pxHeight > 0 ? `${tile.pxWidth}×${tile.pxHeight}` : '');
+  /** "3840 × 2160 · 144 Hz · 150% · HDR on · Left of Studio Display"; what Windows did not report is left out. */
+  const facts = (tile: Tile) =>
+    [tile.mode, tile.scale, tile.hdr && `HDR ${tile.hdr}`, tile.primary ? '' : tile.place].filter(Boolean).join(' · ');
 
   function ensureDraft(): LayoutBox[] | null {
     if (!activeBoxes) return null;
@@ -208,6 +205,13 @@
     announcement = 'Display arrangement reset.';
   }
 
+  /** Apply and Reset go once there is nothing left to apply: the focus returns to the display. */
+  async function focusTile() {
+    await tick();
+    if (document.activeElement && document.activeElement !== document.body) return;
+    (mapEl?.querySelector<HTMLElement>('.tile.selected') ?? mapEl?.querySelector<HTMLElement>('.tile.interactive'))?.focus();
+  }
+
   /** Reset asks first when the arrangement moved: Escape and the Reset button both land here. */
   async function confirmReset() {
     if (!dirty) return;
@@ -217,7 +221,10 @@
       confirm: 'Reset',
       danger: true,
     });
-    if (ok) reset();
+    if (ok) {
+      reset();
+      await focusTile();
+    }
   }
 
   async function apply() {
@@ -230,8 +237,17 @@
     } finally {
       applying = false;
     }
+    await focusTile();
   }
 </script>
+
+{#snippet screen(tile: Tile)}
+  <span class="screen">
+    <span class="number">{tile.index}</span>
+    <span class="screen-name">{tile.name}</span>
+    {#if compactMode(tile)}<span class="screen-res num">{compactMode(tile)}</span>{/if}
+  </span>
+{/snippet}
 
 <div class="topology">
   {#if !map}
@@ -264,7 +280,6 @@
           {#if canArrange}
             <div
               class="tile interactive"
-              class:primary={tile.primary}
               class:virtual={tile.virtual}
               class:target={tile.target}
               class:lit={lit === tile.id || selected === tile.id}
@@ -289,20 +304,11 @@
               onblur={() => { if (lit === tile.id && !drag) lit = ''; }}
               onkeydown={(event) => handleTileKeydown(event, tile)}
             >
-              <span class="screen">
-                <span class="screen-head">
-                  <span class="number">{tile.index}</span>
-                  {#if tile.primary}<span class="star" aria-hidden="true">★</span>{/if}
-                  {#if tile.virtual}<span class="screen-tag">Virtual</span>{/if}
-                </span>
-                <span class="screen-name">{tile.name}</span>
-                {#if compactMode(tile)}<span class="screen-res num">{compactMode(tile)}</span>{/if}
-              </span>
+              {@render screen(tile)}
             </div>
           {:else}
             <div
               class="tile"
-              class:primary={tile.primary}
               class:virtual={tile.virtual}
               class:target={tile.target}
               class:lit={lit === tile.id}
@@ -311,60 +317,41 @@
               style:width="{tile.width}%"
               style:height="{tile.height}%"
             >
-              <span class="screen">
-                <span class="screen-head">
-                  <span class="number">{tile.index}</span>
-                  {#if tile.primary}<span class="star" aria-hidden="true">★</span>{/if}
-                  {#if tile.virtual}<span class="screen-tag">Virtual</span>{/if}
-                </span>
-                <span class="screen-name">{tile.name}</span>
-                {#if compactMode(tile)}<span class="screen-res num">{compactMode(tile)}</span>{/if}
-              </span>
+              {@render screen(tile)}
             </div>
           {/if}
         {/each}
       </div>
     </div>
     {#if canArrange}
+      <!-- Only what can be done now: arranging happens on the map itself. -->
       <div class="toolbar">
-        <div class="toolbar-actions">
-          <Button
-            size="sm"
-            variant="primary"
-            busy={applying}
-            disabled={!dirty || applying || Boolean(validationError)}
-            onclick={apply}
-          >
+        {#if dirty}
+          <Button size="sm" variant="primary" busy={applying} disabled={applying || Boolean(validationError)} onclick={apply}>
             Apply arrangement
           </Button>
-          <Button size="sm" disabled={!dirty || applying} onclick={confirmReset}>Reset</Button>
-          {#if selectedTile && !selectedTile.primary}
-            <Button size="sm" variant="ghost" disabled={applying} onclick={() => makePrimary(selectedTile.id)}>
-              Make {selectedTile.name} primary
-            </Button>
-          {/if}
-          <div class="toolbar-meta">
-            {#if dirty}
-              <Badge tone="accent">Unsaved layout</Badge>
-            {/if}
-            {#if activeTile && map.spatial}
-              <span class="coord-chip num">#{activeTile.index} · ({activeTile.x}, {activeTile.y})</span>
-            {/if}
-          </div>
-        </div>
-        {#if validationError}
-          <p class="note error" role="alert">{validationError}</p>
-        {:else if announcement}
-          <p class="note" role="status" aria-live="polite">{announcement}</p>
+          <Button size="sm" disabled={applying} onclick={confirmReset}>Reset</Button>
         {/if}
+        {#if selectedTile && !selectedTile.primary}
+          <Button size="sm" disabled={applying} onclick={() => makePrimary(selectedTile.id)}>Make {selectedTile.name} primary</Button>
+        {/if}
+        <p class="note" class:error={validationError} role={validationError ? 'alert' : 'status'}>
+          {#if validationError}
+            {validationError}
+          {:else if announcement}
+            {announcement}
+          {:else}
+            Drag a display, or select one and press the arrow keys (Shift for larger steps).
+          {/if}
+        </p>
       </div>
     {/if}
     <ul class="list" aria-label="Displays">
       {#each map.tiles as tile (tile.id)}
-        <!-- One tab stop per display: while arranging, the tile is it and the row only describes it. -->
+        <!-- While arranging, the tile is the tab stop and the row only describes it. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
         <li
-          tabindex={canArrange ? -1 : 0}
+          tabindex={canArrange ? -1 : undefined}
           class:selectable={canArrange}
           class:lit={lit === tile.id || selected === tile.id}
           class:selected={selected === tile.id}
@@ -378,56 +365,43 @@
           <span class="number" aria-hidden="true">{tile.index}</span>
           <span class="who">
             <span class="name">{tile.name}</span>
-            <span class="facts">
-              {#if tile.mode}<span class="mode">{tile.mode}</span>{/if}
-              {#if map.spatial}<span class="coords">({tile.x}, {tile.y})</span>{/if}
-              {#if tile.place && !tile.primary}<span>{tile.place}</span>{/if}
-            </span>
+            <span class="mode num" aria-hidden="true">{facts(tile)}</span>
             <span class="visually-hidden">{describe(tile)}</span>
           </span>
-          <span class="pills" aria-hidden="true">
-            {#if tile.target}<Badge tone="accent">{targetLabel}</Badge>{/if}
-            {#if tile.primary}<Badge>Primary ★</Badge>{/if}
-            {#if tile.scale}<Badge>{tile.scale}</Badge>{/if}
-            {#if tile.hdr}<Badge tone={tile.hdr === 'on' ? 'ok' : 'neutral'}>HDR {tile.hdr}</Badge>{/if}
-            <Badge>{tile.virtual ? 'Virtual' : 'Physical'}</Badge>
+          <span class="roles" aria-hidden="true">
+            {#if tile.target}<span class="here">{targetLabel}</span>{/if}
+            {#if tile.primary}<span>Primary</span>{/if}
+            {#if tile.virtual}<span>Virtual</span>{/if}
           </span>
         </li>
       {/each}
     </ul>
-    <p class="note">
-      {#if canArrange}
-        Drag displays or focus one and press arrow keys (Shift for larger steps) to arrange them, then click Apply arrangement. Escape asks before resetting your unsaved moves.
-      {:else if map.spatial}
-        Drawn as Windows arranges the displays. To move one, use Windows’ display settings.
-      {:else}
-        Windows did not report where these displays sit, so they are listed in order.
-      {/if}
-    </p>
+    {#if !canArrange}
+      <p class="note">
+        {#if map.spatial}
+          Drawn as Windows arranges the displays. To move one, use Windows’ display settings.
+        {:else}
+          Windows did not report where these displays sit, so they are listed in order.
+        {/if}
+      </p>
+    {/if}
   {/if}
 </div>
 
 <style>
   .topology {
     display: grid;
-    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
     min-width: 0;
   }
   .stage {
     display: grid;
     place-items: center;
-    padding: var(--space-6) var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background-color: var(--sunken);
-    background-image: radial-gradient(
-      circle,
-      color-mix(in srgb, var(--line-strong) 42%, transparent) 1px,
-      transparent 1px
-    );
-    background-size: 18px 18px;
-    box-shadow: var(--edge);
     min-width: 0;
+    padding: var(--space-6) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
   }
   .stage.editable {
     touch-action: none;
@@ -445,8 +419,8 @@
   .tile {
     position: absolute;
     display: grid;
-    padding: 3px;
     min-width: 0;
+    padding: 3px;
     transition:
       left var(--duration-fast) var(--ease-standard),
       top var(--duration-fast) var(--ease-standard);
@@ -455,6 +429,85 @@
     cursor: grab;
     touch-action: none;
   }
+  .tile.dragging {
+    z-index: var(--z-sticky);
+    cursor: grabbing;
+    transition: none;
+  }
+  /* A display is a plain slab with its number, as Windows draws it. */
+  .screen {
+    container-type: size;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: var(--space-1);
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--panel-raised);
+    color: var(--ink-2);
+    line-height: var(--leading-snug);
+    text-align: center;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
+  }
+  .screen .number {
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    line-height: var(--leading-tight);
+  }
+  .screen-name,
+  .screen-res {
+    display: none;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--text-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .screen-name {
+    margin-top: var(--space-1);
+    font-weight: var(--weight-medium);
+  }
+  .screen-res {
+    color: var(--muted);
+  }
+  @container (min-width: 120px) and (min-height: 82px) {
+    .screen-name {
+      display: block;
+    }
+  }
+  @container (min-width: 120px) and (min-height: 100px) {
+    .screen-res {
+      display: block;
+    }
+  }
+  .tile.virtual .screen {
+    border-style: dashed;
+    background: none;
+  }
+  .tile.target .screen {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+  .tile.target .screen-res {
+    color: inherit;
+  }
+  .tile.lit:not(.target) .screen {
+    background: var(--control);
+  }
+  .tile.selected .screen {
+    border-color: transparent;
+    box-shadow: var(--ring-selected);
+  }
+  .tile.dragging .screen {
+    box-shadow: var(--ring-selected), var(--shadow-raised);
+  }
   .tile.interactive:focus-visible {
     outline: none;
   }
@@ -462,219 +515,59 @@
     outline: var(--focus-width) solid var(--focus);
     outline-offset: 2px;
   }
-  .tile.dragging {
-    cursor: grabbing;
-    z-index: var(--z-sticky);
-    transition: none;
-  }
-  .tile.dragging .screen {
-    border-color: var(--accent);
-    box-shadow: var(--ring-accent), var(--shadow-raised);
-  }
-  .screen {
-    position: relative;
-    container-type: size;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    min-width: 0;
-    padding: var(--space-2);
-    overflow: hidden;
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--radius);
-    background: var(--panel);
-    background-image: var(--wash);
-    box-shadow: var(--edge), var(--shadow);
-    color: var(--ink-2);
-    text-align: center;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      box-shadow var(--duration-fast) var(--ease-standard);
-  }
-  /* Subtle monitor chin indicator for primary or active target screens. */
-  .tile.primary .screen::after,
-  .tile.target .screen::after {
-    content: '';
-    position: absolute;
-    inset-inline: 22%;
-    bottom: 0;
-    height: 3px;
-    border-radius: var(--radius-pill) var(--radius-pill) 0 0;
-    background: var(--accent);
-  }
-  .screen-head {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-  .screen .number {
-    display: inline-grid;
-    place-items: center;
-    min-width: 24px;
-    height: 24px;
-    padding-inline: var(--space-1);
-    border-radius: var(--radius-xs);
-    background: var(--sunken);
-    border: 1px solid var(--line);
-    color: var(--ink);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-bold);
-    font-variant-numeric: tabular-nums;
-  }
-  .tile.primary .screen .number,
-  .tile.target .screen .number {
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-    color: var(--accent-text);
-  }
-  .screen-tag {
-    display: none;
-    padding: 1px var(--space-1-5);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: var(--sunken);
-    color: var(--muted);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    line-height: 1.25;
-  }
-  .screen-name {
-    display: none;
-    max-width: 100%;
-    overflow: hidden;
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .screen-res {
-    display: none;
-    color: var(--muted);
-    font-size: var(--text-xs);
-    line-height: 1.2;
-    white-space: nowrap;
-  }
-  @container (min-width: 120px) and (min-height: 82px) {
-    .screen-name { display: block; }
-  }
-  @container (min-width: 135px) and (min-height: 108px) {
-    .screen-res { display: block; }
-  }
-  @container (min-width: 155px) and (min-height: 112px) {
-    .screen-tag { display: inline-flex; }
-  }
-  .tile.primary .screen {
-    color: var(--ink);
-    border-color: var(--line-strong);
-  }
-  .tile.virtual .screen {
-    border-style: dashed;
-  }
-  .tile.target .screen {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    background-image: none;
-    color: var(--accent-text);
-  }
-  .tile.lit .screen,
-  .tile.selected .screen {
-    border-color: var(--accent);
-    box-shadow: var(--ring-accent), var(--shadow);
-  }
-  .star {
-    font-size: var(--text-xs);
-    color: var(--accent-text);
-  }
   .toolbar {
-    display: grid;
-    gap: var(--space-2);
-  }
-  .toolbar-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-3);
+    min-height: var(--control-height);
   }
-  .toolbar-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    margin-inline-start: auto;
+  .toolbar .note {
+    flex: 1 1 260px;
   }
-  .coord-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px var(--space-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: var(--sunken);
-    color: var(--ink-2);
-    font-size: var(--text-xs);
+  .note {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
   }
   .note.error {
     color: var(--danger);
   }
   .list {
     display: grid;
-    margin: 0;
+    min-width: 0;
+    margin: calc(-1 * var(--space-2)) 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    overflow: hidden;
-    min-width: 0;
   }
   li {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
+    margin-inline: calc(-1 * var(--space-3));
+    padding: var(--space-3);
+    border-radius: var(--radius);
     transition: background-color var(--duration-fast) var(--ease-standard);
   }
   li.selectable {
     cursor: pointer;
   }
-  li + li {
-    border-top: 1px solid var(--line);
-  }
   li.lit,
   li:focus-visible {
     background: var(--sunken);
-  }
-  li.selected {
-    box-shadow: var(--mark-accent);
   }
   li:focus-visible {
     outline: var(--focus-width) solid var(--focus);
     outline-offset: calc(-1 * var(--focus-width));
   }
   li .number {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
     color: var(--ink-2);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
+    font-size: var(--text-md);
+    font-weight: var(--weight-bold);
     font-variant-numeric: tabular-nums;
-  }
-  li.target .number {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    text-align: center;
   }
   .who {
     display: grid;
@@ -682,39 +575,32 @@
     min-width: 0;
   }
   .name {
-    color: var(--ink);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
     overflow-wrap: anywhere;
   }
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-3);
+  .mode {
     color: var(--muted);
-    font-size: var(--text-xs);
-    line-height: 1.45;
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
   }
-  .mode,
-  .coords {
-    font-variant-numeric: tabular-nums;
-  }
-  .pills {
+  .roles {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--space-1);
+    gap: 0 var(--space-3);
+    color: var(--ink-2);
+    font-size: var(--text-sm);
   }
-  .note {
-    color: var(--muted);
-    font-size: var(--text-xs);
-    line-height: 1.45;
+  .here {
+    color: var(--accent-text);
+    font-weight: var(--weight-semibold);
   }
   @media (max-width: 560px) {
     li {
-      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-columns: 24px minmax(0, 1fr);
     }
-    .pills {
+    .roles {
       grid-column: 2;
       justify-content: flex-start;
     }

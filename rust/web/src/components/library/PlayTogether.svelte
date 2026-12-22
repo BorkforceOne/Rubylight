@@ -103,13 +103,17 @@
         <p class="muted">{view.text}</p>
       {:else if view.kind === 'setup' && status}
         <p class="lead">{view.text}</p>
-        {#if !helperForBackground(status)}<p class="muted note"><BackgroundGameHint /></p>{/if}
+        {#if !helperForBackground(status)}<BackgroundGameHint />{/if}
         <NucleusFolder {status} onchosen={load} />
       {:else if view.kind === 'failed' && status}
         <Banner tone="danger" title={view.title} live>{view.error}</Banner>
         <NucleusFolder {status} onchosen={load} />
       {:else if view.kind === 'broken'}
-        <Banner tone="danger" title="The co-op handlers didn’t load">{view.error}</Banner>
+        <Banner tone="danger" title="The co-op handlers didn’t load">
+          {view.error}
+          {#snippet actions()}<Button size="sm" icon="refresh" onclick={load}>Try again</Button>{/snippet}
+        </Banner>
+        {#if status && !status.install.notice}<NucleusFolder {status} onchosen={load} />{/if}
       {:else if view.kind === 'taken'}
         <Banner tone="warn" title="Co-op isn’t in the library">{view.reason}</Banner>
       {:else if view.kind === 'anti_cheat'}

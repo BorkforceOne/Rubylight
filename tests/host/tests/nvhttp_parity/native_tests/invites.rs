@@ -3,6 +3,7 @@
 //! the invite's time ends.
 use super::super::parity_tests::{device_request, finish_pairing};
 use super::*;
+use super::{guests::until, pairing::saved};
 use butterpollo_crypto::crypto;
 use butterpollo_session::{
     invites::{MARKER, invited_guest},
@@ -13,7 +14,6 @@ use butterpollo_stream::multiclient::{Gate, Join};
 use butterpollo_stream::nvhttp::pairing::do_pair;
 use rubylight_native_api::guests::{GuestInvites, InviteCreated};
 use rubylight_protocol::invite_uri::InviteUri;
-use std::time::{Duration, Instant};
 
 /// The link's PIN and secret, as Nightjar derives them.
 fn pin_of(link: &str) -> (String, InviteUri) {
@@ -39,17 +39,6 @@ async fn redeem(f: &Fixture, link: &str, name: &str) -> (crypto::Identity, Resul
     }
     let result = finish_pairing(f, &identity, name, &pin).await;
     (identity, result)
-}
-
-fn paired(f: &Fixture, name: &str) -> Option<Client> {
-    f.host
-        .paired
-        .read()
-        .unwrap()
-        .clients
-        .iter()
-        .find(|c| c.name == name)
-        .cloned()
 }
 
 fn console_invite(
@@ -79,14 +68,6 @@ fn join(
     })
 }
 
-async fn until(what: &str, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
 #[tokio::test]
 async fn a_link_pairs_one_device_as_a_guest_never_with_a_first_devices_rights() {
     // No device paired yet: an ordinary pairing would get everything and Approve new devices.
@@ -103,7 +84,7 @@ async fn a_link_pairs_one_device_as_a_guest_never_with_a_first_devices_rights() 
 
     let (_, result) = redeem(&f, &created.link, "Friend").await;
     result.unwrap();
-    let friend = paired(&f, "Friend").unwrap();
+    let friend = saved(&f, "Friend").unwrap();
     assert_eq!(
         friend.perm,
         LIST_APPS | VIEW_STREAMS | Permission::Controller.input_mask()
@@ -118,7 +99,7 @@ async fn a_link_pairs_one_device_as_a_guest_never_with_a_first_devices_rights() 
     // The link is spent: a second device pairs nothing.
     let (_, again) = redeem(&f, &created.link, "Stranger").await;
     assert!(again.is_err());
-    assert!(paired(&f, "Stranger").is_none());
+    assert!(saved(&f, "Stranger").is_none());
     let view: GuestInvites =
         serde_json::from_value(butterpollo_stream::invites::view(&f.host)).unwrap();
     assert!(view.links.is_empty());
@@ -135,7 +116,7 @@ async fn a_wrong_or_taken_back_link_pairs_nothing() {
     assert!(!butterpollo_stream::invites::revoke(&f.host, created.id));
     let (_, result) = redeem(&f, &created.link, "Late").await;
     assert!(result.is_err());
-    assert!(paired(&f, "Late").is_none());
+    assert!(saved(&f, "Late").is_none());
 
     // Another secret: the PIN answers no invite.
     let live = console_invite(&f, None);
@@ -143,7 +124,7 @@ async fn a_wrong_or_taken_back_link_pairs_nothing() {
     parsed.secret[0] ^= 1;
     let (_, result) = redeem(&f, &parsed.to_uri(), "Forger").await;
     assert!(result.is_err());
-    assert!(paired(&f, "Forger").is_none());
+    assert!(saved(&f, "Forger").is_none());
 }
 
 #[tokio::test]
@@ -223,7 +204,7 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
     let created = console_invite(&s.f, Some(Permission::ControllerKeyboardMouse));
     let (_, result) = redeem(&s.f, &created.link, "Friend").await;
     result.unwrap();
-    let friend = paired(&s.f, "Friend").unwrap();
+    let friend = saved(&s.f, "Friend").unwrap();
 
     // Nothing is played yet.
     assert_eq!(
@@ -283,7 +264,7 @@ async fn an_invited_device_joins_immediately_when_guest_join_is_allow() {
     let created = console_invite(&s.f, Some(Permission::Controller));
     let (_, result) = redeem(&s.f, &created.link, "Friend").await;
     result.unwrap();
-    let friend = paired(&s.f, "Friend").unwrap();
+    let friend = saved(&s.f, "Friend").unwrap();
 
     // Still refuses when no game runs.
     assert_eq!(
@@ -318,8 +299,16 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
     assert_eq!(owners["enabled"], false);
     assert!(owners.get("secret").is_none());
     assert!(butterpollo_stream::invites::need_rendezvous(&f.host));
+    let friends = Connection {
+        certificate: Some(identity.der.clone()),
+        ..f.connection(true)
+    };
+    assert_eq!(
+        api(&f, &friends, "GET", "/session").await.status,
+        StatusCode::OK
+    );
 
-    // Its time ends: the sweep removes it.
+    // Its time ends: nothing answers it any more, and the sweep removes it.
     {
         let mut paired = f.host.paired.write().unwrap();
         let friend = paired
@@ -332,8 +321,13 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
             serde_json::json!({"until": 1, "permission": "view"}),
         );
     }
+    for path in ["/session", "/library", "/capabilities"] {
+        let refused = api(&f, &friends, "GET", path).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.json()["error"]["code"], "not_paired", "{path}");
+    }
     butterpollo_stream::invites::sweep(&f.host);
-    assert!(paired(&f, "Friend").is_none());
+    assert!(saved(&f, "Friend").is_none());
     let saved = butterpollo_session::state::PairedState::load(&f.host.paired_path).unwrap();
     assert!(saved.clients.iter().all(|c| c.name != "Friend"));
 }
@@ -370,7 +364,7 @@ async fn a_device_paired_on_its_own_keeps_its_rights_when_it_opens_an_invite() {
     .await
     .unwrap();
     finish_pairing(&f, &identity, "Own", &pin).await.unwrap();
-    let own = paired(&f, "Own").unwrap();
+    let own = saved(&f, "Own").unwrap();
     assert_eq!(own.perm, ALL | ALL_INPUT);
     assert!(invited_guest(&own).is_none());
 }

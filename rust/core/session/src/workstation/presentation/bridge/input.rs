@@ -7,7 +7,10 @@ use super::{
 };
 use crate::workstation::presentation::feed::TargetPin;
 use crate::workstation::presentation::feed::input::{Endpoint, Event, PEN_FLAG_IN_RANGE};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -15,6 +18,7 @@ mod status_tests;
 
 struct Sender<P: Port> {
     worker: Weak<Mutex<Option<Exchange<P>>>>,
+    released: Arc<AtomicU64>,
     stream: u64,
     live: bool,
 }
@@ -22,18 +26,19 @@ struct Sender<P: Port> {
 pub(super) fn open<P: Port + Send + 'static>(
     worker: &Arc<Mutex<Option<Exchange<P>>>>,
 ) -> Result<Option<Box<dyn Endpoint>>> {
-    let stream = exchange(worker, |channel| {
+    let opened = exchange(worker, |channel| {
         let image = channel.last_picture.ok_or(ProviderError::Unavailable)?;
         match channel.call(Request::OpenInput { image }, Instant::now() + WAIT)? {
             Reply::InputOpened { stream, supported } if stream == channel.sequence => {
-                Ok(supported.then_some(stream))
+                Ok(supported.then(|| (stream, channel.released.clone())))
             }
             _ => Err(ProviderError::Unavailable),
         }
     })?;
-    Ok(stream.map(|stream| {
+    Ok(opened.map(|(stream, released)| {
         Box::new(Sender {
             worker: Arc::downgrade(worker),
+            released,
             stream,
             live: true,
         }) as Box<dyn Endpoint>
@@ -45,9 +50,8 @@ impl<P: Port + Send> Endpoint for Sender<P> {
         // A lost acknowledgement must not cause Drop to send another
         // request. The worker may already have released the endpoint.
         require(std::mem::take(&mut self.live))?;
-        let worker = self.worker.upgrade().ok_or(ProviderError::Unavailable)?;
         let stream = self.stream;
-        self.live = exchange(&worker, |channel| {
+        let checked = self.exchange(|channel| {
             match channel.call(Request::CheckInput { stream }, Instant::now() + WAIT)? {
                 Reply::InputStatus {
                     stream: checked,
@@ -55,16 +59,23 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                 } if checked == stream => Ok(active),
                 _ => Err(ProviderError::Unavailable),
             }
-        })?;
+        });
+        self.live = match checked {
+            Err(_) if self.confirmed() => false,
+            checked => checked?,
+        };
         Ok(self.live)
+    }
+
+    fn release_confirmed(&self) -> bool {
+        self.confirmed()
     }
 
     fn deliver(&mut self, event: Event) -> Result<bool> {
         require(self.live && event != Event::Release)?;
-        let worker = self.worker.upgrade().ok_or(ProviderError::Unavailable)?;
         let event = event.encode().map_err(|_| ProviderError::Unavailable)?;
         self.live = false;
-        let delivered = exchange(&worker, |channel| {
+        let delivered = self.exchange(|channel| {
             let image = channel.last_picture.ok_or(ProviderError::Unavailable)?;
             let request = Request::SendInput {
                 stream: self.stream,
@@ -72,7 +83,10 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                 event,
             };
             match channel.call(request, Instant::now() + WAIT)? {
-                Reply::InputResult { stream, delivered } if stream == self.stream => Ok(delivered),
+                Reply::InputResult { stream, delivered } if stream == self.stream => {
+                    channel.input_checked = true;
+                    Ok(delivered)
+                }
                 _ => Err(ProviderError::Unavailable),
             }
         })?;
@@ -87,20 +101,31 @@ impl<P: Port + Send> Endpoint for Sender<P> {
 }
 
 impl<P: Port> Sender<P> {
+    fn exchange<T>(&self, run: impl FnOnce(&mut Exchange<P>) -> Result<T>) -> Result<T> {
+        let worker = self.worker.upgrade().ok_or(ProviderError::Unavailable)?;
+        exchange(&worker, run)
+    }
+
+    /// The worker named this exact stream as released when its window ended.
+    fn confirmed(&self) -> bool {
+        self.released.load(Ordering::Acquire) == self.stream
+    }
+
     fn release(&mut self) -> Result<()> {
         if !std::mem::take(&mut self.live) {
             return Ok(());
         }
         // On a missing or mismatched reply exchange drops the entire
         // transport. Never retry a possibly applied release.
-        let worker = self.worker.upgrade().ok_or(ProviderError::Unavailable)?;
-        exchange(&worker, |channel| {
+        let closed = self.exchange(|channel| {
             let request = Request::CloseInput {
                 stream: self.stream,
             };
             let reply = channel.call(request, Instant::now() + WAIT)?;
             require(matches!(reply, Reply::InputClosed { stream } if stream == self.stream))
-        })
+        });
+        // The window may have ended before or during this request.
+        if self.confirmed() { Ok(()) } else { closed }
     }
 }
 
@@ -122,6 +147,9 @@ pub(super) struct Route {
     buttons: [bool; 6],
     pen_buttons: u8,
     pen_in_range: bool,
+    /// Set for good once the endpoint fails. What it still holds is unknown then,
+    /// and a later close can succeed only because it has nothing left to send.
+    unconfirmed: bool,
 }
 
 impl Route {
@@ -143,20 +171,41 @@ impl Route {
             buttons: [false; 6],
             pen_buttons: 0,
             pen_in_range: false,
+            unconfirmed: false,
         }
+    }
+
+    /// Every use of the endpoint goes through here or `close_endpoint`.
+    fn operate<T>(&mut self, run: impl FnOnce(&mut dyn Endpoint) -> Result<T>) -> Result<T> {
+        let endpoint = self.endpoint.as_mut().ok_or(ProviderError::Unavailable)?;
+        let result = run(endpoint.as_mut());
+        self.unconfirmed |= result.is_err();
+        result
+    }
+
+    fn close_endpoint(&mut self) -> Result<()> {
+        let result = self
+            .endpoint
+            .take()
+            .map_or(Ok(()), |endpoint| endpoint.close());
+        self.unconfirmed |= result.is_err();
+        result
     }
 
     fn pen_active(&self) -> bool {
         self.pen_buttons != 0 || self.pen_in_range
     }
 
+    /// Release everything and return the stream only if that is certain.
     pub(super) fn interrupt(mut self) -> Result<u64> {
         self.release_held()?;
+        require(!self.unconfirmed)?;
         Ok(self.stream)
     }
-    pub(super) fn close(self, stream: u64) -> Result<()> {
+    pub(super) fn close(mut self, stream: u64) -> Result<()> {
         require(stream == self.stream)?;
-        self.endpoint.map_or(Ok(()), |endpoint| endpoint.close())
+        self.close_endpoint()?;
+        require(!self.unconfirmed)
     }
 
     fn focus_matches(&self, event: Option<InputTarget>) -> bool {
@@ -173,10 +222,7 @@ impl Route {
         self.buttons.fill(false);
         self.pen_buttons = 0;
         self.pen_in_range = false;
-        if let Some(endpoint) = self.endpoint.take() {
-            endpoint.close()?;
-        }
-        Ok(())
+        self.close_endpoint()
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -184,12 +230,12 @@ impl Route {
         if !self.pen_active() {
             return Ok(true);
         }
-        let Some(endpoint) = self.endpoint.as_mut() else {
+        if self.endpoint.is_none() {
             self.pen_buttons = 0;
             self.pen_in_range = false;
             return Ok(true);
-        };
-        match endpoint.release_pen() {
+        }
+        match self.operate(|endpoint| endpoint.release_pen()) {
             Ok(true) => {
                 self.pen_buttons = 0;
                 self.pen_in_range = false;
@@ -222,11 +268,7 @@ impl Route {
             return Ok(false);
         }
         if !self.focus_matches(None)
-            || !self
-                .endpoint
-                .as_mut()
-                .ok_or(ProviderError::Unavailable)?
-                .recheck_input()?
+            || !self.operate(|endpoint| endpoint.recheck_input())?
             || !self.focus_matches(None)
         {
             self.release_held()?;
@@ -303,38 +345,29 @@ impl Route {
         };
         // This is the worker that owns the actual image. A prior host-side
         // target observation is never accepted as authorization.
-        if source.observe_target(target)? != TargetObservation::Matched {
-            return Ok(false);
-        }
         let held = match target {
             InputTarget::Keyboard {} => &mut self.keyboard,
             InputTarget::Pointer { .. } => &mut self.pointer,
         };
         if held.is_none() {
-            let Some(pin) = source.pin_target(target)? else {
+            let Some(pin) = source.observe_and_pin_target(target)? else {
                 return Ok(false);
             };
             *held = Some(pin);
+        } else if source.observe_target(target)? != TargetObservation::Matched {
+            return Ok(false);
         }
         source.recheck()?;
         if !self.focus_matches(Some(target)) {
             return Ok(false);
         }
-        let delivered = self
-            .endpoint
-            .as_mut()
-            .ok_or(ProviderError::Unavailable)?
-            .deliver(event)?;
-        if !delivered {
+        if !self.operate(|endpoint| endpoint.deliver(event))? {
             return Ok(false);
         }
         // A change during delivery leaves an uncertain outcome. Stop the
         // endpoint and never report that the event can be safely replayed.
         if !self.focus_matches(Some(target)) {
-            self.endpoint
-                .take()
-                .ok_or(ProviderError::Unavailable)?
-                .close()?;
+            self.close_endpoint()?;
             return Err(ProviderError::Unavailable);
         }
         self.checked = Instant::now();
@@ -461,6 +494,33 @@ mod tests {
             }
             drop(route);
             assert_eq!(closes.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn an_endpoint_that_failed_once_never_confirms_its_release() {
+        // Like the Windows endpoint, which forgets held keys when it tries to
+        // release them. Closing it again succeeds without having released anything.
+        struct Forgetful(&'static str);
+        impl Endpoint for Forgetful {
+            fn recheck_input(&mut self) -> Result<bool> {
+                require(self.0 != "check").map(|()| true)
+            }
+            fn deliver(&mut self, _: Event) -> Result<bool> {
+                unreachable!()
+            }
+            fn release_pen(&mut self) -> Result<bool> {
+                require(self.0 != "pen").map(|()| true)
+            }
+        }
+        for fails in ["nothing", "check", "pen"] {
+            let mut route = Route::new(9, Box::new(Forgetful(fails)));
+            route.pen_buttons = 1;
+            assert_eq!(route.release_pen().is_err(), fails == "pen");
+            if fails != "pen" {
+                assert_eq!(route.status(9).is_err(), fails == "check");
+            }
+            assert_eq!(route.interrupt().ok(), (fails == "nothing").then_some(9));
         }
     }
 

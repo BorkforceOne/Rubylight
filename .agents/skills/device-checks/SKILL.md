@@ -23,7 +23,7 @@ Use unit, fake-device and interop tests first. Keep addresses, serials and login
 ## Physical Android devices
 
 Use a paired device and select its serial. For arm64 debug run
-`python tools/build_lock.py --lane gradle --label nightjar-apk -- cmd /c client\gradlew.bat -p client --no-daemon --max-workers=2 -PabiFilters=arm64-v8a -PrustProfile=android-dev assembleNonRootDebug`.
+`python tools/build_lock.py --lane gradle --label nightjar-apk -- cmd /c client\gradlew.bat -p client --no-daemon --max-workers=2 -PabiFilters=arm64-v8a -PrustProfile=android-dev :app:assembleDebug`.
 Omit ABI/profile overrides for universal or release checks. Install the debug APK only (`-PdebugIdSuffix=.<tag>` for isolation). Capture logcat and screenshots. Restore changed properties and display settings. Never uninstall or clear the user's release app.
 
 ## Evidence

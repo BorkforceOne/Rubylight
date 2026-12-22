@@ -1,0 +1,1 @@
+- **The support bundle has setup's log.** When an update fails, **Help > Download support bundle** now carries the logs of the last two setup runs and of driver repairs, redacted like the others. Before, setup's log stayed in a Windows folder that is hard to find. Account identifiers (SIDs) are now redacted in every log in the bundle.

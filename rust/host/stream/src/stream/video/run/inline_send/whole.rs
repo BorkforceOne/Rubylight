@@ -1,7 +1,7 @@
 //! Inline conventional whole-frame packetization, paced batch send, and slow-send logging.
 
 use super::super::super::*;
-use super::{InlineSender, SendContext};
+use super::{InlineSender, PacketSlab, SendContext};
 
 /// A frame that holds the stream thread this long is logged with where the time went, at
 /// most every five seconds.
@@ -16,10 +16,10 @@ enum WholeBlockIter<G8, G16> {
 
 impl<G8, G16> WholeBlockIter<G8, G16>
 where
-    G8: FnMut(&mut Vec<Vec<u8>>) -> Result<usize>,
-    G16: FnMut(&mut Vec<Vec<u8>>) -> Result<usize>,
+    G8: FnMut(&mut PacketSlab) -> Result<usize>,
+    G16: FnMut(&mut PacketSlab) -> Result<usize>,
 {
-    fn next_block(&mut self, out: &mut Vec<Vec<u8>>) -> Result<usize> {
+    fn next_block(&mut self, out: &mut PacketSlab) -> Result<usize> {
         match self {
             Self::Gf8(next) => next(out),
             Self::Gf16(next) => next(out),
@@ -106,8 +106,8 @@ impl InlineSender {
         let (packet_count, mut next_block) = if ctx.s.config.fec_gf16 {
             fec_limited = false;
             let fec = butterpollo_media_policy::fec_gf16::Gf16Fec::of(&self.packetizer);
-            let built = self.packetizer.gf16_blocks_with_options(
-                &frame.bytes,
+            let built = self.packetizer.gf16_blocks_slab_with_options(
+                &frame.bytes[..],
                 frame.idr,
                 frame.after_invalidation,
                 timestamp,
@@ -125,11 +125,7 @@ impl InlineSender {
                 return Ok(());
             }
             let (total_packets, gf_blocks, next) = built?;
-            let mut layout = butterpollo_media_policy::packet::InlineBlocks::new();
-            for block in gf_blocks {
-                layout.push((block.data, block.parity));
-            }
-            send_layout = layout;
+            send_layout = gf_blocks;
             (total_packets, WholeBlockIter::Gf16(next))
         } else {
             let plan = self
@@ -137,15 +133,17 @@ impl InlineSender {
                 .conventional_plan_for_header(frame.bytes.len(), header_bytes);
             fec_limited = plan.limited(self.packetizer.fec_percent);
             send_layout = plan.layout;
-            let prepared_blocks = self.packetizer.conventional_blocks_planned_with_options(
-                &frame.bytes,
-                frame.idr,
-                frame.after_invalidation,
-                timestamp,
-                processing,
-                &plan,
-                options,
-            );
+            let prepared_blocks = self
+                .packetizer
+                .conventional_blocks_slab_planned_with_options(
+                    &frame.bytes,
+                    frame.idr,
+                    frame.after_invalidation,
+                    timestamp,
+                    processing,
+                    &plan,
+                    options,
+                );
             if let Err(error) = &prepared_blocks {
                 tracing::warn!(error = %format!("{error:#}"), "encoded video frame dropped; requesting a recovery frame");
                 ctx.s.launch.warnings.event("network_frame", "Encoded video frame dropped; requesting a recovery frame. Lower bitrate or resolution to stay within Moonlight's packet limit.", butterpollo_session::session::EVENT_PERIOD);
@@ -234,8 +232,9 @@ impl InlineSender {
                 .stats
                 .video_frame
                 .store(u64::from(wire_frame) + 1, Ordering::Release);
-            let mut remaining = &self.packets[..block_count];
-            while !remaining.is_empty() {
+            let stride = self.packets.stride();
+            let mut offset = 0;
+            while offset < block_count {
                 if ctx.s.stopping() || ctx.h.stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
@@ -249,46 +248,29 @@ impl InlineSender {
                     }
                     pacing_wait += wait_started.elapsed();
                 }
-                let count = butterpollo_win_io::net::Batch::count(remaining, budget);
+                let count = butterpollo_win_io::net::Batch::slab_count(
+                    block_count - offset,
+                    stride,
+                    budget,
+                );
+                let chunk = self.packets.range_bytes(offset, count);
                 let send_started = Instant::now();
                 let batch_before = self.batch.drops();
-                let (bytes, sent_count, sent_mask) = match self
-                    .send_outage
-                    .filter(|outage| outage.active(self.start, Instant::now()))
-                {
-                    // Lost after the socket: counted as sent, only the client sees it.
-                    Some(outage) if outage.in_air() => (
-                        remaining[..count].iter().map(Vec::len).sum(),
-                        count,
-                        crate::video_send::recovery::full_mask(count),
-                    ),
-                    Some(_) => {
-                        self.batch.refuse(count);
-                        (0, 0, 0)
-                    }
-                    None => match self.send_drop.as_mut() {
-                        Some(drop) => crate::video_send::recovery::send_lossy_masked(
-                            &mut self.batch,
-                            &ctx.m.video,
-                            &remaining[..count],
-                            peer,
-                            drop,
-                        )?,
-                        None => {
-                            let bytes = self.batch.send(&ctx.m.video, &remaining[..count], peer)?;
-                            (
-                                bytes,
-                                self.batch.sent_packets().min(count),
-                                self.batch.last_sent_mask(),
-                            )
-                        }
-                    },
-                };
+                let (bytes, sent_count, sent_mask) = crate::video_send::recovery::send_slab_masked(
+                    &mut self.batch,
+                    &ctx.m.video,
+                    chunk,
+                    stride,
+                    peer,
+                    self.send_outage
+                        .filter(|outage| outage.active(self.start, Instant::now())),
+                    self.send_drop.as_mut(),
+                )?;
                 let finished = Instant::now();
                 super::record_inline_sent(
                     ctx.s,
                     &mut self.network_pacer,
-                    &remaining[..count],
+                    (chunk, stride),
                     (bytes, sent_count, sent_mask),
                     peer,
                     bps,
@@ -302,7 +284,7 @@ impl InlineSender {
                     last_send = Some(finished);
                     batches += 1;
                 }
-                remaining = &remaining[count..];
+                offset += count;
                 sent_packets += count;
                 sent_bytes += bytes;
                 ctx.s
@@ -337,7 +319,7 @@ impl InlineSender {
         }
         drop(next_block);
         crate::stream::dvr::tap_encoded_owned(ctx.s, &mut frame);
-        butterpollo_media_policy::packet::trim_recycled_block(&mut self.packets);
+        self.packets.trim_for_pool();
         self.batch.end_frame();
         let frame_drops = self.batch.drops_since(drops_before);
         let (link_packets, link_bytes) =

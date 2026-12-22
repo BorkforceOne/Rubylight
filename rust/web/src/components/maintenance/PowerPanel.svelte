@@ -14,7 +14,7 @@
   } from '../../lib/power';
   import { reason } from './util';
 
-  /** `settings`: the sleep settings, shown above the status (All settings › This PC). */
+  /** `settings`: the sleep settings, shown above the status (Settings › This PC). */
   let { title = 'Wake-on-LAN and sleep', id, settings }: { title?: string; id?: string; settings?: Snippet } = $props();
 
   let power = $state<PowerStatus | null>(null);
@@ -208,7 +208,7 @@
 <style>
   /* Setting rows reach the panel's edges, above the status. */
   .settings {
-    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-4);
+    margin: calc(-1 * var(--inset)) calc(-1 * var(--inset)) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   .fix {
@@ -216,8 +216,6 @@
     gap: var(--space-3);
   }
   .targets {
-    display: grid;
-    gap: var(--space-3);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -225,10 +223,12 @@
   .target {
     display: grid;
     gap: var(--space-1);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    padding-block: var(--space-4);
+    border-top: 1px solid var(--line);
     min-width: 0;
+  }
+  .target:last-child {
+    border-bottom: 1px solid var(--line);
   }
   .name {
     font-weight: var(--weight-semibold);
@@ -260,7 +260,6 @@
     color: var(--ink-2);
   }
   .word {
-    margin-left: var(--space-1);
     white-space: nowrap;
     font-weight: var(--weight-semibold);
   }

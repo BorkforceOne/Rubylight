@@ -48,6 +48,16 @@ class FakePeer {
 }
 
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Runs `watchConnection`'s clock by hand, look by look, so a busy machine can't use up a limit. */
+function clock(t, every = 5) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  return async (ms) => {
+    for (let passed = 0; passed < ms; passed += every) {
+      t.mock.timers.tick(every);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+}
 
 function watching(pc, ms = 1000) {
   const seen = { connected: 0, failed: [] };
@@ -109,38 +119,41 @@ test('an answered check waits for the browser, and a failure after it is the han
   assert.deepEqual(seen.failed, ['no-handshake']);
 });
 
-test('an answer whose handshake stalls is called, however long the browser would wait', async () => {
+test('an answer whose handshake stalls is called, however long the browser would wait', async (t) => {
+  const wait = clock(t);
   const pc = new FakePeer();
   pc.pairs = [{ state: 'in-progress', responsesReceived: 1 }];
   const seen = [];
   reach.watchConnection(pc, () => {}, (why) => seen.push(why), 10_000, 5, 60);
-  await settle(20);
+  await wait(50);
   assert.deepEqual(seen, []);
-  await settle(150);
+  await wait(20);
   assert.deepEqual(seen, ['no-handshake']);
 });
 
-test('a browser that never reports the connection state is not ended by the handshake limit', async () => {
+test('a browser that never reports the connection state is not ended by the handshake limit', async (t) => {
+  const wait = clock(t);
   const pc = new FakePeer();
   pc.connectionState = undefined;
   pc.pairs = [{ state: 'in-progress', responsesReceived: 1 }];
   const seen = [];
   reach.watchConnection(pc, () => {}, (why) => seen.push(why), 10_000, 5, 60);
-  await settle(200);
+  await wait(200);
   assert.deepEqual(seen, []);
 });
 
-test('the handshake limit counts from the first answer and spares one that connects in time', async () => {
+test('the handshake limit counts from the first answer and spares one that connects in time', async (t) => {
+  const wait = clock(t);
   const pc = new FakePeer();
   const seen = [];
   reach.watchConnection(pc, () => {}, (why) => seen.push(why), 10_000, 5, 120);
   // An answer this late gets the whole limit, though the wait for it was already that long.
-  await settle(150);
+  await wait(150);
   pc.pairs = ['succeeded'];
-  await settle(40);
+  await wait(100);
   assert.deepEqual(seen, []);
   pc.become('connected');
-  await settle(200);
+  await wait(200);
   assert.deepEqual(seen, []);
 });
 

@@ -117,7 +117,7 @@ impl VideoFrame {
 pub struct AudioPacket {
     pub pts_us: u64,
     pub samples: u32,
-    pub data: Arc<Vec<u8>>,
+    pub data: Arc<[u8]>,
 }
 
 impl AudioPacket {
@@ -125,7 +125,7 @@ impl AudioPacket {
         Self {
             pts_us,
             samples,
-            data: Arc::new(data),
+            data: data.into(),
         }
     }
 }

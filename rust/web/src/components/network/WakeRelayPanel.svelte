@@ -11,6 +11,7 @@
   import StatusPill from '../StatusPill.svelte';
   import { api, type WakeRelayPeer, type WakeRelayStatus } from '../../lib/api';
   import { confirm } from '../../lib/feedback.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { poll } from '../../lib/format';
   import { link } from '../../lib/router.svelte';
   import { reason } from '../maintenance/util';
@@ -128,7 +129,7 @@
 
 <Panel
   id="away-wake-relay"
-  title="Away wake relay"
+  title="Remote wake relay"
   level={3}
   description="Always-on devices on this network that wake this PC for your devices when they are away."
   flush
@@ -148,10 +149,10 @@
       <div class="pad"><LoadState error={loadError} what="the wake relays" stale onretry={load} /></div>
     {/if}
     {#if !status.enabled}
-      <p class="pad off muted">Off. Turn on Play over the internet, then Away wake relay, under Discovery and internet above.</p>
+      <p class="pad off muted">Off. Turn on Play over the internet, then Remote wake relay, under Discovery and internet above.</p>
     {/if}
     {#if relays.length}
-      <ul>
+      <ul {@attach keepRowFocus}>
         {#each relays as relay (relay.id)}
           {@const stale = relayStale(relay, now)}
           <li>
@@ -164,9 +165,8 @@
                   <StatusPill status="ready" />
                 {/if}
               </div>
-              <div class="meta muted">
+              <div class="meta muted dots">
                 <span>{relaySeen(relay)}</span>
-                <span aria-hidden="true">·</span>
                 <span>Added {added(relay)}</span>
               </div>
               {#if stale && status.enabled}
@@ -206,12 +206,11 @@
     padding: 0;
   }
   ul > li {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   ul > li:last-child {
@@ -232,9 +231,6 @@
     overflow-wrap: anywhere;
   }
   .meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-1-5);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }
@@ -243,7 +239,7 @@
     font-size: var(--text-xs);
   }
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .off {
     margin: 0;
@@ -276,10 +272,4 @@
     margin-inline-end: var(--space-2);
   }
   /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
-  @media (max-width: 520px) {
-    ul > li,
-    .pad {
-      padding-inline: var(--space-4);
-    }
-  }
 </style>

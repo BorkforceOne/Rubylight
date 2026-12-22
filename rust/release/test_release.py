@@ -297,7 +297,8 @@ class NightjarNotes(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
-        for name in ('tools/nightjar_notes.py', 'client/app/build.gradle', 'client/notes.d/README.md'):
+        self.metainfo = 'client/protocol/desktop/packaging/linux/io.github.ramazankara.nightjar.metainfo.xml'
+        for name in ('tools/nightjar_notes.py', 'client/app/build.gradle', 'client/notes.d/README.md', self.metainfo):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, self.root / name)
         self.code = int(re.search(r'versionCode\s*=?\s*(\d+)',
@@ -326,6 +327,18 @@ class NightjarNotes(unittest.TestCase):
                          '• A new TV design.\n• The stream menu opens with a long press.\n')
         self.assertFalse(self.changelog('de').exists())
         self.assertEqual([p.name for p in self.notes.iterdir()], ['README.md'])
+
+    def test_a_new_version_heads_the_list_of_the_linux_app_once(self):
+        gradle, metainfo = self.root / 'client/app/build.gradle', self.root / self.metainfo
+        gradle.write_text(re.sub(r'versionName "[^"]+"', 'versionName "99.0.1"', gradle.read_text(encoding='utf-8')),
+                          encoding='utf-8')
+        before = metainfo.read_text(encoding='utf-8')
+        for _ in range(2):
+            (self.notes / 'a.md').write_text('## en\n- Faster.\n', encoding='utf-8')
+            result = self.run_tool('--force')
+            self.assertEqual(result.returncode, 0, result.stderr)
+        versions = re.findall(r'<release version="([^"]+)"', metainfo.read_text(encoding='utf-8'))
+        self.assertEqual(versions, ['99.0.1', *re.findall(r'<release version="([^"]+)"', before)])
 
     def test_desktop_bullets_reach_the_release_text_and_not_the_store(self):
         notes = self.root / 'client/notes.d'

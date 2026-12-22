@@ -9,7 +9,7 @@ import { PROFILE_KEY, profileOf, profiles } from './radeon';
 
 export interface StudioFact {
   text: string;
-  tone: 'neutral' | 'warn' | 'accent';
+  tone: 'neutral' | 'warn';
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -28,10 +28,10 @@ export function studioFacts(app: App): StudioFact[] {
   if (driverLabel) facts.push({ text: `Driver preset: ${driverLabel}`, tone: 'neutral' });
   if (app['capture-window'] === 'window') facts.push({ text: 'Streams its window', tone: 'neutral' });
   const devices = Object.keys(record(app['device-overrides']) ?? {}).length;
-  if (devices) facts.push({ text: `${devices} device ${devices === 1 ? 'profile' : 'profiles'}`, tone: 'accent' });
+  if (devices) facts.push({ text: `${devices} device ${devices === 1 ? 'profile' : 'profiles'}`, tone: 'neutral' });
   if (!facts.length) {
     const overrides = gameOverrides(app);
-    facts.push(overrides.count ? { text: overrides.label, tone: 'accent' } : { text: 'Host stream settings', tone: 'neutral' });
+    facts.push({ text: overrides.label, tone: 'neutral' });
   }
   return facts;
 }

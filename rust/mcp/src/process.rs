@@ -349,7 +349,7 @@ pub enum ProcessAction {
     ForceKill,
 }
 
-/// Result returned by [`ProcessManager::execute`] and [`execute_process_action`].
+/// Result returned by [`ProcessManager::execute`].
 #[derive(Clone, Debug, Serialize)]
 pub struct ProcessResult {
     pub process: ManagedProcess,
@@ -390,12 +390,6 @@ impl ProcessManager {
     /// Returns the loaded run manifest, if any.
     pub fn manifest(&self) -> Option<&RunManifest> {
         self.manifest.as_ref()
-    }
-
-    /// Records a directly spawned child PID, executable path, and OS creation
-    /// timestamp as owned.
-    pub fn register_owned(&self, target: ManagedProcess, pid: u32, exe_path: PathBuf) {
-        self.register_owned_inner(target, pid, exe_path, None);
     }
 
     fn register_owned_child(
@@ -982,15 +976,6 @@ impl ProcessManager {
             detail: format!("sent {verb} signal to owned pids {verified:?}"),
         })
     }
-}
-
-/// Executes an allowlisted process lifecycle action with no manifest or owned
-/// PIDs (destructive actions and unconfigured launches will be refused).
-pub async fn execute_process_action(
-    target: ManagedProcess,
-    action: ProcessAction,
-) -> Result<ProcessResult, String> {
-    ProcessManager::new(None).execute(target, action).await
 }
 
 fn launch_process(

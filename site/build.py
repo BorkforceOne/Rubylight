@@ -64,9 +64,15 @@ PAGES = sorted(
 )
 # Files copied as they are when a page or the landing page links them.
 MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp4"}
-STATIC = ["tokens.css", "style.css", "favicon.svg", "redline.webp", "og.png", "gallery.js"]
-# Share Nightjar's local typefaces and ship their license with the files.
-FONTS = ["Figtree-400.ttf", "Figtree-600.ttf", "Figtree-700.ttf", "Figtree-OFL.txt"]
+STATIC = [
+    "tokens.css", "style.css", "favicon.svg", "redline.webp", "og.png", "gallery.js", "docs.js",
+    "robots.txt", "llms.txt",
+]
+# The console's typeface and its license, served beside the stylesheet.
+FONTS = {
+    "Figtree.woff2": "rust/web/src/assets/fonts/Figtree.woff2",
+    "Figtree-OFL.txt": "rust/web/public/licenses/Figtree-OFL.txt",
+}
 # The documentation pages' topic navigation.
 NAV = [
     ("Docs", "docs/index.html"),
@@ -189,6 +195,8 @@ def site_source(path):
         return "site/index.html"
     if path in STATIC:
         return f"site/{path}"
+    if path in FONTS:
+        return FONTS[path]
     for src in PAGES:
         if out_path(src) == path:
             return src
@@ -281,8 +289,6 @@ def self_test():
     assert pinned == {"download_url": tag, "download_label": "1.2.3", "version": "v1.2.3"}
     stable = release(f"[Download for Windows]({latest}) [release]({tag})")
     assert stable == {"download_url": latest, "download_label": "for Windows", "version": "v1.2.3"}
-    assert "Earlier console demo" in parser().render("![Devices](media/showcase/console-devices.webp)")
-    assert "Earlier console demo" not in parser().render("![Diagram](media/diagram.svg)")
 
 
 _parser = None
@@ -309,16 +315,7 @@ def markdown():
     )
     md.add_render_rule("table_open", lambda *a: '<div class="table-wrap"><table>\n')
     md.add_render_rule("table_close", lambda *a: "</table></div>\n")
-    md.add_render_rule("image", render_image)
     return md
-
-
-def render_image(renderer, tokens, index, options, env):
-    """Keep the guides' screenshots and alt text, and identify older console demos."""
-    image = renderer.image(tokens, index, options, env)
-    if tokens[index].attrGet("src").startswith("media/showcase/"):
-        return image + '<small class="caption">Earlier console demo. Layout and sample data may differ.</small>'
-    return image
 
 
 def render(md, src):
@@ -351,6 +348,17 @@ def render(md, src):
             count=1,
         )
     return title or src, toc, body
+
+
+def drop_contents_line(body, toc):
+    """Leave out a guide's own "On this page" line when the page's contents list
+    already leads to every heading in it."""
+    line = re.search(r"<p><strong>On this page:</strong>.*?</p>\n?", body, re.DOTALL)
+    if line:
+        links = re.findall(r'href="([^"]*)"', line.group())
+        if set(links) <= {f"#{id_}" for id_, _ in toc}:
+            return body[:line.start()] + body[line.end():]
+    return body
 
 
 def mark_long_columns(tokens):
@@ -418,8 +426,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name in STATIC:
         shutil.copy2(SITE / name, OUT / name)
-    for name in FONTS:
-        shutil.copy2(ROOT / "client/site/assets" / name, OUT / name)
+    for name, source in FONTS.items():
+        shutil.copy2(ROOT / source, OUT / name)
     (OUT / "index.html").write_text(
         fill(landing_html, values), encoding="utf-8"
     )
@@ -434,10 +442,15 @@ def main():
             f'<a href="{root}{href}"{" aria-current=page" if href == page else ""}>{label}</a>'
             for label, href in NAV
         )
-        contents = ""
+        toc_menu = toc_rail = ""
         if len(toc) >= 5:
             items = "".join(f'<li><a href="#{id_}">{html.escape(text)}</a></li>' for id_, text in toc)
-            contents = f'<details class="toc" name="topics"><summary>On this page</summary><ol>{items}</ol></details>'
+            toc_menu = (
+                '<details class="toc" name="topics"><summary>On this page</summary>'
+                f'<nav aria-label="On this page"><ol>{items}</ol></nav></details>'
+            )
+            toc_rail = f'<nav class="rail toc" aria-label="On this page"><h2>On this page</h2><ol>{items}</ol></nav>'
+            body = drop_contents_line(body, toc)
         dest = OUT / page
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(
@@ -449,7 +462,9 @@ def main():
                     "canonical": SITE_URL + page.removesuffix("index.html"),
                     "root": root,
                     "nav": nav,
-                    "toc": contents,
+                    "toc_menu": toc_menu,
+                    "toc_rail": toc_rail,
+                    "page_class": " has-toc" if toc_rail else "",
                     "content": body,
                     "source": f"{REPO}/blob/main/{src}",
                 },

@@ -59,14 +59,14 @@
 
 <style>
   .placeholder {
-    padding: var(--space-5);
+    padding: var(--space-5) var(--inset);
     font-size: var(--text-sm);
   }
   .usb-error {
     margin: var(--space-3) var(--space-5);
   }
   .client {
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
   }
   .client + .client {
     border-top: 1px solid var(--line);

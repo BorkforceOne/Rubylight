@@ -188,7 +188,16 @@ throw 'synthetic failure'
 """)
         shutil.copyfile(original.parent / 'release/check_streams.ps1', repo / 'rust/release/check_streams.ps1')
         env = dict(os.environ, RUBYLIGHT_LOCK_DIRECTORY=str(self.root))
+        env.pop('BUTTERPOLLO_SHADER_PLACEHOLDERS', None)
         for shell in ('pwsh', 'powershell') if os.name == 'nt' else ('pwsh',):
+            with self.subTest(shell=shell, refused='placeholder shaders'):
+                result = subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-DebugBuild', '-Package',
+                                         '-SkipTests'], env={**env, 'BUTTERPOLLO_SHADER_PLACEHOLDERS': '1'},
+                                        capture_output=True, text=True, timeout=45)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('BUTTERPOLLO_SHADER_PLACEHOLDERS is set', result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertFalse(self.lock.exists())
             with self.subTest(shell=shell):
                 result = subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Dependencies', "space's and $literal", '-Package',
                                          '-Stage', 'Build', '-Jobs', '3'], env=env, capture_output=True, text=True, timeout=45)

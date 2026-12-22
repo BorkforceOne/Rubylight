@@ -82,6 +82,8 @@ fn opened(actions: impl IntoIterator<Item = Action>) -> (Worker, Script, Box<dyn
         pending: None,
         captured: None,
         last_picture: Some(IMAGE),
+        input_checked: false,
+        released: Arc::default(),
     })));
     let endpoint = open(&worker)
         .unwrap()
@@ -113,6 +115,51 @@ fn check_request() -> serde_json::Value {
 
 fn close_request() -> serde_json::Value {
     serde_json::json!({"op": "close_input", "stream": STREAM})
+}
+
+#[test]
+fn post_input_check_is_consumed_once_and_expires_on_intervening_requests() {
+    use super::super::Remote;
+    let sent = Reply::InputResult {
+        stream: STREAM,
+        delivered: true,
+    };
+    let (worker, script, mut endpoint) = opened([
+        reply(FIRST_STATUS, sent),
+        reply(FIRST_STATUS + 1, Reply::Checked {}),
+        reply(
+            FIRST_STATUS + 2,
+            Reply::InputResult {
+                stream: STREAM,
+                delivered: true,
+            },
+        ),
+        reply(
+            FIRST_STATUS + 3,
+            Reply::InputStatus {
+                stream: STREAM,
+                active: true,
+            },
+        ),
+        reply(FIRST_STATUS + 4, Reply::Checked {}),
+        reply(FIRST_STATUS + 5, Reply::InputClosed { stream: STREAM }),
+    ]);
+    let mut source = Remote {
+        exchange: worker,
+        application: Some(1),
+        capture_lead: std::time::Duration::ZERO,
+    };
+    let event = Event::Move { x: 2, y: 3 };
+    assert!(endpoint.deliver(event).unwrap());
+    source.recheck_after_input().unwrap();
+    assert_eq!(requests(&script).len(), 2);
+    source.recheck_after_input().unwrap();
+    assert_eq!(requests(&script)[2]["op"], "check");
+    assert!(endpoint.deliver(event).unwrap());
+    assert!(endpoint.recheck_input().unwrap());
+    source.recheck_after_input().unwrap();
+    assert_eq!(requests(&script)[5]["op"], "check");
+    endpoint.close().unwrap();
 }
 
 #[test]
@@ -194,6 +241,44 @@ fn rejected_close_poisons_exchange_without_replay() {
     assert_eq!(endpoint.close(), Err(ProviderError::Unavailable));
     assert!(worker.lock().unwrap().is_none());
     assert_eq!(requests(&script), vec![open_request(), close_request()]);
+}
+
+#[test]
+fn an_ended_window_confirms_only_the_stream_the_worker_names() {
+    let event = Event::Move { x: 1, y: 2 };
+    let released = |stream| reply(FIRST_STATUS, Reply::InputReleased { stream });
+    for (named, confirmed) in [(STREAM, true), (STREAM + 1, false), (0, false)] {
+        // Found by the capture loop, which shares the pipe with input.
+        let (worker, script, mut endpoint) = opened([released(named)]);
+        assert!(exchange(&worker, Exchange::recheck).is_err());
+        assert!(worker.lock().unwrap().is_none());
+        assert_eq!(endpoint.release_confirmed(), confirmed);
+        assert_eq!(endpoint.recheck_input().ok(), confirmed.then_some(false));
+        assert_eq!(requests(&script).len(), 2, "nothing follows the last reply");
+
+        let (worker, _, endpoint) = opened([released(named)]);
+        assert!(exchange(&worker, Exchange::recheck).is_err());
+        assert_eq!(endpoint.close().is_ok(), confirmed);
+
+        // Found while the host asks about or closes this endpoint.
+        let (_worker, _, mut endpoint) = opened([released(named)]);
+        assert_eq!(endpoint.recheck_input().ok(), confirmed.then_some(false));
+        let (_worker, _, endpoint) = opened([released(named)]);
+        assert_eq!(endpoint.close().is_ok(), confirmed);
+
+        // Input that ended the window stays a failure and is never repeated.
+        let (_worker, script, mut endpoint) = opened([released(named)]);
+        assert!(endpoint.deliver(event).is_err());
+        assert_eq!(endpoint.release_confirmed(), confirmed);
+        assert!(endpoint.deliver(event).is_err());
+        assert_eq!(requests(&script).len(), 2);
+    }
+
+    // A pipe that just ends says nothing about input.
+    let (worker, _, endpoint) = opened([Action::ReceiveErr]);
+    assert!(exchange(&worker, Exchange::recheck).is_err());
+    assert!(!endpoint.release_confirmed());
+    assert!(endpoint.close().is_err());
 }
 
 #[test]

@@ -31,9 +31,9 @@ const MAX_IN_FLIGHT: usize = 512;
 const RELAY_RATE: u64 = 200 << 20;
 /// What the relay may move at once after a pause, either direction.
 const RELAY_BURST: u64 = 8 << 20;
-/// How long both ends of a relay may stay silent before it is closed: a silent
-/// client must not hold the hub port and device slot to the session's end. Ten
-/// minutes is far past any attached device's pauses between transfers.
+/// How long a client may leave the driver without an answer it owes at once before
+/// its relay is closed: a dead client must not hold the hub port and device slot to
+/// the session's end. A device at rest owes none ([`InFlight::awaits_answer`]).
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 /// How often the idle watch checks the last activity.
 const IDLE_CHECK: Duration = Duration::from_secs(30);
@@ -446,6 +446,7 @@ enum Closed {
 
 struct Submitted {
     direction: u32,
+    ep: u32,
     length: u32,
     packets: u32,
     /// The isochronous packets the driver asked for; the reply must keep their layout.
@@ -459,6 +460,18 @@ struct InFlight {
     /// Unlink seqnum to the submit it cancels.
     unlinks: std::collections::HashMap<u32, u32>,
 }
+impl InFlight {
+    /// Whether the driver waits for something a live device answers at once: a control or
+    /// OUT transfer, or an unlink. An IN transfer waits until the device has something to
+    /// say: a flight stick at rest, a security key or a serial adapter may be quiet for hours.
+    fn awaits_answer(&self) -> bool {
+        !self.unlinks.is_empty()
+            || self
+                .submits
+                .values()
+                .any(|s| s.ep == 0 || s.direction == wire::DIR_OUT)
+    }
+}
 
 /// Passes USB/IP both ways until an end closes or `stop` is notified. The driver's connection
 /// stays open for the detach.
@@ -469,33 +482,44 @@ where
     let (mut from_driver, mut to_driver) = driver.split();
     let (mut from_client, mut to_client) = tokio::io::split(tunnel);
     let flight = Mutex::new(InFlight::default());
-    let activity = Arc::new(Mutex::new(Instant::now()));
+    let activity = Mutex::new(Instant::now());
     let mut client_pacer = Pacer::new(Some(RELAY_RATE), RELAY_BURST, Instant::now());
     let mut driver_pacer = Pacer::new(Some(RELAY_RATE), RELAY_BURST, Instant::now());
     tokio::select! {
         result = commands(&mut from_driver, &mut to_client, &flight, &mut client_pacer, &activity) => result.map(|()| Closed::Driver),
         result = replies(&mut from_client, &mut to_driver, &flight, &mut driver_pacer, &activity) => result.map(|()| Closed::Device),
         () = stop.notified() => Ok(Closed::Requested),
-        () = idle_for(&activity) => Ok(Closed::Idle),
+        () = idle_for(&activity, &flight, IDLE_TIMEOUT, IDLE_CHECK) => Ok(Closed::Idle),
     }
 }
 
-/// Resolves once neither direction has moved for [`IDLE_TIMEOUT`].
-async fn idle_for(activity: &Arc<Mutex<Instant>>) {
+/// Resolves once the client has owed the driver an answer for `limit` while neither
+/// direction moved, looking every `check`.
+async fn idle_for(
+    activity: &Mutex<Instant>,
+    flight: &Mutex<InFlight>,
+    limit: Duration,
+    check: Duration,
+) {
     loop {
-        tokio::time::sleep(IDLE_CHECK).await;
+        tokio::time::sleep(check).await;
+        if !flight.lock().unwrap().awaits_answer() {
+            // At rest: the wait for the next answer starts anew.
+            touch_activity(activity);
+            continue;
+        }
         let idle = activity
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .elapsed();
-        if idle >= IDLE_TIMEOUT {
+        if idle >= limit {
             return;
         }
     }
 }
 
 /// Notes relay traffic in either direction for [`idle_for`].
-fn touch_activity(activity: &Arc<Mutex<Instant>>) {
+fn touch_activity(activity: &Mutex<Instant>) {
     *activity
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
@@ -528,7 +552,7 @@ async fn commands<R, W>(
     to: &mut W,
     flight: &Mutex<InFlight>,
     pacer: &mut Pacer,
-    activity: &Arc<Mutex<Instant>>,
+    activity: &Mutex<Instant>,
 ) -> Result<()>
 where
     R: AsyncRead + Unpin,
@@ -578,6 +602,7 @@ where
                 }
                 let submitted = Submitted {
                     direction: base.direction,
+                    ep: base.ep,
                     length,
                     packets,
                     iso: wire::iso_descriptors(&message[wire::HEADER_BYTES..], packets)
@@ -612,7 +637,7 @@ async fn replies<R, W>(
     to: &mut W,
     flight: &Mutex<InFlight>,
     pacer: &mut Pacer,
-    activity: &Arc<Mutex<Instant>>,
+    activity: &Mutex<Instant>,
 ) -> Result<()>
 where
     R: AsyncRead + Unpin,
@@ -700,5 +725,50 @@ where
         pace(pacer, message.len() as u64).await;
         to.write_all(&message).await.context("writing the driver")?;
         touch_activity(activity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether the relay is closed as idle well past the limit with `submits` (endpoint and
+    /// direction) and `unlinks` unanswered.
+    async fn closes(submits: &[(u32, u32)], unlinks: usize) -> bool {
+        let flight = Mutex::new(InFlight::default());
+        {
+            let mut flight = flight.lock().unwrap();
+            for (seqnum, &(ep, direction)) in (1..).zip(submits) {
+                let submitted = Submitted {
+                    direction,
+                    ep,
+                    length: 64,
+                    packets: 0,
+                    iso: Box::default(),
+                };
+                flight.submits.insert(seqnum, submitted);
+            }
+            flight.unlinks.extend((100..).zip(1..).take(unlinks));
+        }
+        let activity = Mutex::new(Instant::now());
+        let limit = Duration::from_millis(20);
+        let idle = idle_for(&activity, &flight, limit, Duration::from_millis(5));
+        tokio::time::timeout(Duration::from_millis(500), idle)
+            .await
+            .is_ok()
+    }
+
+    /// A stick at rest, a security key or an idle flash drive moves nothing for as long as
+    /// nobody uses it; it stayed attached for ten minutes only.
+    #[tokio::test]
+    async fn a_quiet_device_stays_attached_and_a_client_that_owes_an_answer_does_not() {
+        assert!(!closes(&[], 0).await, "nothing in flight");
+        assert!(
+            !closes(&[(1, wire::DIR_IN), (3, wire::DIR_IN)], 0).await,
+            "reports the device has yet to send"
+        );
+        assert!(closes(&[(0, wire::DIR_IN)], 0).await, "a control request");
+        assert!(closes(&[(2, wire::DIR_OUT)], 0).await, "an OUT transfer");
+        assert!(closes(&[(1, wire::DIR_IN)], 1).await, "an unlink");
     }
 }

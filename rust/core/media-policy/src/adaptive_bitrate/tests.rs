@@ -209,24 +209,26 @@ fn pyrowave_minimum_encoder_kbps_respects_fec_gf16() {
     let min_gf8 = gf8.minimum_encoder_kbps(100_000, 20, period).unwrap();
     let min_gf16 = gf16.minimum_encoder_kbps(100_000, 20, period).unwrap();
     assert!(
-        crate::pyrowave::budget_with_minimum_for(
+        crate::pyrowave::budget_with_header_and_scheme(
             min_gf16,
             period,
             1392,
             true,
             20,
             2,
+            crate::pyrowave::BASE_FRAME_HEADER_BYTES,
             crate::fec_gf16::FecScheme::Gf16,
         ) >= 16
     );
     assert!(
-        crate::pyrowave::budget_with_minimum_for(
+        crate::pyrowave::budget_with_header_and_scheme(
             min_gf16 - 1,
             period,
             1392,
             true,
             20,
             2,
+            crate::pyrowave::BASE_FRAME_HEADER_BYTES,
             crate::fec_gf16::FecScheme::Gf16,
         ) < 16
     );

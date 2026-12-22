@@ -419,3 +419,12 @@ fn long_lines_are_quoted_shortened_on_a_character_boundary() {
     let finding = &analyze(&line).findings[0];
     assert_eq!(finding.sample.chars().count(), SAMPLE_CHARS);
 }
+
+#[test]
+fn a_missing_picture_is_not_only_blamed_on_a_monitor() {
+    // A virtual display gives none either, and Physical display does nothing for it.
+    let rule = RULES.iter().find(|rule| rule.id == "capture_no_frame");
+    let fix = rule.expect("the rule exists").fix;
+    assert!(fix.starts_with("Sign in at the PC"), "{fix}");
+    assert!(fix.contains("If you stream a monitor"), "{fix}");
+}

@@ -58,7 +58,7 @@ export function nucleusRelease(status: CoopStatus): { version: string; page: str
  * Where to unpack it: Nucleus Co-op runs elevated, so the host runs it only from a folder that just
  * administrators may change, which a folder under Program Files is.
  */
-export const UNPACK_WHERE = 'Unpacked in a folder under C:\\Program Files, which only administrators can change.';
+export const UNPACK_WHERE = 'Unpack it in a folder under C:\\Program Files, then choose that folder here.';
 
 /** Why the folder chosen can't run Nucleus Co-op, as a title; the host's reason says more. */
 export function folderTitle(problem: CoopInstall['problem']): string {
@@ -153,7 +153,7 @@ export function playTogether(status: CoopStatus, app: string): PlayTogetherView 
   if (game.status === 'launcher') {
     return {
       kind: 'launcher',
-      text: `Co-op finds a game by its .exe, and ${game.name} starts through a launcher. To play it together, set the command above to the game’s .exe.`,
+      text: `Co-op finds a game by its .exe, and ${game.name} starts through a launcher. To play it together, put the game’s .exe in Program or command above and save.`,
     };
   }
   switch (status.install.state) {
@@ -208,7 +208,7 @@ export function playTogether(status: CoopStatus, app: string): PlayTogetherView 
         added: false,
         text: helper
           ? `${name} streams in the background without a handler. To play it together, the co-op helper needs one.`
-          : `To play ${name} together, the co-op helper needs a handler.`,
+          : `To play ${name} together, the co-op helper needs a handler: a small file that tells it how to run this game for several players.`,
         steps: `The co-op helper opens on the PC’s screen. There, search its handler hub for ${name}, download the handler, then add the game. This panel moves on by itself.`,
         runs: helper ? runsText(game) : null,
         openRefusal,

@@ -1,19 +1,23 @@
 <script lang="ts">
   // A data table that scrolls sideways inside its own region on narrow screens
   // instead of widening the page. Children are the <thead> and <tbody>. An edge that hides
-  // columns fades out, so a phone shows there is more to scroll to.
+  // columns fades out, so a phone shows there is more to scroll to. With `stack` a row becomes a
+  // block there instead: its cells with a `data-label` side by side under their label, the others
+  // on lines of their own.
   import type { Snippet } from 'svelte';
 
   let {
     caption,
     showCaption = false,
     dense = false,
+    stack = false,
     children,
   }: {
     /** Names the table; hidden unless showCaption. */
     caption: string;
     showCaption?: boolean;
     dense?: boolean;
+    stack?: boolean;
     children: Snippet;
   } = $props();
 
@@ -40,7 +44,7 @@
 
 <!-- A scrolling region must be reachable by keyboard to scroll it (axe scrollable-region-focusable). -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="scroll" class:more-start={more.start} class:more-end={more.end} role="region" aria-label={caption} tabindex="0" bind:this={region} onscroll={measure}>
+<div class="scroll" class:stack class:more-start={more.start} class:more-end={more.end} role="region" aria-label={caption} tabindex="0" bind:this={region} onscroll={measure}>
   <table class="table" class:dense>
     <caption class:visually-hidden={!showCaption}>{caption}</caption>
     {@render children()}
@@ -68,7 +72,7 @@
   }
   caption {
     text-align: start;
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     font-weight: var(--weight-semibold);
   }
   .table :global(tbody tr:hover) {
@@ -83,5 +87,54 @@
     font-variant-numeric: tabular-nums;
     /* A number and its unit stay together ("48.2 Mbps"). */
     white-space: nowrap;
+  }
+  .table :global(.sub) {
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+  .stack {
+    container-type: inline-size;
+  }
+  /* The widest table, Sessions, needs about 970 px. */
+  @container (max-width: 980px) {
+    .stack .table,
+    .stack .table :global(tbody) {
+      display: block;
+    }
+    .stack .table :global(thead) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .stack .table :global(tbody tr) {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+      gap: var(--space-3) var(--space-4);
+      padding: var(--space-4) var(--inset);
+    }
+    .stack .table :global(tbody tr + tr) {
+      border-top: 1px solid var(--line);
+    }
+    .stack .table :global(td) {
+      min-width: 0;
+      padding: 0;
+      border: 0;
+      text-align: start;
+      white-space: normal;
+      /* "2400×1080 · 120 fps" breaks at the dot, not before the unit. */
+      text-wrap: balance;
+    }
+    .stack .table :global(td:not([data-label])) {
+      grid-column: 1 / -1;
+    }
+    .stack .table :global(td[data-label])::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: var(--text-xs);
+    }
   }
 </style>

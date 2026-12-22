@@ -133,7 +133,7 @@ fn a_failed_automatic_install_warns_once_also_after_setup_restarted_the_host() -
     assert_eq!(
         shown(),
         [
-            "The automatic update to Rubylight 9.9.9 could not be installed: Update failed; the previous version was restored. The service did not start. This PC keeps the version it has; install the update from Updates in the console's settings when the PC is free."
+            "The automatic update to Rubylight 9.9.9 could not be installed: Update failed; the previous version was restored. The service did not start. This PC keeps the version it has; install the update under Settings, This PC, Updates when nobody is playing."
         ]
     );
     assert!(f.host.aliases.lock().unwrap()["root"][AUTOMATIC_ATTEMPT].is_null());
@@ -166,7 +166,7 @@ fn a_setup_that_stops_early_reports_its_recorded_reason() -> Result<()> {
     let error = setup_failure(&f.directory, exited()).to_string();
     assert_eq!(
         error,
-        "Installer exited before replacing this host (exit code 1). See the setup log."
+        "The installer stopped before it replaced Rubylight (exit code 1). Try again, or run the installer from the release page on this PC."
     );
     let reason = "Rubylight cannot be updated in D:\\Games\\Rubylight: D:\\Games must be owned by Administrators, SYSTEM or TrustedInstaller.";
     butterpollo_session::state::write_json(

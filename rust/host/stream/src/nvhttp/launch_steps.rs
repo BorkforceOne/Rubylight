@@ -103,7 +103,7 @@ pub fn validate_launch_request(
         return ControlFlow::Break(xml(
             409,
             &[("gamesession", "0".into())],
-            Some("Remote session action conflicts with this client's current session state".into()),
+            Some("This device already has a Remote Input or Remote Monitor session. End it first, then try again.".into()),
         ));
     }
     ControlFlow::Continue(owner)
@@ -114,8 +114,18 @@ pub const WEBRTC_HELD_BY_OTHER: &str = "Another device is streaming over WebRTC"
 pub const RESUME_GAME_CHANGED: &str = "The game running on this PC changed";
 pub const NOTHING_TO_RESUME: &str = "no application or remote monitor to resume";
 /// A launch refused because the streams it replaces have not finished closing; a retry
-/// a few seconds later usually works.
+/// a few seconds later usually works. Nightjar's automatic recovery reads these words to try
+/// again: `nightjar_policy::recovery::host_still_closing`.
 pub const STILL_CLOSING: &str = "The previous stream is still closing. Try again in a few seconds.";
+/// How long a refused launch may take to come again: a client's own retry, or a user who reads the
+/// words first.
+const RETRY_WITHIN: Duration = Duration::from_secs(15);
+/// The [`STILL_CLOSING`] refusal. Its device is still on its way to the game, which Close on
+/// disconnect must not close meanwhile (`runtime::application_finished`).
+pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
+    *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
+    LaunchFailure(503, STILL_CLOSING).into()
+}
 /// Whether `device` started or took over the running game, also a background one.
 pub(super) fn plays_game(h: &Shared, device: &str) -> bool {
     h.current_app
@@ -160,7 +170,9 @@ pub fn resolve_launch_app(
             .unwrap()
             .boolean("enable_input_only_mode", false)
     {
-        bail!("remote input is disabled by the administrator");
+        bail!(
+            "Remote Input is off on this PC. Turn on Remote Input app entry in the Rubylight console, under Settings."
+        );
     }
     if mic_only {
         // Whatever it names, it starts no app. It is a launch, never a resume
@@ -241,10 +253,18 @@ pub fn resolve_launch_app(
         let app_id = coop.id();
         return Ok((role, Some(coop.app.clone()), app_id, Some(coop)));
     }
-    if role == Role::Stream && app.is_none() {
+    // A device resumes its own running game also when the app was removed from the library.
+    if role == Role::Stream && app.is_none() && !(resume && plays_game(h, &client.uuid)) {
         return Err(LaunchFailure(404, APPLICATION_NOT_FOUND).into());
     }
-    let app_id = app.as_ref().map_or(app_id, |a| a.id());
+    // A game that runs keeps the id its app had as it started: a launch of the app is of that game,
+    // not of another one to close first.
+    let running = h.current_app.lock().unwrap().as_ref().map(|game| game.id);
+    let app_id = app.as_ref().map_or(app_id, |app| {
+        running
+            .filter(|id| app.aliases.contains(id))
+            .unwrap_or_else(|| app.id())
+    });
     Ok((role, app, app_id, None))
 }
 pub fn build_launch_session(
@@ -350,7 +370,7 @@ pub(super) fn replace_launch_app(
         && current.as_ref().is_some_and(|a| a.id != launch.app_id)
     {
         if owner != remote::Owner::None {
-            return Err(LaunchFailure(409, "Remote Input or Remote Monitor is active; launch Terminate before starting a different app").into());
+            return Err(LaunchFailure(409, "Remote Input or Remote Monitor is running. Open Terminate first, then start this app.").into());
         }
         let generation = &current.as_ref().unwrap().generation;
         if h.config
@@ -400,7 +420,7 @@ pub(super) fn replace_launch_app(
         );
         h.device_guests.wake_sweeper();
         if !wait_for_teardown(&h.sessions, &stopped, Duration::from_secs(10)) {
-            return Err(LaunchFailure(503, STILL_CLOSING).into());
+            return Err(still_closing(h));
         }
         current = h.current_app.lock().unwrap();
     }
@@ -895,8 +915,27 @@ pub fn launch_response(
                     .downcast_ref::<crate::nucleus::Refusal>()
                     .map_or(503, |refusal| refusal.status),
             };
-            xml(status, &[(reply, "0".into())], Some(format!("{error:#}")))
+            xml(
+                status,
+                &[(reply, "0".into())],
+                Some(launch_failure_text(&error)),
+            )
         }
+    }
+}
+/// What the device shows for a failed launch: the error, after what it means and what to do about
+/// it where Help & diagnostics knows it. The host's own refusals say both already.
+fn launch_failure_text(error: &anyhow::Error) -> String {
+    let text = format!("{error:#}");
+    if error.is::<LaunchFailure>() || error.is::<crate::nucleus::Refusal>() {
+        return text;
+    }
+    match butterpollo_session::error_catalog::for_detail(&text) {
+        Some(butterpollo_session::error_catalog::Explanation {
+            title,
+            next_step: Some(next_step),
+        }) => format!("{title}. {next_step} Details: {text}"),
+        _ => text,
     }
 }
 /// `nvidia_virtual_display_vsync` for this launch. A failure is shown and the stream starts.

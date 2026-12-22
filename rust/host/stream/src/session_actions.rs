@@ -140,6 +140,7 @@ impl From<Refusal> for Failure {
     }
 }
 
+/// `name` is the switch as the console's device editor labels it: the message sends the owner there.
 pub fn permission_required(name: &str) -> Failure {
     Failure::new(
         ErrorCode::PermissionRequired,
@@ -154,10 +155,9 @@ pub fn require(client: &Client, bits: u32, name: &str) -> Result<(), Failure> {
         .ok_or_else(|| permission_required(name))
 }
 
-/// View streams or Launch applications: what seeing and leaving a session needs.
+/// View streams or Launch apps: what seeing and leaving a session needs.
 pub fn require_view_or_launch(client: &Client) -> Result<(), Failure> {
-    require(client, VIEW, "View streams")
-        .or_else(|_| require(client, LAUNCH, "Launch applications"))
+    require(client, VIEW, "View streams").or_else(|_| require(client, LAUNCH, "Launch apps"))
 }
 
 pub fn require_host_control(client: &Client) -> Result<(), Failure> {
@@ -181,9 +181,9 @@ pub enum Action {
 pub fn session_action(h: &Shared, client: &Client, action: Action) -> Result<(), Failure> {
     match action {
         Action::Disconnect => require_view_or_launch(client)?,
-        Action::End => require(client, LAUNCH, "Launch applications")?,
+        Action::End => require(client, LAUNCH, "Launch apps")?,
         Action::CloseGame => {
-            require(client, LAUNCH, "Launch applications")?;
+            require(client, LAUNCH, "Launch apps")?;
             require_host_control(client)?;
         }
     }

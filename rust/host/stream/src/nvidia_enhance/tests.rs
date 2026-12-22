@@ -411,11 +411,9 @@ mod opt_tests {
 
         // While another thread holds `current_app`, `tune_display` returns immediately
         // without blocking on the video thread.
-        let held = f.host.current_app.lock().unwrap();
-        let started = std::time::Instant::now();
-        assert!(inner.tune_display(&f.host, &display, &base).is_none());
-        assert!(started.elapsed() < std::time::Duration::from_millis(50));
-        drop(held);
+        crate::state::test_support::returns_while_locked(&f.host.current_app, || {
+            assert!(inner.tune_display(&f.host, &display, &base).is_none());
+        });
 
         // Once uncontended, the next poll triggers the background worker and publishes.
         inner.profile_due = None;

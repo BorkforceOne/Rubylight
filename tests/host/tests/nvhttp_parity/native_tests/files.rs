@@ -117,7 +117,7 @@ fn device(f: &Fixture, uuid: &str, perm: u32) -> Connection {
 }
 
 /// Waits up to 5 s for `done`.
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) async fn until(what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..500 {
         if done() {
             return;

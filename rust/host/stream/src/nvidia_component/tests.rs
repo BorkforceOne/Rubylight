@@ -399,17 +399,20 @@ async fn a_component_folder_that_is_a_link_is_never_cleared() {
     let error = remove(h).unwrap_err();
     assert!(error.contains("link"), "{error}");
     assert_eq!(summary(h)["state"], "failed");
+    // start() begins its check inside the spawned task. The preceding
+    // removal reported the same error, so clear that result before waiting
+    // or teardown can race the check's open directory handle.
+    end(h, None);
     start(h);
     for _ in 0..100 {
-        if summary(h)["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("link"))
-            && summary(h)["state"] == "failed"
-        {
+        if h.nvidia_component.lock().error.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    let result = summary(h);
+    assert_eq!(result["state"], "failed");
+    assert!(result["error"].as_str().is_some_and(|e| e.contains("link")));
     assert_eq!(
         names(&elsewhere),
         ["4.0.0-0123456789abcdef", RECORD, "precious.txt"]

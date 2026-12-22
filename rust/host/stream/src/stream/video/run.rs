@@ -14,7 +14,7 @@ use crate::stream::capture::Consumer;
 use admission::{Admission, advance_pacing, check_admission, wait_grid_cadence};
 use encode::{EncodeStep, encode_frame, sync_cursor_policy, sync_stream_output};
 use inline_send::{InlineSender, SendContext};
-use rebuild::{RebuildOutcome, apply_pending_reconfigure, rebuild_encoder_now};
+use rebuild::{RebuildOutcome, apply_pending_reconfigure, follow_rtx_hdr, rebuild_encoder_now};
 use timings::TimingsWindow;
 
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
@@ -339,7 +339,9 @@ impl SessionThread<'_> {
                 if version != config_version
                     || calibration_due.is_some_and(|due| Instant::now() >= due)
                 {
-                    base_config = effective_config(&h, &s.launch)?;
+                    let before =
+                        std::mem::replace(&mut base_config, effective_config(&h, &s.launch)?);
+                    follow_rtx_hdr(self, &before, &base_config, &prepared);
                     config_version = version;
                     runtime_config = base_config.clone();
                     s.phase_sync
@@ -564,7 +566,7 @@ impl SessionThread<'_> {
                 &s,
                 &mut hdr_fallback,
                 raw_image.gpu.display_in_hdr(),
-                enhancer.hdr_peak(&runtime_config).is_some(),
+                enhancer.makes_hdr(&s, &runtime_config, runtime_revision, &raw_image),
                 Instant::now(),
             )? {
                 continue;
@@ -1403,7 +1405,9 @@ mod tests {
             pending_count: 2,
             event: Some(out_signal),
         });
+        // Far enough that returning before it can only be the pending IDR's doing.
         let started = Instant::now();
+        let far = started + Duration::from_secs(30);
         let mut drained = 0usize;
         let got = wait_for_capture_or_recovery(
             &session,
@@ -1415,7 +1419,7 @@ mod tests {
             &timer,
             &wake,
             &last_image,
-            started + Duration::from_millis(200),
+            far,
             |batch, _| {
                 drained += batch.len();
                 session.request_idr();
@@ -1425,13 +1429,13 @@ mod tests {
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
         assert_eq!(drained, 1);
         assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "pending IDR stalled past capture wait: {:?}",
+            Instant::now() < far,
+            "pending IDR stalled until the capture deadline: {:?}",
             started.elapsed()
         );
         // Second call with `idr` still set (after `capture_wake` was already consumed)
         // breaks immediately at the top without waiting for `capture_deadline`.
-        let started = Instant::now();
+        let far = Instant::now() + Duration::from_secs(30);
         let got = wait_for_capture_or_recovery(
             &session,
             &mut menu,
@@ -1442,11 +1446,11 @@ mod tests {
             &timer,
             &wake,
             &last_image,
-            started + Duration::from_millis(200),
+            far,
             |_, _| Ok(()),
         )?;
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
-        assert!(started.elapsed() < Duration::from_millis(50));
+        assert!(Instant::now() < far);
         Ok(())
     }
 

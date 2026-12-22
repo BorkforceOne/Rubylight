@@ -3,7 +3,8 @@ permissions: {}
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'docs/**', 'rust/*.md', 'README.md', '.github/workflows/pages.yml', 'rust/web/src/styles/tokens.css']
+    paths: ['site/**', 'docs/**', 'rust/*.md', 'README.md', '.github/workflows/pages.yml', 'rust/web/src/styles/tokens.css',
+            'rust/web/src/assets/fonts/**', 'client/docs/assets/**']
   workflow_dispatch:
 concurrency:
   # A running deployment finishes; the next push deploys after it.
@@ -26,6 +27,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet -r site/requirements.txt
           "$RUNNER_TEMP/venv/bin/python" site/build.py
+          cmp site/robots.txt _site/robots.txt
+          cmp site/llms.txt _site/llms.txt
       # Deploy only once Pages is set to publish from Actions; until then
       # the build still checks the site and the run stays green.
       - name: Check that Pages publishes from Actions

@@ -425,8 +425,8 @@ test('the library names the game in focus and gives every game a tile a remote r
   assert.match(body, /Running on the PC/);
   assert.match(body, /aria-label="Portal 2, running"/);
   assert.match(body, /<img src="data:image\/png;base64,AAAA" alt=""/);
-  // A game without a cover shows its initials, the ones the console shows.
-  assert.match(body, />FH</);
+  // A game without a cover gets the drawn one the console gives it, with its name on it.
+  assert.match(body, /data-cover-style="[a-z]+"[\s\S]*?>Forza Horizon 5</);
   body = render(Library, { props: { apps: [], covers: {}, loading: false, onstart() {} } }).body;
   assert.match(body, /No games yet/);
   assert.match(body, /Add them in the Rubylight console/);
@@ -455,13 +455,14 @@ test('the dock offers Lock mouse when pointer lock is supported on non-touch inp
   };
 
   let body = render(Dock, { props: base }).body;
-  assert.match(body, /aria-pressed="false"[^>]*>[\s\S]*?>Lock mouse<[\s\S]*?>Off</);
+  const lock = (pressed) => new RegExp(`<button class="control[^"]*" data-nav[^>]* aria-pressed="${pressed}"[^>]*>(?:(?!</button>)[\\s\\S])*>Lock mouse<`);
+  assert.match(body, lock(false));
   const controls = body.match(/<button class="control[^"]*"[^>]*>/g) ?? [];
   assert.equal(controls.length, 7);
   assert.ok(controls.every((control) => control.includes('data-nav')));
 
   body = render(Dock, { props: { ...base, pointerLock: true, source: 'keyboard' } }).body;
-  assert.match(body, /aria-pressed="true"[^>]*>[\s\S]*?>Lock mouse<[\s\S]*?>On</);
+  assert.match(body, lock(true));
 
   // Hidden on touch devices and on browsers without Pointer Lock support.
   body = render(Dock, { props: { ...base, source: 'touch' } }).body;
@@ -470,11 +471,17 @@ test('the dock offers Lock mouse when pointer lock is supported on non-touch inp
   assert.doesNotMatch(body, /Lock mouse/);
 });
 
-test('Play suppresses both cursors while pointer-locked and exits pointer lock on menu, Ctrl+Alt+Shift+Z, disconnect, quit, and end', () => {
+test('a locked mouse keeps a cursor for game menus, and Play exits pointer lock on menu, Ctrl+Alt+Shift+Z, disconnect, quit, and end', () => {
   const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
-  // Both CSS cursor and overlay sprite are suppressed when pointer-locked, and surface forces cursor: none.
+  // The browser hides its cursor while pointer-locked and the host leaves its own out of the video, so the
+  // overlay sprite stands in (#250). The console page has no overlay and asks for the cursor in the video.
   assert.match(page, /const showCssCursor = \$derived\([\s\S]*?!pointerLocked[\s\S]*?\);/);
-  assert.match(page, /const showOverlayCursor = \$derived\([\s\S]*?!pointerLocked[\s\S]*?\);/);
+  assert.match(page, /const showOverlayCursor = \$derived\([^;]*?\(pointerLocked \|\|[^;]*?\);/);
+  const guestPage = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  assert.match(guestPage, /\{#if overlayCursor && phase === 'streaming' && \(pointerLocked \|\|/);
+  const streamPage = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
+  assert.match(streamPage, /onLocked: \(\) => \{\s*if \(localCursor\) stream\?\.requestCursorShapes\(false, false\)/);
+  assert.match(streamPage, /onUnlocked: \(\) => \{\s*if \(localCursor\) stream\?\.requestCursorShapes\(true, true\)/);
   assert.match(page, /style:cursor=\{pointerLocked \? 'none' : showCssCursor \? cursorCss : null\}/);
 
   // Opening the dock (including 1s Escape hold in fullscreen) always releases pointer lock before focusing the dock.

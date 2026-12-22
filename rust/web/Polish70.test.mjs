@@ -10,15 +10,14 @@ import { createTestServer } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, LogView, Capsule, Library, app, shared;
+let server, render, LogView, Capsule, Library, AppCover;
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
   ({ default: LogView } = await server.ssrLoadModule('/src/components/logs/LogView.svelte'));
   ({ default: Capsule } = await server.ssrLoadModule('/src/play/PlayStatsCapsule.svelte'));
   ({ default: Library } = await server.ssrLoadModule('/src/play/PlayLibrary.svelte'));
-  app = await server.ssrLoadModule('/src/components/library/app.ts');
-  shared = await server.ssrLoadModule('/src/lib/initials.ts');
+  ({ default: AppCover } = await server.ssrLoadModule('/src/components/library/AppCover.svelte'));
 });
 after(() => server?.close());
 
@@ -47,14 +46,13 @@ test('the stats capsule names the codec as the rest of the page does', () => {
   assert.match(capsule('VP9'), /VP9 1080p/);
 });
 
-test('a game without a cover shows the same letters on the play page and in the console', () => {
-  assert.equal(app.initials, shared.initials);
-  for (const [title, letters] of [['Portal 2', 'P2'], ['Forza Horizon 5', 'FH'], ['Half-Life 2', 'HL'], ['Hades II', 'H2']]) {
-    assert.equal(shared.initials(title), letters);
-    const body = render(Library, { props: { apps: [{ id: 'a', title, artworkAvailable: false, running: false }], covers: {}, loading: false, onstart() {} } }).body;
-    assert.ok(body.includes(`>${letters}<`), `${title}: ${letters}`);
+test('a game without a cover gets the same drawn one on the play page and in the console', () => {
+  const art = (html) => html.match(/<img src="(data:image\/svg[^"]+)"/)?.[1];
+  for (const title of ['Portal 2', 'Forza Horizon 5', 'Half-Life 2', 'Hades II']) {
+    const tile = render(Library, { props: { apps: [{ id: 'a', title, artworkAvailable: false, running: false }], covers: {}, loading: false, onstart() {} } }).body;
+    assert.ok(art(tile), title);
+    assert.equal(art(tile), art(render(AppCover, { props: { name: title } }).body), title);
   }
-  assert.doesNotMatch(source('play/PlayLibrary.svelte'), /function initials/);
 });
 
 test('an empty log is the icon card, and an empty history has no search field', () => {
@@ -65,7 +63,7 @@ test('an empty log is the icon card, and an empty history has no search field', 
   const logs = source('pages/Logs.svelte');
   assert.match(logs, /title: 'The log is empty'/);
   assert.match(logs, /<LogView lines=\{visible\} \{pattern\} \{matched\} \{current\} \{placeholder\} \{empty\} bind:follow \/>/);
-  assert.match(source('pages/Sessions.svelte'), /\{#if history === null \|\| history\.length > 0\}\s*<div class="toolbar">/);
+  assert.match(source('pages/Sessions.svelte'), /actions=\{history === null \|\| history\.length > 0 \? search : undefined\}/);
 });
 
 test('the support bundle’s download sits a step under its toggle, and Display mode’s placeholder is not monospace', () => {

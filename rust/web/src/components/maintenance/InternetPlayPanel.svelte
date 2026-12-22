@@ -26,8 +26,8 @@
 
   const natWords: Record<string, string> = {
     none: 'None: the PC has a public address',
-    cone: 'Open to direct paths',
-    symmetric: 'Changes ports per destination (symmetric)',
+    cone: 'Open: direct connections work',
+    symmetric: 'Strict (symmetric): direct connections may fail',
     unknown: 'Not known yet',
   };
 
@@ -92,9 +92,9 @@
         <dt>Play over the internet</dt>
         <dd>
           {#if !status.enabled}
-            <Badge tone="neutral">Off</Badge>
+            <Badge tone="neutral">Off</Badge> <span class="muted">Turn on Play over the internet on this page and restart Rubylight. Then open Nightjar once at home on each device.</span>
           {:else if !status.rendezvous}
-            <Badge tone="warn">Not running</Badge> <span class="muted">Restart the host to start it.</span>
+            <Badge tone="warn">Not running</Badge> <span class="muted">Restart Rubylight to start it.</span>
           {:else if status.rendezvous.stunError || status.rendezvous.dhtError}
             <Badge tone="warn">Not reachable</Badge>
             <span class="muted">{status.rendezvous.stunError ?? status.rendezvous.dhtError}</span>
@@ -110,6 +110,8 @@
             {status.rendezvous.published} of {status.rendezvous.devices} can find this PC
             {#if status.rendezvous.devices === 0}
               <span class="muted">(a device learns the way while it is on your network)</span>
+            {:else if status.rendezvous.published < status.rendezvous.devices}
+              <span class="muted">(open Nightjar once at home on the others)</span>
             {/if}
           </dd>
           {#each status.rendezvous.paths as path (path.device)}

@@ -270,6 +270,35 @@ struct Shared<D> {
     /// How late an OUT transfer may complete and still play its audio.
     late: Duration,
 }
+/// Preserve reply boundaries on short writes while submitting adjacent
+/// completed transfers in a single socket call, without copying payloads.
+fn write_replies(writer: &mut impl Write, replies: &[impl AsRef<[u8]>]) -> io::Result<()> {
+    use std::io::IoSlice;
+    if let [one] = replies {
+        return writer.write_all(one.as_ref());
+    }
+    for batch in replies.chunks(16) {
+        let mut slices = [IoSlice::new(&[]); 16];
+        let mut count = 0;
+        for bytes in batch {
+            if !bytes.as_ref().is_empty() {
+                slices[count] = IoSlice::new(bytes.as_ref());
+                count += 1;
+            }
+        }
+        let mut remaining = &mut slices[..count];
+        while !remaining.is_empty() {
+            match writer.write_vectored(remaining) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => IoSlice::advance_slices(&mut remaining, n),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<D> Shared<D> {
     fn send(&self, generation: u64, b: &[u8]) {
         self.send_batch(generation, std::slice::from_ref(&b));
@@ -285,17 +314,14 @@ impl<D> Shared<D> {
         if *current != generation {
             return;
         }
-        for b in replies {
-            if stream.write_all(b.as_ref()).is_err() {
-                let _ = stream.shutdown(Shutdown::Both);
-                *writer = None;
-                drop(writer);
-                let mut link = self.link.lock().unwrap();
-                if link.generation == generation {
-                    link.imported = false;
-                    link.polled = None;
-                }
-                return;
+        if write_replies(stream, replies).is_err() {
+            let _ = stream.shutdown(Shutdown::Both);
+            *writer = None;
+            drop(writer);
+            let mut link = self.link.lock().unwrap();
+            if link.generation == generation {
+                link.imported = false;
+                link.polled = None;
             }
         }
     }

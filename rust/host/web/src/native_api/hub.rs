@@ -40,7 +40,7 @@ pub(super) async fn snapshot(
     headers: HeaderMap,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LIST, "Read synced hub state")?;
+    require(&client, LIST, "List apps")?;
     let all_devices = query.all_devices.unwrap_or(0) != 0;
     let host_control = native::host_control(&client);
     if all_devices && !host_control {
@@ -135,7 +135,7 @@ pub(super) async fn put_profile(
     request: Request,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Save synced profiles")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let if_match_header = request
         .headers()
         .get(header::IF_MATCH)
@@ -163,7 +163,7 @@ pub(super) async fn put_profile(
     let outcome = tokio::task::spawn_blocking(move || {
         // Recheck live pairing, Launch permission, and Host control right before saving.
         let client = caller(&h, &c)?;
-        require(&client, LAUNCH, "Save synced profiles")?;
+        require(&client, LAUNCH, "Launch apps")?;
         let host_control = native::host_control(&client);
         h.hub
             .put_profile(&id, &client, host_control, expected_rev, write)
@@ -197,7 +197,7 @@ pub(super) async fn delete_profile(
     headers: HeaderMap,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Delete synced profiles")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let expected_rev = match headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok()) {
         Some(raw) => parse_if_match_revision(raw).map_err(hub_failure_response)?,
         None => {
@@ -212,7 +212,7 @@ pub(super) async fn delete_profile(
     let result = tokio::task::spawn_blocking(move || {
         // Recheck live pairing, Launch permission, and Host control right before deleting.
         let client = caller(&h, &c)?;
-        require(&client, LAUNCH, "Delete synced profiles")?;
+        require(&client, LAUNCH, "Launch apps")?;
         let host_control = native::host_control(&client);
         h.hub
             .delete_profile(&id, &client, host_control, expected_rev)
@@ -234,7 +234,7 @@ pub(super) async fn cover(
     headers: HeaderMap,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LIST, "Read game cover art")?;
+    require(&client, LIST, "List apps")?;
     let if_none_match = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())

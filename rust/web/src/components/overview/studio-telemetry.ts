@@ -33,12 +33,9 @@ export function colorFormat(stream: StreamSession): string | null {
   return stream.bit_depth ? `${chroma} ${stream.bit_depth}-bit` : chroma;
 }
 
-/** The short facts under the stage's title: picture, rate, range, codec, colour format, encoder, capture. */
+/** Everything known about the picture, for Stream details and a support request: picture, rate, range, codec, colour format, encoder, capture. */
 export function specPills(stream: StreamSession): string[] {
-  const pills = [`${stream.width}×${stream.height}`, `${stream.fps} fps`];
-  if (stream.hdr) pills.push('HDR');
-  if (stream.vrr) pills.push('VRR');
-  pills.push(codecName(stream));
+  const pills = stageFacts(stream);
   const color = colorFormat(stream);
   if (color) pills.push(color);
   const encoder = ENCODERS[stream.encoder];
@@ -46,6 +43,15 @@ export function specPills(stream: StreamSession): string[] {
   const capture = captureName(stream);
   if (capture) pills.push(capture);
   return pills;
+}
+
+/** What a player recognises, for the line under the game's name. Stream details has the rest (specPills). */
+export function stageFacts(stream: StreamSession): string[] {
+  const facts = [`${stream.width}×${stream.height}`, `${stream.fps} fps`];
+  if (stream.hdr) facts.push('HDR');
+  if (stream.vrr) facts.push('VRR');
+  facts.push(codecName(stream));
+  return facts;
 }
 
 export type PhaseId = 'capture' | 'convert' | 'encode' | 'send';
@@ -208,7 +214,7 @@ export function traces(stream: StreamSession): Trace[] {
       values: bitrateValues,
     },
     {
-      id: 'host', label: 'Host frame time', unit: 'ms',
+      id: 'host', label: 'Host processing', unit: 'ms',
       now: measured ? shortMs(perf.host_processing_mean_ms) : '–',
       sub: measured ? `99% under ${shortMs(perf.host_processing_p99_ms)} ms` : 'No new pictures to time',
       values: hostValues,
@@ -301,7 +307,7 @@ export function diagnosticsText(stream: StreamSession, game: string | null): str
   ];
   if (measured) {
     lines.push(`Frame rate: ${Math.round(perf.fps)} of ${stream.fps} fps`);
-    lines.push(`Host frame time: ${shortMs(perf.host_processing_mean_ms)} ms average, 99% under ${shortMs(perf.host_processing_p99_ms)} ms`);
+    lines.push(`Host processing: ${shortMs(perf.host_processing_mean_ms)} ms average, 99% under ${shortMs(perf.host_processing_p99_ms)} ms`);
     lines.push(`Encoding: ${shortMs(perf.encode_mean_ms)} ms average, 95% under ${shortMs(perf.encode_p95_ms)} ms`);
   } else {
     lines.push('Frame rate: no new pictures in the last seconds (a still picture)');

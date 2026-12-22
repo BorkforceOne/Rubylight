@@ -1,9 +1,9 @@
 //! Stream DVR (`stream.dvr`, `stream.dvr.download`, `docs/native-api.md`, "Stream DVR"): the
 //! replay buffer's state, saving a clip, recording, listing saved clips, streaming a clip's
 //! MP4 content with RFC-9110 byte ranges, and deleting clips. Saving and recording need Launch
-//! and the device whose stream has the buffer; listing and downloading need View or Launch;
-//! deleting a clip needs Host control. A refusal is 409 `dvr_refused` with the reason in plain
-//! English.
+//! and the device whose stream has the buffer; listing and downloading need View or Launch, and
+//! are refused to a device paired from an invite; deleting a clip needs Host control. A refusal
+//! is 409 `dvr_refused` with the reason in plain English.
 use super::{
     Failure, Reply, caller, json, read_body, require, require_host_control, require_view_or_launch,
 };
@@ -13,7 +13,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
-use butterpollo_session::{native::LAUNCH, state::Client};
+use butterpollo_session::{invites::invited_guest, native::LAUNCH, state::Client};
 use butterpollo_stream::{dvr_store, state::Shared, stream::dvr, tls::Connection};
 use rubylight_native_api::{
     dvr::{ClipRequest, ClipSaved, RecordAction, RecordRequest, RecordResult},
@@ -43,8 +43,21 @@ async fn blocking<T: Send + 'static>(
 
 /// Launch, and the exact stream session of the device that has (or would get) the replay buffer.
 fn may_save(h: &Shared, client: &Client) -> Result<dvr::OwnerSession, Failure> {
-    require(client, LAUNCH, "Launch applications")?;
+    require(client, LAUNCH, "Launch apps")?;
     dvr::owner_session(h, &client.uuid).ok_or_else(|| refused(Reason::PermissionDenied))
+}
+
+/// Who may see the saved clips: View or Launch. A friend paired from an invite has View to join
+/// the game being played, which gives nothing of what was recorded before.
+fn may_see_clips(client: &Client) -> Result<(), Failure> {
+    require_view_or_launch(client)?;
+    if invited_guest(client).is_some() {
+        return Err(Failure::new(
+            ErrorCode::Forbidden,
+            "A device paired from an invite can't see the clips saved on this PC.",
+        ));
+    }
+    Ok(())
 }
 
 fn json_body<T: serde::de::DeserializeOwned + Default>(bytes: &[u8]) -> Result<T, Failure> {
@@ -132,8 +145,7 @@ pub async fn clips(
     Extension(c): Extension<Connection>,
     RawQuery(query): RawQuery,
 ) -> Reply {
-    let client = caller(&h, &c)?;
-    require_view_or_launch(&client)?;
+    may_see_clips(&caller(&h, &c)?)?;
     let (mut limit, mut cursor) = (None, None);
     for (key, value) in url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
     {
@@ -197,8 +209,7 @@ pub async fn content(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Reply {
-    let client = caller(&h, &c)?;
-    require_view_or_launch(&client)?;
+    may_see_clips(&caller(&h, &c)?)?;
     if !butterpollo_media_policy::dvr::quota::valid_clip_id(&id) {
         return Err(Failure::new(ErrorCode::InvalidName, "The clip id is not valid.").into());
     }
@@ -358,6 +369,48 @@ mod tests {
 
         session.dvr.disarm();
         session.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_friend_from_an_invite_sees_no_saved_clips() {
+        let f = Fixture::new();
+        let h = &f.host;
+        f.client(butterpollo_session::native::LIST | butterpollo_session::native::VIEW);
+        let conn = f.connection(true);
+        let root = std::env::temp_dir().join(format!(
+            "rubylight-native-dvr-guest-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        h.config
+            .write()
+            .unwrap()
+            .values
+            .insert("dvr_directory".into(), root.display().to_string());
+        let id = "20261220-120000-replay-cccc";
+        write_test_clip(&root, id, b"last-weeks-game");
+        let list = || clips(State(h.clone()), Extension(conn.clone()), RawQuery(None));
+        let download = || {
+            content(
+                State(h.clone()),
+                Extension(conn.clone()),
+                Path(id.to_owned()),
+                HeaderMap::new(),
+            )
+        };
+
+        // A device the owner paired with the same permissions sees them.
+        assert_eq!(list().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(download().await.unwrap().status(), StatusCode::OK);
+
+        h.paired.write().unwrap().clients[0].extra.insert(
+            butterpollo_session::invites::MARKER.into(),
+            serde_json::json!({"until": u64::MAX, "permission": "view"}),
+        );
+        for refused in [list().await, download().await] {
+            assert_eq!(refused.unwrap_err().0.code, ErrorCode::Forbidden);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

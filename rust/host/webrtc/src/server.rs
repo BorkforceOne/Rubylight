@@ -78,7 +78,7 @@ const MAX_SOCKETS: usize = 128;
 const MAX_ARTWORK: u64 = 4 * 1024 * 1024;
 /// How often the connection looks for a changed encoder probe.
 const PROBE_CHECK: Duration = Duration::from_secs(5);
-/// "List applications", the permission bit GameStream's `applist` needs.
+/// "List apps", the permission bit GameStream's `applist` needs.
 const LIST_APPS: u32 = 1 << 24;
 
 /// How long a connection has to finish its HTTP request and upgrade.
@@ -531,9 +531,15 @@ impl Console {
     }
 }
 
+/// The running app's id, as the browser's app list has it.
+fn running_app(h: &Host) -> Option<u32> {
+    let id = h.current_app.lock().unwrap().as_ref().map(|app| app.id)?;
+    Some(h.app_id_now(id))
+}
+
 fn gateway_status(h: &Host, local: IpAddr) -> ServerMessage {
     let name = network::host_name(&h.config.read().unwrap());
-    let running = h.current_app.lock().unwrap().as_ref().map(|app| app.id);
+    let running = running_app(h);
     ServerMessage::GatewayStatus {
         gateway_name: name,
         sunshine_detected: true,
@@ -591,7 +597,7 @@ fn capabilities(h: &Host) -> (ServerMessage, (EncoderProbe, FrameRateOffer)) {
 
 /// The configured apps, `id` being the GameStream application ID.
 fn app_list(h: &Host) -> Vec<AppEntry> {
-    let running = h.current_app.lock().unwrap().as_ref().map(|app| app.id);
+    let running = running_app(h);
     let assets = h.assets.parent().unwrap_or(&h.assets).to_owned();
     let apps: Vec<_> = h
         .apps

@@ -108,7 +108,7 @@ test('game override summaries count explicit Off and zero, leaving other scopes 
   }));
   assert.equal(gameOverrides(draft.app).label, '3 custom overrides');
   resetGameOverrides(draft.app);
-  assert.equal(gameOverrides(draft.app).label, 'Uses blanket host defaults');
+  assert.equal(gameOverrides(draft.app).label, 'Uses the default settings');
   assert.equal(draft.changed, true);
   assert.deepEqual(draft.record()['device-overrides'], device);
   assert.deepEqual(draft.record()['game-files'], [limit]);

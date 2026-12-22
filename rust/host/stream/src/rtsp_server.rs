@@ -312,7 +312,7 @@ async fn connection(
                         && config.boolean("native_pen_touch", true)
                         && input_capabilities & 1 == 0
                     {
-                        launch.warnings.set("input_touch_pen", "Native touch and pen unavailable: Windows does not expose synthetic pointer input. The client may emulate a mouse instead; update Windows or disable native touch/pen in Input settings.");
+                        launch.warnings.set("input_touch_pen", "Touch and pen reach games as a mouse on this stream, because this Windows lacks the input they need. Update Windows, or turn off native pen and touch in Settings, Sound & controls on the PC.");
                     }
                     // Video encryption is offered unless turned off for this
                     // network, and audio and video are required where mandatory.
@@ -859,7 +859,7 @@ fn encryption_refusal(peer: SocketAddr) -> String {
         ("the internet", "Internet encryption")
     };
     format!(
-        "this PC requires encrypted streams on {network} and this device did not turn encryption on: update its Moonlight app, or set {setting} to When the device supports it"
+        "this PC requires encrypted streams on {network} and this device did not turn encryption on: update its Moonlight app, or set {setting} to Optional (when supported) in the Rubylight console"
     )
 }
 /// Whether `launch` was already replaced by a newer pending or live session of the same

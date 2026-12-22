@@ -106,9 +106,10 @@ async fn the_usb_tunnel_needs_the_setting_and_allow_usb_never_full_control() {
     assert_eq!(reply.json()["error"]["setting"], "usb_forwarding");
 
     set(&s, "usb_forwarding", "enabled");
-    open(&s, &s.connection, UPGRADE, Some(&zero))
-        .await
-        .assert_error(403, "usb_disabled");
+    let reply = open(&s, &s.connection, UPGRADE, Some(&zero)).await;
+    reply.assert_error(403, "usb_disabled");
+    // The device's switch as the console labels it; "USB forwarding" is the host's setting.
+    assert!(reply.text().contains("Turn on USB devices for this device"));
     allow_usb(&s, 0, true);
     open(&s, &s.connection, UPGRADE, Some(&zero))
         .await
