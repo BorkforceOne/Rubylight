@@ -449,6 +449,140 @@ fn a_faster_game_in_step_with_its_display_goes_out_as_fresh_as_it_comes() {
     }
 }
 
+/// Of a 60 fps game's frames that came at `game` (ms), with the updates of
+/// something else at `other` in between and nothing to tell the two apart: how
+/// many from `from` on no picture showed within 2 ms. An update that follows
+/// shows the frame as well.
+fn late_beside(game: &[f64], other: &[f64], from: f64) -> usize {
+    let mut ready: Vec<(f64, bool)> = game.iter().map(|at| (*at, true)).collect();
+    ready.extend(other.iter().map(|at| (*at, false)));
+    ready.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let times: Vec<f64> = ready.iter().map(|(at, _)| *at).collect();
+    let end = times.last().unwrap() - 100.;
+    let encodes = session(&stream(60), Pacing::Arrival, "", &times, end);
+    let sent = sent_from(&encodes, from);
+    let frames = (0..ready.len()).filter(|i| ready[*i].1 && times[*i] > from && times[*i] < end);
+    let late = |frame: &usize| {
+        !sent
+            .iter()
+            .any(|(at, i)| i >= frame && at - times[*frame] < 2.)
+    };
+    frames.filter(late).count()
+}
+#[test]
+fn a_late_frame_of_a_game_is_waited_for_beside_other_updates() {
+    // Every 20th frame comes 3 ms late. The slot took what the other had shown
+    // 5 ms before, and the frame went out with the next slot or never.
+    let game: Vec<f64> = (0..1_200)
+        .map(|i| {
+            f64::from(i) * 1000. / 60.
+                + if i % 20 == 0 {
+                    3.
+                } else {
+                    0.4 * noise(i as usize, 5)
+                }
+        })
+        .collect();
+    let other: Vec<f64> = (0..400)
+        .map(|i| (f64::from(i) * 3. + 2.) * 1000. / 60. + 11.7)
+        .collect();
+    let late = late_beside(&game, &other, 3_000.);
+    assert!(late <= 2, "{late}");
+}
+#[test]
+fn a_video_beside_a_game_does_not_take_its_slots() {
+    // In turn, the video's frame 2 ms before the game's: right after either, the
+    // newest picture is young. After the video's, the game's were 15 ms old.
+    let game: Vec<f64> = (0..1_200)
+        .map(|i| f64::from(i) * 1000. / 60. + 0.4 * noise(i as usize, 5))
+        .collect();
+    let video: Vec<f64> = game.iter().map(|at| at + 1000. / 60. - 2.).collect();
+    let late = late_beside(&game, &video, 3_000.);
+    assert!(late <= 2, "{late}");
+}
+#[test]
+fn a_chat_that_repaints_beside_a_game_costs_it_no_frame() {
+    // Five repaints now and then make the two look faster than the stream for a
+    // moment. The slots started on a repaint, off the game's beat.
+    let game: Vec<f64> = (0..1_800)
+        .map(|i| f64::from(i) * 1000. / 60. + 0.4 * noise(i as usize, 5))
+        .collect();
+    let chat: Vec<f64> = (0..18 * 5)
+        .map(|i| 1_500. * f64::from(i / 5 + 1) + 1. + f64::from(i % 5) * 10.)
+        .collect();
+    let late = late_beside(&game, &chat, 1_000.);
+    assert!(late <= 3, "{late}");
+}
+#[test]
+fn a_game_that_starts_at_another_rate_has_its_own_beat() {
+    // 60 fps for two seconds, then 120 on another beat, in turn. Slots held to
+    // the beat before sent its pictures up to 8 ms old for half a second.
+    for offset in 1..8 {
+        let (mut ready, mut at) = (vec![], 0.);
+        let mut changes = vec![];
+        for _ in 0..5 {
+            for step in [1000. / 60., 1000. / 120.] {
+                if step < 10. {
+                    changes.push(at);
+                }
+                let end = at + 2_000.;
+                while at < end {
+                    ready.push(at + 0.4 * noise(ready.len(), 5));
+                    at += step;
+                }
+                at += step * f64::from(offset) / 8.;
+            }
+        }
+        let end = *ready.last().unwrap();
+        let encodes = session(&stream(60), Pacing::Arrival, "", &ready, end);
+        let soon = |at: f64| {
+            changes
+                .iter()
+                .any(|change| (400. ..2_000.).contains(&(at - change)))
+        };
+        let sent = sent_from(&encodes, 0.);
+        let old = sent
+            .iter()
+            .filter(|(at, i)| soon(*at) && at - ready[*i] > 2.);
+        let old = old.count();
+        assert!(old <= 5, "offset {offset}: {old} of {}", sent.len());
+    }
+}
+#[test]
+fn a_faster_game_is_waited_for_only_where_that_brings_its_pictures() {
+    // Pictures shown on a display's refreshes, some of which miss one.
+    let run = |game: f64, display: f64, fps: u32, missed: f64| {
+        let refresh = 1000. / display;
+        let mut shown = 0;
+        let ready: Vec<f64> = (0..(game * 20.) as usize)
+            .map(|i| {
+                let drawn = i as f64 * 1000. / game / refresh + 0.2 + 0.4 * noise(i, 3);
+                shown = (drawn as usize + 1 + usize::from(noise(i, 9) < missed)).max(shown + 1);
+                shown as f64 * refresh + 0.6 * noise(i, 5)
+            })
+            .collect();
+        let end = *ready.last().unwrap();
+        let sent = session(&stream(fps), Pacing::Arrival, "", &ready, end);
+        let sent = sent_from(&sent, 3_000.);
+        let period = 1000. / f64::from(fps);
+        let uneven = |pair: &&[(f64, usize)]| (pair[1].0 - pair[0].0 - period).abs() > 1.;
+        let uneven = sent.windows(2).filter(uneven).count() as f64 / sent.len() as f64;
+        let old = sent.iter().filter(|(at, i)| at - ready[*i] > 6.);
+        (uneven, old.count() as f64 / sent.len() as f64)
+    };
+    // These have a new one at most refreshes. Where there is none, the next comes
+    // too late for the wait, which only made the steps uneven.
+    for (game, display, fps) in [(200., 240., 120), (110., 120., 60)] {
+        let (uneven, _) = run(game, display, fps, 0.);
+        assert!(uneven < 0.02, "{game} fps at {fps}: {uneven:.3} uneven");
+    }
+    // At twice the stream's rate one follows, however many miss a refresh.
+    for missed in [0.05, 0.35] {
+        let (_, old) = run(120., 240., 60, missed);
+        assert!(old < 0.02, "{missed} missed: {old:.3} old");
+    }
+}
+
 #[test]
 fn an_uneven_game_does_not_pull_the_slots_forward() {
     // At 300 fps some frames come two intervals after the one before without a

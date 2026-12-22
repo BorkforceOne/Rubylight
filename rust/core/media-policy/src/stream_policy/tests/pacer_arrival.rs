@@ -355,6 +355,31 @@ fn the_clock_runs_only_while_the_source_keeps_presenting_faster_than_the_stream(
     assert_eq!(next(&mut locked, 0.5), start + period);
 }
 #[test]
+fn a_clock_that_starts_after_a_pause_leaves_the_beat_before_it() {
+    // The stream's rate changed while the game paused, so a new clock starts on
+    // the picture that ends the pause. It goes out at once, not at the next slot
+    // of the beat before.
+    let start = Instant::now();
+    let (period, interval) = (Duration::from_micros(8_333), Duration::from_micros(4_167));
+    for off in [1, 3, 5, 7, 9, 11] {
+        let mut pacer = on_the_clock(start, period, interval);
+        let mut now = start;
+        for _ in 0..60 {
+            if pacer.decide(now, now, Some(interval)) == Pace::Claim {
+                pacer.claimed_at(now, now);
+            }
+            now += interval;
+        }
+        pacer.set_period(now, period * 2);
+        let resumed = now + Duration::from_millis(100 + off);
+        assert_eq!(
+            pacer.decide(resumed, resumed, Some(interval)),
+            Pace::Claim,
+            "{off} ms"
+        );
+    }
+}
+#[test]
 fn a_new_stream_rate_or_capture_restarts_the_clock_from_the_next_picture() {
     let start = Instant::now();
     let (period, interval) = (Duration::from_micros(8_333), Duration::from_micros(4_167));
