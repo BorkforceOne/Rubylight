@@ -87,8 +87,9 @@ const MAX_DEFERRED: usize = MAX_PENDING;
 /// loading on an RTX 5070 recreated it twice in 12 s: the picture froze
 /// each time and the rest of the session converted on the graphics queue.
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long a synchronous drain (bitrate reset, reference invalidation,
-/// teardown) blocks the stream thread.
+/// How long a synchronous drain (reference invalidation, teardown) blocks the
+/// stream thread. A bitrate reset and a new picture size or format wait for
+/// [`COMPLETION_TIMEOUT`] instead.
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 /// The smallest VBV a bitrate change or a frame cap sets.
