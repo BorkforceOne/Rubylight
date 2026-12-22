@@ -947,6 +947,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             check('_arm.ipk', version='7.9.3-rc.1', publish='true', override='true')
         check('_arm-webos44.ipk', publish='true')
         check('tvos-7.9.3-arm64.ipa', publish='true')
+        check('nightjar-decky.zip', publish='true')
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
@@ -1537,6 +1538,29 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertIn('ipa="tvos/nightjar-tvos-${VERSION}-arm64.ipa"', publish)
         # The AltStore source is for iPhone and iPad only.
         self.assertNotIn('tvos', next(s['run'] for s in steps if 'gen_ios_source.py' in s.get('run', '')))
+
+    def test_optional_decky_plugin_is_built_from_the_lockfile_and_survives_promotion(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        jobs = release['jobs']
+        decky = jobs['decky']
+        self.assertTrue(decky['continue-on-error'])
+        self.assertEqual(decky['permissions'], {'contents': 'read'})
+        runs = '\n'.join(s.get('run', '') for s in decky['steps'])
+        self.assertIn('npm ci --ignore-scripts', runs)
+        self.assertLess(runs.index('npm run build'), runs.index('package_plugin.py --version "$VERSION"'))
+        self.assertIn('decky', jobs['release']['needs'])
+        self.assertNotIn('needs.decky.result', jobs['release']['if'])
+        steps = jobs['release']['steps']
+        fetch = next(s for s in steps if s.get('with', {}).get('name') == 'decky-release')
+        self.assertIn("needs.decky.outputs.package_id != ''", fetch['if'])
+        self.assertEqual(fetch['with']['path'], 'decky-plugin')
+        preflight = '\n'.join(s.get('run', '') for s in jobs['preflight']['steps'])
+        self.assertIn('"decky-release"', preflight.split('optional_files = {', 1)[1].split('all_known_files =', 1)[0])
+        runs = '\n'.join(s.get('run', '') for s in steps)
+        self.assertIn('"decky-release": ["decky-plugin"]', runs)
+        self.assertIn('("decky-release", "decky-plugin", [', runs)
+        # One fixed name: Decky users type releases/latest/download/nightjar-decky.zip.
+        self.assertIn('cp decky-plugin/nightjar-decky.zip out/', next(s['run'] for s in steps if s.get('id') == 'publish'))
 
     def test_optional_webos44_package_survives_promotion_without_replacing_the_tv_feed(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
