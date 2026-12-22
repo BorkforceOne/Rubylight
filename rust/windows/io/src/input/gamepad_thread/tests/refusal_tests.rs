@@ -667,3 +667,30 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
     let mem = losses.memory.as_ref().unwrap();
     assert!(mem.steam_at_arrival.is_empty() && mem.batteries.is_empty());
 }
+
+/// Clients report the battery once after the arrival. One that came while the driver was closed
+/// was dropped, and the pad opened later showed a full battery.
+#[test]
+fn a_battery_reported_while_the_driver_is_closed_reaches_the_pads_opened_next() {
+    let battery = |id, percent| Event::Battery {
+        id,
+        state: 2,
+        percent,
+    };
+    // The first open of a stream failed: no pads left a memory behind.
+    let mut losses = Losses::default();
+    for event in [DUALSENSE_ARRIVAL, battery(0, 40), battery(1, 70)] {
+        prune_recovery_memory(&mut losses, &event);
+    }
+    let batteries = |losses: &Losses| losses.memory.clone().unwrap().batteries;
+    assert_eq!(batteries(&losses), [(0, (2, 40)), (1, (2, 70))].into());
+    prune_recovery_memory(&mut losses, &battery(0, 35));
+    prune_recovery_memory(&mut losses, &state(0, 0b01, 0, 0));
+    assert_eq!(
+        batteries(&losses),
+        [(0, (2, 35))].into(),
+        "the latest level, of the controllers still there"
+    );
+    prune_recovery_memory(&mut losses, &battery(16, 50));
+    assert_eq!(batteries(&losses).len(), 1, "no controller beyond 16");
+}
