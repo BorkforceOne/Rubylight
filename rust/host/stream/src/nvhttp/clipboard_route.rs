@@ -170,13 +170,18 @@ pub fn clipboard_client(
         Some(kind) => kind,
         None => bail!("only text and PNG clipboard data are supported"),
     };
+    clipboard_session(h, &client.uuid)?;
+    Ok((kind, client.uuid))
+}
+/// Whether `device` streams with the rights the clipboard needs.
+fn clipboard_session(h: &Shared, device: &str) -> Result<()> {
     let sessions: Vec<_> = h
         .sessions
         .lock()
         .unwrap()
         .active
         .values()
-        .filter(|s| s.launch.client.uuid == client.uuid && !s.stopping())
+        .filter(|s| s.launch.client.uuid == device && !s.stopping())
         .cloned()
         .collect();
     if sessions.is_empty() {
@@ -194,7 +199,7 @@ pub fn clipboard_client(
     if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
         bail!("clipboard access requires keyboard and mouse permission");
     }
-    Ok((kind, client.uuid))
+    Ok(())
 }
 pub(super) async fn clipboard_read(
     State(h): State<Shared>,
@@ -370,28 +375,7 @@ fn active_clipboard_device(
     if require_file_transfer && !h.config.read().unwrap().file_transfer() {
         bail!("file transfer is off on this host");
     }
-    let sessions: Vec<_> = h
-        .sessions
-        .lock()
-        .unwrap()
-        .active
-        .values()
-        .filter(|s| s.launch.client.uuid == client.uuid && !s.stopping())
-        .cloned()
-        .collect();
-    if sessions.is_empty() {
-        bail!("clipboard access requires an active session");
-    }
-    if sessions.iter().any(|s| {
-        crate::stream::effective_config(h, &s.launch).map_or(true, |config| {
-            butterpollo_session::background::enabled(&config) || crate::nucleus::player(&config)
-        })
-    }) {
-        bail!("clipboard access is off for background streams");
-    }
-    if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
-        bail!("clipboard access requires keyboard and mouse permission");
-    }
+    clipboard_session(h, &client.uuid)?;
     Ok(client.uuid)
 }
 
