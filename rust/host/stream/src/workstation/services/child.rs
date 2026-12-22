@@ -244,6 +244,19 @@ impl WindowOffers {
         allowed: &dyn Fn() -> bool,
     ) -> Result<Answer> {
         match op {
+            Operation::GameVideo { app, video } => {
+                let (negotiated, config) = video.expand()?;
+                super::super::validate_format(&negotiated)?;
+                let game = self.game.as_ref().context("not a game's worker")?;
+                game.check(app.into())?;
+                ensure!(allowed());
+                let running = self
+                    .running
+                    .target_mut(app.into())
+                    .context("the game is not running")?;
+                (running.negotiated, running.config) = (negotiated, config);
+                return Ok(Answer::Done);
+            }
             Operation::Desktop { app, generation } => {
                 ensure!(
                     app != 0

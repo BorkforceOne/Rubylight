@@ -2,9 +2,9 @@
 // and the numbers behind it. The host decides what to say (`/api/advice`).
 import type { StreamTip, StreamTipAnswer, StreamTipSide } from './api';
 
-/** One decimal below 10, where a tenth still says something. */
-function number(value: number): string {
-  return Math.abs(value) < 9.95 ? String(Math.round(value * 10) / 10) : String(Math.round(value));
+/** One decimal below 10, where a tenth still says something. A number, so the page writes it with its language's decimal sign. */
+function number(value: number): number {
+  return Math.abs(value) < 9.95 ? Math.round(value * 10) / 10 : Math.round(value);
 }
 
 export const mbps = (kbps: number) => `${number(kbps / 1000)} Mbps`;

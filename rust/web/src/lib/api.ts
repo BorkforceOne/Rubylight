@@ -20,6 +20,7 @@ import type {
   PendingPairing,
   PlayniteStatus,
   RadeonPanel,
+  SteamAccounts,
   SteamStatus,
   TokenScope,
   UsbAttachment,
@@ -448,6 +449,9 @@ export const api = {
   },
   steam: {
     status: () => get<SteamStatus>('/api/steam/status'),
+    accounts: () => get<SteamAccounts>('/api/steam/accounts'),
+    /** Forget what is left behind; the answer is the new list. */
+    clearAccounts: () => post<SteamAccounts>('/api/steam/accounts/clear', {}, ACTION_TIMEOUT_MS),
     sync: () =>
       post<{ status: true; changed: boolean; game_count: number; importable_game_count: number }>(
         '/api/steam/force_sync',

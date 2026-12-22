@@ -190,24 +190,7 @@ mod tests {
         let f = crate::state::test_support::Fixture::new();
         let client = f.client(u32::MAX);
         let session = f.session(client, Role::Stream);
-        let media = Arc::new(Media {
-            video: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
-            audio: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
-            control_wake: Arc::new(UdpSocket::bind("127.0.0.1:0")?),
-            ping_wake: None,
-            mic_wake: None,
-            workers_stop: Arc::new(AtomicBool::new(false)),
-            mic: None,
-            peers: Mutex::default(),
-            captures: Mutex::new(HashMap::new()),
-            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            shutdown_requested: AtomicBool::new(false),
-            shutdown_told: std::sync::atomic::AtomicUsize::new(0),
-            shutdown_elapsed_ms: std::sync::atomic::AtomicU64::new(0),
-            shutdown_done: AtomicBool::new(false),
-            roam_seqs: Default::default(),
-            control_seqs: Default::default(),
-        });
+        let media = Media::loopback()?;
         let thread = SessionThread {
             m: &media,
             h: &f.host,

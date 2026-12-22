@@ -101,12 +101,17 @@ These limits apply to the Windows child session.
 
 - **Displays.** You can change the resolution, scale (`100–500%`) and orientation of one virtual monitor while connected. You cannot add a second monitor.
 - **Audio.** You can listen to approved apps when playback is enabled. When **Isolated microphone** is enabled in setup, a controller with **Microphone** permission can forward its microphone into the workstation through a private virtual capture endpoint; the host PC's physical microphone is never used.
+- **A game at the same time.** Work and an ordinary game stream can run side by side, from two devices or from one. With **Isolated audio playback** on, a stream that switches the PC's sound to other speakers ends the Work session, because Windows' sound devices changed under it. Save your work first, or turn **Isolated audio playback** off to use both together.
+- **Controllers.** A program in Work that reads controllers itself, such as a game or a web page, can see the ones connected to this PC and those of its game streams, and can make them rumble. So a player's buttons can move that program. Work gets no keyboard or mouse input this way.
 - **Security keys.** WebAuthn and FIDO2 key forwarding is disabled pending verification with a physical key.
 
 ## FAQ
 
 **Does Workstation Mode show my local desktop?**
 No. It streams approved applications (or, when explicitly enabled and confirmed, the isolated child desktop) inside the verified Windows child session while someone else uses or plays on the local desktop. The ordinary **Desktop** entry under **Games** shares the current Windows session.
+
+**Can I work and play at the same time?**
+Yes. Work has a Windows session of its own, so an ordinary game stream of the PC can start, run and end beside it, on the same device or on another one. Rubylight sends no controller input to Work, but Windows lets every program read the PC’s controllers, also one in Work. Read the notes about controllers and sound under [Limits](#limits-in-rubylight-80) first.
 
 **Do I need to edit a JSON file or restart the service to turn it on?**
 No. Configure Workstation Mode under **Workstations → Set up** in the Rubylight web console. Saving applies atomically and starts the Workstation listener without restarting the service.

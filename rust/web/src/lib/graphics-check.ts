@@ -24,7 +24,11 @@ export function graphicsCheckEndpoints(json: Json) {
 /** "Trying HEVC 1920x1080 at 60 fps (3 of 8)". */
 export function progressText(check: GraphicsCheck): string {
   if (!check.now) return 'Starting the check';
-  return `Trying ${check.now} (${Math.min(check.done + 1, check.total)} of ${check.total})`;
+  const step = Math.min(check.done + 1, check.total);
+  // The host's "HEVC 1920x1080 at 60 fps", taken apart so that the sentence can be translated.
+  const [, picture, fps] = check.now.match(/^(.+) at (\d+) fps$/) ?? [];
+  if (!picture) return `Trying ${check.now} (${step} of ${check.total})`;
+  return `Trying ${picture} at ${fps} fps (${step} of ${check.total})`;
 }
 
 /** Saves the report as a text file through the browser. */
