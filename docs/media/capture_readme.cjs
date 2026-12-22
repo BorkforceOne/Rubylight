@@ -342,7 +342,7 @@ const stills = {
   // Home while a device streams: the game, its health, the curtain and the work session beside it.
   stream: { path: '/', scene: streaming, scale: 2.5, to: (page) => page.getByRole('navigation', { name: 'Workstations' }) },
   details: { path: '/', scene: streamingDetails, act: (page) => press(page, 'Stream details'),
-    from: (page) => page.getByRole('region', { name: 'Live stream' }), 
+    from: (page) => page.getByRole('region', { name: 'Live stream' }),
     // The charts, and the bar with the stages of one frame.
     to: (page) => page.getByRole('region', { name: 'Stream details' }).getByText('Pace and send').first(), after: 24 },
   // Two whole rows: at this width the grid has six covers in a row.
