@@ -139,6 +139,9 @@ pub enum Outcome {
     /// The driver failed in a way after which it is left alone: the helper ended, hung or
     /// lost the graphics card.
     Broke(String),
+    /// No answer in time. A busy PC does that as well as a driver that hangs, so it says nothing
+    /// about the driver.
+    Unfinished,
 }
 
 impl Outcome {
@@ -147,7 +150,15 @@ impl Outcome {
         match self {
             Self::Measured(measured) => measured.complete(),
             Self::Refused(_) => true,
-            Self::Broke(_) => false,
+            Self::Broke(_) | Self::Unfinished => false,
+        }
+    }
+
+    /// Why no further stream is tried after this one.
+    pub fn why_it_ends(&self) -> &'static str {
+        match self {
+            Self::Unfinished => "The check could not finish. Try again when the PC has less to do.",
+            _ => "The graphics driver failed, so it was left alone.",
         }
     }
 }
@@ -275,6 +286,9 @@ impl Report {
                 }
                 Outcome::Broke(error) => {
                     let _ = writeln!(out, "  FAILED: {}", one_line(error, clean));
+                }
+                Outcome::Unfinished => {
+                    let _ = writeln!(out, "  No answer in time. The PC may have been busy.");
                 }
             }
         }

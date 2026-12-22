@@ -408,9 +408,9 @@ fn a_check_tells_a_refusal_from_a_driver_that_failed() {
         message: "reset".into(),
     };
     assert!(!checked(Ok(lost)).unwrap().goes_on());
-    for broken in [early_exit(0xC000_0005), TimedOut.into()] {
-        assert!(!checked(Err(broken)).unwrap().goes_on());
-    }
+    let crashed = checked(Err(early_exit(0xC000_0005))).unwrap();
+    assert!(matches!(crashed, Outcome::Broke(_)), "{crashed:?}");
+    assert_eq!(checked(Err(TimedOut.into())).unwrap(), Outcome::Unfinished);
     // Nothing was tried, so nothing is said about the driver.
     assert!(checked(Err(Interrupted.into())).is_err());
     assert!(checked(Err(SessionNotReady::new("nobody").into())).is_err());

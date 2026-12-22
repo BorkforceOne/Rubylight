@@ -100,6 +100,21 @@ fn a_driver_that_failed_is_not_tried_again() {
 }
 
 #[test]
+fn no_answer_in_time_blames_nobody() {
+    let f = Fixture::new();
+    f.host
+        .start_graphics_check(|_, _, _| Ok(Outcome::Unfinished))
+        .unwrap();
+    let text = finished(&f);
+    assert!(text.contains("Ended early, 5 not tried"), "{text}");
+    assert!(
+        text.contains("Try again when the PC has less to do."),
+        "{text}"
+    );
+    assert!(!text.contains("driver failed"), "{text}");
+}
+
+#[test]
 fn it_makes_way_for_a_stream_and_does_not_start_beside_one() {
     let f = Fixture::new();
     f.host.start_graphics_check(endless).unwrap();

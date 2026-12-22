@@ -254,7 +254,8 @@ fn checked(reply: Result<Reply>) -> Result<Outcome> {
         Ok(Reply::Lost { message }) => Ok(Outcome::Broke(message)),
         Ok(Reply::Done { .. }) => bail!("the graphics card check got a probe's answer"),
         Err(error) if error.is::<Interrupted>() || error.is::<SessionNotReady>() => Err(error),
-        // It crashed, hung, or failed as it closed the encoder.
+        Err(error) if error.is::<TimedOut>() => Ok(Outcome::Unfinished),
+        // It crashed or failed as it closed the encoder.
         Err(error) => Ok(Outcome::Broke(format!("{error:#}"))),
     }
 }

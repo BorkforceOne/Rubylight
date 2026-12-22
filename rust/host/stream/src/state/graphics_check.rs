@@ -138,12 +138,12 @@ impl Host {
             };
             let why = match ended {
                 Ok(outcome) => {
-                    let goes_on = outcome.goes_on();
+                    let (goes_on, why) = (outcome.goes_on(), outcome.why_it_ends());
                     report.tries.push((*case, outcome));
                     if goes_on {
                         continue;
                     }
-                    "The graphics driver failed, so it was left alone.".to_owned()
+                    why.to_owned()
                 }
                 Err(error) if error.is::<Interrupted>() && asked() => "You stopped it.".to_owned(),
                 Err(error) if error.is::<Interrupted>() => {

@@ -52,6 +52,31 @@ fn a_driver_that_failed_is_left_alone() {
 }
 
 #[test]
+fn a_busy_pc_is_no_failed_driver() {
+    let late = Outcome::Unfinished;
+    assert!(!late.goes_on(), "the next one would wait as long");
+    let report = Report {
+        ended_early: Some(late.why_it_ends().into()),
+        tries: vec![(cases(1)[0], late)],
+        left_out: 1,
+        ..Default::default()
+    };
+    let text = report.text(&str::to_owned);
+    assert!(
+        text.contains("No answer in time. The PC may have been busy."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Try again when the PC has less to do."),
+        "{text}"
+    );
+    assert!(
+        !text.contains("FAILED") && !text.contains("driver failed"),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_report_says_what_was_measured() {
     let report = Report {
         version: "8.0.3".into(),
