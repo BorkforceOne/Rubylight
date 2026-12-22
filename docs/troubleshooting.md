@@ -186,7 +186,12 @@ None of the host timings measures the complete input-to-screen delay. Smoothness
 
 If the problem starts when the GPU is fully occupied, compare with a lower game frame cap or lighter graphics settings. If client network loss rises, reduce the bitrate or compare a wired connection. If decoder time rises, reduce resolution or rate, or select another hardware-decoded codec. Keep the default capture and compute settings for the baseline; use capture and compute overrides only for a recorded comparison. The published measurements cover the Radeon GPUs and networks listed in the [hardware matrix](hardware-matrix.md), not every model or Wi-Fi connection.
 
-**In a Windows 11 virtual machine**, a game that runs far slower than the graphics card allows can come from **Memory integrity**, which runs a second hypervisor inside the machine. Open **Windows Security → Device security → Core isolation details**, turn **Memory integrity** off, restart Windows and compare the same scene. It is a security feature, so turn it back on if nothing changes ([#249](https://github.com/RamazanKara/Rubylight/issues/249)).
+**Only in a Windows 11 virtual machine, not on a normal PC**, a game can run far slower than the graphics card allows because of **Memory integrity**, which runs a second hypervisor inside the machine ([#249](https://github.com/RamazanKara/Rubylight/issues/249)).
+
+1. In the virtual machine, open **System Information** and find **Virtualization-based security**. If it does not say **Running**, stop here: this is not the cause.
+2. Know what you give up. Memory integrity keeps malicious or faulty drivers out of the Windows kernel. The machine is less protected for as long as it is off, and some games' anti-cheat asks for it.
+3. Open **Windows Security → Device security → Core isolation details**, turn **Memory integrity** off and restart Windows.
+4. Compare the same scene. If nothing changes, turn **Memory integrity** back on.
 
 ## The picture freezes while audio and input continue
 
