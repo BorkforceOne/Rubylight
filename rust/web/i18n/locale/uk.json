@@ -3740,7 +3740,6 @@
 "Rubylight couldn’t confirm what’s running. Retry to get the current session status.": "Rubylight не зміг дізнатися, що запущено. Повторіть, щоб отримати поточний стан сеансу.",
 "Rubylight couldn’t read the paired devices. Try again or check them in Devices.": "Rubylight не зміг прочитати сполучені пристрої. Спробуйте ще раз або перевірте їх у «Пристроях».",
 "Rubylight couldn’t read this PC’s address. Check the network connection and retry.": "Rubylight не зміг дізнатися адресу цього ПК. Перевірте мережеве підключення й спробуйте ще раз.",
-"Rubylight crashed while the video encoder started. The crash report doesn't point to the graphics driver's encoder, so nothing was turned off.": "Rubylight аварійно завершився під час запуску відеокодувальника. Звіт про збій не вказує на кодувальник драйвера відеокарти, тому нічого не вимкнено.",
 "Rubylight crashed. The support bundle holds the report.": "Rubylight аварійно завершився. Звіт є в пакеті для підтримки.",
 "Rubylight creates a virtual display when a device starts a stream, if virtual displays are on.": "Rubylight створює віртуальний дисплей, коли починається трансляція на пристрій, якщо віртуальні дисплеї ввімкнено.",
 "Rubylight fetches this version’s NVIDIA components on its own and keeps using the installed ones until then.": "Rubylight сам завантажує компоненти NVIDIA для цієї версії, а доти використовує встановлені.",

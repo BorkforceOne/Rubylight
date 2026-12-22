@@ -3666,7 +3666,6 @@
 "Rubylight couldn’t confirm what’s running. Retry to get the current session status.": "Rubylight không xác nhận được ứng dụng đang chạy. Hãy thử lại để lấy trạng thái phiên hiện tại.",
 "Rubylight couldn’t read the paired devices. Try again or check them in Devices.": "Rubylight không đọc được danh sách thiết bị đã ghép đôi. Hãy thử lại hoặc kiểm tra trong Thiết bị.",
 "Rubylight couldn’t read this PC’s address. Check the network connection and retry.": "Rubylight không đọc được địa chỉ của PC này. Hãy kiểm tra kết nối mạng rồi thử lại.",
-"Rubylight crashed while the video encoder started. The crash report doesn't point to the graphics driver's encoder, so nothing was turned off.": "Rubylight bị sập khi bộ mã hóa video đang khởi động. Báo cáo sự cố không chỉ ra bộ mã hóa của trình điều khiển đồ họa, nên không có gì bị tắt.",
 "Rubylight crashed. The support bundle holds the report.": "Rubylight đã gặp sự cố. Báo cáo nằm trong gói hỗ trợ.",
 "Rubylight creates a virtual display when a device starts a stream, if virtual displays are on.": "Rubylight tạo màn hình ảo khi một thiết bị bắt đầu stream, nếu màn hình ảo đang bật.",
 "Rubylight fetches this version’s NVIDIA components on its own and keeps using the installed ones until then.": "Rubylight tự tải các thành phần NVIDIA của phiên bản này và dùng tiếp các thành phần đã cài cho đến lúc đó.",

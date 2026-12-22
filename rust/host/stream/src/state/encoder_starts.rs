@@ -16,8 +16,6 @@ const FILE: &str = "encoder-starts.json";
 /// (`Host::retry_encoder_starts`) is in them.
 pub const FOCUS_LEFT_OUT: &str = "encoder_crash_focus";
 pub const CODEC_LEFT_OUT: &str = "encoder_crash_codec";
-/// The last host crashed while an encoder started, and nothing is left out for it.
-const CRASHED: &str = "encoder_start_crash";
 
 #[derive(Default)]
 struct State {
@@ -25,8 +23,6 @@ struct State {
     starts: Option<Starts>,
     /// The graphics card and driver the startup check last found.
     checked: Gpu,
-    /// See [`CRASHED`].
-    crashed_elsewhere: bool,
     /// The host stops: what starts now ends with it.
     stopped: bool,
     next: u64,
@@ -56,9 +52,7 @@ impl EncoderStarts {
 
     fn act<T>(&self, state: &mut State, act: impl FnOnce(&mut Starts) -> T) -> T {
         if state.starts.is_none() {
-            let (starts, crashed_elsewhere) = self.open();
-            state.crashed_elsewhere = crashed_elsewhere;
-            state.starts = Some(starts);
+            state.starts = Some(self.open());
         }
         let starts = state.starts.as_mut().expect("opened above");
         let before = starts.clone();
@@ -69,10 +63,8 @@ impl EncoderStarts {
         result
     }
 
-    /// The note, and whether the last host crashed in other code while an encoder started.
-    fn open(&self) -> (Starts, bool) {
+    fn open(&self) -> Starts {
         let found = std::fs::read(self.directory.join(FILE)).ok();
-        let mut crashed_elsewhere = false;
         let starts = Starts::open(
             found.as_deref(),
             env!("CARGO_PKG_VERSION"),
@@ -81,7 +73,6 @@ impl EncoderStarts {
                 let fault = fault(&self.directory, pid, since);
                 let in_encoder =
                     matches!(&fault, Fault::Modules(modules) if encoder_at_fault(modules));
-                crashed_elsewhere = !in_encoder && fault != Fault::NoReport;
                 tracing::warn!(
                     ?fault,
                     in_encoder,
@@ -93,7 +84,7 @@ impl EncoderStarts {
         if found.is_some() {
             self.save(&starts);
         }
-        (starts, crashed_elsewhere)
+        starts
     }
 
     /// Not flushed: a process that dies leaves what it wrote, and a stream's start doesn't wait
@@ -121,15 +112,8 @@ impl EncoderStarts {
         let mut state = self.state();
         state.checked = gpu.clone();
         self.act(&mut state, |starts| starts.uses(gpu));
-        let crashed_elsewhere = std::mem::take(&mut state.crashed_elsewhere);
         drop(state);
         self.warn(gpu, warnings);
-        if crashed_elsewhere {
-            warnings.set(
-                CRASHED,
-                "Rubylight crashed while the video encoder started. The crash report doesn't point to the graphics driver's encoder, so nothing was turned off.",
-            );
-        }
     }
 
     /// The graphics card and driver the startup check last found.
@@ -353,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn ends_that_name_no_encoder_leave_nothing_out_and_only_a_crash_is_told() {
+    fn ends_that_name_no_encoder_leave_nothing_out() {
         let folder = TestFolder::new();
         for dump in [false, false, true, true] {
             ends(&folder, 1, false, dump);
@@ -361,8 +345,7 @@ mod tests {
             let next = host(&folder);
             next.checks(&gpu("RTX"), &warnings);
             assert!(!next.left_out(&gpu("RTX"), 1, false));
-            let told = if dump { vec![CRASHED] } else { vec![] };
-            assert_eq!(codes(&warnings), told);
+            assert!(warnings.snapshot().is_empty());
         }
     }
 

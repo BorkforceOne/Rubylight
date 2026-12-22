@@ -3640,7 +3640,6 @@
 "Rubylight couldn’t confirm what’s running. Retry to get the current session status.": "Rubylight non è riuscito a confermare che cosa è in esecuzione. Riprova per ottenere lo stato attuale della sessione.",
 "Rubylight couldn’t read the paired devices. Try again or check them in Devices.": "Rubylight non è riuscito a leggere i dispositivi accoppiati. Riprova o controllali in «Dispositivi».",
 "Rubylight couldn’t read this PC’s address. Check the network connection and retry.": "Rubylight non è riuscito a leggere l’indirizzo di questo PC. Controlla la connessione di rete e riprova.",
-"Rubylight crashed while the video encoder started. The crash report doesn't point to the graphics driver's encoder, so nothing was turned off.": "Rubylight si è bloccato durante l’avvio dell’encoder video. Il report di crash non indica l’encoder del driver grafico, quindi non è stato disattivato nulla.",
 "Rubylight crashed. The support bundle holds the report.": "Rubylight si è arrestato in modo anomalo. Il report è nel pacchetto di supporto.",
 "Rubylight creates a virtual display when a device starts a stream, if virtual displays are on.": "Se i display virtuali sono attivi, Rubylight ne crea uno quando un dispositivo avvia uno stream.",
 "Rubylight fetches this version’s NVIDIA components on its own and keeps using the installed ones until then.": "Rubylight scarica da solo i componenti NVIDIA di questa versione e fino ad allora continua a usare quelli installati.",

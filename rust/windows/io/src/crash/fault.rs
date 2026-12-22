@@ -60,8 +60,11 @@ const THREAD_SIZE: usize = 48;
 const MODULE_SIZE: usize = 108;
 /// More than any dump holds; a damaged count must not ask for gigabytes.
 const MOST: u32 = 4096;
-/// How much of the stack is searched for callers.
+/// How much of the stack is searched for callers, how many are named, and how much of a name is
+/// kept: all of it goes into one line of the log.
 const STACK: u32 = 256 * 1024;
+const CALLERS: usize = 32;
+const NAME: usize = 64;
 
 fn modules<R: Read + Seek>(dump: &mut R) -> Option<Vec<String>> {
     let header = read(dump, 0, 16)?;
@@ -90,7 +93,8 @@ fn modules<R: Read + Seek>(dump: &mut R) -> Option<Vec<String>> {
                 .is_some_and(|(offset, size)| offset < u64::from(size))
         })
     };
-    let mut found = vec![within(address)?];
+    // In no module after a call through a bad pointer: its caller is the first on the stack.
+    let mut found = Vec::from_iter(within(address));
     if let Some(stack) = stream(THREAD_LIST_STREAM)
         .and_then(|threads| stack(dump, threads, &exception))
         .filter(|_| found != [PROGRAM])
@@ -101,7 +105,13 @@ fn modules<R: Read + Seek>(dump: &mut R) -> Option<Vec<String>> {
                 Some(module) if !found.contains(&module) => found.push(module),
                 _ => {}
             }
+            if found.len() == CALLERS {
+                break;
+            }
         }
+    }
+    if found.is_empty() {
+        return None;
     }
     found
         .into_iter()
@@ -142,7 +152,7 @@ fn name<R: Read + Seek>(dump: &mut R, at: u32) -> Option<String> {
     path.rsplit(['\\', '/'])
         .next()
         .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+        .map(|name| name.chars().take(NAME).collect())
 }
 
 fn entries<const N: usize>(bytes: &[u8]) -> impl Iterator<Item = &[u8; N]> {
@@ -172,6 +182,9 @@ mod tests {
         r"C:\Windows\nvwgf2umx.dll",
         r"C:\Windows\ntdll.dll",
     ];
+    fn paths() -> Vec<String> {
+        PATHS.map(str::to_owned).into()
+    }
     /// Where the module `index` of [`PATHS`] is loaded, 0x1000 bytes each.
     fn base(index: u64) -> u64 {
         0x1_0000 * (index + 1)
@@ -180,13 +193,17 @@ mod tests {
     /// A dump of thread 5 with an exception at `address`. Its stack begins with a value of the
     /// crash reporter's own call and goes on with `stack` from where the fault happened.
     fn dump(address: u64, stack: &[u64]) -> Vec<u8> {
+        dump_with(&paths(), address, stack)
+    }
+    /// [`dump`] with the modules `paths`.
+    fn dump_with(paths: &[String], address: u64, stack: &[u64]) -> Vec<u8> {
         const STACK_AT: u64 = 0x9000;
         let exception = 32 + 3 * 12;
         let context = exception + 8 + 152 + 8;
         let threads = context + 0x98 + 8;
         let memory = threads + 4 + 2 * THREAD_SIZE as u32;
         let list = memory + 8 * (stack.len() as u32 + 1);
-        let mut name = list + 4 + (PATHS.len() * MODULE_SIZE) as u32;
+        let mut name = list + 4 + (paths.len() * MODULE_SIZE) as u32;
         let mut out = b"MDMP".to_vec();
         let mut put = |bytes: &[u8]| out.extend_from_slice(bytes);
         for value in [0u32, 3, 32, 0, 0, 0, 0] {
@@ -223,8 +240,8 @@ mod tests {
         for value in stack {
             put(&value.to_le_bytes());
         }
-        put(&(PATHS.len() as u32).to_le_bytes());
-        for (index, path) in PATHS.iter().enumerate() {
+        put(&(paths.len() as u32).to_le_bytes());
+        for (index, path) in paths.iter().enumerate() {
             put(&base(index as u64).to_le_bytes());
             put(&0x1000u32.to_le_bytes());
             put(&[0; 8]);
@@ -232,7 +249,7 @@ mod tests {
             put(&[0; MODULE_SIZE - 24]);
             name += 4 + path.len() as u32 * 2;
         }
-        for path in PATHS {
+        for path in paths {
             put(&(path.len() as u32 * 2).to_le_bytes());
             for unit in path.encode_utf16() {
                 put(&unit.to_le_bytes());
@@ -249,9 +266,12 @@ mod tests {
         assert_eq!(of(base(1) + 0xd17, &[]).unwrap(), ["nvEncodeAPI64.dll"]);
         // The program's own fault has no callers of interest.
         assert_eq!(of(base(0), &[base(1)]).unwrap(), ["butterpollo.exe"]);
-        // Between, before and after the modules.
+        // Between, before and after the modules, as after a call through a bad pointer: whoever
+        // made it is next on the stack.
         for address in [base(0) + 0x1000, 0, u64::MAX] {
-            assert_eq!(of(address, &[base(1)]), None, "{address:#x}");
+            assert_eq!(of(address, &[base(1)]).unwrap(), ["nvEncodeAPI64.dll"]);
+            assert_eq!(of(address, &[base(0), base(1)]), None, "{address:#x}");
+            assert_eq!(of(address, &[]), None, "{address:#x}");
         }
         // A dump cut short does not panic, and names nothing it can't.
         let whole = dump(base(1), &[base(3)]);
@@ -269,6 +289,18 @@ mod tests {
         );
         // The program called Direct3D itself; the encoder is an older call's.
         assert_eq!(of(direct3d, &[own, encoder]).unwrap(), ["nvwgf2umx.dll"]);
+    }
+
+    #[test]
+    fn a_dump_cannot_fill_the_log() {
+        let many: Vec<_> = (0..100)
+            .map(|n| format!("{n:03}{}", "x".repeat(500)))
+            .collect();
+        let stack: Vec<_> = (1..100).map(base).collect();
+        let found = modules(&mut Cursor::new(dump_with(&many, base(1), &stack))).unwrap();
+        assert_eq!(found.len(), CALLERS);
+        assert!(found.iter().all(|name| name.len() == NAME));
+        assert!(found[0].starts_with("001"));
     }
 
     #[test]

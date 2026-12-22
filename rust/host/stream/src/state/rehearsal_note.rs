@@ -29,7 +29,7 @@ impl RehearsalNote {
     /// Counts a rehearsal with `key` as unfinished before it begins. `false` when there have been
     /// too many of those already: then there is none. An error means that nothing was counted, and
     /// a rehearsal nobody counts must not begin.
-    pub(super) fn begin(&self, path: &Path, key: &str) -> anyhow::Result<bool> {
+    fn begin(&self, path: &Path, key: &str) -> anyhow::Result<bool> {
         let mut running = self.running();
         let found = match std::fs::read(path) {
             Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
@@ -55,8 +55,29 @@ impl RehearsalNote {
         Ok(allowed)
     }
 
+    /// Runs `rehearse`, and after a good one `check`, which asks the same driver for more. The
+    /// note stands until both are back, so that a host that dies in either counts. `false` when
+    /// neither ran ([`Self::begin`]).
+    pub(super) fn run(
+        &self,
+        path: &Path,
+        key: &str,
+        rehearse: impl FnOnce() -> Ended,
+        check: impl FnOnce() -> Ended,
+    ) -> anyhow::Result<bool> {
+        if !self.begin(path, key)? {
+            return Ok(false);
+        }
+        let mut ended = rehearse();
+        if ended == Ended::Encoded {
+            ended = check();
+        }
+        self.end(ended);
+        Ok(true)
+    }
+
     /// The rehearsal came back. Does nothing once the host stops ([`Self::host_stops`]).
-    pub(super) fn end(&self, ended: Ended) {
+    fn end(&self, ended: Ended) {
         self.settle(|running| running.before.after(ended));
     }
 
@@ -133,6 +154,40 @@ mod tests {
         assert!(!killed(&path));
         // Until the driver or the host is another one.
         assert!(RehearsalNote::default().begin(&path, "other").unwrap());
+    }
+
+    #[test]
+    fn a_host_that_dies_twice_in_the_check_after_the_rehearsal_starts_without_both() {
+        let (_folder, path) = file();
+        let encoded = || Ended::Encoded;
+        for _ in 0..2 {
+            // The end of the host: nothing after it runs.
+            let died = std::panic::catch_unwind(|| {
+                RehearsalNote::default().run(&path, KEY, encoded, || panic!("the driver"))
+            });
+            assert!(died.is_err() && path.exists());
+        }
+        let never = || -> Ended { unreachable!("the driver is asked again") };
+        let ran = RehearsalNote::default().run(&path, KEY, never, never);
+        assert!(!ran.unwrap());
+    }
+
+    #[test]
+    fn a_check_follows_only_a_good_rehearsal_and_a_lost_gpu_in_it_counts() {
+        let (_folder, path) = file();
+        let note = RehearsalNote::default();
+        let never = || -> Ended { unreachable!() };
+        assert!(note.run(&path, KEY, || Ended::Refused, never).unwrap());
+        assert!(
+            note.run(&path, KEY, || Ended::Encoded, || Ended::Encoded)
+                .unwrap()
+        );
+        assert!(!path.exists());
+        assert!(
+            note.run(&path, KEY, || Ended::Encoded, || Ended::DeviceLost)
+                .unwrap()
+        );
+        assert!(!note.run(&path, KEY, never, never).unwrap());
     }
 
     #[test]

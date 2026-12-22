@@ -241,7 +241,6 @@ const WARNING_TITLES: Record<string, string> = {
   guest_port: 'Guest links don’t work',
   encoder_crash_focus: 'Static area sharpening is off',
   encoder_crash_codec: 'A codec is left out',
-  encoder_start_crash: 'Rubylight had stopped',
 };
 
 /** Where a warning's setting is. */

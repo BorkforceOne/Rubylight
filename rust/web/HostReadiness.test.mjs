@@ -191,12 +191,10 @@ test('what is left out after a driver crash can be tried again and not hidden', 
   const shown = render(HostReadiness, { props: { metadata: left, power: null, error: null, checking: false, onrecheck() {} } }).body;
   assert.match(shown, /Try again/);
   assert.doesNotMatch(shown, /Dismiss/);
-  // Other warnings are only hidden, also the one about a crash that took nothing away.
-  for (const code of ['guest_port', 'encoder_start_crash']) {
-    const [other] = problems({ ...ready, warnings: [{ code, message: 'x' }] });
-    assert.equal(other.fix, undefined);
-    assert.equal(other.warning, code);
-  }
+  // Other warnings are only hidden.
+  const [other] = problems({ ...ready, warnings: [{ code: 'guest_port', message: 'x' }] });
+  assert.equal(other.fix, undefined);
+  assert.equal(other.warning, 'guest_port');
   // The settings have it too, beside what is left out.
   assert.equal(leftOut(left, 'av1_mode').fix.kind, 'retry');
   for (const key of ['hevc_mode', 'encoder_focus', 'nvenc_preset']) assert.equal(leftOut(left, key), undefined);

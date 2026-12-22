@@ -6,7 +6,7 @@
 //! when the GPU's encoder cannot start, that is the error the stream reports.
 
 use crate::capture::{GpuImage, Image};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use butterpollo_media_policy::{WarningSink, encoder_focus, recorded_warnings, rtsp::Negotiated};
 
 mod rehearsal;
@@ -628,8 +628,7 @@ impl Encoder {
         tuning: &butterpollo_config::config::Config,
         shared: &mut SharedDevice,
     ) -> Result<Self> {
-        let device = shared.open(|| types::probe_device(display, tuning))
-        .context("the encoder could not open the configured GPU. If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry. Otherwise check the adapter setting")?;
+        let device = shared.open(|| types::probe_device(display, tuning))?;
         require_encoding_gpu(&device)?;
         if config.codec == 3 {
             return Ok(Self::Pyrowave(Box::new(

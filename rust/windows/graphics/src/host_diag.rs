@@ -2,7 +2,10 @@
 //! `/capabilities` and support telemetry.
 
 use butterpollo_media_policy::encoder_start::Gpu;
-use std::sync::OnceLock;
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, OnceLock, PoisonError},
+};
 use windows::{
     Win32::{
         Graphics::{
@@ -187,8 +190,16 @@ fn driver_version(adapter: &IDXGIAdapter) -> Option<String> {
         .and_then(format_umd_version)
 }
 
+/// The graphics card with `luid`, by `read` the first time.
+fn known(luid: (i32, u32), read: impl FnOnce() -> Gpu) -> Gpu {
+    static KNOWN: Mutex<BTreeMap<(i32, u32), Gpu>> = Mutex::new(BTreeMap::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    known.entry(luid).or_insert_with(read).clone()
+}
+
 /// The graphics card `device` is on and its driver, whichever Windows lists first. Empty where
-/// Windows doesn't say.
+/// Windows doesn't say. The startup check reads it, and a stream's start asks no driver again:
+/// a card gets another LUID from Windows when its driver is replaced.
 pub fn gpu_of(device: &ID3D11Device) -> Gpu {
     let read = || -> windows::core::Result<Gpu> {
         // SAFETY: `device` is live, and each call returns an owned adapter or descriptor.
@@ -197,7 +208,8 @@ pub fn gpu_of(device: &ID3D11Device) -> Gpu {
             let desc = adapter.GetDesc()?;
             (adapter, desc)
         };
-        Ok(Gpu {
+        let luid = desc.AdapterLuid;
+        Ok(known((luid.HighPart, luid.LowPart), || Gpu {
             card: format!(
                 "{} ({:04x}:{:04x})",
                 card_name(&desc.Description),
@@ -205,7 +217,7 @@ pub fn gpu_of(device: &ID3D11Device) -> Gpu {
                 desc.DeviceId
             ),
             driver: driver_version(&adapter).unwrap_or_default(),
-        })
+        }))
     };
     read().unwrap_or_default()
 }
@@ -242,6 +254,19 @@ fn read_primary_gpu() -> (Option<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cards_driver_is_asked_once_until_windows_lists_it_anew() {
+        let read = |driver: &str| Gpu {
+            card: "GPU".into(),
+            driver: driver.into(),
+        };
+        // No adapter has these.
+        let (before, after) = ((-7, 1), (-7, 2));
+        assert_eq!(known(before, || read("1")), read("1"));
+        assert_eq!(known(before, || unreachable!()), read("1"));
+        assert_eq!(known(after, || read("2")), read("2"));
+    }
 
     #[test]
     fn formats_windows_11_and_10_os_strings() {

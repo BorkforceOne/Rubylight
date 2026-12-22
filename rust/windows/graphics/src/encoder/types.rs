@@ -2,7 +2,7 @@
 //! (`SizeTooLarge`, AMF/NVENC/QSV failure guidance), backend selection, and cursor focus helpers.
 
 use crate::capture::GpuImage;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use butterpollo_media_policy::{WarningSink, encoder_gpu};
 
 /// How `Encoded::bytes` relates to a picture. Only slice delivery
@@ -159,6 +159,7 @@ pub(super) fn probe_device(
         tuning.get("adapter_pnp_id", ""),
         tuning.get("capture", "auto"),
     )
+    .context("the encoder could not open the configured GPU. If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry. Otherwise check the adapter setting")
 }
 
 /// The size error in `error`, said once with the adapter, in place of the
