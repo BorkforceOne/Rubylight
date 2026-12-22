@@ -2,7 +2,6 @@
   import { onMount, tick } from 'svelte';
   import Button from '../components/Button.svelte';
   import AuthLayout from '../components/AuthLayout.svelte';
-  import SessionDisplay from '../components/overview/SessionDisplay.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import Field from '../components/Field.svelte';
   import PasswordField from '../components/shell/PasswordField.svelte';
@@ -50,11 +49,12 @@
   }
 </script>
 
-<AuthLayout>
-  {#snippet illustration()}<SessionDisplay idle />{/snippet}
-  <form onsubmit={submit}>
+<AuthLayout art>
+  <header>
     <h1>Sign in</h1>
-    <p>Use your Rubylight account for this PC. An imported profile keeps its original sign-in.</p>
+    <p>Use the account you made for this PC.</p>
+  </header>
+  <form onsubmit={submit}>
     <Field label="Username" id="username">
       <input id="username" name="username" class="input" autocomplete="username" autocapitalize="none" spellcheck="false" required readonly={busy} />
     </Field>
@@ -65,8 +65,9 @@
     {#if program}
       <div class="forgot">
         <Disclosure variant="inline" title="Forgot your sign-in?">
+          <p>A profile imported from another host keeps the sign-in it had there.</p>
           <p>
-            On this PC, open PowerShell as administrator and run this with a new username and a password of at least 8
+            For a new one, on this PC, open PowerShell as administrator and run this with a new username and a password of at least 8
             characters. Then sign in here with them.
           </p>
           <code>&amp; "{program}" --creds NAME PASSWORD</code>

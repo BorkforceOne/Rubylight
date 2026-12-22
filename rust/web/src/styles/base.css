@@ -107,9 +107,50 @@ button {
   color: inherit;
 }
 
-input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--accent);
+}
+
+/* A check box selects, so it is ink, not ruby. What switches something on is a Toggle. */
+input[type='checkbox']:not([role='switch']) {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--field);
+  cursor: pointer;
+}
+input[type='checkbox']:not([role='switch'])::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: var(--bg);
+  clip-path: polygon(12% 46%, 0 60%, 39% 96%, 100% 20%, 86% 7%, 37% 68%);
+  opacity: 0;
+}
+input[type='checkbox']:not([role='switch']):is(:checked, :indeterminate) {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+input[type='checkbox']:not([role='switch']):is(:checked, :indeterminate)::before {
+  opacity: 1;
+}
+input[type='checkbox']:not([role='switch']):indeterminate::before {
+  clip-path: inset(42% 8%);
+}
+input[type='checkbox']:not([role='switch']):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (forced-colors: active) {
+  input[type='checkbox']:not([role='switch']) {
+    appearance: auto;
+  }
 }
 
 button {

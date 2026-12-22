@@ -30,6 +30,8 @@ export interface CoverOptions {
   name: string;
   style?: CoverStyle | 'auto' | '' | null;
   orientation?: CoverOrientation;
+  /** One of the palettes by name, in place of the title's own. */
+  hue?: string;
 }
 
 /** One hue in three depths. White text on `deep` and on `base` keeps 4.5:1. */
@@ -168,7 +170,7 @@ function placeIcon(name: string): string {
 export function generateCoverSvg(options: CoverOptions): string {
   const landscape = options.orientation === 'landscape';
   const style = resolveCoverStyle(options.name, options.style);
-  const { light, base, deep } = coverPalette(options.name);
+  const { light, base, deep } = PALETTES.find((palette) => palette.name === options.hue) ?? coverPalette(options.name);
   const hash = hashTitle(options.name);
   const random = sequence(hash);
   const W = landscape ? 640 : 400;
