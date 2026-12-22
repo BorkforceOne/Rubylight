@@ -556,6 +556,9 @@ fn install_with(
     let mut profile_permissions = secure_profile(&profile).err();
 
     remember_driver_choice(&profile, options.display_driver, options.gamepad_driver);
+    // A first installation has a profile only now: keep its log before the drivers, which can
+    // stop Windows.
+    crate::log::keep(&profile);
     restart_needed |= install_drivers(
         &install,
         options.display_driver,

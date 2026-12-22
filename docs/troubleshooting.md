@@ -360,7 +360,7 @@ Use **Advanced → Logs → Download log** for the host log, or **Download suppo
 | Installed host log | `%PROGRAMDATA%\Butterpollo\config\logs\butterpollo.log` |
 | Installed service log | `%PROGRAMDATA%\Butterpollo\config\logs\service.log` |
 | Portable host log | `config\logs\butterpollo.log` beside `butterpollo.exe` when that `config` folder exists; otherwise `%LOCALAPPDATA%\ButterpolloRust\config\logs\butterpollo.log` |
-| Setup log | `%TEMP%\butterpollo-setup-<timestamp>.log`; the last two runs are also in `%PROGRAMDATA%\Butterpollo\config\logs` as `setup.log` and `setup.log.1` |
+| Setup log | `%TEMP%\butterpollo-setup-<timestamp>.log`; the last two runs are also in `%PROGRAMDATA%\Butterpollo\config\logs` as `setup.log` and `setup.log.1`. When a first installation fails under another administrator's account, setup leaves a copy every user can read at `%PROGRAMDATA%\Butterpollo\setup.log` |
 | Driver repair log | `%PROGRAMDATA%\Butterpollo\config\logs\driver-repair.log` |
 
 A custom `--config-dir` changes the profile location; `log_path` can override the host log path. The support-bundle download is named `butterpollo-support.zip`.

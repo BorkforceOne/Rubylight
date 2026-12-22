@@ -57,7 +57,7 @@ mod wake;
 mod wmi;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -251,6 +251,7 @@ fn main() {
     if !(args.repair_drivers && system::is_local_system()) {
         log::open();
     }
+    std::panic::set_hook(Box::new(|crash| log::crashed(&crash.to_string())));
     // Read-only refusals first, before the UAC prompt: Rubylight streams
     // only through AMD AMF, NVIDIA NVENC or Intel Quick Sync, and an install or update needs
     // this setup.exe to carry its package. Neither needs administrator
@@ -378,6 +379,12 @@ fn main() {
     // Tasks and ephemeral folders of setups that died mid-run, now that no
     // other setup is live to own one (see system::sweep_stale_setup_tasks).
     system::sweep_stale_setup_tasks();
+    // Before the work, so the support bundle also has the log of a setup that crashes or loses
+    // power. A driver repair logs with the host already; an uninstall may delete that folder.
+    log::only_setup();
+    if !args.repair_drivers && !args.uninstall {
+        log::keep(&install::profile());
+    }
     let code = if args.repair_drivers {
         // The service runs it unattended and quiet; a person sees progress
         // and the result.
@@ -885,10 +892,40 @@ fn show_problem(heading: &str, text: &str) {
         ui::finished(TITLE, heading, text, false, None);
         return;
     };
-    let text = format!("{text}\n\nSetup log: {}", log.display());
-    if ui::finished(TITLE, heading, &text, false, Some(ui::OPEN_LOG)) {
-        open(&log.to_string_lossy());
+    // Setup may run as an administrator on a standard user's desktop.
+    let runs_as = system::other_account();
+    let copy = runs_as
+        .is_some()
+        .then(|| log::readable_copy(&install::profile()))
+        .flatten();
+    let (place, readable) = log_place(&log, runs_as.as_deref(), copy.as_deref());
+    let text = format!("{text}\n\n{place}");
+    let action = readable.is_some().then_some(ui::OPEN_LOG);
+    if ui::finished(TITLE, heading, &text, false, action)
+        && let Some(readable) = readable
+    {
+        open(&readable.to_string_lossy());
     }
+}
+/// Where the setup log is, in words, and the file the user of this desktop can open. `runs_as`:
+/// the account setup runs as when it is not that user, who can only read a `copy`.
+fn log_place<'a>(
+    log: &'a Path,
+    runs_as: Option<&str>,
+    copy: Option<&'a Path>,
+) -> (String, Option<&'a Path>) {
+    let readable = match runs_as {
+        None => Some(log),
+        Some(_) => copy,
+    };
+    let place = match (readable, runs_as) {
+        (None, Some(account)) => format!(
+            "Setup log: {}\nSetup ran as {account}, so only that account or another administrator can open it.",
+            log.display()
+        ),
+        _ => format!("Setup log: {}", readable.unwrap_or(log).display()),
+    };
+    (place, readable)
 }
 /// Ask the desktop Explorer shell (`IShellDispatch2::ShellExecute`) to open `url` so the
 /// user's browser launches de-elevated rather than inheriting setup's administrator token.
@@ -948,23 +985,17 @@ fn open_unelevated(url: &str) -> windows::core::Result<()> {
     }
 }
 
-fn open(url: &str) {
-    if let Err(error) = open_unelevated(url) {
+/// Open a file or address as the user of this desktop, and never as the administrator setup runs
+/// as: whoever sits here could go on from that window.
+fn open(target: &str) {
+    if let Err(error) = open_unelevated(target) {
         log::line(format!(
-            "note: opening {url} via Explorer shell failed ({error}); falling back to ShellExecuteW"
+            "note: opening {target} via the Explorer shell failed: {error}"
         ));
-        let url = windows::core::HSTRING::from(url);
-        // SAFETY: the verb and URL are NUL-terminated and outlive the call.
-        unsafe {
-            windows::Win32::UI::Shell::ShellExecuteW(
-                None,
-                windows::core::w!("open"),
-                &url,
-                None,
-                None,
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-            );
-        }
+        ui::message_box(
+            TITLE,
+            &format!("Windows could not open this from setup. Open it yourself:\n\n{target}"),
+        );
     }
 }
 
@@ -1162,6 +1193,42 @@ mod tests {
         let refused = main.split("fn refused(").nth(1).unwrap();
         let record = refused.find("update::record_refusal(").unwrap();
         assert!(record < refused.find("failed(args.quiet").unwrap());
+    }
+    #[test]
+    fn a_log_is_offered_only_to_a_user_who_can_open_it() {
+        let own = Path::new(r"C:\Users\Admin\AppData\Local\Temp\setup.log");
+        let copy = Path::new(r"C:\ProgramData\Butterpollo\setup.log");
+        // Setup runs as the user of this desktop.
+        let (text, readable) = log_place(own, None, None);
+        assert_eq!(text, format!("Setup log: {}", own.display()));
+        assert_eq!(readable, Some(own));
+        // A standard user's desktop: the copy everyone may read.
+        let (text, readable) = log_place(own, Some(r"PC\Admin"), Some(copy));
+        assert_eq!(text, format!("Setup log: {}", copy.display()));
+        assert_eq!(readable, Some(copy));
+        // Without one: who can open it, and no button that would fail.
+        let (text, readable) = log_place(own, Some(r"PC\Admin"), None);
+        assert!(text.contains(&own.display().to_string()), "{text}");
+        assert!(text.contains(r"Setup ran as PC\Admin"), "{text}");
+        assert_eq!(readable, None);
+    }
+    #[test]
+    fn setup_opens_nothing_as_administrator() {
+        let main = include_str!("main.rs");
+        // Built at runtime so this pin does not match its own source text.
+        assert!(!main.contains(concat!("Shell::Shell", "ExecuteW")));
+        assert!(!main.contains(concat!("Shell", "ExecuteExW")));
+    }
+    #[test]
+    fn the_copy_of_the_log_starts_under_the_lock_and_before_the_work() {
+        let main = include_str!("main.rs");
+        let at = |needle: &str| main.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        // Earlier it would push out the log of the setup that runs.
+        let lock = at("let _setup_lock = match");
+        let alone = at("    log::only_setup();");
+        let work = at("let code = if args.repair_drivers {");
+        assert!(lock < alone && alone < work);
+        assert!(main[alone..work].contains("log::keep(&install::profile());"));
     }
     #[test]
     fn upgrades_preserve_declined_driver_choices_and_respect_cli_flags() {
