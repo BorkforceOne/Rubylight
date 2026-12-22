@@ -1,2 +1,1 @@
-- **Clearer refusals.** Where one of your settings turns down a pairing, a launch or a device, the message names it and where it is in the console. A Moonlight request from a device you switched off says so.
-- A launch that fails for a known reason leads with what it means and what to do, before the technical details.
+- **Clearer refusals.** Where one of your settings turns down a pairing, a launch or a device, the message names it and where it is in the console. A Moonlight request from a device you switched off says so. A launch that fails for a known reason leads with what it means and what to do, before the technical details.
