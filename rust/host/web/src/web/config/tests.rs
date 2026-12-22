@@ -68,6 +68,26 @@ fn metadata_lists_render_only_gpus_independently_of_display_adapters() {
     assert_eq!(cached, value);
 }
 
+/// The console shows this address for adding the PC by hand in Moonlight, which tries 47989
+/// unless a port follows.
+#[test]
+fn the_pcs_address_names_the_port_only_when_it_is_not_moonlights_default() {
+    let fixture = Fixture::new();
+    let address = |settings: &str| {
+        *fixture.host.config.write().unwrap() = Config::parse(settings).unwrap();
+        let value = metadata(
+            &fixture.host,
+            || Ok(hybrid_gpus()),
+            || Ok(integrated_display()),
+        )
+        .unwrap();
+        value["pc_address"].as_str().unwrap().to_owned()
+    };
+    let plain = address("");
+    assert!(!plain.ends_with(":47989"), "{plain}");
+    assert_eq!(address("port = 48123\n"), format!("{plain}:48123"));
+}
+
 #[test]
 fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming() {
     let fixture = Fixture::new();

@@ -1,0 +1,1 @@
+- **Controllers react faster in browser play.** The play page and the page for guests looked at a controller only once per screen refresh, so a press waited for the next one. While a game plays they now look every 4 ms. TV browsers keep to the screen refresh.

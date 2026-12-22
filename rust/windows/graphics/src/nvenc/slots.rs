@@ -302,7 +302,7 @@ impl Session {
                 .is_some_and(|entry| entry.input.key == key)
     }
     pub(super) fn clear_inputs(&mut self) -> Result<()> {
-        self.drain()?;
+        self.drain_for_new_surface()?;
         let _guard = self.guard()?;
         let mut first_error = None;
         for slot in &mut self.slots {

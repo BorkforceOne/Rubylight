@@ -105,7 +105,7 @@ impl Session {
                     _ => bail!("NVENC completion event failed"),
                 }
             }
-            let mut lock = NV_ENC_LOCK_BITSTREAM {
+            let mut lock = Padded::new(NV_ENC_LOCK_BITSTREAM {
                 version: self.api.lock(),
                 outputBitstream: slot.output,
                 sliceOffsets: if self.subframe {
@@ -114,7 +114,7 @@ impl Session {
                     ptr::null_mut()
                 },
                 ..Default::default()
-            };
+            });
             // Never stall the stream thread inside nvEncLockBitstream (`nvEncodeAPI.h`);
             // LOCK_BUSY / NEED_MORE_INPUT leave the frame pending for the next poll.
             lock.set_doNotWait(1);
@@ -139,8 +139,9 @@ impl Session {
             }
             // SAFETY: `slot.output` is the pending slot's bitstream buffer on this session,
             // `sliceOffsets` is null or holds an entry per macroblock, and `lock` is versioned.
-            let status =
-                unsafe { (self.functions.nvEncLockBitstream.unwrap())(self.raw, &mut lock) };
+            let status = unsafe {
+                (self.functions.nvEncLockBitstream.unwrap())(self.raw, lock.as_mut_ptr())
+            };
             // The frame is not complete yet (the driver still wants input for it): it stays
             // pending and the next picture's completion is asked for again, instead of ending
             // the stream on a status that says "not yet".
@@ -564,11 +565,14 @@ impl Session {
         Ok(())
     }
     pub(super) fn drain(&mut self) -> Result<()> {
+        self.drain_within(DRAIN_TIMEOUT)
+    }
+    pub(super) fn drain_within(&mut self, budget: Duration) -> Result<()> {
         let mut waiter = SessionDrain {
             session: self,
             started: Instant::now(),
         };
-        drain::drain_pending(&mut waiter, DRAIN_TIMEOUT)
+        drain::drain_pending(&mut waiter, budget)
     }
     /// Blocks at most `timeout` on the oldest frame in flight: on its D3D12
     /// output fence, through `drain_event` set when the fence reaches the
