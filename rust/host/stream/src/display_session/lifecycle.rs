@@ -915,7 +915,9 @@ impl Ready {
     }
 
     /// Changes the HDR state of this stream's own display while it streams, and says on its card
-    /// how that went. `generation` is from [`Self::next_live_hdr_gen`]: a later change wins.
+    /// how that went. `generation` is from [`Self::next_live_hdr_gen`]: a later change wins. Also
+    /// while the stream shows another monitor of the PC, which keeps its state: the stream comes
+    /// back to its own display, and needs it in the new one then.
     /// None when there was one; false when the display kept its state.
     pub fn switch_hdr_live(
         &self,
