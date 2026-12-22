@@ -160,3 +160,19 @@ test('the Stream page offers full screen only where the browser has it', () => {
   // An iPhone's browsers have none, as here: the button did nothing there.
   assert.doesNotMatch(render(Stream).body, /Full screen/);
 });
+
+test('a guest’s page waits for the host’s stream as long as the link works, and gives up on a lost connection', () => {
+  const none = guest.ending({ type: 'error', code: 'not-streaming', message: 'The host is not streaming right now. This page joins when the stream starts.' });
+  const lost = guest.ending({});
+  const rejoins = new guest.Rejoins();
+  assert.deepEqual([1, 2, 3, 4, 5].map(() => rejoins.next(none)), [5000, 10_000, 20_000, 30_000, 30_000]);
+  // An hour before the host starts.
+  for (let i = 0; i < 120; i++) assert.equal(rejoins.next(none), 30_000);
+  // Then the stream runs, but this guest cannot reach it.
+  for (let i = 0; i < guest.LOST_MAX; i++) assert.equal(rejoins.next(lost), 30_000);
+  assert.equal(rejoins.next(lost), null);
+  // Join again starts over.
+  assert.equal(rejoins.next(lost), 5000);
+  rejoins.reset();
+  assert.equal(rejoins.next(guest.ending({ type: 'ended', reason: 'kicked', message: 'Gone' })), null);
+});

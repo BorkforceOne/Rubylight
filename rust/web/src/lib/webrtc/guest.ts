@@ -121,6 +121,34 @@ export function ending(message: { type?: unknown; code?: unknown; reason?: unkno
   };
 }
 
+/** The pause before a waiting page joins again: at first, and at most as it doubles. */
+const WAIT_MS = 5000;
+const WAIT_MAX_MS = 30_000;
+/** Lost connections in a row before the page gives up and lets the guest tap Join. */
+export const LOST_MAX = 12;
+
+/** When a page whose stream ended joins again by itself. */
+export class Rejoins {
+  private tries = 0;
+  private lost = 0;
+
+  /** Milliseconds until the next join; null when the page gives up. */
+  next(why: Ending): number | null {
+    // A host that answers and has no stream yet is waited for as long as the link works.
+    this.lost = why.code === 'not-streaming' || why.code === 'ended' ? 0 : this.lost + 1;
+    if (!why.wait || this.lost > LOST_MAX) {
+      this.reset();
+      return null;
+    }
+    return Math.min(WAIT_MS * 2 ** this.tries++, WAIT_MAX_MS);
+  }
+
+  /** The picture connected, or the guest left. */
+  reset() {
+    this.tries = this.lost = 0;
+  }
+}
+
 type Socket = Pick<WebSocket, 'send' | 'close' | 'protocol'> & {
   onopen: ((event: Event) => void) | null;
   onclose: ((event: CloseEvent) => void) | null;
