@@ -3,7 +3,7 @@
 //! Nothing starts it by itself, nothing sends the report, and it is gone with the host. It makes
 //! way for a stream at once.
 
-use super::{Host, STANDARD_CODECS, Shared};
+use super::{Host, Shared, codec_probe::STANDARD_CODECS};
 use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{

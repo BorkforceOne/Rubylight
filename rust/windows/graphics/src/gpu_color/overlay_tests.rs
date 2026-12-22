@@ -599,10 +599,13 @@ fn overlay_pass_is_made_before_the_menu_opens() -> Result<()> {
         assert_eq!(converter.menu_counts(), (5, 5));
         println!("made ahead: {ahead}, closed ms: {closed:.2?}, first five panels ms: {open:.2?}");
     }
-    // D3D11 makes its shader at the first open: what that costs the video loop.
+    // D3D11 keeps the shader with the device, where another thread put it.
     let mut converter =
         Converter::new(&rig.gpu, &config, (image.width, image.height, image.pixel))?;
     let mut run = |overlay: Option<&Overlay>| -> Result<f64> {
+        if overlay.is_some() {
+            converter.menu.wait_for(b"yuv420_menu_cs\0");
+        }
         converter.set_overlay(overlay);
         let started = Instant::now();
         converter.convert(image)?;
@@ -610,7 +613,7 @@ fn overlay_pass_is_made_before_the_menu_opens() -> Result<()> {
         unsafe { rig.gpu.context.Flush() };
         Ok(started.elapsed().as_secs_f64() * 1e3)
     };
-    let closed = (0..30).map(|_| run(None)).collect::<Result<Vec<_>>>()?;
+    let closed = (0..90).map(|_| run(None)).collect::<Result<Vec<_>>>()?;
     let open = (1..6)
         .map(|revision| run(Some(&sofa_panel(revision))))
         .collect::<Result<Vec<_>>>()?;

@@ -33,16 +33,34 @@ impl Shaders {
         if let Some((_, shader)) = kept.iter().find(|(name, _)| *name == entry) {
             return Ok(shader.clone());
         }
-        let mut shader = None;
-        // SAFETY: `device` is live, the entry points are NUL-terminated and the bytecode outlives
-        // the call that reads it.
-        unsafe {
-            device.CreateComputeShader(&compile(entry, b"cs_5_0\0")?, None, Some(&mut shader))?;
-        }
-        let shader = shader.context("no compute shader")?;
+        let shader = make(device, entry)?;
         kept.push((entry, shader.clone()));
         Ok(shader)
     }
+    /// Makes the shader for `entry` unless it is there. The lock is free meanwhile: an encoder
+    /// that opens in that time must not wait for a shader it does not need.
+    pub(super) fn make_ahead(&self, device: &ID3D11Device, entry: &'static [u8]) -> Result<()> {
+        let kept = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept().iter().any(|(name, _)| *name == entry) {
+            return Ok(());
+        }
+        let shader = make(device, entry)?;
+        let mut kept = kept();
+        if !kept.iter().any(|(name, _)| *name == entry) {
+            kept.push((entry, shader));
+        }
+        Ok(())
+    }
+}
+
+fn make(device: &ID3D11Device, entry: &'static [u8]) -> Result<ID3D11ComputeShader> {
+    let mut shader = None;
+    // SAFETY: `device` is live, the entry points are NUL-terminated and the bytecode outlives
+    // the call that reads it.
+    unsafe {
+        device.CreateComputeShader(&compile(entry, b"cs_5_0\0")?, None, Some(&mut shader))?;
+    }
+    shader.context("no compute shader")
 }
 
 /// What a conversion made ahead of its stream took, by the call that waited.
@@ -219,6 +237,26 @@ mod tests {
             menu.prepare(&gpu, &values, [2, 2], b"yuv420_menu_cs\0")?;
             assert_eq!(gpu.shaders.0.lock().unwrap().len(), 2);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_menus_shader_is_made_before_the_menu_opens() -> Result<()> {
+        const ENTRY: &[u8] = b"yuv420_menu_cs\0";
+        let gpu = Device::warp_for_test()?;
+        let made = || gpu.shaders.0.lock().unwrap().len();
+        let mut menu = crate::gpu_color::menu::Menu::default();
+        let mut values = [0; 20];
+        values[2..4].fill(128);
+        // Not beside the stream's first pictures.
+        for _ in 0..crate::compute::MAKE_MENU_AFTER {
+            menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
+        }
+        menu.wait_for(ENTRY);
+        assert_eq!(made(), 0);
+        menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
+        menu.wait_for(ENTRY);
+        assert_eq!(made(), 1);
         Ok(())
     }
 

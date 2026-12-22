@@ -16,7 +16,7 @@ pub(super) const VIEW: usize = 5;
 
 /// Conversions before the pass is made ahead, so it does not compete with the
 /// stream's first pictures.
-const MAKE_AFTER: u32 = 60;
+pub(crate) const MAKE_AFTER: u32 = 60;
 /// How long a closed menu keeps its images, up to 52 MB at 4K: who opens it again soon does not
 /// wait for new ones.
 pub(crate) const KEEP_CLOSED: Duration = Duration::from_secs(30);

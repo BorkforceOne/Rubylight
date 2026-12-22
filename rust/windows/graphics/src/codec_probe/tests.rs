@@ -316,6 +316,9 @@ fn packed_probe_accepts_1080p_at_60_and_120_fps() {
                 Ok(Reply::Error { message }) => {
                     panic!("codec {codec} 10-bit {sdr_10bit} {fps} fps: {message}")
                 }
+                Ok(Reply::Checked { .. } | Reply::Lost { .. }) => {
+                    panic!("a check's answer to a probe")
+                }
                 Err(error) => panic!("codec {codec} 10-bit {sdr_10bit} {fps} fps: {error:#}"),
             }
         }
@@ -355,6 +358,7 @@ fn packed_probe_accepts_sliced_hevc_at_2560x1600() {
                 u32::from(rubylight_protocol::packed444::mode_bit(1, sdr_10bit))
             ),
             Ok(Reply::Error { message }) => panic!("10-bit {sdr_10bit}: {message}"),
+            Ok(Reply::Checked { .. } | Reply::Lost { .. }) => panic!("a check's answer to a probe"),
             Err(error) => panic!("10-bit {sdr_10bit}: {error:#}"),
         }
     }
@@ -392,6 +396,7 @@ fn packed_probe_holds_a_bitrate_above_the_driver_ceiling() {
         match reply {
             Ok(Reply::Done { flags, .. }) => assert_eq!(flags, expected, "codec {codec}"),
             Ok(Reply::Error { message }) => panic!("codec {codec}: {message}"),
+            Ok(Reply::Checked { .. } | Reply::Lost { .. }) => panic!("a check's answer to a probe"),
             Err(error) => panic!("codec {codec}: {error:#}"),
         }
     }
