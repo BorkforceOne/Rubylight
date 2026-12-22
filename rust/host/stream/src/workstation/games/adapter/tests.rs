@@ -238,7 +238,8 @@ fn the_pcs_owner_ends_the_game_and_its_device_hears_who_did() {
 
 #[test]
 fn a_refusal_opens_nothing_and_touches_no_other_stream() {
-    let refused: [(fn(&Test, &mut Launch), Refusal); 6] = [
+    type Change = fn(&Test, &mut Launch);
+    let refused: [(Change, Refusal); 6] = [
         (|_, launch| launch.rtsp_encrypted = false, Refusal::Client),
         (|_, launch| launch.options.clear(), Refusal::Client),
         (
