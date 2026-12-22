@@ -55,8 +55,8 @@ test('background games explain the default isolation check and link to the expli
   assert.match(page, /select Co-op helper in <a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a> and save/);
 });
 
-test('the editor links to All settings \u203a Games for the global defaults', () => {
-  assert.match(editor({}), /<a href="\/settings\/games#app-behavior"[^>]*>All settings \u203a Games<\/a>/);
+test('the editor links to Settings \u203a Games for the global defaults', () => {
+  assert.match(editor({}), /<a href="\/settings\/games#app-behavior"[^>]*>Settings \u203a Games<\/a>/);
   assert.doesNotMatch(source, /Games & automation|Settings \u2192/);
 });
 

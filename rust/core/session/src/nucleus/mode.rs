@@ -17,8 +17,8 @@ pub enum Mode {
     Nucleus,
 }
 
-pub const UNAVAILABLE: &str = "Workstation background games are unavailable in this build. Rubylight cannot verify separate game audio and controllers in an isolated Windows session. For supported games, select Co-op helper on the PC under All settings › Games › Play together › Background game mode and save.";
-pub const INVALID: &str = "Choose Workstation or Co-op helper under All settings › Games › Play together › Background game mode.";
+pub const UNAVAILABLE: &str = "Workstation background games are unavailable in this build. Rubylight cannot verify separate game audio and controllers in an isolated Windows session. For supported games, select Co-op helper on the PC in Settings › Games › Play together › Background game mode and save.";
+pub const INVALID: &str = "Choose Workstation or Co-op helper in Settings › Games › Play together › Background game mode.";
 
 pub fn parse(text: &str) -> Result<Mode, String> {
     match text.trim().to_ascii_lowercase().as_str() {

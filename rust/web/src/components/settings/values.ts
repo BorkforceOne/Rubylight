@@ -296,7 +296,7 @@ export function nvidiaEnhancements(features: Record<string, boolean> | null | un
 /**
  * alues with what this PC can run, from the host's metadata, for visibleWhen and the cautions:
  * the encoders Automatic would use, the NVIDIA enhancements and components, and whether this
- * Windows can run the virtual display driver. The Settings home and All settings both use it.
+ * Windows can run the virtual display driver. Essentials and the Picture tab both use it.
  */
 export function withHostGates(values: Record<string, ConfigValue>, metadata: Metadata | null | undefined): Record<string, ConfigValue> {
   values[NATIVE_ENCODERS] = nativeEncoders(metadata?.gpus, String(values.adapter_name ?? ''), String(values.adapter_pnp_id ?? ''));
@@ -541,7 +541,7 @@ function compared(setting: Setting, value: ConfigValue): ConfigValue {
 }
 
 /**
- * Whether All settings treats a setting as changed: it differs from its default, saved or not, or it
+ * Whether Settings treats a setting as changed: it differs from its default, saved or not, or it
  * has an unsaved edit. A changed setting always shows in its topic tab.
  */
 export function askedFor(setting: Setting, edits: Edits, stored: Config, pending: ReadonlySet<string>): boolean {

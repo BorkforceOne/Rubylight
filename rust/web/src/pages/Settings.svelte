@@ -93,7 +93,7 @@
   let edits = $state<Edits>({});
   /** Invalid number or JSON drafts by key. Saving waits for correction. */
   let invalid = $state<Record<string, string>>({});
-  // Search from the Settings home arrives as ?q=.
+  // A search from the quick switcher arrives as ?q=.
   let query = $state(queryParam('q') ?? '');
   // A later navigation that changes ?q= (the quick switcher's "Search all
   // settings", Back or Forward) replaces the search. Typing here never
@@ -257,7 +257,7 @@
     void reveal(name);
   }
 
-  // A link to one setting (?setting=key, from the Settings home's search) opens its group and marks it.
+  // A link to one setting (?setting=key, from the quick switcher or another page) opens its group and marks it.
   // A link to a section (#updates) opens and shows that section; hidden settings fall back to search.
   let jumped = '';
   $effect(() => {

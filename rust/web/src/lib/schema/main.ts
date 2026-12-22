@@ -1,4 +1,4 @@
-// What the Settings home shows, and how All settings folds the rest
+// What Essentials shows, and how the other settings tabs fold the rest
 // (docs: unified/ux/direction.md 2.2-2.3). The tier/group tables are generated
 // from rust/core/config/settings.toml into tiers.gen.ts.
 import type { ConfigValue } from '../api';
@@ -19,7 +19,7 @@ export {
   type MainSection,
 } from './tiers.gen';
 
-/** An always-on setting as All settings shows it: in Debug switches, for troubleshooting. */
+/** An always-on setting as Settings shows it: in Debug switches, for troubleshooting. */
 export function asDebugSwitch(setting: Setting): Setting {
   return {
     ...setting,
@@ -32,14 +32,14 @@ export function asDebugSwitch(setting: Setting): Setting {
   };
 }
 
-/** A troubleshooting setting as All settings shows it: in Debug switches, as it is described. */
+/** A troubleshooting setting as Settings shows it: in Debug switches, as it is described. */
 export function asDiagnostic(setting: Setting): Setting {
   return { ...setting, origin: { category: setting.category, group: setting.group }, category: 'advanced', group: DEBUG_GROUP };
 }
 
 /**
  * The monitor layout as an outcome: Turn off is Exclusive, Stay on is Extend.
- * Another layout chosen in All settings stays listed under its own name, so
+ * Another layout chosen under Picture stays listed under its own name, so
  * the home never rewrites it.
  */
 export function monitorsWhileStreaming(setting: Setting, current: ConfigValue): Setting {
@@ -70,7 +70,7 @@ export function streamPreset(setting: Setting): Setting {
   return {
     ...setting,
     description:
-      'Balances latency and picture quality in one setting. Any individual setting changed in All settings overrides this preset.',
+      'Balances latency and picture quality in one setting. A setting you change yourself overrides this preset.',
     control: {
       kind: 'select',
       options: setting.control.options.map((option) =>
@@ -154,7 +154,7 @@ function resolutionText(value: string): string {
 /**
  * The stream resolution as the home shows it: the two choices that need no
  * other field, and a stored fixed value under its own name. Choosing a fixed
- * resolution is a field of its own in All settings, so the home can never
+ * resolution is a field of its own under Picture, so Essentials can never
  * leave it empty and fail every stream.
  */
 export function streamResolution(setting: Setting, current: ConfigValue, values: Record<string, ConfigValue>): Setting {
@@ -167,7 +167,7 @@ export function streamResolution(setting: Setting, current: ConfigValue, values:
     const fixed = typeof values.dd_manual_resolution === 'string' ? values.dd_manual_resolution.trim() : '';
     options.push({
       value: 'manual',
-      label: fixed ? `Fixed: ${resolutionText(fixed)}` : 'Fixed resolution (set in All settings)',
+      label: fixed ? `Fixed: ${resolutionText(fixed)}` : 'Fixed resolution (set under Picture)',
     });
   }
   return {
@@ -179,7 +179,7 @@ export function streamResolution(setting: Setting, current: ConfigValue, values:
   };
 }
 
-/** How a main key looks on the Settings home. */
+/** How a main key looks in Essentials. */
 export function onHome(
   setting: Setting,
   current: ConfigValue,
