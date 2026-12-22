@@ -691,7 +691,8 @@ Copyright (c) 2023-2024, VideoLAN, dav1d authors, and Internet Security Research
 BSD 2-Clause; the full license text is third-party/licenses/rav1d-COPYING.txt.
 On 2026-12-22 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight)
 vendored the 1.1.0 production sources in client/protocol/vendor/rav1d. The portable
-CDEF filter borrows only the top and bottom pixels it uses at the left picture edge.
+CDEF filter borrows only the top and bottom pixels it uses at the left picture edge. On
+iPhone, iPad and Apple TV its functions keep no C names, so FFmpeg runs the dav1d linked beside it.
 
 libde265
 

@@ -488,7 +488,7 @@ These components ship with their license texts beside them: libadrenotools (BSD-
 
 ### Nightjar software AV1 decoder
 
-Nightjar uses [rav1d 1.1.0](https://github.com/memorysafety/rav1d/tree/782dab2135ea64a057c097088a13eb8ed3cc3320) by VideoLAN, the dav1d authors and Internet Security Research Group under the [BSD 2-Clause license](../client/protocol/vendor/rav1d/COPYING). The production sources in `client/protocol/vendor/rav1d` come from the crates.io archive with SHA-256 `1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed`. On 2026-12-22 [RamazanKara's Rubylight project](https://github.com/RamazanKara/Rubylight) narrowed the portable CDEF filter's top and bottom row borrows at the left edge so they cannot overlap a neighbouring worker's write. The assembly kernels, thread settings and debug checks are unchanged.
+Nightjar uses [rav1d 1.1.0](https://github.com/memorysafety/rav1d/tree/782dab2135ea64a057c097088a13eb8ed3cc3320) by VideoLAN, the dav1d authors and Internet Security Research Group under the [BSD 2-Clause license](../client/protocol/vendor/rav1d/COPYING). The production sources in `client/protocol/vendor/rav1d` come from the crates.io archive with SHA-256 `1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed`. On 2026-12-22 [RamazanKara's Rubylight project](https://github.com/RamazanKara/Rubylight) narrowed the portable CDEF filter's top and bottom row borrows at the left edge so they cannot overlap a neighbouring worker's write. On ARM64 iPhone, iPad and Apple TV builds it also stopped exporting dav1d's C names, so FFmpeg runs the dav1d linked beside it. The assembly kernels, thread settings and debug checks are unchanged.
 
 ## ViGEmClient
 
