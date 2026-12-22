@@ -1640,9 +1640,18 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertNotIn('desktop', universal.get('needs', ''))
             self.assertEqual(universal['env']['MEDIA_ARCH'], 'x86_64')
             desktop = '\n'.join(s.get('run', '') for s in jobs['desktop']['steps'])
-            self.assertIn('package-macos.py --debug\n', desktop)
             self.assertNotIn('--pyrowave-metal', desktop)
             runs = '\n'.join(s.get('run', '') for s in universal['steps'])
+            # The plain bundle is built once per architecture: for Apple silicon here, where its dependencies
+            # are compiled anyway, for Intel in the optional native job. Last, as it replaces the Metal bundle.
+            plain = [s for s in jobs['desktop']['steps'] if 'package-macos.py --debug\n' in s.get('run', '')]
+            self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
+            self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)
+            self.assertIn('verify_macos_bundle.py target/debug/Nightjar.app', runs[runs.index('package-macos.py --debug\n'):], path)
+            shared = next(s['with']['key'] for s in universal['steps']
+                          if s.get('with', {}).get('key', '').startswith('macos-media-arm64-regular-'))
+            own = next(s['with']['key'] for s in jobs['desktop']['steps'] if s.get('id') == 'media-cache')
+            self.assertEqual(shared, own.replace('${{ env.MEDIA_ARCH }}', 'arm64'), path)
             for check in ('--debug --pyrowave-metal', 'pyrowave_mode::tests', '--arch x86_64 --zip',
                           'package-macos-universal.py', '--arch universal --pyrowave-metal'):
                 self.assertIn(check, runs, path)
