@@ -44,6 +44,12 @@ pub trait Endpoint: Send {
         Ok(false)
     }
 
+    /// True once a worker has confirmed that it released exactly this endpoint
+    /// because its window ended. A lost, late or unclear reply never counts.
+    fn release_confirmed(&self) -> bool {
+        false
+    }
+
     /// Confirm an explicit release. A remote endpoint must wait for its
     /// worker's acknowledgement or abandon the connection on error. Local
     /// endpoints clear their held state synchronously when dropped.
@@ -197,6 +203,15 @@ impl Lease {
         }
     }
 
+    /// Ask before retiring the lease, which discards its endpoint.
+    fn release_confirmed(&self) -> bool {
+        !self.uncertain()
+            && self.0.binding.lock().is_ok_and(|slot| {
+                slot.as_ref()
+                    .is_some_and(|binding| binding.endpoint.release_confirmed())
+            })
+    }
+
     pub(in crate::workstation) fn close(&self, link: Link) -> Result<(), Error> {
         self.release(Some(link))
     }
@@ -239,6 +254,19 @@ impl Drop for Lease {
 }
 
 impl<S: WindowSource> Feed<S> {
+    /// The window failed while input was bound or in use. Only this route is stale if
+    /// its release is confirmed and the session is still isolated. Otherwise the caller
+    /// must fence the whole member.
+    fn input_window_lost<P: WorkstationProvider>(&mut self, host: &mut Coordinator<P>) -> Error {
+        let confirmed = self.input.as_ref().is_some_and(Lease::release_confirmed);
+        self.retire_live(host);
+        if confirmed && host.recheck_isolation().is_ok() {
+            Error::Stale
+        } else {
+            Error::Unavailable
+        }
+    }
+
     fn authorize_input<P: WorkstationProvider>(
         &mut self,
         host: &mut Coordinator<P>,
@@ -267,8 +295,7 @@ impl<S: WindowSource> Feed<S> {
         }
         self.check_approval(host).map_err(|_| Error::Denied)?;
         if self.source.as_mut().ok_or(Error::Stale)?.recheck().is_err() {
-            self.retire_live(host);
-            return Err(Error::Unavailable);
+            return Err(self.input_window_lost(host));
         }
         // The worker round trip may have raced a withdrawal. The final
         // live grant check must follow it and precede delivery.
@@ -521,8 +548,7 @@ impl<S: WindowSource> Feed<S> {
                     Ok(sent)
                 });
             let Ok(delivered) = delivered else {
-                self.retire_live(host);
-                return Err(Error::Unavailable);
+                return Err(self.input_window_lost(host));
             };
             self.after_input(host, receiver)?;
             if is_pen && !Self::has_tablet_grant(host, receiver) {

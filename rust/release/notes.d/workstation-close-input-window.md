@@ -1,0 +1,1 @@
+- **Closing or resizing an app window no longer ends the Workstation session.** Doing this to the window you were typing or clicking in could disconnect you, your viewers and all other app windows. Now only that window stops, as long as the PC confirms that no key or button is still held in it. Without that confirmation, Rubylight still disconnects to be safe.
