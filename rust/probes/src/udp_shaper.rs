@@ -11,12 +11,19 @@
 //! Every 250 ms the counters are written to STATS as JSON.
 //!
 //! Usage:
-//!   udp_shaper [--loss PERCENT[:SECONDS]] LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]...
+//!   udp_shaper [--loss PERCENT[:SECONDS]] [--loss-up PERCENT] [--gaps MIN_MS-MAX_MS:PER_MINUTE | --gaps FILE.csv]
+//!              LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]...
 //!   udp_shaper --selftest [RATE_KBPS]
 //! RATE_KBPS 0 relays without shaping (the control). `--loss` drops that share
 //! of the shaped ports' datagrams at random (a fixed pattern), with or without
 //! a rate: loss with no bottleneck behind it. With SECONDS the loss stops that
 //! long after the port's first datagram: a path that heals mid-stream.
+//! `--loss-up` drops a share of what the client sends, on every UDP port.
+//! `--gaps` silences all UDP ports together, both ways, as a radio that hears
+//! nothing does: at fixed pseudo-random times, or the `start_ms,length_ms` rows
+//! of a recording, repeated from its end. They count from the relay's start.
+//! UPSTREAM may be another PC: the relay then runs beside the client, and the
+//! host sees the client's own address.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::VecDeque,
@@ -87,6 +94,11 @@ struct Counters {
     drop_bursts: AtomicU64,
     /// Datagrams dropped at random (`--loss`), before the queue.
     packets_lost_random: AtomicU64,
+    /// Datagrams from the host that met a gap (`--gaps`).
+    packets_lost_gap: AtomicU64,
+    /// Datagrams from the client, and those lost to `--loss-up` or a gap.
+    up_in: AtomicU64,
+    up_lost: AtomicU64,
 }
 
 /// Independent random loss of `ppm` datagrams per million, as a lossy cable
@@ -122,11 +134,113 @@ impl RandomLoss {
                 return false;
             }
         }
-        // xorshift64*
+        self.next() % 1_000_000 < self.ppm
+    }
+    /// xorshift64*
+    fn next(&mut self) -> u64 {
         self.state ^= self.state >> 12;
         self.state ^= self.state << 25;
         self.state ^= self.state >> 27;
-        self.state.wrapping_mul(0x2545_f491_4f6c_dd1d) % 1_000_000 < self.ppm
+        self.state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+}
+
+/// Times in which nothing gets through in either direction, on any port.
+#[derive(Debug, Default)]
+struct Gaps {
+    /// Start and end of each, in microseconds, in order and apart.
+    at: Vec<(u64, u64)>,
+    /// They repeat after this many microseconds.
+    cycle: u64,
+}
+
+impl Gaps {
+    /// `per_minute` gaps of `shortest` to `longest` milliseconds over ten minutes: one in each
+    /// equal share of the time, somewhere in it. The same numbers give the same gaps.
+    fn random(shortest: f64, longest: f64, per_minute: f64) -> Result<Self> {
+        ensure!(
+            0. < shortest && shortest <= longest && per_minute > 0.,
+            "--gaps needs 0 < MIN <= MAX and a rate above 0"
+        );
+        let share = 60e6 / per_minute;
+        ensure!(
+            longest * 1000. < share,
+            "--gaps would leave no time between them"
+        );
+        let mut random = RandomLoss::new(1, None);
+        let mut unit = || (random.next() >> 11) as f64 / (1u64 << 53) as f64;
+        let count = (per_minute * 10.).ceil() as u64;
+        let at = (0..count)
+            .map(|i| {
+                let length = (shortest + (longest - shortest) * unit()) * 1000.;
+                let start = i as f64 * share + (share - length) * unit();
+                (start as u64, (start + length) as u64)
+            })
+            .collect();
+        Ok(Self {
+            at,
+            cycle: (count as f64 * share) as u64,
+        })
+    }
+    /// The rows of a recording, `start_ms,length_ms`; a line that starts with a letter is a header.
+    fn recorded(text: &str) -> Result<Self> {
+        let mut at: Vec<(u64, u64)> = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with(|c: char| c.is_ascii_alphabetic() || c == '#') {
+                continue;
+            }
+            let (start, length) = line
+                .split_once(',')
+                .with_context(|| format!("gap row without a comma: {line}"))?;
+            let (start, length): (f64, f64) = (start.trim().parse()?, length.trim().parse()?);
+            let (start, end) = ((start * 1000.) as u64, ((start + length) * 1000.) as u64);
+            ensure!(
+                length > 0. && at.last().is_none_or(|last| last.1 < start),
+                "gaps must be in order and apart: {line}"
+            );
+            at.push((start, end));
+        }
+        let cycle = at.last().context("the recording has no gap")?.1 + 1_000_000;
+        Ok(Self { at, cycle })
+    }
+    fn parse(spec: &str) -> Result<Self> {
+        if let Some((lengths, per_minute)) = spec.rsplit_once(':')
+            && let Some((shortest, longest)) = lengths.split_once('-')
+            && let (Ok(a), Ok(b), Ok(n)) = (shortest.parse(), longest.parse(), per_minute.parse())
+        {
+            return Self::random(a, b, n);
+        }
+        Self::recorded(&std::fs::read_to_string(spec).with_context(|| format!("--gaps {spec}"))?)
+    }
+    fn silent(&self, elapsed: Duration) -> bool {
+        if self.cycle == 0 {
+            return false;
+        }
+        let now = elapsed.as_micros() as u64 % self.cycle;
+        let next = self.at.partition_point(|&(start, _)| start <= now);
+        next > 0 && now < self.at[next - 1].1
+    }
+}
+
+/// What every port of the relay shares.
+#[derive(Clone)]
+struct Air {
+    gaps: Arc<Gaps>,
+    started: Instant,
+    /// Share of the client's datagrams lost, per million.
+    up_ppm: u64,
+}
+
+impl Air {
+    fn quiet() -> Self {
+        Self {
+            gaps: Arc::default(),
+            started: Instant::now(),
+            up_ppm: 0,
+        }
+    }
+    fn silent(&self) -> bool {
+        self.gaps.silent(self.started.elapsed())
     }
 }
 
@@ -146,6 +260,9 @@ impl Counters {
             "max_delay_ms": get(&self.max_delay_us) as f64 / 1000.,
             "drop_bursts": get(&self.drop_bursts),
             "packets_lost_random": get(&self.packets_lost_random),
+            "packets_lost_gap": get(&self.packets_lost_gap),
+            "up_in": get(&self.up_in),
+            "up_lost": get(&self.up_lost),
         })
     }
 }
@@ -169,12 +286,20 @@ fn upward(
     listen: Arc<UdpSocket>,
     upstream: Arc<UdpSocket>,
     client: Arc<Mutex<Option<SocketAddr>>>,
+    counters: Arc<Counters>,
+    air: Air,
 ) {
     let mut buffer = vec![0; 65536];
+    let mut loss = RandomLoss::new(air.up_ppm, None);
     loop {
         match listen.recv_from(&mut buffer) {
             Ok((n, from)) => {
                 *client.lock().unwrap() = Some(from);
+                counters.up_in.fetch_add(1, Ordering::Relaxed);
+                if air.silent() || loss.drop() {
+                    counters.up_lost.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 let _ = upstream.send(&buffer[..n]);
             }
             Err(error) if ignorable(&error) => {}
@@ -192,6 +317,7 @@ fn downward_plain(
     client: Arc<Mutex<Option<SocketAddr>>>,
     counters: Arc<Counters>,
     mut loss: RandomLoss,
+    air: Air,
 ) {
     let mut buffer = vec![0; 65536];
     loop {
@@ -199,6 +325,10 @@ fn downward_plain(
             Ok(n) => {
                 counters.packets_in.fetch_add(1, Ordering::Relaxed);
                 counters.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                if air.silent() {
+                    counters.packets_lost_gap.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 if loss.drop() {
                     counters.packets_lost_random.fetch_add(1, Ordering::Relaxed);
                     continue;
@@ -229,6 +359,7 @@ fn downward_shaped(
     counters: Arc<Counters>,
     mut link: Link,
     mut loss: RandomLoss,
+    air: Air,
 ) -> Result<()> {
     // A switch port is never descheduled: keep the link's clock ahead of
     // builds and other load on the test machine.
@@ -251,6 +382,10 @@ fn downward_shaped(
                 let now = Instant::now();
                 counters.packets_in.fetch_add(1, Ordering::Relaxed);
                 counters.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                if air.silent() {
+                    counters.packets_lost_gap.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 if loss.drop() {
                     counters.packets_lost_random.fetch_add(1, Ordering::Relaxed);
                     continue;
@@ -337,6 +472,7 @@ fn relay(
     capacity: u64,
     loss_ppm: u64,
     loss_window: Option<Duration>,
+    air: &Air,
     ports: &[String],
 ) -> Result<Relay> {
     let mut relay = Relay { ports: Vec::new() };
@@ -355,7 +491,13 @@ fn relay(
         // Random loss applies to shaped ports, with or without a rate.
         let loss = RandomLoss::new(if kind == "shape" { loss_ppm } else { 0 }, loss_window);
         let listen_socket = Arc::new(udp((listen, port).into())?);
-        let upstream_socket = Arc::new(udp((upstream, 0).into())?);
+        // On loopback the host sees the address it was reached at; another PC needs this one's own.
+        let from: IpAddr = match upstream {
+            IpAddr::V4(ip) if !ip.is_loopback() => std::net::Ipv4Addr::UNSPECIFIED.into(),
+            IpAddr::V6(ip) if !ip.is_loopback() => std::net::Ipv6Addr::UNSPECIFIED.into(),
+            loopback => loopback,
+        };
+        let upstream_socket = Arc::new(udp((from, 0).into())?);
         upstream_socket.connect((upstream, port))?;
         let client = Arc::new(Mutex::new(None));
         let counters = Arc::new(Counters::default());
@@ -365,7 +507,8 @@ fn relay(
             upstream_socket.clone(),
             client.clone(),
         );
-        thread::spawn(move || upward(l, u, c));
+        let (up_counters, up_air, air) = (counters.clone(), air.clone(), air.clone());
+        thread::spawn(move || upward(l, u, c, up_counters, up_air));
         thread::spawn(move || {
             if shaped {
                 if let Err(error) = downward_shaped(
@@ -375,11 +518,12 @@ fn relay(
                     counters,
                     Link::new(bps, capacity),
                     loss,
+                    air,
                 ) {
                     eprintln!("shaped relay {port}: {error:#}");
                 }
             } else {
-                downward_plain(listen_socket, upstream_socket, client, counters, loss);
+                downward_plain(listen_socket, upstream_socket, client, counters, loss, air);
             }
         });
     }
@@ -460,6 +604,7 @@ fn selftest(link_kbps: u64) -> Result<()> {
             case.capacity,
             0,
             None,
+            &Air::quiet(),
             &[format!("{host_port}:shape")],
         )?;
         let client = udp("127.0.0.3:0".parse()?)?;
@@ -615,9 +760,28 @@ fn main() -> Result<()> {
         }
         args.drain(..2);
     }
+    let mut air = Air::quiet();
+    while let Some(option) = args.first().filter(|arg| arg.starts_with("--")).cloned() {
+        let value = args
+            .get(1)
+            .with_context(|| format!("{option} needs a value"))?;
+        match option.as_str() {
+            "--loss-up" => {
+                let percent: f64 = value.parse()?;
+                ensure!(
+                    (0.0..=100.0).contains(&percent),
+                    "--loss-up must be 0..100 percent"
+                );
+                air.up_ppm = (percent * 10_000.).round() as u64;
+            }
+            "--gaps" => air.gaps = Arc::new(Gaps::parse(value)?),
+            other => bail!("unknown option {other}; --loss comes first"),
+        }
+        args.drain(..2);
+    }
     ensure!(
         args.len() >= 6,
-        "usage: udp_shaper [--loss PERCENT[:SECONDS]] LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]..."
+        "usage: udp_shaper [--loss PERCENT[:SECONDS]] [--loss-up PERCENT] [--gaps MIN-MAX:PER_MINUTE|FILE] LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]..."
     );
     let listen: IpAddr = args[0].parse()?;
     let upstream: IpAddr = args[1].parse()?;
@@ -635,6 +799,7 @@ fn main() -> Result<()> {
         capacity,
         loss_ppm,
         loss_window,
+        &air,
         &args[5..],
     )?;
     let started = Instant::now();
@@ -655,7 +820,7 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::RandomLoss;
+    use super::{Gaps, RandomLoss};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -679,5 +844,33 @@ mod tests {
             .filter(|i| loss.drop_at(start + Duration::from_secs(30) + Duration::from_micros(*i)))
             .count();
         assert_eq!(late, 0);
+    }
+
+    #[test]
+    fn random_gaps_have_their_number_and_length_and_repeat() {
+        let gaps = Gaps::random(5., 40., 12.).unwrap();
+        assert_eq!((gaps.at.len(), gaps.cycle), (120, 600_000_000));
+        for pair in gaps.at.windows(2) {
+            assert!(pair[0].1 < pair[1].0);
+        }
+        for &(start, end) in &gaps.at {
+            assert!((4_999..=40_001).contains(&(end - start)));
+            for round in [0, gaps.cycle] {
+                assert!(gaps.silent(Duration::from_micros(round + start)));
+                assert!(!gaps.silent(Duration::from_micros(round + end)));
+            }
+        }
+        assert!(Gaps::random(5., 400., 200.).is_err());
+        assert!(!Gaps::default().silent(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn recorded_gaps_keep_their_times() {
+        let gaps = Gaps::recorded("start_ms,length_ms\n10,5\n100.5,20\n").unwrap();
+        assert_eq!(gaps.at, [(10_000, 15_000), (100_500, 120_500)]);
+        assert!(gaps.silent(Duration::from_millis(12)));
+        assert!(!gaps.silent(Duration::from_millis(50)));
+        assert!(Gaps::recorded("10,5\n12,5\n").is_err());
+        assert!(Gaps::recorded("").is_err());
     }
 }

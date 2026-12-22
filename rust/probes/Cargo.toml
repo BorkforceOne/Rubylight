@@ -55,6 +55,11 @@ path = "src/input_latency_probe.rs"
 test = true
 
 [[bin]]
+name = "input_loss_probe"
+path = "src/input_loss_probe.rs"
+test = true
+
+[[bin]]
 name = "look_probe"
 path = "src/look_probe.rs"
 test = true
@@ -111,6 +116,7 @@ socket2 = "0.6"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [target.'cfg(windows)'.dependencies]
+butterpollo-input-policy = { path = "../core/input-policy" }
 butterpollo-session = { path = "../core/session" }
 butterpollo-win-display = { path = "../windows/display" }
 butterpollo-win-graphics = { path = "../windows/graphics" }
