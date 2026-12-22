@@ -9,6 +9,7 @@ const server = await createTestServer();
 const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
+const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 /** A data channel that keeps what was sent. */
 const channel = () => ({ readyState: 'open', bufferedAmount: 0, sent: [], send(data) { this.sent.push(JSON.parse(data)); }, close() {} });
@@ -50,4 +51,56 @@ test('a page that holds a key or button says it is there, and stops once it lets
     pass(t, 5000);
     assert.deepEqual(sent.sent, [], `${name}: everything was let go`);
   }
+});
+
+test('on a Mac, Command lets go of the keys macOS keeps quiet about, and Caps Lock is one press', () => {
+  const typed = (appleKeyboard) => {
+    const sent = [];
+    const controls = createSurfaceInput({
+      isActive: () => true,
+      getSurface: () => undefined,
+      getStream: () => ({ send: (message) => sent.push([message.code, message.down]), releaseAll() {} }),
+      appleKeyboard,
+    });
+    const press = (code, down) => controls.key({ code, preventDefault() {} }, down);
+    return { sent, press, controls };
+  };
+
+  const mac = typed(true);
+  mac.press('ShiftLeft', true);
+  mac.press('KeyA', true);
+  mac.press('KeyA', false);
+  mac.press('MetaLeft', true);
+  mac.press('KeyC', true);
+  mac.press('KeyC', true);
+  // The browser never says that C went up.
+  mac.press('MetaLeft', false);
+  assert.deepEqual(mac.sent.slice(-2), [['MetaLeft', false], ['KeyC', false]]);
+  assert.equal(mac.sent.filter(([code]) => code === 'ShiftLeft').length, 1, 'Shift is still down');
+  assert.equal(mac.sent.filter(([code, down]) => code === 'KeyA' && !down).length, 1, 'A went up once');
+  mac.sent.length = 0;
+  mac.press('MetaLeft', true);
+  mac.press('MetaLeft', false);
+  assert.deepEqual(mac.sent, [['MetaLeft', true], ['MetaLeft', false]]);
+
+  // Caps Lock on, then off.
+  mac.sent.length = 0;
+  mac.press('CapsLock', true);
+  mac.press('CapsLock', false);
+  assert.deepEqual(mac.sent, [['CapsLock', true], ['CapsLock', false], ['CapsLock', true], ['CapsLock', false]]);
+
+  // What the host already let go of when the page lost the focus is not let go of again.
+  mac.press('KeyW', true);
+  mac.controls.resetButtons();
+  mac.sent.length = 0;
+  mac.press('MetaRight', false);
+  assert.deepEqual(mac.sent, [['MetaRight', false]]);
+
+  // Everywhere else the browser reports every key itself.
+  const other = typed(false);
+  other.press('MetaLeft', true);
+  other.press('KeyC', true);
+  other.press('MetaLeft', false);
+  other.press('CapsLock', true);
+  assert.deepEqual(other.sent, [['MetaLeft', true], ['KeyC', true], ['MetaLeft', false], ['CapsLock', true]]);
 });

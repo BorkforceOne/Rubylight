@@ -52,6 +52,8 @@ export interface SurfaceInputOptions {
   onKey?: (event: KeyboardEvent, down: boolean) => void;
   /** Called on `pointerdown` before focusing `surface` and routing the pointer event. */
   onPointerDown?: (event: PointerEvent) => void;
+  /** The keyboard is a Mac's or an iPad's; the browser says so when this is left out. */
+  appleKeyboard?: boolean;
 }
 
 export interface SurfaceInputController {
@@ -65,7 +67,15 @@ export interface SurfaceInputController {
   reset(): void;
 }
 
+/** iPads say `MacIntel` as well. */
+const onApple = () => typeof navigator !== 'undefined' && /^(Mac|iPhone|iPad)/.test(navigator.platform ?? '');
+const MODIFIER = /^(Shift|Control|Alt|Meta|OS)/;
+const COMMAND = /^(Meta|OS)/;
+
 export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputController {
+  const apple = opts.appleKeyboard ?? onApple();
+  /** On an Apple keyboard, the keys that went down and were not seen to go up (see `key`). */
+  const appleKeys = new Set<string>();
   /** Mouse buttons currently held on the host, as a `MouseEvent.buttons` mask. */
   let buttons = 0;
   let wheelInput = new Wheel();
@@ -93,7 +103,7 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
       opts.onLocked?.();
     } else if (wasLocked) {
       opts.getStream()?.releaseAll();
-      buttons = 0;
+      resetButtons();
       opts.onUnlocked?.();
     }
   }
@@ -127,7 +137,21 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     }
     opts.onKey?.(event, down);
     event.preventDefault();
-    opts.getStream()?.send(keyMessage(event.code, down));
+    const stream = opts.getStream();
+    if (apple && event.code === 'CapsLock') {
+      // Down when Caps Lock turns on and up when it turns off: each is one press of the key.
+      stream?.send(keyMessage(event.code, true));
+      stream?.send(keyMessage(event.code, false));
+      return;
+    }
+    stream?.send(keyMessage(event.code, down));
+    if (!apple) return;
+    // macOS says nothing of a key let go while Command is down, so it goes up with Command.
+    if (!down && COMMAND.test(event.code)) {
+      for (const code of appleKeys) stream?.send(keyMessage(code, false));
+      appleKeys.clear();
+    } else if (!down) appleKeys.delete(event.code);
+    else if (!MODIFIER.test(event.code)) appleKeys.add(event.code);
   }
 
   /** Follows the buttons mask on every pointer event: a second button arrives as a move. */
@@ -188,12 +212,14 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     opts.getStream()?.send(wheelInput.message(event.deltaX, event.deltaY, event.deltaMode));
   }
 
+  /** The host has let go of everything: nothing is held any more. */
   function resetButtons() {
     buttons = 0;
+    appleKeys.clear();
   }
 
   function reset() {
-    buttons = 0;
+    resetButtons();
     wheelInput = new Wheel();
   }
 
