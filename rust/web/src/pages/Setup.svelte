@@ -19,6 +19,8 @@
   let tried = $state(false);
 
   // The button stays a ready primary button; what is missing shows on the field when it is pressed.
+  /** The host takes the first account from this PC only; an address other than localhost may be a phone's. */
+  const local = typeof location === 'undefined' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const problems = $derived({
     username: username.trim() ? '' : 'Enter a username.',
     password: password.length >= 8 ? '' : 'Use at least 8 characters.',
@@ -85,6 +87,7 @@
     <header>
       <h1>Set up Rubylight</h1>
       <p>Choose a username and password for this PC. Then pair a device and play.</p>
+      {#if !local}<p class="elsewhere">On another device? Open this page on the PC itself: only there can the first account be made.</p>{/if}
     </header>
     <form onsubmit={submit} novalidate>
       <Field label="Username" id="new-username" error={usernameError || undefined}>
@@ -101,6 +104,11 @@
 </AuthLayout>
 
 <style>
+  .elsewhere {
+    margin-top: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
   .input[aria-invalid='true'] {
     border-color: var(--danger);
   }

@@ -62,18 +62,20 @@
     <label class="remember" inert={busy}><input type="checkbox" bind:checked={remember} /> Keep me signed in on this browser</label>
     {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
     <Button type="submit" variant="primary" {busy}>Sign in</Button>
-    {#if program}
-      <div class="forgot">
-        <Disclosure variant="inline" title="Forgot your sign-in?">
+    <div class="forgot">
+      <Disclosure variant="inline" title="Forgot your sign-in?">
+        {#if program}
           <p>A profile imported from another host keeps the sign-in it had there.</p>
           <p>
             For a new one, on this PC, open PowerShell as administrator and run this with a new username and a password of at least 8
             characters. Then sign in here with them.
           </p>
           <code>&amp; "{program}" --creds NAME PASSWORD</code>
-        </Disclosure>
-      </div>
-    {/if}
+        {:else}
+          <p>Open this page on the PC itself. It shows there how to set a new one.</p>
+        {/if}
+      </Disclosure>
+    </div>
   </form>
 </AuthLayout>
 
@@ -82,8 +84,8 @@
     font-size: var(--text-sm);
     color: var(--ink-2);
   }
-  .forgot p {
-    margin-bottom: var(--space-2);
+  .forgot p + :is(p, code) {
+    margin-top: var(--space-2);
   }
   .forgot code {
     display: block;
