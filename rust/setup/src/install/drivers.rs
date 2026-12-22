@@ -240,6 +240,9 @@ pub(super) fn should_remove_legacy_gamepad(
 
 /// Hardware ID of Rubylight's first-party virtual gamepad/VHF input driver.
 const RUBYLIGHT_GAMEPAD_HWID: &str = r"Root\RubylightVirtualGamepad";
+/// Hardware ID of Rubylight's virtual display driver
+/// (`rubylight_vdisplay_proto::HARDWARE_ID`).
+const RUBYLIGHT_DISPLAY_HWID: &str = r"Root\RubylightVDisplay";
 /// Device interface GUID registered by `rubylight-vgamepad` once started.
 const RUBYLIGHT_GAMEPAD_INTERFACE: windows::core::GUID =
     windows::core::GUID::from_u128(0xb8a3e710_4f2d_4c91_9a18_6e2f5b841a01);
@@ -465,6 +468,12 @@ fn setup_reg_strings(
 }
 
 fn inspect_gamepad_device() -> Option<GamepadDeviceSnapshot> {
+    inspect_device(RUBYLIGHT_GAMEPAD_HWID)
+}
+
+/// The root device with `hardware_id`, if there is one. `interface_present`
+/// is the gamepad's, whichever device is asked about.
+fn inspect_device(hardware_id: &str) -> Option<GamepadDeviceSnapshot> {
     use windows::{
         Win32::{
             Devices::DeviceAndDriverInstallation::{
@@ -510,10 +519,7 @@ fn inspect_gamepad_device() -> Option<GamepadDeviceSnapshot> {
         let Some(ids) = setup_reg_strings(set.0, &device, SPDRP_HARDWAREID) else {
             continue;
         };
-        if !ids
-            .iter()
-            .any(|id| id.eq_ignore_ascii_case(RUBYLIGHT_GAMEPAD_HWID))
-        {
+        if !ids.iter().any(|id| id.eq_ignore_ascii_case(hardware_id)) {
             continue;
         }
         let mut id_len = 0u32;
@@ -632,6 +638,11 @@ pub(super) fn display_step_outcome(
     progress: &Progress,
     notes: &mut Vec<String>,
 ) -> DriverStepOutcome {
+    let off = inspect_device(RUBYLIGHT_DISPLAY_HWID).is_some_and(|device| device.disabled);
+    if let Some(outcome) = left_off(Driver::Display, off, notes) {
+        return outcome;
+    }
+    forget_told(Driver::Display);
     display_step_for_build_outcome(install, progress, notes, system::windows_build())
 }
 

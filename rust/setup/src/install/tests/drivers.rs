@@ -859,6 +859,26 @@ fn a_gamepad_turned_off_in_device_manager_is_left_alone_and_named() -> Result<()
     assert!(left < step.find("rubylight_gamepad_driver(install").unwrap());
     Ok(())
 }
+/// The virtual display the same: turned off, streams use a physical one.
+#[test]
+fn a_display_turned_off_in_device_manager_is_left_alone_and_named() {
+    let mut notes = Vec::new();
+    let outcome = left_off(Driver::Display, true, &mut notes).unwrap();
+    assert!(outcome.turned_off && !outcome.executed && !outcome.unsupported);
+    assert_eq!(
+        notes,
+        [
+            "The virtual display is turned off in Device Manager. It stays off, and its driver was not updated. To use it, enable Rubylight Virtual Display under Display adapters there, then run setup again."
+        ]
+    );
+    let step = include_str!("../drivers.rs")
+        .split("pub(super) fn display_step_outcome(")
+        .nth(1)
+        .and_then(|rest| rest.split("#[cfg(test)]").next())
+        .unwrap();
+    let left = step.find("left_off(Driver::Display, off, notes)").unwrap();
+    assert!(left < step.find("display_step_for_build_outcome(install").unwrap());
+}
 /// Setup's window says it after the first run only; every other note stays.
 #[test]
 fn that_a_device_is_turned_off_is_told_once() {
