@@ -13,7 +13,7 @@ A device joins the running game in either of these ways:
 - **Nightjar:** select the game another device is playing and press **Join** (shown as **Stream here too** on hosts without guests).
 - **Moonlight and other clients:** start the app that is already running, or resume it. Both work as before when guests are off or when the device is the owner.
 
-What happens next follows **When another device joins the running game** (`guest_join`, under **All settings → Games → Play together**):
+What happens next follows **When another device joins the running game** (`guest_join`, under **Settings → Games → Play together**):
 
 | Value | What happens |
 | --- | --- |
