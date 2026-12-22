@@ -438,6 +438,23 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         self.sync_channels_inner(&mut member.inner)
     }
 
+    /// The checks that come before every read, for a caller that has to put off
+    /// reading. Grants, focus and isolation can change in the meantime.
+    pub fn check_channels(&mut self, member: &mut Member) -> Result<(), Error> {
+        self.check_channels_inner(&mut member.inner)
+    }
+
+    fn check_channels_inner<R: ChannelRoute, T: ChannelTransport<R>>(
+        &mut self,
+        member: &mut ChannelMember<R, T>,
+    ) -> Result<(), Error> {
+        if member.checked.elapsed() >= IDLE_CHECK {
+            return self.sync_channels_inner(member);
+        }
+        self.check_member(member)?;
+        self.reconcile_channels(member)
+    }
+
     fn sync_channels_inner<R: ChannelRoute, T: ChannelTransport<R>>(
         &mut self,
         member: &mut ChannelMember<R, T>,
@@ -755,12 +772,7 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         destination: Option<Revision>,
         wait: bool,
     ) -> Result<Option<InnerPoll<R>>, Error> {
-        if member.checked.elapsed() >= IDLE_CHECK {
-            self.sync_channels_inner(member)?;
-        } else {
-            self.check_member(member)?;
-            self.reconcile_channels(member)?;
-        }
+        self.check_channels_inner(member)?;
         self.reconcile_input_targets(member, targets, live_keys)?;
         let read = member.socket.delivery_at(wait, destination);
         let Some(ChannelRecord {
@@ -1803,6 +1815,37 @@ mod tests {
         assert!(matches!(recv_b, ChannelEvent::Received(r) if r == route_b));
         assert_eq!(rig.state_a.lock().unwrap().delivered.len(), a_count_before);
         assert_eq!(rig.state_b.lock().unwrap().delivered.len(), 1);
+    }
+
+    #[test]
+    fn a_caller_that_puts_off_reading_still_loses_withdrawn_input_and_access() {
+        let mut rig = setup_two_windows(false);
+        let req = bind_req(&rig.sender_a, 0x35);
+        let (route, mut client) = bind_window(&mut rig, req);
+        let key = InputEvent::Key {
+            code: 0x04,
+            down: true,
+        };
+        rig.member
+            .socket
+            .push_input_packet(client.seal(1, key).unwrap());
+        rig.host.check_channels_inner(&mut rig.member).unwrap();
+        assert_eq!(rig.member.socket.inbound.len(), 1, "nothing is read");
+        assert!(rig.member.input_window.is_some());
+
+        let viewer = Permissions {
+            viewer: Some(rig.pres),
+            ..Default::default()
+        };
+        rig.host.grant("dev-ctrl", viewer).unwrap();
+        let _ = rig.host.check_channels_inner(&mut rig.member);
+        assert_eq!(rig.member.input_window, None);
+        assert!(!rig.member.socket.routes.contains_key(&route.service));
+        assert!(rig.state_a.lock().unwrap().delivered.is_empty());
+
+        rig.host.revoke("dev-ctrl").unwrap();
+        assert!(rig.host.check_channels_inner(&mut rig.member).is_err());
+        assert_eq!(rig.member.socket.connection_id().strong_count(), 0);
     }
 
     #[test]

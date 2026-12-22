@@ -148,6 +148,7 @@ struct Child {
     input_target: Arc<InputTargetState>,
     file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
+    clipboard_polls: AtomicU64,
     pasted_text: std::sync::Mutex<Vec<String>>,
     delivered_input: Arc<std::sync::Mutex<Vec<host::presentation::feed::input::Event>>>,
 }
@@ -423,6 +424,14 @@ impl worker::Services for Child {
             }
         }
         true
+    }
+
+    fn clipboard_status(
+        &self,
+        _: &host::Attachment,
+    ) -> Option<(Revision, Option<host::provider::clipboard::Format>)> {
+        self.clipboard_polls.fetch_add(1, Ordering::SeqCst);
+        None
     }
 
     fn test_input_bind_deferred(&self) {
@@ -2212,6 +2221,58 @@ async fn losing_the_input_window_with_input_still_queued_keeps_the_other_window_
         work.child.delivered_input.lock().unwrap().is_empty(),
         "a key queued for the lost target must never be delivered"
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_encoder_of_another_window_does_not_hold_up_the_connection() -> Result<()> {
+    let work = Work::new().await?;
+    let mut windows = TwoWindows::subscribed(&work).await?;
+    let [first, _] = windows.keys;
+    windows.live.request_clipboard();
+    until("clipboard bound", Duration::from_secs(10), || {
+        matches!(windows.event(), Some(Event::Bound(route)) if route.service() == Service::Clipboard)
+    })
+    .await;
+
+    // Hold the second window's encoder, so the host has to put off binding input
+    // to the first one.
+    let (started, encoding) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let (deferred, waiting) = std::sync::mpsc::channel();
+    *work.child.resume_on_bind.lock().unwrap() = Some(deferred);
+    *work.child.pause_second_encode.lock().unwrap() = Some(WorkerPause { started, resume });
+    encoding
+        .recv_timeout(Duration::from_secs(5))
+        .expect("second window started encoding");
+    windows.live.windows.focus_surface(first).unwrap();
+    windows
+        .live
+        .channels
+        .begin_input(&mut windows.live.windows, first)
+        .unwrap();
+    waiting
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the host puts off the input binding");
+
+    // The host looks at the clipboard every 25 ms, unless it waits for the encoder.
+    let polls = &work.child.clipboard_polls;
+    let before = polls.load(Ordering::SeqCst);
+    until(
+        "the host keeps serving the connection",
+        Duration::from_secs(3),
+        || {
+            assert!(windows.event().is_none(), "input waits for the encoder");
+            polls.load(Ordering::SeqCst) >= before + 3
+        },
+    )
+    .await;
+
+    release.send(()).unwrap();
+    until("input bound", Duration::from_secs(5), || {
+        matches!(windows.event(), Some(Event::Bound(route)) if route.service() == Service::Input)
+    })
+    .await;
     Ok(())
 }
 

@@ -947,6 +947,12 @@ impl<'a> VideoAuthGate<'a> {
     }
 }
 
+/// Whether later control records have to wait until queued input or a new input
+/// binding is dealt with.
+fn input_waits(pending_bind: bool, deferred: usize) -> bool {
+    pending_bind || deferred >= MAX_DEFERRED_INPUT
+}
+
 fn should_clear_deferred_input(input_window: Option<(u64, u64)>, retired_key: (u64, u64)) -> bool {
     input_window == Some(retired_key)
 }
@@ -1408,22 +1414,6 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
         }
     }
 
-    /// Wait for any in-flight advance to return. Callers MUST NOT hold
-    /// `engine.live` while calling this.
-    fn finish_advance(&mut self) -> Option<Result<(bool, Duration), CoordinatorError>> {
-        if self.feed.is_some() {
-            return None;
-        }
-        let rx = self.done_rx.as_ref()?;
-        match rx.recv() {
-            Ok(outcome) => Some(self.finish_with(outcome)),
-            Err(_) => {
-                self.started = None;
-                Some(Err(CoordinatorError::Provider(ProviderError::Unavailable)))
-            }
-        }
-    }
-
     /// Wait for any in-flight advance, stop the worker thread, and recover the
     /// feed, bounding teardown wait so a hung worker cannot wedge shutdown.
     /// Callers MUST NOT hold `engine.live`.
@@ -1605,15 +1595,15 @@ impl WorkerTickBatch {
     fn collect<E>(
         len: usize,
         next_feed: usize,
-        must_sync_workers: bool,
-        mut poll_worker: impl FnMut(usize, bool) -> Option<Result<(bool, Duration), E>>,
+        collect_all: bool,
+        mut poll_worker: impl FnMut(usize) -> Option<Result<(bool, Duration), E>>,
         mut on_elapsed: impl FnMut(usize, Duration),
         mut on_error: impl FnMut(usize, E),
     ) -> Self {
         let mut batch = Self::default();
         for offset in 0..len {
             let i = (next_feed + offset) % len;
-            let Some(result) = poll_worker(i, must_sync_workers) else {
+            let Some(result) = poll_worker(i) else {
                 continue;
             };
             match result {
@@ -1621,7 +1611,7 @@ impl WorkerTickBatch {
                     on_elapsed(i, elapsed);
                     if ready {
                         batch.completed.push(i);
-                        if !must_sync_workers {
+                        if !collect_all {
                             break;
                         }
                     }
@@ -1629,7 +1619,7 @@ impl WorkerTickBatch {
                 Err(error) => {
                     on_error(i, error);
                     batch.failed.push(i);
-                    if !must_sync_workers {
+                    if !collect_all {
                         break;
                     }
                 }
@@ -1843,7 +1833,13 @@ fn serve_loop_inner<
                         }
                     }
                 }
-                if pending_input_bind {
+                if input_waits(pending_input_bind, deferred_input.len()) {
+                    // Whatever comes next has to wait for the input before it. The
+                    // checks that normally come before a read still have to run.
+                    if let Err(error) = live_ref.check_channels(member) {
+                        let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                        return Err(error);
+                    }
                     break;
                 }
                 let poll = match live_ref.serve_channels_windows_with_live(
@@ -1867,9 +1863,6 @@ fn serve_loop_inner<
                         drained = true;
                         first = false;
                         engine.activity(&m);
-                        if deferred_input.len() >= MAX_DEFERRED_INPUT {
-                            break;
-                        }
                         continue;
                     }
                     Some(ChannelPoll::DeferredInputBind) => {
@@ -2316,23 +2309,17 @@ fn serve_loop_inner<
                 }
             }
         }
-        // `engine.live` is unlocked here; safe to wait on background workers
-        // when required for deferred input bind or bounded deferred RWIP drain.
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
-        let must_sync_workers = pending_input_bind || deferred_input.len() >= MAX_DEFERRED_INPUT;
+        // Never wait for a worker here: one that sets up an encoder takes seconds, and
+        // sound, clipboard and a local stop have to go on.
+        let collect_all = input_waits(pending_input_bind, deferred_input.len());
         let mut video_work = false;
         let len = workers.len().min(senders.len());
         let mut tick = WorkerTickBatch::collect(
             len,
             next_feed,
-            must_sync_workers,
-            |i, must_sync| {
-                if must_sync && workers[i].is_advancing() {
-                    workers[i].finish_advance()
-                } else {
-                    workers[i].poll_advance()
-                }
-            },
+            collect_all,
+            |i| workers[i].poll_advance(),
             |i, elapsed| {
                 if tracing::enabled!(tracing::Level::DEBUG) && elapsed >= Duration::from_millis(100)
                 {
@@ -2586,8 +2573,9 @@ fn serve_loop_inner<
             };
             video_work = true;
         }
-        // Input may only bind to a picture this viewer has received. The sync above
-        // can finish a newer one, so bind once it is sent and failed tracks are gone.
+        // Input may only bind to a picture this viewer has received. A worker can still
+        // finish a newer one, so bind once all are back, their pictures are sent and
+        // failed tracks are gone.
         if pending_input_bind
             && !workers.iter().any(FeedWorker::is_advancing)
             && !h.stop.load(Ordering::Acquire)
@@ -3513,9 +3501,9 @@ mod tests {
     }
 
     #[test]
-    fn must_sync_workers_delivers_all_ready_feeds_and_retires_failures_descending() {
+    fn waiting_input_collects_every_ready_feed_and_retires_failures_descending() {
         // Simulate 4 active app feeds where feeds 1 & 3 BOTH produce encoded frames
-        // and feeds 0 & 2 BOTH fail on a `must_sync_workers == true` tick starting
+        // and feeds 0 & 2 BOTH fail while input waits, on a tick starting
         // from `next_feed = 1`.
         let mut ready_frames: Vec<Option<u64>> = vec![None, Some(101), None, Some(303)];
         let outcomes: [Option<Result<(bool, Duration), &'static str>>; 4] = [
@@ -3529,8 +3517,7 @@ mod tests {
             outcomes.len(),
             1,
             true,
-            |i, must_sync| {
-                assert!(must_sync);
+            |i| {
                 polled.push(i);
                 outcomes[i]
             },
@@ -3541,7 +3528,7 @@ mod tests {
         assert_eq!(
             tick.completed,
             vec![1, 3],
-            "every ready feed under must_sync_workers must be collected for delivery"
+            "every ready feed must be collected for delivery while input waits"
         );
         assert_eq!(tick.failed, vec![2, 0]);
 
@@ -3571,14 +3558,13 @@ mod tests {
         assert_eq!(app_ids, vec![20, 40]);
         assert_eq!(viewer_senders, vec![200, 400]);
 
-        // Under `must_sync_workers == false`, single-feed pacing stops after the first ready feed.
+        // Otherwise single-feed pacing stops after the first ready feed.
         let mut non_sync_polled = Vec::new();
         let non_sync = WorkerTickBatch::collect(
             outcomes.len(),
             1,
             false,
-            |i, must_sync| {
-                assert!(!must_sync);
+            |i| {
                 non_sync_polled.push(i);
                 outcomes[i]
             },

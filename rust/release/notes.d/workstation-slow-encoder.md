@@ -1,0 +1,1 @@
+- **Sound and clipboard go on while another app window starts.** In a Workstation session with several apps, clicking into one window while another one was still starting its picture could stop sound, clipboard and even a disconnect until that picture was ready.
