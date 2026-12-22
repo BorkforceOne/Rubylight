@@ -80,46 +80,79 @@ fn read_line(file: &mut File) -> String {
     }
 }
 
-#[test]
-fn pipe_handshake_and_fragmented_unicode_status_match_the_packaged_plugin() {
-    let temp = tempfile::tempdir().unwrap();
-    let name = format!(
+/// A pipe name no other test uses while `temp` exists.
+fn pipe_name(temp: &tempfile::TempDir) -> String {
+    format!(
         "BP-{}-{}",
         std::process::id(),
         temp.path().file_name().unwrap().to_string_lossy()
-    );
-    let control_name = format!(r"\\.\pipe\{name}-control");
-    let mut control = server(&control_name);
-    let mut data = server(&format!(r"\\.\pipe\{name}"));
-    let thread = std::thread::spawn(move || {
-        accept(&control);
+    )
+}
+
+/// The packaged plugin's side: a control pipe that names the data pipe.
+struct Plugin {
+    name: String,
+    control: File,
+    data: File,
+}
+
+impl Plugin {
+    /// Opens both pipes. Also returns the control pipe's full name.
+    fn new(temp: &tempfile::TempDir) -> (String, Self) {
+        let name = pipe_name(temp);
+        let control_name = format!(r"\\.\pipe\{name}-control");
+        let plugin = Self {
+            control: server(&control_name),
+            data: server(&format!(r"\\.\pipe\{name}")),
+            name,
+        };
+        (control_name, plugin)
+    }
+
+    /// Tells the host the data pipe's name, waits for its ACK and returns its first line there.
+    fn handshake(&mut self) -> String {
+        accept(&self.control);
         let mut handshake = [0u8; 80];
-        for (i, unit) in name.encode_utf16().enumerate() {
+        for (i, unit) in self.name.encode_utf16().enumerate() {
             handshake[i * 2..i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
         }
-        control.write_all(&handshake).unwrap();
+        self.control.write_all(&handshake).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
-        while available(&control).unwrap() == 0 {
+        while available(&self.control).unwrap() == 0 {
             assert!(Instant::now() < deadline, "fake pipe received no ACK");
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut ack = [0];
-        control.read_exact(&mut ack).unwrap();
+        self.control.read_exact(&mut ack).unwrap();
         assert_eq!(ack, [2]);
-        accept(&data);
-        let hello: serde_json::Value = serde_json::from_str(&read_line(&mut data)).unwrap();
-        assert_eq!(hello["role"], "launcher");
-        let line = "\u{feff}{\"type\":\"status\",\"status\":{\"name\":\"gameStarted\",\"id\":\"game\",\"installDir\":\"C:/Çağrı/Oyun\"}}\r\n";
-        data.write_all(&line.as_bytes()[..2]).unwrap();
-        std::thread::sleep(Duration::from_millis(60));
-        data.write_all(&line.as_bytes()[2..]).unwrap();
-        assert_eq!(read_line(&mut data), "{\"done\":true}");
-    });
-    let pipe = Pipe::connect_to(
-        &control_name,
+        accept(&self.data);
+        read_line(&mut self.data)
+    }
+}
+
+/// The host's side of [`Plugin`].
+fn connect(control_name: &str) -> Pipe {
+    Pipe::connect_to(
+        control_name,
         &serde_json::json!({"type":"hello","role":"launcher","pid":std::process::id()}),
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn pipe_handshake_and_fragmented_unicode_status_match_the_packaged_plugin() {
+    let temp = tempfile::tempdir().unwrap();
+    let (control_name, mut plugin) = Plugin::new(&temp);
+    let thread = std::thread::spawn(move || {
+        let hello: serde_json::Value = serde_json::from_str(&plugin.handshake()).unwrap();
+        assert_eq!(hello["role"], "launcher");
+        let line = "\u{feff}{\"type\":\"status\",\"status\":{\"name\":\"gameStarted\",\"id\":\"game\",\"installDir\":\"C:/Çağrı/Oyun\"}}\r\n";
+        plugin.data.write_all(&line.as_bytes()[..2]).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        plugin.data.write_all(&line.as_bytes()[2..]).unwrap();
+        assert_eq!(read_line(&mut plugin.data), "{\"done\":true}");
+    });
+    let pipe = connect(&control_name);
     let message = pipe.lines.recv_timeout(Duration::from_secs(3)).unwrap();
     assert!(
         matches!(butterpollo_session::playnite::parse(&message), butterpollo_session::playnite::Message::Status { install_dir, .. } if install_dir == "C:/Çağrı/Oyun")
@@ -143,11 +176,7 @@ fn pipe_server_cannot_impersonate_the_host() {
     };
 
     let temp = tempfile::tempdir().unwrap();
-    let name = format!(
-        r"\\.\pipe\BP-{}-{}",
-        std::process::id(),
-        temp.path().file_name().unwrap().to_string_lossy()
-    );
+    let name = format!(r"\\.\pipe\{}", pipe_name(&temp));
     let mut server = server(&name);
     let mut client = open(&name, Duration::from_secs(1)).unwrap();
     check_session(&client, session(std::process::id()).unwrap()).unwrap();
@@ -178,11 +207,7 @@ fn pipe_server_cannot_impersonate_the_host() {
 #[test]
 fn pipe_rejects_a_server_outside_the_expected_windows_session() {
     let temp = tempfile::tempdir().unwrap();
-    let name = format!(
-        r"\\.\pipe\BP-{}-{}",
-        std::process::id(),
-        temp.path().file_name().unwrap().to_string_lossy()
-    );
+    let name = format!(r"\\.\pipe\{}", pipe_name(&temp));
     let _server = server(&name);
     let client = open(&name, Duration::from_secs(1)).unwrap();
     let current = session(std::process::id()).unwrap();
@@ -372,44 +397,18 @@ fn write_all_nowait(file: &mut File, mut data: &[u8]) {
 #[test]
 fn pipe_streams_multi_megabyte_payload_and_stops_promptly_on_drop() {
     let temp = tempfile::tempdir().unwrap();
-    let name = format!(
-        "BP-LARGE-{}-{}",
-        std::process::id(),
-        temp.path().file_name().unwrap().to_string_lossy()
-    );
-    let control_name = format!(r"\\.\pipe\{name}-control");
-    let mut control = server(&control_name);
-    let mut data = server(&format!(r"\\.\pipe\{name}"));
+    let (control_name, mut plugin) = Plugin::new(&temp);
     let (server_done_tx, server_done_rx) = mpsc::channel();
     let payload = "L".repeat(3 * 1024 * 1024 + 256 * 1024);
     let payload_len = payload.len();
     let thread = std::thread::spawn(move || {
-        accept(&control);
-        let mut handshake = [0u8; 80];
-        for (i, unit) in name.encode_utf16().enumerate() {
-            handshake[i * 2..i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
-        }
-        control.write_all(&handshake).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while available(&control).unwrap() == 0 {
-            assert!(Instant::now() < deadline, "fake pipe received no ACK");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let mut ack = [0];
-        control.read_exact(&mut ack).unwrap();
-        assert_eq!(ack, [2]);
-        accept(&data);
-        let _hello = read_line(&mut data);
+        let _hello = plugin.handshake();
         let line = format!("{payload}\n{{\"ok\":true}}\n");
-        write_all_nowait(&mut data, line.as_bytes());
+        write_all_nowait(&mut plugin.data, line.as_bytes());
         // Keep the server pipe open until the test drops `Pipe` to exercise stop_event wakeup.
         let _ = server_done_rx.recv_timeout(Duration::from_secs(5));
     });
-    let pipe = Pipe::connect_to(
-        &control_name,
-        &serde_json::json!({"type":"hello","role":"launcher","pid":std::process::id()}),
-    )
-    .unwrap();
+    let pipe = connect(&control_name);
     let large = pipe.lines.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(large.len(), payload_len);
     let tail = pipe.lines.recv_timeout(Duration::from_secs(3)).unwrap();
