@@ -45,6 +45,15 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             "[host]",
         ),
         (r"\bS-1-5-21(?:-[0-9]+){3,}\b", "[sid]"),
+        // A device's instance: often its serial number.
+        (
+            r#"(?i)\b(?:PCI|DISPLAY|MONITOR|USB|HID|SWD|ROOT|BTHENUM)\\[^\s"',;]+"#,
+            "[device]",
+        ),
+        (
+            r#"(?i)\b(serial(?: ?(?:number|no\.?))?)(\s*[=:#]\s*)("[^"\r\n]*"|[^\s,;}]+)"#,
+            "$1$2[redacted]",
+        ),
     ]
     .into_iter()
     .map(|(pattern, mark)| (Regex::new(pattern).expect("privacy pattern"), mark))

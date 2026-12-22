@@ -114,6 +114,10 @@ A volunteer ran 8.0.2-rc.82 as the portable host without administrator rights on
 - The GPU has no AV1 encoder and no block statistics, and its HEVC locks count no slice until the picture is done; its H.264 locks count them with valid offsets.
 - Not covered: the virtual display, HDR on a display, RTX HDR and RTX Video, AV1, several encode engines and the installed host.
 
+## Reports from other cards
+
+The console's **Help → Graphics card check** writes a report anybody can read and pass on: per codec the encode times, lost pictures, a keyframe on request, the bitrate halved in place, the repair after a loss, and whether the D3D12 path was used. A report is one card with made-up pictures, never a test of ours.
+
 ## Not run on NVIDIA hardware
 
 The rows above pass the fake-driver tests. These behaviours follow NVIDIA's headers and other hosts' code and have not yet run on an NVIDIA GPU of ours; the [report above](#reported-from-an-rtx-2070-super) covers a few of them on one card:

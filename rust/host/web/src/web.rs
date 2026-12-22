@@ -13,6 +13,7 @@ pub use clients::pairing_qr;
 mod config;
 mod displays;
 pub(crate) mod dvr;
+mod graphics_check;
 mod guests;
 mod logs;
 mod maintenance;
@@ -607,6 +608,9 @@ pub(crate) async fn api(
                 session::handle(&h, method.as_str(), path)?
             }
             ("GET", "/api/sessions/history") => session::handle(&h, method.as_str(), path)?,
+            ("GET" | "POST", graphics_check::PATH) => {
+                graphics_check::handle(&h, method.as_str(), &data)?
+            }
             ("GET", "/api/advice") | ("POST", "/api/advice/answer" | "/api/advice/undo") => {
                 advice::handle(&h, method.as_str(), path, &data)?
             }

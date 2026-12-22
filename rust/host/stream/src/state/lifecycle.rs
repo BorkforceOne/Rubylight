@@ -916,6 +916,7 @@ impl Host {
             session: Mutex::new(session),
             session_history,
             stream_tips,
+            graphics_check: Default::default(),
             hub,
             work_access,
             workspaces: Default::default(),

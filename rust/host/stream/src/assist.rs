@@ -38,6 +38,11 @@ pub(crate) fn service(host: &Shared) -> Service {
     Service::new(Arc::new(Facts(host.clone())), on)
 }
 
+/// The filter that takes names, addresses, paths and identifiers out of a text.
+pub(crate) fn names(host: &Shared) -> assist::Names {
+    assist::names(&Facts(host.clone()))
+}
+
 struct Facts(Shared);
 
 impl Facts {
@@ -231,7 +236,7 @@ impl AssistHost for Facts {
             }
         })
         .map_err(|error| refused.unwrap_or(Refusal::Failed(error.message)))?;
-        tracing::info!(settings = ?names(steps), "an AI assistant's proposal was applied or undone by the owner");
+        tracing::info!(settings = ?changed(steps), "an AI assistant's proposal was applied or undone by the owner");
         Ok(())
     }
 
@@ -259,7 +264,7 @@ impl AssistHost for Facts {
             *state = next;
         }
         self.0.notify_webrtc_clients_changed();
-        tracing::info!(device = uuid, settings = ?names(steps), "an AI assistant's proposal was applied or undone by the owner");
+        tracing::info!(device = uuid, settings = ?changed(steps), "an AI assistant's proposal was applied or undone by the owner");
         Ok(())
     }
 }
@@ -274,7 +279,7 @@ fn overrides(client: &Client) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn names(steps: &[Step]) -> Vec<&'static str> {
+fn changed(steps: &[Step]) -> Vec<&'static str> {
     steps.iter().map(|step| step.setting).collect()
 }
 

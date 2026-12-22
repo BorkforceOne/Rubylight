@@ -32,7 +32,7 @@ pub mod privacy;
 pub mod tunables;
 
 use measured::{Live, Measured};
-use privacy::Names;
+pub use privacy::Names;
 use proposals::{Change, Proposals, Refusal, Step};
 pub use rubylight_native_api::mcp_ipc::assist::proposals;
 
@@ -115,6 +115,11 @@ pub trait AssistHost: Send + Sync {
     fn save_host(&self, steps: &[Step]) -> Result<(), Refusal>;
     /// Likewise, after [`still_own`] under the paired devices' lock.
     fn save_device(&self, uuid: &str, steps: &[Step]) -> Result<(), Refusal>;
+}
+
+/// The filter of every answer, for another text that may leave this PC.
+pub fn names(host: &dyn AssistHost) -> Names {
+    Facts::collect(host).names
 }
 
 /// The answers to an assistant, and the owner's side of it.

@@ -76,6 +76,7 @@ import type {
 import { parseWorkstationsJson, workstationsEndpoints } from './workstations';
 import { dvrEndpoints } from './api/dvr';
 import { assistantEndpoints } from './assistant';
+import { graphicsCheckEndpoints } from './graphics-check';
 
 import { neutral } from './neutral';
 
@@ -650,6 +651,7 @@ export const api = {
   workstations: workstationsEndpoints(workstationsJson),
   /** AI troubleshooting: who asks, what was read and suggested (`lib/assistant.ts`). */
   assistant: assistantEndpoints(json),
+  graphicsCheck: graphicsCheckEndpoints(json),
   updates: {
     state: () => get<UpdatesState>('/api/updates'),
     check: () => post<Ok>('/api/updates/check'),

@@ -15,7 +15,7 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 | **Workstations** | Set up [Workstation Mode](workstation-mode.md), a second Windows desktop for work, and choose which devices may use it. |
 | **Devices** | **Pair a device**, and choose what each one may do and its own stream settings. |
 | **Settings** | Opens on **Essentials**, the few settings most people change. The tabs beside it hold all the others, and **Search settings** finds any of them, ready to change in the results. |
-| **Help** | The PC's address for a device that doesn't find it, **Log analysis** and the **Support bundle**. |
+| **Help** | The PC's address for a device that doesn't find it, **Log analysis**, the **Graphics card check** and the **Support bundle**. |
 | **Advanced → Troubleshoot** | Restart or quit Rubylight, arrange the displays and bring back the saved layout, check the Windows session, the USB/IP driver and the co-op helper, and find crash reports and **Settings backup**. |
 | **Advanced → Sessions** | What streams now and the streams that ended, with why each ended. |
 | **Advanced → Clips** | Instant replays and recordings saved on this PC, with the live replay and recording controls while a device streams ([Stream DVR and clips](configuration.md#stream-dvr-and-clips)). |
