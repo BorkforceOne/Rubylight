@@ -342,7 +342,11 @@ fn the_sender_thread_records_where_a_new_pictures_time_went() {
     let (sink, rows) = butterpollo_media_policy::timing_record::channel(8);
     *session.timing_record.write().unwrap() = Some(Arc::new(sink));
     // A client that asked for host timing reports (0x5536).
-    let asked = butterpollo_media_policy::host_timing::HostTimingRequest { enabled: true }.encode();
+    let asked = butterpollo_media_policy::host_timing::HostTimingRequest {
+        enabled: true,
+        ..Default::default()
+    }
+    .encode();
     assert_eq!(session.host_timings.on_request(&asked), Some(true));
     // A picture presented 6 ms ago, held 1 ms, claimed 3 ms ago and encoded
     // in 2 ms, beside a static repeat that has no present.

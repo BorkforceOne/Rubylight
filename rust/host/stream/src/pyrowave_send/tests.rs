@@ -91,7 +91,11 @@ fn a_pyrowave_picture_yields_host_timing_stages_and_a_record_row() {
             ..Default::default()
         },
     );
-    let asked = butterpollo_media_policy::host_timing::HostTimingRequest { enabled: true }.encode();
+    let asked = butterpollo_media_policy::host_timing::HostTimingRequest {
+        enabled: true,
+        ..Default::default()
+    }
+    .encode();
     assert_eq!(session.host_timings.on_request(&asked), Some(true));
     let (sink, rows) = butterpollo_media_policy::timing_record::channel(8);
     *session.timing_record.write().unwrap() = Some(Arc::new(sink));

@@ -126,6 +126,7 @@ pub(super) fn handle_qos_packet(
                 Some(enabled) => tracing::info!(
                     client = %s.launch.client.name,
                     enabled,
+                    slower_games = ?s.host_timings.slower_games(),
                     "host timing reports"
                 ),
                 None => tracing::debug!(len = payload.len(), "invalid host timing request"),
