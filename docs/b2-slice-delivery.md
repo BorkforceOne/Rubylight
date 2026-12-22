@@ -151,7 +151,8 @@ Tests (every one fails on today's code or guards a fallback):
   block count on every packet; hold-back with a tiny frame; cap rule at a 500 Mbps-sized cap; FEC recovery per block
   using the existing gf helpers; overflow returns an error and keeps frame/nonce progress.
 - Decode check: a test reassembles streamed packets with the same rules as `RtpVideoQueue.c` and compares bytes.
-  The October 23 hardware runs used the real C receiver, not stock Moonlight on a phone.
+  The October 23 hardware runs used the real C receiver on loopback, and Nightjar on a laptop and a phone over Wi-Fi.
+  No run with stock Moonlight is recorded there.
 - `amf.rs`: unit sequencing with a fake output (slice, slice, last), concatenation for ineligible frames.
 - `stream_policy.rs`: incremental `SendLoss` matches whole-frame `SendLoss` on the same layout.
 - `video_send.rs`: a streamed frame is not skipped by a newer pending frame.

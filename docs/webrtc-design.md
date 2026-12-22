@@ -296,7 +296,7 @@ audio() ── Opus packet ──▶ webrtc sink (instead of the GameStream audi
   The only new code on the hot path is one `None` check in `send_frames`.
 - **Frame path.** The media thread wakes when a frame arrives and packetizes it at once through str0m.
   It drains `poll_output` straight into our pacer with no batching timer. `SO_SNDBUF` is 4 MB.
-  - There is no BWE, so str0m's null pacer applies.
+  - str0m's own BWE stays off, so its null pacer applies; `rust/host/webrtc/src/bwe.rs` adapts the bitrate.
   - The pacer sends 1 ms groups at a rate above the stream's bitrate. B2 starts from the existing
     `network_pacing` frame-wire-rate maths and caps the rate at the routed link.
   - B5 A/B tests paced against unpaced on a 4K keyframe and keeps whichever measures better.
