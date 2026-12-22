@@ -141,7 +141,7 @@ export class GuestStream {
   private input: RTCDataChannel | null = null;
   private control: RTCDataChannel | null = null;
   private pad: RTCDataChannel | null = null;
-  private held = new Held();
+  private held = new Held((message) => this.sendNow(message));
   private pads = new Pads();
   private moves = new MoveQueue(
     (message) => this.sendNow(message),

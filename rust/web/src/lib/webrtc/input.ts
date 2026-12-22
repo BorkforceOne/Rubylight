@@ -428,12 +428,25 @@ export class Wheel {
 }
 
 /**
+ * How often a page that holds a key or button says it is still there. A hand that keeps still
+ * sends nothing, and the host lets go of what a page holds once it has heard nothing from it for
+ * two seconds (`OVERALL_STALE_AFTER` in rust/host/webrtc/src/input.rs), in case the page froze.
+ */
+export const HOLD_ALIVE_MS = 500;
+/** Motion of nothing: a message like any other to the host, which moves nothing for it. */
+const STILL_HERE: InputMessage = { v: 1, type: 'mouse-move', dx: 0, dy: 0 };
+
+/**
  * The keys and buttons the host holds for this page. A browser that loses the focus never
  * sees their release, so `releaseAll` lets them go on the host.
  */
 export class Held {
   private keys = new Set<string>();
   private buttons = new Set<number>();
+  private alive: ReturnType<typeof setTimeout> | undefined;
+
+  /** `send` takes the sign of life ([`HOLD_ALIVE_MS`]) while anything is held. */
+  constructor(private send?: (message: InputMessage) => void) {}
 
   /** Records a message before it is sent. */
   track(message: InputMessage) {
@@ -443,7 +456,8 @@ export class Held {
     } else if (message.type === 'mouse-button') {
       if (message.down) this.buttons.add(message.button);
       else this.buttons.delete(message.button);
-    }
+    } else return;
+    this.keepAlive();
   }
 
   /** The releases for everything still down; forgets it. */
@@ -454,6 +468,22 @@ export class Held {
     ];
     this.keys.clear();
     this.buttons.clear();
+    this.keepAlive();
     return out;
   }
+
+  private keepAlive() {
+    if (!this.keys.size && !this.buttons.size) {
+      clearTimeout(this.alive);
+      this.alive = undefined;
+    } else if (this.send) {
+      this.alive ??= setTimeout(this.sayAlive, HOLD_ALIVE_MS);
+    }
+  }
+
+  private readonly sayAlive = () => {
+    this.alive = undefined;
+    this.keepAlive();
+    this.send?.(STILL_HERE);
+  };
 }

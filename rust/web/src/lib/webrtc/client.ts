@@ -205,7 +205,7 @@ export class ConsoleStream {
   private input: RTCDataChannel | null = null;
   protected control: RTCDataChannel | null = null;
   private cursorRequested: { enabled: boolean; wantPosition: boolean } | null = null;
-  private held = new Held();
+  private held = new Held((message) => this.sendNow(message));
   /** Motion coalescing/backpressure, so a flood of pointermoves cannot queue seconds behind. */
   private moves = new MoveQueue(
     (message) => this.sendNow(message),
