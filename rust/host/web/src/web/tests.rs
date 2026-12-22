@@ -736,6 +736,39 @@ async fn login_and_first_password_fail_closed_without_the_anonymous_csrf_cookie(
     assert!(f.host.credentials.read().unwrap().is_some());
 }
 
+/// Anyone on the network reaches these routes, and JSON takes many times its size in memory.
+#[tokio::test]
+async fn a_request_before_sign_in_sends_only_a_small_body() {
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    signed_up(&f);
+    let csrf = [
+        ("Cookie", "__Host-apollo_anon_csrf=anon-token"),
+        ("X-CSRF-Token", "anon-token"),
+    ];
+    let padded = |bytes: usize| json!({"username": "user", "password": "password1", "padding": "x".repeat(bytes)});
+    for (method, path) in [
+        ("POST", "/api/auth/login"),
+        ("POST", "/api/auth/refresh"),
+        ("GET", "/api/auth/status"),
+        ("GET", "/api/csrf-token"),
+        ("GET", "/api/configLocale"),
+    ] {
+        let response = console_request(&f, method, path, &csrf, Some(padded(64 * 1024))).await;
+        let refused = crate::test_support::value(response, StatusCode::PAYLOAD_TOO_LARGE).await;
+        assert!(refused["error"].is_string(), "{path}");
+    }
+    let response = console_request(&f, "POST", "/api/auth/login", &csrf, Some(padded(1024))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // The first password on a new PC is the other request without a sign-in.
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    let password = json!({"newUsername": "user", "newPassword": "new-pass",
+        "confirmNewPassword": "new-pass", "padding": "x".repeat(64 * 1024)});
+    let response = console_request(&f, "POST", "/api/password", &csrf, Some(password)).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(f.host.credentials.read().unwrap().is_none());
+}
+
 #[tokio::test]
 async fn api_tokens_cannot_enroll_devices() {
     let f = butterpollo_stream::state::test_support::Fixture::new();
