@@ -446,10 +446,12 @@ pub fn record_installed(profile: &Path, drivers_failed: &[FailedDriver]) {
     }
 }
 
+/// The record; null when there is none or it is damaged.
 fn read_result(result: &Path) -> serde_json::Value {
     std::fs::read(result)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(serde_json::Value::is_object)
         .unwrap_or_default()
 }
 /// In the record: the drivers the installed `version` could not set up, each `"older"` when the

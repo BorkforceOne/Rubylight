@@ -179,6 +179,11 @@ fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Resu
     assert_eq!(shown().len(), 1);
     record("8.2.1", Value::Null)?;
     assert!(shown().is_empty());
+    // A damaged record names nothing.
+    for damaged in [json!([]), json!("8.1.0"), json!({"drivers_failed":[1]})] {
+        write(&damaged)?;
+        assert!(shown().is_empty(), "{damaged}");
+    }
     Ok(())
 }
 /// The service rolled back an update that was cut off in the driver step

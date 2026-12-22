@@ -153,7 +153,7 @@ pub const GAMEPAD_DRIVER: &str = "gamepad_driver_not_updated";
 /// stays away until another version fails so, and nothing is saved that an older host would show
 /// after a way back.
 pub(super) fn driver_warnings(h: &Shared) {
-    let failed = last_install(&h.directory)["drivers_failed"].take();
+    let failed = last_install(&h.directory)["drivers_failed"].clone();
     let version = failed["version"].as_str().unwrap_or_default();
     for (driver, code) in [("display", DISPLAY_DRIVER), ("gamepad", GAMEPAD_DRIVER)] {
         let left = failed[driver].as_str();

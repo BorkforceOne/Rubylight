@@ -865,6 +865,11 @@ fn a_failed_update_keeps_naming_the_drivers_an_earlier_one_left() -> Result<()> 
     // Repaired for good: what comes next does not bring them back.
     refuse(&result, &anyhow::anyhow!("Disconnect all streams"))?;
     assert!(read_result(&result)[DRIVERS_FAILED].is_null());
+    // A damaged record is written anew.
+    std::fs::write(&result, b"[]")?;
+    drivers_settled(root.path(), &Driver::ALL);
+    write_record(&result, &started(root.path()))?;
+    assert_eq!(read_result(&result)["phase"], "installing");
     Ok(())
 }
 /// Power loss while a package file was replaced leaves the new one half
