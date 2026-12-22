@@ -90,6 +90,11 @@ test('a comparison follows the translation of its text', () => {
   assert.match(code, /item\.name === __t\("Sleep and wake"\)/);
 });
 
+test('a share gets the decimal sign, a drawing does not', () => {
+  assert.match(step('export const loss = (value) => { return `${value.toFixed(2)}%`; };', 'lib/sample.ts').code, /__dec\(value\.toFixed\(2\)\)\}%/);
+  assert.doesNotMatch(step('export const point = (x, y) => { return `${x.toFixed(1)},${y.toFixed(1)}`; };', 'lib/sample.ts').code, /__dec/);
+});
+
 test('without a language file everything is the English that was written', () => {
   inEnglish();
   assert.equal(i18n.t('Loading {what}…', { what: 'games' }), 'Loading games…');

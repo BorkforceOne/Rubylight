@@ -462,7 +462,7 @@ export function transform(source, { file, runtime }) {
   function call(node, parent, edits) {
     const name = node.callee.type === 'MemberExpression' ? node.callee.property.name : node.callee.name;
     // A number written out for reading gets the language's decimal sign; one inside another string is data.
-    if (isFixed(node) && !file.endsWith('cover-generator.ts') && SHOWN.has(parent?.type)) {
+    if (isFixed(node) && !file.endsWith('cover-generator.ts') && (SHOWN.has(parent?.type) || isPercent(parent))) {
       edits.push({ start: node.start, end: node.end, text: `${helper('dec')}(${plainCall(node)})` });
       return;
     }
@@ -725,6 +725,8 @@ function propertyPlace(node, parent) {
 const isNumber = (node, value) => node?.type === 'Literal' && node.value === value;
 const isOne = (test) => test?.type === 'BinaryExpression' && (test.operator === '===' || test.operator === '==') && isNumber(test.right, 1);
 const isMany = (test) => test?.type === 'BinaryExpression' && ((['!==', '!=', '>'].includes(test.operator) && isNumber(test.right, 1)));
+/** `${value}%` and nothing else: a share to read. */
+const isPercent = (node) => node?.type === 'TemplateLiteral' && node.quasis.map((quasi) => quasi.value.cooked).join('') === '%';
 const isFixed = (node) => node?.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.property.name === 'toFixed';
 const isIntl = (callee) => callee.type === 'MemberExpression' && callee.object.name === 'Intl';
 
