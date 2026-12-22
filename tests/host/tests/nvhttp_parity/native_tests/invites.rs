@@ -299,8 +299,16 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
     assert_eq!(owners["enabled"], false);
     assert!(owners.get("secret").is_none());
     assert!(butterpollo_stream::invites::need_rendezvous(&f.host));
+    let friends = Connection {
+        certificate: Some(identity.der.clone()),
+        ..f.connection(true)
+    };
+    assert_eq!(
+        api(&f, &friends, "GET", "/session").await.status,
+        StatusCode::OK
+    );
 
-    // Its time ends: the sweep removes it.
+    // Its time ends: nothing answers it any more, and the sweep removes it.
     {
         let mut paired = f.host.paired.write().unwrap();
         let friend = paired
@@ -312,6 +320,11 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
             MARKER.into(),
             serde_json::json!({"until": 1, "permission": "view"}),
         );
+    }
+    for path in ["/session", "/library", "/capabilities"] {
+        let refused = api(&f, &friends, "GET", path).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.json()["error"]["code"], "not_paired", "{path}");
     }
     butterpollo_stream::invites::sweep(&f.host);
     assert!(saved(&f, "Friend").is_none());

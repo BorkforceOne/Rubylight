@@ -400,6 +400,8 @@ pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Fail
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .client_by_certificate(der)
+        // An invited device's time ends here, not at the sweep that unpairs it later.
+        .filter(|client| !butterpollo_stream::invites::invited_expired(client))
         .cloned()
         .map(|client| butterpollo_stream::nvhttp::as_requested(client, connection))
         .ok_or_else(not_paired)
@@ -634,11 +636,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
                 && butterpollo_session::invites::invited_guest(client).is_none())
             .then_some(feature::DVR_DOWNLOAD),
         )
-        // Workstation AI agent safety HUD and remote takeover, for a device with View, Launch, or Host control.
-        .chain(
-            (client.allows(VIEW) || client.allows(LAUNCH) || native::host_control(client))
-                .then_some(feature::WORKSTATION_AGENT),
-        )
+        // Workstation AI agent safety HUD and remote takeover.
+        .chain(workstation_agent::may_read(client).then_some(feature::WORKSTATION_AGENT))
         // While full hibernation (S4 + full hiberfile) is enabled on this PC.
         .chain(
             h.power

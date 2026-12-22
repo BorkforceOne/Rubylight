@@ -9,9 +9,10 @@ use axum::{
     http::StatusCode,
 };
 use butterpollo_session::{
+    invites::invited_guest,
     mcp_bridge::{AgentActionError, McpSessionStatus, unix_time_ms},
     native::{
-        self, LAUNCH,
+        self, LAUNCH, VIEW,
         workstation_agent::{AgentProjectionInput, project_workstation_agent_status},
     },
     state::Client,
@@ -26,11 +27,22 @@ use rubylight_native_api::{
     workstation_agent::{WorkstationAgentActionRequest, WorkstationAgentStatus},
 };
 
+/// Who may see what the PC's AI agent does: a device with View, Launch or Host control. A friend
+/// paired from an invite has View to join the game being played, and sees only that.
+pub(super) fn may_read(client: &Client) -> bool {
+    native::host_control(client)
+        || ((client.allows(VIEW) || client.allows(LAUNCH)) && invited_guest(client).is_none())
+}
+
 fn require_read_access(client: &Client) -> Result<(), Failure> {
-    if native::host_control(client) {
+    if may_read(client) {
         return Ok(());
     }
-    require_view_or_launch(client)
+    require_view_or_launch(client)?;
+    Err(Failure::new(
+        ErrorCode::Forbidden,
+        "A device paired from an invite can't see what the PC's AI agent does.",
+    ))
 }
 
 fn require_control_access(client: &Client) -> Result<(), Failure> {
@@ -196,6 +208,33 @@ mod tests {
             .header(header::CONTENT_TYPE, "application/json")
             .body(body.into())
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_friend_from_an_invite_does_not_see_the_agent() {
+        let f = Fixture::new();
+        f.client(VIEW);
+        let _bridge = install_awaiting_bridge(&f);
+        let status = || read(State(f.host.clone()), Extension(f.connection(true)));
+        let offered = || async {
+            let client = f.host.paired.read().unwrap().clients[0].clone();
+            crate::native_api::build_capabilities(&f.host, &client)
+                .await
+                .features
+                .iter()
+                .any(|name| name == rubylight_native_api::feature::WORKSTATION_AGENT)
+        };
+        // A device the owner paired with the same permission does.
+        assert_eq!(status().await.unwrap().status(), StatusCode::OK);
+        assert!(offered().await);
+
+        f.host.paired.write().unwrap().clients[0].extra.insert(
+            butterpollo_session::invites::MARKER.into(),
+            serde_json::json!({"until": u64::MAX, "permission": "view"}),
+        );
+        assert_eq!(status().await.unwrap_err().0.code, ErrorCode::Forbidden);
+        assert!(!offered().await);
+        let _ = remove_bridge(&f.host);
     }
 
     #[tokio::test]

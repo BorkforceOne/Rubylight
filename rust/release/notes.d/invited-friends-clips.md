@@ -1,1 +1,1 @@
-- **An invited friend no longer sees your saved clips.** A device paired from an invite could list and download the clips saved on the PC. It can only join the running game now, as intended.
+- **An invited friend no longer sees your saved clips.** A device paired from an invite could list and download the clips saved on the PC. The same goes for what the PC's AI agent is doing. The device also loses access the moment the invite's time ends, not up to half a minute later.

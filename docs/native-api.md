@@ -92,7 +92,7 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/workstation/apps` | a live Work grant; control for `launch`, `transfer`, `close_window` | Apps |
 | POST | `/workstation/manage` | a live Work grant; control, and `terminal` for `open_terminal` | Manage (processes, peripherals, terminal) |
 | POST | `/workstation/browser` | a live Work control grant | Browser attach grants; the issued token is answered once |
-| GET | `/workstation/agent` | View, Launch or **host control** | `WorkstationAgentStatus` (feature `workstation_agent`, see [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent)) |
+| GET | `/workstation/agent` | View, Launch or **host control**; 403 `forbidden` for a device paired from an invite | `WorkstationAgentStatus` (feature `workstation_agent`, see [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent)) |
 | POST | `/workstation/agent` `{"action": "approve" \| "deny" \| "pause" \| "takeover" \| "reset"}` | Launch + **host control** | Updated `WorkstationAgentStatus`; 400 `invalid_request`, 403 `permission_required` / `host_control_required`, 409 `no_session` / `session_busy`, 503 `temporarily_unavailable` when bridge is not active |
 | GET | `/session` | paired | Session. Details need View or Launch |
 | POST | `/session/disconnect` | View or Launch, owner | Session (now `suspended`) |
@@ -987,7 +987,7 @@ Every non-2xx answer has the same body:
 
 | HTTP | `code` | When |
 |---|---|---|
-| 403 | `not_paired` | No TLS client certificate, or the device is unknown or disabled |
+| 403 | `not_paired` | No TLS client certificate, or the device is unknown or disabled, or was paired from an invite whose time ended |
 | 403 | `permission_required` | List, View or Launch missing, or Approve new devices on a `/pairing` route. `message` names the permission, as `authenticated()` does for the Moonlight endpoints |
 | 403 | `host_control_required` | Radeon write or restore, Close game or Install update without host control |
 | 403 | `file_transfer_disabled` / `forbidden` | Files: the host's File transfer setting is off / the device lacks Upload files or Download files |
