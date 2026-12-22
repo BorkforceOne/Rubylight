@@ -187,7 +187,7 @@ export const settings: Setting[] = [
     key: 'hdr_picture',
     label: 'HDR picture',
     description: 'Read as HDR10 fixes washed-out colors in older games that turn HDR on through the graphics card instead of Windows. Wrong for every other game, so set it for that game only.',
-    details: "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher.",
+    details: "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher. Set it once HDR is on in the game: with HDR off there, the picture is far too bright.",
     category: 'hdr',
     group: 'HDR',
     control: { kind: 'select', options: [{ value: 'windows', label: 'As Windows reports it' }, { value: 'hdr10', label: 'Read as HDR10' }] },

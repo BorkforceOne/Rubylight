@@ -421,7 +421,7 @@ export const api = {
       ),
     reorder: (order: string[]) => post<Ok>('/api/apps/reorder', { order }),
     /** Has a game that offers HDR only on a real HDR display play on this PC's, or not any more. */
-    hdrDisplay: (uuid: string, action: 'play' | 'undo') => post<Ok>('/api/apps/hdr-display', { uuid, action }),
+    hdrDisplay: (uuid: string, action: 'play' | 'undo' | 'hdr10' | 'windows') => post<Ok>('/api/apps/hdr-display', { uuid, action }),
     launch: (uuid: string) => post<Ok>('/api/apps/launch', { uuid }, SLOW_TIMEOUT_MS),
     close: () => post<Ok>('/api/apps/close', {}, SLOW_TIMEOUT_MS),
     coverUrl: (uuid: string, version = '') => `/api/apps/${encodeURIComponent(uuid)}/cover${version ? `?v=${version}` : ''}`,

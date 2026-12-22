@@ -181,6 +181,7 @@ impl Picture {
             {
                 // Another game: what the last one showed says nothing about it.
                 self.check = Check::default();
+                s.launch.warnings.clear(LOOKS_HDR10);
             }
             self.scene = scene;
             if s.config.hdr && self.scene.known && self.scene.real_display == Some(false) {

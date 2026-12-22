@@ -2555,7 +2555,7 @@ category = "hdr"
 group = "HDR"
 label = "HDR picture"
 description = "Read as HDR10 fixes washed-out colors in older games that turn HDR on through the graphics card instead of Windows. Wrong for every other game, so set it for that game only."
-details = "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher."
+details = "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher. Set it once HDR is on in the game: with HDR off there, the picture is far too bright."
 control = { kind = "select", options = [{ value = "windows", label = "As Windows reports it" }, { value = "hdr10", label = "Read as HDR10" }] }
 caution_when = { when = { read_eq = "hdr_picture", default = "windows", value = "hdr10" }, message = "Games that use Windows HDR look far too bright with this. Set it for one game in the library instead." }
 doc_summary = "How to read a game's HDR picture: `windows` (as Windows reports it) or `hdr10` (as HDR10, for games that turn HDR on through the graphics card)."

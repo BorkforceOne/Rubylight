@@ -9,7 +9,7 @@
 //!
 //! Interfaces: `NvAPI_Disp_GetHdrCapabilities` and `NvAPI_Disp_HdrColorControl` in NVIDIA's
 //! nvapi.h, `AGSDisplayInfo::HDR10` and `agsSetDisplayMode` in AMD's amd_ags.h (both MIT; nothing
-//! is taken from them). Design: `docs/designs/40-hdr-picture.md`.
+//! is taken from them). Design: `docs/designs/41-hdr-picture.md`.
 
 use butterpollo_config::config::Config;
 
@@ -34,7 +34,7 @@ pub struct Game {
     title: Option<&'static str>,
 }
 
-/// Reported by players, several with the calls traced; `docs/designs/40-hdr-picture.md` has the
+/// Reported by players, several with the calls traced; `docs/designs/41-hdr-picture.md` has the
 /// sources. A game that asks Windows does not belong here.
 pub const GAMES: &[Game] = &[
     game(1_245_620, Some("eldenring.exe"), Some("eldenring")),
@@ -263,14 +263,14 @@ pub struct Screen {
     pub primary: bool,
 }
 
-/// The settings [`Plan`] and the Stream Doctor's remedy write for one game, and undo.
+/// The settings a click on [`Plan::PlayOn`] writes for one game, and its undo puts back.
 pub const DISPLAY_OUTPUT: &str = "display-output";
 pub const DISPLAY_MODE: &str = "virtual-display-mode";
 
 /// What the player can do about the grey HDR switch of one of [`GAMES`] on this PC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Plan {
-    /// The game already streams from this real HDR display and is read as HDR10.
+    /// The game already streams from this real HDR display.
     Ready(Screen),
     /// One click plays it there from its next start.
     PlayOn(Screen),
@@ -279,7 +279,7 @@ pub enum Plan {
 }
 
 /// The plan for a game whose own settings name `output` and turn the virtual display off or not.
-pub fn plan(screens: &[Screen], output: Option<&str>, virtual_off: bool, hdr10: bool) -> Plan {
+pub fn plan(screens: &[Screen], output: Option<&str>, virtual_off: bool) -> Plan {
     let mut usable = screens.iter().filter(|screen| screen.real && screen.hdr);
     let configured = output.filter(|id| !id.is_empty()).and_then(|id| {
         usable
@@ -287,7 +287,7 @@ pub fn plan(screens: &[Screen], output: Option<&str>, virtual_off: bool, hdr10: 
             .find(|screen| screen.id.eq_ignore_ascii_case(id))
     });
     if let Some(screen) = configured {
-        return if virtual_off && hdr10 {
+        return if virtual_off {
             Plan::Ready(screen.clone())
         } else {
             Plan::PlayOn(screen.clone())

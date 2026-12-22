@@ -302,22 +302,13 @@ fn the_plan_prefers_the_chosen_then_the_main_real_hdr_display() {
     let old = screen("old", true, false, false);
     let tv = screen("tv", true, true, false);
     let desk = screen("desk", true, true, true);
-    assert_eq!(plan(&[], None, false, false), Plan::Connect);
-    assert_eq!(
-        plan(&[virtual_one.clone(), old.clone()], Some("old"), true, true),
-        Plan::Connect
-    );
+    assert_eq!(plan(&[], None, false), Plan::Connect);
+    let none = [virtual_one.clone(), old.clone()];
+    assert_eq!(plan(&none, Some("old"), true), Plan::Connect);
     let all = [virtual_one, old, tv.clone(), desk.clone()];
-    assert_eq!(plan(&all, None, false, false), Plan::PlayOn(desk.clone()));
-    assert_eq!(
-        plan(&all[..3], Some(""), false, false),
-        Plan::PlayOn(tv.clone())
-    );
-    assert_eq!(plan(&all, Some("TV"), true, true), Plan::Ready(tv.clone()));
-    assert_eq!(
-        plan(&all, Some("tv"), false, true),
-        Plan::PlayOn(tv.clone())
-    );
-    assert_eq!(plan(&all, Some("tv"), true, false), Plan::PlayOn(tv));
-    assert_eq!(plan(&all, Some("gone"), true, true), Plan::PlayOn(desk));
+    assert_eq!(plan(&all, None, false), Plan::PlayOn(desk.clone()));
+    assert_eq!(plan(&all[..3], Some(""), false), Plan::PlayOn(tv.clone()));
+    assert_eq!(plan(&all, Some("TV"), true), Plan::Ready(tv.clone()));
+    assert_eq!(plan(&all, Some("tv"), false), Plan::PlayOn(tv));
+    assert_eq!(plan(&all, Some("gone"), true), Plan::PlayOn(desk));
 }

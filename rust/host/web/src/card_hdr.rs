@@ -62,32 +62,31 @@ pub(crate) fn running(h: &Shared) -> Option<App> {
     apps.iter().find(|app| app.id() == id).cloned()
 }
 
-/// `POST /api/apps/hdr-display` with `uuid` and `action` (`play` or `undo`): the console's one
-/// click. Answers with the plan after it.
+/// `POST /api/apps/hdr-display` with `uuid` and `action`: `play` on the HDR display, `undo`, and
+/// `hdr10` or `windows` for how the game's picture is read there. Answers with the plan after it.
 pub(crate) fn console(h: &Shared, data: &Value) -> Result<Value> {
     let text = |key: &str| data.get(key).and_then(Value::as_str).unwrap_or_default();
     let uuid = text("uuid");
-    let undo = match text("action") {
-        "play" => false,
-        "undo" => true,
-        _ => anyhow::bail!("action must be play or undo"),
-    };
+    let action = text("action");
+    anyhow::ensure!(
+        matches!(action, "play" | "undo" | "hdr10" | "windows"),
+        "action must be play, undo, hdr10 or windows"
+    );
     let screens = screens();
-    let plan = change_app(h, uuid, |app| {
-        if undo {
-            card_hdr::forget(app);
-        } else {
-            match card_hdr::plan(app, &screens).context("this game asks Windows for HDR")? {
-                Plan::PlayOn(screen) => {
-                    card_hdr::play_on(app, &screen);
-                }
-                Plan::Ready(_) => {}
-                Plan::Connect => anyhow::bail!(
-                    "No HDR display is connected to this PC's graphics card. Connect an HDR monitor or TV, or a dummy plug that reports HDR, then try again."
-                ),
+    let view = change_app(h, uuid, |app| {
+        let plan = card_hdr::plan(app, &screens).context("this game asks Windows for HDR")?;
+        match (action, plan) {
+            ("undo", _) => card_hdr::forget(app),
+            ("play", Plan::PlayOn(screen)) => {
+                card_hdr::play_on(app, &screen);
             }
+            ("play", Plan::Connect) => anyhow::bail!(
+                "No HDR display is connected to this PC's graphics card. Connect an HDR monitor or TV, or a dummy plug that reports HDR, then try again."
+            ),
+            ("play", Plan::Ready(_)) => {}
+            _ => card_hdr::read_as_hdr10(app, action == "hdr10"),
         }
-        Ok(card_hdr::plan(app, &screens))
+        Ok(card_hdr::plan(app, &screens).map(|plan| card_hdr::view(app, &plan)))
     })?;
-    Ok(json!({"status": true, "uuid": uuid, card_hdr::VIEW: plan.as_ref().map(card_hdr::view)}))
+    Ok(json!({"status": true, "uuid": uuid, card_hdr::VIEW: view}))
 }

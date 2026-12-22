@@ -1,6 +1,8 @@
 //! One click for the games of `butterpollo_media_policy::hdr_picture`: stream this game from the
-//! PC's real HDR display and read its picture as HDR10, saved as the game's own settings, and
-//! back. The console and the Stream Doctor's `hdr_display` remedy both use it.
+//! PC's real HDR display, saved as the game's own settings, and back. The console and the Stream
+//! Doctor's `hdr_display` remedy both use it. Reading its picture as HDR10 is a click of its own
+//! ([`read_as_hdr10`]): until the player turns HDR on in the game, its picture is an ordinary
+//! one, and read as HDR10 its white would be 10000 nits.
 use crate::state::App;
 use butterpollo_media_policy::hdr_picture::{self, Plan, Screen};
 use serde_json::{Value, json};
@@ -37,22 +39,23 @@ pub fn plan(app: &App, screens: &[Screen]) -> Option<Plan> {
         screens,
         text(app, hdr_picture::DISPLAY_OUTPUT),
         text(app, hdr_picture::DISPLAY_MODE) == Some("disabled"),
-        reads_hdr10(app),
     ))
 }
 
-/// The plan as the console reads it: `state` is `ready`, `play` or `connect`, with the display's
-/// name for the first two.
-pub fn view(plan: &Plan) -> Value {
+/// The plan for `app` as the console reads it: `state` is `ready`, `play` or `connect`, with the
+/// display's name for the first two, and with `ready` whether the game is read as HDR10.
+pub fn view(app: &App, plan: &Plan) -> Value {
     match plan {
-        Plan::Ready(screen) => json!({"state": "ready", "display": screen.name}),
+        Plan::Ready(screen) => {
+            json!({"state": "ready", "display": screen.name, "hdr10": reads_hdr10(app)})
+        }
         Plan::PlayOn(screen) => json!({"state": "play", "display": screen.name}),
         Plan::Connect => json!({"state": "connect"}),
     }
 }
 
-/// Has `app` streamed from `screen` and read as HDR10 from its next start. The monitor is
-/// switched on when it is off, as it is after a stream that turned the PC's monitors off.
+/// Has `app` streamed from `screen` from its next start. The monitor is switched on when it is
+/// off, as it is after a stream that turned the PC's monitors off.
 pub fn play_on(app: &mut App, screen: &Screen) -> Before {
     let wanted = [
         (hdr_picture::DISPLAY_OUTPUT, json!(screen.id)),
@@ -63,6 +66,20 @@ pub fn play_on(app: &mut App, screen: &Screen) -> Before {
         .into_iter()
         .map(|(key, value)| (key, app.extra.insert(key.into(), value)))
         .collect();
+    let picture = app
+        .extra
+        .get(OVERRIDES)
+        .and_then(|overrides| overrides.get(hdr_picture::SETTING))
+        .cloned();
+    Before { fields, picture }
+}
+
+/// Has the picture of `app` read as HDR10, or again as the host's own setting says.
+pub fn read_as_hdr10(app: &mut App, on: bool) {
+    set_picture(app, on.then(|| json!(hdr_picture::HDR10)));
+}
+
+fn set_picture(app: &mut App, value: Option<Value>) {
     let overrides = app
         .extra
         .entry(OVERRIDES.into())
@@ -70,10 +87,16 @@ pub fn play_on(app: &mut App, screen: &Screen) -> Before {
     if !overrides.is_object() {
         *overrides = json!({});
     }
-    let picture = overrides.as_object_mut().and_then(|overrides| {
-        overrides.insert(hdr_picture::SETTING.into(), json!(hdr_picture::HDR10))
+    let empty = overrides.as_object_mut().is_some_and(|overrides| {
+        match value {
+            Some(value) => overrides.insert(hdr_picture::SETTING.into(), value),
+            None => overrides.remove(hdr_picture::SETTING),
+        };
+        overrides.is_empty()
     });
-    Before { fields, picture }
+    if empty {
+        app.extra.remove(OVERRIDES);
+    }
 }
 
 /// Whether the settings [`play_on`] wrote still stand: an undo must not overwrite a later change.
@@ -81,27 +104,15 @@ pub fn stands(app: &App, screen: &Screen) -> bool {
     text(app, hdr_picture::DISPLAY_OUTPUT) == Some(&screen.id)
         && text(app, hdr_picture::DISPLAY_MODE) == Some("disabled")
         && text(app, MONITOR_ACTION) == Some("ensure_active")
-        && reads_hdr10(app)
 }
 
-/// Puts the settings from before [`play_on`] back.
+/// Puts the settings from before [`play_on`] back, the reading as HDR10 too: a virtual display
+/// shows an ordinary picture of these games.
 pub fn restore(app: &mut App, before: &Before) {
     for (key, value) in &before.fields {
         put(&mut app.extra, key, value.clone());
     }
-    let empty = match app.extra.get_mut(OVERRIDES).and_then(Value::as_object_mut) {
-        Some(overrides) => {
-            match before.picture.clone() {
-                Some(value) => overrides.insert(hdr_picture::SETTING.into(), value),
-                None => overrides.remove(hdr_picture::SETTING),
-            };
-            overrides.is_empty()
-        }
-        None => false,
-    };
-    if empty {
-        app.extra.remove(OVERRIDES);
-    }
+    set_picture(app, before.picture.clone());
 }
 
 /// The host's own settings again, for the console's Undo of a click it no longer remembers.
@@ -180,11 +191,17 @@ mod tests {
             assert!(!stands(&game, &tv()));
             let undo = play_on(&mut game, &tv());
             assert!(stands(&game, &tv()));
-            assert_eq!(plan(&game, &screens), Some(Plan::Ready(tv())));
+            let ready = Plan::Ready(tv());
+            assert_eq!(plan(&game, &screens), Some(ready.clone()));
+            // HDR is still off in the game: its ordinary picture is not read as HDR10 yet.
             assert_eq!(
-                view(&plan(&game, &screens).unwrap()),
-                json!({"state": "ready", "display": "Living room TV"})
+                view(&game, &ready),
+                json!({"state": "ready", "display": "Living room TV", "hdr10": false})
             );
+            read_as_hdr10(&mut game, true);
+            assert_eq!(plan(&game, &screens), Some(ready.clone()));
+            assert_eq!(view(&game, &ready)["hdr10"], true);
+            assert!(stands(&game, &tv()), "the second click is no other change");
             crate::device_overrides::check_config_overrides(&game.extra[OVERRIDES], false).unwrap();
             restore(&mut game, &undo);
             assert_eq!(game.extra, original.extra);
@@ -195,6 +212,7 @@ mod tests {
     fn a_later_change_is_seen_and_forgetting_keeps_other_settings() {
         let mut game = app(json!({"name": "Atomfall", "config-overrides": {"max_bitrate": 1}}));
         play_on(&mut game, &tv());
+        read_as_hdr10(&mut game, true);
         game.extra
             .insert(hdr_picture::DISPLAY_OUTPUT.into(), json!("{desk}"));
         assert!(!stands(&game, &tv()));
@@ -205,6 +223,10 @@ mod tests {
         let mut odd = app(json!({"name": "Atomfall", "config-overrides": 5}));
         play_on(&mut odd, &tv());
         assert!(stands(&odd, &tv()));
+        read_as_hdr10(&mut odd, true);
+        assert!(reads_hdr10(&odd));
+        read_as_hdr10(&mut odd, false);
+        assert!(!reads_hdr10(&odd) && !odd.extra.contains_key(OVERRIDES));
     }
 
     #[test]
@@ -213,6 +235,6 @@ mod tests {
         let mut virtual_one = tv();
         virtual_one.real = false;
         let plan = plan(&game, &[virtual_one]).unwrap();
-        assert_eq!(view(&plan), json!({"state": "connect"}));
+        assert_eq!(view(&game, &plan), json!({"state": "connect"}));
     }
 }

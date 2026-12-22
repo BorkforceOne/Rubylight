@@ -1,6 +1,7 @@
 <script lang="ts">
   // For the few games that ask the graphics card, not Windows, for an HDR display: their HDR
-  // option stays grey on a virtual one. Says what to do on this PC and does it with one click.
+  // option stays grey on a virtual one. Says what to do on this PC and does it with one click;
+  // reading the picture as HDR10 is the second one, for once HDR is on in the game.
   import { api, type App } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
   import Banner from '../Banner.svelte';
@@ -14,19 +15,34 @@
     onchanged: () => Promise<void>;
   } = $props();
 
-  interface View { state: 'ready' | 'play' | 'connect'; display?: string }
+  interface View { state: 'ready' | 'play' | 'connect'; display?: string; hdr10?: boolean }
+  type Action = 'play' | 'undo' | 'hdr10' | 'windows';
   const view = $derived((app['hdr-display'] ?? null) as View | null);
   let busy = $state(false);
 
-  async function apply(action: 'play' | 'undo') {
+  const unsaved = $derived(edited ? 'Save or discard your changes first' : undefined);
+
+  async function apply(action: Action) {
     const display = view?.display ?? 'the HDR display';
+    const done = {
+      play: `${app.name} plays on ${display} from its next start.`,
+      undo: `${app.name} uses the host's display settings again.`,
+      hdr10: `The picture of ${app.name} is read as HDR10.`,
+      windows: `The picture of ${app.name} is read as Windows reports it.`,
+    };
+    const refused = {
+      play: 'Choosing the HDR display failed',
+      undo: 'Undoing the HDR display failed',
+      hdr10: 'Reading the picture as HDR10 failed',
+      windows: 'Reading the picture as Windows reports it failed',
+    };
     busy = true;
     try {
       await api.apps.hdrDisplay(String(app.uuid), action);
       await onchanged();
-      notify(action === 'play' ? `${app.name} plays on ${display} from its next start.` : `${app.name} uses the host's display settings again.`, 'ok');
+      notify(done[action], 'ok');
     } catch (error) {
-      failed(action === 'play' ? 'Choosing the HDR display failed' : 'Undoing the HDR display failed', error);
+      failed(refused[action], error);
     } finally {
       busy = false;
     }
@@ -35,13 +51,19 @@
 
 {#if view}
   {#if view.state === 'ready'}
-    <Banner tone="ok" title="Plays in HDR on {view.display}">
-      Streams of this game show {view.display}, and its picture is read as HDR10. In the game, choose Fullscreen, then turn
-      HDR on.
+    <Banner tone="ok" title="Plays on {view.display}">
+      {#if view.hdr10}
+        Streams of this game show {view.display}, and its picture is read as HDR10. Keep HDR on in the game: with HDR off
+        there, the stream is far too bright.
+      {:else}
+        Streams of this game show {view.display}. In the game, choose Fullscreen, then turn HDR on. If the stream looks washed
+        out after that, read its picture as HDR10.
+      {/if}
       {#snippet actions()}
-        <Button {busy} disabled={edited} title={edited ? 'Save or discard your changes first' : undefined} onclick={() => apply('undo')}>
-          Undo
+        <Button {busy} disabled={edited} title={unsaved} onclick={() => apply(view.hdr10 ? 'windows' : 'hdr10')}>
+          {view.hdr10 ? 'Read as Windows reports it' : 'Read as HDR10'}
         </Button>
+        <Button {busy} disabled={edited} title={unsaved} onclick={() => apply('undo')}>Undo</Button>
       {/snippet}
     </Banner>
   {:else if view.state === 'play'}
@@ -53,7 +75,7 @@
           variant="primary"
           {busy}
           disabled={edited}
-          title={edited ? 'Save or discard your changes first' : undefined}
+          title={unsaved}
           onclick={() => apply('play')}
         >
           Play it on {view.display}

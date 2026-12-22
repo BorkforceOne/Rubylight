@@ -762,7 +762,7 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
             let screens = screens.get_or_insert_with(crate::card_hdr::screens);
             if let Some(plan) = butterpollo_session::card_hdr::plan(app, screens) {
                 value[butterpollo_session::card_hdr::VIEW] =
-                    butterpollo_session::card_hdr::view(&plan);
+                    butterpollo_session::card_hdr::view(app, &plan);
             }
         }
         values.push(value);
