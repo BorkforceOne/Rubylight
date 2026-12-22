@@ -49,18 +49,27 @@ fn a_devices_own_setting_is_saved_and_cleared() {
     let f = Fixture::new();
     let client = f.client(0x071f1f00);
     let facts = Facts(f.host.clone());
+    let step = |setting, expected: Option<&str>, next: Option<&str>| {
+        [Step {
+            setting,
+            expected: expected.map(str::to_owned),
+            next: next.map(str::to_owned),
+        }]
+    };
     facts
-        .save_device(&client.uuid, &[("max_bitrate", Some("20000".into()))])
+        .save_device(&client.uuid, &step("max_bitrate", None, Some("20000")))
         .unwrap();
     assert_eq!(facts.devices()[0].settings["max_bitrate"], "20000");
-    let refused = facts.save_device(&client.uuid, &[("bitrate_adaptation", Some("x".into()))]);
-    assert!(refused.is_err());
+    let refused = facts.save_device(&client.uuid, &step("bitrate_adaptation", None, Some("x")));
+    assert!(matches!(refused, Err(Refusal::Failed(_))));
+    let late = facts.save_device(&client.uuid, &step("max_bitrate", None, Some("9000")));
+    assert_eq!(late, Err(Refusal::Changed("max_bitrate".into())));
     assert_eq!(facts.devices()[0].settings.len(), 1, "nothing half saved");
     facts
-        .save_device(&client.uuid, &[("max_bitrate", None)])
+        .save_device(&client.uuid, &step("max_bitrate", Some("20000"), None))
         .unwrap();
     assert!(facts.devices()[0].settings.is_empty());
-    assert!(facts.save_device("nobody", &[]).is_err());
+    assert_eq!(facts.save_device("nobody", &[]), Err(Refusal::Gone));
 }
 
 #[test]

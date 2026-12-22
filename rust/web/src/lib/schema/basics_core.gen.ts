@@ -526,7 +526,7 @@ export const settings: Setting[] = [
     key: 'mcp_troubleshooting_enabled',
     label: 'Let an AI assistant find stream problems',
     description: 'An assistant on this PC may ask to read stream measurements and suggest settings. You allow each request here for one hour and apply every change yourself.',
-    details: 'Off by default. The assistant never sees the screen, types or clicks. Names, addresses, PINs and tokens are left out of what it reads. Nothing is opened to the network.',
+    details: 'Off by default. The assistant never sees the screen, types or clicks. PINs, tokens and the names and addresses Rubylight knows are left out of what it reads, and it usually sends the rest to its provider. No port is opened.',
     category: 'advanced',
     group: 'AI troubleshooting',
     control: { kind: 'toggle' },

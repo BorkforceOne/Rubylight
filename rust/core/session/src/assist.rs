@@ -33,11 +33,11 @@ pub mod tunables;
 
 use measured::{Live, Measured};
 use privacy::Names;
-use proposals::{Change, Proposals, Refusal};
+use proposals::{Change, Proposals, Refusal, Step};
 pub use rubylight_native_api::mcp_ipc::assist::proposals;
 
 /// How much of the log's end is searched for known problems, and shown.
-pub const LOG_BYTES: u64 = 4 * 1024 * 1024;
+pub const LOG_BYTES: u64 = 1024 * 1024;
 const LOG_LINES: usize = 60;
 const MAX_LOG_LINES: usize = 200;
 const MAX_LINE_CHARS: usize = 400;
@@ -111,12 +111,10 @@ pub trait AssistHost: Send + Sync {
     /// Knows the Windows users and the PC's names.
     fn redactor(&self) -> Redactor;
     fn now_unix_ms(&self) -> u64;
-    fn save_host(&self, values: &[(&'static str, Option<String>)]) -> Result<(), String>;
-    fn save_device(
-        &self,
-        uuid: &str,
-        values: &[(&'static str, Option<String>)],
-    ) -> Result<(), String>;
+    /// Saves [`stepped`], computed under the lock every other save takes.
+    fn save_host(&self, steps: &[Step]) -> Result<(), Refusal>;
+    /// Likewise, after [`still_own`] under the paired devices' lock.
+    fn save_device(&self, uuid: &str, steps: &[Step]) -> Result<(), Refusal>;
 }
 
 /// The answers to an assistant, and the owner's side of it.
@@ -137,8 +135,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A device's own value of `setting`, as text.
 fn own_value(device: &Device, setting: &str) -> Option<String> {
-    let (_, value) = device
-        .settings
+    own_setting(&device.settings, setting)
+}
+
+fn own_setting(settings: &Map<String, Value>, setting: &str) -> Option<String> {
+    let (_, value) = settings
         .iter()
         .find(|(key, _)| current_name(key) == setting)?;
     match value {
@@ -192,6 +193,29 @@ pub fn changed(
     next.update(&object)?;
     next.check_saved(object.keys())?;
     Ok(next)
+}
+
+/// `config` after `steps`, when every setting still is what the owner saw. For the
+/// host to call under its save lock.
+pub fn stepped(config: &Config, steps: &[Step]) -> Result<Config, Refusal> {
+    still(steps, |setting| saved_value(config, setting))?;
+    let values: Vec<_> = steps
+        .iter()
+        .map(|step| (step.setting, step.next.clone()))
+        .collect();
+    changed(config, &values).map_err(|error| Refusal::Failed(format!("{error:#}")))
+}
+
+/// The same check for a device's own settings.
+pub fn still_own(settings: &Map<String, Value>, steps: &[Step]) -> Result<(), Refusal> {
+    still(steps, |setting| own_setting(settings, setting))
+}
+
+fn still(steps: &[Step], now: impl Fn(&str) -> Option<String>) -> Result<(), Refusal> {
+    match steps.iter().find(|step| now(step.setting) != step.expected) {
+        Some(step) => Err(Refusal::Changed(step.setting.to_owned())),
+        None => Ok(()),
+    }
 }
 
 impl Service {
@@ -343,13 +367,20 @@ impl Service {
             .findings
             .iter()
             .map(|finding| {
+                // The analysis cuts long lines: the names go from the whole one first.
+                let sample = finding.sample.as_str();
+                let whole = text
+                    .lines()
+                    .rev()
+                    .find_map(|line| line.find(sample).map(|at| &line[at..]))
+                    .unwrap_or(sample);
                 json!({
                     "title": finding.title,
                     "explanation": finding.explanation,
                     "fix": finding.fix,
                     "times": finding.count,
                     "last_seen": finding.last_seen,
-                    "sample": cut(&facts.names.line(&finding.sample)),
+                    "sample": cut(&facts.names.log_line(whole)),
                 })
             })
             .collect();
@@ -364,7 +395,7 @@ impl Service {
             .filter(wanted)
             .take(limit)
             // Redacted whole, then cut: a cut name would no longer match.
-            .map(|line| cut(&facts.names.line(line)))
+            .map(|line| cut(&facts.names.log_line(line)))
             .collect();
         lines.reverse();
         json!({
@@ -575,6 +606,12 @@ impl Service {
         asked || lock(&self.proposals).waiting(now)
     }
 
+    /// Whether an access is in force.
+    pub fn has_access(&self) -> bool {
+        let now = self.now();
+        lock(&self.guard).snapshot(now).grant.is_some()
+    }
+
     /// The owner allows request `id` for an hour.
     pub fn allow(&self, id: &str) -> bool {
         lock(&self.guard).allow(id, self.now())
@@ -622,9 +659,9 @@ impl Service {
             Some(device) => own_value(device, setting),
             None => saved_value(&config, setting),
         };
-        let mut save = |values: &[(&'static str, Option<String>)]| match &device {
-            Some(device) => self.host.save_device(&device.uuid, values),
-            None => self.host.save_host(values),
+        let mut save = |steps: &[Step]| match &device {
+            Some(device) => self.host.save_device(&device.uuid, steps),
+            None => self.host.save_host(steps),
         };
         if apply {
             proposals.apply(id, self.now(), &read, &mut save)

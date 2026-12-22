@@ -148,6 +148,19 @@ async fn an_agent_in_control_of_the_mouse_cannot_click_allow_or_apply() {
     assert!(bridge.hud_snapshot(unix_time_ms()).active);
     let refused = click(&f, json!({"action": "allow", "id": "ask-1"})).await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
+    // Button down, then control given up: the release would finish the click.
+    ask(
+        &bridge,
+        McpOp::AgentControl {
+            action: AgentControlAction::ReleaseControl,
+            reason: None,
+            limit: None,
+        },
+    )
+    .unwrap();
+    assert!(!bridge.hud_snapshot(unix_time_ms()).active);
+    let refused = click(&f, json!({"action": "allow", "id": "ask-1"})).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
     // Saying no is always possible.
     value(
         click(&f, json!({"action": "deny", "id": "ask-1"})).await,

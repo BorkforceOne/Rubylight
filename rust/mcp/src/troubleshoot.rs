@@ -354,7 +354,7 @@ impl TroubleshootServer {
 
     #[tool(
         name = "read_logs",
-        description = "Known problems found in the log with their fix, and the last lines without names, addresses or secrets.",
+        description = "Known problems found in the log with their fix, and the last lines. Names, paths and other private text are left out as [omitted] or [path].",
         annotations(title = "Read the log", read_only_hint = true)
     )]
     async fn read_logs(

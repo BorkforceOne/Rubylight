@@ -45,6 +45,119 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     .collect()
 });
 
+/// Fields of a log line that hold the host's own words, never a name. Of every other
+/// field only a number, a switch or a mark stays: a window title, a program or a
+/// device that only asked to pair is in no list the redactor could know.
+const OWN_WORDS: [&str; 41] = [
+    "action",
+    "actual",
+    "backend",
+    "capture",
+    "cc_state",
+    "codec",
+    "delivery",
+    "driver_version",
+    "encoder",
+    "err",
+    "error",
+    "format",
+    "frame_type",
+    "hresult",
+    "kind",
+    "last_status",
+    "layout",
+    "level",
+    "link_state",
+    "method",
+    "mode",
+    "op",
+    "outcome",
+    "pcm_format",
+    "phase",
+    "pixel",
+    "planned",
+    "presentation",
+    "protocol",
+    "rate_control",
+    "reason",
+    "refusal",
+    "requested",
+    "requested_capture",
+    "resolution",
+    "role",
+    "setting",
+    "settings",
+    "source_pixel",
+    "state",
+    "status",
+];
+
+/// ` name=` or `{name=`, as `tracing` writes a field.
+static FIELD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s{,(])([a-z][a-z0-9_.]*)=").expect("field pattern"));
+
+/// A value nobody is named by: a number with its unit, a size, a switch, a mark.
+static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:Some\()?(?:-?[0-9][0-9.,]*(?:%|[a-zµμ]{1,5})?|0x[0-9a-fA-F]+|[0-9]+x[0-9]+(?:@[0-9.]+)?|true|false|None|\[[a-z0-9-]+\]|(?:device|app)-(?:[0-9]+|unpaired|removed)|Desktop)\)?[\s,;)}]*$",
+    )
+    .expect("plain value pattern")
+});
+
+/// A program's, game's or document's name is in its path. A path can hold spaces, so
+/// it ends only where no path goes on.
+static FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:\b[A-Za-z]:|\\)[\\/][^\r\n"'<>|:*?]*(?::[\\/][^\r\n"'<>|:*?]*)*"#)
+        .expect("path pattern")
+});
+
+/// Where a quoted value ends, after its closing quote.
+fn quoted_end(value: &str) -> Option<usize> {
+    let open = if value.starts_with("Some(\"") { 6 } else { 1 };
+    if !value.starts_with('"') && open == 1 {
+        return None;
+    }
+    let mut escaped = false;
+    for (at, c) in value[open..].char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return Some(open + at + 1 + usize::from(open == 6)),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `line` with the values of its other fields gone. Where an unquoted one ends nobody
+/// can tell, so everything after it goes with it.
+fn own_words(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(field) = FIELD.captures(rest) {
+        let (all, key) = (field.get(0).expect("match"), &field[2]);
+        let key = key.rsplit('.').next().unwrap_or(key);
+        let own = OWN_WORDS.contains(&key);
+        out.push_str(&rest[..all.end()]);
+        let value = &rest[all.end()..];
+        if let Some(end) = quoted_end(value).filter(|end| value.is_char_boundary(*end)) {
+            out.push_str(if own { &value[..end] } else { "[omitted]" });
+            rest = &value[end..];
+            continue;
+        }
+        let end = FIELD.find(value).map_or(value.len(), |next| next.start());
+        if own || PLAIN.is_match(&value[..end]) {
+            out.push_str(&value[..end]);
+            rest = &value[end..];
+            continue;
+        }
+        out.push_str("[omitted]");
+        return out;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The words that tell what a device is. Only these leave the PC of a name.
 const KINDS: [(&str, &[&str]); 6] = [
     (
@@ -229,6 +342,13 @@ impl Names {
         text.into_owned()
     }
 
+    /// A log line: as [`line`](Self::line), and of its fields only the host's own words,
+    /// numbers and marks. No path.
+    pub fn log_line(&self, text: &str) -> String {
+        let text = own_words(&self.line(text));
+        FILE.replace_all(&text, "[path]").into_owned()
+    }
+
     /// The last gate: every string in `value`.
     pub fn scrub(&self, value: &mut Value) {
         match value {
@@ -252,6 +372,64 @@ fn own_name(redactor: &mut Redactor, device: &str) {
             && let Some(name) = owner.split_whitespace().next_back()
         {
             redactor.user(name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_keeps_the_hosts_own_words_numbers_and_marks() {
+        for kept in [
+            "encoder started codec=hevc width=3840 rate=119.88 hdr=true capture_age_ms=4.2ms",
+            "client=device-2 app=app-3 error=The network path was not found. (os error 53)",
+            "paired=[address] size=3840x2160 previous=None limit=Some(5)",
+            "no field at all, only 5 = 5",
+        ] {
+            assert_eq!(own_words(kept), kept);
+        }
+    }
+
+    #[test]
+    fn a_path_goes_and_what_is_said_about_it_stays() {
+        for (line, left) in [
+            (
+                r"copied D:\Games\Hidden Harbor\a.dll to \\nas\share\b: access denied",
+                "copied [path]: access denied",
+            ),
+            (
+                "see https://localhost:47990 at 10:30",
+                "see https://localhost:47990 at 10:30",
+            ),
+        ] {
+            assert_eq!(FILE.replace_all(line, "[path]"), left);
+        }
+    }
+
+    #[test]
+    fn any_other_text_goes_with_what_follows_it() {
+        for (line, left) in [
+            (
+                "window target=1 title=Letter to Mrs. Kestrel - Word error=Kestrel",
+                "window target=1 title=[omitted]",
+            ),
+            (
+                r#"launch exe="C\\Kestrel \"x\".exe" pid=77 error=denied"#,
+                "launch exe=[omitted] pid=77 error=denied",
+            ),
+            (
+                r#"launch folder=Some("Kestrel") pid=77"#,
+                "launch folder=[omitted] pid=77",
+            ),
+            (r#"unclosed title="Kestrel"#, "unclosed title=[omitted]"),
+            (
+                "stream{client=Kestrel}: butterpollo: started",
+                "stream{client=[omitted]",
+            ),
+        ] {
+            assert_eq!(own_words(line), left);
         }
     }
 }

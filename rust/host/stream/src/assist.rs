@@ -8,12 +8,17 @@ use crate::{
 };
 use butterpollo_config::config::Config;
 use butterpollo_session::{
-    assist::{self, App, AssistHost, Device, Display, Gpu, Pc, Service, measured::Live},
+    assist::{
+        self, App, AssistHost, Device, Display, Gpu, Pc, Service,
+        measured::Live,
+        proposals::{Refusal, Step},
+    },
     device_overrides,
     log_redact::Redactor,
     mcp_bridge::unix_time_ms,
     session::Role,
     session_history::Entry,
+    state::Client,
 };
 use rubylight_native_api::mcp_ipc::{McpErrorCode, McpIpcError};
 use serde_json::{Map, Value};
@@ -158,12 +163,7 @@ impl AssistHost for Facts {
                 uuid: client.uuid.clone(),
                 name: client.name.clone(),
                 agent: agents.get(&client.uuid).cloned(),
-                settings: client
-                    .extra
-                    .get("config_overrides")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default(),
+                settings: overrides(client),
             })
             .collect()
     }
@@ -219,22 +219,24 @@ impl AssistHost for Facts {
         unix_time_ms()
     }
 
-    fn save_host(&self, values: &[(&'static str, Option<String>)]) -> Result<(), String> {
-        save_config(&self.0, |config| {
-            let next = assist::changed(config, values)
-                .map_err(|error| McpIpcError::new(McpErrorCode::Invalid, format!("{error:#}")))?;
-            Ok((next, ()))
+    fn save_host(&self, steps: &[Step]) -> Result<(), Refusal> {
+        // The save's own error type carries no refusal.
+        let mut refused = None;
+        save_config(&self.0, |config| match assist::stepped(config, steps) {
+            Ok(next) => Ok((next, ())),
+            Err(refusal) => {
+                let error = McpIpcError::new(McpErrorCode::Invalid, refusal.to_string());
+                refused = Some(refusal);
+                Err(error)
+            }
         })
-        .map_err(|error| error.message)?;
-        tracing::info!(settings = ?names(values), "an AI assistant's proposal was applied or undone by the owner");
+        .map_err(|error| refused.unwrap_or(Refusal::Failed(error.message)))?;
+        tracing::info!(settings = ?names(steps), "an AI assistant's proposal was applied or undone by the owner");
         Ok(())
     }
 
-    fn save_device(
-        &self,
-        uuid: &str,
-        values: &[(&'static str, Option<String>)],
-    ) -> Result<(), String> {
+    fn save_device(&self, uuid: &str, steps: &[Step]) -> Result<(), Refusal> {
+        let failed = |error: anyhow::Error| Refusal::Failed(format!("{error:#}"));
         {
             let mut state = self
                 .0
@@ -246,24 +248,34 @@ impl AssistHost for Facts {
                 .clients
                 .iter_mut()
                 .find(|client| client.uuid == uuid)
-                .ok_or("this device is no longer paired")?;
-            for (setting, value) in values {
-                let value = value.clone().map_or(Value::Null, Value::String);
-                device_overrides::set_client_config_override(client, setting, value)
-                    .map_err(|error| format!("{error:#}"))?;
+                .ok_or(Refusal::Gone)?;
+            assist::still_own(&overrides(client), steps)?;
+            for step in steps {
+                let value = step.next.clone().map_or(Value::Null, Value::String);
+                device_overrides::set_client_config_override(client, step.setting, value)
+                    .map_err(failed)?;
             }
-            next.save(&self.0.paired_path)
-                .map_err(|error| format!("{error:#}"))?;
+            next.save(&self.0.paired_path).map_err(failed)?;
             *state = next;
         }
         self.0.notify_webrtc_clients_changed();
-        tracing::info!(device = uuid, settings = ?names(values), "an AI assistant's proposal was applied or undone by the owner");
+        tracing::info!(device = uuid, settings = ?names(steps), "an AI assistant's proposal was applied or undone by the owner");
         Ok(())
     }
 }
 
-fn names(values: &[(&'static str, Option<String>)]) -> Vec<&'static str> {
-    values.iter().map(|(setting, _)| *setting).collect()
+/// A paired device's own settings.
+fn overrides(client: &Client) -> Map<String, Value> {
+    client
+        .extra
+        .get("config_overrides")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn names(steps: &[Step]) -> Vec<&'static str> {
+    steps.iter().map(|step| step.setting).collect()
 }
 
 /// The keys an override map sets; an empty or null value is none of its own.

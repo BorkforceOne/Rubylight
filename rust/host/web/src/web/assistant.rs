@@ -10,11 +10,15 @@ use axum::{
 };
 use butterpollo_session::mcp_bridge::unix_time_ms;
 use butterpollo_stream::{mcp_bridge::active_bridge, state::Shared};
+use rubylight_native_api::mcp_ipc::AgentActionEntry;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub(super) const PATH: &str = "/api/assistant";
 const MAX_BODY: usize = 1024;
+/// How long after an agent's last action a click may still be its own: it can press the
+/// button, give up control and so let the release finish the click.
+const AGENT_CLICK_MS: u64 = 10_000;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -48,9 +52,11 @@ pub(super) async fn handle(h: &Shared, method: Method, body: Bytes) -> Response 
     }
 }
 
-/// Whether an assistant waits for the owner's answer.
-pub(super) fn waiting(h: &Shared) -> bool {
-    active_bridge(h).is_some_and(|bridge| bridge.assist().waiting())
+/// Whether an assistant waits for the owner's answer, and whether one has access.
+pub(super) fn open(h: &Shared) -> (bool, bool) {
+    active_bridge(h).map_or((false, false), |bridge| {
+        (bridge.assist().waiting(), bridge.assist().has_access())
+    })
 }
 
 fn run(h: &Shared, click: Option<Click>) -> Result<Value, String> {
@@ -64,10 +70,15 @@ fn run(h: &Shared, click: Option<Click>) -> Result<Value, String> {
         };
     };
     // An assistant steering the mouse on this PC could click here itself.
-    if matches!(click, Some(Click::Allow { .. } | Click::Apply { .. }))
-        && bridge.hud_snapshot(unix_time_ms()).active
-    {
-        return Err("An AI agent controls this PC right now. Pause it first, then decide.".into());
+    if matches!(click, Some(Click::Allow { .. } | Click::Apply { .. })) {
+        let now = unix_time_ms();
+        let agent = bridge.hud_snapshot(now);
+        // A clock set back makes an entry look new, which only refuses longer.
+        let lately =
+            |entry: &AgentActionEntry| now.saturating_sub(entry.timestamp_ms) < AGENT_CLICK_MS;
+        if agent.active || agent.recent_actions.iter().any(lately) {
+            return Err("An AI agent controls this PC, or did so a moment ago. Pause it, wait ten seconds, then decide.".into());
+        }
     }
     let service = bridge.assist();
     let gone = "This request is no longer open.";
