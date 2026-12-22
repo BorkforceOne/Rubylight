@@ -306,6 +306,7 @@ fn packed_probe_accepts_1080p_at_60_and_120_fps() {
                     capture: String::new(),
                     packed: Some(mode),
                     encoder_options: BTreeMap::new(),
+                    check: None,
                 },
                 &mut Vec::new(),
             );
@@ -344,6 +345,7 @@ fn packed_probe_accepts_sliced_hevc_at_2560x1600() {
                 capture: String::new(),
                 packed: Some(mode),
                 encoder_options: BTreeMap::new(),
+                check: None,
             },
             &mut Vec::new(),
         );
@@ -382,6 +384,7 @@ fn packed_probe_holds_a_bitrate_above_the_driver_ceiling() {
                 capture: String::new(),
                 packed: Some(mode),
                 encoder_options: BTreeMap::new(),
+                check: None,
             },
             &mut Vec::new(),
         );
@@ -392,4 +395,43 @@ fn packed_probe_holds_a_bitrate_above_the_driver_ceiling() {
             Err(error) => panic!("codec {codec}: {error:#}"),
         }
     }
+}
+
+#[test]
+fn a_check_tells_a_refusal_from_a_driver_that_failed() {
+    let refused = Reply::Error {
+        message: "no such mode".into(),
+    };
+    let refused = checked(Ok(refused)).unwrap();
+    assert_eq!(refused, Outcome::Refused("no such mode".into()));
+    let lost = Reply::Lost {
+        message: "reset".into(),
+    };
+    assert!(!checked(Ok(lost)).unwrap().goes_on());
+    let crashed = checked(Err(early_exit(0xC000_0005))).unwrap();
+    assert!(matches!(crashed, Outcome::Broke(_)), "{crashed:?}");
+    assert_eq!(checked(Err(TimedOut.into())).unwrap(), Outcome::Unfinished);
+    // Nothing was tried, so nothing is said about the driver.
+    assert!(checked(Err(Interrupted.into())).is_err());
+    assert!(checked(Err(SessionNotReady::new("nobody").into())).is_err());
+}
+
+#[test]
+fn a_whole_check_fits_into_one_message() {
+    use butterpollo_media_policy::graphics_check::PICTURES;
+    let measured = Measured {
+        backend: "nvenc".into(),
+        adapter: "A".repeat(127),
+        times_us: vec![999_999; PICTURES],
+        sizes: vec![9_999_999; PICTURES],
+        warnings: crate::graphics_check::bounded(vec!["\u{1F600} ".repeat(900); 9]),
+        ..Default::default()
+    };
+    let reply = Reply::Checked {
+        measured: Box::new(measured),
+    };
+    let bytes = serde_json::to_vec(&reply).unwrap();
+    assert!(bytes.len() <= MESSAGE_LIMIT, "{}", bytes.len());
+    let back: Reply = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(back, Reply::Checked { .. }));
 }

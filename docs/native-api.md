@@ -198,6 +198,7 @@ The entries are the host's configured apps (`h.apps`), in console order. The syn
 - `collections`: the names of the Steam collections or Playnite categories the game is in, absent when none. Steam's come from its cloud-storage file, read only: that of the account `loginusers.vdf` marks `MostRecent`, or where it marks none or that account has no file, the one Steam wrote last of any account. When the file can't be read, the last collections it gave stay for two more scans at most; the third failed scan in a row drops them. At most 20 names a game, 100 bytes a name and 1 MiB of JSON for all of a scan's names; the host logs what it cuts. Part of `revision`.
 - `update`: what the game's store still has to download, absent when there is nothing to say. See [Updates of games](#updates-of-games-libraryupdates).
 - `revision` is a hash of the whole response body without `running`, `last_played`, `playtime_minutes` and `update`. Clients refetch when it changes.
+- The answer carries an `ETag` of its exact bytes. A client that sends it back in `If-None-Match` gets 304 and no body while nothing changed, `running`, the play times and `update` included. Older hosts send no `ETag`.
 
 ### Updates of games (`library.updates`)
 

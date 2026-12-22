@@ -17,12 +17,15 @@ pub(super) fn bump_generation() {
 }
 
 /// The console labels the legacy enrollment scopes as session-only. Declining a
-/// pending request is also session-only and has no issuable token scope at all.
-pub(super) const SESSION_ONLY: [&str; 4] = [
+/// pending request and stream tips are also session-only and have no issuable token scope at all.
+pub(super) const SESSION_ONLY: [&str; 7] = [
     "/api/pin",
     "/api/otp",
     "/api/pairing/qr",
     "/api/clients/pending/deny",
+    "/api/advice",
+    "/api/advice/answer",
+    "/api/advice/undo",
 ];
 
 pub(super) fn catalog() -> Vec<auth::Scope> {

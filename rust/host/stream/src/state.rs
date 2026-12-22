@@ -19,6 +19,7 @@ use std::{
 mod auth;
 mod codec_probe;
 mod desktop_sound;
+pub mod graphics_check;
 mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
@@ -225,6 +226,10 @@ pub struct Host {
     pub privacy_curtain: crate::privacy_curtain::PrivacyCurtain,
     /// Ended streams for the console's Sessions page, saved in the profile directory.
     pub session_history: crate::session_history::History,
+    /// What the console suggests from ended streams (`stream_tips`).
+    pub stream_tips: crate::stream_tips::StreamTips,
+    /// The graphics card check somebody started under Help, and its report.
+    pub graphics_check: graphics_check::Check,
     pub confirmations: Mutex<butterpollo_session::remote::Confirmations>,
     pub app_audio: Mutex<Option<Arc<butterpollo_win_io::audio_route::Route>>>,
     /// When the current `app_audio` route first became idle (`strong_count == 1`),
