@@ -238,7 +238,11 @@ Messages: the request (0x5543, 12 bytes) and the meta (0x5549, unreliable, one p
 
 `rust/probes/src/look_probe.rs` is a fake mouse-look game whose response is known exactly.
 Run it on a display an isolated test host captures (`--injected-only`, so only the host's moves
-turn it), and on the same PC stream that display at its own size with nightjar-cli, setting
+turn it). Give that host `mouse_mode = injection`: with the default `auto` it moves the mouse
+through its virtual mouse where that driver is installed, which `--injected-only` ignores, so the
+picture never turns and the model never locks. Without `--injected-only` the virtual mouse counts,
+and so does a real mouse moved during the run. On the same PC stream that display at its own size
+with nightjar-cli, setting
 `NIGHTJAR_CLI_FRAME_WARP=<csv>` (ask for Frame Warp and log the shift each decoded picture gets)
 and `NIGHTJAR_CLI_LOOK=<seed>` (a mouse-look pattern of turns and pauses). The probe's barcode
 ties each logged picture to the input it shows, and `rust/release/frame_warp_accuracy.py --probe
