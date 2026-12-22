@@ -1,6 +1,7 @@
 <script lang="ts">
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
+  import Panel from '../Panel.svelte';
   import type { Role, StreamSession } from '../../lib/api';
   import { duration } from '../../lib/format';
 
@@ -22,8 +23,7 @@
   };
 </script>
 
-<section aria-labelledby="other-connections">
-  <h3 id="other-connections">Other connections</h3>
+<Panel title="Other connections" flush>
   <ul>
     {#each sessions as session, index (`${session.uuid}:${session.role}:${index}`)}
       <li>
@@ -51,23 +51,9 @@
       </li>
     {/each}
   </ul>
-</section>
+</Panel>
 
 <style>
-  section {
-    border-top: 1px solid var(--line);
-    padding: var(--space-3) var(--space-5) var(--space-2);
-  }
-  @media (max-width: 520px) {
-    section {
-      padding: var(--space-3) var(--space-4) var(--space-2);
-    }
-  }
-  h3 {
-    font-size: var(--text-sm);
-    color: var(--muted);
-    font-weight: var(--weight-medium);
-  }
   ul {
     margin: 0;
     padding: 0;
@@ -81,8 +67,7 @@
       'detail action';
     align-items: center;
     gap: 2px var(--space-3);
-    padding: var(--space-2) 0;
-    font-size: var(--text-sm);
+    padding: var(--space-3) var(--inset);
   }
   li + li {
     border-top: 1px solid var(--line);

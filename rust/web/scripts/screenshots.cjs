@@ -4,7 +4,8 @@
 // SHOT_PAGES=/,/devices picks pages (/design.html is the component gallery);
 // SHOT_FULL=1 captures the full page on desktop too (phones always are).
 // SHOT_CLICK=Select,"Select all" clicks those buttons, in order, before each shot.
-// SHOT_OPEN="Per device" then opens the folds whose summary holds that text.
+// SHOT_OPEN="Per device" then opens the folds whose summary holds that text; SHOT_OPEN=all opens every fold.
+// SHOT_CHECK=1 also prints, per picture, sideways scrolling, cut text, targets under 44 px and controls without a name.
 // SHOT_KEYS=Control+k presses those keys, in order, after the clicks; SHOT_TYPE=text then types it
 // (Control+k and SHOT_TYPE=po show the quick switcher with results).
 // SHOT_AUTH=signed-out shows the sign-in page, SHOT_AUTH=setup first-run setup
@@ -17,18 +18,30 @@
 // Each gives Skybound a last-played time and the home art as its cover. SHOT_WAIT=ms waits before each shot.
 // For matched live sessions, SHOT_COVER=/path/to/local.png overrides the fixture's cover.
 // SHOT_GAME, SHOT_DEVICE and SHOT_HOST set the game, streaming device and PC names.
+// SHOT_ART=1 gives most games their own demo cover (client/app/src/debug/assets/demo/art); the rest keep a generated one.
 // SHOT_STREAM shows the play and guest pages (SHOT_PAGES=/play/ or /guest/#<32 hex digits>) against a fake
 // host (scripts/fake-stream.cjs lists the states); SHOT_PAD=xbox, playstation or nintendo holds that pad,
 // and SHOT_HOLD=Escape holds a key for the second that opens the play dock, after the clicks.
+// SHOT_DESKTOP=live,files shows the browser desktop (/work/) against its own fake host, one picture for each
+// state (scripts/fake-work.cjs lists them). SHOT_PAGES is not used then.
 // SHOT_SETTLE=ms waits once more right before the shot (the stats capsule's second look).
 // SHOT_CLIPS sets the Clips page (SHOT_PAGES=/clips): full (saved clips, replay armed), empty, near-full (quota),
 // recording, off (Instant replay turned off) or pyrowave (a PyroWave stream cannot be clipped).
+// SHOT_WORK sets Workstations (SHOT_PAGES=/workstations): setup (guided setup, with a repair waiting), ready, or live
+// (a session with a controller, a viewer and measurements).
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming) gives the live stage a Stream Doctor finding; SHOT_RELAY=on or off fills
 // the away wake relay panel (SHOT_PAGES=/settings/network).
+// SHOT_SET="PC name=Den;Stream audio=off" edits labelled controls first (text, a menu's words, on or off), before SHOT_CLICK.
+// SHOT_FAIL=/api/tokens,/api/config answers those with an error, SHOT_HANG=... never answers them, and
+// SHOT_DOWN=1 stops the host once the page is up (reconnecting), SHOT_DOWN=start before it (cannot connect).
+// SHOT_LOGS=1 fills the log and its findings, SHOT_TOKENS=1 or many the API tokens, SHOT_UPDATE=1 offers a release,
+// SHOT_BROWSERS=many signs in more browsers, SHOT_NVIDIA=missing, download, ready or failed is an NVIDIA PC,
+// SHOT_MEDIA=contrast, forced or still emulates more contrast, forced colours or reduced motion.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 const fs = require('node:fs');
 const fakeStream = require('./fake-stream.cjs');
+const fakeWork = require('./fake-work.cjs');
 
 const out = path.resolve(process.argv[2] || 'shots');
 const label = process.argv[3] || 'shot';
@@ -36,9 +49,13 @@ const cover = process.env.SHOT_COVER ? path.resolve(process.env.SHOT_COVER) : pa
 if (process.env.SHOT_COVER && (!/\.(?:jpe?g|png|webp)$/i.test(cover) || !fs.existsSync(cover))) {
   throw new Error('SHOT_COVER must point to a local JPEG, PNG or WebP file.');
 }
+const art = process.env.SHOT_ART
+  ? { desktop: 1, 'steam-620': 10, frostline: 16, tidebreaker: 30, hollow: 18, courier: 24, jade: 20 }
+  : {};
+const artFile = uuid => path.join(__dirname, '..', '..', '..', 'client', 'app', 'src', 'debug', 'assets', 'demo', 'art', `${art[uuid]}.jpg`);
 const auth = process.env.SHOT_AUTH || '';
 if (auth && !['signed-out', 'setup'].includes(auth)) throw new Error(`SHOT_AUTH is signed-out or setup, not ${auth}`);
-const pages = (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setup' }[auth] || '/,/devices,/settings,/help').split(',');
+const pages = process.env.SHOT_DESKTOP ? process.env.SHOT_DESKTOP.split(',').map(fakeWork.address) : (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setup' }[auth] || '/,/devices,/settings,/help').split(',');
 // SHOT_THEMES=dark picks themes; SHOT_FORMS=360,768,1440 picks viewport widths instead of desktop and phone
 // (a width under 900 px is shot as a full page, like the phone).
 const themes = (process.env.SHOT_THEMES || 'light,dark').split(',');
@@ -57,6 +74,22 @@ const metadata = {
   gpus: [{ name: 'AMD Radeon RX 7900 XT', vendor: 0x1002, dedicated_memory: 20 << 30, luid: [1, 0], pnp_id: null }],
   virtual_display: { capable: true, ready: true }, audio_enabled: true, features: {},
 };
+/** The USB/IP driver check: healthy, or `SHOT_USB=repair` with something to put right. */
+function usbDoctor(state) {
+  const repair = state === 'repair';
+  return {
+    status: repair ? 'needs_repair' : 'healthy',
+    summary: repair ? '1 USB/IP issue found.' : 'USB/IP driver and virtual hub are healthy.',
+    can_repair: repair, repair_blocked_reason: null,
+    findings: [repair
+      ? { code: 'legacy_vhci_leftovers', severity: 'error', title: 'Stale legacy USB/IP filter or service detected', detail: 'Found legacy USB/IP leftovers (usbip_vhci (service)).', fixable: true }
+      : { code: 'healthy', severity: 'ok', title: 'USB/IP driver stack is healthy', detail: 'usbip-win2 (0.9.8.1) is ready.', fixable: false }],
+    plan: { clean_legacy_leftovers: repair, enable_ude_service: false, restart_vhci_devnode: false, run_installer: false },
+    probe: { installed_version: '0.9.8.1', expected_version: '0.9.8.1', client_exe_present: true, client_exe_path: 'C:\\Program Files\\USBip\\usbip.exe',
+      ude_service: { present: true, running: true, state: 'running' }, legacy_vhci_leftovers: repair ? ['usbip_vhci (service)'] : [], vhci_devnodes: [] },
+  };
+}
+
 const replies = {
   '/api/auth/status': {
     status: true, credentials_configured: auth !== 'setup', authenticated: !auth,
@@ -132,6 +165,7 @@ const replies = {
     { path: '/api/clients/list', methods: ['GET'] }, { path: '/api/logs/tail', methods: ['GET'] },
   ] },
   '/api/usb': { status: true, devices: [] },
+  '/api/usb/doctor': { status: true, diagnosis: usbDoctor(process.env.SHOT_USB) },
   '/api/webhooks': { status: true, max: 8, error: null,
     events: ['pairing.paired', 'pairing.unpaired', 'app.started', 'app.stopped', 'session.started', 'session.ended'],
     hooks: [{ url: 'https://home.example/hooks/rubylight', events: ['app.started', 'app.stopped'],
@@ -252,6 +286,7 @@ if (home || sessionsState === 'live') {
   const skybound = replies['/api/apps'].apps.find(app => app.uuid === 'steam-620');
   Object.assign(skybound, { 'image-path': 'covers/skybound.png', 'last-played': Math.floor(Date.now() / 1000) - 2 * 86400 });
 }
+for (const app of replies['/api/apps'].apps) if (art[app.uuid]) app['image-path'] = `covers/${app.uuid}.jpg`;
 if (home.startsWith('fresh') || home === 'paired-now') {
   Object.assign(metadata, { paired_devices: 0, enable_pairing: home !== 'fresh-off' });
   replies['/api/clients/list'] = { clients: [] };
@@ -271,6 +306,70 @@ if (replies['/api/config'].mcp_computer_use_enabled) {
     active: false, paused: false, awaiting_approval: false, killed: false,
     hotkey: 'Ctrl+Alt+Esc', takeover_hotkey_registered: true, cooldown_remaining_ms: 0, recent_actions: [],
   };
+}
+const work = process.env.SHOT_WORK || '';
+if (work && !['setup', 'ready', 'live'].includes(work)) throw new Error(`SHOT_WORK is setup, ready or live, not ${work}`);
+if (work) {
+  const status = replies['/api/workstations'];
+  const done = work !== 'setup';
+  const minutes = count => Date.now() - count * 60_000;
+  Object.assign(status, {
+    enabled: done,
+    setup_state: done ? 'ready' : 'unconfigured',
+    capabilities: { security_key: true, wheel_input: true, pen_input: false, clipboard_image: true, files_download: true,
+      multi_app: true, microphone: false, desktop_presentation: false },
+    provisioning: { enabled: done, port: 55421, playback: done, microphone: false, presentation_default: 'apps',
+      applications: [{ id: 1, name: 'Visual Studio Code', path: 'C:\\Program Files\\VS Code\\Code.exe' },
+        { id: 2, name: 'Blender', path: 'C:\\Program Files\\Blender Foundation\\Blender\\blender.exe' }],
+      shared_folders: [{ id: 1, name: 'Projects', path: 'C:\\Users\\Alex\\Projects', read_only: true }] },
+    checks: [
+      { id: 'windows', state: 'pass', title: 'Windows Pro/Enterprise', detail: 'Windows 11 Pro, build 26100.' },
+      { id: 'console', state: 'pass', title: 'Local sign-in', detail: 'Rubylight is running in the active physical session.' },
+      done ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled.' }
+        : { id: 'provider', state: 'blocked', title: 'Child sessions', detail: 'Windows child sessions are disabled.',
+          repair: { id: 'enable_child_sessions', label: 'Enable child sessions', summary: 'Enables native Windows child-session support.',
+            requires_elevation: true, requires_sign_out: true, automated: true } },
+      { id: 'rdp', state: 'pass', title: 'Loopback RDP', detail: 'Local TermService listener passed checks.' },
+      { id: 'encoder', state: 'pass', title: 'Hardware encoder', detail: 'AMD AMF passed the host codec probe.' },
+      { id: 'playback', state: done ? 'pass' : 'pending', title: 'Audio routes', detail: 'Dedicated virtual output ready for verification.' },
+      { id: 'clipboard', state: done ? 'pass' : 'pending', title: 'Clipboard privacy', detail: 'Checks that clipboard history and cloud sync are off.' },
+    ],
+  });
+  if (done) {
+    const none = status.access.devices[0].grant;
+    status.access.idle_policy = { mode: 'idle_timeout', timeout_minutes: 30, disconnect_on_lock: true };
+    status.access.devices = [
+      { id: 'a'.repeat(64), name: 'Work laptop', enabled: true, grant: { ...none, view: true, control: true, clipboard_read: true, files_read: true, require_approval: true } },
+      { id: 'b'.repeat(64), name: 'Pixel 9', enabled: true, grant: { ...none, view: true, wan: true } },
+      { id: 'c'.repeat(64), name: 'Living room TV', enabled: true, grant: none },
+    ];
+    status.access.activity = [
+      { at_ms: minutes(4), kind: 'started', device: 'Work laptop', path: 'lan' },
+      { at_ms: minutes(26), kind: 'viewer_joined', device: 'Pixel 9', path: 'wan' },
+      { at_ms: minutes(90), kind: 'declined', device: 'Pixel 9', path: 'wan' },
+    ];
+  }
+  if (work === 'live') {
+    status.session = {
+      generation: 7, phase: 'active', started_at_ms: minutes(42), presentation: 'apps', presentation_label: 'Visual Studio Code and Blender',
+      controller: { id: 'v1', name: 'Work laptop', role: 'controller', path: 'lan', connected_at_ms: minutes(41) },
+      viewers: [{ id: 'v2', name: 'Pixel 9', role: 'viewer', path: 'wan', presentation: 'single_app', presentation_label: 'Blender' }],
+      affected_apps: ['Code.exe', 'blender.exe'],
+      telemetry: {
+        cpu: { value: 24, unit: '%', scope: 'workstation session', limit: 60 }, gpu: { value: 18, unit: '%', scope: 'workstation encoder' },
+        vram: { value: 1.4, unit: 'GiB', scope: 'workstation surfaces' }, ram: { value: 2048, unit: 'MiB', scope: 'workstation processes' },
+        bandwidth: { value: 18.5, unit: 'Mbps', scope: 'workstation stream', limit: 40 },
+        throttled: true, throttle_reason: 'Local game active on physical display',
+      },
+    };
+    status.processes = [
+      { pid: 4120, name: 'Code.exe', title: 'main.rs - Visual Studio Code', start_time_ms: minutes(41), cpu_percent: 6.2, memory_mib: 812 },
+      { pid: 5532, name: 'blender.exe', title: 'Blender', start_time_ms: minutes(20), cpu_percent: 12.8, memory_mib: 1480 },
+      { pid: 960, name: 'explorer.exe', start_time_ms: minutes(42), cpu_percent: 0.3, memory_mib: 96, protected: true },
+    ];
+    status.displays = [{ id: 'd1', label: 'Workstation display', width: 2560, height: 1440, refresh_hz: 60, scale_percent: 125, orientation: 'landscape', primary: true, virtual: true }];
+    status.peripherals = [{ id: 'p1', kind: 'playback', label: 'Workstation speakers', device_id: 'a'.repeat(64), device_name: 'Work laptop', active: true, direction: 'output' }];
+  }
 }
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming): the last 30 seconds had late pictures, as Stream Doctor reports them.
 if (process.env.SHOT_DOCTOR === 'late') {
@@ -312,6 +411,45 @@ replies['/api/session-guests/invites'] = {
   max_links: 8,
   default_seconds: 86400,
 };
+// States of the Settings, Logs and API tokens pages.
+{
+  const now = Math.floor(Date.now() / 1000);
+  const browser = (id, device_label, remote_address, seen, current = false) => ({ id, current, username: 'alex', created_at: now - 9 * 86400,
+    expires_at: now + 7200, refresh_expires_at: now + 6 * 86400, last_seen: now - seen, remember_me: true, user_agent: '', remote_address, device_label });
+  replies['/api/auth/sessions'] = { sessions: [browser('s1', 'Chrome on Windows', '192.168.1.20', 5, true), browser('s2', 'Safari on iPhone', '192.168.1.31', 7200),
+    ...(process.env.SHOT_BROWSERS === 'many' ? Array.from({ length: 7 }, (_, i) => browser(`m${i}`, `Firefox on ${['Linux', 'Android', 'macOS'][i % 3]}`, `2001:db8:85a3::8a2e:370:73${i}4`, 86400 * (i + 1))) : [])] };
+  replies['/api/internet-play'] = { enabled: true, portMapping: true, mapping: { enabled: true, method: 'UPnP', externalIpv4: '203.0.113.24',
+    mapped: [{ protocol: 'UDP', port: 47998 }, { protocol: 'TCP', port: 47984 }], failed: [{ protocol: 'UDP', port: 48010, reason: 'The router gave this port to another device.' }],
+    error: null, ipv6Method: null, ipv6Pinholes: 0, ipv6Error: null }, externalIp: '203.0.113.24',
+    rendezvous: { public: [], nat: 'cone', stunError: null, devices: 2, published: 2, dhtError: null, paths: [{ device: 'Pixel 9', peer: '198.51.100.7:40112', connected: true }], pathErrors: [] },
+    notes: [] };
+  const scope = (path, ...methods) => ({ path, methods });
+  const tokens = [['Home automation', 40, [scope('/api/session/status', 'GET')]], ['Backup script', 12, [scope('/api/apps', 'GET', 'POST'), scope('/api/clients/list', 'GET'), scope('/api/logs/tail', 'GET')]]];
+  replies['/api/tokens'] = { tokens: !process.env.SHOT_TOKENS ? [] : Array.from({ length: process.env.SHOT_TOKENS === 'many' ? 14 : 1 }, (_, i) => ({
+    hash: (i * 7919 + 4096).toString(16).padStart(6, '0').repeat(10).slice(0, 64), username: 'alex', created_at: now - (i + 1) * 5 * 86400, scopes: tokens[(i + 1) % 2][2] })) };
+  if (process.env.SHOT_LOGS) {
+    const said = [['INFO', 'butterpollo::rtsp: SETUP video port=47998 client=pixel-9'], ['INFO', 'butterpollo::video: encoder=av1_amf 2400x1080@120 bitrate=50000 kbps'],
+      ['DEBUG', 'butterpollo::capture: frame age 0.8 ms, 120 fps'], ['WARN', 'butterpollo::audio: default output changed to "Speakers (Realtek Audio)", reopening the capture stream for this session'],
+      ['INFO', 'butterpollo::input: gamepad 0 connected type=xbox'], ['ERROR', 'butterpollo::video::amf: SubmitInput failed: AMF_INPUT_FULL (12) after 3 tries; the frame was dropped']];
+    const log = Array.from({ length: 220 }, (_, i) => `${new Date(Date.now() - (220 - i) * 1700).toISOString()} ${said[i % 13 === 7 ? 3 : i % 41 === 30 ? 5 : [0, 1, 2, 4][i % 4]].map((word, at) => at ? word : word.padStart(5)).join(' ')}`).join('\n') + '\n';
+    replies['/api/logs/tail'] = { status: true, offset: Buffer.byteLength(log), size: Buffer.byteLength(log), text: log, reset: false };
+    replies['/api/logs/analysis'].findings = [{ id: 'amf-full', category: 'encoder', level: 'error', title: 'The encoder fell behind', explanation: 'The graphics card could not encode every frame in time, so some were dropped.',
+      fix: 'Lower the resolution or frame rate, or choose the Speed quality preset.', link: 'https://github.com/RamazanKara/Rubylight', setting: 'amd_quality', count: 5,
+      first_seen: new Date(Date.now() - 340_000).toISOString(), last_seen: new Date(Date.now() - 52_000).toISOString(), sample: said[5][1] }];
+  }
+  if (process.env.SHOT_UPDATE) Object.assign(replies['/api/updates'], { checked_at: now - 900, next_check_at: now + 2700, update_available: true, latest_version: '3.0.0',
+    update_check_interval: 3600, releases: [{ tag_name: 'v3.0.0', name: 'Rubylight 3.0', body: 'A new console.', html_url: 'https://github.com/RamazanKara/Rubylight/releases', prerelease: false, published_at: '2026-10-28T10:00:00Z' }] });
+  const nvidia = process.env.SHOT_NVIDIA;
+  if (nvidia) {
+    metadata.gpus = [{ name: 'NVIDIA GeForce RTX 5080', vendor: 0x10de, dedicated_memory: 16 << 30, luid: [1, 0], pnp_id: null }];
+    replies['/api/nvidia-component'] = { state: nvidia, done: 88e6, total: 21e7, error: nvidia === 'failed' ? 'The download stopped: the connection was closed.' : null, installed: nvidia === 'ready', outdated: false, nvidia_gpu: true };
+    metadata.nvidia_enhancements = { component: replies['/api/nvidia-component'], rtx_hdr: nvidia === 'ready', rtx_video: false, errors: { rtx_video: 'The driver is too old for it.' } };
+  }
+}
+/** Whether the fake host answers. */
+let down = false;
+const listed = (name, pathname) => (process.env[name] || '').split(',').includes(pathname);
+
 /** Answers that change while a page is open. */
 // Home polls the co-op sessions alone.
 replies['/api/coop/sessions'] = { sessions: replies['/api/coop'].sessions };
@@ -413,6 +551,38 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
   if (stream.uuid === phone.uuid) stream.device_name = phone.name;
 }
 
+/** SHOT_CHECK: what a picture hides. Runs in the page; one line per fault. */
+function layoutFaults() {
+  const found = [];
+  const named = el => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${[...el.classList].filter(c => !c.startsWith('svelte-')).join('.')} "${(el.getAttribute('aria-label') || el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 50)}"`;
+  const wide = document.documentElement.scrollWidth - innerWidth;
+  if (wide > 0) found.push(`page scrolls sideways by ${wide}px`);
+  const shown = el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('.visually-hidden, [inert]');
+  for (const el of document.querySelectorAll('body *')) {
+    if (el instanceof SVGElement || !shown(el)) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) continue;
+    const style = getComputedStyle(el);
+    const scroller = el.parentElement?.closest('*') && (() => {
+      for (let up = el.parentElement; up; up = up.parentElement) if (/auto|scroll|hidden|clip/.test(getComputedStyle(up).overflowX)) return up;
+      return null;
+    })();
+    if (!scroller && (box.right > innerWidth + 1 || box.left < -1)) found.push(`off the page: ${named(el)}`);
+    const text = [...el.childNodes].some(node => node.nodeType === 3 && node.data.trim());
+    if (text && el.scrollWidth > el.clientWidth + 1 && /hidden|clip/.test(style.overflowX)) found.push(`cut text: ${named(el)}`);
+    if (el.matches('a[href], button, input, select, textarea, summary, [role=button], [role=tab], [role=switch]')) {
+      const label = el.matches('input') ? el.closest('label') : null;
+      const hit = label ? label.getBoundingClientRect() : box;
+      const inline = el.matches('a') && style.display === 'inline';
+      const spread = getComputedStyle(el, '::after');
+      const grown = spread.position === 'absolute' ? { height: parseFloat(spread.height) || 0, width: parseFloat(spread.width) || 0 } : { height: 0, width: 0 };
+      if (!inline && (Math.max(hit.height, grown.height) < 43.5 || Math.max(hit.width, grown.width) < 43.5)) found.push(`small target ${Math.round(hit.width)}x${Math.round(hit.height)}: ${named(el)}`);
+      if (!(el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.innerText?.trim() || el.labels?.length || el.title || el.getAttribute('placeholder'))) found.push(`no name: ${named(el)}`);
+    }
+  }
+  return [...new Set(found)];
+}
+
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const { createServer } = await import('vite');
@@ -422,36 +592,72 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
   await server.listen();
   const base = `http://127.0.0.1:${server.httpServer.address().port}`;
   const browser = await chromium.launch({ headless: true,
+    // Nobody clicks in the fake desktop, so its sound may start by itself.
+    ...(process.env.SHOT_DESKTOP ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {}),
     ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
     for (const [form, viewport] of Object.entries(forms)) {
       for (const theme of themes) {
-        const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}) });
+        const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}),
+          ...(process.env.SHOT_DESKTOP && viewport.width < 900 ? { hasTouch: true, isMobile: true } : {}),
+          ...({ contrast: { contrast: 'more' }, forced: { forcedColors: 'active' }, still: { reducedMotion: 'reduce' } }[process.env.SHOT_MEDIA] || {}) });
+        page.setDefaultTimeout(8000);
         await page.route('**/*', async route => {
           const url = new URL(route.request().url());
           if (url.origin !== base) return route.abort();
           if (!url.pathname.startsWith('/api/')) return route.continue();
+          if (down) return route.abort();
+          if (listed('SHOT_HANG', url.pathname)) return undefined;
+          if (listed('SHOT_FAIL', url.pathname)) return route.fulfill({ status: 500, json: { status: false, error: 'The host could not read its state file.' } });
           if (route.request().method() === 'POST' && url.pathname === '/api/pairing/qr') {
             return route.fulfill({ json: { status: true, codes: [{ address: metadata.pc_address, svg: sampleQr(), uri: 'rubylight://pair?fixture' }],
               name: metadata.host_name, expires_in_seconds: 180 } });
           }
           if (route.request().method() !== 'GET') return route.fulfill({ json: { status: true } });
+          const owner = url.pathname.match(/^\/api\/apps\/([^/]+)\/cover$/)?.[1];
+          if (art[owner] && !process.env.SHOT_COVER) return route.fulfill({ path: artFile(owner) });
           if ((home || sessionsState === 'live') && url.pathname === '/api/apps/steam-620/cover') {
             return route.fulfill({ path: cover });
           }
           return route.fulfill({ json: dynamic(url.pathname) ?? replies[url.pathname] ?? { status: true, available: false, enabled: false } });
         });
         if (process.env.SHOT_STREAM) await page.addInitScript(fakeStream.install, { state: process.env.SHOT_STREAM, pad: process.env.SHOT_PAD || '', stress });
+        if (process.env.SHOT_DESKTOP) await page.addInitScript(fakeWork.install, { stress });
         for (const where of pages) {
           clientLists = 0;
+          down = process.env.SHOT_DOWN === 'start';
           await page.goto(base + where);
-          await page.waitForLoadState('networkidle');
+          if (process.env.SHOT_HANG) await page.waitForTimeout(1500);
+          else await page.waitForLoadState('networkidle');
+          if (process.env.SHOT_DESKTOP) {
+            await page.waitForFunction(() => document.documentElement.dataset.shot);
+            const shot = await page.evaluate(() => document.documentElement.dataset.shot);
+            if (shot !== 'ready') throw new Error(shot);
+          }
           await page.waitForTimeout(Number(process.env.SHOT_WAIT || 300));
+          for (const edit of (process.env.SHOT_SET || '').split(';').filter(Boolean)) {
+            const [, control, to] = edit.match(/^([^=]*)=(.*)$/s);
+            const field = page.locator('main').getByLabel(control, { exact: true }).first();
+            const kind = await field.evaluate(el => el.tagName === 'SELECT' ? 'menu' : el.type === 'checkbox' || el.getAttribute('role') === 'switch' ? 'switch' : 'text');
+            if (kind === 'menu') await field.selectOption({ label: to });
+            else if (kind === 'switch') await field.setChecked(to === 'on', { force: true });
+            else await field.fill(to);
+          }
+          if (process.env.SHOT_DOWN && !down) {
+            down = true;
+            await page.locator('.reconnecting').waitFor({ timeout: 20_000 });
+            await page.waitForTimeout(300);
+          }
           for (const button of (process.env.SHOT_CLICK || '').split(',').filter(Boolean)) {
             await page.getByRole('button', { name: button, exact: true }).first().click();
             await page.waitForTimeout(300);
           }
-          for (const fold of (process.env.SHOT_OPEN || '').split(',').filter(Boolean)) {
+          // Folds inside folds open on the next round.
+          for (let round = 0; process.env.SHOT_OPEN === 'all' && round < 3; round++) {
+            await page.evaluate(() => document.querySelectorAll('main details:not([open]) > summary').forEach(summary => summary.click()));
+            await page.waitForTimeout(300);
+          }
+          for (const fold of (process.env.SHOT_OPEN === 'all' ? '' : process.env.SHOT_OPEN || '').split(',').filter(Boolean)) {
             await page.locator('summary', { hasText: fold }).first().click();
             await page.waitForTimeout(300);
           }
@@ -472,9 +678,20 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
           // SHOT_SCROLL=<selector> brings that element to the top of a desktop shot.
           if (process.env.SHOT_SCROLL) await page.locator(process.env.SHOT_SCROLL).first().evaluate(el => el.scrollIntoView({ block: "start" }));
           if (process.env.SHOT_SETTLE) await page.waitForTimeout(Number(process.env.SHOT_SETTLE));
-          const name = where === '/' ? 'home' : where.slice(1).replace(/[?#].*$/, '').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
+          const desk = where.match(/^\/work\/\?shot=(.+)$/)?.[1];
+          const name = desk ? `work-${desk}` : where === '/' ? 'home' : where.slice(1).replace(/#.*$/, '').replace(/[?=&%]+/g, '-').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
           const file = path.join(out, `${label}-${name}-${theme}-${form}.png`);
-          await page.screenshot({ path: file, fullPage: viewport.width < 900 || !!process.env.SHOT_FULL });
+          // The live desktop is a window's size on every form: it has nothing to scroll.
+          const full = desk ? !(await page.locator('video').count()) : viewport.width < 900 || !!process.env.SHOT_FULL;
+          // A window as tall as the page, so what sticks to its bottom edge (the tab bar, a save bar) lands there.
+          if (full) {
+            const height = await page.evaluate(() => document.documentElement.scrollHeight);
+            await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, height) });
+            await page.waitForTimeout(150);
+          }
+          await page.screenshot({ path: file });
+          if (process.env.SHOT_CHECK) for (const line of await page.evaluate(layoutFaults)) console.log(`  ${name} ${theme} ${form}: ${line}`);
+          if (full) await page.setViewportSize(viewport);
           console.log(file);
         }
         await page.close();

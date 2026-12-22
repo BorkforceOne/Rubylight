@@ -9,7 +9,7 @@
 
   let { analysis }: { analysis: LogAnalysis } = $props();
 
-  /** The setting a fix names, as All settings shows it; a key the console doesn't describe gets no link. */
+  /** The setting a fix names, as Settings shows it; a key the console doesn't describe gets no link. */
   const settingOf = (key: string | null | undefined) => (key ? schema.settings.find((setting) => setting.key === key) : undefined);
 
   const categories = { encoder: 'Encoder', capture: 'Capture', network: 'Network', driver: 'Driver' } as const;
@@ -75,6 +75,6 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    margin-top: var(--space-1);
+    min-height: var(--control-height);
   }
 </style>

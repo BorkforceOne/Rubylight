@@ -1,8 +1,8 @@
 <script lang="ts">
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
   import WorkSection from './WorkSection.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { formatActivityTime, type WorkstationProcess } from '../../lib/workstations';
 
   let {
@@ -23,6 +23,12 @@
   const count = $derived(processes.length);
   const canTerminate = $derived(generation !== null && !disabled);
 
+  function usage(proc: WorkstationProcess): string {
+    const cpu = proc.cpu_percent == null ? '' : ` · ${proc.cpu_percent.toFixed(1)}% CPU`;
+    const memory = proc.memory_mib == null ? '' : ` · ${Math.round(proc.memory_mib)} MiB`;
+    return cpu + memory;
+  }
+
   async function confirmTerminate() {
     const proc = pending;
     if (!proc) return;
@@ -33,70 +39,43 @@
 
 <WorkSection title="Workstation processes" meta={count ? `${count} ${count === 1 ? 'process' : 'processes'}` : 'None running'}>
   <p class="intro">
-    Lists only processes inside the active workstation session. Termination checks session ownership, process ID and start time before acting.
+    Only programs running in the workstation. What runs on this PC’s own desktop is not listed.
   </p>
 
   {#if count === 0}
     <p class="empty">No user processes are currently reported in the workstation session.</p>
   {:else}
-    <div class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Process</th>
-            <th>PID</th>
-            <th>Resources</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each processes as proc (`${proc.pid}-${proc.start_time_ms}`)}
-            {@const started = formatActivityTime(proc.start_time_ms)}
-            <tr>
-              <td>
-                <div class="proc-name">
-                  <strong>{proc.name}</strong>
-                  {#if proc.protected}<Badge tone="neutral">Protected</Badge>{/if}
-                </div>
-                {#if proc.title}<div class="proc-title">{proc.title}</div>{/if}
-                <div class="proc-started">Started {started.label}</div>
-              </td>
-              <td class="num">{proc.pid}</td>
-              <td class="num">
-                {#if proc.cpu_percent !== null && proc.cpu_percent !== undefined}
-                  {proc.cpu_percent.toFixed(1)}% CPU
-                {/if}
-                {#if proc.memory_mib !== null && proc.memory_mib !== undefined}
-                  {#if proc.cpu_percent !== null && proc.cpu_percent !== undefined} · {/if}
-                  {Math.round(proc.memory_mib)} MiB
-                {/if}
-                {#if (proc.cpu_percent === null || proc.cpu_percent === undefined) && (proc.memory_mib === null || proc.memory_mib === undefined)}
-                  –
-                {/if}
-              </td>
-              <td>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={!canTerminate || proc.protected || terminatingPid !== null}
-                  busy={terminatingPid === proc.pid}
-                  onclick={() => (pending = proc)}
-                >
-                  Terminate
-                </Button>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <ul class="items" {@attach keepRowFocus}>
+      {#each processes as proc (`${proc.pid}-${proc.start_time_ms}`)}
+        <li>
+          <div class="info">
+            <p class="name"><strong>{proc.name}</strong>{proc.title ? ` · ${proc.title}` : ''}</p>
+            <p class="meta num">PID {proc.pid}{usage(proc)} · Started {formatActivityTime(proc.start_time_ms).label}</p>
+          </div>
+          <!-- Windows' own processes keep the session alive, so they get no button. -->
+          {#if proc.protected}
+            <span class="meta">Protected</span>
+          {:else}
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={!canTerminate || terminatingPid !== null}
+              busy={terminatingPid === proc.pid}
+              onclick={() => (pending = proc)}
+            >
+              Terminate<span class="visually-hidden"> {proc.name}</span>
+            </Button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   {/if}
 </WorkSection>
 
 <Dialog
   open={pending !== null}
   title={pending ? `Terminate ${pending.name}?` : ''}
-  description="Ending a process immediately can lose unsaved changes in that application. Rubylight verifies the workstation session, PID and start time before terminating."
+  description="Ending a process immediately can lose unsaved changes in that application."
   dismissible={terminatingPid === null}
   onclose={() => { if (terminatingPid === null) pending = null; }}
 >
@@ -134,24 +113,31 @@
     font-size: var(--text-sm);
     color: var(--muted);
   }
-  .table-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+  .items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
   }
-  .proc-name {
+  li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding-block: var(--space-3);
+    font-size: var(--text-sm);
   }
-  .proc-title {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+  li + li {
+    border-top: 1px solid var(--line);
   }
-  .proc-started {
-    font-size: var(--text-xs);
+  .info {
+    display: grid;
+    flex: 1 1 260px;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .meta {
     color: var(--muted);
   }
 </style>

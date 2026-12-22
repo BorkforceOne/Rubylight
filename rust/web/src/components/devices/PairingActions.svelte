@@ -169,7 +169,7 @@
     min-width: 0;
   }
   .actions :global(.button) {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 52px;
     padding-inline: var(--space-3);
   }
@@ -192,7 +192,6 @@
     font-family: var(--font);
     font-size: var(--text-md);
     font-weight: var(--weight-regular);
-    letter-spacing: var(--tracking-label);
   }
   .compact .pin {
     width: 8rem;

@@ -1,109 +1,113 @@
 <script lang="ts">
-  // A local illustration accompanies sign-in and setup. Connection failures keep
-  // the message and retry action together in one column.
+  // The pages before the console: sign in, first setup, no connection, an invite. One column of words, and
+  // with `art` the product's own stone beside it where there is room.
   import type { Snippet } from 'svelte';
   import BrandMark from './BrandMark.svelte';
+  import { brandStone } from './library/cover-generator';
 
-  let { children, illustration, footer }: { children: Snippet; illustration?: Snippet; footer?: Snippet } = $props();
+  let { children, art = false, nested = false }: {
+    children: Snippet;
+    art?: boolean;
+    /** Inside a page that has its own <main> (an invite). */
+    nested?: boolean;
+  } = $props();
+  const stone = brandStone();
 </script>
 
-<main class="auth">
-  <div class="layout" class:illustrated={illustration !== undefined}>
-    <div class="brand"><BrandMark /><span>Rubylight</span></div>
-    {#if illustration}<div class="art">{@render illustration()}</div>{/if}
-    <div class="column">
-      {@render children()}
-      {#if footer}<div class="footer">{@render footer()}</div>{/if}
-    </div>
-  </div>
-</main>
+<svelte:element this={nested ? 'div' : 'main'} class="auth" class:split={art}>
+  {#if art}<img class="art" src={stone} alt="" draggable="false" />{/if}
+  <div class="brand"><BrandMark /><span>Rubylight</span></div>
+  <div class="column">{@render children()}</div>
+</svelte:element>
 
 <style>
   .auth {
+    display: grid;
+    grid-template-columns: minmax(0, 380px);
+    align-content: center;
+    justify-content: center;
+    gap: var(--space-6);
     min-height: 100vh;
     min-height: 100dvh;
-    display: grid;
-    place-items: center;
-    padding: var(--space-7) clamp(var(--space-4), 6vw, var(--space-8));
-    background: var(--bg);
-    color: var(--ink);
+    padding: var(--space-5) var(--space-4);
   }
-  .layout {
-    width: min(420px, 100%);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-5);
+  .art {
+    display: none;
   }
   .brand {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    font-family: var(--font-display);
-    font-weight: var(--weight-bold);
     font-size: var(--text-lg);
-    letter-spacing: var(--tracking-display);
-  }
-  .art {
-    overflow: hidden;
-    width: min(60%, 210px);
-    justify-self: center;
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
   }
   .column {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
+    min-width: 0;
   }
-  .column > :global(form) { display: grid; gap: var(--space-4); }
+  .column > :global(form) {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .column > :global(form > .button) {
+    width: 100%;
+  }
   .column :global(.remember) {
     display: flex;
-    min-height: var(--control-height);
-    gap: var(--space-3);
     align-items: center;
+    gap: var(--space-3);
+    min-height: var(--control-height);
     font-size: var(--text-sm);
     cursor: pointer;
   }
-  .column :global(.remember input) {
-    flex: none;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-  }
-  .column :global(h1) {
-    font-size: clamp(var(--text-xl), 8vw, var(--text-2xl));
-    letter-spacing: var(--tracking-display);
-  }
   .column :global(h1 + p) {
+    margin-top: var(--space-2);
     color: var(--ink-2);
-    font-size: var(--text);
     line-height: var(--leading-snug);
+    text-wrap: pretty;
   }
-  .footer { font-size: var(--text-xs); color: var(--muted); }
-  @media (min-width: 860px) {
-    .illustrated {
-      width: min(1040px, 100%);
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-      column-gap: clamp(var(--space-7), 7vw, calc(var(--space-7) + var(--space-8)));
-      row-gap: var(--space-6);
+  /* A short phone keeps the first button on the screen. */
+  @media (max-width: 899px) and (max-height: 820px) {
+    .auth {
+      align-content: start;
+      gap: var(--space-4);
     }
-    .illustrated .brand, .illustrated .column { grid-column: 2; }
-    .art {
-      grid-column: 1;
-      grid-row: 1 / span 2;
-      align-self: center;
+    .column,
+    .column > :global(form) {
+      gap: var(--space-3);
+    }
+  }
+  @media (min-width: 900px) {
+    .split {
+      grid-template: 1fr auto / minmax(0, 1.15fr) minmax(0, 1fr);
+      align-content: stretch;
+      justify-content: stretch;
+      gap: 0;
+      padding: var(--space-4);
+    }
+    .split .art {
+      display: block;
+      grid-area: 1 / 1 / 3 / 2;
       width: 100%;
+      height: calc(100vh - 2 * var(--space-4));
+      height: calc(100dvh - 2 * var(--space-4));
+      border-radius: var(--radius-xl);
+      object-fit: cover;
     }
-  }
-  @media (max-width: 859px) {
-    .auth { padding-block: var(--space-5); }
-    .layout { gap: var(--space-4); }
-    .art { width: min(52%, 180px); }
-    .column { gap: var(--space-4); }
-    .column > :global(form) { gap: var(--space-3); }
-  }
-  @media (max-width: 859px) and (max-height: 759px) {
-    .layout:has(:global(ol)) .art { display: none; }
-  }
-  @media (max-width: 859px) and (max-height: 649px) {
-    .art { display: none; }
+    .split .brand {
+      z-index: var(--z-base);
+      grid-area: 2 / 1;
+      padding: var(--space-6);
+      color: var(--media-ink);
+    }
+    .split .column {
+      grid-area: 1 / 2 / 3 / 3;
+      place-self: center;
+      width: min(380px, 100%);
+      padding-block: var(--space-5);
+    }
   }
 </style>

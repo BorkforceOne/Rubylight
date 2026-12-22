@@ -47,7 +47,7 @@ export function gameOverrides(app: App) {
     if (flagValue(app[key], false)) fields.push(key);
   }
   const count = fields.length + keys.filter(key => !fields.includes(aliases.get(key) ?? '')).length;
-  const label = count ? `${count} custom override${count === 1 ? '' : 's'}` : 'Uses blanket host defaults';
+  const label = count ? `${count} custom override${count === 1 ? '' : 's'}` : 'Uses the default settings';
   return { keys, fields, count, label };
 }
 

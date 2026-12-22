@@ -4,16 +4,19 @@
    * WebRTC picture, and as a compact solid status pill while quitting. Solid media tokens only,
    * never `backdrop-filter`.
    */
-  import BrandMark from '../components/BrandMark.svelte';
+  import Cover from '../components/library/Cover.svelte';
 
   let {
     title,
+    cover = '',
     host = '',
     picture = '',
     status = '',
     curtain = true,
   }: {
     title: string;
+    /** The game's art, when the page has it. */
+    cover?: string;
     host?: string;
     picture?: string;
     status?: string;
@@ -24,21 +27,16 @@
 
 {#if curtain}
   <div class="curtain">
-    <div class="card">
-      <div class="brand">
-        <BrandMark size={48} />
-        <span>{host || 'Rubylight'}</span>
-      </div>
-      <h2>{title || 'Starting game'}</h2>
-      {#if picture}<p class="spec">{picture}</p>{/if}
-      <p class="pill" role="status">
-        <span class="pulse" aria-hidden="true"></span>
-        <span>{status || 'Starting…'}</span>
-      </p>
-    </div>
+    <div class="art"><Cover name={title || 'Rubylight'} src={cover} /></div>
+    <h2>{title || 'Starting game'}</h2>
+    <p class="status" role="status">
+      <span class="pulse" aria-hidden="true"></span>
+      <span>{status || 'Starting…'}</span>
+    </p>
+    {#if host || picture}<p class="spec">{[host, picture].filter(Boolean).join(' · ')}</p>{/if}
   </div>
 {:else if status}
-  <p class="pill floating" role="status">
+  <p class="status floating" role="status">
     <span class="pulse" aria-hidden="true"></span>
     <span>{status}</span>
   </p>
@@ -50,68 +48,54 @@
     inset: 0;
     z-index: var(--z-raised);
     display: grid;
-    place-items: center;
-    padding: 5vh 5vw;
+    align-content: center;
+    justify-items: center;
+    gap: 0.6em;
     box-sizing: border-box;
+    padding: 5vh 5vw;
     background: var(--media-bg);
     color: var(--media-ink);
-  }
-  .card {
-    display: grid;
-    justify-items: center;
-    gap: 0.7em;
-    max-width: min(32em, 92vw);
-    padding: 1.8em 2.2em;
-    border: 1px solid var(--media-line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--media-panel);
     text-align: center;
   }
-  .brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55em;
-    color: var(--media-ink-2);
-    font-size: 0.75em;
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
+  .art {
+    width: min(11em, 40vw, 36vh);
+    margin-bottom: 0.8em;
+    text-align: start;
+  }
+  h2,
+  p {
+    margin: 0;
   }
   h2 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: clamp(1.4em, 3vw, 2em);
-    font-weight: var(--weight-bold);
+    max-width: 18em;
+    font-size: 2.2em;
     letter-spacing: var(--tracking-display);
     line-height: var(--leading-tight);
     overflow-wrap: anywhere;
+    text-wrap: balance;
   }
   .spec {
-    margin: 0;
     color: var(--media-idle);
     font-size: 0.75em;
     font-variant-numeric: tabular-nums;
   }
-  .pill {
+  .status {
     display: inline-flex;
     align-items: center;
-    gap: 0.65em;
-    margin: 0.2em 0 0;
-    padding: 0.45em 1em;
-    border: 1px solid var(--media-line-strong);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel-raised);
-    color: var(--media-ink);
-    font-size: 0.8em;
-    font-weight: var(--weight-medium);
+    gap: 0.6em;
+    color: var(--media-ink-2);
   }
-  .pill.floating {
+  .floating {
     position: absolute;
     top: 45%;
     inset-inline-start: 50%;
     z-index: var(--z-raised);
-    margin: 0;
-    box-shadow: var(--media-shadow);
+    padding: 0.6em 1.2em;
+    border-radius: var(--radius-pill);
+    background: var(--media-panel);
+    box-shadow: var(--media-edge), var(--media-shadow);
+    color: var(--media-ink);
+    font-size: 0.85em;
     transform: translateX(-50%);
   }
   .pulse {

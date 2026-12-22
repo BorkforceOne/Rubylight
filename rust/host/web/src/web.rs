@@ -230,7 +230,7 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     {
         return error(
             StatusCode::FORBIDDEN,
-            "initial credentials must be set from this computer",
+            "The first account can only be made on the PC itself. Open the Rubylight console there.",
         );
     }
     if path.starts_with("/api/")

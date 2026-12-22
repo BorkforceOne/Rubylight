@@ -745,7 +745,8 @@ These components ship with their license texts beside them:
 - AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): text in
   client/app/src/main/assets/NOTICE-FSR1.txt.
 - Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors):
-  text in client/app/src/main/assets/Figtree-OFL.txt.
+  text in client/app/src/main/assets/Figtree-OFL.txt and, for the web console and the browser
+  players, in rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them.
 - dav1d (BSD-2-Clause), linked by the desktop FFmpeg builds: its COPYING is copied into
   desktop packages as licenses-dav1d/COPYING by
   client/protocol/desktop-media/ffmpeg-decode-only.sh, and as licenses/dav1d/COPYING by

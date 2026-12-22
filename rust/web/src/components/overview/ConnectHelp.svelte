@@ -44,7 +44,7 @@
   </ol>
   <div>
     <Button href="/devices" icon="devices" size="sm">Open Devices</Button>
-    <Button href="/troubleshoot" variant="ghost" icon="help" size="sm">Troubleshoot</Button>
+    <Button href="/help" variant="ghost" icon="help" size="sm">Get help</Button>
   </div>
 </div>
 
@@ -98,7 +98,6 @@
   }
   .address code {
     padding: 1px var(--space-1-5);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
   }

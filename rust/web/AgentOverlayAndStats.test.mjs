@@ -58,7 +58,7 @@ test('AgentActiveOverlay renders zero-blur perimeter border, non-auto-hiding mou
     },
   }).body;
   assert.match(activeHtml, /agent-perimeter/);
-  assert.match(activeHtml, /AI AGENT ACTIVE — Press Ctrl\+Alt\+K to take over/);
+  assert.match(activeHtml, /An AI agent is working[\s\S]*Ctrl\+Alt\+K takes over/);
   assert.match(activeHtml, />[\s]*Pause[\s]*</);
   assert.match(activeHtml, />[\s]*Take over[\s]*</);
   assert.match(activeHtml, /Last 5/);
@@ -71,7 +71,7 @@ test('AgentActiveOverlay renders zero-blur perimeter border, non-auto-hiding mou
     },
   }).body;
   assert.match(pausedHtml, /agent-perimeter[^>]*paused/);
-  assert.match(pausedHtml, /AI AGENT PAUSED — Press Ctrl\+Alt\+K to take over/);
+  assert.match(pausedHtml, /The AI agent is paused[\s\S]*Ctrl\+Alt\+K takes over/);
   assert.doesNotMatch(pausedHtml, />[\s]*Pause[\s]*</);
   assert.match(pausedHtml, />[\s]*Take over[\s]*</);
   assert.match(pausedHtml, /Last 2/);
@@ -225,10 +225,10 @@ test('WorkDiagnosticsCard renders expanded metrics, null dashes, and capability-
       canResetDisplay: true,
     },
   }).body;
-  for (const label of ['Loss %', 'Decode/Render', 'Chroma', 'Hz', '1.2%', '4.5 ms', '4:4:4', '120 Hz', '2.3 ms jitter', '2 dropped']) {
+  for (const label of ['Packet loss', 'Decoding', 'Chroma', 'Screen', '1.2%', '4.5 ms', '4:4:4', '120 Hz', '2.3 ms jitter', '2 dropped']) {
     assert.ok(fullHtml.includes(label), `expected ${label}`);
   }
-  for (const btn of ['Retry stream', 'Fallback to HEVC', 'Reset virtual display']) {
+  for (const btn of ['Refresh picture', 'Use HEVC', 'Reset display']) {
     assert.ok(fullHtml.includes(btn), `expected button ${btn}`);
   }
 
@@ -257,9 +257,10 @@ test('WorkDiagnosticsCard renders expanded metrics, null dashes, and capability-
       canResetDisplay: false,
     },
   }).body;
-  assert.match(gatedHtml, /Retry stream/);
-  assert.doesNotMatch(gatedHtml, /Fallback to HEVC/);
-  assert.doesNotMatch(gatedHtml, /Reset virtual display/);
+  assert.match(gatedHtml, /Refresh picture/);
+  assert.doesNotMatch(gatedHtml, /Use HEVC/);
+  assert.doesNotMatch(gatedHtml, /Reset display/);
+  assert.doesNotMatch(gatedHtml, /Chroma|Screen/, 'what the browser does not count is not listed');
   assert.ok((gatedHtml.match(/–/g) ?? []).length >= 6);
 });
 

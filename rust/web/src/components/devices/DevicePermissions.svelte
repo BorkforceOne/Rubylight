@@ -16,7 +16,7 @@
   }
 </script>
 
-<div class="groups">
+<div class="permissions"><div class="groups">
   {#each PERMISSION_GROUPS as group (group.name)}
     <fieldset>
       <legend>{group.name}</legend>
@@ -68,9 +68,12 @@
       {/if}
     </fieldset>
   {/each}
-</div>
+</div></div>
 
 <style>
+  .permissions {
+    container-type: inline-size;
+  }
   .note {
     font-size: var(--text-xs);
     color: var(--muted);
@@ -78,35 +81,51 @@
   }
   .groups {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4) var(--space-5);
+    margin-block-start: var(--space-3);
   }
+  /* The last group has the sentences, so it gets the room. */
+  @container (min-width: 440px) {
+    .groups {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    fieldset:last-child {
+      grid-column: 1 / -1;
+    }
+  }
+  @container (min-width: 640px) {
+    .groups {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+    }
+    fieldset:last-child {
+      grid-column: auto;
+    }
+  }
+  /* A named group of ticks, not another box inside the device's row. */
   fieldset {
     display: grid;
-    gap: var(--space-1-5);
     align-content: start;
     margin: 0;
-    padding: var(--space-2) var(--space-3) var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    padding: 0;
+    border: 0;
     min-width: 0;
   }
   legend {
-    padding: 0 var(--space-1);
+    padding: 0 0 var(--space-1);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     color: var(--muted);
   }
+  /* Each line is a full target; the box stays with the first line of a long one. */
   .check {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-height: var(--control-height);
+    padding-block: calc((var(--control-height) - 1lh) / 2);
     font-size: var(--text-sm);
+    line-height: var(--leading-snug);
     cursor: pointer;
-  }
-  .check input {
-    margin: 0;
-    accent-color: var(--ink-2);
   }
 </style>

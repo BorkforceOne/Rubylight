@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
+  import ArtStage from '../components/ArtStage.svelte';
   import AppCover from '../components/library/AppCover.svelte';
   import CoopCard from '../components/overview/CoopCard.svelte';
   import GuestsCard from '../components/overview/GuestsCard.svelte';
@@ -17,13 +18,11 @@
   import PairingBanner from '../components/PairingBanner.svelte';
   import PairPanel from '../components/devices/PairPanel.svelte';
   import ConnectionList from '../components/overview/ConnectionList.svelte';
-  import WorkDesktops from '../components/workstations/WorkDesktops.svelte';
   import { extractWorkstationOverview } from '../lib/workstations';
   import { checkLink, gameAccess, gameStep, type GameAccess } from '../components/overview/game-readiness';
   import ReviewFix from '../components/overview/ReviewFix.svelte';
   import HostReadiness from '../components/overview/HostReadiness.svelte';
   import RunningApp from '../components/overview/RunningApp.svelte';
-  import SessionDisplay from '../components/overview/SessionDisplay.svelte';
   import LiveCommandStage from '../components/overview/LiveCommandStage.svelte';
   import StreamCard from '../components/overview/StreamCard.svelte';
   import SuspendedGameBanner from '../components/session/SuspendedGameBanner.svelte';
@@ -37,7 +36,7 @@
   import { endedTitle, endedTone, endText, homeSessions, lastEnded, liveCoop } from '../lib/coop-view';
   import Banner from '../components/Banner.svelte';
   import { confirm, failed } from '../lib/feedback.svelte';
-  import { marked, poll } from '../lib/format';
+  import { ago, marked, poll } from '../lib/format';
   import { checkPowerStatus } from '../lib/power';
   import { link } from '../lib/router.svelte';
   import { fetchSessionStatus, refreshMetadata, session } from '../lib/session.svelte';
@@ -223,7 +222,7 @@
     if (status?.appRunning) return status.paused ? 'Game paused' : 'Game running';
     if (active?.length) return 'Device connected';
     if (appsError) return 'Can’t load your games';
-    if (limited) return found.some((item) => item.id === 'audio') ? 'Ready without sound' : 'Ready while awake';
+    if (limited && found.some((item) => item.id === 'audio')) return 'Ready without sound';
     return 'Ready to play';
   });
   const copy = $derived.by(() => {
@@ -251,7 +250,15 @@
   const gameLabel = $derived(!game ? '' : game.state === 'paused' ? 'Paused' : game.state === 'running' ? 'Running' : 'Last played');
   /** A device streams: the live command stage is the top of Home, with every stream's row and Quit game in it. */
   const staged = $derived(lead === 'live' && streams.length > 0);
-  const showArt = $derived(!status?.appRunning && !active?.length && !sessionsError);
+  // Art belongs to a headline about playing. One about this PC gets the ruby instead.
+  const stageGame = $derived(unavailable || checking || nextStep || heroProblem ? null : game);
+  const context = $derived.by(() => {
+    if (unavailable || checking || !active || !status) return 'Game streaming';
+    if (stageGame && stageGame.state !== 'last') return `${stageGame.name} is ${stageGame.state}`;
+    if (active.length) return 'In use';
+    const played = stageGame?.app?.['last-played'];
+    return played ? `Idle · Last played ${stageGame.name} ${ago(played)}` : 'Idle';
+  });
   const allowPair = $derived(!firstRun && !pairBelow && !unavailable && !checking &&
     nextStep?.href !== '/devices?pair=qr');
   const browseGames = $derived(allowPair && checkAccess && access === 'ready' && apps?.length);
@@ -298,7 +305,7 @@
             : 'Session blocked';
       const parts: string[] = [];
       if (workOverview.controller) parts.push(`Controller: ${workOverview.controller}`);
-      else if (workOverview.phase === 'detached') parts.push('Detached — apps running');
+      else if (workOverview.phase === 'detached') parts.push('Nobody connected, apps keep running');
       if (workOverview.viewer_count > 0) {
         const viewerLabel =
           workOverview.viewers.length > 0 && workOverview.viewers.length <= 2
@@ -354,6 +361,18 @@
       detail: workOverview.next_action?.label || 'Review readiness checks and device access for a separate Windows desktop.',
       tone: 'accent' as const,
     };
+  });
+  // A session in use matters more than the shelf; otherwise the games come first.
+  const workMatters = $derived(Boolean(workAgent || workOverview && ['active', 'detached', 'blocked'].includes(workOverview.phase ?? '')));
+  /** Where Workstations stands. It never moves away from under a pointer or the focus: it waits until both have left. */
+  let workFirst = $state(false);
+  let workElement = $state<HTMLElement>();
+  function placeWork() {
+    if (workFirst !== workMatters && !workElement?.matches(':hover, :focus-within')) workFirst = workMatters;
+  }
+  $effect(() => {
+    void workMatters;
+    untrack(placeWork);
   });
   // Keep the last or running game reachable by name even outside the first six.
   const shelf = $derived.by(() => {
@@ -555,38 +574,36 @@
 {/if}
 
 {#snippet connectionHelp()}
-  <button class="help" aria-expanded={helpOpen} aria-controls={helpOpen ? 'connection-help' : undefined}
-    onclick={() => (helpOpen = !helpOpen)}>
-    <Icon name="help" size={18} /> Connection help <Icon name="chevron" size={15} />
-  </button>
+  <Button variant="ghost" icon="help" expanded={helpOpen} controls={helpOpen ? 'connection-help' : undefined}
+    onclick={() => (helpOpen = !helpOpen)}>Connection help</Button>
 {/snippet}
 
 <section class="summary" aria-label="PC status">
-  <div class="readiness">
+  <header>
     <div class="identity">
       <p class="machine"><bdi>{metadata?.host_name || 'This PC'}</bdi></p>
-      <button class="details-link" class:open={detailsOpen} onclick={() => (detailsOpen = !detailsOpen)}
-        aria-label={detailsOpen ? 'Hide PC details' : 'PC details'} aria-expanded={detailsOpen}
-        aria-controls={detailsOpen ? 'pc-details checks' : undefined} aria-describedby="pc-state">
-        <span class="dot" class:online={metadata && !unavailable} class:warn={unavailable}></span>
-        <span id="pc-state">{pcState}</span>
-        <span class="label">{detailsOpen ? 'Hide PC details' : 'PC details'}</span><Icon name="chevron" size={14} />
-      </button>
-    </div>
-    {#if !firstRun && (active || detailsOpen)}
-      <div class="counts">
-        <a href="/sessions" use:link>Active sessions <strong>{active?.length ?? '–'}</strong></a>
-        <a href="/devices?view=paired" use:link>Connected devices <strong>{connected ?? '–'}</strong></a>
+      <div class="state">
+        <span class="online"><span class="dot" class:ok={metadata && !unavailable} class:warn={unavailable}></span><span id="pc-state">{pcState}</span></span>
+        {#if !firstRun && (active || detailsOpen)}
+          <a href="/sessions" use:link><span><span class="which">Active{' '}</span><span class="what">sessions</span></span> <strong class="num">{active?.length ?? '–'}</strong></a>
+          <a href="/devices?view=paired" use:link><span><span class="which">Connected{' '}</span><span class="what">devices</span></span> <strong class="num">{connected ?? '–'}</strong></a>
+        {/if}
+        <button class="details-link" class:open={detailsOpen} onclick={() => (detailsOpen = !detailsOpen)}
+          aria-label={detailsOpen ? 'Hide PC details' : 'PC details'} aria-expanded={detailsOpen}
+          aria-controls={detailsOpen ? 'pc-details checks' : undefined} aria-describedby="pc-state">
+          {detailsOpen ? 'Hide PC details' : 'PC details'}<Icon name="chevron" size={14} />
+        </button>
       </div>
-    {/if}
-  </div>
+    </div>
+    {#if allowPair}<Button icon="link" href="/devices?pair=qr">Pair a device</Button>{/if}
+  </header>
   {#if detailsOpen}
     <div id="pc-details" class="details">
       {#if metadata}
         <Panel title="This PC">
           <dl class="facts">
             <dt class="host-address">Address</dt>
-            <dd class="row host-address">
+            <dd class="address host-address">
               <span class="num">{metadata.pc_address}</span>
               <CopyButton value={metadata.pc_address} label="Copy address" what="the address" />
             </dd>
@@ -600,9 +617,14 @@
   {/if}
   {#if firstRun}
     <div class="pair">
-      <h2>{heading}</h2>
-      {#if copy}<p role="status">{copy}</p>{/if}
-      <PairPanel bare onpaired={(client) => (welcomed = client)} />
+      <PairPanel bare onpaired={(client) => (welcomed = client)}>
+        {#snippet intro()}
+          <div class="lead">
+            <h2>{heading}</h2>
+            {#if copy}<p role="status">{copy}</p>{/if}
+          </div>
+        {/snippet}
+      </PairPanel>
       <div class="actions">
         {#if welcomed && !canLaunch}<Button href="/devices?view=paired">Review devices</Button>{/if}
         {#if pairedStep && pairedStep.href !== '/devices?pair=qr'}<Button href={pairedStep.href}>{pairedStep.action}</Button>{/if}
@@ -610,42 +632,37 @@
       </div>
     </div>
   {:else if !staged}
-    <div class="guide" class:illustrated={showArt}>
-      {#if showArt}
-        <div class="landscape" class:unavailable={unavailable || heroProblem?.blocking}>
-          <SessionDisplay idle />
-        </div>
-      {/if}
-      <div class="start">
-        <div class="context"><Icon name="gamepad" size={20} />Game streaming{#if !unavailable && !checking && active?.length === 0 && !status?.appRunning}{' · Idle'}{/if}</div>
+    <ArtStage game={stageGame} dim={unavailable || Boolean(heroProblem?.blocking)}>
+      <p class="context">{context}</p>
+      <div class="lead">
         <h2>{heading}</h2>
         <p role="status">{copy}</p>
-        <div class="actions">
-          {#if unavailable || nextStep && access === 'unknown'}
-            <Button variant="primary" icon="refresh" busy={rechecking} onclick={recheck}>Retry</Button>
-          {/if}
-          {#if nextStep}
-            <Button variant={access === 'unknown' ? 'secondary' : 'primary'} href={nextStep.href}>{nextStep.action}</Button>
-          {:else if heroProblem?.fix}
-            <ReviewFix check={heroProblem} primary onfixed={fixed} onrecheck={recheck} />
-          {:else if heroProblem?.href}
-            <Button variant="primary" href={checkLink(heroProblem)}>{heroProblem.settings}</Button>
-          {:else if heroProblem?.warning}
-            <Button href="/troubleshoot" variant="primary">Troubleshoot</Button>
-            <Button variant="ghost" busy={fixes.running === heroProblem.id} disabled={Boolean(fixes.running)}
-              onclick={() => heroProblem && dismissWarning(heroProblem, recheck)}>Dismiss</Button>
-          {:else if browseGames}
-            <Button icon="gamepad" variant="primary" href="/library">Browse games</Button>
-          {:else if allowPair}
-            <Button icon="link" href="/devices?pair=qr">Pair a device</Button>
-          {/if}
-          {#if heroProblem && !showChecks}
-            <Button variant="ghost" icon="refresh" busy={rechecking} onclick={recheck}>Recheck</Button>
-          {/if}
-          {#if !checking}{@render connectionHelp()}{/if}
-        </div>
+        <!-- The checks below leave this problem out, so the PC's own words stand here. -->
+        {#if heroProblem?.detail && heroProblem.detail !== copy}<p class="reason">{heroProblem.detail}</p>{/if}
       </div>
-    </div>
+      <div class="actions">
+        {#if unavailable || nextStep && access === 'unknown'}
+          <Button variant="primary" icon="refresh" busy={rechecking} onclick={recheck}>Retry</Button>
+        {/if}
+        {#if nextStep}
+          <Button variant={access === 'unknown' ? 'secondary' : 'primary'} href={nextStep.href}>{nextStep.action}</Button>
+        {:else if heroProblem?.fix}
+          <ReviewFix check={heroProblem} primary onfixed={fixed} onrecheck={recheck} />
+        {:else if heroProblem?.href}
+          <Button variant="primary" href={checkLink(heroProblem)}>{heroProblem.settings}</Button>
+        {:else if heroProblem?.warning}
+          <Button href="/help" variant="primary">Get help</Button>
+          <Button variant="ghost" busy={fixes.running === heroProblem.id} disabled={Boolean(fixes.running)}
+            onclick={() => heroProblem && dismissWarning(heroProblem, recheck)}>Dismiss</Button>
+        {:else if browseGames}
+          <Button icon="gamepad" variant="primary" href="/library">Browse games</Button>
+        {/if}
+        {#if heroProblem && !showChecks}
+          <Button variant="ghost" icon="refresh" busy={rechecking} onclick={recheck}>Recheck</Button>
+        {/if}
+        {#if !checking}{@render connectionHelp()}{/if}
+      </div>
+    </ArtStage>
   {/if}
   {#if helpOpen && !staged}
     <div class="details" id="connection-help">
@@ -677,7 +694,7 @@
     {#each streams as stream}<StreamCard {stream} busy={disconnecting === stream.uuid} ondisconnect={disconnect} />{/each}
   </Panel>
 {/if}
-{#if others.length}<Panel flush><ConnectionList sessions={others} busy={disconnecting} ondisconnect={disconnect} /></Panel>{/if}
+{#if others.length}<ConnectionList sessions={others} busy={disconnecting} ondisconnect={disconnect} />{/if}
 {#if status?.appRunning && !staged}<RunningApp {status} {quick} error={statusError} onchange={refreshSessions} />{/if}
 
 {#if coopError && coopGames.length}<p class="notice danger" role="alert">Showing the last known co-op state. {coopError}</p>{/if}
@@ -692,133 +709,134 @@
 {#if deviceGuests && guestsShown(deviceGuests)}
   <GuestsCard status={deviceGuests} onchange={syncDeviceGuests} />
 {/if}
-<div class="tools">
-  <nav aria-label="Quick links">
-    <!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
-    <div class="work-row">
-      <a class="work" href={workCard.href} use:link>
-        <span class="desktop"><WorkDesktops /></span>
-        <span class="work-copy">
-          <strong>Workstations <span class="mode" class:ok={workCard.tone === 'ok'} class:warn={workCard.tone === 'warn'} class:danger={workCard.tone === 'danger'}>{workCard.mode}</span></strong>
-          <span>{workCard.detail}</span>
-        </span>
-        <Icon name="chevron" />
-      </a>
-      {#if showOpenWork || workAgent}
-        <div class="work-quick-actions">
-          {#if workAgent}
-            <span
-              class="agent-pill"
-              class:paused={workAgent.paused || workAgent.awaiting_approval}
-              role="status"
-            >
-              {workAgent.awaiting_approval
-                ? 'AI Agent Awaiting Approval'
-                : workAgent.paused
-                  ? 'AI Agent Paused'
-                  : 'AI Agent Active'}
-            </span>
-            <a class="agent-quick-link" href="/workstations" use:link>
-              {workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}
-            </a>
-          {/if}
-          {#if showOpenWork}
-            <a class="open-work-cta" href="/work">
-              <Icon name="external" size={16} /> Open Work
-            </a>
-          {/if}
-        </div>
-      {/if}
-    </div>
-    {#if staged || browseGames || allowPair && (heroProblem?.fix || heroProblem?.href || heroProblem?.warning || nextStep)}
-      <div class="shortcuts">
-        {#if staged}<a href="/library" use:link><Icon name="gamepad" size={20} />Games</a>{/if}
-        {#if allowPair}<a href="/devices?pair=qr" use:link><Icon name="link" size={20} />Pair a device</a>{/if}
+
+<!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
+{#snippet workstations()}
+  <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
+    <a class="work-link" href={workCard.href} use:link>
+      <span class="work-icon"><Icon name="monitor" size={22} /></span>
+      <span class="work-copy">
+        <strong>Workstations</strong>
+        <span>{workCard.detail}</span>
+      </span>
+      <span class="mode {workCard.tone}">{workCard.mode}</span>
+      <Icon name="chevron" size={17} />
+    </a>
+    {#if showOpenWork || workAgent}
+      <div class="work-actions">
+        {#if workAgent}
+          <span class="agent-pill" class:paused={workAgent.paused || workAgent.awaiting_approval} role="status">
+            {workAgent.awaiting_approval ? 'AI Agent Awaiting Approval' : workAgent.paused ? 'AI Agent Paused' : 'AI Agent Active'}
+          </span>
+          <Button size="sm" href="/workstations">{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
+        {/if}
+        {#if showOpenWork}
+          <!-- Work is a page of its own, outside the console's router. -->
+          <a class="open-work" href="/work"><Icon name="external" size={16} /> Open Work</a>
+        {/if}
       </div>
     {/if}
   </nav>
-  {#if !staged || appsError}
-    <div class="games-heading">
-      <h2>Games</h2>
-      <a href="/library" use:link>Open library <Icon name="chevron" size={15} /></a>
+{/snippet}
+
+{#if workFirst}{@render workstations()}{/if}
+
+<section class="games" aria-label="Games">
+  <div class="games-heading">
+    <h2>Games</h2>
+    <a href="/library" use:link>Open library <Icon name="chevron" size={15} /></a>
+  </div>
+  {#if appsError}
+    <div class="notice danger games-error" role="alert"><span>Could not load games: {appsError}</span><Button size="sm" onclick={loadGames}>Retry</Button></div>
+  {:else if !apps}
+    <p class="empty muted">Loading games…</p>
+  {:else if !apps.length}
+    <p class="empty">Games from Steam and your other launchers appear here automatically.</p>
+  {:else}
+    <div class="shelf">
+      {#each shelf as app (app.uuid ?? app.name)}
+        {@const source = launcherOf(app)}
+        <a class="game" href={app.uuid ? `/library/${encodeURIComponent(app.uuid)}` : '/library'} use:link>
+          <span class="thumbnail"><AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} style={coverStyle(app)} /></span>
+          <strong>{app.name}</strong>
+          {#if app['not-installed']}
+            <small>Not installed</small>
+          {:else if game?.app === app}
+            <small>{gameLabel}</small>
+          {:else if source}
+            <small>{LAUNCHER_NAMES[source]}</small>
+          {/if}
+        </a>
+      {/each}
     </div>
-    {#if appsError}
-      <div class="notice danger games-error" role="alert"><span>Could not load games: {appsError}</span><Button size="sm" onclick={loadGames}>Retry</Button></div>
-    {:else if !apps}
-      <p class="empty muted">Loading games…</p>
-    {:else if !apps.length}
-      <p class="empty">Games from Steam and your other launchers appear here automatically.</p>
-    {:else}
-      <div class="shelf">
-        {#each shelf as app (app.uuid ?? app.name)}
-          {@const source = launcherOf(app)}
-          <a class="game" href={app.uuid ? `/library/${encodeURIComponent(app.uuid)}` : '/library'} use:link>
-            <span class="thumbnail"><AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} style={coverStyle(app)} /></span>
-            <span>
-              <strong>{app.name}</strong>
-              {#if app['not-installed']}
-                <small>Not installed</small>
-              {:else if game?.app === app}
-                <small class="recent">{gameLabel}</small>
-              {:else if source}
-                <small>{LAUNCHER_NAMES[source]}</small>
-              {/if}
-            </span>
-          </a>
-        {/each}
-      </div>
-    {/if}
   {/if}
-  {#if invites && paired}
-    <InviteCard {invites} onchange={syncInvites} />
-  {/if}
-</div>
+</section>
+{#if invites && paired}
+  <InviteCard {invites} onchange={syncInvites} />
+{/if}
+{#if !workFirst}{@render workstations()}{/if}
 
 <style>
   .anchor {
     display: grid;
     scroll-margin-top: var(--space-4);
   }
-  .summary, .tools {
+  .summary {
+    display: grid;
+    /* The page's own gap: the stage below sits as far from the header as the hero in here. */
+    gap: inherit;
     min-width: 0;
-    container-type: inline-size;
   }
-  .readiness, .details-link, .counts, .counts a, .actions, .shortcuts,
-  .shortcuts a, .games-heading, .games-heading a, .context, .help {
+  /* PageHeader's shape: the button on the name's line, the state and its counts under them.
+     A name too long for that keeps its line and the button goes below, so no name breaks mid-word. */
+  header {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .readiness, .games-heading {
-    justify-content: space-between;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-4);
   }
+  .identity { display: contents; }
   .machine {
+    display: grid;
+    align-content: center;
+    min-width: 0;
+    min-height: var(--control-height);
+    overflow-wrap: break-word;
     font-family: var(--font-display);
-    font-size: clamp(var(--text-xl), 9.8cqw, var(--text-2xl));
+    font-size: var(--text-2xl);
     font-weight: var(--weight-bold);
     letter-spacing: var(--tracking-display);
     line-height: var(--leading-tight);
   }
-  .identity { min-width: 0; }
-  .details-link, .help {
+  .state {
+    order: 1;
+    flex: 1 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-5);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .state > * {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
     min-height: var(--control-height);
+  }
+  .online { color: var(--ink); font-weight: var(--weight-medium); }
+  .state a { text-decoration: none; }
+  .state strong { color: var(--ink); font-weight: var(--weight-semibold); }
+  .details-link {
     padding: 0;
-    max-width: 100%;
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
     cursor: pointer;
-    text-align: start;
   }
-  .details-link { color: var(--ink-2); font-weight: var(--weight-medium); }
-  .details-link .label {
-    padding-inline-start: var(--space-3);
-    margin-inline-start: var(--space-1);
-    border-inline-start: 1px solid var(--line);
-  }
-  .details-link :global(svg), .help :global(svg:last-child) { transition: transform var(--duration-base) var(--ease-standard); }
-  .details-link :global(svg) { transform: rotate(90deg); }
+  .state a:hover, .details-link:hover { color: var(--ink); }
+  .details-link :global(svg) { transform: rotate(90deg); transition: transform var(--duration-base) var(--ease-standard); }
   .details-link.open :global(svg) { transform: rotate(-90deg); }
   .dot {
     flex: none;
@@ -827,105 +845,132 @@
     border-radius: 50%;
     background: var(--muted);
   }
-  .dot.online { background: var(--ok); }
+  .dot.ok { background: var(--ok); }
   .dot.warn { background: var(--warn); }
-  .details { animation: console-enter var(--duration-base) var(--ease-enter); display: grid; gap: var(--space-4); margin-block: var(--space-3); }
-  .counts { gap: var(--space-2); flex-wrap: wrap; }
-  .counts a {
-    min-height: var(--control-height);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
-    background: var(--panel);
-    text-decoration: none;
-    color: var(--muted);
-    font-size: var(--text-sm);
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
-  }
-  .counts a:hover {
-    border-color: var(--line-strong);
-    background: var(--sunken);
-  }
-  .counts strong { font-size: var(--text); font-variant-numeric: tabular-nums; color: var(--ink); }
-  .details-link:hover, .counts a:hover, .game:hover strong, .work:hover strong { color: var(--accent-text); }
-  .guide {
-    margin-block-start: var(--space-3);
-    padding: var(--space-5);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    background-image: var(--wash);
-    border: 1px solid var(--line);
-    box-shadow: var(--edge), var(--shadow);
-  }
-  .guide.illustrated {
-    display: grid;
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-    gap: var(--space-7);
-    align-items: center;
-  }
-  .landscape {
-    width: 100%;
-    max-width: 484px;
-    justify-self: center;
-    overflow: hidden;
-  }
-  .landscape.unavailable { filter: grayscale(1); }
-  .context { color: var(--ink-2); font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
-  .guide h2, .pair h2 {
-    font-size: var(--text-xl);
-    font-weight: var(--weight-bold);
+  .details { animation: console-enter var(--duration-base) var(--ease-enter); display: grid; gap: var(--space-5); }
+  /* The copy button is a full target without pushing its row apart. */
+  .address { display: flex; align-items: center; gap: var(--space-2); margin-block: calc((1lh - var(--control-height)) / 2); }
+  .context { color: var(--ink-2); font-weight: var(--weight-medium); }
+  .lead { display: grid; gap: var(--space-3); }
+  .lead h2 {
+    font-size: clamp(var(--text-2xl), 5cqw, var(--text-hero));
     letter-spacing: var(--tracking-display);
-    line-height: var(--leading-tight);
     text-wrap: balance;
   }
-  .illustrated h2 { font-size: clamp(var(--text-xl), 4.1cqw, var(--text-hero)); }
-  .start p, .pair > p {
-    margin-top: var(--space-3);
-    font-size: var(--text-md);
-    line-height: var(--leading-snug);
-    letter-spacing: var(--tracking-tight);
-    max-width: 45ch;
+  .lead p {
+    max-width: 46ch;
     color: var(--ink-2);
+    font-size: var(--text-md);
+    text-wrap: pretty;
   }
-  .actions { margin-top: var(--space-4); gap: var(--space-2) var(--space-4); flex-wrap: wrap; }
-  .help, .shortcuts a, .games-heading a {
-    color: var(--accent-text);
-    cursor: pointer;
-    font-weight: var(--weight-semibold);
-    min-height: var(--control-height);
-    text-decoration: none;
-    border-radius: var(--radius-sm);
+  .lead .reason {
+    max-width: 62ch;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
   }
-  .help:hover, .shortcuts a:hover, .games-heading a:hover { text-decoration: underline; }
-  .help[aria-expanded='true'] :global(svg:last-child) { transform: rotate(90deg); }
-  .pair { display: grid; gap: var(--space-4); margin-block-start: var(--space-4); }
-  .pair .actions, .pair > p { margin-top: 0; }
-  .tools { display: grid; gap: var(--space-4); }
-  nav { display: grid; gap: var(--space-3); }
-  .work-row {
-    display: grid;
-    gap: var(--space-1);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-    overflow: hidden;
-    transition: border-color var(--duration-fast) var(--ease-standard);
-  }
-  .work-row:hover {
-    border-color: var(--line-strong);
-  }
-  .work-quick-actions {
+  .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-3);
-    padding: var(--space-2) var(--space-4) var(--space-3);
-    border-top: 1px solid var(--line);
-    background: var(--sunken);
+    margin-block-start: var(--space-3);
+  }
+  .pair {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+    padding: var(--space-6) var(--space-7);
+    border-radius: var(--radius-xl);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+  }
+  .pair h2 { font-size: var(--text-2xl); }
+  @media (max-width: 860px) {
+    .pair { padding: var(--space-5) var(--space-4); }
+  }
+  .pair .actions { margin: 0; }
+  /* A quiet button lines its words up with the text above. */
+  .pair .actions > :global(.button.ghost:first-child) { margin-inline-start: calc(-1 * var(--space-4)); }
+  .games { display: grid; gap: var(--space-3); min-width: 0; }
+  .games-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-5);
+  }
+  .games-heading a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--control-height);
+    color: var(--ink-2);
+    font-weight: var(--weight-medium);
+    text-decoration: none;
+  }
+  .games-heading a:hover { color: var(--ink); }
+  .shelf {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-5) var(--space-4);
+  }
+  .game {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    min-width: 0;
+    border-radius: var(--radius);
+    text-decoration: none;
+  }
+  .thumbnail {
+    margin-block-end: var(--space-2);
+    border-radius: var(--radius);
+    transition: transform var(--duration-base) var(--ease-standard);
+  }
+  .game:hover .thumbnail { transform: translateY(-3px); }
+  .game strong {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+  }
+  small { color: var(--muted); font-size: var(--text-xs); }
+  .games-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .empty { color: var(--ink-2); }
+  .work {
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+  }
+  .work-link {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--inset);
+    text-decoration: none;
+  }
+  .work-link:hover { background: var(--sunken); }
+  .work-link:focus-visible { outline-offset: calc(var(--focus-width) * -1); border-radius: var(--radius-lg); }
+  .work-icon { display: grid; color: var(--ink-2); }
+  .work-link > :global(svg) { color: var(--muted); }
+  .work-copy { display: grid; color: var(--muted); }
+  .work-copy strong { color: var(--ink); font-weight: var(--weight-semibold); }
+  .mode { color: var(--ink-2); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+  .mode.ok { color: var(--ok); }
+  .mode.warn { color: var(--warn); }
+  .mode.danger { color: var(--danger); }
+  .work-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: 0 var(--inset) var(--space-4);
   }
   .agent-pill {
     display: inline-flex;
@@ -937,155 +982,44 @@
     color: var(--agent-active-ink);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
-    box-shadow: none;
   }
   .agent-pill.paused {
     border-color: var(--agent-paused-rim);
     background: var(--agent-paused-fill);
     color: var(--agent-paused-ink);
   }
-  .agent-quick-link,
-  .open-work-cta {
+  .open-work {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1-5);
-    min-height: var(--control-height);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    text-decoration: none;
-  }
-  .agent-quick-link:hover,
-  .open-work-cta:hover {
-    background: var(--sunken);
-    color: var(--accent-text);
-  }
-  .work {
-    display: grid;
-    grid-template-columns: var(--bar-height) minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-4);
-    padding: var(--space-4) var(--space-5);
-    text-decoration: none;
-  }
-  .work :global(svg:last-child) {
-    color: var(--muted);
-    transition:
-      transform var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .work:hover :global(svg:last-child) {
-      transform: translateX(3px);
-      color: var(--accent-text);
-    }
-  }
-  .work, .game {
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      border-color var(--duration-fast) var(--ease-standard),
-      translate var(--duration-fast) var(--ease-standard);
-  }
-  .work:hover, .game:hover { background: var(--sunken); }
-  @media (prefers-reduced-motion: no-preference) {
-    .game:active { translate: 0 1px; }
-  }
-  .work-copy { display: grid; gap: 2px; color: var(--ink-2); }
-  .work-copy strong {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: var(--space-3);
-    color: var(--ink);
-    font-size: var(--text-md);
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-tight);
-  }
-  .mode {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px var(--space-2);
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius-pill);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: 0;
-  }
-  .mode.ok { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
-  .mode.warn { border-color: var(--warn-line); background: var(--warn-soft); color: var(--warn); }
-  .mode.danger { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger); }
-  .shortcuts {
     gap: var(--space-2);
-    flex-wrap: wrap;
-  }
-  .shortcuts a {
-    padding: 0 var(--space-3);
-    border: 1px solid var(--line);
+    min-height: var(--control-height);
+    padding: 0 calc(var(--space-3) + 2px);
     border-radius: var(--radius);
-    background: var(--panel);
-    text-decoration: none;
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      border-color var(--duration-fast) var(--ease-standard);
-  }
-  .shortcuts a:hover {
-    background: var(--sunken);
-    border-color: var(--line-strong);
+    background: var(--control);
+    font-weight: var(--weight-semibold);
     text-decoration: none;
   }
-  .games-heading { margin-top: var(--space-1); }
-  .shelf {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
-    gap: var(--space-3);
+  .open-work:hover { background: var(--control-hover); }
+  /* Beside the rail on a small window: five covers a name still fits under. */
+  @media (min-width: 861px) and (max-width: 1100px) {
+    .shelf { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .game:nth-child(6) { display: none; }
   }
-  .game {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-    text-decoration: none;
+  @media (max-width: 860px) {
+    .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
+    .state { column-gap: var(--space-4); }
   }
-  .game:hover {
-    border-color: var(--line-strong);
-  }
-  .game:focus-visible { outline-offset: -3px; }
-  .game strong { font-weight: var(--weight-semibold); }
-  .thumbnail {
-    flex: none;
-    width: 42px;
-    --radius: var(--radius-sm);
-  }
-  small {
-    display: block;
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .recent { color: var(--accent-text); font-weight: var(--weight-medium); }
-  .games-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .empty { color: var(--ink-2); }
-  @container (max-width: 760px) {
-    .readiness { gap: var(--space-2); }
-    .guide { margin-block-start: var(--space-2); padding: var(--space-4); }
-    .guide.illustrated { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-    .illustrated h2 { font-size: clamp(var(--text-xl), 9.4cqw, var(--text-2xl)); }
-    .start p { margin-block-start: var(--space-2); font-size: var(--text); }
-    .landscape { max-width: 340px; }
-    .counts { gap: var(--space-2); font-size: var(--text-xs); }
-    .machine { font-size: var(--text-xl); }
-    .identity { width: 100%; }
-    .counts strong { font-size: var(--text-sm); }
-    .work { grid-template-columns: var(--space-7) minmax(0, 1fr) auto; gap: var(--space-3); padding: var(--space-4); }
-    .work-copy span { font-size: var(--text-xs); }
+  @media (max-width: 520px) {
+    /* A name on two lines still stands clear of the button under it. */
+    .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
+    .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
+    .state > * { gap: var(--space-1-5); }
+    .which { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .what { display: inline-block; }
+    .what::first-letter { text-transform: uppercase; }
+    .lead p { font-size: var(--text); }
+    .work-link { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); }
+    .work-link .mode { grid-column: 2; grid-row: 2; }
+    .work-link > :global(svg) { grid-column: 3; grid-row: 1 / span 2; }
   }
 </style>

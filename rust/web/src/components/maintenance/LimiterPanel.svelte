@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Badge from '../Badge.svelte';
   import Panel from '../Panel.svelte';
+  import StatusPill from '../StatusPill.svelte';
   import LoadState from '../LoadState.svelte';
   import { api, type LimiterStatus } from '../../lib/api';
   import { reason } from './util';
@@ -30,7 +30,7 @@
 
 <Panel title="Frame limiter" level={3} description="Caps game frame rates during streams through RTSS.">
   {#snippet actions()}
-    {#if limiter}<Badge tone={limiter.enabled ? 'ok' : 'neutral'}>{limiter.enabled ? 'On' : 'Off'}</Badge>{/if}
+    {#if limiter}<StatusPill status={limiter.enabled ? 'ready' : 'idle'} label={limiter.enabled ? 'On' : 'Off'} />{/if}
   {/snippet}
   {#if limiter}
     <div class="stack">
@@ -49,8 +49,10 @@
             Not found
           {/if}
         </dd>
-        <dt>RTSS folder</dt>
-        <dd class="mono">{limiter.resolved_path || '—'}</dd>
+        {#if limiter.resolved_path}
+          <dt>RTSS folder</dt>
+          <dd class="mono">{limiter.resolved_path}</dd>
+        {/if}
       </dl>
       {#if limiter.message}<p class="muted note">{limiter.message}</p>{/if}
     </div>

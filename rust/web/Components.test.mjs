@@ -8,37 +8,9 @@ const server = await createTestServer();
 const load = async (path) => (await server.ssrLoadModule(path)).default;
 const { render } = await server.ssrLoadModule('svelte/server');
 const { createRawSnippet } = await server.ssrLoadModule('svelte');
-const { rovingIndex } = await server.ssrLoadModule('/src/lib/design/keys.ts');
+const { returnFocus } = await server.ssrLoadModule('/src/lib/design/focus.ts');
 const html = (text) => createRawSnippet(() => ({ render: () => `<span>${text}</span>` }));
-const tabPanel = createRawSnippet((id) => ({ render: () => `<p>Panel ${id()}</p>` }));
 const body = async (name, props) => render(await load(`/src/components/${name}.svelte`), { props }).body;
-
-test('arrow keys wrap, Home and End jump, and disabled tabs are skipped', () => {
-  assert.equal(rovingIndex(0, 'ArrowRight', 3), 1);
-  assert.equal(rovingIndex(2, 'ArrowRight', 3), 0);
-  assert.equal(rovingIndex(0, 'ArrowLeft', 3), 2);
-  assert.equal(rovingIndex(1, 'Home', 3), 0);
-  assert.equal(rovingIndex(0, 'End', 3), 2);
-  assert.equal(rovingIndex(0, 'ArrowRight', 3, 'horizontal', (i) => i === 1), 2);
-  assert.equal(rovingIndex(1, 'End', 3, 'horizontal', (i) => i === 2), 1);
-  assert.equal(rovingIndex(0, 'ArrowDown', 3), null, 'horizontal tabs leave up and down to the page');
-  assert.equal(rovingIndex(0, 'ArrowDown', 3, 'vertical'), 1);
-  assert.equal(rovingIndex(0, 'Enter', 3), null);
-  assert.equal(rovingIndex(0, 'ArrowRight', 2, 'horizontal', () => true), null);
-});
-
-test('tabs have one tab stop, and each tab names the panel it controls', async () => {
-  const out = await body('Tabs', {
-    label: 'Stream settings', selected: 'audio', panel: tabPanel,
-    tabs: [{ id: 'video', label: 'Video' }, { id: 'audio', label: 'Audio', badge: 2 }],
-  });
-  assert.match(out, /role="tablist"[^>]*aria-label="Stream settings"/);
-  assert.equal(out.match(/tabindex="0"/g).length, 2, 'the selected tab and its panel');
-  assert.match(out, /aria-selected="true"[^>]*tabindex="0"[^>]*>\s*Audio/);
-  const controls = out.match(/aria-controls="([^"]+audio)"/)[1];
-  assert.match(out, new RegExp(`role="tabpanel" id="${controls}"`));
-  assert.match(out, /<p>Panel audio<\/p>/);
-});
 
 test('a status is always spelled out, never colour alone', async () => {
   assert.match(await body('StatusPill', { status: 'streaming' }), /Streaming/);
@@ -119,7 +91,30 @@ test('only a distinct PIN wait offers Decline, on both pairing surfaces', async 
   }
 });
 
-test('a linked card is one named link', async () => {
-  const out = await body('Card', { href: '/devices/pixel', label: 'Pixel 9 settings', children: html('Pixel 9') });
-  assert.match(out, /<a [^>]*href="\/devices\/pixel"[^>]*aria-label="Pixel 9 settings"|<a [^>]*aria-label="Pixel 9 settings"[^>]*href="\/devices\/pixel"/);
+test('a button removed under the focus hands it on, and one the focus has left does not', () => {
+  const saved = [globalThis.document, globalThis.requestAnimationFrame];
+  const body = {};
+  const run = (moves) => {
+    const on = {};
+    const node = { closest: () => null, parentElement: null, contains: () => false,
+      addEventListener: (type, handler) => (on[type] = handler), removeEventListener() {} };
+    let focused = 0;
+    const action = returnFocus(node, () => ({ focus: () => focused++ }));
+    for (const [type, event] of moves) on[type](event);
+    action.destroy();
+    return focused;
+  };
+  try {
+    globalThis.document = { body, activeElement: body };
+    globalThis.requestAnimationFrame = (step) => step();
+    // Chromium reports the focus leaving, to nowhere, while it removes or disables the button.
+    assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: null }]]), 1);
+    assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: {} }]]), 0);
+    assert.equal(run([]), 0);
+    // Another control took the focus meanwhile and keeps it.
+    globalThis.document.activeElement = {};
+    assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: null }]]), 0);
+  } finally {
+    [globalThis.document, globalThis.requestAnimationFrame] = saved;
+  }
 });

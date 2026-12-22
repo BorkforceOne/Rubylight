@@ -109,10 +109,10 @@
 <div class="qr" bind:this={root}>
   <div class="frame" class:expired={expired && !lock} class:locked={Boolean(lock)} aria-busy={busy && !code}>
     {#if lock}
-      <svg class="sample" viewBox={SAMPLE_QR.box} width="200" height="200" shape-rendering="crispEdges" aria-hidden="true"><path d={SAMPLE_QR.path} /></svg>
+      <svg class="sample" viewBox={SAMPLE_QR.box} width="240" height="240" shape-rendering="crispEdges" aria-hidden="true"><path d={SAMPLE_QR.path} /></svg>
       <div class="again">{@render lock()}</div>
     {:else if code}
-      <img src={image} alt="Pairing QR code for {code.address}" width="200" height="200" />
+      <img src={image} alt="Pairing QR code for {code.address}" width="240" height="240" />
     {:else}
       <span class="blank" aria-hidden="true"></span>
     {/if}
@@ -152,61 +152,56 @@
 
 <style>
   .qr {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-4) var(--space-5);
-    align-items: center;
+    display: grid;
+    gap: var(--space-4);
+    inline-size: min(100%, 280px);
   }
   /* The code on its own paper in both themes, with a quiet zone a camera needs around it. */
   .frame {
     position: relative;
-    flex: none;
-    width: 232px;
-    height: 232px;
-    padding: calc(var(--space-4) - 1px);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-lg);
+    width: 280px;
+    max-width: 100%;
+    height: 280px;
+    padding: calc(var(--space-4) + var(--space-1));
+    border-radius: var(--radius-xl);
     background: var(--qr-paper);
-    box-shadow: var(--shadow-raised);
+    box-shadow: var(--edge), var(--shadow-raised);
   }
   .expiry {
     display: grid;
     gap: var(--space-2);
-    inline-size: min(100%, 240px);
   }
   .time {
     display: block;
     inline-size: 100%;
-    height: 6px;
+    height: 4px;
     overflow: hidden;
-    border: 1px solid var(--line);
     border-radius: var(--radius-pill);
-    background: var(--sunken);
+    background: var(--control);
   }
   .time span {
     display: block;
     height: 100%;
     border-radius: var(--radius-pill);
-    background: var(--accent);
+    background: var(--ink-2);
     transition: inline-size var(--duration-slow) linear;
   }
-  /* No code is made while pairing is off: its place is a quiet outline, never white paper in the dark theme. */
+  /* No code is made while it is turned off: its place is a quiet panel, never white paper in the dark theme. */
   .frame.locked {
-    border-style: dashed;
     background: var(--sunken);
     box-shadow: none;
   }
   .sample {
     color: var(--muted);
     fill: currentColor;
-    opacity: 0.22;
+    opacity: 0.16;
   }
   img,
   .sample,
   .blank {
     display: block;
-    width: 200px;
-    height: 200px;
+    width: 100%;
+    height: 100%;
     image-rendering: pixelated;
   }
   .blank {
@@ -230,27 +225,16 @@
   }
   .details {
     display: grid;
-    gap: var(--space-2);
-    flex: 1 1 180px;
+    gap: var(--space-3);
+    min-width: 0;
     font-size: var(--text-sm);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    align-items: center;
   }
-  .actions :global(.copy.labelled) {
-    border-color: var(--line-strong);
-    background: var(--panel);
-    color: var(--ink);
-    font-weight: var(--weight-medium);
-    padding-inline: var(--space-3);
-  }
-  .actions :global(.copy.labelled:hover) {
-    background: var(--sunken);
-    border-color: var(--line-strong);
-  }
+  .actions > :global(*) { flex: 1 1 auto; }
   .error {
     color: var(--danger);
   }

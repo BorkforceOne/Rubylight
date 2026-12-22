@@ -1,15 +1,10 @@
 <script lang="ts">
-  import { link } from '../../lib/router.svelte';
-  import { settingLink } from '../../lib/quick-switch';
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
   import StatusPill from '../StatusPill.svelte';
-  import WorkDesktops from './WorkDesktops.svelte';
+  import WorkCheck from './WorkCheck.svelte';
   import {
-    checkStateLabel,
-    checkStatePill,
     isOptionalWorkstationCheck,
+    repairNeeds,
     setupStateLabel,
     setupStatePill,
     summarizeChecks,
@@ -29,8 +24,8 @@
     repair = null,
     repairing = false,
     disabled = false,
+    listed = true,
     onrepair,
-    onopensetup,
   }: {
     checks: WorkstationCheck[];
     capabilities?: WorkstationCapabilities;
@@ -41,8 +36,9 @@
     repair?: WorkstationRepairAction | null;
     repairing?: boolean;
     disabled?: boolean;
+    /** List the checks here; the open setup lists them itself. */
+    listed?: boolean;
     onrepair?: (action: WorkstationRepairAction) => void;
-    onopensetup?: () => void;
   } = $props();
 
   // Keep the host's explanation intact. Platform and sign-in restrictions
@@ -116,7 +112,7 @@
       return 'Rubylight is applying the requested Workstation repair and re-verifying PC readiness.';
     }
     if (setupState === 'needs_sign_out') {
-      return 'Windows child sessions are enabled. Save your open work, sign out of Windows, and sign back in so automatic child sessions activate.';
+      return 'Save your open work, sign out of Windows and sign back in. Then come back here.';
     }
     if (setupState === 'needs_restart') {
       return 'Applied Workstation changes require a Windows restart before isolated sessions can start.';
@@ -129,109 +125,49 @@
       if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows workstation yet.';
       return 'Work runs in an isolated Windows session beside local games. Choose which paired devices may view or control it.';
     }
-    return 'Review this PC’s checks, approve local applications and shared folders, and enable an isolated remote desktop alongside local games.';
+    return 'Check this PC, choose the programs and folders your devices may use, then turn it on. Games on this PC keep running beside it.';
   });
-
-  function repairImpactTags(action: WorkstationRepairAction): string[] {
-    const tags: string[] = [];
-    if (action.requires_elevation) tags.push('Requires administrator confirmation');
-    if (action.requires_sign_out) tags.push('Requires Windows sign-out');
-    if (action.requires_restart) tags.push('Requires a Windows restart');
-    if (action.automated === false) tags.push('Manual step');
-    return tags;
-  }
 </script>
 
-{#snippet finding(check: WorkstationCheck)}
-  <div class="check">
-    <h3>{check.title}</h3>
-    <StatusPill status={checkStatePill(check.state)} label={checkStateLabel(check.state)} />
-    {#if isOptionalCheck(check)}
-      <Badge tone="neutral">Optional</Badge>
+<section class="readiness" aria-labelledby="work-availability">
+  <div class="title-row">
+    <h2 id="work-availability" aria-live="polite">{heading}</h2>
+    <!-- The heading already says that it is ready or not set up. -->
+    {#if !stale && effectiveSetupState !== 'ready' && effectiveSetupState !== 'unconfigured'}
+      <StatusPill status={setupStatePill(effectiveSetupState)} label={setupStateLabel(effectiveSetupState)} />
     {/if}
   </div>
-  {#if check.detail}<p>{check.detail}</p>{/if}
-  {#if check.id === 'encoder' && check.state === 'blocked' && !stale}
-    <a href={settingLink('encoder')} use:link>Encoder settings <Icon name="chevron" size={14} /></a>
+  <p class="lead">{leadBody}</p>
+
+  {#if first && listed}
+    <div class="finding">
+      <WorkCheck
+        check={first}
+        optional={isOptionalCheck(first)}
+        {stale}
+        primary={!repair}
+        {disabled}
+        {repairing}
+        onrepair={repair && first.repair?.id === repair.id ? undefined : onrepair}
+      />
+    </div>
   {/if}
-  {#if check.repair && !stale && onrepair && !(repair && check === first && check.repair.id === repair.id)}
-    {@const impacts = repairImpactTags(check.repair)}
-    <div class="repair-inline">
-      <Button
-        size="sm"
-        variant="secondary"
-        icon="maintenance"
-        disabled={disabled || repairing}
-        busy={repairing}
-        onclick={() => check.repair && onrepair(check.repair)}
-      >
-        {check.repair.label}
+
+  {#if repair && !stale && onrepair}
+    {@const needs = repairNeeds(repair)}
+    <div class="repair">
+      <div>
+        <h3>{repair.label}</h3>
+        {#if repair.summary}<p>{repair.summary}</p>{/if}
+        {#if needs}<p class="needs">{needs}</p>{/if}
+      </div>
+      <Button size="sm" variant="primary" disabled={disabled || repairing} busy={repairing} onclick={() => onrepair(repair)}>
+        Review repair
       </Button>
-      {#if check.repair.summary}<span class="repair-note">{check.repair.summary}</span>{/if}
-      {#if impacts.length}
-        <div class="impact-tags">
-          {#each impacts as tag (tag)}
-            <Badge tone="warn">{tag}</Badge>
-          {/each}
-        </div>
-      {/if}
     </div>
   {/if}
-{/snippet}
 
-<section class="readiness" aria-labelledby="work-availability">
-  <div class="lead">
-    <div class="art"><WorkDesktops /></div>
-    <div class="copy">
-      <div class="title-row">
-        <h2 id="work-availability" aria-live="polite">{heading}</h2>
-        {#if !stale}
-          <StatusPill
-            status={setupStatePill(effectiveSetupState)}
-            label={setupStateLabel(effectiveSetupState)}
-          />
-        {/if}
-      </div>
-      <p>{leadBody}</p>
-      {#if first}
-        <div class="finding">{@render finding(first)}</div>
-      {/if}
-      {#if repair && !stale && onrepair}
-        {@const impacts = repairImpactTags(repair)}
-        <div class="repair-box">
-          <div class="repair-text">
-            <strong>{repair.label}</strong>
-            {#if repair.summary}<p>{repair.summary}</p>{/if}
-            {#if impacts.length}
-              <p class="repair-meta">{impacts.join(' · ')}</p>
-            {/if}
-          </div>
-          <Button
-            size="sm"
-            variant="primary"
-            icon="maintenance"
-            disabled={disabled || repairing}
-            busy={repairing}
-            onclick={() => onrepair(repair)}
-          >
-            Review repair
-          </Button>
-        </div>
-      {/if}
-      <div class="lead-links">
-        {#if onopensetup && !stale && enabled}
-          <Button size="sm" variant="secondary" icon="settings" onclick={onopensetup}>
-            Edit setup
-          </Button>
-        {/if}
-        <a class="home" href="/" use:link>
-          <Icon name="gamepad" size={20} />Game streaming on Home<Icon name="chevron" size={14} />
-        </a>
-      </div>
-    </div>
-  </div>
-
-  {#if remaining.length}
+  {#if remaining.length && listed}
     <details class="checks">
       <summary>
         <span class="label">{stale ? 'Last known PC checks' : first ? 'Other PC checks' : 'PC checks'}</span>
@@ -239,7 +175,7 @@
       </summary>
       <ul>
         {#each remaining as check (check.id)}
-          <li>{@render finding(check)}</li>
+          <li><WorkCheck {check} optional={isOptionalCheck(check)} {stale} {disabled} {repairing} {onrepair} /></li>
         {/each}
       </ul>
     </details>
@@ -251,21 +187,7 @@
     container-type: inline-size;
     min-width: 0;
     padding: var(--inset) var(--inset) 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    background-image: var(--wash);
-    box-shadow: var(--edge), var(--shadow);
   }
-  .lead {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) min(26%, 226px);
-    align-items: center;
-    gap: var(--space-6);
-    padding-block-end: var(--space-4);
-  }
-  .art { grid-column: 2; grid-row: 1; }
-  .copy { grid-column: 1; grid-row: 1; min-width: 0; }
   .title-row {
     display: flex;
     flex-wrap: wrap;
@@ -273,117 +195,39 @@
     gap: var(--space-2) var(--space-3);
   }
   h2 { font-size: clamp(var(--text-lg), 3.2cqw, var(--text-xl)); text-wrap: balance; }
-  .copy > p {
-    margin-top: var(--space-2);
-    max-width: 68ch;
-  }
-  .finding {
-    display: grid;
-    justify-items: start;
-    gap: var(--space-1-5);
-    margin-top: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-  }
-  p { color: var(--ink-2); line-height: var(--leading); max-width: 75ch; }
-  a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    color: var(--accent-text);
-    font-weight: var(--weight-semibold);
-    text-decoration: none;
-    border-radius: var(--radius-sm);
-  }
-  .lead-links {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-    margin-top: var(--space-1);
-  }
-  a:hover { text-decoration: underline; }
-  .checks { border-top: 1px solid var(--line); }
-  summary {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-1) var(--space-3);
-    padding-block: var(--space-4);
-  }
-  .label { font-weight: var(--weight-semibold); font-size: var(--text); }
-  .counts { color: var(--muted); justify-self: end; font-variant-numeric: tabular-nums; }
-  summary::after { grid-column: 2; grid-row: 1; margin-inline-end: var(--space-2); }
-  summary:hover .label { color: var(--accent-text); }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li {
-    display: grid;
-    grid-template-columns: minmax(14rem, 35%) minmax(0, 1fr);
-    gap: var(--space-1) var(--space-5);
-    padding: var(--space-3) 0;
-    border-top: 1px solid var(--line);
-  }
-  .check { display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: var(--space-2); }
-  h3 { font-family: var(--font); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
-  li a,
-  li .repair-inline { grid-column: 2; justify-self: start; }
-  .repair-inline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-1);
-  }
-  .impact-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-    width: 100%;
-  }
-  .repair-note,
-  .repair-meta {
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .repair-box {
+  p { max-width: 70ch; color: var(--ink-2); }
+  .lead { margin-top: var(--space-2); padding-bottom: var(--space-5); }
+  .finding { margin-bottom: var(--space-3); border-top: 1px solid var(--line); }
+  .repair {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
-    margin-top: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--warn-line);
-    border-radius: var(--radius);
-    background: var(--warn-soft);
-  }
-  .repair-text {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-  .repair-text strong {
+    gap: var(--space-3) var(--space-4);
+    padding-block: var(--space-4);
+    border-top: 1px solid var(--line);
     font-size: var(--text-sm);
-    color: var(--ink);
   }
-  @container (min-width: 561px) {
-    summary { grid-template-columns: minmax(0, 1fr) auto auto; }
-    summary::after { grid-column: 3; }
+  .repair > div { flex: 1 1 280px; min-width: 0; }
+  h3 { font-size: var(--text-sm); font-weight: var(--weight-semibold); letter-spacing: normal; line-height: var(--leading-snug); }
+  .needs { color: var(--muted); font-size: var(--text-xs); }
+  .checks { border-top: 1px solid var(--line); }
+  summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    min-height: var(--bar-height);
+    padding-block: var(--space-4);
   }
+  .label { font-weight: var(--weight-semibold); }
+  .counts { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  summary::after { margin-inline-end: var(--space-2); }
+  ul { list-style: none; margin: 0; padding: 0 0 var(--space-2); }
+  li { border-top: 1px solid var(--line); }
   @container (max-width: 560px) {
-    .lead { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-block: 0 var(--space-3); }
-    .art { grid-column: 1; grid-row: 1; width: clamp(104px, 38cqw, 148px); }
-    .copy { grid-column: 1; grid-row: 2; display: grid; gap: var(--space-2); }
-    .copy > p, .finding, .lead-links, .repair-box { margin-top: 0; }
-    .copy > p { font-size: var(--text-sm); }
-    .finding { margin-block-start: var(--space-1); padding: var(--space-3); }
-    .lead-links { margin-block-start: var(--space-1); }
-    .counts { grid-column: 1; justify-self: start; font-size: var(--text-xs); }
-    summary::after { grid-row: 1 / span 2; }
-    li { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
-    li a, li .repair-inline { grid-column: 1; }
+    summary { grid-template-columns: minmax(0, 1fr) auto; }
+    .counts { grid-column: 1; }
+    summary::after { grid-column: 2; grid-row: 1 / span 2; }
   }
 </style>

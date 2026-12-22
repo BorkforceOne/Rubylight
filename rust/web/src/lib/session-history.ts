@@ -8,7 +8,7 @@ const REASONS: Record<string, { label: string; tone: 'neutral' | 'warn' | 'dange
   ended: { label: 'Ended', tone: 'neutral' },
   failed: { label: 'Failed', tone: 'danger' },
   start_failed: { label: 'Could not start', tone: 'warn' },
-  interrupted: { label: 'Host stopped', tone: 'warn' },
+  interrupted: { label: 'Rubylight stopped', tone: 'warn' },
 };
 export function reasonLabel(reason: string): string {
   return REASONS[reason]?.label ?? 'Ended';
@@ -51,16 +51,20 @@ export function matches(entry: SessionHistoryEntry, query: string): boolean {
   ].some((value) => value.toLowerCase().includes(words));
 }
 
-/** What the stream ran: codec, picture size and rate, HDR. */
+/** The picture's size; a dash for a stream that never had one. */
 export function pictureText(entry: SessionHistoryEntry): string {
-  return [
-    codecName(entry.codec),
-    entry.width && entry.height ? `${entry.width}×${entry.height}` : '',
-    entry.hdr ? 'HDR' : '',
-    entry.fps ? `${entry.fps} fps` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  return entry.width && entry.height ? `${entry.width}×${entry.height}` : '–';
+}
+
+/** How the picture was sent: the codec, and HDR. */
+export function formatText(entry: SessionHistoryEntry): string {
+  return entry.hdr ? `${codecName(entry.codec)}, HDR` : codecName(entry.codec);
+}
+
+/** The mean frame rate against the one the stream asked for: "119.4 of 120 fps". */
+export function rateText(entry: SessionHistoryEntry): string {
+  if (entry.mean_fps <= 0) return '–';
+  return entry.fps > 0 ? `${entry.mean_fps.toFixed(1)} of ${entry.fps} fps` : fpsText(entry.mean_fps);
 }
 
 export function fpsText(value: number): string {
@@ -78,12 +82,12 @@ export function p95Text(value: number): string {
 export function bitrateText(entry: SessionHistoryEntry): string {
   const kbps = entry.mean_bitrate_kbps > 0 ? entry.mean_bitrate_kbps : entry.bitrate_kbps;
   if (kbps <= 0) return '–';
-  const shown = `${(kbps / 1000).toFixed(1)} Mbps`;
+  const mbps = (value: number) => (value / 1000).toFixed(1);
   const requested = entry.requested_bitrate_kbps;
   // The mean can sit above the last rate, so the comparison is the rate the
   // encoder ended at.
   const held = requested > 0 && entry.bitrate_kbps > 0 && entry.bitrate_kbps < requested * 0.95;
-  return held ? `${shown} of ${(requested / 1000).toFixed(1)} Mbps` : shown;
+  return held ? `${mbps(kbps)} of ${mbps(requested)} Mbps` : `${mbps(kbps)} Mbps`;
 }
 
 /** The client's reported loss; a dash when it reported nothing, never 0%. */

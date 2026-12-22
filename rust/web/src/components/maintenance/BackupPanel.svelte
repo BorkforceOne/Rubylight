@@ -2,13 +2,13 @@
   import { onDestroy } from 'svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
-  import Panel from '../Panel.svelte';
   import Toggle from '../Toggle.svelte';
   import { api, type BackupInspection } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { session } from '../../lib/session.svelte';
   import { backupFileName, changeLabel, fileProblem, restoreNote } from './backup';
   import { backAfterRestart } from './host';
+  import Topic from './Topic.svelte';
   import { reason } from './util';
 
   let secrets = $state(false);
@@ -107,62 +107,62 @@
 </script>
 
 <!-- Troubleshoot's settings backup (/troubleshoot#backup); the tray's Restore settings opens it. -->
-<Panel title="Settings backup" level={3}>
-  <div class="stack">
-    <p class="muted note">
-      One file with the settings, apps, covers, each device’s own settings, game settings files and webhooks. Restore it here on this PC or another one.
-    </p>
-    <Toggle
-      bind:checked={secrets}
-      label="Include pairing identity and sign-in"
-      hint="Secrets: this PC’s pairing certificate and key, paired devices, console sign-in, API tokens and webhook secrets. Without them, a restore keeps this PC’s own."
-    />
-    {#if secrets}
-      <Banner tone="warn">Anyone with this file can pose as this PC to your paired devices and sign in to this console. Keep it private.</Banner>
-    {/if}
-    <div class="row">
-      <Button icon="download" busy={exporting} disabled={restoring} onclick={download}>Download backup</Button>
-      <Button icon="upload" busy={checking} disabled={restoring || exporting} onclick={() => fileInput?.click()}>Restore from file</Button>
-    </div>
-    <input
-      bind:this={fileInput}
-      class="visually-hidden"
-      type="file"
-      accept=".zip,application/zip"
-      tabindex="-1"
-      aria-label="Restore from file"
-      onchange={check}
-    />
-    {#if problem}
-      <Banner tone="danger" title="This file can’t be restored" live>{problem}</Banner>
-    {/if}
-    {#if late}
-      <Banner tone="warn" live>Rubylight has not come back after 90 seconds. Check the PC, then reload this page.</Banner>
-    {/if}
-    {#if inspection}
-      <div class="review" aria-live="polite">
-        <p class="note">{restoreNote(inspection)}</p>
-        <dl class="facts">
-          {#each inspection.summary.changes as change (change.item)}
-            <dt>{changeLabel(change.item)}</dt>
-            <dd>{change.detail}</dd>
-          {/each}
-        </dl>
-        <div class="row">
-          <Button variant={inspection.summary.secrets ? 'danger' : 'primary'} busy={restoring} onclick={restore}>Restore and restart</Button>
-          <Button variant="ghost" disabled={restoring} onclick={() => (inspection = null)}>Cancel</Button>
-        </div>
+<Topic
+  id="backup"
+  title="Settings backup"
+  text="One file with the settings, apps, covers, each device’s own settings, game settings files and webhooks. Restore it here on this PC or another one."
+>
+  {#snippet actions()}
+    <Button icon="download" busy={exporting} disabled={restoring} onclick={download}>Download backup</Button>
+    <Button icon="upload" busy={checking} disabled={restoring || exporting} onclick={() => fileInput?.click()}>Restore from file</Button>
+  {/snippet}
+  <Toggle
+    bind:checked={secrets}
+    label="Include pairing identity and sign-in"
+    hint="Secrets: this PC’s pairing certificate and key, paired devices, console sign-in, API tokens and webhook secrets. Without them, a restore keeps this PC’s own."
+  />
+  {#if secrets}
+    <Banner tone="warn">Anyone with this file can pose as this PC to your paired devices and sign in to this console. Keep it private.</Banner>
+  {/if}
+  <input
+    bind:this={fileInput}
+    class="visually-hidden"
+    type="file"
+    accept=".zip,application/zip"
+    tabindex="-1"
+    aria-label="Restore from file"
+    onchange={check}
+  />
+  {#if problem}
+    <Banner tone="danger" title="This file can’t be restored" live>{problem}</Banner>
+  {/if}
+  {#if late}
+    <Banner tone="warn" live>Rubylight has not come back after 90 seconds. Check the PC, then reload this page.</Banner>
+  {/if}
+  {#if inspection}
+    <div class="review" aria-live="polite">
+      <p>{restoreNote(inspection)}</p>
+      <dl class="facts">
+        {#each inspection.summary.changes as change (change.item)}
+          <dt>{changeLabel(change.item)}</dt>
+          <dd>{change.detail}</dd>
+        {/each}
+      </dl>
+      <div class="row">
+        <Button variant={inspection.summary.secrets ? 'danger' : 'primary'} busy={restoring} onclick={restore}>Restore and restart</Button>
+        <Button variant="ghost" disabled={restoring} onclick={() => (inspection = null)}>Cancel</Button>
       </div>
-    {/if}
-  </div>
-</Panel>
+    </div>
+  {/if}
+</Topic>
 
 <style>
-  .note {
-    font-size: var(--text-sm);
-  }
   .review {
     display: grid;
     gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
+    font-size: var(--text-sm);
   }
 </style>

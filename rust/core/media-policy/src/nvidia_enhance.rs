@@ -363,9 +363,9 @@ impl Elsewhere<'_> {
     fn reason(&self, name: &str) -> String {
         let gpu = self.gpu;
         let advice = if self.display_bound {
-            "Desktop Duplication and AMD Direct Capture capture only on the GPU the display is connected to: to use it, choose Automatic under Capture method (Settings › Picture › Video) and the NVIDIA card under Graphics card (Settings › Picture › Encoders)."
+            "Desktop Duplication and AMD Direct Capture capture only on the GPU the display is connected to: to use it, choose Automatic under Capture method (Settings › Picture › Capture) and the NVIDIA card under Graphics card (Settings › Picture › Encoder)."
         } else {
-            "To use it, choose the NVIDIA card under Graphics card (Settings › Picture › Encoders)."
+            "To use it, choose the NVIDIA card under Graphics card (Settings › Picture › Encoder)."
         };
         format!(
             "{name} is on, but this stream captures and encodes on {gpu}, and {name} runs only on an NVIDIA graphics card. {advice}"

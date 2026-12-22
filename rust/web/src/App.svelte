@@ -32,7 +32,6 @@
     Devices: () => import('./pages/Devices.svelte'),
     Workstations: () => import('./pages/Workstations.svelte'),
     Settings: () => import('./pages/Settings.svelte'),
-    SettingsHome: () => import('./pages/SettingsHome.svelte'),
     Logs: () => import('./pages/Logs.svelte'),
     Sessions: () => import('./pages/Sessions.svelte'),
     Clips: () => import('./pages/Clips.svelte'),
@@ -48,9 +47,13 @@
   // The sidebar: the everyday pages, Help last; everything else in Advanced, folded (lib/navigation.ts).
   let theme = $state<Theme>(storedTheme());
   let menuOpen = $state(false);
+  /** The PC's menu at the foot of the rail: address, theme, version, sign out. */
+  let pcOpen = $state(false);
   let signingOut = $state(false);
   let menuButton = $state<HTMLButtonElement>();
   let rail = $state<HTMLElement>();
+  let pcButton = $state<HTMLButtonElement>();
+  let pcMenu = $state<HTMLElement>();
   let content = $state<HTMLElement>();
   let lastPath = route.path + route.search;
   /** The quick switcher (Ctrl+K or ⌘K). */
@@ -58,13 +61,16 @@
   /** Bumped to draw the page again after the switcher synced the games the Games page lists. */
   let pageKey = $state(0);
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-  /** A phone or a narrow window: the rail becomes a top bar and takes Search and the theme into its menu. */
+  /** A phone or a narrow window: a top bar with Search, a tab bar at the bottom, and the rail as a sheet above it. */
   const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 860px)') : null;
   let compact = $state(narrow?.matches ?? false);
   const badge = $derived(liveBadge(session.live));
 
   const current = (item: NavItem) => isCurrent(item, route.path);
   const inAdvanced = $derived(advanced.some(current));
+  /** The phone's tab bar: the pages people come back to. Everything else is in the menu beside them. */
+  const tabs = primary.filter((item) => ['/', '/library', '/devices', '/settings'].includes(item.path));
+  const inMenu = $derived(!tabs.some(current));
   let advancedOpen = $state(false);
 
   const pageName = $derived.by(() => {
@@ -77,8 +83,7 @@
     if (route.path === '/stream') return 'Stream';
     if (route.path === '/devices') return 'Devices';
     if (route.path === '/workstations') return 'Workstations';
-    if (route.path === '/settings') return 'SettingsHome';
-    if (match('/settings/:section')) return 'Settings';
+    if (route.path === '/settings' || match('/settings/:section')) return 'Settings';
     if (route.path === '/logs') return 'Logs';
     if (route.path === '/help') return 'Help';
     if (route.path === '/troubleshoot') return 'Troubleshoot';
@@ -138,9 +143,21 @@
   }
 
   function closeMenu(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !menuOpen || event.defaultPrevented || document.querySelector('dialog[open]')) return;
-    menuOpen = false;
-    menuButton?.focus();
+    if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (pcOpen) {
+      pcOpen = false;
+      pcButton?.focus();
+    } else if (menuOpen) {
+      menuOpen = false;
+      menuButton?.focus();
+    }
+  }
+
+  // The sheet opens over the page and comes before the tab bar in the document, so the
+  // keyboard moves into it: the next Tab reaches its first link.
+  function toggleMenu() {
+    menuOpen = !menuOpen;
+    if (menuOpen) void tick().then(() => rail?.focus({ preventScroll: true }));
   }
 
   // The router does nothing for the exact current address. That link must
@@ -155,8 +172,11 @@
   // Keep the page in view when the user tabs or clicks out of the phone's
   // navigation. A confirmation may still need to return focus to Sign out.
   function outsideMenu(event: Event) {
-    if (!menuOpen || !(event.target instanceof Element) || rail?.contains(event.target)) return;
-    if (!event.target.closest('dialog') && !document.querySelector('dialog[open]')) menuOpen = false;
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest('dialog') || document.querySelector('dialog[open]')) return;
+    if (pcOpen && !pcMenu?.contains(target)) pcOpen = false;
+    // The Menu button closes the sheet itself.
+    if (menuOpen && !rail?.contains(target) && !menuButton?.contains(target)) menuOpen = false;
   }
 
   /** Ctrl+K, or ⌘K on a Mac, opens the quick switcher anywhere in the console and closes it again. */
@@ -166,12 +186,12 @@
     // A confirmation keeps the keyboard until it is answered.
     if (!switcherOpen && document.querySelector('dialog[open]')) return;
     event.preventDefault();
-    if (!switcherOpen) menuOpen = false;
+    if (!switcherOpen) menuOpen = pcOpen = false;
     switcherOpen = !switcherOpen;
   }
 
   function openSwitcher() {
-    menuOpen = false;
+    menuOpen = pcOpen = false;
     switcherOpen = true;
   }
 
@@ -184,7 +204,7 @@
   onMount(() => {
     const resized = () => {
       compact = narrow?.matches ?? false;
-      menuOpen = false;
+      menuOpen = pcOpen = false;
     };
     narrow?.addEventListener('change', resized);
     return () => narrow?.removeEventListener('change', resized);
@@ -193,7 +213,7 @@
     const path = route.path + route.search;
     if (path === lastPath) return;
     lastPath = path;
-    menuOpen = false;
+    menuOpen = pcOpen = false;
     // Navigation must not leave keyboard focus on a now-hidden mobile link. A control
     // inside the page that is still there (a settings category) keeps it, though.
     void tick().then(() => {
@@ -246,9 +266,11 @@
 
 {#snippet cannotConnect()}
   <AuthLayout>
-    <h1>Cannot connect to Rubylight</h1>
-    <p>The console retries automatically. Check that Rubylight is running on the host.</p>
-    <p class="notice danger" role="alert">{session.error}</p>
+    <header>
+      <h1>Cannot connect to Rubylight</h1>
+      <p role={session.unanswered ? 'alert' : undefined}>Check that it is running on the PC. This page keeps trying.</p>
+    </header>
+    {#if !session.unanswered}<p class="notice danger" role="alert">{session.error}</p>{/if}
     <Button variant="primary" onclick={checkSession}>Retry now</Button>
   </AuthLayout>
 {/snippet}
@@ -263,10 +285,32 @@
     title="Search ({mac ? '⌘K' : 'Ctrl+K'})"
     onclick={openSwitcher}
   >
-    <Icon name="search" size={compact ? 20 : 17} />
-    <span class="find-label">Search games, devices and settings</span>
+    <Icon name="search" size={compact ? 22 : 18} />
+    <span class="find-label">Search</span>
     <kbd aria-hidden="true">{mac ? '⌘K' : 'Ctrl K'}</kbd>
   </button>
+{/snippet}
+
+{#snippet brand()}
+  <a class="brand" href="/" use:link onclick={returnToPage}>
+    <BrandMark size={26} />
+    <span>Rubylight</span>
+  </a>
+{/snippet}
+
+{#snippet pcActions()}
+  {#if session.metadata}
+    <div class="address">
+      <span class="num" title={session.metadata.pc_address}>{session.metadata.pc_address}</span>
+      <CopyButton value={session.metadata.pc_address} label="Copy address" what="the address" />
+    </div>
+  {/if}
+  <ThemeSwitch {theme} onchange={setTheme} />
+  <button class="foot-button" disabled={signingOut} aria-busy={signingOut} onclick={signOut}>
+    <Icon name="signout" size={compact ? 20 : 18} />
+    {signingOut ? 'Signing out…' : 'Sign out'}
+  </button>
+  {#if session.metadata}<p class="version">Version <span class="num">{session.metadata.version}</span></p>{/if}
 {/snippet}
 
 {#if session.state === 'checking'}
@@ -278,27 +322,28 @@
 {:else}
   <!-- The host stopped answering: the notice covers the page, which keeps its unsaved edits until the host is back. -->
   {#if session.reconnecting}<div class="reconnecting">{@render cannotConnect()}</div>{/if}
-  <div class="shell" inert={session.reconnecting} aria-hidden={session.reconnecting || undefined}>
+  <div class="shell" class:compact inert={session.reconnecting} aria-hidden={session.reconnecting || undefined}>
     <a class="skip-link" href="#main-content" onclick={(event) => { event.preventDefault(); content?.focus(); }}>Skip to content</a>
-    <aside class:open={menuOpen} bind:this={rail}>
+    {#if compact}
+      <header class="topbar">
+        {@render brand()}
+        {@render search()}
+      </header>
+    {/if}
+    <!-- The rail. On a phone it is the sheet the tab bar's Menu opens, and takes focus as it does. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <aside class:open={menuOpen} tabindex={compact ? -1 : undefined} bind:this={rail}>
       <div class="side">
-        <div class="brand-row">
-          <a class="brand" href="/" use:link onclick={returnToPage}>
-            <BrandMark size={30} />
-            <span>Rubylight</span>
-          </a>
-          {#if compact}{@render search()}{/if}
-          <button bind:this={menuButton} class="menu" aria-label="Menu" aria-controls="main-navigation" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
-            <Icon name={menuOpen ? 'x' : 'menu'} />
-          </button>
-        </div>
+        {#if !compact}
+          <div class="brand-row">{@render brand()}</div>
+          {@render search()}
+        {/if}
         <nav id="main-navigation" aria-label="Main">
           {#snippet links(items: NavItem[])}
             {#each items as item (item.path)}
               <a href={item.path} use:link onclick={returnToPage} aria-current={current(item) ? 'page' : undefined}>
-                <Icon name={item.icon} />
+                <Icon name={item.icon} size={20} />
                 {item.label}
-                {#if item.path === '/' && compact && badge?.streaming}<LiveBadge {badge} dot />{/if}
               </a>
             {/each}
           {/snippet}
@@ -309,39 +354,32 @@
           </details>
         </nav>
         <div class="foot">
-          {#if session.metadata}
-            <div class="host">
-              <span class="name"><Icon name="monitor" size={16} />{session.metadata.host_name}</span>
-              <span class="address">
-                <span class="num" title={session.metadata.pc_address}>{session.metadata.pc_address}</span>
-                <CopyButton value={session.metadata.pc_address} label="Copy address" what="the address" />
-              </span>
-              <span class="version">Version <span class="num">{session.metadata.version}</span></span>
+          {#if badge && !compact && route.path !== '/'}<LiveBadge {badge} />{/if}
+          {#if compact}
+            <div class="pc-sheet">
+              {#if session.metadata}<p class="pc-name"><Icon name="monitor" size={20} />{session.metadata.host_name}</p>{/if}
+              {@render pcActions()}
+            </div>
+          {:else}
+            <div class="pc" bind:this={pcMenu}>
+              <button class="pc-button" aria-expanded={pcOpen} aria-controls={pcOpen ? 'pc-menu' : undefined}
+                bind:this={pcButton} onclick={() => (pcOpen = !pcOpen)}>
+                <Icon name="monitor" size={20} />
+                <span class="pc-text">
+                  <span class="pc-name">{session.metadata?.host_name ?? 'This PC'}</span>
+                  {#if session.metadata}<span class="pc-address num">{session.metadata.pc_address}</span>{/if}
+                </span>
+                <span class="visually-hidden">Theme and sign out</span>
+                <Icon name="menu" size={16} />
+              </button>
+              <!-- Opens upwards, but follows its button, so Tab walks into it. -->
+              {#if pcOpen}<div class="pc-menu" id="pc-menu">{@render pcActions()}</div>{/if}
             </div>
           {/if}
-          {#if compact}<ThemeSwitch {theme} onchange={setTheme} />{/if}
-          <button class="foot-button" disabled={signingOut} aria-busy={signingOut} onclick={signOut}>
-            <Icon name="signout" size={16} />
-            {signingOut ? 'Signing out…' : 'Sign out'}
-          </button>
         </div>
       </div>
     </aside>
-    <div class="stage"
-      class:everyday={primary.some(current) && route.path !== '/settings'}
-      class:overview={route.path === '/'}
-      class:settings={route.path === '/settings' || route.path.startsWith('/settings/')}
-    >
-      {#if !compact}
-        <!-- The command bar: find anything, see what plays now, pick the theme. -->
-        <div class="bar" role="toolbar" aria-label="Console">
-          {@render search()}
-          <span class="bar-end">
-            {#if badge}<LiveBadge {badge} />{/if}
-            <ThemeSwitch {theme} onchange={setTheme} />
-          </span>
-        </div>
-      {/if}
+    <div class="stage" class:settings={route.path === '/settings' || route.path.startsWith('/settings/')}>
       <main id="main-content" tabindex="-1" bind:this={content}>
         {#if session.pending.length && route.path !== '/devices' && route.path !== '/'}
           <PairingBanner requests={session.pending} />
@@ -352,6 +390,24 @@
         {#key pageKey}{@render page()}{/key}
       </main>
     </div>
+    {#if compact}
+      {#if menuOpen}<div class="sheet-scrim" aria-hidden="true"></div>{/if}
+      <nav class="dock" aria-label="Tabs">
+        {#each tabs as item (item.path)}
+          <a href={item.path} use:link onclick={returnToPage} aria-current={!menuOpen && current(item) ? 'page' : undefined}>
+            <span class="tab-icon">
+              <Icon name={item.icon} size={22} />
+              {#if item.path === '/' && badge?.streaming}<LiveBadge {badge} dot />{/if}
+            </span>
+            {item.label}
+          </a>
+        {/each}
+        <button bind:this={menuButton} class="menu" class:here={menuOpen || inMenu} aria-controls="main-navigation" aria-expanded={menuOpen} onclick={toggleMenu}>
+          <span class="tab-icon"><Icon name={menuOpen ? 'x' : 'menu'} size={22} /></span>
+          Menu
+        </button>
+      </nav>
+    {/if}
   </div>
   <QuickSwitcher bind:open={switcherOpen} {theme} ontheme={setTheme} onlibrarychanged={() => route.path === '/library' && pageKey++} />
 {/if}
@@ -366,7 +422,7 @@
     inset-block-start: var(--space-2);
     inset-inline-start: var(--space-2);
     padding: calc(var(--space-3) - 2px) var(--space-4);
-    background: var(--panel);
+    background: var(--panel-raised);
     border: 2px solid var(--focus);
     border-radius: var(--radius);
     transform: translateY(-150%);
@@ -374,7 +430,8 @@
   .skip-link:focus {
     transform: translateY(0);
   }
-  main:focus {
+  main:focus,
+  aside:focus {
     outline: none;
   }
   .loading {
@@ -408,12 +465,10 @@
     min-height: 100vh;
     min-height: 100dvh;
   }
-  /* The rail's background runs the full page height; its content stays in view.
-     Only the links scroll on a short window: the brand and the footer (host,
-     sign out) stay reachable. */
+  /* The rail runs the full page height; its content stays in view. Only the links scroll on a
+     short window: the brand, Search and the PC at the foot stay reachable. */
   aside {
-    border-inline-end: 1px solid var(--line);
-    background: var(--panel);
+    background: var(--bg);
   }
   .side {
     position: sticky;
@@ -423,22 +478,19 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    padding: 0 var(--space-3) var(--space-2);
+    padding: var(--space-4) var(--space-3) var(--space-3) var(--space-4);
   }
   .brand-row {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    gap: var(--space-1);
-    min-height: var(--bar-height);
-    padding-inline: var(--space-2) 0;
+    padding-inline: var(--space-3) 0;
+    min-height: var(--space-7);
   }
   .brand {
     display: inline-flex;
     align-items: center;
     gap: var(--space-3);
     min-height: var(--control-height);
-    margin-inline-end: auto;
     border-radius: var(--radius);
     font-family: var(--font-display);
     font-weight: var(--weight-bold);
@@ -448,28 +500,26 @@
     text-decoration: none;
     letter-spacing: var(--tracking-display);
   }
-  /* Search: a field-like button at the head of the command bar. It opens the quick switcher. */
+  /* Search looks like the field it opens. */
   .find {
-    flex: 0 1 460px;
+    flex: none;
     display: flex;
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
-    padding-inline: var(--space-4) var(--space-2);
-    border: 1px solid var(--line);
+    padding-inline: var(--space-3) var(--space-2);
+    border: 0;
     border-radius: var(--radius);
-    background: var(--field);
+    background: var(--sunken);
     color: var(--muted);
-    font-size: var(--text-sm);
     text-align: start;
     cursor: pointer;
     transition:
       background var(--duration-fast),
-      color var(--duration-fast),
-      border-color var(--duration-fast);
+      color var(--duration-fast);
   }
   .find:hover {
-    border-color: var(--line-strong);
+    background: var(--control);
     color: var(--ink);
   }
   .find-label {
@@ -480,55 +530,37 @@
   }
   .find kbd {
     flex: none;
-    padding: 2px var(--space-2);
-    border: 1px solid var(--line);
+    padding: 1px var(--space-2);
     border-radius: var(--radius-xs);
-    background: var(--sunken);
+    background: var(--control);
     color: var(--ink-2);
+    font-family: var(--font);
     font-size: var(--text-xs);
-    line-height: var(--leading-snug);
+    line-height: var(--leading);
   }
-  .menu {
-    display: none;
-    place-items: center;
-    border: 0;
-    border-radius: var(--radius);
-    background: none;
-    padding: 0;
-    color: var(--ink-2);
-    cursor: pointer;
-  }
-  .menu:hover {
-    background: var(--sunken);
-    color: var(--ink);
-  }
-  nav {
+  aside nav {
     display: flex;
     flex: 1 1 auto;
     min-height: 0;
     flex-direction: column;
     gap: var(--space-3);
     margin-inline: calc(var(--space-1) * -1);
-    padding-inline: var(--space-1);
+    padding: var(--space-1);
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-width: none;
   }
   .nav-group {
     display: grid;
     gap: 2px;
   }
-  .advanced {
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--line);
-  }
   .advanced summary {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: 0 var(--space-3);
+    padding: 0 var(--space-3) 0 calc(var(--space-3) + 2px);
     border-radius: var(--radius);
     color: var(--muted);
-    font-size: var(--text-sm);
     font-weight: var(--weight-medium);
     transition:
       background var(--duration-fast),
@@ -539,6 +571,7 @@
     color: var(--ink);
   }
   .advanced summary :global(svg) {
+    margin-inline-end: 2px;
     transition: transform var(--duration-fast) var(--ease-standard);
   }
   .advanced[open] summary :global(svg) {
@@ -547,8 +580,7 @@
   .advanced .nav-group {
     padding-top: 2px;
   }
-  nav a {
-    position: relative;
+  aside nav a {
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -563,87 +595,106 @@
       color var(--duration-fast),
       translate var(--duration-fast) var(--ease-standard);
   }
-  nav a :global(svg) {
+  aside nav a :global(svg) {
     flex: none;
     color: var(--muted);
     transition: color var(--duration-fast);
   }
-  nav a:hover {
+  aside nav a:hover {
     background: var(--sunken);
     color: var(--ink);
   }
-  nav a:hover :global(svg) {
+  aside nav a:hover :global(svg) {
     color: var(--ink-2);
   }
-  /* The page shown: a tinted row with a ruby marker at its leading edge. */
-  nav a[aria-current='page'] {
-    background: var(--accent-soft);
+  /* The page shown: a filled row. Ruby stays for what is live and for the page's own action. */
+  aside nav a[aria-current='page'] {
+    background: var(--control);
     color: var(--ink);
     font-weight: var(--weight-semibold);
   }
-  nav a::before {
-    content: '';
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block: var(--space-3);
-    width: 3px;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-    opacity: 0;
-    transform: scaleY(0.35);
-    transition: opacity var(--duration-fast), transform var(--duration-base) var(--ease-standard);
-  }
-  nav a[aria-current='page']::before {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-  nav a[aria-current='page'] :global(svg) {
-    color: var(--accent-text);
+  aside nav a[aria-current='page'] :global(svg) {
+    color: var(--ink);
   }
   .foot {
     flex: none;
     display: grid;
     gap: var(--space-2);
   }
-  /* This PC: its name, the address a device connects to, and the version. */
-  .host {
-    display: grid;
-    min-width: 0;
-    padding: var(--space-3) var(--space-3) 0;
-    font-size: var(--text-sm);
-    border-top: 1px solid var(--line);
+  /* This PC: its name and address at the foot of the rail, and its menu above the button. */
+  .pc {
+    position: relative;
   }
-  .host .name {
+  .pc-button {
+    /* Above its menu's shadow. */
+    position: relative;
+    z-index: calc(var(--z-raised) + 1);
     display: flex;
     align-items: center;
-    gap: var(--space-2);
-    font-weight: var(--weight-semibold);
-    overflow-wrap: anywhere;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    text-align: start;
+    cursor: pointer;
+    transition: background var(--duration-fast);
   }
-  .host .name :global(svg) {
+  .pc-button:hover,
+  .pc-button[aria-expanded='true'] {
+    background: var(--sunken);
+  }
+  .pc-button :global(svg) {
     flex: none;
     color: var(--muted);
   }
-  /* The copy button keeps its 44 px target without colliding with the lines around it. */
+  .pc-text {
+    flex: 1;
+    display: grid;
+    min-width: 0;
+    line-height: var(--leading-snug);
+  }
+  .pc-text > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .pc-name {
+    font-weight: var(--weight-semibold);
+  }
+  .pc-address,
+  .version {
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+  .pc-menu {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset-inline: 0;
+    inset-block-end: calc(100% + var(--space-2));
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--panel-raised);
+    box-shadow: var(--edge), var(--shadow-pop);
+    animation: console-enter var(--duration-fast) var(--ease-enter);
+  }
+  /* One address, never broken across lines; the tooltip has it in full. */
   .address {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 2px;
     min-width: 0;
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+    padding-inline-start: var(--space-2);
+    font-weight: var(--weight-medium);
   }
-  /* One address, never broken across lines; the tooltip has it in full. */
   .address .num {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .version {
-    font-size: var(--text-xs);
-    color: var(--muted);
   }
   .foot-button {
     display: flex;
@@ -652,17 +703,13 @@
     border: 0;
     border-radius: var(--radius);
     background: none;
-    padding: 0 var(--space-3);
-    font-size: var(--text-sm);
+    padding: 0 var(--space-2);
     font-weight: var(--weight-medium);
     color: var(--ink-2);
     cursor: pointer;
     transition:
       background var(--duration-fast),
       color var(--duration-fast);
-  }
-  .foot-button :global(svg) {
-    color: var(--muted);
   }
   .foot-button:hover:not(:disabled) {
     background: var(--sunken);
@@ -672,49 +719,24 @@
     cursor: default;
     color: var(--muted);
   }
-  /* The page column: the command bar, then the page. */
+  .version {
+    padding: 0 var(--space-2) var(--space-1);
+  }
+  /* One page column with the same edges on every page, so nothing jumps between them. */
   .stage {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    align-content: start;
     min-width: 0;
-    width: 100%;
-    max-width: 1500px;
-    margin-inline: auto;
-    padding-inline: var(--space-5);
+    padding-inline: clamp(var(--space-5), 4vw, var(--space-7) + var(--space-2));
   }
-  /* Match the host defaults sheet without moving the command bar between routes. */
-  .everyday main {
-    width: min(100%, 1060px);
-    margin-inline: auto;
-  }
-  .overview main {
-    gap: var(--space-5);
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    min-height: var(--bar-height);
-    padding-block: var(--space-1);
-    border-bottom: 1px solid var(--line);
-  }
-  .bar-end {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-width: calc(3 * var(--control-height) + 2px);
-  }
-  .bar-end:has(:global(.live-badge)) { min-width: calc(5 * var(--control-height)); }
   .settings { container: settings-page / inline-size; }
   main {
-    padding-block: var(--space-5) var(--space-6);
+    width: min(100%, var(--page-width));
     min-width: 0;
+    margin-inline: auto;
+    padding-block: var(--space-6) var(--space-8);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: var(--space-4);
+    gap: var(--space-5);
     isolation: isolate;
   }
   /* Page changes (lib/router.svelte.ts starts them; none under reduced motion): the rail
@@ -724,18 +746,31 @@
      and then jumps back to full size. */
   aside {
     isolation: isolate;
+    z-index: var(--z-sticky);
   }
   .side {
     view-transition-name: shell;
   }
-  :global(::view-transition-old(shell)) {
+  .topbar {
+    view-transition-name: topbar;
+  }
+  .dock {
+    view-transition-name: dock;
+  }
+  :global(::view-transition-old(shell)),
+  :global(::view-transition-old(topbar)),
+  :global(::view-transition-old(dock)) {
     display: none;
   }
   :global(::view-transition-new(shell)),
+  :global(::view-transition-new(topbar)),
+  :global(::view-transition-new(dock)),
   :global(::view-transition-group(root)) {
     animation: none;
   }
-  :global(::view-transition-group(shell)) {
+  :global(::view-transition-group(shell)),
+  :global(::view-transition-group(topbar)),
+  :global(::view-transition-group(dock)) {
     z-index: var(--z-base);
   }
   :global(::view-transition-old(root)) {
@@ -760,95 +795,172 @@
       opacity: 0;
     }
   }
-  @media (max-width: 860px) {
-    .shell {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto 1fr;
+
+  /* A phone or a narrow window: brand and Search on top, the pages people return to in a tab
+     bar at the thumb, and the rest of the rail in a sheet above it. */
+  /* On the root, because toasts stand outside the shell. What the keyboard reaches must not stop under the bars. */
+  :global(:root:has(.dock)) {
+    --dock-space: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px));
+    scroll-padding-block: var(--bar-height) var(--dock-space);
+  }
+  .compact {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--bar-height);
+    padding-inline: var(--space-4) var(--space-2);
+    background: var(--bg);
+  }
+  .topbar .find {
+    justify-content: center;
+    min-width: var(--control-height);
+    padding: 0;
+    background: none;
+    color: var(--ink-2);
+  }
+  .topbar .find-label,
+  .topbar .find kbd {
+    display: none;
+  }
+  .compact .stage {
+    padding: 0 var(--space-4) var(--dock-space);
+  }
+  .compact main {
+    padding-block: var(--space-2) var(--space-6);
+    gap: var(--space-5);
+  }
+  .compact aside {
+    display: none;
+  }
+  .compact aside.open {
+    display: block;
+    position: fixed;
+    inset: auto 0 var(--dock-space);
+    z-index: var(--z-dock);
+    max-height: calc(100vh - var(--dock-space) - var(--space-5));
+    max-height: calc(100dvh - var(--dock-space) - var(--space-5));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: var(--panel-raised);
+    box-shadow: var(--shadow-pop);
+    animation: console-enter var(--duration-base) var(--ease-enter);
+  }
+  .compact .side {
+    view-transition-name: none;
+    position: static;
+    height: auto;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    gap: var(--space-4);
+  }
+  .compact aside nav {
+    flex: none;
+    overflow: visible;
+  }
+  .compact .foot {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+  .pc-sheet {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .pc-sheet .pc-name {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-inline: var(--space-3);
+  }
+  /* The sheet has one column of icons and one of words, the links' own. */
+  .pc-sheet .address,
+  .pc-sheet .version {
+    padding-inline-start: calc(var(--space-3) + 20px + var(--space-3));
+  }
+  .pc-sheet .foot-button {
+    padding-inline: var(--space-3);
+  }
+  .sheet-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-dock) - 1);
+    background: var(--scrim);
+    animation: console-fade var(--duration-base) var(--ease-enter);
+  }
+  .dock {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--z-dock);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 0 var(--space-2) env(safe-area-inset-bottom, 0px);
+    background: var(--panel-raised);
+    box-shadow: var(--rule-above);
+  }
+  .dock > :is(a, button) {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 2px;
+    height: var(--dock-height);
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    line-height: var(--leading-snug);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .dock > :is(a, button):focus-visible {
+    outline-offset: -3px;
+  }
+  .dock > a[aria-current='page'],
+  .dock > .here {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+  .tab-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--space-7);
+    height: 28px;
+    border-radius: var(--radius-pill);
+    transition: background var(--duration-fast);
+  }
+  .dock > a[aria-current='page'] .tab-icon,
+  .dock > .here .tab-icon {
+    background: var(--control-hover);
+  }
+  .tab-icon :global(.live-dot) {
+    position: absolute;
+    top: 3px;
+    inset-inline-end: 9px;
+    margin: 0;
+  }
+  /* A phone on its side has no height to spare: the tab bar loses its words' line. */
+  @media (max-height: 480px) {
+    .compact {
+      --dock-height: 48px;
+      --bar-height: 48px;
     }
-    /* The phone's top bar is no taller than the window, so it carries the name itself. */
-    aside {
-      background: var(--bg);
-      position: sticky;
-      top: 0;
-      z-index: var(--z-sticky);
-      border-inline-end: 0;
-      border-bottom: 1px solid var(--line);
-      view-transition-name: shell;
+    .dock > :is(a, button) {
+      grid-auto-flow: column;
+      gap: var(--space-2);
     }
-    .side {
-      view-transition-name: none;
-      position: static;
-      height: auto;
-      max-height: 100vh;
-      max-height: 100dvh;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      scroll-padding-block-start: var(--bar-height);
-      padding: var(--space-2) var(--space-3);
-      gap: var(--space-3);
-    }
-    .brand-row {
-      min-height: var(--control-height);
-    }
-    .brand { font-size: min(var(--text-lg), 10vw); }
-    aside.open .brand-row {
-      flex: none;
-      position: sticky;
-      top: calc(-1 * var(--space-2));
-      z-index: var(--z-raised);
-      margin-block: calc(-1 * var(--space-2));
-      padding-block: var(--space-2);
-      background: var(--bg);
-      border-bottom: 1px solid var(--line);
-    }
-    .menu[aria-expanded='true'] {
-      background: var(--accent-soft);
-      color: var(--accent-text);
-    }
-    .overview main { gap: var(--space-4); }
-    /* In the phone's top bar Search is an icon beside the menu, always in reach. */
-    .find {
-      flex: none;
-      justify-content: center;
-      min-width: var(--control-height);
-      padding: 0;
-      border-color: transparent;
-      border-radius: var(--radius);
-      background: none;
-      box-shadow: none;
-      color: var(--ink-2);
-    }
-    .find:hover {
-      border-color: transparent;
-      background: var(--sunken);
-    }
-    .find-label,
-    .find kbd {
-      display: none;
-    }
-    .menu {
-      display: grid;
-    }
-    nav,
-    .foot {
-      display: none;
-    }
-    aside.open nav {
-      animation: console-enter var(--duration-base) var(--ease-enter);
-      display: flex;
-      flex: none;
-      overflow: visible;
-    }
-    aside.open .foot {
-      animation: console-enter var(--duration-base) var(--ease-enter);
-      display: grid;
-      padding-bottom: var(--space-2);
-    }
-    .stage {
-      padding-inline: var(--space-4);
-    }
-    main {
-      padding-block: var(--space-4) var(--space-6);
+    .tab-icon {
+      width: 36px;
     }
   }
 </style>

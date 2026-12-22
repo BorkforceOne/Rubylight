@@ -36,13 +36,14 @@
 
 <style>
   dialog {
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    /* The same sheet as Dialog. Transparent, not absent: forced colours draw it. */
+    border: 1px solid transparent;
+    border-radius: var(--radius-xl);
     background: var(--panel-raised);
     color: var(--ink);
     padding: var(--space-5);
     width: min(440px, calc(100vw - 32px));
-    box-shadow: var(--shadow-pop);
+    box-shadow: var(--edge), var(--shadow-pop);
   }
   dialog::backdrop {
     background: var(--scrim);

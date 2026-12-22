@@ -165,7 +165,7 @@ test('the shell mounts the switcher behind Ctrl+K or ⌘K and a Search button, a
   assert.match(app, /\.side \{\s*view-transition-name: shell;/);
   assert.doesNotMatch(app, /view-transition-name: page;/);
   assert.match(app, /::view-transition-group\(game-cover\)/);
-  const cover = await source('components/library/AppCover.svelte');
+  const cover = await source('components/library/Cover.svelte');
   assert.equal((cover.match(/data-cover=\{uuid\}/g) ?? []).length, 2, 'every cover, with art or without, can morph');
   const router = await source('lib/router.svelte.ts');
   assert.match(router, /prefers-reduced-motion: reduce/);

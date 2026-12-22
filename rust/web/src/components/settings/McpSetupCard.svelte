@@ -155,7 +155,7 @@
     <div class="copy">
       <h4>Connect an MCP client</h4>
       <p class="sub">
-        Add this entry to Claude Desktop, Cursor, or Codex MCP configuration. Both Rubylight Host (direct Windows screen capture, input, and isolated spectator display) and Nightjar Desktop (cross-platform client-side capture and input) support computer use alongside session, guard, and spectator control without developer flags or secrets.
+        Add this entry to the MCP settings of Claude Desktop, Cursor or Codex.
       </p>
     </div>
     <StatusPill status={bridgePill.status} label={bridgePill.label} />
@@ -203,34 +203,40 @@
       {/if}
     </div>
     <div class="bridge-actions" role="group" aria-label="MCP bridge controls">
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={busy !== null || !canPause}
-        busy={busy === 'pause_agent'}
-        onclick={() => void runAction('pause_agent', 'AI agent paused.', 'Pausing AI agent failed')}
-      >
-        Pause
-      </Button>
-      <Button
-        size="sm"
-        variant={canTakeOver ? 'danger' : 'secondary'}
-        disabled={takeoverBusy || !canTakeOver}
-        busy={takeoverBusy}
-        onclick={() =>
-          void runAction('takeover_agent', 'Took over control from AI agent.', 'Taking over from AI agent failed')}
-      >
-        Take over
-      </Button>
-      <Button
-        size="sm"
-        variant={canReset ? 'primary' : 'secondary'}
-        disabled={busy !== null || !canReset}
-        busy={busy === 'reset_agent'}
-        onclick={() => void runAction('reset_agent', 'AI agent stop cleared.', 'Resetting AI agent failed')}
-      >
-        Reset
-      </Button>
+      {#if canPause || busy === 'pause_agent'}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy !== null || !canPause}
+          busy={busy === 'pause_agent'}
+          onclick={() => void runAction('pause_agent', 'AI agent paused.', 'Pausing AI agent failed')}
+        >
+          Pause
+        </Button>
+      {/if}
+      {#if canTakeOver || takeoverBusy}
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={takeoverBusy || !canTakeOver}
+          busy={takeoverBusy}
+          onclick={() =>
+            void runAction('takeover_agent', 'Took over control from AI agent.', 'Taking over from AI agent failed')}
+        >
+          Take over
+        </Button>
+      {/if}
+      {#if canReset || busy === 'reset_agent'}
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy !== null || !canReset}
+          busy={busy === 'reset_agent'}
+          onclick={() => void runAction('reset_agent', 'AI agent stop cleared.', 'Resetting AI agent failed')}
+        >
+          Reset
+        </Button>
+      {/if}
       <Button size="sm" variant="ghost" icon="refresh" busy={refreshing} disabled={busy !== null} onclick={refreshStatus}>
         Refresh
       </Button>
@@ -245,11 +251,7 @@
   .mcp-setup {
     display: grid;
     gap: var(--space-3);
-    margin: 0 var(--space-5) var(--space-4);
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    padding: 0 var(--inset) var(--inset);
     color: var(--ink);
     min-width: 0;
     scroll-margin-top: var(--sticky-offset, var(--space-4));
@@ -275,26 +277,23 @@
   }
   .sub {
     margin: 0;
-    font-size: var(--text-xs);
+    max-width: 70ch;
+    font-size: var(--text-sm);
     line-height: var(--leading-snug);
-    color: var(--ink-2);
+    color: var(--muted);
   }
   .hint {
     margin: 0;
     padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background: var(--panel);
-    font-size: var(--text-xs);
+    background: var(--sunken);
+    font-size: var(--text-sm);
     color: var(--ink-2);
   }
   .hint.unsaved {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    color: var(--ink);
   }
   .hint.warn {
-    border-color: var(--warn-line);
     background: var(--warn-soft);
     color: var(--warn);
   }
@@ -313,14 +312,11 @@
     gap: var(--space-2);
     padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
     border-bottom: 1px solid var(--line);
-    background: var(--panel);
   }
   .snippet-label {
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     color: var(--muted);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .snippet {
     margin: 0;
@@ -363,11 +359,5 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-  }
-  @container (max-width: 620px) {
-    .mcp-setup {
-      margin-inline: var(--space-4);
-      padding: var(--space-3);
-    }
   }
 </style>
