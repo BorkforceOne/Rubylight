@@ -602,6 +602,7 @@ impl Reporter {
             cc_queue_samples = cc_samples,
             cc_overuse_cuts = cc_u64("overuse_cuts"),
             cc_overuse_held = cc_u64("overuse_held"),
+            cc_loss_held = cc_u64("loss_held"),
             cc_sent_kbps = cc_u64("sent_kbps"),
             cc_loss_cuts = cc_u64("loss_cuts"),
             cc_reports = cc_u64("reports"),

@@ -798,7 +798,7 @@ that, half the rate per report, and the encoder ended at 2.6 Mbps; the rate
 came back in 8.2 s at the median and 30 s (the cap of that measure) at worst,
 because it cannot grow while little is sent. A stream that sends less than two
 thirds of its rate is now cut only when a queue of 10 ms or more stood through
-the whole 500 ms window (`Congestion::application_limited`). In the
+the whole 500 ms window (since December 22 `Congestion::queue_stands`). In the
 controller's link model, 21 s of a 33 Mbps stream whose picture needs 1.4 Mbps
 over a link that slows for 120 ms every 3 s: 30 cuts before, none after, and a
 stream sending 25 of 50 Mbps into a 20 Mbps link still comes down below the

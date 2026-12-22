@@ -4,19 +4,26 @@ use std::time::Duration;
 
 use super::{
     ADDITIVE_INCREASE, APP_LIMITED, BaseDelay, Change, ChangeKind, Congestion, DECREASE_FACTOR,
-    Decision, FEC_ABSORBS, FORGET_CAPACITY, LOSS_CUT_GAP_US, LOSS_HIGH, LOSS_LOW, MAX_CUT,
-    MIN_ADDITIVE_BPS, MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, OVERUSE_PENDING_US, PACE_FRACTION,
-    PACE_HEADROOM, PACE_PROBE_FACTOR, PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US,
-    RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US, RateState, STALE_US, Trendline,
+    Decision, FEC_ABSORBS, FORGET_CAPACITY, LOSS_CUT_GAP_US, LOSS_HELD_US, LOSS_HIGH, LOSS_LOW,
+    MAX_CUT, MIN_ADDITIVE_BPS, MIN_SOURCE_SHARE, MULTIPLICATIVE_INCREASE, NEAR_CAPACITY,
+    OVERUSE_PENDING_US, PACE_FRACTION, PACE_HEADROOM, PACE_PROBE_FACTOR, PACE_PROBE_US,
+    PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US, RateState,
+    STALE_US, Trendline,
 };
 
 impl Congestion {
     /// Run the rate control: `fec_percent` is the parity share in use (parity per 100 data
-    /// packets), `busy` whether the source's frames fill their share of the bitrate
-    /// (`LinkControl::busy`), at whatever frame rate it runs.
-    pub fn tick(&mut self, now_us: u64, rtt: Duration, fec_percent: u32, busy: bool) -> Decision {
+    /// packets), `source` the share of the stream's frames the source sends while they are full
+    /// (`LinkControl::source_share`), `None` for a picture that needs little.
+    pub fn tick(
+        &mut self,
+        now_us: u64,
+        rtt: Duration,
+        fec_percent: u32,
+        source: Option<f64>,
+    ) -> Decision {
         self.fec_percent = fec_percent;
-        self.busy = busy;
+        self.source = source.map(|share| share.clamp(MIN_SOURCE_SHARE, 1.));
         let dt = self
             .last_tick
             .replace(now_us)
@@ -34,6 +41,7 @@ impl Congestion {
             self.loss_bps = self.max_bps as f64;
             self.state = RateState::Hold;
             self.overuse_since = None;
+            self.held_loss = None;
             self.inter.reset();
             self.trend = Trendline::default();
             self.acked.clear();
@@ -65,9 +73,7 @@ impl Congestion {
             self.bottleneck_active = false;
         }
         let before = self.target_bps();
-        // What the client received, as a stream at the full frame rate would have sent it.
-        let share = self.sent_share();
-        let acked = self.acked_bps().map(|acked| (acked as f64 / share) as u64);
+        let acked = self.acked_bps();
         let rtt_us = rtt.as_micros().min(u128::from(u64::MAX)) as u64;
         self.delay_rate(now_us, dt, acked, rtt_us);
         self.loss_rate(now_us, dt, before, rtt_us);
@@ -86,6 +92,9 @@ impl Congestion {
     }
 
     fn delay_rate(&mut self, now_us: u64, dt: f64, acked: Option<u64>, rtt_us: u64) {
+        // The rate at which a source with this share of the frames sends `bps`.
+        let share = self.source.unwrap_or(1.);
+        let rate_for = |bps: u64| bps as f64 / share;
         if self.state == RateState::Decrease {
             self.overuse_since.get_or_insert(now_us);
         }
@@ -107,13 +116,13 @@ impl Congestion {
         match self.state {
             RateState::Hold => {}
             RateState::Increase => {
-                let limit = acked.map(|a| APP_LIMITED * a as f64 + 10_000.);
+                let limit = acked.map(|a| APP_LIMITED * rate_for(a) + 10_000.);
                 if limit.is_some_and(|limit| self.delay_bps >= limit) {
                     return;
                 }
                 let near = self
                     .capacity_bps
-                    .is_some_and(|cap| self.delay_bps >= NEAR_CAPACITY * cap);
+                    .is_some_and(|cap| self.delay_bps * share >= NEAR_CAPACITY * cap);
                 let grown = if near {
                     self.delay_bps + (ADDITIVE_INCREASE * self.delay_bps).max(MIN_ADDITIVE_BPS) * dt
                 } else {
@@ -134,7 +143,7 @@ impl Congestion {
                     .is_none_or(|at| now_us.saturating_sub(at) >= rtt_us);
                 if let (true, Some(acked)) = (due, acked) {
                     let from = self.target_bps();
-                    let aimed = DECREASE_FACTOR * acked as f64;
+                    let aimed = DECREASE_FACTOR * rate_for(acked);
                     if aimed < self.delay_bps {
                         self.delay_bps = aimed.max(self.delay_bps * (1. - MAX_CUT));
                         self.delay_bps = self.delay_bps.max(self.min_bps as f64);
@@ -178,24 +187,38 @@ impl Congestion {
             let due = self
                 .last_loss_cut
                 .is_none_or(|at| now_us.saturating_sub(at) >= LOSS_CUT_GAP_US + rtt_us);
-            let cut = (before as f64 * (1. - 0.5 * loss)).max(self.min_bps as f64);
-            // A light picture sends less than the cut would allow: the loss is not the rate's
-            // doing, and the rate could not grow back while so little is sent.
-            let lowers = self.busy || self.sent_bps().is_none_or(|sent| cut < sent as f64);
-            if due && !lowers {
-                self.last_loss_cut = Some(now_us);
-                self.counters.loss_held += 1;
-            } else if due {
-                self.loss_bps = cut;
-                // The delay-based rate starts its climb from here too.
-                self.delay_bps = self.delay_bps.min(cut);
+            if due {
+                let sent = self.sent_bps();
+                // Cuts held back lately count as made, unless the stream has sent more since.
+                let from = self
+                    .held_loss
+                    .filter(|&(at, level)| {
+                        now_us.saturating_sub(at) < LOSS_HELD_US
+                            && sent.is_some_and(|sent| sent as f64 <= level)
+                    })
+                    .map_or(before as f64, |(_, level)| level.min(before as f64));
+                let cut = (from * (1. - 0.5 * loss)).max(self.min_bps as f64);
+                // A light picture sends less than the cut would allow: the loss is not the
+                // rate's doing, and the rate could not grow back while so little is sent.
+                let lowers = self.source.is_some()
+                    || self.queue_stands()
+                    || sent.is_none_or(|sent| cut < sent as f64);
                 self.last_loss_cut = Some(now_us);
                 self.loss_fence_us = Some(now_us.saturating_add(rtt_us));
                 self.losses.clear();
                 self.losses_packets_sum = 0;
                 self.losses_lost_sum = 0;
-                self.counters.loss_cuts += 1;
-                self.note(ChangeKind::Loss, before, self.target_bps(), 0, loss);
+                if lowers {
+                    self.held_loss = None;
+                    self.loss_bps = cut;
+                    // The delay-based rate starts its climb from here too.
+                    self.delay_bps = self.delay_bps.min(cut);
+                    self.counters.loss_cuts += 1;
+                    self.note(ChangeKind::Loss, before, self.target_bps(), 0, loss);
+                } else {
+                    self.held_loss = Some((now_us, cut));
+                    self.counters.loss_held += 1;
+                }
             }
         } else if loss < self.loss_recovery_threshold() && self.loss_bps < max_bps {
             self.loss_bps = (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt)).min(max_bps);
@@ -282,7 +305,7 @@ mod tests {
         );
         cc.capacity_bps = Some(20_000_000.);
         cc.sent_unacked = 4_800;
-        let _ = cc.tick(120_000, rtt, 0, false);
+        let _ = cc.tick(120_000, rtt, 0, None);
         let counters_before = cc.counters();
         let delay_before = cc.stream_delay().count();
         assert!(counters_before.reports > 0);
@@ -291,7 +314,7 @@ mod tests {
         assert!(!cc.losses.is_empty());
 
         let stale_at = 120_000 + STALE_US;
-        let decision = cc.tick(stale_at, rtt, 0, false);
+        let decision = cc.tick(stale_at, rtt, 0, None);
         assert_eq!(decision, Decision::default());
         assert!(cc.acked.is_empty());
         assert_eq!(cc.acked_received_sum, 0);

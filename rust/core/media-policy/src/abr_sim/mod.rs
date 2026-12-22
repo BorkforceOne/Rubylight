@@ -296,8 +296,8 @@ impl Cc {
         (video(floor), video(ceiling))
     }
 
-    fn tick(&mut self, now_us: u64, rtt: Duration, period: Duration, busy: bool) {
-        let decision = self.cc.tick(now_us, rtt, FEC as u32, busy);
+    fn tick(&mut self, now_us: u64, rtt: Duration, period: Duration, source: Option<f64>) {
+        let decision = self.cc.tick(now_us, rtt, FEC as u32, source);
         let (budget, floor, ceiling) = (self.budget, self.floor_kbps, self.ceiling_kbps);
         self.wanted = decision.video_bps.map(|bps| {
             budget
@@ -580,7 +580,7 @@ fn simulate(sc: &Scenario) -> Trace {
             }
             let mut wanted = limited.unwrap_or(requested);
             if let Some(c) = cc.as_mut() {
-                c.tick(now_us, rtt, period, moving);
+                c.tick(now_us, rtt, period, busy.source_share());
                 if let Some(change) = c.cc.take_change() {
                     if matches!(
                         change.kind,

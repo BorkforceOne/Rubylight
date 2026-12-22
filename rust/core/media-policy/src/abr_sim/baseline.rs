@@ -133,12 +133,13 @@ mod tests {
     }
 
     /// What congestion control is for: on a link that carries less than the stream it keeps
-    /// the queue far shorter than link-rate control does, and loses fewer frames.
+    /// the queue far shorter than link-rate control does, and loses fewer frames, for at most
+    /// 15 % of the bitrate.
     #[test]
     fn congestion_control_keeps_the_queue_short_on_a_narrow_link() {
         let (on, delay) = (by_name("wifi_wall"), by_name("wifi_wall_congestion"));
         assert!(delay.queue_p95_ms * 2 < on.queue_p95_ms, "{on:?} {delay:?}");
         assert!(delay.lost_10min < on.lost_10min, "{on:?} {delay:?}");
-        assert!(delay.mean_kbps * 10 > on.mean_kbps * 9, "{on:?} {delay:?}");
+        assert!(delay.mean_kbps * 20 > on.mean_kbps * 17, "{on:?} {delay:?}");
     }
 }

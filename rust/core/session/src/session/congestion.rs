@@ -353,7 +353,7 @@ impl<P, A> Session<P, A> {
         let fec = self.fec_percent();
         let period = self.stream_mode().period();
         congestion.set_encoder_lowest(self.rate_changes.lowest_kbps());
-        let pace = congestion.tick(now_us, rtt, fec, period, link.moving());
+        let pace = congestion.tick(now_us, rtt, fec, period, link.source_share());
         self.congestion_pacing_bps
             .store(pace.unwrap_or(0), Ordering::Release);
         let current = self.bitrate.load(Ordering::Acquire);
