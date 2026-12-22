@@ -61,7 +61,7 @@ export const settings: Setting[] = [
   },
   {
     key: 'steam_big_picture',
-    label: 'Stream-scoped Steam Big Picture',
+    label: 'Open Steam Big Picture for Steam games',
     description: 'Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam.',
     details: 'Applies only to Steam-mediated library games. Disconnecting and resuming keeps Big Picture open, and exiting skips closing if Steam is no longer running so Steam is never started back up.',
     category: 'library',
@@ -464,6 +464,7 @@ export const settings: Setting[] = [
     group: 'Play together',
     control: { kind: 'select', options: [{ value: 'view', label: 'View only' }, { value: 'controller', label: 'Controller only' }, { value: 'controller-keyboard-mouse', label: 'Controller, keyboard, and mouse' }] },
     default: 'controller',
+    inactiveHint: 'Choose Ask the player or Let in without asking under When another device joins the running game.',
     visibleWhen: (values) => String(values.guest_join ?? 'off').trim() !== 'off',
   },
 ];

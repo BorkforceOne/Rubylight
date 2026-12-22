@@ -222,8 +222,8 @@
   </div>
   {#if coverApiKeyConfigured === false}
     <p class="note">
-      Automatic online cover art uses your SteamGridDB API key in Settings › Games › Covers (or place matching image
-      files beside your ROMs).
+      For automatic cover art, add a SteamGridDB API key in Settings › Games › Covers, or put matching image files
+      beside your ROMs.
     </p>
   {/if}
 </div>
