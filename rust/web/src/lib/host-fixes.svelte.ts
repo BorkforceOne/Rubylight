@@ -66,7 +66,11 @@ export async function applyFix(check: Check, after?: (power: PowerStatus | null)
       after?.(power);
       return;
     }
-    await api.config.patch(fix.values);
+    if (fix.kind === 'retry') {
+      await api.retryWarning(fix.code);
+    } else {
+      await api.config.patch(fix.values);
+    }
     await refreshMetadata().catch(() => {});
     after?.(null);
   } catch (error) {

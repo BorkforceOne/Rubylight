@@ -7,7 +7,9 @@ export type Fix =
   /** Applies the adapter changes `GET /api/power` listed, as the Power panel's Apply does. */
   | { kind: 'wake'; label: string; changes: string[]; previous: number | null }
   /** Saves settings that apply at once. */
-  | { kind: 'settings'; label: string; values: Record<string, string | boolean>; done: string };
+  | { kind: 'settings'; label: string; values: Record<string, string | boolean>; done: string }
+  /** Uses again what a warning says is left out since the graphics driver crashed. */
+  | { kind: 'retry'; label: string; code: string };
 
 export interface Check {
   /** Stable: the key of its row and of its fix while that runs. */
@@ -237,6 +239,8 @@ const WARNING_TITLES: Record<string, string> = {
   update_failed: 'The automatic update failed',
   service_restart_limit: 'Rubylight had stopped',
   guest_port: 'Guest links don’t work',
+  encoder_crash_focus: 'Static area sharpening is off',
+  encoder_crash_codec: 'A codec is left out',
 };
 
 /** Where a warning's setting is. */
@@ -279,6 +283,7 @@ export function problems(metadata: Metadata, power?: PowerStatus | null, dismiss
       text: warning.message,
       warning: warning.code,
       ...WARNING_LINKS[warning.code],
+      ...(warning.code.startsWith('encoder_crash_') ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix } : {}),
     }));
   // Array sort is stable: equal ranks keep the checks' order.
   return [...hostChecks(metadata, power).filter(isProblem), ...warnings].sort((a, b) => rank(a) - rank(b));

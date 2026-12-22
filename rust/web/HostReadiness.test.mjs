@@ -181,6 +181,18 @@ test('what stops every stream comes first, then what one click fixes, then the r
   assert.equal(problems({ ...ready, warnings: [{ ...firewall, message: 'Another rule blocks the host.' }] }, null, [`${firewall.code}\n${firewall.message}`]).length, 1);
 });
 
+test('what is left out after a driver crash can be tried again or hidden', () => {
+  const codec = { code: 'encoder_crash_codec', message: 'The graphics driver crashed while a stream started. Streams go without HEVC until you update the graphics driver or Rubylight.' };
+  const [found] = problems({ ...ready, warnings: [codec] });
+  assert.deepEqual(found.fix, { kind: 'retry', label: 'Try again', code: codec.code });
+  assert.equal(found.headline, 'A codec is left out');
+  const shown = render(HostReadiness, { props: { metadata: { ...ready, warnings: [codec] }, power: null, error: null, checking: false, onrecheck() {} } }).body;
+  assert.match(shown, /Try again/);
+  assert.match(shown, /Dismiss/);
+  // Other warnings are only hidden.
+  assert.equal(problems({ ...ready, warnings: [{ code: 'guest_port', message: 'x' }] })[0].fix, undefined);
+});
+
 test('a broken virtual display offers the monitor that is on, and blocks streams without one', () => {
   const broken = { ...ready, virtual_display: { capable: false, ready: false, reason: '' } };
   const [withMonitor] = problems(broken);

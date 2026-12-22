@@ -38,7 +38,7 @@ const WARNINGS = [
   'host/stream/src/controller_sessions.rs', 'host/stream/src/dsu.rs', 'host/stream/src/game_settings.rs', 'host/stream/src/hub_store.rs',
   'host/stream/src/mic.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
   'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs', 'host/stream/src/session_history.rs',
-  'host/stream/src/state/codec_probe.rs', 'host/stream/src/steamgriddb.rs', 'host/stream/src/stream/app_window.rs',
+  'host/stream/src/state/codec_probe.rs', 'host/stream/src/state/encoder_starts.rs', 'host/stream/src/steamgriddb.rs', 'host/stream/src/stream/app_window.rs',
   'host/stream/src/stream/audio.rs', 'host/stream/src/stream/audio_haptics.rs', 'host/stream/src/stream/audio_sink.rs',
   'host/stream/src/stream/background.rs', 'host/stream/src/stream/capture.rs', 'host/stream/src/stream/capture_worker.rs',
   'host/stream/src/stream/clipboard_sync.rs', 'host/stream/src/stream/clipboard_sync/watch.rs', 'host/stream/src/stream/config.rs',

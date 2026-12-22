@@ -29,7 +29,9 @@
       title: wake ? 'Turn on wake from a device?' : `${fix.label}?`,
       message: wake
         ? `The network adapter will restart. This can briefly interrupt connections to this PC. ${fix.changes.map(hostText).join(' ')}`
-        : `${fix.done} This changes the saved display setting for this PC.`,
+        : fix.kind === 'retry'
+          ? 'Rubylight checks the graphics driver once no stream runs. If the driver crashes again, Rubylight restarts and leaves this out again.'
+          : `${fix.done} This changes the saved display setting for this PC.`,
       confirm: wake ? 'Turn on wake' : fix.label,
     });
     if (!ok) return;
