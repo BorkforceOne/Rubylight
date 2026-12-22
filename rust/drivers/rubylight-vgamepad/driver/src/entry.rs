@@ -19,7 +19,7 @@ use crate::device::{DeviceContext, lookup_device, register_device, unregister_de
 use crate::wdf::Request;
 use crate::{STATUS_SUCCESS, nt_success};
 
-fn wdf_object_attributes_init() -> wdk_sys::WDF_OBJECT_ATTRIBUTES {
+pub(crate) fn wdf_object_attributes_init() -> wdk_sys::WDF_OBJECT_ATTRIBUTES {
     wdk_sys::WDF_OBJECT_ATTRIBUTES {
         Size: core::mem::size_of::<wdk_sys::WDF_OBJECT_ATTRIBUTES>() as ULONG,
         ExecutionLevel: wdk_sys::_WDF_EXECUTION_LEVEL::WdfExecutionLevelInheritFromParent,
@@ -63,6 +63,10 @@ unsafe extern "C" fn evt_driver_device_add(
     _driver: WDFDRIVER,
     device_init: PWDFDEVICE_INIT,
 ) -> NTSTATUS {
+    // The INF's other device, an XInput pad (#224), shares nothing with the one below.
+    if crate::xinput::is_pad(device_init) {
+        return crate::xinput::device_add(device_init);
+    }
     // This INF installs vhf.sys (VhfMode=2) as function driver and WUDFRd as UpperFilter.
     // SAFETY: `device_init` is live during `EvtDriverDeviceAdd`.
     unsafe { call_unsafe_wdf_function_binding!(WdfFdoInitSetFilter, device_init) };
