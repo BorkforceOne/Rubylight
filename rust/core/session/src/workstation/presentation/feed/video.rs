@@ -1025,10 +1025,20 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
         let (route_revision, stream_base, stream_key, lease) = {
             let picture = self.ready.as_ref().ok_or(Error::Stale)?;
             let seq = picture.capture.sequence;
-            if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source)
-                || seq <= sender.receiver.floor
-            {
+            if !Weak::ptr_eq(&sender.receiver.source, &picture.capture.source) {
                 return Err(Error::Stale);
+            }
+            if seq <= sender.receiver.floor {
+                // Zero until a first picture was offered. A replay stays an error.
+                if sender.receiver.continuous_from != 0 {
+                    return Err(Error::Stale);
+                }
+                // The encoder was still working on this picture when the receiver
+                // subscribed. It isn't for this receiver, but nothing is wrong with
+                // the window. The keyframe the subscription asked for comes next.
+                let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
+                sender.stream(&mut host)?;
+                return Ok(false);
             }
             let (route_revision, number, stream_base, stream_key) = {
                 let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
@@ -1329,6 +1339,10 @@ mod tests {
             format: StreamFormat,
             frames: VecDeque<(Instant, AccessUnit)>,
             fail_recheck: Arc<AtomicBool>,
+            // Hardware encoders return before the picture is done.
+            asynchronous: bool,
+            submitted: Option<AccessUnit>,
+            keyframe_requests: Vec<bool>,
         }
 
         impl WindowSource for ScriptedSource {
@@ -1354,18 +1368,25 @@ mod tests {
             fn encode(
                 &mut self,
                 image: Self::Image,
-                _: bool,
+                request_key: bool,
                 _: u32,
             ) -> Result<Output<Self::Encoded>, ProviderError> {
-                let independent = image.idr;
-                Ok(Output::Whole {
-                    data: image,
-                    independent,
-                })
+                self.keyframe_requests.push(request_key);
+                self.submitted = Some(image);
+                if self.asynchronous {
+                    return Ok(Output::Pending);
+                }
+                self.poll()
             }
 
             fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
-                Ok(Output::Pending)
+                Ok(match self.submitted.take() {
+                    Some(data) => Output::Whole {
+                        independent: data.idr,
+                        data,
+                    },
+                    None => Output::Pending,
+                })
             }
         }
 
@@ -1454,6 +1475,9 @@ mod tests {
                     format,
                     frames: VecDeque::new(),
                     fail_recheck: fail_recheck.clone(),
+                    asynchronous: false,
+                    submitted: None,
+                    keyframe_requests: Vec::new(),
                 },
                 format,
             );
@@ -1503,6 +1527,16 @@ mod tests {
             bytes: Vec<u8>,
             idr: bool,
         ) {
+            assert!(submit(feed, host, bytes, idr));
+        }
+
+        /// Whether the encoder already finished the submitted picture.
+        fn submit(
+            feed: &mut Feed<ScriptedSource>,
+            host: &Mutex<Coordinator<FakeProvider>>,
+            bytes: Vec<u8>,
+            idr: bool,
+        ) -> bool {
             std::thread::sleep(Duration::from_millis(1));
             let captured = Instant::now();
             feed.source
@@ -1511,7 +1545,82 @@ mod tests {
                 .frames
                 .push_back((captured, AccessUnit { bytes, idr }));
             let mut lock = host;
-            assert_eq!(feed.drive_unlocked(&mut lock, 6000), Ok(true));
+            feed.drive_unlocked(&mut lock, 6000).unwrap()
+        }
+
+        #[test]
+        fn a_new_subscription_skips_the_picture_still_being_encoded_and_starts_at_the_next() {
+            for role in [Role::Control, Role::Viewer] {
+                let MultiRecipientHarness {
+                    host,
+                    mut feed,
+                    owner,
+                    mut owner_sender,
+                    mut viewers,
+                    ..
+                } = setup_multi_recipient();
+                let (viewer, viewer_sender) = viewers.remove(0);
+                let (member, replaced) = if role == Role::Control {
+                    (&owner, None)
+                } else {
+                    (&viewer, Some(viewer_sender))
+                };
+                push_and_advance(&mut feed, &host, vec![1; 2000], true);
+                assert_eq!(
+                    feed.deliver_video_unlocked(&*host, &mut owner_sender, 1, |_, _, _| true),
+                    Ok(true)
+                );
+
+                feed.source.as_mut().unwrap().asynchronous = true;
+                assert!(!submit(&mut feed, &host, vec![2; 2000], false));
+                drop(replaced);
+                let (mut renewed, invitation) = subscribe(
+                    &mut host.lock().unwrap(),
+                    member,
+                    Request {
+                        challenge: [9; 16],
+                        selection: 1,
+                        presentation: 2,
+                        revision: 2,
+                        viewer: role == Role::Viewer,
+                    },
+                    &mut [&mut feed],
+                )
+                .unwrap();
+                drop(invitation);
+                let mut renewed = renewed.remove(0);
+
+                // The encoder finishes a picture from before this subscription.
+                // It must not reach the new receiver, and the window is fine.
+                assert_eq!(feed.drive_unlocked(&mut &*host, 6000), Ok(true));
+                assert_eq!(
+                    feed.deliver_video_unlocked(&*host, &mut renewed, 2, |_, _, _| panic!(
+                        "picture from before the subscription"
+                    )),
+                    Ok(false),
+                    "{role:?}"
+                );
+
+                feed.source.as_mut().unwrap().asynchronous = false;
+                push_and_advance(&mut feed, &host, vec![3; 2000], true);
+                assert_eq!(
+                    feed.source.as_ref().unwrap().keyframe_requests.last(),
+                    Some(&true),
+                    "the new receiver needs a keyframe"
+                );
+                assert_eq!(
+                    feed.deliver_video_unlocked(&*host, &mut renewed, 3, |to, _, _| to == member),
+                    Ok(true)
+                );
+                // Only a receiver without any picture may skip one. A replay
+                // stays an error.
+                assert_eq!(
+                    feed.deliver_video_unlocked(&*host, &mut renewed, 3, |_, _, _| panic!(
+                        "replayed picture"
+                    )),
+                    Err(Error::Stale)
+                );
+            }
         }
 
         #[test]
