@@ -43,6 +43,8 @@ import type {
   SessionHistory,
   SessionStatus,
   StreamSession,
+  StreamTipAnswer,
+  StreamTipState,
 } from './api/types-sessions';
 import type {
   BrowseListing,
@@ -507,6 +509,12 @@ export const api = {
     suspendStatus: () => get<QuickSuspendStatus>('/api/session/suspend'),
     suspend: () => post<QuickSuspendStatus>('/api/session/suspend', {}, ACTION_TIMEOUT_MS),
     resume: () => post<QuickSuspendStatus>('/api/session/resume', {}, ACTION_TIMEOUT_MS),
+  },
+  /** Home's stream tip; an answer and Undo return what the card shows next. */
+  streamTip: {
+    get: () => get<StreamTipState>('/api/advice'),
+    answer: (id: string, answer: StreamTipAnswer) => post<StreamTipState>('/api/advice/answer', { id, answer }, ACTION_TIMEOUT_MS),
+    undo: () => post<StreamTipState>('/api/advice/undo', {}, ACTION_TIMEOUT_MS),
   },
   displays: {
     devices: () => get<DisplayDevice[]>('/api/display-devices'),
