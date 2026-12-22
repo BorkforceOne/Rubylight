@@ -95,6 +95,45 @@ fn the_failed_update_warning_goes_once_that_release_is_installed() -> Result<()>
     assert!(!shown(&f.host.warnings));
     Ok(())
 }
+/// The service rolled back an update that was cut off in the driver step
+/// (`set_up_drivers` in rust/setup/src/update.rs).
+#[test]
+fn a_rollback_that_left_newer_drivers_says_so() -> Result<()> {
+    let f = Fixture::new();
+    let restored = "The update did not finish; the previous version was restored.";
+    for (phase, started, told) in [
+        ("rolled_back", json!(true), true),
+        ("rolled_back", Value::Null, false),
+        ("installing", json!(true), false),
+    ] {
+        butterpollo_session::state::write_json(
+            &f.directory.join("update-result.json"),
+            &json!({"version":"9.9.9","phase":phase,"error":restored,"drivers_started":started}),
+        )?;
+        let expected = if told {
+            format!("{restored} {DRIVERS_MAY_BE_NEWER}")
+        } else {
+            restored.to_owned()
+        };
+        assert_eq!(last_install(&f.directory)["error"], json!(expected));
+        // The console shows it, and so does the warning about an automatic update.
+        assert_eq!(status(&f.host)["last_install"]["error"], json!(expected));
+        if phase == "rolled_back" {
+            remember_attempt(&f.host, Some("v9.9.9"));
+            report_failed_install(&f.host, None);
+            let warnings = f.host.warnings.snapshot();
+            let warning = warnings
+                .iter()
+                .find(|warning| warning.code == UPDATE_FAILED)
+                .unwrap();
+            assert!(warning.message.contains(&expected), "{}", warning.message);
+            crate::host_warnings::dismiss(&f.directory, &f.host.warnings, UPDATE_FAILED)?;
+        }
+    }
+    std::fs::remove_file(f.directory.join("update-result.json"))?;
+    assert_eq!(last_install(&f.directory), Value::Null);
+    Ok(())
+}
 #[test]
 fn a_failed_automatic_install_warns_once_also_after_setup_restarted_the_host() -> Result<()> {
     let f = Fixture::new();
