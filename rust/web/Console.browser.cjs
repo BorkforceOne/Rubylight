@@ -715,15 +715,16 @@ test('Workstations follows host availability without offering to start sessions'
   const warning = page.getByRole('heading', { name: 'Set up Workstation Mode', exact: true });
   await warning.waitFor();
   await page.locator('summary', { hasText: 'Background games' }).click();
-  await page.getByText(/select Co-op helper and save/).waitFor();
+  await page.getByText(/choose Co-op helper and save/).waitFor();
   const helper = page.getByRole('link', { name: 'Background game mode' });
   assert.match(await helper.getAttribute('href'), /setting=background_mode$/);
   assert.equal(await page.getByRole('main').getByRole('link', { name: 'Pair a device' }).getAttribute('href'), '/devices?pair=qr');
   assert.equal(await page.getByRole('button', { name: /^Start/ }).count(), 0);
   status.enabled = true;
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await page.getByText(/Workstation mode requires an isolated Windows session/).waitFor();
-  assert.equal(await warning.count(), 0);
+  await warning.waitFor({ state: 'detached' });
+  // Turning it on makes no background game play yet.
+  await page.getByText(/choose Co-op helper and save/).waitFor();
   assert.equal(await page.getByRole('button', { name: /^Start/ }).count(), 0);
 });
 

@@ -50,9 +50,9 @@ test('saving a synced app has no banner but explains the hand-over; a failed sav
 
 test('background games explain the default isolation check and link to the explicit helper setting', () => {
   const page = editor({});
-  assert.match(page, /Stream in the background[\s\S]*Workstation is the default/);
-  assert.match(page, /separate Windows session, the game stays closed/);
-  assert.match(page, /select Co-op helper in <a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a> and save/);
+  assert.match(page, /Stream in the background[\s\S]*choose Co-op helper/);
+  assert.match(page, /With Workstation, the game\s+stays closed/);
+  assert.match(page, /choose Co-op helper in <a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a> and save/);
 });
 
 test('the editor links to Settings \u203a Games for the global defaults', () => {

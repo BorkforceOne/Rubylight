@@ -1119,7 +1119,7 @@
 
     <div class="options">
       {#if !stale}
-        <BackgroundGames mode={status.background_mode} enabled={status.enabled} />
+        <BackgroundGames mode={status.background_mode} />
       {/if}
       <ProfilePanel
         saved={status.access.profile}
