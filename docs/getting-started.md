@@ -48,6 +48,27 @@ The installer sets up the host, the Windows service, Rubylight's virtual display
 
 The portable package installs no service. Virtual displays and virtual controllers need their Windows drivers, and the bundled virtual display driver is reached through the installed service. Keep the extracted libraries and the `assets` folder next to the executables. If Sunshine, Apollo or Vibepollo is serving the default ports, close it first or run Rubylight with [its own profile and ports](configuration.md#multiple-instances).
 
+### Install commands and updates
+
+What can be installed today, with one command where there is one. Rubylight (the host) is Windows only; every other row is Nightjar, the app you play with. Files are on the release pages of [Rubylight](https://github.com/RamazanKara/Rubylight/releases/latest) and [Nightjar](https://github.com/RamazanKara/nightjar/releases/latest); `<version>` stands for the version in their names.
+
+| System | Command or source | Maintained by | How updates come |
+| --- | --- | --- | --- |
+| Windows, Rubylight | `.\rubylight-setup-<version>.exe --quiet` in the download folder, or run it without `--quiet` to be asked. Without the questions it replaces another streaming host; add `--side-by-side` to keep that one | Rubylight | Rubylight offers them under **Settings → This PC → Updates** |
+| Windows, Nightjar | `.\nightjar-desktop-<version>-windows-x86_64-setup.exe /VERYSILENT` in the download folder (`arm64` for Windows on Arm) | Nightjar | Nightjar offers them with **Update now** |
+| macOS 13 and later | `brew install --cask ramazankara/tap/nightjar`, then [allow it once](../client/protocol/desktop/README.md#install) | Nightjar | **Update now** in Nightjar, or `brew upgrade --cask nightjar` |
+| Linux and Steam Deck, Flatpak | `flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref` (needs Flathub for the runtime) | Nightjar | Discover, GNOME Software or `flatpak update` |
+| Arch Linux, CachyOS | [`nightjar-desktop-bin`](https://aur.archlinux.org/packages/nightjar-desktop-bin) in the AUR, for example `yay -S nightjar-desktop-bin` | A volunteer, not Nightjar. It can be some versions behind | Your AUR helper |
+| Debian 12, Ubuntu 22.04 and later | `sudo apt install ./nightjar-desktop-<version>-linux-x86_64.deb` in the download folder | Nightjar | By hand: install the newer file the same way |
+| Fedora 36 and later | `sudo dnf install ./nightjar-desktop-<version>-linux-x86_64.rpm` in the download folder | Nightjar | By hand: install the newer file the same way |
+| Other Linux, AppImage | Make `nightjar-desktop-<version>-x86_64.AppImage` executable and run it | Nightjar | Nightjar offers them with **Update now** |
+| Android, Android TV | [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) | Nightjar | Google Play |
+| Android without Google Play, Fire TV | [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk), or add `https://github.com/RamazanKara/nightjar` in [Obtainium](https://github.com/ImranR98/Obtainium) | Nightjar | Nightjar asks before it installs one; Obtainium finds them too |
+| LG TV, webOS 5 and later | Add `https://ramazankara.github.io/nightjar/webos/repo.json` in Homebrew Channel ([guide](../client/docs/webos.md)) | Nightjar | Homebrew Channel |
+| iPhone, iPad | Sideload the `.ipa` ([guide](../client/docs/ios.md)) | Nightjar | By hand |
+
+On ARM Linux, use the files with `aarch64` in place of `x86_64`; the Flatpak and AUR commands pick the right one. Rubylight and Nightjar are not in winget, Scoop, Chocolatey, nixpkgs, Flathub or F-Droid. A package with their name there does not come from us.
+
 ### Coming from another host
 
 The installer brings an existing Apollo, Vibepollo or Sunshine installation's settings, paired devices, host identity, console sign-in, apps and covers along, so your devices see the same PC and stay paired. Or [install alongside it](#keep-another-host-and-install-alongside), with Rubylight's own service, ports and settings. A portable Apollo or Vibepollo profile is imported on the first portable launch instead ([Bring an existing profile](#bring-an-existing-profile)).
