@@ -721,6 +721,16 @@ impl Gamepads {
             })
             .fold(0, |mask, (&id, _)| mask | (1 << id))
     }
+    /// Controllers whose pad games can't see yet: Windows still starts its device, or could not.
+    pub(in crate::input) fn unstarted(&self) -> u16 {
+        self.active
+            .iter()
+            .filter(|(id, slot)| **id < 16 && !self.backend.started(u32::from(**slot)))
+            .fold(0, |mask, (&id, _)| mask | (1 << id))
+    }
+    pub(in crate::input) fn start_failure(&self) -> Option<(Instant, String)> {
+        self.backend.start_failure()
+    }
     pub(super) fn ensure(&mut self, id: u16) -> Result<()> {
         self.ensure_inner(id, false)
     }
