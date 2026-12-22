@@ -79,8 +79,8 @@
     width: min(var(--dialog-width), calc(100vw - var(--space-6)));
     max-height: calc(100dvh - var(--space-7));
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    border: 1px solid transparent;
+    border-radius: var(--radius-xl);
     background: var(--panel-raised);
     color: var(--ink);
     box-shadow: var(--edge), var(--shadow-pop);
@@ -108,6 +108,7 @@
   h2 {
     font-size: var(--text-lg);
     letter-spacing: var(--tracking-tight);
+    text-wrap: balance;
   }
   header p {
     margin-top: var(--space-2);

@@ -35,11 +35,8 @@
     flex: none;
     display: grid;
     grid-template-columns: repeat(3, minmax(var(--control-height), 1fr));
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--sunken);
   }
   button {
     display: grid;
@@ -47,6 +44,7 @@
     height: var(--control-height);
     padding: 0;
     border: 0;
+    border-radius: var(--radius);
     background: none;
     color: var(--muted);
     cursor: pointer;
@@ -54,17 +52,14 @@
       background var(--duration-fast),
       color var(--duration-fast);
   }
-  button + button {
-    border-inline-start: 1px solid var(--line);
-  }
   button:hover {
     color: var(--ink);
   }
   button:focus-visible {
-    outline-offset: -3px;
+    outline-offset: -2px;
   }
   button[aria-pressed='true'] {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: var(--control-hover);
+    color: var(--ink);
   }
 </style>

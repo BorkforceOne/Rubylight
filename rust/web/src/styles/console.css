@@ -1,35 +1,13 @@
-/* The console and its dialogs share the Home palette in every theme.
-   The guest and player entry points use the original media palette. */
-:root,
-:root[data-theme] {
-  --bg: var(--home-bg);
-  --ink: var(--home-ink);
-  --line: var(--home-line);
-  --panel: var(--console-panel);
-  --panel-raised: var(--console-panel-raised);
-  --sunken: var(--console-sunken);
-  --field: var(--console-field);
-  --ink-2: var(--console-ink-2);
-  --muted: var(--console-muted);
-  --line-strong: var(--console-line-strong);
-  --skeleton: var(--console-skeleton);
-  --wash: linear-gradient(180deg, var(--panel-raised), var(--panel));
-  --wash-accent: radial-gradient(120% 140% at 0% 0%, var(--accent-soft), var(--panel) 58%);
-}
-
+/* The admin console and its component gallery: density, press feedback and one-shot reveals.
+   The players keep their own scale, motion and layers. */
 .input::placeholder,
 .textarea::placeholder {
   opacity: 1;
   color: var(--muted);
 }
 
-/* Compact desktop controls in the admin console and its component gallery.
-   The player bundles keep their TV scale. Inputs stay at 16px on touch screens. */
+/* Inputs stay at 16px on touch screens: iOS zooms the page into anything smaller. */
 body {
-  --tracking-display: -0.04em;
-  --tracking-tight: -0.02em;
-  --nav-width: 232px;
-  --bar-height: 64px;
   font-size: var(--text-sm);
 }
 
@@ -44,8 +22,6 @@ body {
   .select, .input, .textarea { font-size: var(--text); }
 }
 
-/* Keep controls responsive and one-shot reveals brief. This stylesheet belongs
-   to the console only. The video players keep their own motion and layers. */
 button.copy:has(+ [role='status']:not(:empty)) {
   background-color: var(--ok-soft);
   color: var(--ok);

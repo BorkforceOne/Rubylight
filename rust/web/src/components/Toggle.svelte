@@ -52,11 +52,11 @@
   .track {
     flex: none;
     /* Matches the Settings page's switch: an outlined track when off. */
-    width: 40px;
-    height: 22px;
+    width: 44px;
+    height: 26px;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--muted);
-    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    background: var(--control);
     position: relative;
     transition:
       background var(--duration-fast),
@@ -66,8 +66,8 @@
     position: absolute;
     top: 4px;
     inset-inline-start: 4px;
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: var(--ink-2);
     transition: transform var(--duration-base) var(--ease-spring);

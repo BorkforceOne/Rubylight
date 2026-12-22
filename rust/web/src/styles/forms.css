@@ -1,4 +1,5 @@
-/* Native form controls, styled once for every page. */
+/* Native form controls, styled once for every page. A text field is an outlined well, because
+   an empty one has nothing else to show it; a menu carries its value and is filled like a button. */
 .input,
 .select,
 .textarea {
@@ -9,15 +10,22 @@
   border-radius: var(--radius);
   background: var(--field);
   color: var(--ink);
-  padding: var(--space-2) var(--space-3);
-  transition: border-color var(--duration-fast);
+  padding: var(--space-2) calc(var(--space-3) + 2px);
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
   font-size: var(--text);
   line-height: var(--leading-snug);
 }
 .input:hover,
-.select:hover,
 .textarea:hover {
-  border-color: var(--muted);
+  border-color: var(--ink-2);
+}
+.select {
+  border-color: transparent;
+  background-color: var(--control);
+  font-weight: var(--weight-medium);
+}
+.select:hover:not(:disabled) {
+  background-color: var(--control-hover);
 }
 .input:focus,
 .select:focus,
@@ -29,7 +37,8 @@
 .input:disabled,
 .select:disabled,
 .textarea:disabled {
-  background: var(--sunken);
+  border-color: transparent;
+  background-color: var(--sunken);
   color: var(--muted);
 }
 .input.mono,
@@ -45,8 +54,8 @@
   appearance: none;
   text-overflow: ellipsis;
   padding-inline-end: var(--space-6);
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%),
+    linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
   background-position:
     calc(100% - 17px) 52%,
     calc(100% - 12px) 52%;
@@ -100,21 +109,25 @@
 .table th {
   text-align: start;
   font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  font-weight: var(--weight-medium);
   color: var(--muted);
-  padding: calc(var(--space-2) + 1px) var(--space-5);
+  padding: calc(var(--space-2) + 1px) var(--space-3);
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 .table td {
-  padding: calc(var(--space-3) - 1px) var(--space-5);
+  padding: calc(var(--space-3) - 1px) var(--space-3);
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 .table tr:last-child td {
   border-bottom: 0;
+}
+.table :is(th, td):first-child {
+  padding-inline-start: var(--inset);
+}
+.table :is(th, td):last-child {
+  padding-inline-end: var(--inset);
 }
 
 /* A label and its value on one line (details lists). Labels take the room
@@ -141,7 +154,6 @@
   display: block;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
-  border: 1px solid var(--line);
   background: var(--sunken);
   color: var(--ink);
   font-size: var(--text-sm);
@@ -167,16 +179,13 @@
 }
 .notice.warn {
   background: var(--warn-soft);
-  border-color: var(--warn-line);
   color: var(--ink);
 }
 .notice.danger {
   background: var(--danger-soft);
-  border-color: var(--danger-line);
 }
 .notice.accent {
   background: var(--accent-soft);
-  border-color: var(--accent-line);
 }
 
 .stack {

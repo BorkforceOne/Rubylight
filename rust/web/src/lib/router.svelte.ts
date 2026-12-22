@@ -27,46 +27,31 @@ export const route = $state({
   search: typeof location === 'undefined' ? '' : location.search,
 });
 
+const TITLES: Record<string, string> = {
+  '/': 'Home',
+  '/library': 'Games',
+  '/library/import': 'Add games',
+  '/workstations': 'Workstations',
+  '/devices': 'Devices',
+  '/settings': 'Settings',
+  '/logs': 'Logs',
+  '/help': 'Help',
+  '/troubleshoot': 'Troubleshoot',
+  '/sessions': 'Sessions',
+  '/clips': 'Clips',
+  '/stream': 'Stream in the browser',
+  '/tokens': 'API tokens',
+  '/webhooks': 'Webhooks',
+  '/login': 'Sign in',
+  '/setup': 'Set up Rubylight',
+};
+
 /** The tab title for a path: the page's name, so history and bookmarks read as pages, not one title. */
 export function titleFor(path: string): string {
   const clean = canonical(path).split(/[?#]/)[0] ?? path;
-  const label =
-    clean === '/'
-      ? 'Home'
-      : clean === '/library/import'
-        ? 'Add games'
-        : clean === '/library' || clean.startsWith('/library/')
-          ? 'Games'
-          : clean === '/workstations'
-            ? 'Workstations'
-            : clean === '/devices'
-              ? 'Devices'
-              : clean === '/settings'
-                ? 'Settings'
-                : clean.startsWith('/settings/')
-                  ? 'All settings'
-                  : clean === '/logs'
-                    ? 'Logs'
-                    : clean === '/help'
-                      ? 'Help'
-                      : clean === '/troubleshoot'
-                        ? 'Troubleshoot'
-                        : clean === '/sessions'
-                          ? 'Sessions'
-                          : clean === '/clips'
-                            ? 'Clips'
-                            : clean === '/stream'
-                              ? 'Stream in the browser'
-                              : clean === '/tokens'
-                                ? 'API tokens'
-                                : clean === '/webhooks'
-                                  ? 'Webhooks'
-                                  : clean === '/login'
-                                    ? 'Sign in'
-                                    : clean === '/setup'
-                                      ? 'Set up Rubylight'
-                                      : 'Rubylight';
-  return label === 'Rubylight' ? label : `${label} · Rubylight`;
+  // A game and a settings category have addresses of their own, under their page's name.
+  const label = TITLES[clean] ?? TITLES[/^\/(?:library|settings)(?=\/)/.exec(clean)?.[0] ?? ''];
+  return label ? `${label} · Rubylight` : 'Rubylight';
 }
 
 function applyTitle(path: string) {

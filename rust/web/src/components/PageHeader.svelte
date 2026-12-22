@@ -16,11 +16,13 @@
   .page-header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    /* The title's line is as tall as a button, so titles sit at one height with and without one. */
+    grid-template-rows: minmax(var(--control-height), auto);
     grid-template-areas:
       'title actions'
       'subtitle subtitle';
     align-items: center;
-    gap: var(--space-2) var(--space-4);
+    gap: var(--space-1) var(--space-4);
   }
   h1 {
     grid-area: title;
@@ -28,7 +30,8 @@
   }
   .subtitle {
     grid-area: subtitle;
-    max-width: 70ch;
+    max-width: 64ch;
+    text-wrap: pretty;
   }
   .actions {
     grid-area: actions;
@@ -41,6 +44,9 @@
   /* On a phone the actions always go under the title (and subtitle): beside it
      they would squeeze a long title into a column of syllables. */
   @media (max-width: 600px) {
+    .page-header {
+      grid-template-rows: none;
+    }
     .page-header.has-actions {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas:

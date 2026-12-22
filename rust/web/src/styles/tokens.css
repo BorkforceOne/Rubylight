@@ -1,37 +1,36 @@
-/* Rubylight 7.0 design tokens: the only place raw values live. See DESIGN.md.
-   Obsidian Studio (dark) and Alabaster Mineral (light); the media block is dark in both.
-   Tokens.test.mjs checks every text/background pair for 4.5:1 and keeps the two dark
-   blocks identical, so edit both together. RawCssValues.test.mjs rejects raw colours,
+/* Rubylight design tokens: the only place raw values live. See DESIGN.md.
+   One ink-violet neutral ramp and one ruby, in a dark and a light theme. The media block is
+   dark in both. Tokens.test.mjs checks every text/background pair for 4.5:1 and keeps the two
+   dark blocks identical, so edit both together. RawCssValues.test.mjs rejects raw colours,
    shadows, radii, layers and durations everywhere else. The host's other surfaces mirror
    these values: rust/host/web/src/console/style.css, the couch menu's theme_70.rs,
    the tray's status.rs and setup's ui_theme.rs. */
 :root {
-  /* Type */
-  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  /* Type: Figtree (fonts.css), then the system's own face for the scripts it lacks. */
+  --font: 'Figtree', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Figtree', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
   --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
 
-  --text-xs: 13px; /* hints, badges, table meta */
-  --text-sm: 14px; /* labels, buttons, dense UI */
-  --text: 16px; /* body */
-  --text-md: 18px; /* lead paragraphs, card titles */
-  --text-lg: 22px; /* section and panel titles */
-  --text-xl: 28px; /* stage titles, dialog titles */
-  --text-2xl: 40px; /* page titles */
-  --text-hero: 48px; /* display telemetry, the pairing PIN */
+  --text-xs: 13px; /* captions, badges, table meta */
+  --text-sm: 15px; /* the console's body: labels, buttons, rows */
+  --text: 16px; /* prose, touch inputs */
+  --text-md: 17px; /* lead sentences */
+  --text-lg: 20px; /* section titles */
+  --text-xl: 26px; /* dialog and stage titles */
+  --text-2xl: 32px; /* page titles */
+  --text-hero: 48px; /* the live game, the pairing PIN, live figures */
 
   --leading-tight: 1.15; /* headings, display numbers */
   --leading-snug: 1.4; /* controls, hints */
   --leading: 1.5; /* body */
 
   --weight-regular: 400;
-  --weight-medium: 560; /* labels, buttons */
-  --weight-semibold: 600; /* badges, emphasis */
-  --weight-bold: 680; /* headings */
+  --weight-medium: 550; /* labels, navigation */
+  --weight-semibold: 620; /* buttons, names, badges */
+  --weight-bold: 700; /* headings */
 
   --tracking-display: -0.025em; /* page and stage titles, hero numbers */
-  --tracking-tight: -0.01em; /* section titles */
-  --tracking-label: 0.08em; /* uppercase eyebrow labels */
+  --tracking-tight: -0.012em; /* section titles */
 
   /* Space: a 4px base, doubling from 16px */
   --space-1: 4px;
@@ -43,19 +42,22 @@
   --space-6: 32px;
   --space-7: 48px;
   --space-8: 64px;
+  --inset: var(--space-5); /* from a surface's edge to its content, on every surface */
 
   /* Shape */
-  --radius-xs: 4px; /* meter segments, key caps */
+  --radius-xs: 6px; /* badges, key caps, meter segments */
   --radius-sm: 8px; /* chips inside controls, skeleton lines */
-  --radius: 12px; /* controls, notices */
-  --radius-lg: 16px; /* panels, cards, dialogs */
-  --radius-xl: 24px; /* stages: the live stage, game headers, pairing */
-  --radius-pill: 999px; /* badges, switches */
+  --radius: 12px; /* controls, notices, covers */
+  --radius-lg: 18px; /* surfaces, dialogs */
+  --radius-xl: 24px; /* the stage at the top of a page */
+  --radius-pill: 999px; /* switches, dots, meters */
   --control-height: 44px; /* every hit target */
-  --nav-width: 264px;
-  --bar-height: 64px; /* the command bar above the page */
+  --nav-width: 256px;
+  --bar-height: 64px; /* the phone's top bar */
+  --dock-height: 64px; /* the phone's tab bar */
+  --page-width: 1180px; /* one column for every page, so nothing jumps between them */
 
-  /* Focus */
+  /* Focus: a ring in the ink colour, set off from the control by a gap. */
   --focus-width: 2px;
   --focus-offset: 2px;
 
@@ -83,59 +85,54 @@
   --z-skip: 300;
 
   /* Rings and marks: token colours with fixed geometry, so components never write a shadow. */
-  --ring-accent: 0 0 0 1px var(--accent);
+  --ring-selected: 0 0 0 2px var(--ink);
   --ring-hollow: inset 0 0 0 1.5px var(--muted);
   --ring-media: inset 0 0 0 1px var(--media-line);
   --ring-media-focus: inset 0 0 0 3px var(--media-focus);
-  --mark-accent: inset 3px 0 0 var(--accent);
-  --mark-danger: inset 3px 0 0 var(--danger);
+  --ring-art: inset 0 0 0 1px rgb(255 255 255 / 9%); /* a hairline that lifts dark art off a dark page */
   --rule-above: 0 -1px 0 var(--line);
   --rule-grid: 1px 0 0 var(--line), 0 1px 0 var(--line);
 
   color-scheme: light;
-  --bg: #f3f4f7;
-  /* The admin console uses the warmer Home palette. Players and embedded surfaces keep the base palette. */
-  --home-bg: #f9f6f1;
-  --home-ink: #232123;
-  --home-line: #d7d2ca;
-  --console-panel: #ffffff;
-  --console-panel-raised: #ffffff;
-  --console-sunken: #eeeae6;
-  --console-field: #ffffff;
-  --console-ink-2: #474246;
-  --console-muted: #665f63;
-  --console-line-strong: #918684;
-  --console-skeleton: #e5e0dc;
+  --bg: #f5f4f7;
   --panel: #ffffff;
   --panel-raised: #ffffff;
-  --sunken: #e8ebf0;
+  --sunken: #efeef2; /* quiet fills on a page or a surface: hovers, chips, code, meter tracks */
+  --control: #e8e6ec; /* secondary buttons, the selected tab, the current page */
+  --control-hover: #dfdde4;
   --field: #ffffff; /* text fields: paper in light, a recessed well in dark */
-  --ink: #111318;
-  --ink-2: #383e4a;
-  --muted: #596170;
-  --line: #d8dce4;
-  --line-strong: #aeb5c2;
+  --ink: #18161d;
+  --ink-2: #45424b;
+  --muted: #64616c;
+  --line: #e3e2e7;
+  --line-strong: #84818c;
   --accent: #c81942;
-  --accent-strong: #a11033;
+  --accent-strong: #a51236;
   --accent-ink: #ffffff;
-  --accent-soft: #fde7ed;
-  --accent-line: #f2b6c5;
-  --accent-text: #b5153b;
+  --accent-soft: #ffeaed;
+  --accent-line: #fbbfc8;
+  --accent-text: #b61441;
   /* The app icon's fixed colours (rust/assets/make-icon.ps1): the same in both themes. */
   --brand: #c41242;
   --brand-ink: #ffffff;
-  --focus: #0e66d4;
-  --ok: #106e3a;
-  --ok-soft: #e1f5ea;
-  --ok-line: #a9dcc0;
-  --warn: #8f5000;
-  --warn-soft: #fdf0db;
-  --warn-line: #ecd09c;
-  --danger: #bd2428;
-  --danger-soft: #fce7e8;
-  --danger-line: #f0b8ba;
-  --live: #106e3a;
-  --skeleton: #dfe3ea;
+  --focus: #18161d;
+  --ok: #006940;
+  --ok-soft: #e0f7e9;
+  --ok-line: #a6dcbe;
+  --warn: #885500;
+  --warn-soft: #fdf1d8;
+  --warn-line: #ebcd90;
+  /* Danger leans to vermilion, so it never reads as the ruby of a primary action. */
+  --danger: #b5290a;
+  --danger-soft: #ffebe5;
+  --danger-line: #fdbcab;
+  --live: #006940;
+  /* Chart traces. */
+  --viz-1: #1f66c7;
+  --viz-2: #6b46c7;
+  --viz-3: #b61441;
+  --viz-4: #006940;
+  --skeleton: #e7e5ea;
   /* AI Agent Active / Paused: opaque, zero-blur autonomous teal/amber semantic hues. */
   --agent-active-border: #0f766e;
   --agent-active-fill: #042f2e;
@@ -145,44 +142,41 @@
   --agent-paused-fill: #2d1b06;
   --agent-paused-rim: #f59e0b;
   --agent-paused-ink: #fef3c7;
-  /* Depth: light planes cast soft shadows, dark planes carry a top-lit edge instead. */
-  --edge: inset 0 0 0 0 transparent;
-  --shadow: 0 1px 2px rgb(17 19 24 / 6%);
-  --shadow-raised: 0 6px 18px rgb(17 19 24 / 10%);
-  --shadow-pop: 0 18px 48px rgb(17 19 24 / 20%);
-  --scrim: rgb(17 19 24 / 48%);
-  --wash: linear-gradient(180deg, #ffffff 0%, #f7f8fa 100%);
-  --wash-accent: radial-gradient(120% 140% at 0% 0%, #fde7ed 0%, #ffffff 58%);
+  /* Depth: a surface is a step of tone with a hairline edge. Only what floats casts a shadow. */
+  --edge: 0 0 0 1px rgb(24 22 29 / 5%);
+  --shadow: 0 1px 2px rgb(24 22 29 / 4%);
+  --shadow-raised: 0 6px 18px rgb(24 22 29 / 10%);
+  --shadow-pop: 0 24px 56px rgb(24 22 29 / 22%);
+  --scrim: rgb(24 22 29 / 46%);
 
   /* Media: text and controls over game art and video. Dark in both themes. */
-  --media-bg: #0b0d12;
-  /* The idle monitor's original wallpaper, independent of the current UI theme. */
-  --media-dawn: #fce1c3;
-  --media-peach: #ef9078;
-  --media-rose: #ce455d;
-  --media-wine: #742743;
-  --media-plum: #361f39;
-  --media-panel: #141821;
-  --media-panel-raised: #1c212c;
-  --media-ink: #f5f7fa;
-  --media-ink-2: #cbd2de;
-  --media-line: #2b3140;
-  --media-line-strong: #414a5e;
-  --media-idle: #9ba4b5;
-  --media-ok: #45e0a0;
-  --media-warn: #f5b041;
-  --media-danger: #ff7070;
+  --media-bg: #0b0a0e;
+  --media-panel: #131217;
+  --media-panel-raised: #1f1d23;
+  --media-ink: #f6f5f8;
+  --media-ink-2: #cac7cf;
+  --media-line: #2c2a32;
+  --media-line-strong: #4a4753;
+  --media-idle: #a4a1ab;
+  --media-ok: #52db9c;
+  --media-warn: #f1bf4e;
+  --media-danger: #fb8763;
   --media-accent: #ce1e49;
-  --media-accent-strong: #ab153b;
+  --media-accent-strong: #b1173d;
   --media-accent-ink: #ffffff;
-  --media-accent-text: #ff7596;
-  --media-focus: #59b0ff;
+  --media-accent-text: #fa809a;
+  --media-focus: #ffffff;
   /* The four pipeline stages and the telemetry traces. */
-  --media-viz-1: #59b0ff;
+  --media-viz-1: #6ab2ff;
   --media-viz-2: #b79bff;
-  --media-viz-3: #ff7596;
-  --media-viz-4: #45e0a0;
-  --media-scrim: rgb(11 13 18 / 72%);
+  --media-viz-3: #fa809a;
+  --media-viz-4: #52db9c;
+  --media-control: rgb(255 255 255 / 14%); /* a secondary button over art */
+  --media-control-hover: rgb(255 255 255 / 22%);
+  --media-hairline: rgb(255 255 255 / 10%); /* a divider over art */
+  --media-stage: linear-gradient(90deg, rgb(11 10 14 / 84%) 0%, rgb(11 10 14 / 68%) 50%, rgb(11 10 14 / 16%) 100%); /* the wash between lit art and the words on it */
+  --media-stage-tall: linear-gradient(rgb(11 10 14 / 40%) 0%, rgb(11 10 14 / 80%) 45%, rgb(11 10 14 / 88%) 100%); /* the same on a phone, where the words stand under the art */
+  --media-scrim: rgb(11 10 14 / 72%);
   --media-edge: inset 0 1px 0 rgb(255 255 255 / 7%);
   --media-shadow: 0 16px 44px rgb(0 0 0 / 55%);
   --media-black: #000000; /* letterbox behind video */
@@ -195,47 +189,42 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #090a0d;
-  --home-bg: #171719;
-  --home-ink: #f8f6f3;
-  --home-line: #3a383b;
-  --console-panel: #201f21;
-  --console-panel-raised: #272629;
-  --console-sunken: #141315;
-  --console-field: #151416;
-  --console-ink-2: #dbd6d4;
-  --console-muted: #b4adb0;
-  --console-line-strong: #797276;
-  --console-skeleton: #333134;
-  --panel: #111319;
-  --panel-raised: #181b24;
-  --sunken: #0e1015;
-  --field: #0b0c10;
-  --ink: #f5f7fa;
-  --ink-2: #c8cedb;
-  --muted: #9aa3b5;
-  --line: #232836;
-  --line-strong: #363e52;
+  --bg: #0b0a0e;
+  --panel: #131217;
+  --panel-raised: #1a191e;
+  --sunken: #1d1b21;
+  --control: #25232a;
+  --control-hover: #302e36;
+  --field: #0d0c10;
+  --ink: #f6f5f8;
+  --ink-2: #cac7cf;
+  --muted: #a4a1ab;
+  --line: #25232a;
+  --line-strong: #76727d;
   --accent: #ce1e49;
-  --accent-strong: #ab153b;
+  --accent-strong: #b1173d;
   --accent-ink: #ffffff;
-  --accent-soft: #2f141e;
-  --accent-line: #5c2236;
-  --accent-text: #ff7596;
+  --accent-soft: #3c1820;
+  --accent-line: #76283c;
+  --accent-text: #fa809a;
   --brand: #c41242;
   --brand-ink: #ffffff;
-  --focus: #59b0ff;
-  --ok: #45e0a0;
-  --ok-soft: #0f291e;
-  --ok-line: #1e4d39;
-  --warn: #f5b041;
-  --warn-soft: #2d200c;
-  --warn-line: #5a421b;
-  --danger: #ff7070;
-  --danger-soft: #331416;
-  --danger-line: #66282b;
-  --live: #45e0a0;
-  --skeleton: #1d212b;
+  --focus: #f6f5f8;
+  --ok: #52db9c;
+  --ok-soft: #102b1e;
+  --ok-line: #1c4d38;
+  --warn: #f1bf4e;
+  --warn-soft: #31250e;
+  --warn-line: #5a4414;
+  --danger: #fb8763;
+  --danger-soft: #391b13;
+  --danger-line: #723221;
+  --live: #52db9c;
+  --viz-1: #6ab2ff;
+  --viz-2: #b79bff;
+  --viz-3: #fa809a;
+  --viz-4: #52db9c;
+  --skeleton: #201e24;
   --agent-active-border: #14b8a6;
   --agent-active-fill: #042f2e;
   --agent-active-rim: #2dd4bf;
@@ -244,59 +233,52 @@
   --agent-paused-fill: #2d1b06;
   --agent-paused-rim: #fbbf24;
   --agent-paused-ink: #fef3c7;
-  --edge: inset 0 1px 0 rgb(255 255 255 / 5%);
-  --shadow: 0 1px 2px rgb(0 0 0 / 40%);
+  --edge: inset 0 0 0 1px rgb(255 255 255 / 4%);
+  --shadow: 0 0 0 0 transparent;
   --shadow-raised: 0 8px 24px rgb(0 0 0 / 45%);
-  --shadow-pop: 0 20px 56px rgb(0 0 0 / 62%);
-  --scrim: rgb(0 0 0 / 66%);
-  --wash: linear-gradient(180deg, #151821 0%, #111319 100%);
-  --wash-accent: radial-gradient(120% 140% at 0% 0%, #2f141e 0%, #111319 58%);
+  --shadow-pop: 0 24px 64px rgb(0 0 0 / 64%);
+  --scrim: rgb(5 4 7 / 72%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-theme='system'] {
     color-scheme: dark;
-    --bg: #090a0d;
-    --home-bg: #171719;
-    --home-ink: #f8f6f3;
-    --home-line: #3a383b;
-    --console-panel: #201f21;
-    --console-panel-raised: #272629;
-    --console-sunken: #141315;
-    --console-field: #151416;
-    --console-ink-2: #dbd6d4;
-    --console-muted: #b4adb0;
-    --console-line-strong: #797276;
-    --console-skeleton: #333134;
-    --panel: #111319;
-    --panel-raised: #181b24;
-    --sunken: #0e1015;
-    --field: #0b0c10;
-    --ink: #f5f7fa;
-    --ink-2: #c8cedb;
-    --muted: #9aa3b5;
-    --line: #232836;
-    --line-strong: #363e52;
+    --bg: #0b0a0e;
+    --panel: #131217;
+    --panel-raised: #1a191e;
+    --sunken: #1d1b21;
+    --control: #25232a;
+    --control-hover: #302e36;
+    --field: #0d0c10;
+    --ink: #f6f5f8;
+    --ink-2: #cac7cf;
+    --muted: #a4a1ab;
+    --line: #25232a;
+    --line-strong: #76727d;
     --accent: #ce1e49;
-    --accent-strong: #ab153b;
+    --accent-strong: #b1173d;
     --accent-ink: #ffffff;
-    --accent-soft: #2f141e;
-    --accent-line: #5c2236;
-    --accent-text: #ff7596;
+    --accent-soft: #3c1820;
+    --accent-line: #76283c;
+    --accent-text: #fa809a;
     --brand: #c41242;
     --brand-ink: #ffffff;
-    --focus: #59b0ff;
-    --ok: #45e0a0;
-    --ok-soft: #0f291e;
-    --ok-line: #1e4d39;
-    --warn: #f5b041;
-    --warn-soft: #2d200c;
-    --warn-line: #5a421b;
-    --danger: #ff7070;
-    --danger-soft: #331416;
-    --danger-line: #66282b;
-    --live: #45e0a0;
-    --skeleton: #1d212b;
+    --focus: #f6f5f8;
+    --ok: #52db9c;
+    --ok-soft: #102b1e;
+    --ok-line: #1c4d38;
+    --warn: #f1bf4e;
+    --warn-soft: #31250e;
+    --warn-line: #5a4414;
+    --danger: #fb8763;
+    --danger-soft: #391b13;
+    --danger-line: #723221;
+    --live: #52db9c;
+    --viz-1: #6ab2ff;
+    --viz-2: #b79bff;
+    --viz-3: #fa809a;
+    --viz-4: #52db9c;
+    --skeleton: #201e24;
     --agent-active-border: #14b8a6;
     --agent-active-fill: #042f2e;
     --agent-active-rim: #2dd4bf;
@@ -305,13 +287,18 @@
     --agent-paused-fill: #2d1b06;
     --agent-paused-rim: #fbbf24;
     --agent-paused-ink: #fef3c7;
-    --edge: inset 0 1px 0 rgb(255 255 255 / 5%);
-    --shadow: 0 1px 2px rgb(0 0 0 / 40%);
+    --edge: inset 0 0 0 1px rgb(255 255 255 / 4%);
+    --shadow: 0 0 0 0 transparent;
     --shadow-raised: 0 8px 24px rgb(0 0 0 / 45%);
-    --shadow-pop: 0 20px 56px rgb(0 0 0 / 62%);
-    --scrim: rgb(0 0 0 / 66%);
-    --wash: linear-gradient(180deg, #151821 0%, #111319 100%);
-    --wash-accent: radial-gradient(120% 140% at 0% 0%, #2f141e 0%, #111319 58%);
+    --shadow-pop: 0 24px 64px rgb(0 0 0 / 64%);
+    --scrim: rgb(5 4 7 / 72%);
+  }
+}
+
+/* A phone's surfaces give their content more of the width. */
+@media (max-width: 620px) {
+  :root {
+    --inset: var(--space-4);
   }
 }
 
@@ -323,8 +310,14 @@
   }
 }
 
+/* More contrast: surfaces get a drawn edge and quiet text joins the body text.
+   The attribute matches the theme blocks' specificity; without it they would win. */
 @media (prefers-contrast: more) {
-  :root {
+  :root,
+  :root[data-theme] {
+    --line: var(--line-strong);
+    --edge: inset 0 0 0 1px var(--line-strong);
+    --ring-art: inset 0 0 0 1px var(--line-strong);
     --agent-active-border: #ffffff;
     --agent-active-fill: #000000;
     --agent-active-rim: #ffffff;

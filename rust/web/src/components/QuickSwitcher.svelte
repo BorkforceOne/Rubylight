@@ -460,8 +460,6 @@
     padding: var(--space-2) var(--space-3) var(--space-1);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
     color: var(--muted);
   }
   .option {

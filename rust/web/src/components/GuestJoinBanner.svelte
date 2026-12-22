@@ -92,7 +92,6 @@
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-lg);
     background: var(--accent-soft);
-    border: 1px solid var(--accent);
     flex-wrap: wrap;
   }
   .text {

@@ -178,7 +178,6 @@
     display: grid;
     gap: var(--space-2);
     padding: var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     min-width: 0;
@@ -211,7 +210,7 @@
     padding: 0;
     max-height: 280px;
     overflow: auto;
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius);
     background: var(--panel);
   }

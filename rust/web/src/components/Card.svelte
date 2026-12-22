@@ -50,21 +50,19 @@
     min-width: 0;
     overflow: hidden;
     background: var(--panel);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-lg);
     color: inherit;
     text-decoration: none;
   }
   .interactive {
-    transition: border-color var(--duration-fast), background var(--duration-fast);
+    transition: background var(--duration-fast);
   }
   .interactive:hover {
-    border-color: var(--line-strong);
     background: var(--sunken);
   }
   .selected {
-    border-color: var(--accent);
-    box-shadow: var(--ring-accent);
+    box-shadow: var(--ring-selected);
   }
   .media {
     background: var(--media-bg);
@@ -88,7 +86,7 @@
     border-top: 1px solid var(--line);
   }
   .md {
-    padding: var(--space-4);
+    padding: var(--inset);
   }
   .sm {
     padding: var(--space-3) var(--space-4);

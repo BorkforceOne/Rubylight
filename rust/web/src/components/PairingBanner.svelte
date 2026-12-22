@@ -42,7 +42,6 @@
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-lg);
     background: var(--accent-soft);
-    border: 1px solid var(--accent);
     overflow-wrap: anywhere;
   }
   .text {
@@ -60,10 +59,11 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    color: var(--accent-text);
+    color: var(--ink);
     font-weight: var(--weight-semibold);
     font-size: var(--text-sm);
     min-height: var(--control-height);
+    text-decoration: none;
   }
   .review:hover { text-decoration: underline; }
   @media (max-width: 1080px) {

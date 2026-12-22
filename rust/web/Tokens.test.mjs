@@ -14,18 +14,7 @@ function block(selector, from = 0) {
 const light = block(':root');
 const dark = block(":root[data-theme='dark']");
 const systemDark = block(":root[data-theme='system']", css.indexOf('prefers-color-scheme: dark'));
-// Verify the console's aliases as rendered, alongside the base palette the players use.
-const aliases = readFileSync(new URL('./src/styles/console.css', import.meta.url), 'utf8');
-function consoleTheme(base) {
-  const resolved = { ...base };
-  for (const [, token, value] of aliases.matchAll(/(--[\w-]+): var\((--(?:home|console)-[\w-]+)\);/g)) {
-    assert.ok(base[value], `missing ${value}`);
-    resolved[token] = base[value];
-  }
-  assert.equal(resolved['--bg'], base['--home-bg']);
-  return resolved;
-}
-const themes = { light, dark, 'console light': consoleTheme(light), 'console dark': consoleTheme(dark) };
+const themes = { light, dark };
 
 function luminance(hex) {
   assert.match(hex, /^#[0-9a-f]{6}$/i, `${hex} is not a #rrggbb colour`);
@@ -39,7 +28,9 @@ function contrast(theme, fg, bg) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-const surfaces = ['--home-bg', '--bg', '--panel', '--panel-raised', '--sunken', '--field'];
+const surfaces = ['--bg', '--panel', '--panel-raised', '--sunken', '--field'];
+// The fill of a secondary button, a menu and the current page, at rest and under the pointer.
+const controls = ['--control', '--control-hover'];
 const tints = ['--accent-soft', '--ok-soft', '--warn-soft', '--danger-soft'];
 // Every pair the console draws text with. Status colours sit on surfaces and on their own tint.
 const textPairs = [
@@ -47,7 +38,8 @@ const textPairs = [
   ...['--ok', '--warn', '--danger', '--accent-text', '--live'].flatMap((fg) => surfaces.map((bg) => [fg, bg])),
   ['--ok', '--ok-soft'], ['--warn', '--warn-soft'], ['--danger', '--danger-soft'], ['--accent-text', '--accent-soft'],
   ['--danger', '--accent-soft'], // Retry messages in the PIN request.
-  ['--home-ink', '--home-bg'], ['--home-ink', '--panel'],
+  ...['--ink', '--ink-2'].flatMap((fg) => controls.map((bg) => [fg, bg])),
+  ['--danger', '--control'], ['--muted', '--control'],
   ['--accent-ink', '--accent'], ['--accent-ink', '--accent-strong'], ['--brand-ink', '--brand'],
   ...['--media-ink', '--media-ink-2', '--media-idle', '--media-accent-text', '--media-danger']
     .flatMap((fg) => ['--media-bg', '--media-panel', '--media-panel-raised'].map((bg) => [fg, bg])),
@@ -56,7 +48,8 @@ const textPairs = [
 ];
 // Non-text UI: focus rings, the off switch outline and the on switch track need 3:1 (WCAG 1.4.11).
 const uiPairs = [
-  ...surfaces.map((bg) => ['--focus', bg]),
+  ...[...surfaces, ...controls].map((bg) => ['--focus', bg]),
+  ...['--viz-1', '--viz-2', '--viz-3', '--viz-4'].map((fg) => [fg, '--panel']),
   ['--focus', '--accent-soft'],
   ...surfaces.map((bg) => ['--muted', bg]),
   ['--accent', '--panel'], ['--accent', '--bg'],
@@ -73,7 +66,7 @@ for (const [name, theme] of Object.entries(themes)) {
   test(`${name} theme focus rings and control outlines meet 3:1`, () => {
     const failures = uiPairs.map(([fg, bg]) => [fg, bg, contrast(theme, fg, bg)]).filter(([, , ratio]) => ratio < 3);
     assert.deepEqual(failures.map(([fg, bg, ratio]) => `${fg} on ${bg}: ${ratio.toFixed(2)}`), []);
-    if (name.startsWith('console')) assert.ok(contrast(theme, '--line-strong', '--field') >= 3, 'field outlines');
+    assert.ok(contrast(theme, '--line-strong', '--field') >= 3, 'field outlines');
   });
 }
 
@@ -120,10 +113,10 @@ test('every hit target token is at least 44 px', () => {
   assert.ok(parseFloat(light['--control-height']) >= 44);
 });
 
-test('the 7.0 palette is the one the other host surfaces mirror', () => {
+test('the palette is the one the other host surfaces mirror', () => {
   // The scriptless console, the couch menu, the tray and setup copy these values (DESIGN.md, "Surfaces").
-  assert.deepEqual([dark['--bg'], dark['--panel'], dark['--accent'], dark['--ink']], ['#090a0d', '#111319', '#ce1e49', '#f5f7fa']);
-  assert.deepEqual([light['--bg'], light['--panel'], light['--accent'], light['--ink']], ['#f3f4f7', '#ffffff', '#c81942', '#111318']);
+  assert.deepEqual([dark['--bg'], dark['--panel'], dark['--accent'], dark['--ink']], ['#0b0a0e', '#131217', '#ce1e49', '#f6f5f8']);
+  assert.deepEqual([light['--bg'], light['--panel'], light['--accent'], light['--ink']], ['#f5f4f7', '#ffffff', '#c81942', '#18161d']);
   assert.deepEqual([light['--brand'], light['--media-bg'], light['--media-ok'], light['--media-warn'], light['--media-danger']],
-    ['#c41242', '#0b0d12', '#45e0a0', '#f5b041', '#ff7070']);
+    ['#c41242', '#0b0a0e', '#52db9c', '#f1bf4e', '#fb8763']);
 });

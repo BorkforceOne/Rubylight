@@ -1,10 +1,13 @@
-/* A media plane for a whole page: the play and guest pages are stages for video, dark in both
-   themes. The theme's own tokens point at the media palette here, so Button, Badge, Field and
-   Input inside draw for the plane without a variant. */
+/* A media plane: the play and guest pages, and the stage at the top of a console page, are dark
+   in both themes. The theme's own tokens point at the media palette here, so Button, Badge,
+   Field and Input inside draw for the plane without a variant. */
 .media-plane {
   --bg: var(--media-bg);
   --panel: var(--media-panel-raised);
   --sunken: var(--media-panel);
+  --panel-raised: var(--media-panel-raised);
+  --control: var(--media-control);
+  --control-hover: var(--media-control-hover);
   --field: var(--media-panel);
   --ink: var(--media-ink);
   --ink-2: var(--media-ink-2);
@@ -23,6 +26,14 @@
   --danger: var(--media-danger);
   --danger-soft: color-mix(in srgb, var(--media-danger) 14%, var(--media-panel));
   --danger-line: color-mix(in srgb, var(--media-danger) 40%, var(--media-panel));
+  --live: var(--media-ok);
+  --viz-1: var(--media-viz-1);
+  --viz-2: var(--media-viz-2);
+  --viz-3: var(--media-viz-3);
+  --viz-4: var(--media-viz-4);
+  --accent: var(--media-accent);
+  --accent-strong: var(--media-accent-strong);
+  --accent-ink: var(--media-accent-ink);
   --accent-text: var(--media-accent-text);
   --accent-soft: color-mix(in srgb, var(--media-accent-text) 16%, var(--media-panel));
   --accent-line: color-mix(in srgb, var(--media-accent-text) 40%, var(--media-panel));
