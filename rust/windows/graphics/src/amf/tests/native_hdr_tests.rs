@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::output_within;
+use rubylight_protocol::hdr as format;
 
 #[test]
 #[ignore = "requires AMD AMF and an independent FFprobe"]
@@ -486,6 +487,69 @@ fn av1_10bit_sdr_color_metadata_and_brightness_are_preserved() -> Result<()> {
 #[test]
 #[ignore = "requires AMD AMF and an independent FFprobe"]
 fn hlg_and_dolby_vision_8_4_reach_the_bitstream() -> Result<()> {
+    check_dynamic_hdr(&[(1, format::HLG), (2, format::HLG), (1, format::DV_84)])
+}
+
+#[test]
+#[ignore = "requires AMD AMF and an independent FFprobe"]
+fn changing_pq_metadata_reaches_the_bitstream() -> Result<()> {
+    check_dynamic_hdr(&[
+        (1, format::PQ),
+        (2, format::PQ),
+        (1, format::DV_81),
+        (2, format::DV_101),
+    ])
+}
+
+/// Inspect each access unit separately. A decoder can retain earlier metadata
+/// and report it even if a later frame lost its prefix or suffix.
+fn dynamic_payloads(codec: u8, frame: &[u8]) -> [Option<&[u8]>; 3] {
+    use butterpollo_media_policy::dvr::{av1, nal};
+    let mut payloads = [None; 3];
+    let mut picture = false;
+    if codec == 1 {
+        for unit in nal::units(frame) {
+            match nal::hevc_type(unit) {
+                Some(0..=31) => {
+                    assert!(payloads[2].is_none(), "slice after the RPU");
+                    picture = true;
+                }
+                Some(nal::HEVC_PREFIX_SEI) if unit.get(2) == Some(&4) => {
+                    // Both registered T.35 messages have a one-byte size.
+                    let slot = match unit.get(4..) {
+                        Some([0xB5, 0, 0x3C, 0, 1, 4, 1, ..]) => 0,
+                        Some([0x26, 0, 4, 0, 5, ..]) => 1,
+                        _ => continue,
+                    };
+                    assert!(!picture && payloads[slot].replace(unit).is_none());
+                }
+                Some(62) => {
+                    assert!(matches!(unit, [0x7C, 1, 0x19, .., 0x80]));
+                    assert!(picture && payloads[2].replace(unit).is_none());
+                }
+                _ => {}
+            }
+        }
+    } else {
+        for obu in av1::obus(frame) {
+            if matches!(obu.kind, 3 | 6) {
+                picture = true;
+            } else if obu.kind == 5 {
+                let slot = match obu.payload {
+                    [4, 0xB5, 0, 0x3C, 0, 1, 4, 1, ..] => 0,
+                    [4, 0x26, 0, 4, 0, 5, ..] => 1,
+                    [4, 0xB5, 0, 0x3B, 0, 0, 8, 0, ..] => 2,
+                    _ => continue,
+                };
+                assert!(!picture && payloads[slot].replace(obu.payload).is_none());
+            }
+        }
+    }
+    assert!(picture);
+    payloads
+}
+
+fn check_dynamic_hdr(formats: &[(u8, u8)]) -> Result<()> {
     use crate::capture::{ComGuard, Pixel};
     use std::{os::windows::process::CommandExt, process::Command};
     let _com = ComGuard::new()?;
@@ -494,29 +558,31 @@ fn hlg_and_dolby_vision_8_4_reach_the_bitstream() -> Result<()> {
         std::env::var_os("BUTTERPOLLO_TEST_FFPROBE").context("set BUTTERPOLLO_TEST_FFPROBE")?;
     let directory = tempfile::tempdir()?;
     let (width, height) = (1920u32, 1080u32);
-    let pixels = (0..width * height)
-        .flat_map(|index| {
-            let value =
-                half::f16::from_f32([0.05, 2.5, 12.5][(index % width * 3 / width) as usize]);
-            [value, value, value, half::f16::ONE]
-        })
-        .flat_map(|value| value.to_le_bytes())
-        .collect();
-    let source = GpuImage::upload(
-        &gpu,
-        &Image {
-            width,
-            height,
-            stride: width as usize * 8,
-            bytes: pixels,
-            captured: Instant::now(),
-            pixel: Pixel::RgbaF16,
-        },
-    )?;
-    source.readback(&mut None)?;
+    let bars = |levels: [f32; 3]| -> Result<_> {
+        let pixels = (0..width * height)
+            .flat_map(|index| {
+                let value = half::f16::from_f32(levels[(index % width * 3 / width) as usize]);
+                [value, value, value, half::f16::ONE]
+            })
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        let source = GpuImage::upload(
+            &gpu,
+            &Image {
+                width,
+                height,
+                stride: width as usize * 8,
+                bytes: pixels,
+                captured: Instant::now(),
+                pixel: Pixel::RgbaF16,
+            },
+        )?;
+        source.readback(&mut None)?;
+        Ok(source)
+    };
+    let scenes = [bars([0.01, 0.1, 0.5])?, bars([0.05, 2.5, 12.5])?];
     let options = butterpollo_config::config::Config::default();
-    // rubylight_protocol::hdr: HLG 2, DV_84 8 (HEVC only).
-    for (codec, hdr_format) in [(1u8, 2u8), (2, 2), (1, 8)] {
+    for &(codec, hdr_format) in formats {
         for compute in [false, true] {
             let config = butterpollo_media_policy::rtsp::Negotiated {
                 width,
@@ -536,22 +602,80 @@ fn hlg_and_dolby_vision_8_4_reach_the_bitstream() -> Result<()> {
             encoder.set_hdr_metadata(butterpollo_media_policy::hdr::Metadata::display(
                 1000., 0.005, 400.,
             ));
-            let mut output = encoder.encode_gpu(&source, true, config.bitrate_kbps)?;
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while encoder.pending() {
-                output.extend(encoder.poll()?);
-                if Instant::now() >= deadline {
-                    bail!("HLG probe output timed out");
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
             let name = format!("codec{codec}-format{hdr_format}-compute{compute}");
-            let frame = output
-                .first()
-                .with_context(|| format!("{name}: no output"))?;
-            assert!(frame.idr, "{name}");
+            let mut output = Vec::new();
+            let hlg = matches!(hdr_format, format::HLG | format::DV_84);
+            let expected = [
+                !hlg && hdr_format != format::DV_101,
+                codec == 1,
+                matches!(hdr_format, format::DV_81 | format::DV_84 | format::DV_101),
+            ];
+            let mut sampled = 0;
+            for (scene, source) in scenes.iter().enumerate() {
+                for frame in 0..12 {
+                    output.extend(encoder.encode_gpu(source, frame == 0, config.bitrate_kbps)?);
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while encoder.pending() {
+                        output.extend(encoder.poll()?);
+                        if Instant::now() >= deadline {
+                            bail!("{name}: output timed out");
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                assert_eq!(output.len(), (scene + 1) * 12, "{name}");
+                assert!(output[scene * 12].idr, "{name}");
+                if expected.contains(&true) {
+                    let writer = encoder.dynamic.as_deref().context("missing HDR writer")?;
+                    assert!(
+                        writer.is_measuring() && writer.sampled() > sampled,
+                        "{name}: no new statistics"
+                    );
+                    sampled = writer.sampled();
+                }
+            }
+            let mut records = Vec::new();
+            for (index, frame) in output.iter().enumerate() {
+                let payloads = dynamic_payloads(codec, &frame.bytes);
+                assert_eq!(
+                    payloads.map(|unit| unit.is_some()),
+                    expected,
+                    "{name}, frame {index}"
+                );
+                if let Some(vivid) = payloads[1] {
+                    assert_eq!(
+                        vivid.get(9),
+                        Some(&if hlg { 2 } else { 1 }),
+                        "{name}: Vivid transfer"
+                    );
+                }
+                records.push(payloads);
+            }
+            // Compare settled non-IDRs. A one-shot RPU refresh after a cut
+            // or keyframe must not count as a change of scene measurements.
+            for end in [11, 23] {
+                assert!(!output[end - 1].idr && !output[end].idr, "{name}");
+                assert_eq!(
+                    records[end - 1][2],
+                    records[end][2],
+                    "{name}: RPU did not settle"
+                );
+            }
+            for (slot, wanted) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    records[11][slot] != records[23][slot],
+                    wanted,
+                    "{name}: metadata in slot {slot}"
+                );
+            }
             let bitstream = directory.path().join(format!("{name}.bin"));
-            std::fs::write(&bitstream, &frame.bytes)?;
+            std::fs::write(
+                &bitstream,
+                output
+                    .iter()
+                    .flat_map(|frame| frame.bytes.iter().copied())
+                    .collect::<Vec<_>>(),
+            )?;
             let probed = output_within(
                 Command::new(&ffprobe)
                     .args([
@@ -571,19 +695,15 @@ fn hlg_and_dolby_vision_8_4_reach_the_bitstream() -> Result<()> {
                 String::from_utf8_lossy(&probed.stderr)
             );
             let probed: serde_json::Value = serde_json::from_slice(&probed.stdout)?;
-            let first = &probed["frames"][0];
-            // VUI / sequence header transfer_characteristics 18.
-            assert_eq!(first["color_transfer"], "arib-std-b67", "{name}: {first}");
-            assert_eq!(first["color_primaries"], "bt2020", "{name}: {first}");
-            assert_eq!(first["color_space"], "bt2020nc", "{name}: {first}");
-            // Dolby Vision 8.4 ends the access unit with an RPU, NAL type 62;
-            // plain HLG carries none. HEVC payloads never hold a start code.
-            if codec == 1 {
-                let rpu = frame
-                    .bytes
-                    .windows(4)
-                    .any(|w| w[..3] == [0, 0, 1] && (w[3] >> 1) & 0x3f == 62);
-                assert_eq!(rpu, hdr_format == 8, "{name}: RPU");
+            let frames = probed["frames"]
+                .as_array()
+                .context("missing decoded frames")?;
+            assert_eq!(frames.len(), output.len(), "{name}");
+            let transfer = if hlg { "arib-std-b67" } else { "smpte2084" };
+            for frame in frames {
+                assert_eq!(frame["color_transfer"], transfer, "{name}: {frame}");
+                assert_eq!(frame["color_primaries"], "bt2020", "{name}: {frame}");
+                assert_eq!(frame["color_space"], "bt2020nc", "{name}: {frame}");
             }
         }
     }

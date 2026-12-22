@@ -280,7 +280,7 @@ export class PlayStream extends ConsoleStream {
   /** Sends what changed on this browser's pads; `idle` sends them as let go, for the menu. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
-    const { control, gamepad } = this.pads.poll(idle ? pads.map((pad) => pad && released(pad)) : pads, now);
+    const { control, gamepad } = this.pads.poll(pads, now, idle);
     for (const message of control) this.control.send(JSON.stringify(message));
     for (const message of gamepad) this.pad.send(JSON.stringify(message));
   }

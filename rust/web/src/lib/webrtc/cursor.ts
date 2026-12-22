@@ -167,9 +167,11 @@ export function encodeBrowserCursor(image: CursorImageData): EncodedCursor | nul
   src.height = image.height;
   const ctx = src.getContext('2d');
   if (!ctx) return null;
-  const copy = new Uint8ClampedArray(image.rgba.byteLength);
-  copy.set(image.rgba);
-  ctx.putImageData(new ImageData(copy, image.width, image.height), 0, 0);
+  const rgba = image.rgba;
+  const pixels = rgba.buffer instanceof ArrayBuffer
+    ? new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength)
+    : new Uint8ClampedArray(rgba);
+  ctx.putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
   const overlayUrl = src.toDataURL('image/png');
   const metrics = logicalCursorMetrics(image);
   let cssUrl = overlayUrl;

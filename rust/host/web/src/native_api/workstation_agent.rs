@@ -34,7 +34,7 @@ fn require_read_access(client: &Client) -> Result<(), Failure> {
 }
 
 fn require_control_access(client: &Client) -> Result<(), Failure> {
-    require(client, LAUNCH, "Launch applications")?;
+    require(client, LAUNCH, "Launch apps")?;
     require_host_control(client)?;
     Ok(())
 }

@@ -638,6 +638,24 @@ test('the guest page asks Xbox Edge for gamepad input like the play page does', 
   assert.match(play, /gamepadInputEmulation = 'gamepad'/);
 });
 
+test('idle polling preserves controller identity and keepalives without reading live button or axis values', () => {
+  const pads = new gamepad.Pads();
+  const live = new WebIdlGamepad({ index: 1, pressed: [0, 6], axes: [0.7, -1, 0.1, 0.5] });
+  const active = pads.poll([live], 0);
+  assert.notEqual(active.gamepad[0].buttons, 0);
+  const idle = { index: live.index, id: live.id, get buttons() { throw new Error('sampled buttons'); },
+    get axes() { throw new Error('sampled axes'); } };
+  const neutral = pads.poll([idle], 1, true);
+  assert.deepEqual(neutral.control, []);
+  assert.equal(neutral.gamepad.length, 1);
+  for (const field of ['buttons', 'leftTrigger', 'rightTrigger', 'leftStickX', 'leftStickY', 'rightStickX', 'rightStickY']) {
+    assert.equal(neutral.gamepad[0][field], 0);
+  }
+  assert.deepEqual(pads.poll([idle], 2, true).gamepad, []);
+  assert.equal(pads.poll([idle], 1 + gamepad.KEEPALIVE_MS, true).gamepad.length, 1);
+  assert.equal(pads.poll([live], 3 + gamepad.KEEPALIVE_MS).gamepad[0].buttons, active.gamepad[0].buttons);
+});
+
 test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on blur/hide', () => {
   const actuator = { playEffect() {}, reset() {} };
   const live = new WebIdlGamepad({ index: 3, pressed: [0, 1], axes: [0.5, -1, 0.25, 0.75], vibrationActuator: actuator });

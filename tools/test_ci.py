@@ -1200,6 +1200,50 @@ def _git(cwd, *args):
 
 
 class NightjarAutomationScripts(unittest.TestCase):
+    def test_issue_version_check_respects_device_reports_and_maintainer_labels(self):
+        # Both release trackers run this script standalone. Stub all reads and
+        # let the built-in dry run report any attempted writes.
+        with tempfile.TemporaryDirectory() as td:
+            event = pathlib.Path(td) / 'event.json'
+            mock_api = pathlib.Path(td) / 'api.cjs'
+            mock_api.write_text("""
+                globalThis.fetch = async (url) => {
+                    if (url.endsWith('/releases/latest')) {
+                        return {ok: true, json: () => ({tag_name: 'v8.0.1', html_url: 'release'})};
+                    }
+                    const page = Number(new URL(url).searchParams.get('page') ?? 1);
+                    const comments = JSON.parse(process.env.FAKE_PAGES)[page - 1] ?? [];
+                    return {ok: true, json: () => comments};
+                };
+            """, encoding='utf-8')
+            def run(labels, version, pages=()):
+                issue = {'number': 360, 'state': 'open', 'labels': [{'name': n} for n in ['bug', *labels]],
+                         'body': '### App version\n\n' + version}
+                event.write_text(json.dumps({'issue': issue}), encoding='utf-8')
+                env = dict(os.environ, GITHUB_REPOSITORY='o/r', GITHUB_EVENT_PATH=str(event), DRY_RUN='1',
+                           APP_NAME='App', APP_HEADING='App version', HOST_REPO='', FAKE_PAGES=json.dumps(pages))
+                script = ci.ROOT / 'client/.github/scripts/issue-version-check.mjs'
+                return subprocess.check_output(['node', '--require', str(mock_api), str(script)],
+                                               env=env, text=True, timeout=10)
+
+            first = run([], 'latest')
+            self.assertIn('<!-- labels: needs info -->', first)
+            self.assertIn('POST /repos/o/r/issues/360/labels', first)
+            self.assertEqual(run(['device-results'], ''), '')
+            human = run(['needs info'], 'latest')
+            self.assertIn('has no version number', human)
+            self.assertNotIn('<!-- labels: needs info -->', human)
+            marker = '<!-- issue-version-check --><!-- labels: outdated version -->'
+            user = {'user': {'login': 'reporter'}, 'body': marker, 'id': 42}
+            bot = {'user': {'login': 'github-actions[bot]'}, 'body': marker, 'id': 101}
+            fixed = run(['outdated version', 'needs info'], '8.0.1', [[user] * 100, [bot]])
+            self.assertIn('DELETE /repos/o/r/issues/comments/101', fixed)
+            self.assertIn('DELETE /repos/o/r/issues/360/labels/outdated%20version', fixed)
+            self.assertNotIn('comments/42', fixed)
+            self.assertNotIn('labels/needs%20info', fixed)
+            self.assertEqual((ci.ROOT / '.github/scripts/issue-version-check.mjs').read_bytes(),
+                             (ci.ROOT / 'client/.github/scripts/issue-version-check.mjs').read_bytes())
+
     def test_rc_prune_removes_superseded_failed_draft_and_keeps_full_release(self):
         requests = []
 

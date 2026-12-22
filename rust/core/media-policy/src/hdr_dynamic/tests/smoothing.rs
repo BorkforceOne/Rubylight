@@ -3,6 +3,18 @@
 use super::*;
 
 #[test]
+fn gpu_histogram_table_matches_scalar_transfer_at_every_centre() {
+    let mut bins = [0u32; 1024];
+    for i in 0..bins.len() {
+        bins[i] = 1;
+        let stats = FrameStats::from_histogram(&bins, 0., 1.).unwrap();
+        let pq = (i as f32 + 0.5) / bins.len() as f32;
+        assert_eq!(stats.mean_nits.to_bits(), pq_to_nits(pq).to_bits());
+        bins[i] = 0;
+    }
+}
+
+#[test]
 fn histogram_statistics_follow_the_bins() {
     // 990 pixels at PQ 0.25, ten at PQ 0.75: P99 still in the dark bin.
     let mut bins = [0u32; 1024];

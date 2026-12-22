@@ -210,7 +210,7 @@ pub fn decode_encoded_bytes_to_rgba_with_ts(
         .decode()
         .map_err(|err| format!("failed to decode encoded frame: {err}"))?;
     Ok(DecodedFrame {
-        image: dyn_img.to_rgba8(),
+        image: dyn_img.into_rgba8(),
         frame_hash,
         seq,
         timestamp_ms,
@@ -341,6 +341,24 @@ pub fn crop_and_resize_cow<'a>(
 /// Encodes an [`RgbaImage`] into `format` (`webp`, `jpeg`, or `png`) and returns
 /// base64-encoded bytes plus MIME metadata.
 pub fn encode_image(img: &RgbaImage, format: CaptureFormat) -> Result<EncodedImage, String> {
+    let bytes = encode_image_bytes(img, format)?;
+    Ok(EncodedImage {
+        width: img.width(),
+        height: img.height(),
+        format,
+        mime_type: mime_type_for(format),
+        base64_data: BASE64_STANDARD.encode(&bytes),
+        sha256_hash: sha256_hex(&bytes),
+    })
+}
+
+/// Assertions report the exact same encoded-byte digest as an image response
+/// without allocating the Base64 string that only ImageContent needs.
+pub(crate) fn encoded_image_hash(img: &RgbaImage, format: CaptureFormat) -> Result<String, String> {
+    Ok(sha256_hex(&encode_image_bytes(img, format)?))
+}
+
+fn encode_image_bytes(img: &RgbaImage, format: CaptureFormat) -> Result<Vec<u8>, String> {
     let width = img.width();
     let height = img.height();
     let est_cap = ((width as usize) * (height as usize) / 4).clamp(16 * 1024, 2 * 1024 * 1024);
@@ -366,15 +384,7 @@ pub fn encode_image(img: &RgbaImage, format: CaptureFormat) -> Result<EncodedIma
         }
     }
 
-    let sha256_hash = sha256_hex(&bytes);
-    Ok(EncodedImage {
-        width,
-        height,
-        format,
-        mime_type: mime_type_for(format),
-        base64_data: BASE64_STANDARD.encode(&bytes),
-        sha256_hash,
-    })
+    Ok(bytes)
 }
 
 /// Self-contained Baseline 4:2:0 JFIF JPEG encoder (Q85) operating directly on RGBA8
@@ -1613,6 +1623,40 @@ pub fn pixel_diff_pct(
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn capture_bridges_emit_standard_base64_for_every_tail_and_byte_value() {
+        use rubylight_native_api::mcp_ipc::encode_capture_base64;
+
+        let mut bytes: Vec<u8> = (0..=255).collect();
+        let mut seed = 0x0684_d52b_u32;
+        for _ in 0..16_384 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            bytes.push((seed >> 24) as u8);
+        }
+        for len in (0..=256)
+            .chain((257..bytes.len()).step_by(101))
+            .chain([bytes.len()])
+        {
+            assert_eq!(
+                encode_capture_base64(&bytes[..len]),
+                BASE64_STANDARD.encode(&bytes[..len])
+            );
+        }
+    }
+
+    #[test]
+    fn assertions_keep_the_encoded_image_digest_for_every_format() {
+        let image = RgbaImage::from_fn(11, 13, |x, y| Rgba([x as u8, y as u8, (x * y) as u8, 255]));
+        for format in [CaptureFormat::Png, CaptureFormat::Webp, CaptureFormat::Jpeg] {
+            let encoded = encode_image(&image, format).unwrap();
+            let bytes = BASE64_STANDARD.decode(&encoded.base64_data).unwrap();
+            assert_eq!(
+                encoded_image_hash(&image, format).unwrap(),
+                sha256_hex(&bytes)
+            );
+        }
+    }
 
     #[test]
     fn crop_resize_and_encode_all_formats() {

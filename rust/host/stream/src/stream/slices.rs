@@ -334,31 +334,44 @@ impl Sent {
     }
 }
 
-/// Send `packets` as `Batch::send` does, except that those `drop` picks are
-/// lost (`BUTTERPOLLO_TEST_SEND_LOSS`): refused as by a full socket, or with
-/// `air` counted sent and lost after the socket. Returns the bytes counted sent.
+/// Apply `BUTTERPOLLO_TEST_SEND_LOSS` to a slab, preserving the original
+/// packet indices in the sent mask across every surviving run. Packets lost
+/// in the air still count as sent, while a socket refusal counts as a drop.
 pub fn send_lossy(
     batch: &mut Batch,
     socket: &ReplySocket,
-    packets: &[Vec<u8>],
+    slab: &[u8],
+    stride: usize,
     peer: SocketAddr,
     drop: &mut SendDrop,
-) -> Result<usize> {
-    let mut bytes = 0;
+) -> Result<(usize, usize, u64)> {
+    let count = slab.len() / stride;
+    debug_assert!(count <= 64 && slab.len().is_multiple_of(stride));
+    let (mut bytes, mut sent, mut mask) = (0, 0, 0);
     let mut run = 0;
-    for (index, packet) in packets.iter().enumerate() {
-        if !drop.drops() {
+    for index in 0..=count {
+        if index < count && !drop.drops() {
             continue;
         }
-        bytes += batch.send(socket, &packets[run..index], peer)?;
+        if run < index {
+            let packets = &slab[run * stride..index * stride];
+            bytes += batch.send_slab(socket, packets, stride, index - run, peer)?;
+            sent += batch.sent_packets();
+            mask |= batch.last_sent_mask() << run;
+        }
+        if index == count {
+            break;
+        }
         run = index + 1;
         if drop.in_air() {
-            bytes += packet.len();
+            bytes += stride;
+            sent += 1;
+            mask |= 1u64 << index;
         } else {
             batch.refuse(1);
         }
     }
-    Ok(bytes + batch.send(socket, &packets[run..], peer)?)
+    Ok((bytes, sent, mask))
 }
 
 #[cfg(test)]

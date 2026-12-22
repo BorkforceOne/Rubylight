@@ -204,7 +204,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         return xml(
             401,
             &[],
-            Some("client lacks permission to launch applications".into()),
+            Some("There is no game to watch right now. To start one, this device needs Launch apps, in the Rubylight console under Devices.".into()),
         );
     }
     let _started = h.launch_started(&client.uuid);
@@ -319,7 +319,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
                     ("the internet", "Internet encryption")
                 };
             bail!(
-                "this PC requires encrypted streams on {network} and this device cannot encrypt: update its Moonlight app, or set {setting} to When the device supports it"
+                "this PC requires encrypted streams on {network} and this device cannot encrypt: update its Moonlight app, or set {setting} to Optional (when supported) in the Rubylight console"
             );
         }
         let scheme = if launch.rtsp_encrypted {
@@ -1083,13 +1083,6 @@ fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -
     }
     Ok(())
 }
-
-/// This device has no pairing record (or presents another device's certificate).
-const CLIENT_NOT_PAIRED: &str = "this device is not paired with the PC; pair it before streaming";
-/// This device's pairing record exists but the PC has it switched off.
-const CLIENT_DISABLED: &str = "this device is disabled on this PC; enable it on the PC to stream";
-/// This device is paired and enabled but lacks the permission this launch needs.
-const CLIENT_NOT_PERMITTED: &str = "this device is not permitted to stream from this PC";
 
 /// The refusal for a launch whose paired record is `(enabled, permitted)`, or `None` when the
 /// record (if any) allows it. `None` input means no record matched the device and its

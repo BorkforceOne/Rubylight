@@ -1,9 +1,11 @@
 //! Reproducible CPU cost of frame packetization, FEC and optional encryption.
 //! Pass `--slab` to measure the paced sender's pooled slabs, including smaller frames.
+//! Pass `--gf16` for the GF(2^16) slab sender, including a 1 MiB picture.
 use anyhow::Result;
 use butterpollo_crypto::crypto;
+use butterpollo_media_policy::fec_gf16::{Gf16Fec, slice_bytes};
 use butterpollo_media_policy::packet::{
-    SlabPool, VideoPacketizer, avx512_gfni_active, gfni_active,
+    PacketSlab, SlabPool, VideoPacketizer, avx512_gfni_active, gfni_active,
 };
 use std::{
     hint::black_box,
@@ -26,9 +28,22 @@ fn slab_frame(
     wire: &mut VideoPacketizer,
     pool: &SlabPool,
     payload: &[u8],
-    mut consume: impl FnMut(&[u8]),
+    gf16: bool,
+    consume: impl FnMut(&[u8]),
 ) -> Result<()> {
-    let (_, plan, mut next) = wire.conventional_blocks_slab_with_options(
+    if gf16 {
+        let (_, layout, next) = wire.gf16_blocks_slab_with_options(
+            payload,
+            true,
+            false,
+            9000,
+            500,
+            Gf16Fec::of(wire),
+            Default::default(),
+        )?;
+        return drain_slabs(pool, layout.len(), next, consume);
+    }
+    let (_, plan, next) = wire.conventional_blocks_slab_with_options(
         payload,
         true,
         false,
@@ -36,7 +51,16 @@ fn slab_frame(
         500,
         Default::default(),
     )?;
-    for _ in &plan.layout {
+    drain_slabs(pool, plan.layout.len(), next, consume)
+}
+
+fn drain_slabs(
+    pool: &SlabPool,
+    blocks: usize,
+    mut next: impl FnMut(&mut PacketSlab) -> Result<usize>,
+    mut consume: impl FnMut(&[u8]),
+) -> Result<()> {
+    for _ in 0..blocks {
         let mut slab = pool.take();
         next(&mut slab)?;
         consume(slab.as_bytes());
@@ -46,21 +70,51 @@ fn slab_frame(
 }
 
 fn main() -> Result<()> {
-    let slab = std::env::args_os().skip(1).any(|arg| arg == "--slab");
-    let sizes: &[usize] = if slab {
+    let gf16 = std::env::args_os().skip(1).any(|arg| arg == "--gf16");
+    let slab = gf16 || std::env::args_os().skip(1).any(|arg| arg == "--slab");
+    let sizes: &[usize] = if gf16 {
+        &[8, 32, 192, 512, 2048]
+    } else if slab {
         &[8, 32, 64, 96, 128, 192, 576]
     } else {
         &[32, 192, 576]
     };
     let reuse_modes: &[bool] = if slab { &[true] } else { &[false, true] };
+    // Keep the legacy GF8 field. Both GF16 paths use the same FEC dispatch.
+    let comparison_key = if gf16 {
+        "slab_matches_vectors"
+    } else {
+        "slab_matches_scalar"
+    };
+    let slice = if gf16 {
+        slice_bytes(packetizer(false).packet_size).expect("known packet size")
+    } else {
+        1376
+    };
     let mut cases = Vec::new();
-    for &shards in sizes {
-        let bytes = shards * 1376 - 8;
+    for bytes in sizes
+        .iter()
+        .map(|n| n * slice - 8)
+        .chain(gf16.then_some(1 << 20))
+    {
+        let shards = (bytes + 8).div_ceil(slice);
         let payload: Vec<u8> = (0..bytes)
             .map(|i| ((i * 73 + (i >> 3)) & 255) as u8)
             .collect();
         for encrypted in [false, true] {
-            let packets = packetizer(encrypted).encode(&payload, true, 9000, 500)?;
+            let mut reference = packetizer(encrypted);
+            let packets = if gf16 {
+                reference.encode_gf16(
+                    &payload[..],
+                    true,
+                    false,
+                    9000,
+                    500,
+                    Gf16Fec::of(&reference),
+                )?
+            } else {
+                reference.encode(&payload, true, 9000, 500)?
+            };
             let packet_count = packets.len();
             let wire_bytes: usize = packets.iter().map(Vec::len).sum();
             let fingerprint = hex::encode(crypto::hash(&packets.concat()));
@@ -70,6 +124,7 @@ fn main() -> Result<()> {
                     &mut packetizer(encrypted),
                     &SlabPool::default(),
                     &payload,
+                    gf16,
                     |bytes| {
                         flat.extend_from_slice(bytes);
                     },
@@ -78,7 +133,7 @@ fn main() -> Result<()> {
             };
             anyhow::ensure!(
                 slab_fingerprint == fingerprint,
-                "conventional slab path SHA-256 {slab_fingerprint} differs from scalar {fingerprint} for data_shards={shards} encrypted={encrypted}"
+                "slab SHA-256 {slab_fingerprint} differs from vector {fingerprint} for gf16={gf16} data_shards={shards} encrypted={encrypted}"
             );
             for &reusable in reuse_modes {
                 let mut samples = Vec::new();
@@ -91,7 +146,7 @@ fn main() -> Result<()> {
                     loop {
                         for _ in 0..8 {
                             if slab {
-                                slab_frame(&mut wire, &pool, black_box(&payload), |bytes| {
+                                slab_frame(&mut wire, &pool, black_box(&payload), gf16, |bytes| {
                                     black_box(bytes);
                                 })?;
                             } else if reusable {
@@ -126,7 +181,7 @@ fn main() -> Result<()> {
                     "reusable": reusable, "fec_percent": 20, "packets": packet_count,
                     "wire_bytes": wire_bytes, "first_frame_sha256": fingerprint,
                     "slab_first_frame_sha256": slab_fingerprint,
-                    "slab_matches_scalar": slab_fingerprint == fingerprint,
+                    (comparison_key): slab_fingerprint == fingerprint,
                     "median_us": samples[3], "samples_us": samples,
                 });
                 eprintln!("{case}");
@@ -139,6 +194,7 @@ fn main() -> Result<()> {
         serde_json::to_string_pretty(&serde_json::json!({
             "scope":"CPU frame packetization, FEC, optional AES-GCM and packet release; excludes capture, encode and UDP sending; seven 250 ms rounds per case",
             "storage": if slab { "slab" } else { "vectors" },
+            "fec_scheme": if gf16 { "gf16" } else { "gf8" },
             "gfni": gfni_active(), "avx512_gfni": avx512_gfni_active(),
             "cases": cases,
         }))?

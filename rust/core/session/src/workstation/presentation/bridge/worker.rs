@@ -210,8 +210,12 @@ where
         // bracketing that no-op with a second duplicate pre/post pair.
         let check_only = matches!(request, Request::Check {});
         let poll_request = matches!(request, Request::Poll { .. });
-        let checks_workspace_after =
-            matches!(request, Request::Encode { .. } | Request::Poll { .. });
+        // SendInput acknowledges both the exact target and the post-delivery
+        // workspace/source check, including when a refusal closed the route.
+        let checks_workspace_after = matches!(
+            request,
+            Request::Encode { .. } | Request::Poll { .. } | Request::SendInput { .. }
+        );
         if !check_only {
             if poll_request {
                 self.verify_workspace()?;
@@ -458,6 +462,120 @@ mod tests {
         }
         fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
             Ok(self.request.take())
+        }
+    }
+
+    #[test]
+    fn input_acknowledgement_requires_post_delivery_topology_and_source() {
+        use super::super::{
+            ApprovalScope, Selection,
+            tests::{counting_stream, counting_topology},
+        };
+        use crate::workstation::presentation::feed::{
+            InputTarget, TargetPin,
+            input::{Endpoint, Event},
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        struct Sink(Arc<AtomicBool>);
+        impl Endpoint for Sink {
+            fn recheck_input(&mut self) -> Result<bool> {
+                Ok(true)
+            }
+            fn deliver(&mut self, _: Event) -> Result<bool> {
+                self.0.store(true, Ordering::SeqCst);
+                Ok(true)
+            }
+        }
+        struct Source {
+            delivered: Arc<AtomicBool>,
+            fault: &'static str,
+        }
+        impl WindowSource for Source {
+            type Image = ();
+            type Encoded = Vec<u8>;
+            fn stream_format(&self) -> Result<StreamFormat> {
+                Ok(counting_stream(true))
+            }
+            fn recheck(&mut self) -> Result<()> {
+                require(self.fault != "source" || !self.delivered.load(Ordering::SeqCst))
+            }
+            fn workspace_displays(&mut self) -> Result<Topology> {
+                Ok(counting_topology(i32::from(
+                    self.fault == "topology" && self.delivered.load(Ordering::SeqCst),
+                )))
+            }
+            fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>> {
+                Ok(Some(Box::new(Sink(self.delivered.clone()))))
+            }
+            fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
+                Ok(Some(Box::new(|_| true)))
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+                unreachable!()
+            }
+            fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+            fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+        }
+        for fault in ["none", "topology", "source"] {
+            let delivered = Arc::new(AtomicBool::new(false));
+            let binding = Binding::new(
+                5,
+                Selection::new(5, ApprovalScope([9; 16]))
+                    .unwrap()
+                    .for_application(42.try_into().unwrap()),
+                [64; 16],
+            )
+            .unwrap();
+            let key = binding.key();
+            let mut worker = Worker::new(
+                Pipe::default(),
+                binding,
+                Source {
+                    delivered: delivered.clone(),
+                    fault,
+                },
+            )
+            .unwrap();
+            let active = worker.active.as_mut().unwrap();
+            active.sequence = 4;
+            active.last_picture = Some(3);
+            active.workspace_displays().unwrap();
+            active.input = super::super::input::Route::open(4, &mut active.source).unwrap();
+            active.port.request = Some(
+                encode(
+                    key,
+                    5,
+                    Request::SendInput {
+                        stream: 4,
+                        image: 3,
+                        event: Event::Move { x: 2, y: 3 }.encode().unwrap(),
+                    },
+                )
+                .unwrap(),
+            );
+            let result = worker.pump();
+            assert!(delivered.load(Ordering::SeqCst));
+            if fault == "none" {
+                assert!(result.unwrap());
+                let reply = worker.active.unwrap().port.reply.unwrap();
+                assert!(matches!(
+                    decode::<Reply>(key, 5, &reply),
+                    Ok(Reply::InputResult {
+                        stream: 4,
+                        delivered: true
+                    })
+                ));
+            } else {
+                assert!(result.is_err());
+                assert!(worker.active.is_none());
+            }
         }
     }
 

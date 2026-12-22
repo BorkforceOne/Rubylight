@@ -82,6 +82,7 @@ fn opened(actions: impl IntoIterator<Item = Action>) -> (Worker, Script, Box<dyn
         pending: None,
         captured: None,
         last_picture: Some(IMAGE),
+        input_checked: false,
     })));
     let endpoint = open(&worker)
         .unwrap()
@@ -113,6 +114,51 @@ fn check_request() -> serde_json::Value {
 
 fn close_request() -> serde_json::Value {
     serde_json::json!({"op": "close_input", "stream": STREAM})
+}
+
+#[test]
+fn post_input_check_is_consumed_once_and_expires_on_intervening_requests() {
+    use super::super::Remote;
+    let sent = Reply::InputResult {
+        stream: STREAM,
+        delivered: true,
+    };
+    let (worker, script, mut endpoint) = opened([
+        reply(FIRST_STATUS, sent),
+        reply(FIRST_STATUS + 1, Reply::Checked {}),
+        reply(
+            FIRST_STATUS + 2,
+            Reply::InputResult {
+                stream: STREAM,
+                delivered: true,
+            },
+        ),
+        reply(
+            FIRST_STATUS + 3,
+            Reply::InputStatus {
+                stream: STREAM,
+                active: true,
+            },
+        ),
+        reply(FIRST_STATUS + 4, Reply::Checked {}),
+        reply(FIRST_STATUS + 5, Reply::InputClosed { stream: STREAM }),
+    ]);
+    let mut source = Remote {
+        exchange: worker,
+        application: Some(1),
+        capture_lead: std::time::Duration::ZERO,
+    };
+    let event = Event::Move { x: 2, y: 3 };
+    assert!(endpoint.deliver(event).unwrap());
+    source.recheck_after_input().unwrap();
+    assert_eq!(requests(&script).len(), 2);
+    source.recheck_after_input().unwrap();
+    assert_eq!(requests(&script)[2]["op"], "check");
+    assert!(endpoint.deliver(event).unwrap());
+    assert!(endpoint.recheck_input().unwrap());
+    source.recheck_after_input().unwrap();
+    assert_eq!(requests(&script)[5]["op"], "check");
+    endpoint.close().unwrap();
 }
 
 #[test]

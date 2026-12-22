@@ -26,7 +26,7 @@ Each Rust module opens with a `//!` header saying what it owns. The index is bui
 | Crate | Folder | Holds |
 | --- | --- | --- |
 | `rubylight-protocol` | `client/protocol/core/` | Wire formats shared with Nightjar, `no_std`: each extension message in a module of its own, and every message id in [`ids.rs`](../client/protocol/core/src/ids.rs). |
-| `rubylight-wire` | `client/protocol/wire/` | Shared `std` wire codecs, packet crypto, RTSP framing, and input decoding for Rubylight and Nightjar. |
+| `rubylight-wire` | `client/protocol/wire/` | Shared `std` wire codecs, packet crypto, RTSP framing, input decoding and the [GF(2^16) encoder and decoder](../client/protocol/wire/src/fec.rs) for Rubylight and Nightjar. |
 | `rubylight-native-api` | `client/protocol/native-api/` | The [native API](native-api.md)'s wire types, versioned on their own. |
 | `rubylight-traverse` | `client/protocol/traverse/` | Internet play shared with Nightjar: reaching a paired host from outside its network without forwarded ports (DHT records, STUN, PCP and NAT-PMP, hole punching, the tunnel). The host uses it from `rust/host/stream/src/internet_play.rs`. |
 | `butterpollo-{crypto, config, media-policy, input-policy, session}` | `rust/core/` | Protocol, state and policy without a Windows call: crypto/pairing (`crypto/`), host configuration (`config/`), media/encoder/network/RTSP policy (`media-policy/`), input/couch-menu policy (`input-policy/`), and state/session/launchers (`session/`). Decisions are plain functions over plain values, tested on any OS. |

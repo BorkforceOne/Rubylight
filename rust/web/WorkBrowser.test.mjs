@@ -1369,6 +1369,67 @@ test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted
 });
 
 
+test('work downloads fill one bounded buffer, keep terminal progress and verify only the requested bytes', async () => {
+  const parent = new Uint8Array(8 * 1024 + 19);
+  for (let i = 0; i < parent.length; i++) parent[i] = i % 251;
+  const bytes = parent.subarray(5, parent.length - 7);
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(await work.sha256Hex(bytes), sha);
+  await withMockWebRtc(async () => {
+    let now = Date.now();
+    const updates = [];
+    let complete;
+    const downloaded = new Promise((resolve) => { complete = resolve; });
+    const { live, control } = await connectAuthenticatedWorkStream({
+      callbacks: {
+        onFileTransferUpdate: (update) => updates.push(update),
+        onFileDownloaded: complete,
+      },
+      options: { now: () => now },
+      visit: 43,
+    });
+    try {
+      const transfer_id = live.requestFileDownload(1, 'sample.bin', 'sample.bin');
+      const chunk_size = 1024;
+      control.deliver({ type: 'file_download_start', transfer_id, name: 'sample.bin', size: bytes.length, chunk_size });
+      const buffer = live.downloads.get(transfer_id).bytes;
+      assert.equal(buffer.byteLength, bytes.length);
+      for (let offset = 0, seq = 0; offset < bytes.length; offset += chunk_size, seq++) {
+        if (seq === 3) now += 100;
+        const chunk = bytes.subarray(offset, offset + chunk_size);
+        control.deliver({
+          type: 'file_download_chunk', transfer_id, seq, offset, byte_length: chunk.length, data: work.bytesToBase64(chunk),
+        });
+      }
+      control.deliver({ type: 'file_download_end', transfer_id, total_bytes: bytes.length, total_chunks: 9, sha256: sha });
+      const result = await downloaded;
+      assert.equal(result.bytes, buffer);
+      assert.deepEqual(result.bytes, bytes);
+      assert.deepEqual(new Uint8Array(await new Blob([result.bytes]).arrayBuffer()), bytes);
+      assert.deepEqual(updates.filter((it) => it.state === 'in_progress').map((it) => it.bytesTransferred),
+        [0, 4096, bytes.length]);
+      assert.deepEqual(updates.slice(-2).map((it) => it.state), ['verifying', 'completed']);
+      assert.equal(live.getActiveDownloadCount(), 0);
+
+      const progress = [];
+      const sent = await live.sendFile({
+        name: 'upload.bin', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer,
+      }, (update) => {
+        progress.push([update.state, update.bytesTransferred]);
+        if (update.state === 'verifying') {
+          queueMicrotask(() => control.deliver({
+            type: 'file_transfer_complete', transfer_id: update.transferId, total_bytes: bytes.length, sha256: sha,
+          }));
+        }
+      }, chunk_size);
+      assert.equal(sent.totalChunks, 9);
+      assert.deepEqual(progress, [['in_progress', 1024], ['in_progress', bytes.length], ['verifying', bytes.length]]);
+    } finally {
+      live.disconnect();
+    }
+  });
+});
+
 test('Wave 19B-Fix B3: unsolicited, duplicate, out-of-bounds, and empty download chunks are rejected and slot is held during SHA-256', async () => {
   await withMockWebRtc(async () => {
     const updates = [];

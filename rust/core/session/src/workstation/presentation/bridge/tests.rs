@@ -582,14 +582,14 @@ impl CountingSource {
     }
 }
 
-fn counting_topology(offset: i32) -> Topology {
+pub(super) fn counting_topology(offset: i32) -> Topology {
     use rubylight_native_api::workspace::Layout;
     let mut display = Layout::single_display(1920, 1080).displays[0];
     display.x = offset;
     Topology::new(&[display]).unwrap()
 }
 
-fn counting_stream(window: bool) -> super::super::feed::StreamFormat {
+pub(super) fn counting_stream(window: bool) -> super::super::feed::StreamFormat {
     let format = super::super::feed::StreamFormat::new(60_000, 6000, false).unwrap();
     if !window {
         return format;
@@ -882,6 +882,7 @@ fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_rech
         pending: None,
         captured: None,
         last_picture: None,
+        input_checked: false,
     };
     let mut remote = Remote {
         exchange: Arc::new(Mutex::new(Some(exchange))),

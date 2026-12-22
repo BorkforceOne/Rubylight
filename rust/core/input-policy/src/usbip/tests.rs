@@ -845,3 +845,52 @@ fn single_in_flight_urb_drains_queued_hid_reports_without_waiting_for_period() {
     assert_eq!(reports[1][1], 0);
     assert_eq!(reports[2][1], button::RIGHT);
 }
+
+#[test]
+fn vectored_replies_preserve_order_across_short_interrupted_and_zero_writes() {
+    struct Short {
+        bytes: Vec<u8>,
+        limit: usize,
+        calls: usize,
+    }
+    impl Write for Short {
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            unreachable!()
+        }
+        fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+            self.calls += 1;
+            if self.calls == 1 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let start = self.bytes.len();
+            self.bytes
+                .extend(bufs.iter().flat_map(|b| b.iter().copied()).take(self.limit));
+            Ok(self.bytes.len() - start)
+        }
+    }
+    let replies: Vec<_> = (0..35u8).map(|id| vec![id; (id % 7) as usize]).collect();
+    for limit in [1, 7, 1024] {
+        let mut sink = Short {
+            bytes: Vec::new(),
+            limit,
+            calls: 0,
+        };
+        write_replies(&mut sink, &replies).unwrap();
+        assert_eq!(sink.bytes, replies.concat());
+        if limit == 1024 {
+            assert_eq!(sink.calls, 4);
+        }
+    }
+    let mut sink = Short {
+        bytes: Vec::new(),
+        limit: 0,
+        calls: 0,
+    };
+    assert_eq!(
+        write_replies(&mut sink, &replies).unwrap_err().kind(),
+        io::ErrorKind::WriteZero
+    );
+}

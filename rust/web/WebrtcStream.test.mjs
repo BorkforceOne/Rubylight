@@ -184,6 +184,37 @@ test('every page that shows a stream crops the padding and maps the pointer to t
   }
 });
 
+test('CachedRect skips cursor mutations but notices transforms, removed styles and class changes', () => {
+  const original = globalThis.MutationObserver;
+  let changed;
+  globalThis.MutationObserver = class {
+    constructor(callback) { changed = callback; }
+    observe() {}
+    disconnect() {}
+  };
+  let reads = 0;
+  const el = { style: [], getBoundingClientRect() { return { left: ++reads, top: 0, width: 10, height: 10 }; } };
+  const cache = new input.CachedRect();
+  try {
+    cache.setElement(el);
+    assert.equal(cache.read().left, 1);
+    el.style = ['cursor'];
+    changed([{ attributeName: 'style' }]);
+    assert.equal(cache.read().left, 1);
+    el.style.push('transform');
+    changed([{ attributeName: 'style' }]);
+    assert.equal(cache.read().left, 2);
+    el.style = ['cursor'];
+    changed([{ attributeName: 'style' }]);
+    assert.equal(cache.read().left, 3);
+    changed([{ attributeName: 'class' }]);
+    assert.equal(cache.read().left, 4);
+  } finally {
+    cache.disconnect();
+    globalThis.MutationObserver = original;
+  }
+});
+
 test('CachedRect reuses measured bounds across reads and invalidates on resize, scroll, and fullscreenchange', () => {
   const listeners = new Map();
   const docListeners = new Map();

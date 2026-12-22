@@ -55,7 +55,7 @@ pub async fn apply(
     request: Request,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Launch applications")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let request: DoctorApplyRequest =
         serde_json::from_slice(&read_body(request).await?).map_err(|error| {
             Failure::new(
@@ -66,7 +66,7 @@ pub async fn apply(
     let snapshot = tokio::task::spawn_blocking(move || {
         // Recheck live pairing and Launch permission right before applying a remedy.
         let client = caller(&h, &c)?;
-        require(&client, LAUNCH, "Launch applications")?;
+        require(&client, LAUNCH, "Launch apps")?;
         run(&h, &client, &request)
     })
     .await

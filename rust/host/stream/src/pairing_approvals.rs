@@ -44,7 +44,7 @@ pub enum Outcome {
 }
 
 /// What an approver needs to hand on anything of Play.
-pub const LIST_AND_VIEW: &str = "List applications and View streams";
+pub const LIST_AND_VIEW: &str = "List apps and View streams";
 
 /// Why [`capped`] refused: the device that approved lost `missing`.
 #[derive(Debug)]

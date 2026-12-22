@@ -12,8 +12,10 @@
 //! (`punktfunk-core/src/fec/gf16.rs`: a cached encoder reset per block, even shard lengths), and
 //! the bits-per-pixel rate follows Punktfunk's `pyrowave::kbps_for`; both Copyright (c) 2026
 //! unom - Enrico Bühler, used under MIT (<https://github.com/punktfunk/punktfunk>).
+//! Modified 2026-12-21 for the shared encoder in RamazanKara's
+//! Rubylight (<https://github.com/RamazanKara/Rubylight>).
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use reed_solomon_simd::ReedSolomonEncoder;
+use rubylight_wire::fec::Gf16Encoder;
 use std::cell::RefCell;
 
 use crate::packet::{
@@ -158,7 +160,33 @@ pub fn plan(total_shards: usize, fec: Gf16Fec) -> Result<InlineBlocks<Gf16Block>
 thread_local! {
     /// The packetizing thread's encoder, reset for each block's shape so its work space is
     /// reused, as Punktfunk's coder keeps one.
-    static ENCODER: RefCell<Option<ReedSolomonEncoder>> = const { RefCell::new(None) };
+    static ENCODER: RefCell<Option<Gf16Encoder>> = const { RefCell::new(None) };
+}
+
+fn parity_error(err: reed_solomon_simd::Error) -> anyhow::Error {
+    anyhow!("GF(2^16) parity: {err}")
+}
+
+fn with_encoder(
+    data: usize,
+    parity: usize,
+    bytes: usize,
+    encode: impl FnOnce(&mut Gf16Encoder) -> Result<()>,
+) -> Result<()> {
+    let gfni = crate::packet::gfni_active();
+    ENCODER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let encoder = match slot.as_mut() {
+            Some(encoder) => {
+                encoder
+                    .reset(data, parity, bytes, gfni)
+                    .map_err(parity_error)?;
+                encoder
+            }
+            None => slot.insert(Gf16Encoder::new(data, parity, bytes, gfni).map_err(parity_error)?),
+        };
+        encode(encoder)
+    })
 }
 
 /// Strict-provenance writable pointer wrapper shared across disjoint parallel worker ranges.
@@ -195,22 +223,15 @@ fn encode_parity_slice_range(
     let data = originals.len();
     let parity = recovery.len();
     let bytes = col_end - col_start;
-    let failed = |e: reed_solomon_simd::Error| anyhow!("GF(2^16) parity: {e}");
-    ENCODER.with(|cell| {
-        let mut cell = cell.borrow_mut();
-        match cell.as_mut() {
-            Some(encoder) => encoder.reset(data, parity, bytes).map_err(failed)?,
-            None => *cell = Some(ReedSolomonEncoder::new(data, parity, bytes).map_err(failed)?),
-        }
-        let encoder = cell.as_mut().context("GF(2^16) encoder")?;
+    with_encoder(data, parity, bytes, |encoder| {
         let start = offset + col_start;
         let end = offset + col_end;
         for shard in originals.iter() {
             encoder
                 .add_original_shard(&shard[start..end])
-                .map_err(failed)?;
+                .map_err(parity_error)?;
         }
-        let result = encoder.encode().map_err(failed)?;
+        let result = encoder.encode().map_err(parity_error)?;
         let mut produced = 0;
         for (out, parity_bytes) in recovery.iter_mut().zip(result.recovery_iter()) {
             out[start..end].copy_from_slice(parity_bytes);
@@ -270,22 +291,13 @@ pub fn encode_parity(shards: &mut [Vec<u8>], data: usize, offset: usize) -> Resu
         let col_len = col_end - col_start;
         let start = offset + col_start;
         let end = offset + col_end;
-        let res: Result<()> = ENCODER.with(|cell| {
-            let mut cell = cell.borrow_mut();
-            let err_fn = |e: reed_solomon_simd::Error| anyhow!("GF(2^16) parity: {e}");
-            match cell.as_mut() {
-                Some(encoder) => encoder.reset(data, parity, col_len).map_err(err_fn)?,
-                None => {
-                    *cell = Some(ReedSolomonEncoder::new(data, parity, col_len).map_err(err_fn)?)
-                }
-            }
-            let encoder = cell.as_mut().context("GF(2^16) encoder")?;
+        let res: Result<()> = with_encoder(data, parity, col_len, |encoder| {
             for shard in originals.iter() {
                 encoder
                     .add_original_shard(&shard[start..end])
-                    .map_err(err_fn)?;
+                    .map_err(parity_error)?;
             }
-            let result = encoder.encode().map_err(err_fn)?;
+            let result = encoder.encode().map_err(parity_error)?;
             let mut produced = 0;
             for (i, parity_bytes) in result.recovery_iter().enumerate().take(parity) {
                 // SAFETY: `recovery_ptrs[i].0` was derived from `recovery[i].as_mut_ptr()` with
@@ -332,20 +344,13 @@ unsafe fn encode_parity_slab_range(
     let col_len = col_end - col_start;
     let start = offset + col_start;
     let end = offset + col_end;
-    let failed = |e: reed_solomon_simd::Error| anyhow!("GF(2^16) parity: {e}");
-    ENCODER.with(|cell| {
-        let mut cell = cell.borrow_mut();
-        match cell.as_mut() {
-            Some(encoder) => encoder.reset(data, parity, col_len).map_err(failed)?,
-            None => *cell = Some(ReedSolomonEncoder::new(data, parity, col_len).map_err(failed)?),
-        }
-        let encoder = cell.as_mut().context("GF(2^16) encoder")?;
+    with_encoder(data, parity, col_len, |encoder| {
         for i in 0..data {
             encoder
                 .add_original_shard(&originals[i * stride + start..i * stride + end])
-                .map_err(failed)?;
+                .map_err(parity_error)?;
         }
-        let result = encoder.encode().map_err(failed)?;
+        let result = encoder.encode().map_err(parity_error)?;
         let mut produced = 0;
         for (i, parity_bytes) in result.recovery_iter().enumerate().take(parity) {
             // SAFETY: Caller guarantees `recovery_ptr` covers `parity * stride` writable bytes
@@ -1026,21 +1031,7 @@ impl VideoPacketizer {
                     }
                     let col_len = col_end - col_start;
                     let start = coded_offset + col_start;
-                    let res: Result<()> = ENCODER.with(|cell| {
-                        let mut cell = cell.borrow_mut();
-                        let err_fn = |e: reed_solomon_simd::Error| anyhow!("GF(2^16) parity: {e}");
-                        match cell.as_mut() {
-                            Some(encoder) => encoder
-                                .reset(count, block.parity, col_len)
-                                .map_err(err_fn)?,
-                            None => {
-                                *cell = Some(
-                                    ReedSolomonEncoder::new(count, block.parity, col_len)
-                                        .map_err(err_fn)?,
-                                )
-                            }
-                        }
-                        let encoder = cell.as_mut().context("GF(2^16) encoder")?;
+                    let res: Result<()> = with_encoder(count, block.parity, col_len, |encoder| {
                         let mut edge_stack = [0u8; 1024];
                         let mut edge_heap = Vec::new();
                         let hlen = header.len();
@@ -1051,7 +1042,7 @@ impl VideoPacketizer {
                                 if src_start + col_len <= src.len() {
                                     encoder
                                         .add_original_shard(&src[src_start..src_start + col_len])
-                                        .map_err(err_fn)?;
+                                        .map_err(parity_error)?;
                                     continue;
                                 }
                             }
@@ -1074,9 +1065,9 @@ impl VideoPacketizer {
                                 dst[h..h + n].copy_from_slice(&src[src_begin..src_begin + n]);
                             }
                             dst[h + n..].fill(0);
-                            encoder.add_original_shard(dst).map_err(err_fn)?;
+                            encoder.add_original_shard(dst).map_err(parity_error)?;
                         }
-                        let result = encoder.encode().map_err(err_fn)?;
+                        let result = encoder.encode().map_err(parity_error)?;
                         let mut produced = 0;
                         for (p, parity_bytes) in
                             result.recovery_iter().enumerate().take(block.parity)
@@ -1262,6 +1253,7 @@ mod tests;
 #[cfg(test)]
 mod parallel_column_tests {
     use super::*;
+    use reed_solomon_simd::ReedSolomonEncoder;
 
     #[test]
     fn parallel_column_striped_parity_matches_single_encoder_bit_for_bit() {

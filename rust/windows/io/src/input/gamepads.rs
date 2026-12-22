@@ -1,4 +1,5 @@
 //! Virtual gamepad lifecycle, controller reports, and feedback.
+//! Updated 2026-12-21 to skip repeated removal work for a settled controller mask.
 
 use super::*;
 use butterpollo_input_policy::{
@@ -37,6 +38,9 @@ use touch::{CCAP_DUAL_TOUCHPAD, gamepad_touch_request};
 pub struct Gamepads {
     backend: gamepad_backend::Backend,
     pub(super) active: BTreeMap<u16, u16>,
+    /// Mask whose removal work finished successfully. Invalidate when
+    /// something outside a controller state can add an absent slot.
+    reconciled: Option<u16>,
     profile: u16,
     available: u32,
     profiles: BTreeMap<u16, u16>,
@@ -163,15 +167,8 @@ fn retain_usb_pads<T: Send + 'static>(
     active: u16,
     detaching: &mut Vec<(u16, std::thread::JoinHandle<()>)>,
 ) {
-    let gone: Vec<u16> = pads
-        .keys()
-        .copied()
-        .filter(|i| active & (1 << *i) == 0)
-        .collect();
-    for id in gone {
-        if let Some(pad) = pads.remove(&id) {
-            spawn_usb_detach(detaching, id, pad);
-        }
+    for (id, pad) in pads.extract_if(.., |id, _| active & (1 << *id) == 0) {
+        spawn_usb_detach(detaching, id, pad);
     }
 }
 
@@ -245,6 +242,7 @@ impl Gamepads {
         &mut self,
         policy: butterpollo_input_policy::input_policy::Policy,
     ) -> Result<()> {
+        self.reconciled = None;
         let was_steam = self.policy.steam_app;
         self.policy = policy;
         if !was_steam && self.policy.steam_app {
@@ -290,6 +288,7 @@ impl Gamepads {
         Ok(Self {
             backend,
             active: BTreeMap::new(),
+            reconciled: None,
             profile: if profile == VHF_AUTO { 0 } else { profile },
             available,
             profiles: BTreeMap::new(),
@@ -337,6 +336,83 @@ impl Gamepads {
             test_attach_hook: None,
         })
     }
+    fn reconcile_controllers(&mut self, active: u16) -> Result<()> {
+        // Motion is on a different channel and may arrive after removal.
+        self.motion_seen &= active;
+        if self.reconciled == Some(active) {
+            return Ok(());
+        }
+        // An early return on driver loss cannot certify either mask.
+        self.reconciled = None;
+        // Only clear identities for slots that were already present and just left,
+        // preserving a pre-arrival ControllerIdentity sent before its Arrival while
+        // another controller is active.
+        let left_mask = self
+            .arrivals
+            .keys()
+            .chain(self.active.keys())
+            .chain(self.decks.keys())
+            .chain(self.dualsenses.keys())
+            .chain(self.switch2s.keys())
+            .fold(0u16, |mask, i| mask | (1 << i))
+            & !active;
+        retain_usb_pads(&mut self.decks, active, &mut self.detaching);
+        retain_usb_pads(&mut self.dualsenses, active, &mut self.detaching);
+        retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
+        self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
+        self.switch2_failed.retain(|i| active & (1 << *i) != 0);
+        self.retain_attaching_active(active);
+        self.pending_motion_requests
+            .retain(|(i, _)| active & (1 << *i) != 0);
+        self.arrivals.retain(|i, _| active & (1 << *i) != 0);
+        self.steam_at_arrival.retain(|i, _| active & (1 << *i) != 0);
+        self.carried_steam.retain(|i, _| active & (1 << *i) != 0);
+        // A USB/IP pad that leaves is never forgotten through `forget_pad`.
+        if self.steam_fallbacks.iter().any(|i| active & (1 << *i) == 0) {
+            self.steam_fallbacks.retain(|i| active & (1 << *i) != 0);
+            if self.steam_fallbacks.is_empty() {
+                self.warnings.clear("input_steam_controls");
+            }
+        }
+        self.steam_attributes.retain(|i, _| active & (1 << *i) != 0);
+        self.pending_steam_attributes
+            .retain(|i, _| left_mask & (1 << *i) == 0);
+        self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
+        self.states.retain(|i, _| active & (1 << *i) != 0);
+        self.last_submitted_state
+            .retain(|i, _| active & (1 << *i) != 0);
+        if self
+            .guide_override
+            .is_some_and(|gid| active & (1 << gid) == 0)
+        {
+            self.guide_override = None;
+        }
+        // A pad this state turns back on is not on its way out: only
+        // the client's removal had deferred its unplug.
+        self.dropped.retain(|i| active & (1 << *i) == 0);
+        // Failed unplugs stay in active so the next state retries them.
+        let gone = self.active.keys().fold(0u16, |mask, i| mask | (1 << i)) & !active;
+        for i in (0..16u16).filter(|i| gone & (1 << i) != 0) {
+            let global = self.active[&i];
+            if let Err(error) = self.backend.unplug(u32::from(global)) {
+                if gamepad_backend::driver_lost(&error) {
+                    self.lost = true;
+                    return Err(error);
+                }
+                self.dropped.insert(i);
+                tracing::debug!(
+                    controller = i,
+                    error = format!("{error:#}"),
+                    "virtual controller removal failed"
+                );
+                continue;
+            }
+            self.forget_pad(i, global);
+        }
+        self.reconciled = self.dropped.is_empty().then_some(active);
+        Ok(())
+    }
+
     pub fn apply(&mut self, event: &Event) -> Result<()> {
         self.finish_attaches()?;
         match event {
@@ -351,73 +427,7 @@ impl Gamepads {
                 if *id >= 16 {
                     bail!("controller ID out of range");
                 }
-                // Only clear identities for slots that were already present and just left,
-                // preserving a pre-arrival ControllerIdentity sent before its Arrival while
-                // another controller is active.
-                let left_mask = self
-                    .arrivals
-                    .keys()
-                    .chain(self.active.keys())
-                    .chain(self.decks.keys())
-                    .chain(self.dualsenses.keys())
-                    .chain(self.switch2s.keys())
-                    .fold(0u16, |mask, i| mask | (1 << i))
-                    & !active;
-                retain_usb_pads(&mut self.decks, *active, &mut self.detaching);
-                retain_usb_pads(&mut self.dualsenses, *active, &mut self.detaching);
-                retain_usb_pads(&mut self.switch2s, *active, &mut self.detaching);
-                self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
-                self.switch2_failed.retain(|i| active & (1 << *i) != 0);
-                self.retain_attaching_active(*active);
-                self.motion_seen &= *active;
-                self.pending_motion_requests
-                    .retain(|(i, _)| active & (1 << *i) != 0);
-                self.arrivals.retain(|i, _| active & (1 << *i) != 0);
-                self.steam_at_arrival.retain(|i, _| active & (1 << *i) != 0);
-                self.carried_steam.retain(|i, _| active & (1 << *i) != 0);
-                // A USB/IP pad that leaves is never forgotten through `forget_pad`.
-                if self.steam_fallbacks.iter().any(|i| active & (1 << *i) == 0) {
-                    self.steam_fallbacks.retain(|i| active & (1 << *i) != 0);
-                    if self.steam_fallbacks.is_empty() {
-                        self.warnings.clear("input_steam_controls");
-                    }
-                }
-                self.steam_attributes.retain(|i, _| active & (1 << *i) != 0);
-                self.pending_steam_attributes
-                    .retain(|i, _| left_mask & (1 << *i) == 0);
-                self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
-                self.states.retain(|i, _| active & (1 << *i) != 0);
-                self.last_submitted_state
-                    .retain(|i, _| active & (1 << *i) != 0);
-                if self
-                    .guide_override
-                    .is_some_and(|gid| active & (1 << gid) == 0)
-                {
-                    self.guide_override = None;
-                }
-                // A pad this state turns back on is not on its way out: only
-                // the client's removal had deferred its unplug.
-                self.dropped.retain(|i| active & (1 << *i) == 0);
-                // Every state passes here: find the pads that left without
-                // copying the map, which only a removal needs to change.
-                let gone = self.active.keys().fold(0u16, |mask, i| mask | (1 << i)) & !active;
-                for i in (0..16u16).filter(|i| gone & (1 << i) != 0) {
-                    let global = self.active[&i];
-                    if let Err(error) = self.backend.unplug(u32::from(global)) {
-                        if gamepad_backend::driver_lost(&error) {
-                            self.lost = true;
-                            return Err(error);
-                        }
-                        self.dropped.insert(i);
-                        tracing::debug!(
-                            controller = i,
-                            error = format!("{error:#}"),
-                            "virtual controller removal failed"
-                        );
-                        continue;
-                    }
-                    self.forget_pad(i, global);
-                }
+                self.reconcile_controllers(*active)?;
                 if active & (1 << id) == 0 {
                     return Ok(());
                 }
@@ -503,6 +513,7 @@ impl Gamepads {
                 capabilities,
                 ..
             } => {
+                self.reconciled = None;
                 let id = u16::from(*id);
                 if self
                     .arrivals
@@ -719,6 +730,7 @@ impl Gamepads {
                     .battery(self.slot(u16::from(*id))?, *state, *percent)?;
             }
             Event::SteamAttributes(attributes) => {
+                self.reconciled = None;
                 use steam_pad::LI_CCAP_STEAM_ATTRIBUTES;
                 // Ignore empty probes (valid_mask == 0) so Issue #90's virtual_attributes guard
                 // stays intact instead of forwarding zeroed fields over the driver defaults.
@@ -744,6 +756,7 @@ impl Gamepads {
                 }
             }
             Event::ControllerIdentity(identity) => {
+                self.reconciled = None;
                 let id = u16::from(identity.controller);
                 let new = (identity.vendor, identity.product);
                 // Another controller in this slot: the arrival that follows
@@ -889,6 +902,7 @@ impl Gamepads {
     /// `guide_button_hotkey`. If no controller is plugged in yet when `pressed` is true, plugs
     /// virtual controller slot 0 on demand so keyboard/HTPC users can open Steam Overlay.
     pub(super) fn set_guide_override(&mut self, pressed: bool) -> Result<()> {
+        self.reconciled = None;
         if pressed {
             let id = self
                 .guide_override
@@ -908,6 +922,7 @@ impl Gamepads {
         Ok(())
     }
     pub(super) fn release_all(&mut self) -> Result<()> {
+        self.reconciled = None;
         let guide_slot = self.guide_override.take();
         let motion_seen = std::mem::take(&mut self.motion_seen);
         // Reset feedback deduplication caches so a reconnecting or un-parked
@@ -1030,6 +1045,7 @@ impl Gamepads {
     /// replayed arrivals, and the controllers whose warning is still up, so
     /// it clears when they leave.
     pub(super) fn remember(&mut self, memory: PadMemory) {
+        self.reconciled = None;
         self.carried_steam = memory.steam_at_arrival;
         self.steam_fallbacks.extend(memory.steam_fallbacks);
     }

@@ -100,13 +100,14 @@ pub(super) fn send_cursor_updates(
     // now, the capture's pointer as the frame path noted it. A change beyond the position goes
     // reliably as well, with the same seq, so it cannot be lost.
     if s.client_cursor.state_session() {
-        if let Some(reading) = p.injector.as_mut().and_then(|i| i.os_cursor()) {
-            s.client_cursor.note_os(
-                p.cursor_owner,
-                OsCursor::from_fractions(reading.showing, reading.position, reading.clip),
-            );
-        }
-        if let Some((state, reliable)) = s.client_cursor.take_state(p.cursor_owner) {
+        let os = p
+            .injector
+            .as_mut()
+            .and_then(|i| i.os_cursor())
+            .map(|reading| {
+                OsCursor::from_fractions(reading.showing, reading.position, reading.clip)
+            });
+        if let Some((state, reliable)) = s.client_cursor.take_state_with_os(p.cursor_owner, os) {
             send(host, peer_id, p, s, POSITION, &state, Delivery::Unreliable);
             if reliable {
                 send(host, peer_id, p, s, POSITION, &state, Delivery::Reliable);

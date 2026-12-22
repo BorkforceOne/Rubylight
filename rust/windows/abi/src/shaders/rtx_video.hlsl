@@ -1,3 +1,4 @@
+// Modified 2026-12-21 for RamazanKara/Rubylight to select the transfer once per draw.
 // RTX Video enhancement proxy and matched-sample residual resolve for SDR
 // (when scaled below 100%) and native FP16 scRGB HDR (50-100% processing
 // scale). Ported from Foundation Sunshine's pre-encode proxy/resolve shader
@@ -49,14 +50,15 @@ float4 prepare(float4 position : SV_Position) : SV_Target {
        + original.SampleLevel(linear_clamp, uv + float2(-d.x, d.y), 0).rgb
        + original.SampleLevel(linear_clamp, uv + d, 0).rgb) * 0.25;
   }
-  if (is_hdr) {
+  [branch] if (is_hdr) {
     c = float3(
       isfinite(c.r) ? clamp(c.r, 0.0, 65504.0) : 0.0,
       isfinite(c.g) ? clamp(c.g, 0.0, 65504.0) : 0.0,
       isfinite(c.b) ? clamp(c.b, 0.0, 65504.0) : 0.0
     );
+    c = saturate(encode(c / proxy_scale(c)));
   }
-  return float4(is_hdr ? saturate(encode(c / proxy_scale(c))) : c, 1);
+  return float4(c, 1);
 }
 
 // The native-resolution pixel with the model's matched-sample residual added back.
@@ -66,8 +68,11 @@ float4 resolve(float4 position : SV_Position) : SV_Target {
   float3 before = proxy.SampleLevel(linear_clamp, uv, 0).rgb;
   float3 after = enhanced.SampleLevel(linear_clamp, uv, 0).rgb;
   float3 delta = decode(after) - decode(before);
-  float3 result = is_hdr
-      ? clamp(source.rgb + clamp(delta, -0.25, 0.25) * proxy_scale(source.rgb), -65504, 65504)
-      : saturate(encode(max(decode(source.rgb) + delta, 0)));
+  float3 result;
+  [branch] if (is_hdr) {
+    result = clamp(source.rgb + clamp(delta, -0.25, 0.25) * proxy_scale(source.rgb), -65504, 65504);
+  } else {
+    result = saturate(encode(max(decode(source.rgb) + delta, 0)));
+  }
   return float4(all(isfinite(result)) ? result : source.rgb, source.a);
 }

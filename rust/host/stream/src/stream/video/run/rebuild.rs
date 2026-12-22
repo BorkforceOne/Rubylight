@@ -559,9 +559,6 @@ pub(super) fn apply_frame_cap(
     fec_whole_due: &mut Instant,
     frame_checks: &mut Duration,
 ) {
-    if s.config.codec == 3 {
-        return;
-    }
     let now = Instant::now();
     let encode_route = link_watch.get(peer);
     *frame_checks += now.elapsed();

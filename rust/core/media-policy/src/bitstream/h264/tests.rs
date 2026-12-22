@@ -240,6 +240,10 @@ fn malformed_h264_is_an_error_and_never_a_panic() {
         numbers(&STREAM[units[3].0 - 4..]),
         Err(Unsupported("slice before its parameter sets"))
     );
+    assert_eq!(
+        FrameNumbers::default().rewrite(&STREAM[units[3].0 - 4..], 0),
+        Err(Unsupported("slice before its parameter sets"))
+    );
     let mut disposable = STREAM.to_vec();
     disposable[units[3].0] &= !0x60;
     assert_eq!(

@@ -264,7 +264,7 @@ fn a_tunnelled_peer_needs_the_internets_encryption() {
     );
 }
 
-/// A device on the internet that cannot encrypt streams under When the device supports it, with a
+/// A device on the internet that cannot encrypt streams under Optional (when supported), with a
 /// warning; the local network, Tailscale and Play over the internet's sealed path do not warn.
 #[test]
 fn an_unencrypted_stream_over_the_internet_warns() {

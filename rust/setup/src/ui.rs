@@ -471,6 +471,8 @@ pub fn progress<T: Send + 'static>(
 }
 /// The button that closes the final message.
 pub const DONE: &str = "Done";
+/// Beside it after a failure.
+pub const OPEN_LOG: &str = "Open setup log";
 /// The final message. With `action`, offers that button and reports
 /// whether it was chosen.
 pub fn finished(
@@ -515,7 +517,12 @@ pub fn finished(
         pszContent: PCWSTR(text.as_ptr()),
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
-        nDefaultButton: buttons[0].nButtonID,
+        // Enter closes a failure; it does not open its log.
+        nDefaultButton: if success {
+            buttons[0].nButtonID
+        } else {
+            IDCLOSE.0
+        },
         cxWidth: DIALOG_WIDTH_DLU,
         ..Default::default()
     };

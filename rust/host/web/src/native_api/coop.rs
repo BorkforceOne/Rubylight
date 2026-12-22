@@ -31,7 +31,7 @@ fn unavailable(h: &Shared) -> Result<(), Failure> {
 pub async fn list(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
     unavailable(&h)?;
-    require(&client, LIST, "List applications")?;
+    require(&client, LIST, "List apps")?;
     // The games come from Nucleus Co-op's handler files.
     let coop = tokio::task::spawn_blocking(move || listing(&h, &client))
         .await
@@ -131,7 +131,7 @@ pub async fn join(
 ) -> Reply {
     let client = caller(&h, &c)?;
     unavailable(&h)?;
-    require(&client, LAUNCH, "Launch applications")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let body = read_body(request).await?;
     let wire::JoinRequest { session } = serde_json::from_slice(&body).map_err(|error| {
         Failure::new(
@@ -143,7 +143,7 @@ pub async fn join(
         // Recheck live pairing, Launch, and co-op permissions right before joining.
         let client = caller(&h, &c)?;
         unavailable(&h)?;
-        require(&client, LAUNCH, "Launch applications")?;
+        require(&client, LAUNCH, "Launch apps")?;
         Ok(h.nucleus.join(session, &client))
     })
     .await

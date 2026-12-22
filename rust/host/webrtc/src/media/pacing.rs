@@ -142,6 +142,16 @@ impl SendQueue {
         self.bitrate_adaptation = enabled;
     }
 
+    /// Do not traverse or compact the batch when loss simulation is disabled.
+    pub(super) fn remove_simulated_losses(&mut self, packets: &mut Vec<Outgoing>) -> usize {
+        if self.loss.permille == 0 {
+            return 0;
+        }
+        let before = packets.len();
+        packets.retain(|out| !self.lost_in_the_air(out));
+        before - packets.len()
+    }
+
     /// Whether the simulated link loses this datagram. Only video, as `webrtc_loss_permille`
     /// promises; `send_due` counts it as a simulated loss, not as sent.
     pub fn lost_in_the_air(&mut self, out: &Outgoing) -> bool {

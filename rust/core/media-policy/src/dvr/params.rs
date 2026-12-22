@@ -3,6 +3,7 @@
 //! ring epochs and recording parts.
 
 use super::{VideoCodec, av1, nal};
+use std::borrow::Cow;
 
 /// The parameter sets of one access unit, in stream order without duplicates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +45,54 @@ impl ParamSets {
             }
         }
         sets
+    }
+
+    /// An incomplete keyframe continues its codec epoch. For the common single-set
+    /// case, compare in place, including any late parameter sets after the slices.
+    /// Multiple distinct sets retain the ordered, de-duplicated extraction above.
+    pub(super) fn for_keyframe<'a>(
+        codec: VideoCodec,
+        data: &[u8],
+        current: Option<&'a Self>,
+    ) -> Option<Cow<'a, Self>> {
+        let current = current.filter(|sets| sets.is_complete(codec));
+        if let Some(known) = current {
+            let same = match codec {
+                VideoCodec::H264 if known.sps.len() == 1 && known.pps.len() == 1 => {
+                    nal::units(data).all(|unit| match nal::h264_type(unit) {
+                        Some(nal::H264_SPS) => unit == known.sps[0],
+                        Some(nal::H264_PPS) => unit == known.pps[0],
+                        _ => true,
+                    })
+                }
+                VideoCodec::Hevc
+                    if known.vps.len() == 1 && known.sps.len() == 1 && known.pps.len() == 1 =>
+                {
+                    nal::units(data).all(|unit| match nal::hevc_type(unit) {
+                        Some(nal::HEVC_VPS) => unit == known.vps[0],
+                        Some(nal::HEVC_SPS) => unit == known.sps[0],
+                        Some(nal::HEVC_PPS) => unit == known.pps[0],
+                        _ => true,
+                    })
+                }
+                VideoCodec::Av1 => av1::obus(data)
+                    .find(|obu| obu.kind == av1::OBU_SEQUENCE_HEADER)
+                    .is_none_or(|obu| {
+                        obu.sized_range(data).map(|range| &data[range])
+                            == known.sequence_header.as_deref()
+                    }),
+                _ => false,
+            };
+            if same {
+                return Some(Cow::Borrowed(known));
+            }
+        }
+        let sets = Self::from_frame(codec, data);
+        if sets.is_complete(codec) {
+            Some(Cow::Owned(sets))
+        } else {
+            current.map(Cow::Borrowed)
+        }
     }
 
     pub fn is_empty(&self) -> bool {

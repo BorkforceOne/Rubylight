@@ -545,11 +545,18 @@ struct Stream {
     input_pos: f64,
 }
 
-fn wipe_deque(buf: &mut VecDeque<i16>) {
+/// Erase samples before giving the ring storage back for reuse.
+fn discard_samples(buf: &mut VecDeque<i16>, count: usize) {
     let (a, b) = buf.as_mut_slices();
-    a.zeroize();
-    b.zeroize();
-    buf.clear();
+    let first = count.min(a.len());
+    a[..first].zeroize();
+    b[..count - first].zeroize();
+    buf.drain(..count);
+}
+
+fn wipe_deque(buf: &mut VecDeque<i16>) {
+    let count = buf.len();
+    discard_samples(buf, count);
 }
 
 impl Drop for Stream {
@@ -613,36 +620,47 @@ impl Stream {
         }
     }
 
-    fn pop_pending(&mut self) -> Option<i16> {
-        let sample = self.pending.pop_front()?;
-        if let Some((_, count)) = self.pending_at.front_mut() {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
+    fn consume_pending(&mut self, mut count: usize) {
+        discard_samples(&mut self.pending, count);
+        while count != 0 {
+            let Some((_, block)) = self.pending_at.front_mut() else {
+                break;
+            };
+            let taken = count.min(*block);
+            count -= taken;
+            *block -= taken;
+            if *block == 0 {
                 self.pending_at.pop_front();
             }
         }
-        Some(sample)
     }
 
-    fn push_pending(&mut self, at: Instant, value: i16) {
-        let channels = usize::from(self.format.channels.max(1));
-        let cap = (self.max_pending() / channels).max(1) * channels;
-        if self.pending.len() >= cap {
-            let drop_frames = (self.pending.len() - cap + 1).div_ceil(channels);
-            let drop_samples = drop_frames * channels;
-            for _ in 0..drop_samples {
-                if self.pop_pending().is_none() {
-                    break;
-                }
-            }
+    fn push_pending(&mut self, at: Instant, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
         }
-        self.pending.push_back(value);
-        if let Some((last_at, count)) = self.pending_at.back_mut()
+        let channels = usize::from(self.format.channels);
+        let capacity = (self.max_pending() / channels).max(1);
+        let samples = &samples[samples.len().saturating_sub(capacity)..];
+        let count = samples.len() * channels;
+        let excess = (self.pending.len() + count).saturating_sub(capacity * channels);
+        if excess != 0 {
+            self.consume_pending(excess);
+        }
+
+        // The negotiated format accepts mono and stereo only. Reserve and
+        // timestamp a block once, retaining complete interleaved frames.
+        if channels == 1 {
+            self.pending.extend(samples.iter().copied());
+        } else {
+            self.pending.extend(samples.iter().flat_map(|&v| [v, v]));
+        }
+        if let Some((last_at, previous)) = self.pending_at.back_mut()
             && *last_at == at
         {
-            *count += 1;
+            *previous += count;
         } else {
-            self.pending_at.push_back((at, 1));
+            self.pending_at.push_back((at, count));
         }
     }
 
@@ -652,11 +670,7 @@ impl Stream {
                 break;
             }
             self.pending_at.pop_front();
-            for _ in 0..count {
-                if self.pending.pop_front().is_none() {
-                    break;
-                }
-            }
+            discard_samples(&mut self.pending, count);
         }
         if self
             .input_at
@@ -852,17 +866,17 @@ impl Stream {
     fn push_input_at(&mut self, samples: &[i16], now: Instant) {
         self.expire_pending(now);
         if self.format.rate == INPUT_RATE {
-            for &value in samples {
-                for _ in 0..self.format.channels {
-                    self.push_pending(now, value);
-                }
-            }
+            self.push_pending(now, samples);
             return;
         }
         self.input_at = Some(now);
         self.input.extend(samples.iter().copied());
         self.input_total = self.input_total.saturating_add(samples.len() as u64);
         let step = f64::from(INPUT_RATE) / f64::from(self.format.rate.max(1));
+        // A 5 ms input block produces at most INPUT_SAMPLES output frames.
+        // Batch the queue and age updates without retaining PCM on the stack.
+        let mut output = zeroize::Zeroizing::new([0i16; INPUT_SAMPLES]);
+        let mut produced = 0;
         while self.input_pos.is_finite() && self.input_pos >= 0.0 {
             let index = self.input_pos.floor() as u64;
             let fraction = self.input_pos - index as f64;
@@ -879,18 +893,21 @@ impl Stream {
             let value = (f64::from(a) + (f64::from(b) - f64::from(a)) * fraction)
                 .round()
                 .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
-            for _ in 0..self.format.channels {
-                self.push_pending(now, value);
+            output[produced] = value;
+            produced += 1;
+            if produced == output.len() {
+                self.push_pending(now, &output[..]);
+                produced = 0;
             }
             self.input_pos += step;
         }
+        self.push_pending(now, &output[..produced]);
         let keep_from = (self.input_pos.floor() as u64).saturating_sub(2);
-        while self.input_base < keep_from {
-            if self.input.pop_front().is_none() {
-                break;
-            }
-            self.input_base += 1;
-        }
+        let consumed = keep_from
+            .saturating_sub(self.input_base)
+            .min(self.input.len() as u64);
+        discard_samples(&mut self.input, consumed as usize);
+        self.input_base += consumed;
     }
 
     /// Fill the front queued buffer from pending samples after expiring stale
@@ -915,14 +932,22 @@ impl Stream {
             return;
         }
         let data = header_data(header);
-        // SAFETY: the caller queued this WAVEHDR and Windows allows the
-        // audio driver to write up to dwBufferLength bytes at lpData.
+        let (a, b) = self.pending.as_slices();
+        let first = take.min(a.len());
+        // SAFETY: the queued WAVEHDR owns at least `filled + take * 2` bytes
+        // separate from our private ring. Byte copies allow an unaligned
+        // lpData. Only initialized native-endian i16 samples are read.
         unsafe {
-            for slot in 0..take {
-                let sample = self.pop_pending().unwrap_or(0);
-                ptr::write_unaligned(data.add(filled + slot * 2).cast::<i16>(), sample);
+            ptr::copy_nonoverlapping(a.as_ptr().cast::<u8>(), data.add(filled), first * 2);
+            if first < take {
+                ptr::copy_nonoverlapping(
+                    b.as_ptr().cast::<u8>(),
+                    data.add(filled + first * 2),
+                    (take - first) * 2,
+                );
             }
         }
+        self.consume_pending(take);
         self.filled += (take * 2) as u32;
         set_recorded(header, self.filled);
     }
@@ -1876,18 +1901,24 @@ mod tests {
 
     #[test]
     fn pending_is_bounded_when_buffers_are_absent() {
-        let mut stream = Stream::new(
-            Notify::Window(0),
-            Format {
-                channels: 1,
-                rate: 48_000,
-                block_align: 2,
-            },
-        );
-        for _ in 0..200 {
-            stream.push_input(&[1; INPUT_SAMPLES]);
+        let now = Instant::now();
+        for channels in [1, 2] {
+            let mut stream = Stream::new(
+                Notify::Window(0),
+                Format {
+                    channels,
+                    rate: INPUT_RATE,
+                    block_align: channels * 2,
+                },
+            );
+            for i in 0..200 {
+                stream.push_input_at(&[i; INPUT_SAMPLES], now);
+            }
+            assert_eq!(stream.pending.len(), stream.max_pending());
+            assert_eq!(stream.pending.front(), Some(&190));
+            assert_eq!(stream.pending.back(), Some(&199));
+            assert_eq!(stream.pending_at, [(now, stream.max_pending())]);
         }
-        assert!(stream.pending.len() <= MAX_PENDING);
     }
 
     #[test]
@@ -1935,6 +1966,54 @@ mod tests {
         ));
         assert!(Notify::new(CALLBACK_WINDOW.0, 0, 0).is_none());
         assert!(Notify::new(0xFFFF_0000, 123, 0).is_none());
+    }
+
+    #[test]
+    fn wrapped_pending_copies_to_unaligned_header_and_preserves_partial_block_age() {
+        let mut stream = Stream::new(
+            Notify::Null,
+            Format {
+                channels: 2,
+                rate: INPUT_RATE,
+                block_align: 4,
+            },
+        );
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_millis(5);
+        stream.pending = VecDeque::with_capacity(16);
+        stream.push_input_at(&[1, 2, 3, 4, 5, 6], t0);
+        stream.consume_pending(8);
+        stream.push_input_at(&[7, 8, 9, 10, 11], t1);
+        assert!(!stream.pending.as_slices().1.is_empty());
+        #[repr(align(2))]
+        struct Aligned([u8; 26]);
+        let mut storage = Aligned([0xff; 26]);
+        let data = &mut storage.0;
+        let mut header = WAVEHDR {
+            lpData: windows::core::PSTR(data[1..].as_mut_ptr()),
+            dwBufferLength: 24,
+            ..Default::default()
+        };
+        stream
+            .queued
+            .push_back(&mut header as *mut WAVEHDR as usize);
+        stream.drain_at(t1);
+        assert_eq!(stream.filled, 24);
+        assert_eq!((data[0], data[25]), (0xff, 0xff));
+        let actual: Vec<_> = data[1..25]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
+            .collect();
+        assert_eq!(actual, [5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10]);
+        assert_eq!(stream.pending_at, [(t1, 2)]);
+        stream.expire_pending(t0 + BLOCK_EXPIRY);
+        assert_eq!(stream.pending, [11, 11]);
+        stream.expire_pending(t1 + BLOCK_EXPIRY);
+        assert!(stream.pending.is_empty());
+        assert!(stream.pending_at.is_empty());
     }
 
     #[test]

@@ -369,13 +369,16 @@ fn received(socket: &UdpSocket) -> usize {
 fn send_lossy_loses_what_the_generator_picks_and_counts_them_refused() {
     let (sender, receiver) = sockets();
     let peer = receiver.local_addr().unwrap();
-    let packets: Vec<Vec<u8>> = (0..40).map(|_| vec![7u8; 32]).collect();
+    let packets = [7u8; 40 * 32];
     let mut drop = SendDrop::parse("50:9").unwrap();
     let mut expected = drop.clone();
-    let lost = packets.iter().filter(|_| expected.drops()).count();
+    let expected_mask = (0..40).fold(0u64, |mask, i| mask | (u64::from(!expected.drops()) << i));
+    let lost = 40 - expected_mask.count_ones() as usize;
     assert!(lost > 5 && lost < 35, "a fair share is lost: {lost}");
     let mut batch = Batch::default();
-    let bytes = send_lossy(&mut batch, &sender, &packets, peer, &mut drop).unwrap();
+    let (bytes, sent, mask) =
+        send_lossy(&mut batch, &sender, &packets, 32, peer, &mut drop).unwrap();
+    assert_eq!((sent, mask), (40 - lost, expected_mask));
     assert_eq!(batch.dropped as usize, lost);
     assert_eq!(bytes, (40 - lost) * 32);
     assert_eq!(received(&receiver), 40 - lost);
@@ -385,11 +388,13 @@ fn send_lossy_loses_what_the_generator_picks_and_counts_them_refused() {
 fn send_lossy_in_the_air_counts_every_datagram_sent() {
     let (sender, receiver) = sockets();
     let peer = receiver.local_addr().unwrap();
-    let packets: Vec<Vec<u8>> = (0..10).map(|_| vec![1u8; 32]).collect();
+    let packets = [1u8; 10 * 32];
     let mut drop = SendDrop::parse("100:1:air").unwrap();
     let mut batch = Batch::default();
-    let bytes = send_lossy(&mut batch, &sender, &packets, peer, &mut drop).unwrap();
+    let (bytes, sent, mask) =
+        send_lossy(&mut batch, &sender, &packets, 32, peer, &mut drop).unwrap();
     assert_eq!((bytes, batch.dropped), (320, 0));
+    assert_eq!((sent, mask), (10, 0x3ff));
     assert_eq!(received(&receiver), 0);
 }
 
@@ -397,11 +402,13 @@ fn send_lossy_in_the_air_counts_every_datagram_sent() {
 fn send_lossy_with_no_loss_sends_everything() {
     let (sender, receiver) = sockets();
     let peer = receiver.local_addr().unwrap();
-    let packets: Vec<Vec<u8>> = (0..10).map(|_| vec![1u8; 32]).collect();
+    let packets = [1u8; 10 * 32];
     let mut drop = SendDrop::parse("0.0001:3").unwrap();
     let mut batch = Batch::default();
-    let bytes = send_lossy(&mut batch, &sender, &packets, peer, &mut drop).unwrap();
+    let (bytes, sent, mask) =
+        send_lossy(&mut batch, &sender, &packets, 32, peer, &mut drop).unwrap();
     assert_eq!((bytes, batch.dropped), (320, 0));
+    assert_eq!((sent, mask), (10, 0x3ff));
     assert_eq!(received(&receiver), 10);
 }
 

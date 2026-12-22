@@ -6,6 +6,8 @@ Rubylight's performance work targets fresh pictures, even motion and low picture
 
 **On this page:** [3.0 results](#30-results) · [2.5.0 comparisons](#october-17-250-comparisons) · [Metrics](#what-the-numbers-mean) · [Host latency between hosts](#comparing-host-latency-between-hosts) · [2.4.0 to an Intel receiver](#october-15-240-to-an-intel-receiver) · [2.2.9 measurements](#october-12-229-measurements) · [Host comparison](#next-to-vibepollo-20) · [Wi-Fi](#on-a-real-client-over-wi-fi) · [Radeon compute](#isolating-radeon-compute) · [GPU pressure](#radeon-under-pressure) · [Input](#input-under-load) · [WGC pacing](#wgc-capture-and-pacing) · [HDR and PyroWave](#hdr-and-pyrowave-validation) · [CPU](#cpu-and-correctness-work) · [Measure your setup](#measure-your-setup)
 
+The [post-8.0.0 profiling record](performance-post-800.md) covers AV1, stream delivery, Workstation and the renderer probes, including cases where the change made little difference.
+
 ## 3.0 results
 
 Every row links to the method and the raw numbers in the [full record](../rust/PERFORMANCE.md).

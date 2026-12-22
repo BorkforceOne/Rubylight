@@ -40,6 +40,10 @@ float pq1(float luminance) {
     return pow((3424.0 / 4096.0 + 2413.0 / 128.0 * power) /
                (1.0 + 2392.0 / 128.0 * power), 2523.0 / 32.0);
 }
+float depq1(float code) {
+    float p = pow(clamp(code, 0, 1), 32.0 / 2523.0);
+    return pow(max(p - 3424.0 / 4096.0, 0) / max(2413.0 / 128.0 - 2392.0 / 128.0 * p, 0.000001), 16384.0 / 2610.0);
+}
 float3 depq(float3 rgb) {
     float3 p = pow(clamp(rgb, 0, 1), 32.0 / 2523.0);
     return pow(max(p - 3424.0 / 4096.0, 0) / max(2413.0 / 128.0 - 2392.0 / 128.0 * p, 0.000001), 16384.0 / 2610.0);
@@ -88,15 +92,18 @@ static const float3x3 lmsToSmpteC = {
 // steps, then the cube's face along the chord between the last colours inside
 // and outside, instead of Sunshine's twelve steps: as close to the converged
 // intersection for under half the cost (rust/PERFORMANCE.md).
+// Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight), 2026-12-21:
+// reuse the unclamped LMS and decode the grey's single intensity once.
 float3 limit_sdr_gamut(float3 rgb709, float3 target, float3x3 lmsToTarget) {
     [branch] if (all(target >= 0) && all(target <= 1)) return target;
     if (all(target >= 1)) return float3(1, 1, 1);
-    float3 lmsPq = pq(mul(rec709ToLms, rgb709) / 100.0);
+    float3 lms = mul(rec709ToLms, rgb709);
+    float3 lmsPq = pq(lms / 100.0);
     float intensity = (lmsPq.x + lmsPq.y) * 0.5;
     if (intensity >= 0.50807842) return float3(1, 1, 1); // PQ at 100 nits
     float lo = 0, hi = 1;
     // The grey of this intensity, and the colour at full chroma.
-    float3 inner = depq(float3(intensity, intensity, intensity)) * 100.0;
+    float3 inner = depq1(intensity) * 100.0;
     float3 outer = target;
     [loop] for (int i = 0; i < 5; ++i) {
         float mid = (lo + hi) * 0.5;
@@ -111,7 +118,7 @@ float3 limit_sdr_gamut(float3 rgb709, float3 target, float3x3 lmsToTarget) {
     }
     // PQ clips negative LMS, so full chroma can already be inside the cube;
     // then there is no face to meet.
-    if (hi == 1 && any(mul(rec709ToLms, rgb709) < 0)) return saturate(target);
+    if (hi == 1 && any(lms < 0)) return saturate(target);
     float3 chord = outer - inner;
     float3 reach = outer > 1 ? (1 - inner) / chord : (outer < 0 ? -inner / chord : 1);
     return saturate(inner + chord * saturate(min(reach.x, min(reach.y, reach.z))));
@@ -1004,24 +1011,21 @@ float frameWarpLuma(float3 channels) {
     if (fwPixel == 2) return dot(channels, float3(0.2627, 0.6780, 0.0593));
     return dot(channels, float3(0.2126, 0.7152, 0.0722));
 }
-// Four thumbnail pixels a thread, a byte each in one word, rows top to bottom:
-// the mean of at most 8x8 samples spread over each pixel's box of the source.
-// The sample rows are worked out once a thread and the columns once a box, a
-// row's eight loads go out together, and the sum takes the samples in the
-// same order as one at a time would.
-[numthreads(8, 8, 1)]
-void frame_warp_thumb_cs(uint3 id : SV_DispatchThreadID) {
-    uint words = fwThumb.x / 4;
-    if (id.x >= words || id.y >= fwThumb.y) return;
-    uint y0 = id.y * fwSource.y / fwThumb.y;
-    uint spanY = max((id.y + 1) * fwSource.y / fwThumb.y, y0 + 1) - y0;
-    uint ny = min(spanY, 8u);
-    uint ys[8];
-    [unroll] for (uint r = 0; r < 8; r++) ys[r] = y0 + (2 * r + 1) * spanY / (2 * ny);
-    uint quad = 0;
-    [loop] for (uint i = 0; i < 4; i++) {
-        uint x0 = (id.x * 4 + i) * fwSource.x / fwThumb.x;
-        uint spanX = max((id.x * 4 + i + 1) * fwSource.x / fwThumb.x, x0 + 1) - x0;
+// A group takes 32x8 thumbnail pixels. Adjacent threads now sample adjacent
+// boxes, each taking the mean of at most 8x8 points in the same row-major
+// order. Pack the resulting bytes four to a word after all threads finish.
+groupshared uint fwThumbPixels[32 * 8];
+[numthreads(32, 8, 1)]
+void frame_warp_thumb_cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+    bool active = all(id.xy < fwThumb);
+    if (active) {
+        uint y0 = id.y * fwSource.y / fwThumb.y;
+        uint spanY = max((id.y + 1) * fwSource.y / fwThumb.y, y0 + 1) - y0;
+        uint ny = min(spanY, 8u);
+        uint ys[8];
+        [unroll] for (uint r = 0; r < 8; r++) ys[r] = y0 + (2 * r + 1) * spanY / (2 * ny);
+        uint x0 = id.x * fwSource.x / fwThumb.x;
+        uint spanX = max((id.x + 1) * fwSource.x / fwThumb.x, x0 + 1) - x0;
         uint nx = min(spanX, 8u);
         uint xs[8];
         [unroll] for (uint c = 0; c < 8; c++) xs[c] = x0 + (2 * c + 1) * spanX / (2 * nx);
@@ -1043,9 +1047,16 @@ void frame_warp_thumb_cs(uint3 id : SV_DispatchThreadID) {
                 }
             }
         }
-        quad |= uint(saturate(sum / float(nx * ny)) * 255.0 + 0.5) << (8 * i);
+        fwThumbPixels[index] = uint(saturate(sum / float(nx * ny)) * 255.0 + 0.5);
     }
-    frameWarp[fwThumbAt + id.y * words + id.x] = quad;
+    // The host requires a width divisible by four. Every active writer
+    // has three active neighbours, including in the partial right group.
+    GroupMemoryBarrierWithGroupSync();
+    if (active && (index & 3) == 0) {
+        uint quad = 0;
+        [unroll] for (uint i = 0; i < 4; i++) quad |= fwThumbPixels[index + i] << (8 * i);
+        frameWarp[fwThumbAt + id.y * (fwThumb.x / 4) + id.x / 4] = quad;
+    }
 }
 // How far, in 10-bit steps, a channel may move between passes with its pixel
 // still counted as the same: 8 is 2/255. Games add faint noise or dither to
@@ -1083,27 +1094,24 @@ bool frameWarpSameStep(uint a, uint b, uint c, uint d) {
 // stayed the same counts as unchanged: the edge of a translucent HUD, grey
 // text over a moving scene, keeps its place and its step while its value
 // follows what is behind it. A group takes a 16x16 tile, a thread four pixels
-// of one of its rows. A cell is no smaller than a pixel, so a tile spans at
-// most 17x17 cells: the tile's cell per column and per row are worked out
-// once a group, and a thread adds its pixels once per cell they fall in rather
-// than once per pixel.
+// of one of its rows. The host checks fwGrid <= fwSource, so each step
+// between pixels advances by at most one cell. A tile spans at most 16x16
+// cells. Work out its cell per column and per row once per group.
 groupshared uint fwTileColumns[16];
 groupshared uint fwTileRows[16];
 groupshared uint fwTileCodes[16 * 16];
 groupshared uint fwTileBefore[16 * 16];
-groupshared uint fwTileCells[3 * 17 * 17];
+// Each tile contributes at most 256 of each count, even when it falls
+// entirely in one cell. Three 9-bit fields can be added without carries.
+// The global counters stay separate because many tiles may share a cell.
+groupshared uint fwTileCells[16 * 16];
 void frameWarpAddRun(uint cell, uint3 run) {
-    if (run.x != 0) InterlockedAdd(fwTileCells[3 * cell], run.x);
-    if (run.y != 0) InterlockedAdd(fwTileCells[3 * cell + 1], run.y);
-    if (run.z != 0) InterlockedAdd(fwTileCells[3 * cell + 2], run.z);
+    uint packed = run.x | (run.y << 9) | (run.z << 18);
+    if (packed != 0) InterlockedAdd(fwTileCells[cell], packed);
 }
 [numthreads(4, 16, 1)]
 void frame_warp_hud_cs(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadID, uint index : SV_GroupIndex) {
     uint2 tile = group.xy * 16;
-    uint2 first = tile * fwGrid / fwSource;
-    for (uint c = index; c < 3 * 17 * 17; c += 64) fwTileCells[c] = 0;
-    if (index < 16) fwTileColumns[index] = (tile.x + index) * fwGrid.x / fwSource.x - first.x;
-    else if (index < 32) fwTileRows[index - 16] = (tile.y + index - 16) * fwGrid.y / fwSource.y - first.y;
     // Bit k: pixel x0 + k changed, or is textured.
     uint changed = 0;
     uint textured = 0;
@@ -1111,7 +1119,7 @@ void frame_warp_hud_cs(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadI
     uint4 before = 0;
     uint x0 = tile.x + inGroup.x * 4;
     uint y = tile.y + inGroup.y;
-    if (y < fwSource.y) {
+    if (y < fwSource.y && x0 < fwSource.x) {
         uint row = fwCodesAt + y * fwSource.x;
         // The four pixels' loads go out together. Past the capture's right
         // edge the texture reads 0 and the code is the row's last, never past
@@ -1119,20 +1127,32 @@ void frame_warp_hud_cs(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadI
         float3 rgb[4];
         [unroll] for (uint k = 0; k < 4; k++) {
             rgb[k] = source.Load(int3(x0 + k, y, 0)).rgb;
-            before[k] = frameWarp[row + min(x0 + k, fwSource.x - 1)];
+            if (fwMode == 1) before[k] = frameWarp[row + min(x0 + k, fwSource.x - 1)];
         }
         [branch] if (fwPixel == 1) {
             [unroll] for (uint p = 0; p < 4; p++) codes[p] = frameWarpCode(frameWarpPq(rgb[p]));
         } else {
             [unroll] for (uint p = 0; p < 4; p++) codes[p] = frameWarpCode(rgb[p]);
         }
+        // Preserve the exact history, including changes within fwTolerance.
+        // On a scoring pass identical codes already occupy their slots.
         [unroll] for (uint q = 0; q < 4; q++) {
-            if (x0 + q < fwSource.x) {
-                if (frameWarpChanged(before[q], codes[q])) changed |= 1u << q;
+            if (x0 + q < fwSource.x && (fwMode != 1 || before[q] != codes[q])) {
                 frameWarp[row + x0 + q] = codes[q];
             }
         }
     }
+    // Only the codes seed the next comparison on a reset or after a pause.
+    // The mode is uniform across the dispatch, including both group barriers.
+    if (fwMode != 1) return;
+    uint2 first = tile * fwGrid / fwSource;
+    uint2 last = min(tile + 15, fwSource - 1) * fwGrid / fwSource;
+    uint2 span = last - first + 1;
+    if (inGroup.y < span.y) {
+        for (uint col = inGroup.x; col < span.x; col += 4) fwTileCells[inGroup.y * 16 + col] = 0;
+    }
+    if (index < 16) fwTileColumns[index] = min(tile.x + index, fwSource.x - 1) * fwGrid.x / fwSource.x - first.x;
+    else if (index < 32) fwTileRows[index - 16] = (tile.y + index - 16) * fwGrid.y / fwSource.y - first.y;
     [unroll] for (uint s = 0; s < 4; s++) {
         fwTileCodes[inGroup.y * 16 + inGroup.x * 4 + s] = codes[s];
         fwTileBefore[inGroup.y * 16 + inGroup.x * 4 + s] = before[s];
@@ -1154,6 +1174,7 @@ void frame_warp_hud_cs(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadI
                 uint under = other * 16 + lx;
                 uint code = fwTileCodes[here];
                 uint then = fwTileBefore[here];
+                if (frameWarpChanged(then, code)) changed |= 1u << q;
                 if (frameWarpChanged(code, fwTileCodes[side])
                     || frameWarpChanged(code, fwTileCodes[under])) {
                     textured |= 1u << q;
@@ -1171,7 +1192,7 @@ void frame_warp_hud_cs(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadI
     uint moved = changed & textured;
     if ((changed | textured) != 0) {
         // Cells only grow along a row, so the thread's pixels fall in runs.
-        uint cells = fwTileRows[inGroup.y] * 17;
+        uint cells = fwTileRows[inGroup.y] * 16;
         uint column = fwTileColumns[inGroup.x * 4];
         uint3 run = uint3(changed, textured, moved) & 1;
         [unroll] for (uint j = 1; j < 4; j++) {
@@ -1186,12 +1207,14 @@ void frame_warp_hud_cs(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadI
         frameWarpAddRun(cells + column, run);
     }
     GroupMemoryBarrierWithGroupSync();
-    for (uint t = index; t < 17 * 17; t += 64) {
-        uint2 cell = first + uint2(t % 17, t / 17);
-        if (all(cell < fwGrid)) {
+    if (inGroup.y < span.y) {
+        for (uint x = inGroup.x; x < span.x; x += 4) {
+            uint packed = fwTileCells[inGroup.y * 16 + x];
+            uint2 cell = first + uint2(x, inGroup.y);
             uint at = fwCountsAt + 3 * (cell.y * fwGrid.x + cell.x);
             [unroll] for (uint f = 0; f < 3; f++) {
-                if (fwTileCells[3 * t + f] != 0) InterlockedAdd(frameWarp[at + f], fwTileCells[3 * t + f]);
+                uint count = (packed >> (9 * f)) & 511u;
+                if (count != 0) InterlockedAdd(frameWarp[at + f], count);
             }
         }
     }

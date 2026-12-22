@@ -432,6 +432,9 @@ struct Exchange<P> {
     pending: Option<u64>,
     captured: Option<u64>,
     last_picture: Option<u64>,
+    // Consumed once after the exact authenticated SendInput reply. Any
+    // intervening request forces a separate source check.
+    input_checked: bool,
 }
 
 impl<P: Port> Exchange<P> {
@@ -473,6 +476,7 @@ impl<P: Port> Exchange<P> {
     }
 
     fn call(&mut self, request: Request, deadline: Instant) -> Result<Reply> {
+        self.input_checked = false;
         self.sequence = self
             .sequence
             .checked_add(1)
@@ -631,6 +635,16 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
         exchange(&self.exchange, Exchange::recheck)
     }
 
+    fn recheck_after_input(&mut self) -> Result<()> {
+        exchange(&self.exchange, |worker| {
+            if std::mem::take(&mut worker.input_checked) {
+                Ok(())
+            } else {
+                worker.recheck()
+            }
+        })
+    }
+
     fn refresh_capture(&mut self) -> Result<()> {
         exchange(&self.exchange, |worker| {
             require(worker.pending.is_none())?;
@@ -713,6 +727,7 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         pending: None,
         captured: None,
         last_picture: None,
+        input_checked: false,
     };
     let Reply::Format {
         rate_millihz,

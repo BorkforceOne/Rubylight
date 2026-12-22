@@ -27,7 +27,7 @@ pub async fn dismiss(
     request: Request,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Launch applications")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let bytes = read_body(request).await?;
     if !bytes.iter().all(u8::is_ascii_whitespace) {
         serde_json::from_slice::<CurtainDismissRequest>(&bytes).map_err(|error| {
@@ -39,7 +39,7 @@ pub async fn dismiss(
     }
     // Recheck live pairing and Launch permission right before dismissing.
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Launch applications")?;
+    require(&client, LAUNCH, "Launch apps")?;
     match h.curtain.dismiss(&client.uuid) {
         Ok(snapshot) => Ok(json(StatusCode::OK, &snapshot)),
         Err(DismissRefused::NoCurtain) => {

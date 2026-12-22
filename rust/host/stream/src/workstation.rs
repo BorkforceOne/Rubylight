@@ -714,6 +714,15 @@ impl WindowSource for WindowVideo {
         Ok(pin.ok())
     }
 
+    fn observe_and_pin_target(
+        &mut self,
+        target: InputTarget,
+    ) -> Result<Option<TargetPin>, ProviderError> {
+        // focus_pin already performs the full stable observation for this
+        // exact event. Keep that pin for the before/after delivery checks.
+        self.pin_target(target)
+    }
+
     fn capture_lead(&self) -> std::time::Duration {
         ExactWindow::MAX_CAPTURE_LEAD
     }
