@@ -23,6 +23,22 @@ threads-required = "num-test-threads"
 filter = 'test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do) | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard) | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page) | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
+# Nothing but computing: how long it takes says how busy the PC is.
+[[profile.default.overrides]]
+filter = 'test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)'
+slow-timeout = { period = "30s", terminate-after = 8 }
+
+# 300 moves 1 ms apart, and three of four have to arrive on their own: on a full PC the thread
+# that sends them waits its turn and merges more.
+[[profile.default.overrides]]
+filter = 'test(=streaming::unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
+threads-required = "num-test-threads"
+
+# They count ticks 20 and 30 ms apart.
+[[profile.default.overrides]]
+filter = 'test(=process::tests::wait_handle_with_progress_reports_heartbeats_until_timeout) | test(=supervisor::tests::stop_tracker_and_bounded_join_advance_checkpoints_while_waiting)'
+threads-required = "num-test-threads"
+
 # Stack-overflow crash-dump test: spawns a child that overflows and writes a minidump;
 # can exceed the default 60s when the gate stages run in parallel on a loaded machine.
 [[profile.default.overrides]]

@@ -1,5 +1,6 @@
 //! Persisted update check timestamps, automatic install attempts, and failure warnings.
 
+use super::last_install;
 use crate::state::Shared;
 use butterpollo_session::version::newer;
 use serde_json::{Value, json};
@@ -89,11 +90,7 @@ pub(super) fn report_failed_install(h: &Shared, error: Option<String>) {
     let reason = match error {
         Some(error) => Some(error),
         None => {
-            let record = butterpollo_session::state::load_json(
-                &h.directory.join("update-result.json"),
-                Value::Null,
-            )
-            .unwrap_or(Value::Null);
+            let record = last_install(&h.directory);
             let same = record["version"]
                 .as_str()
                 .is_some_and(|v| v.trim_start_matches('v') == version.trim_start_matches('v'));
