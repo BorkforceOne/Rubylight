@@ -704,19 +704,29 @@ fn run_install(args: &Arguments) -> i32 {
     }
     // The dialogs above took time, and the streaming answer was sampled
     // before the first of them: probe again immediately before the
-    // progress phase, and say so once if a stream started in between
-    // (a quiet setup keeps refusing in `install` instead).
+    // progress phase, and ask once more if a stream, a game or Work
+    // started in between: nothing was changed yet, so Cancel, Esc and X
+    // still end setup (a quiet setup keeps refusing in `install` instead).
     let activity_now = if found.current().is_some() || !side_by_side {
         install::activity(&install::profile())
     } else {
         Activity::Idle
     };
-    if !args.quiet
-        && let Some(text) = questions::started_meanwhile(activity, activity_now, previous_host)
-    {
-        ui::message_box(TITLE, text);
-    }
     if !args.quiet {
+        if let Some(text) = questions::started_meanwhile(activity, activity_now) {
+            let updating = install::updates_in_place(&found, &folder);
+            let choice = ui::ask(
+                TITLE,
+                &questions::heading(updating),
+                text,
+                questions::start(updating),
+                None,
+                None,
+            );
+            if !choice.accepted {
+                return CANCELLED;
+            }
+        }
         end_streams |= activity_now != Activity::Idle;
     }
     // A quiet run asks nothing: without an option it gives no answer to save.
@@ -1169,6 +1179,29 @@ mod tests {
         assert!(!main.contains(concat!("continuing without ", "it")));
         assert!(main.contains("args.repair_drivers && !args.now"));
         assert!(main.contains("system::sweep_stale_setup_tasks()"));
+    }
+    #[test]
+    fn a_no_to_what_opened_meanwhile_ends_setup_before_it_changes_anything() {
+        let main = include_str!("main.rs");
+        let asked = main
+            .split("= questions::started_meanwhile(")
+            .nth(1)
+            .unwrap();
+        let asked = asked.split("end_streams |=").next().unwrap();
+        let words = asked.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("let choice = ui::ask("), "{words}");
+        assert!(
+            words.contains("if !choice.accepted { return CANCELLED; }"),
+            "{words}"
+        );
+        // Nothing is kept or installed before the answer.
+        let install = main.split("fn run_install(").nth(1).unwrap();
+        let before = install
+            .split("questions::started_meanwhile(")
+            .next()
+            .unwrap();
+        assert!(!before.contains("log::keep("));
+        assert!(!before.contains("install::Options {"));
     }
     #[test]
     fn an_update_waits_for_a_setup_that_is_running() {
