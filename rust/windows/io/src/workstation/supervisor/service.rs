@@ -691,6 +691,15 @@ impl WorkerLink {
         op: Operation,
         allowed: &dyn Fn() -> bool,
     ) -> Result<Answer> {
+        self.call_ref(s, &op, allowed)
+    }
+    /// Like [`Self::call`], for a caller that needs the payload again when it is refused.
+    pub fn call_ref(
+        &self,
+        s: &ProviderSession,
+        op: &Operation,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Answer> {
         let c = self.current()?;
         c.verify(s)?;
         let mut p = c
@@ -703,7 +712,7 @@ impl WorkerLink {
             .checked_add(1)
             .context("worker sequence expired")?;
         let generation = c.generation;
-        let resize = if let Operation::Resize { desired, .. } = &op {
+        let resize = if let Operation::Resize { desired, .. } = op {
             let layout =
                 butterpollo_session::workstation::presentation::feed::video::Topology::decode(
                     desired,
@@ -733,7 +742,7 @@ impl WorkerLink {
                 &mut channel,
                 generation,
                 seq,
-                &op,
+                op,
                 &c.lost,
                 || {
                     let mut authorized = allowed();

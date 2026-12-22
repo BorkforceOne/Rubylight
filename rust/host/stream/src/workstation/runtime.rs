@@ -310,7 +310,7 @@ impl Services for EpochServices {
         &self,
         s: &ProviderSession,
         revision: butterpollo_session::workstation::provider::clipboard::Revision,
-        item: butterpollo_session::workstation::provider::clipboard::Item,
+        item: &mut butterpollo_session::workstation::provider::clipboard::Item,
         allowed: &dyn Fn() -> bool,
     ) -> super::worker::Result<
         std::result::Result<

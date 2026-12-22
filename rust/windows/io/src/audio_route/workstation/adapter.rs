@@ -221,7 +221,10 @@ pub(in crate::audio_route) fn text(node: u32, key: &DEVPROPKEY) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::super::{PinCore, PinRefusal, RouteChecks, Snapshot, tests::valid_snapshot};
+    use super::super::{
+        PinCore, PinRefusal, RouteChecks, Snapshot,
+        tests::{duplex_refusal, valid_snapshot},
+    };
     use super::*;
 
     fn computer_group() -> Snapshot {
@@ -254,7 +257,7 @@ mod tests {
         let original = computer_group();
         let routes = RouteChecks::assess(&original);
         assert!(routes.playback.is_ok());
-        assert_eq!(routes.duplex, Err(PinRefusal::SharedContainer));
+        assert_eq!(duplex_refusal(&original), PinRefusal::SharedContainer);
         for change in 0..7 {
             let mut s = original.clone();
             let id = s.render.endpoints[1].endpoint_id.to_ascii_lowercase();

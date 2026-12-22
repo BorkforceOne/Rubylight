@@ -1393,10 +1393,12 @@ fn hook_table(name: &str) -> Option<usize> {
 
 fn patch_delay_imports(base: usize) -> Result<usize> {
     let patches = collect_delay_import_patches(base)?;
-    ensure!(
-        patches.len() == 9,
-        "mstscax did not expose the expected WINMM capture imports"
-    );
+    if patches.len() != 9 {
+        return Err(
+            anyhow::anyhow!("mstscax did not expose the expected WINMM capture imports")
+                .context(super::refusal::Number(patches.len() as i32)),
+        );
+    }
     for &(slot, hook) in &patches {
         patch_slot(slot, hook)?;
     }

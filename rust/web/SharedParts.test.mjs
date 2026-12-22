@@ -20,7 +20,8 @@ const Topic = await load('maintenance/Topic');
 const WorkCheck = await load('workstations/WorkCheck');
 const covers = await server.ssrLoadModule('/src/components/library/cover-generator.ts');
 
-const source = (path) => readFileSync(new URL(`./src/${path}`, import.meta.url), 'utf8');
+/** A source file with LF line ends, also from a Windows checkout. */
+const source = (path) => readFileSync(new URL(`./src/${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 /** The server's markup without its hydration comments. */
 const html = (component, props) => render(component, { props }).body.replace(/<!--[\s\S]*?-->/g, '');
 const snippet = (markup) => createRawSnippet(() => ({ render: () => markup }));
