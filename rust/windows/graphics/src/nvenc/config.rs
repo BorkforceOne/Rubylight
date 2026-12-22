@@ -248,7 +248,7 @@ impl Session {
                     codec.set_reserved3(2);
                 }
                 codec.hevcVUIParameters = vui(&self.stream);
-                recovery_tuning::apply_hevc_intra_refresh(codec, intra_refresh);
+                recovery_tuning::apply_hevc_intra_refresh(self.api, codec, intra_refresh);
                 if self.api >= ApiVersion(13, 0) {
                     codec.set_outputMasteringDisplay(u32::from(metadata));
                     codec.set_outputMaxCll(u32::from(metadata));

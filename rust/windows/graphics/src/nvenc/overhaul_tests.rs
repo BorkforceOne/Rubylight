@@ -709,6 +709,26 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
         ..Default::default()
     };
     for api in ALL_APIS {
+        // API 11.0 reserves the bits that API 12.0 gave a meaning.
+        let since_12 = u32::from(api >= ApiVersion(12, 0));
+        reset_driver();
+        let refreshed = Negotiated {
+            intra_refresh: true,
+            ..hevc.clone()
+        };
+        let s = open_session(&refreshed, api, "", None)?;
+        // SAFETY: HEVC union member is active and plain data.
+        let c = unsafe { with_state(|d| d.initialized.unwrap().1.encodeCodecConfig.hevcConfig) };
+        assert_eq!(
+            (
+                c.enableIntraRefresh(),
+                c.singleSliceIntraRefresh(),
+                c.outputRecoveryPointSEI()
+            ),
+            (1, since_12, since_12),
+            "{api:?}"
+        );
+        drop(s);
         reset_driver();
         with_state(|d| d.engines = 2);
         let s = open_session(&h264, api, "nvenc_split_encode = forced\n", None)?;
@@ -717,8 +737,12 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
         // SAFETY: H.264 union member is active and plain data.
         let c = unsafe { cfg.encodeCodecConfig.h264Config };
         assert_eq!(
-            (c.enableIntraRefresh(), c.singleSliceIntraRefresh()),
-            (1, 1)
+            (
+                c.enableIntraRefresh(),
+                c.singleSliceIntraRefresh(),
+                c.outputRecoveryPointSEI()
+            ),
+            (1, since_12, 1)
         );
         assert_eq!(c.intraRefreshPeriod, recovery_tuning::INTRA_REFRESH_PERIOD);
         assert_eq!(c.intraRefreshCnt, recovery_tuning::INTRA_REFRESH_COUNT);
