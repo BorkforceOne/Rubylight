@@ -121,3 +121,12 @@ The table began as the status section of the [3.0 plan](rubylight-3.0-plan.md), 
 | Nightjar USB forwarding with usbipd-win and the Linux USB/IP fallback (added 2026-11-27) | in code on `main`; unit-tested; no device forwarded on hardware yet | Windows: a device another driver holds is shared through usbipd-win, journaled and unshared only if Nightjar shared it (`client/protocol/desktop-media/src/usb_windows.rs`, `usb_windows/cli.rs`); Linux: a device the user may not open goes through `usbip-host` after one pkexec prompt (`usb_linux.rs`); a forwarded controller is not also read as a gamepad. No device forwarded on hardware yet. |
 | Driver self-repair, setup --repair, plain errors and display scale restore (#129, added 2026-11-27) | in code on `main`; unit-tested; 10-cycle crash-restore soak not run | The service watches both drivers, each with its own daily limit (`rust/service/src/driver_watch.rs`); `--repair` restarts the service and sets drivers, firewall rule and shortcut up again (`rust/setup/src/repair.rs`); native errors carry a title, next step and technical detail; each monitor's Windows scale is recorded before a virtual display joins and put back after, also after a crash (`rust/windows/display/src/display_recovery/dpi.rs`). The 10-cycle crash-restore soak has not run. |
 | The app's window follows the focus (#159, added 2026-11-27) | in code on `main`; unit-tested; no stream run recorded | `capture_window = window_focus` streams the app's window while it is in front and the stream's display otherwise, switching after a second in front (the game's return switches at once) without restarting the stream (`rust/core/media-policy/src/app_window/focus.rs`, `rust/host/stream/src/stream/app_window.rs`). `window` is unchanged. |
+
+## Left out of the 7.0 designs
+
+The [finished designs](designs/README.md#finished-designs) planned these parts, and nobody built them. Each one needs a new decision before anyone starts.
+
+- **Launch curtain:** a silent start for Steam (needs a hardware run, because the start path does not carry the curtain request), controller button pictures on the curtain, and rules for the Rockstar and HoYoPlay launchers, whose program names are too generic.
+- **Quick Suspend:** suspending when a device disconnects, a choice per app, and muting the paused game.
+- **Stream Doctor:** one-tap changes of the frame rate, frame pacing and error correction (error correction is fixed when a stream starts).
+- **Controller editor:** button chords and layers that a player can set up, and flick stick.
