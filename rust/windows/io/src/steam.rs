@@ -9,6 +9,8 @@ use windows::{
     core::PCWSTR,
 };
 
+pub mod account;
+
 /// A string registry value; an empty `value` reads the key's default value.
 pub(crate) fn registry_string(root: HKEY, key: &str, value: &str) -> Option<String> {
     let key: Vec<u16> = key.encode_utf16().chain(Some(0)).collect();

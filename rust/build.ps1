@@ -412,9 +412,14 @@ try {
                 Assert-NativeExit 'Web console dependencies'
                 Set-Content -LiteralPath $webStamp -Value $lockHash -Encoding ascii
             }
+            # The translations read the host's sentences from the Rust sources, which the copy lacks.
+            $env:RUBYLIGHT_RUST_SOURCES = Join-Path $repo 'rust'
             & npm run build
             Assert-NativeExit 'Web console build'
-        } finally { Pop-Location }
+        } finally {
+            Remove-Item Env:RUBYLIGHT_RUST_SOURCES -ErrorAction SilentlyContinue
+            Pop-Location
+        }
         Copy-Item -Path (Join-Path $webBuild 'dist\*') -Destination "$distribution\assets\web" -Recurse -Force
         Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination "$distribution\licenses\Butterpollo.txt"
         Copy-Item -LiteralPath (Join-Path $repo 'rust\README.md') -Destination $distribution
@@ -426,6 +431,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo 'rust\tests\ENVIRONMENT_REPORT.md') -Destination "$distribution\tools\README.md"
         Copy-Item -LiteralPath (Join-Path $repo 'rust\compatibility') -Destination "$distribution\compatibility" -Recurse
         Copy-Item -LiteralPath (Join-Path $repo 'rust\THIRD_PARTY.md') -Destination "$distribution\licenses"
+        Copy-Item -LiteralPath (Join-Path $repo 'rust\web\public\licenses\Figtree-OFL.txt') -Destination "$distribution\licenses"
         foreach ($header in @('nvEncodeAPI.h', 'dynlink_cuda.h')) {
             $text = [IO.File]::ReadAllText((Join-Path $repo "rust\windows\abi\include\$header"))
             $notice = $text.Substring(0, $text.IndexOf('*/') + 2)
