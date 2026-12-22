@@ -687,6 +687,22 @@ test('yes quits the game the question named, never one that was started since', 
   assert.match(readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8'), /if \(agreed && [^)]*\) void start\(app, running\.id\);/);
 });
 
+test('a held Enter or OK presses Enter on the PC once', () => {
+  const pressed = (over, inField = true, text = '') => typed.panelKey({ key: 'Enter', keyCode: 13, isComposing: false, repeat: false, shiftKey: false, ...over }, inField, text);
+  assert.equal(pressed({}, true, 'hello'), 'send');
+  // The field is empty after the first press, or was from the start when OK opened it.
+  assert.equal(pressed({ repeat: true }), 'nothing');
+  assert.equal(pressed({}), 'enter', 'pressed anew');
+  // On a button the browser clicks for each repeat, so those are taken from it too.
+  assert.equal(pressed({}, false), null);
+  assert.equal(pressed({ repeat: true }, false), 'nothing');
+  assert.equal(pressed({ shiftKey: true }, true, 'a'), null, 'a new line in the field');
+  assert.equal(pressed({ isComposing: true }, true, 'a'), null);
+  assert.equal(pressed({ keyCode: 229 }, true, 'a'), null, 'Safari ends the composition first');
+  assert.equal(pressed({ key: 'Escape', keyCode: 27 }), 'close');
+  assert.equal(pressed({ key: 'a', keyCode: 65 }), null);
+});
+
 test('typed and pasted text reaches the PC in order, in parts the host takes', (t) => {
   const text = (value) => ({ v: 1, type: 'text', text: value });
   const press = (code) => [key(code, true), key(code, false)];
