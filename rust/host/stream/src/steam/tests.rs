@@ -141,7 +141,7 @@ fn a_deleted_steam_game_stays_out_of_the_sync_until_add_games_brings_it_back() {
     // Deleted from the library, as the console's delete does.
     update_library(&f.host, |apps, document| {
         apps.retain(|app| steam::game_of(app) != Some(570));
-        crate::library::dismiss(document, &app);
+        crate::library::dismiss(document, std::slice::from_ref(&app));
         true
     })
     .unwrap();

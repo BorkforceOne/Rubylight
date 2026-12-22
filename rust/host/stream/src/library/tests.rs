@@ -157,7 +157,7 @@ fn the_launcher_sync_adds_games_keeps_deleted_ones_out_and_an_import_brings_one_
     // Deleted from the library (as the console's delete does): the sync leaves it out.
     crate::steam::update_library(&f.host, |apps, document| {
         apps.retain(|app| !game.matches(app));
-        dismiss(document, &app);
+        dismiss(document, std::slice::from_ref(&app));
         true
     })
     .unwrap();
@@ -297,7 +297,7 @@ fn a_restore_brings_back_the_chosen_removed_games_or_all_of_them_on_the_next_syn
     assert_eq!(synced(&f.host), [true, true]);
     crate::steam::update_library(&f.host, |apps, document| {
         for app in std::mem::take(apps) {
-            dismiss(document, &app);
+            dismiss(document, std::slice::from_ref(&app));
         }
         true
     })
@@ -649,7 +649,7 @@ fn rom_profile_games_sync_remove_dismiss_and_restore_end_to_end() {
             .position(|a| a.get("launcher-source").and_then(Value::as_str) == Some("rom"))
             .unwrap();
         let removed = apps.remove(index);
-        dismiss(doc, &removed);
+        dismiss(doc, std::slice::from_ref(&removed));
         true
     })
     .unwrap();
@@ -872,4 +872,23 @@ fn sync_reports_uninstalled_apps_kept_as_user_owned_or_by_setting() {
             setting: 1,
         }
     );
+}
+
+#[test]
+fn deleting_a_big_library_reads_the_deleted_games_once() {
+    let apps: Vec<Value> = (0..3000)
+        .map(|at| json!({"launcher-source": "gog", "launcher-id": at.to_string()}))
+        .collect();
+    let mut document = json!({"launcher-dismissed": ["gog:7", "epic:earlier"]});
+    DISMISSED_READ.set(0);
+    dismiss(&mut document, &apps);
+    assert_eq!(DISMISSED_READ.get(), 2);
+    let list = document["launcher-dismissed"].as_array().unwrap();
+    // Each game once, in the order they were deleted.
+    assert_eq!(list.len(), 3001);
+    assert_eq!(list[..4], ["gog:7", "epic:earlier", "gog:0", "gog:1"]);
+    // Deleted again, nothing changes.
+    let before = document.clone();
+    dismiss(&mut document, &apps);
+    assert_eq!(document, before);
 }

@@ -492,8 +492,17 @@ pub fn discovery(h: &Shared) -> Result<Value> {
     Ok(json!({ "status": true, "sources": sources, "games": games }))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many deleted games [`dismissed`] copied out of a document on this thread.
+    static DISMISSED_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The games deleted from the library that no sync may bring back.
 pub fn dismissed(document: &Value) -> Vec<String> {
+    #[cfg(test)]
+    DISMISSED_READ
+        .set(DISMISSED_READ.get() + document[library::DISMISSED].as_array().map_or(0, Vec::len));
     document[library::DISMISSED]
         .as_array()
         .map(|list| {
@@ -505,13 +514,14 @@ pub fn dismissed(document: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Remembers a deleted app's games so no sync brings them back: its Steam, launcher and
-/// Playnite game, whoever added the app. `app` is the deleted app as JSON.
-pub fn dismiss(document: &mut Value, app: &Value) {
+/// Remembers the deleted apps' games so no sync brings them back: each one's Steam, launcher and
+/// Playnite game, whoever added the app. `apps` are the deleted apps as JSON.
+pub fn dismiss(document: &mut Value, apps: &[Value]) {
     let mut list = dismissed(document);
     let before = list.len();
-    for key in library::dismissal_keys(app) {
-        if !list.contains(&key) {
+    let mut known: HashSet<String> = list.iter().cloned().collect();
+    for key in apps.iter().flat_map(library::dismissal_keys) {
+        if known.insert(key.clone()) {
             list.push(key);
         }
     }
@@ -1326,16 +1336,13 @@ pub(crate) fn import_games(
     crate::steam::update_library(h, |apps, document| {
         results = library::import(apps, &games, selected);
         // A game imported again was wanted after all: the sync may keep it in step.
-        let before = dismissed(document);
-        let kept: Vec<&String> = before
+        let added: HashSet<String> = results
             .iter()
-            .filter(|key| {
-                !results.iter().any(|result| {
-                    result.result == "added"
-                        && **key == library::dismissed_key(result.source, &result.id)
-                })
-            })
+            .filter(|result| result.result == "added")
+            .map(|result| library::dismissed_key(result.source, &result.id))
             .collect();
+        let before = dismissed(document);
+        let kept: Vec<&String> = before.iter().filter(|key| !added.contains(*key)).collect();
         let undismissed = kept.len() != before.len();
         if undismissed {
             document[library::DISMISSED] = json!(kept);

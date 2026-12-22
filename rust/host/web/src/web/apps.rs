@@ -642,14 +642,8 @@ fn delete_apps(h: &Shared, ids: &[&str]) -> anyhow::Result<usize> {
     let mut doc = h.app_document.read().unwrap().clone();
     // A deleted game stays deleted: no sync adds it again until an import or a restore
     // brings it back.
-    let count = deleted.len();
-    let deleted_apps: Vec<Value> = deleted
-        .iter()
-        .filter_map(|app| app.as_ref().ok().cloned())
-        .collect();
-    for app in deleted {
-        butterpollo_stream::library::dismiss(&mut doc, &app?);
-    }
+    let deleted: Vec<Value> = deleted.into_iter().collect::<Result<_, _>>()?;
+    butterpollo_stream::library::dismiss(&mut doc, &deleted);
     doc["apps"] = serde_json::to_value(&next)?;
     h.save_apps(&doc)?;
     *apps = next;
@@ -659,8 +653,8 @@ fn delete_apps(h: &Shared, ids: &[&str]) -> anyhow::Result<usize> {
     // The deleted apps' converted covers go with them (the library sweep's rules,
     // with the apps write lock released first).
     drop(apps);
-    butterpollo_stream::library::cleanup_deleted_covers(h, &deleted_apps);
-    Ok(count)
+    butterpollo_stream::library::cleanup_deleted_covers(h, &deleted);
+    Ok(deleted.len())
 }
 
 pub(super) async fn library(h: &Shared, method: &Method, action: &str, data: &Value) -> Response {
