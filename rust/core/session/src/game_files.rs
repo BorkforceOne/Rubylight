@@ -45,7 +45,7 @@ pub use io::{Access, as_host};
 use io::{linked, pin};
 #[cfg(test)]
 use io::{move_in, recover};
-pub(crate) use io::{reach, replace};
+pub(crate) use io::{reach, replace, write_beside};
 pub use journal::{Change, Journal, Scope, apply, restore};
 
 /// The app key, and the key in a device's block, that lists the entries.
