@@ -47,6 +47,7 @@ pub fn state(controls: Option<&Controls>, base: Settings) -> Audio {
     let Some(controls) = controls else {
         return Audio {
             revision: 0,
+            changes_end_with_stream: true,
             settings: Key::ALL
                 .into_iter()
                 .map(|key| Setting {
@@ -61,6 +62,7 @@ pub fn state(controls: Option<&Controls>, base: Settings) -> Audio {
     let settings = controls.settings(base);
     Audio {
         revision: controls.revision(),
+        changes_end_with_stream: true, // `audio_dsp::Live::worth_remembering`
         settings: Key::ALL
             .into_iter()
             .map(|key| {
@@ -148,6 +150,7 @@ mod tests {
         let [night, surround] = &audio.settings[..] else {
             panic!()
         };
+        assert!(audio.changes_end_with_stream);
         assert_eq!(
             (night.id.as_str(), night.group.as_str(), night.kind),
             ("audio.night_mode", "sound", Kind::Toggle)

@@ -620,6 +620,7 @@ GET /api/native/v1/audio
 ```json
 {
   "revision": 3,
+  "changes_end_with_stream": true,
   "settings": [
     { "id": "audio.night_mode", "group": "sound", "kind": "toggle",
       "state": "configurable", "value": true },
@@ -632,6 +633,7 @@ GET /api/native/v1/audio
 
 - The settings are Radeon `Setting` objects, `kind: toggle`, `group: sound`, with the ids `audio.night_mode` and `audio.headphone_surround`. Each appears only when the host lists its feature.
 - `value` is the caller's session choice, resolved highest first: a live change in this session, the session's launch parameter, the app, the device, then the host. `revision` goes up with every change.
+- `changes_end_with_stream` (8.1): a live change of a setting that the stream's launch named ends with the stream. Without it (up to 8.0.2) the host starts the device's next stream of the same app with the last value written, so a client writes only what the player picked there, never by itself.
 - A `reason` with `message` (plain English) is a note on a setting this stream doesn't apply. The owner can still write it, so it stays `state: configurable` with `value`, the choice. Only a setting the caller can't write is `temporarily_unavailable`, without a `value`: in 3.0 that is `no_session`. The reasons:
 
 | `reason` | Meaning |
@@ -651,7 +653,7 @@ POST /api/native/v1/audio/settings
 ```
 
 - For a device with its own live Stream session (also a second device streaming beside the PC's main session), with View or Launch. Host control isn't needed: the change affects only the caller's own stream. A Remote Monitor or input-only session has no settings here; GET reports them `temporarily_unavailable` (`no_session`) as without a stream.
-- It applies to this session from the next audio packet and isn't saved. It answers the new Audio object.
+- It applies to this session from the next audio packet and isn't saved. Until the host restarts, the device's next stream of the same app starts with it, unless this stream's launch named the setting. It answers the new Audio object.
 - Refusals: `no_session` when the caller has no live Stream session of its own (none, a suspended one, only another device's, or only a monitor or input session); `not_found` for an id the host doesn't list; `invalid_value` for a value that isn't a boolean; `invalid_request` for unknown fields.
 
 **Launch parameters.** `/launch` and `/resume` take `audioNightMode=on|off` and `audioHeadphoneSurround=on|off`, the session choice above. A client sends them only when the host lists the feature and the user picked something other than the host setting. Other values are logged and ignored, and hosts without the features ignore the parameters.
