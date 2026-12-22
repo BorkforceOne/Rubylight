@@ -35,7 +35,7 @@ Rubylight treats a Tailscale connection as your own network: it needs no port fo
 
 1. Turn it on and restart Rubylight.
 2. Open Nightjar once on your home network, so the device learns the way.
-3. Away from home, Nightjar tries your network, the PC's IPv6 address, a forwarded port and then the direct path, in that order. The PC's line names the path in use, or why each one failed.
+3. Away from home, Nightjar tries your network, the PC's IPv6 address, a forwarded port and then the direct path, in that order. The PC's line names the path in use, or says what to do when none works.
 
 Leave it off if every device you use away from home has a VPN.
 

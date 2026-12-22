@@ -360,6 +360,54 @@ impl Guard {
         }
         Ok(guard)
     }
+    /// Give this running stream's display another HDR state (`requested`, or without one what it
+    /// had before the stream) when the stream is its sole user; teardown, or recovery after a
+    /// crash, puts the user's back. False when it keeps another state.
+    pub fn switch_hdr(&mut self, requested: Option<bool>) -> Result<bool> {
+        if self.hdr == requested {
+            return Ok(true);
+        }
+        let display_lock = display_slot(&self.identity);
+        let display_lock = crate::lock_unpoisoned(&display_lock);
+        let monitors = monitors()?;
+        let chosen = monitors
+            .iter()
+            .find(|m| m.device_id == self.identity)
+            .context("display is unavailable for its HDR state")?;
+        let local = clone_settings(
+            crate::lock_unpoisoned(&SETTINGS)
+                .get(&self.identity)
+                .context("display has no settings lease")?,
+        );
+        let mut commit = SettingsCommit {
+            identity: &self.identity,
+            local,
+        };
+        let switched = super::switch_hdr(
+            &mut commit.local,
+            chosen,
+            requested,
+            |before, applied| {
+                crate::display_recovery::hdr(&self.identity, &self.output, before, applied)?;
+                if self.virtual_display.is_some() {
+                    crate::display_recovery::mark_virtual(&self.identity)?;
+                }
+                Ok(())
+            },
+            set_hdr,
+        );
+        drop(commit);
+        drop(display_lock);
+        if !switched? {
+            return Ok(false);
+        }
+        // A display that is switched on again later gets this state back.
+        self.hdr = requested;
+        if let Some(display) = &self.virtual_display {
+            crate::lock_unpoisoned(display).finish_hotplug("after an HDR change")?;
+        }
+        Ok(true)
+    }
     /// Turn this stream's physical display to `degrees` clockwise when the
     /// stream is its sole user; teardown, or recovery after a crash, turns it
     /// back. A display another stream uses keeps its rotation.

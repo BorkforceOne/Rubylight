@@ -142,9 +142,15 @@
     if (menuOpen) setMenuOpen(false);
   }
 
-  /** Every control closes the menu before it acts. */
+  const more = () => bar?.querySelector<HTMLButtonElement>('[aria-controls]');
+
+  /** Every control closes the menu before it acts. What was pressed in the menu is gone then, so More holds the
+      focus for a panel or question to give back. */
   function pick(action: () => void) {
-    closeMenu();
+    if (menuOpen) {
+      closeMenu();
+      more()?.focus({ preventScroll: true });
+    }
     action();
   }
 
@@ -182,7 +188,8 @@
 
   onMount(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const compactMq = window.matchMedia('(max-width: 1024px)');
+    // The whole row with the host's longest names needs about 1100 px.
+    const compactMq = window.matchMedia('(max-width: 1199px)');
     const narrowMq = window.matchMedia('(max-width: 599px)');
     const syncViewport = () => {
       compact = compactMq.matches;
@@ -202,7 +209,7 @@
       if (menuOpen && event.key === 'Escape') {
         event.preventDefault();
         closeMenu();
-        bar?.querySelector<HTMLButtonElement>('[aria-controls]')?.focus();
+        more()?.focus();
       }
     };
     window.addEventListener('pointerdown', onWindowPointerDown, true);
@@ -337,11 +344,14 @@
 <style>
   .bar {
     position: fixed;
-    top: max(var(--space-2), env(safe-area-inset-top));
+    /* Under the agent's line, which keeps its place. */
+    top: calc(max(var(--space-2), env(safe-area-inset-top)) + var(--work-agent-space, 0px));
     inset-inline: var(--space-2);
     /* Over the panels, so the menu that hangs from it is too. */
     z-index: calc(var(--z-dock) + 1);
     display: flex;
+    /* One row, unless long names leave no room for it: then a second one, never past the window. */
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-4);
     width: fit-content;
@@ -426,7 +436,6 @@
     width: 8.25rem;
   }
   .narrow {
-    flex-wrap: wrap;
     justify-content: flex-end;
     width: auto;
     column-gap: 0;

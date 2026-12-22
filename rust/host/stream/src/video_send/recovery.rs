@@ -135,8 +135,9 @@ pub(crate) struct Pace {
     pub safe: u64,
     /// The rate without the client's small-buffer cap, when that cap alone lowers `bps`:
     /// what an ordinary picture that fits the buffer may use ([`network_pacing::RecvBurst`]).
-    /// `None` under a manual limit, an adaptive controller or a loss latch, and for a stream
-    /// whose pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
+    /// `None` under a manual limit, an adaptive controller or a loss latch, for a client that
+    /// does not report its port's speed (a roam forgets it), and for a stream whose
+    /// pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
     pub burst_bps: Option<u64>,
 }
 
@@ -421,7 +422,9 @@ fn select_with_outer(
     let capped = base < uncapped;
     let base = adapt(base, needed);
     let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
+    // An unknown client port may be a slow one, whose switch queue a burst would overflow.
     let burst_bps = (capped
+        && client_link > 0
         && network_pacing::recv_burst_suits(session.config.client_recv_buf_kib, needed, period)
         && !session.automatic_pacing_enabled()
         && !session.keyframe_loss_active())

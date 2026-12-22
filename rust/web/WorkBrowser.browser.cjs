@@ -175,6 +175,7 @@ async function setupWorkMock(page, options = {}) {
               entries = [
                 { name: 'docs', path: 'docs', kind: 'directory', size: 0 },
                 { name: 'readme.txt', path: 'readme.txt', kind: 'file', size: 12 },
+                ...Array.from({ length: opts.folderFiles || 0 }, (_, i) => ({ name: `file-${i}.txt`, path: `file-${i}.txt`, kind: 'file', size: 9 })),
               ];
               next_cursor = 'cursor-2';
             }
@@ -454,7 +455,7 @@ async function setupWorkMock(page, options = {}) {
         status: 200,
         json: {
           grant_token: `work-grant-live-${generation}`,
-          expires_at_ms: Date.now() + 600_000,
+          expires_at_ms: Date.now() + (options.expiresInMs || 600_000),
           host_name: 'Studio PC',
           generation,
           role: 'controller',
@@ -1249,6 +1250,108 @@ test('F3-1: Emergency takeover preempts in-flight pause_agent, releases held Ctr
   await agentHud.getByText('The AI agent is stopped').waitFor();
 });
 
+/** The names of what someone can press in `where` that is not wholly inside the window. */
+const outside = (where) => where.evaluate((root) => [...root.querySelectorAll('button, select, input')]
+  .filter((el) => el.checkVisibility())
+  .filter((el) => {
+    const box = el.getBoundingClientRect();
+    return box.left < -0.5 || box.top < -0.5 || box.right > innerWidth + 0.5 || box.bottom > innerHeight + 0.5;
+  })
+  .map((el) => el.getAttribute('aria-label') || el.textContent.trim() || el.tagName));
+
+/** Signs in and waits for the live desktop. */
+async function openDesktop(t, viewport, { prepare, ...mock } = {}) {
+  const page = await browser.newPage({ viewport });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  await setupWorkMock(page, mock);
+  await prepare?.(page);
+  await page.goto(`${base}/work/`);
+  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  await toolbar.waitFor();
+  return { page, toolbar };
+}
+
+test('More and Disconnect stay in the window with the host\u2019s longest names and the last minutes counting', async (t) => {
+  for (const width of [1440, 1200, 1199, 1116, 1080, 1025, 1024, 768]) {
+    const { page, toolbar } = await openDesktop(t, { width, height: 900 }, {
+      initialPresentationId: 'desktop', expiresInMs: 170_000, audience: [{ id: 'v1', name: 'Tablet', role: 'viewer', path: 'lan' }],
+    });
+    await toolbar.getByText('Sharing desktop').waitFor();
+    await toolbar.getByText(/left$/).waitFor();
+    assert.deepEqual(await outside(toolbar), [], `${width}: every button is inside the window`);
+    await page.close();
+  }
+});
+
+test('On a phone every panel ends in the window and its content scrolls to the last button', async (t) => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 600 }]) {
+    const { page, toolbar } = await openDesktop(t, viewport, { folderFiles: 40 });
+    for (const name of ['Diagnostics', 'Display', 'Files']) {
+      if (name === 'Files') await toolbar.getByRole('button', { name: 'Files' }).click();
+      else {
+        await toolbar.getByRole('button', { name: 'More' }).click();
+        await page.getByRole('region', { name: 'More controls' }).getByRole('button', { name: new RegExp(name) }).click();
+      }
+      const panel = page.getByRole('complementary', { name });
+      await panel.waitFor();
+      if (name === 'Files') await panel.getByText('file-39.txt').waitFor();
+      await page.waitForTimeout(350);
+      const at = `${name} at ${viewport.width}x${viewport.height}`;
+      const box = await panel.boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= viewport.height + 0.5, `${at}: ${JSON.stringify(box)}`);
+      const last = panel.locator('button').last();
+      await last.scrollIntoViewIfNeeded();
+      const end = await last.boundingBox();
+      assert.ok(end.y >= box.y && end.y + end.height <= viewport.height + 0.5, `${at}: the last button is out of reach: ${JSON.stringify(end)}`);
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'detached' });
+      // It was opened from More, so More has the keyboard again.
+      if (name !== 'Files') assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'More', at);
+    }
+    await page.close();
+  }
+});
+
+test('Take over stays where it is while the bar comes and goes', async (t) => {
+  const posted = [];
+  const agent = { active: true, paused: false, awaiting_approval: false, killed: false, hotkey: 'Ctrl+Alt+Esc', recent_actions: [] };
+  const { page, toolbar } = await openDesktop(t, { width: 1440, height: 900 }, {
+    prepare: (opened) => opened.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/csrf-token') return route.fulfill({ json: { csrf_token: 'csrf' } });
+      if (url.pathname !== '/api/workstations') return route.continue();
+      if (route.request().method() !== 'GET') posted.push(route.request().postDataJSON().action);
+      return route.fulfill({ json: { agent: posted.length ? { ...agent, active: false, killed: true } : agent } });
+    }),
+  });
+  const takeOver = page.locator('.agent-hud').getByRole('button', { name: 'Take over' });
+  await takeOver.waitFor();
+  await page.locator('.video-surface').click();
+  const shown = await takeOver.boundingBox();
+  await page.waitForFunction(() => document.querySelector('[role="toolbar"]').classList.contains('hidden'));
+  assert.deepEqual(await takeOver.boundingBox(), shown);
+  const [x, y] = [shown.x + shown.width / 2, shown.y + shown.height / 2];
+  await page.mouse.move(x, y + 120);
+  await page.mouse.move(x, y, { steps: 6 });
+  await page.waitForFunction(() => !document.querySelector('[role="toolbar"]').classList.contains('hidden'));
+  await page.waitForTimeout(350);
+  assert.deepEqual(await takeOver.boundingBox(), shown);
+  const bar = await toolbar.boundingBox();
+  const line = await page.locator('.agent-hud').boundingBox();
+  assert.ok(bar.y >= line.y + line.height, 'the bar stands under the line');
+  await page.mouse.click(x, y);
+  await page.locator('.agent-hud').getByText('The AI agent is stopped').waitFor();
+  assert.deepEqual(posted, ['takeover_agent']);
+});
+
 test('The bar says its names, walks with the arrow keys and stays in one row; a panel takes the keyboard and Escape gives it back', async (t) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10000);
@@ -1266,11 +1369,12 @@ test('The bar says its names, walks with the arrow keys and stays in one row; a 
   await toolbar.getByText('Keyboard on the PC').waitFor();
   await page.getByText('Ctrl+Alt+Shift+R gives the keyboard back to this page').waitFor();
 
-  for (const width of [1440, 1025, 1024, 600]) {
+  for (const width of [1440, 1200, 1199, 1025, 600]) {
     await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(60);
     const box = await toolbar.boundingBox();
     assert.ok(box.height <= 56 && box.x >= 0 && box.x + box.width <= width, `${width}: one row inside the window, got ${JSON.stringify(box)}`);
+    assert.deepEqual(await outside(toolbar), [], `${width}: every button is inside the window`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -1315,5 +1419,12 @@ test('A notice leaves by itself and never says what the open panel shows', async
   const notice = page.locator('.live-notice');
   await notice.getByText('Text from the workstation is in Clipboard.').waitFor();
   await page.getByRole('button', { name: 'Clipboard, something new' }).waitFor();
+  await notice.waitFor({ state: 'detached' });
+
+  // A failure waits for someone: news in between replaces it, time does not.
+  await page.evaluate(() => window.__workMock.deliverControl({ type: 'work-error', message: 'The workstation could not do that.' }));
+  await page.getByRole('alert').getByText('The workstation could not do that.').waitFor();
+  await page.waitForTimeout(8600);
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
   await notice.waitFor({ state: 'detached' });
 });

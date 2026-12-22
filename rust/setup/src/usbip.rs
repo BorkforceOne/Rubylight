@@ -5,12 +5,18 @@ use std::path::Path;
 const CHOICE: &str = "usbip-driver.json";
 
 pub fn selected(profile: &Path, explicit: Option<bool>) -> bool {
-    explicit.unwrap_or_else(|| {
-        std::fs::read(profile.join(CHOICE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|choice| choice["enabled"] == true)
-    })
+    explicit.or_else(|| remembered(profile)).unwrap_or(false)
+}
+
+/// The answer an earlier run saved; `None` when there is none to read.
+pub fn remembered(profile: &Path) -> Option<bool> {
+    remembered_choice(profile, CHOICE)
+}
+
+pub(crate) fn remembered_choice(profile: &Path, file: &str) -> Option<bool> {
+    let bytes = std::fs::read(profile.join(file)).ok()?;
+    let choice: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    choice["enabled"].as_bool()
 }
 
 pub fn remember(profile: &Path, enabled: bool) -> Result<()> {

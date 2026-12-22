@@ -29,9 +29,9 @@ A join is refused with a reason the client shows:
 - "The game ended before you could join"
 - "The player does not let you join this game"
 
-Moonlight clients show the text in their launch error.
+Moonlight clients show the text in their launch error. Nightjar says it in the player's language with what to do next (`guest_notice` in `client/protocol/policy/src/http/session_guests.rs` reads these words, so they stay as they are).
 
-Nightjar waits up to 120 seconds for a join answer. Moonlight clients that give up on a launch sooner than 45 seconds show their own timeout instead. In that case, answer sooner or switch to **Let in without asking**.
+Meanwhile the guest's Nightjar says that it waits for the person playing (`asking` in the native API's SessionGuests). Nightjar waits up to 120 seconds for a join answer. Moonlight clients that give up on a launch sooner than 45 seconds show their own timeout instead. In that case, answer sooner or switch to **Let in without asking**.
 
 ## Invite a friend over the internet
 
@@ -45,7 +45,7 @@ A friend who has never been on your network can join with Nightjar on Android, W
 What an invite gives, and what it doesn't:
 
 - **One device, once.** An invite pairs one device and is spent then; a second use is refused. It ends after a day (in the console: 1 hour, 24 hours or 7 days; through the API 5 minutes to 7 days) and can be taken back while unused. At most 8 unused invites exist at a time. They are kept in memory only: a host restart ends every unused one.
-- **Guest rights only, until the invite's time ends.** The friend's device gets the invite's guest permission (View, Controller, or Controller with keyboard and mouse, never more than the device that made it holds). It never gets Launch, Host control, Approve new devices or a first device's rights, and the PC's other settings and apps stay out of its reach. It can only join a game someone plays; the player is asked first even when **When another device joins the running game** is off, and it joins immediately when that setting is **Let in without asking**. When the invite's time ends, the host unpairs the device. **Invited devices** in the console's **Guest access** removes one earlier.
+- **Guest rights only, until the invite's time ends.** The friend's device gets the invite's guest permission (View, Controller, or Controller with keyboard and mouse, never more than the device that made it holds). It never gets Launch, Host control, Approve new devices or a first device's rights, and the PC's settings, its saved clips and what its AI agent does stay out of its reach. It sees the names and covers of the PC's games, but can start none. It can only join a game someone plays; the player is asked first even when **When another device joins the running game** is off, and it joins immediately when that setting is **Let in without asking**. When the invite's time ends, the host unpairs the device. **Invited devices** in the console's **Guest access** removes one earlier.
 - **Play over the internet only for this.** With `internet_play` off, the host runs its rendezvous only while an unused invite or an invited device needs it, only for those, and stops it after. With it on, an invited device is reached like any other.
 - **The PC is checked.** The link names the PC's certificate: Nightjar pairs only with the PC that made it. Pairing with an invite works only while **Allow pairing** (`enable_pairing`) is on.
 

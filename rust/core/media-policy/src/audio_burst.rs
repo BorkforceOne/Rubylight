@@ -4,9 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-/// The most sound sent back to back while catching up: four 5 ms packets. More would overrun the
-/// 20 ms the audio haptics tap keeps, and come near the 30 ms of waiting sound past which Moonlight
-/// clients throw packets away.
+/// The most sound one pass sends back to back while catching up: four 5 ms packets. More would
+/// overrun the 20 ms the audio haptics tap keeps, and come near the 30 ms of waiting sound past
+/// which Moonlight clients throw packets away.
 const AT_ONCE: Duration = Duration::from_millis(20);
 
 /// A pass that spans more than this is not paced at all, and one whose newest packet is later than
@@ -33,8 +33,9 @@ pub struct BurstPass {
 
 impl BurstSchedule {
     /// The pass at `now` that read `packets` packets of `interval` each. An ordinary pass of one
-    /// or two is never delayed. No packet is ever sent later than `now` plus an interval for
-    /// each packet before it.
+    /// or two is never delayed. No packet is sent later than `now` plus an interval for each
+    /// packet before it in the same pass. An endpoint whose period is not a whole number of
+    /// packets has some of them leave earlier than that in steady playback too.
     pub fn pass(&mut self, now: Instant, interval: Duration, packets: usize) -> BurstPass {
         let mut pass = BurstPass {
             paced: None,
@@ -57,7 +58,7 @@ impl BurstSchedule {
         pass.paced = Some((now, first));
         // Two leave together in an ordinary pass too.
         pass.at_once = ((AT_ONCE.as_nanos() / interval.as_nanos().max(1)) as usize).max(2);
-        // Not the caught-up slots: an endpoint that always delivers this much keeps its even
+        // Not the caught-up slots: an endpoint that delivers this many every time keeps its even
         // spacing, and a drifting device clock cannot build up lateness.
         self.last = Some(now + span);
         pass

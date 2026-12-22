@@ -415,6 +415,42 @@ fn only_the_first_device_gets_approve_new_devices() {
 }
 
 #[test]
+fn a_one_time_code_never_gives_more_than_it_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = PairedState::load(&dir.path().join("state.json")).unwrap();
+    let play = Some(PLAY_DEVICE_PERMISSION);
+    let first = state.offer(play);
+    assert_eq!(first.permission, FIRST_DEVICE_PERMISSION);
+    assert!(first.approve);
+    state
+        .clients
+        .push(client_with(FIRST_DEVICE_PERMISSION, json!({})));
+    let later = state.offer(play);
+    // A later device gets the choice, also from a code shown to the first one.
+    for offer in [None, Some(first), Some(later)] {
+        let (perm, extra) = state.paired_device_rights(play, offer);
+        assert_eq!(perm, PLAY_DEVICE_PERMISSION);
+        assert!(!extra.contains_key(PAIRING_APPROVE_KEY));
+    }
+    // Every device is unpaired: the next one is the first again, but not with a code that
+    // offered less.
+    state.clients.clear();
+    for (offer, wanted, approves) in [
+        (None, FIRST_DEVICE_PERMISSION, true),
+        (Some(first), FIRST_DEVICE_PERMISSION, true),
+        (Some(later), PLAY_DEVICE_PERMISSION, false),
+    ] {
+        let (perm, extra) = state.paired_device_rights(play, offer);
+        assert_eq!(perm, wanted, "{offer:?}");
+        assert_eq!(
+            extra.contains_key(PAIRING_APPROVE_KEY),
+            approves,
+            "{offer:?}"
+        );
+    }
+}
+
+#[test]
 fn a_browser_paired_first_leaves_approving_to_the_first_device_that_can() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = PairedState::load(&dir.path().join("state.json")).unwrap();

@@ -9,6 +9,7 @@
   import { api, type UpdatesState } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago, marked, when } from '../../lib/format';
+  import { link } from '../../lib/router.svelte';
   import { refreshMetadata, session } from '../../lib/session.svelte';
   import { localTime, reason } from './util';
 
@@ -126,6 +127,9 @@
           {:else if lastInstall.error}{lastInstall.error}
           {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}
         </p>
+      {/if}
+      {#if updates.phase === 'failed' || lastInstall?.error}
+        <p class="muted">If it keeps failing, <a href="/help" use:link>get the support bundle from Help</a> and attach it to a bug report.</p>
       {/if}
       {#if available && !updates.install_supported}
         <p class="notice">This copy of Rubylight can’t update itself. Download the new version from the release page.</p>

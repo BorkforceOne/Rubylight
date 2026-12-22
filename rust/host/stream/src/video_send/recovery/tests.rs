@@ -844,13 +844,14 @@ fn only_the_small_buffer_cap_may_be_skipped_by_a_burst() {
         wireless: false,
         ..Default::default()
     };
-    let stream = |recv_buf_kib: u32, bitrate_kbps: u32, settings: &str| {
+    let stream = |recv_buf_kib: u32, link_mbps: u32, bitrate_kbps: u32, settings: &str| {
         let s = Session::new(
             fixture.launch(fixture.client(0), Role::Stream),
             butterpollo_media_policy::rtsp::Negotiated {
                 codec: 1,
                 bitrate_kbps,
                 client_recv_buf_kib: recv_buf_kib,
+                pyrowave_client_link_mbps: link_mbps,
                 ..Default::default()
             },
         );
@@ -861,32 +862,48 @@ fn only_the_small_buffer_cap_may_be_skipped_by_a_burst() {
         s.configure_keyframe_loss(guard);
         (s, config)
     };
-    for (kib, kbps, settings, bps, burst) in [
-        (208, 25_000, "", 79_872_000, Some(800_000_000)),
-        (256, 30_000, "", 98_304_000, Some(800_000_000)),
+    for (kib, link, kbps, settings, bps, burst) in [
+        (208, 1000, 25_000, "", 79_872_000, Some(800_000_000)),
+        (256, 1000, 30_000, "", 98_304_000, Some(800_000_000)),
+        // A port the client cannot name may be a 100 Mbps one. One it names sets the pace.
+        (256, 0, 30_000, "", 98_304_000, None),
+        (256, 100, 30_000, "", 80_000_000, None),
         // An average picture is too close to half of 208 KiB.
-        (208, 40_000, "", 79_872_000, None),
+        (208, 1000, 40_000, "", 79_872_000, None),
         // Nothing to skip: a large or unknown buffer, a manual limit, a controller.
-        (1024, 25_000, "", 800_000_000, None),
-        (0, 25_000, "", 800_000_000, None),
+        (1024, 1000, 25_000, "", 800_000_000, None),
+        (0, 1000, 25_000, "", 800_000_000, None),
         (
             208,
+            1000,
             25_000,
             "pacing_max_bitrate_kbps=300000",
             300_000_000,
             None,
         ),
-        (208, 25_000, "host_adaptive_pacing=true", 79_872_000, None),
+        (
+            208,
+            1000,
+            25_000,
+            "host_adaptive_pacing=true",
+            79_872_000,
+            None,
+        ),
     ] {
-        let (s, config) = stream(kib, kbps, settings);
+        let (s, config) = stream(kib, link, kbps, settings);
         let chosen = pace(&s, &config, &packetizer, period, peer, route);
         assert_eq!(chosen.burst_bps, burst, "{kib} KiB {settings}");
         if settings != "host_adaptive_pacing=true" {
             assert_eq!(chosen.bps, bps, "{kib} KiB {settings}");
         }
     }
+    // A client that moved may be on Wi-Fi now: its port's speed no longer counts.
+    let (s, config) = stream(208, 1000, 25_000, "");
+    s.roamed("198.51.100.4".parse().unwrap(), Instant::now());
+    let moved = pace(&s, &config, &packetizer, period, peer, route);
+    assert_eq!((moved.bps, moved.burst_bps), (79_872_000, None));
     // A loss latch keeps its own pace, whatever fits the buffer.
-    let (s, config) = stream(208, 25_000, "");
+    let (s, config) = stream(208, 1000, 25_000, "");
     s.configure_remembered_keyframe_loss(true, true);
     assert!(s.keyframe_loss_active() || s.automatic_pacing_enabled());
     assert_eq!(

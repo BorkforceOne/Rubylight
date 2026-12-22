@@ -459,11 +459,21 @@ fn an_8_gbps_frame_fits_gf16_and_not_moonlight_framing() {
     }
     // The pyrowave module's limit follows the scheme.
     assert_eq!(
-        crate::pyrowave::max_frame_bytes_for(1392, false, FecScheme::Gf8),
+        crate::pyrowave::max_frame_bytes_for_header_and_scheme(
+            1392,
+            false,
+            crate::pyrowave::BASE_FRAME_HEADER_BYTES,
+            FecScheme::Gf8
+        ),
         crate::pyrowave::max_frame_bytes(1392, false)
     );
     assert_eq!(
-        crate::pyrowave::max_frame_bytes_for(1392, true, FecScheme::Gf16),
+        crate::pyrowave::max_frame_bytes_for_header_and_scheme(
+            1392,
+            true,
+            crate::pyrowave::BASE_FRAME_HEADER_BYTES,
+            FecScheme::Gf16
+        ),
         FecScheme::Gf16.max_frame_bytes(1392)
     );
 }

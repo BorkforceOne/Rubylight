@@ -32,6 +32,7 @@ struct ActivePake {
     peer: IpAddr,
     client_fp: [u8; FINGERPRINT_LEN],
     permission: Option<u32>,
+    offer: Option<butterpollo_crypto::pairing::Offer>,
     approver: Option<String>,
     created: Instant,
 }
@@ -169,7 +170,10 @@ pub(super) async fn pake_start(
     };
     let peer = connection.peer.ip().to_canonical();
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
-        return json_error(StatusCode::FORBIDDEN, "pairing is disabled");
+        return json_error(StatusCode::FORBIDDEN, pairing::PAIRING_OFF);
+    }
+    if switched_off(&h, client_der) {
+        return json_error(StatusCode::FORBIDDEN, CLIENT_DISABLED);
     }
     let (locked, abandoned) = h.pake_sessions.lock().unwrap().locked_out(peer);
     strike_abandoned_approvals(&h, abandoned);
@@ -222,12 +226,15 @@ pub(super) async fn pake_start(
         abandoned
     };
     strike_abandoned_approvals(&h, prior_abandoned);
-    let (pin, final_name, permission, approver, invite) = if let (Some(auth), Some(salt_hex)) =
+    let (pin, final_name, permission, offer, approver, invite) = if let (
+        Some(auth),
+        Some(salt_hex),
+    ) =
         (req.otp_auth.as_deref(), req.salt_hex.as_deref())
     {
         if let Some((invite, pin)) = crate::invites::matching(&h, auth, salt_hex) {
             tracing::info!(client = %name, invite, %peer, "SPAKE2 pairing from an invite");
-            (pin, name, None, None, Some(invite))
+            (pin, name, None, None, None, Some(invite))
         } else {
             let matched = match h.otp.lock().unwrap().take_matching(auth, salt_hex, peer) {
                 Ok(m) => m,
@@ -244,7 +251,7 @@ pub(super) async fn pake_start(
                 } else {
                     otp.device_name
                 };
-                (otp.pin, chosen, otp.permission, None, None)
+                (otp.pin, chosen, otp.permission, Some(otp.offer), None, None)
             } else {
                 let (count, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
                 strike_abandoned_approvals(&h, abandoned);
@@ -263,13 +270,16 @@ pub(super) async fn pake_start(
         guard.notify(&name, connection.peer);
         let response = tokio::time::timeout(SESSION_TTL, receiver).await;
         drop(guard);
-        let Ok(Ok((pin, approved_name, permission, approver))) = response else {
-            return json_error(
-                StatusCode::REQUEST_TIMEOUT,
-                "PIN entry timed out or cancelled",
-            );
+        let (pin, approved_name, permission, approver) = match response {
+            Ok(Ok(approved)) => approved,
+            Ok(Err(_)) => {
+                return json_error(StatusCode::REQUEST_TIMEOUT, pairing::PAIRING_CANCELLED);
+            }
+            Err(_) => {
+                return json_error(StatusCode::REQUEST_TIMEOUT, pairing::PAIRING_TIMED_OUT);
+            }
         };
-        (pin, approved_name, permission, approver, None)
+        (pin, approved_name, permission, None, approver, None)
     };
 
     let host_fp = identity_fingerprint(&h.identity);
@@ -347,6 +357,7 @@ pub(super) async fn pake_start(
                         peer,
                         client_fp,
                         permission,
+                        offer,
                         approver: approver.clone(),
                         created: Instant::now(),
                     },
@@ -465,8 +476,7 @@ pub(super) async fn pake_finish(
         }
         let saved = (|| -> Result<()> {
             let mut state = h.paired.write().unwrap();
-            let perm = state.paired_device_permission(active.permission);
-            let extra = state.paired_device_extra(perm, active.permission);
+            let (perm, extra) = state.paired_device_rights(active.permission, active.offer);
             let crate::pairing_approvals::Granted {
                 perm,
                 extra,
@@ -587,6 +597,7 @@ mod tests {
     }
 
     fn set_otp(h: &Shared, pin: &str, passphrase: &str) {
+        let offer = h.paired.read().unwrap().offer(None);
         h.otp.lock().unwrap().typed = Some(crate::state::OneTimePin {
             pin: pin.into(),
             passphrase: passphrase.into(),
@@ -594,6 +605,7 @@ mod tests {
             created: Instant::now(),
             misses: Default::default(),
             permission: None,
+            offer,
         });
     }
 
@@ -692,6 +704,88 @@ mod tests {
         let finished: serde_json::Value = serde_json::from_slice(&finish_body).unwrap();
         assert_eq!(finished["paired"], serde_json::json!(true));
         assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()).0);
+    }
+
+    #[tokio::test]
+    async fn refused_and_cancelled_starts_say_what_the_legacy_handshake_says() {
+        let f = crate::state::test_support::Fixture::new();
+        let client_id = test_client_identity();
+        let client_fp = cert_fingerprint_der(&client_id.der);
+        let host_fp = identity_fingerprint(&f.host.identity);
+        let peer: SocketAddr = "192.168.1.61:55555".parse().unwrap();
+        let start = || {
+            let (_, client_msg) = ClientPairing::begin("1234", &client_fp, &host_fp).unwrap();
+            pake_start(
+                State(f.host.clone()),
+                Extension(test_connection(peer, client_id.der.clone())),
+                Json(StartRequest {
+                    unique_id: "tv".into(),
+                    name: Some("TV".into()),
+                    client_msg_hex: hex::encode(&client_msg),
+                    otp_auth: None,
+                    salt_hex: None,
+                }),
+            )
+        };
+        async fn said(response: Response) -> (StatusCode, String) {
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, body["error"].as_str().unwrap().to_owned())
+        }
+
+        // Someone chooses Cancel on the PC: the waiting PIN goes, and its sender with it.
+        let cancel = async {
+            while f.host.pins.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            f.host.pins.lock().unwrap().clear();
+        };
+        let (cancelled, ()) = tokio::join!(start(), cancel);
+        assert_eq!(
+            said(cancelled).await,
+            (
+                StatusCode::REQUEST_TIMEOUT,
+                pairing::PAIRING_CANCELLED.into()
+            )
+        );
+
+        // The device is known and switched off: nobody is asked for a PIN.
+        let client = Client {
+            name: "TV".into(),
+            cert: client_id.certificate.clone(),
+            uuid: "tv".into(),
+            perm: u32::MAX,
+            enabled: false,
+            extra: Default::default(),
+        };
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .add(&f.host.paired_path, client)
+            .unwrap();
+        let refused = tokio::time::timeout(Duration::from_secs(20), start())
+            .await
+            .expect("the PC asked for a PIN");
+        assert_eq!(
+            said(refused).await,
+            (StatusCode::FORBIDDEN, CLIENT_DISABLED.into())
+        );
+        assert!(f.host.pins.lock().unwrap().is_empty());
+
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("enable_pairing".into(), "false".into());
+        assert_eq!(
+            said(start().await).await,
+            (StatusCode::FORBIDDEN, pairing::PAIRING_OFF.into())
+        );
     }
 
     #[test]
@@ -851,6 +945,7 @@ mod tests {
                         peer: "192.168.2.1".parse().unwrap(),
                         client_fp: [idx as u8; FINGERPRINT_LEN],
                         permission: None,
+                        offer: None,
                         approver: None,
                         created: Instant::now(),
                     },

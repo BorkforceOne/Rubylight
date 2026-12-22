@@ -90,9 +90,11 @@ pub(super) fn prune_recovery_memory(losses: &mut Losses, event: &Event) {
             memory
                 .steam_at_arrival
                 .retain(|i, _| active & (1 << *i) != 0);
+            memory.batteries.retain(|i, _| active & (1 << *i) != 0);
         }
         Event::Arrival { id, .. } if *id < 16 => {
             memory.steam_at_arrival.remove(&u16::from(*id));
+            memory.batteries.remove(&u16::from(*id));
         }
         _ => {}
     }

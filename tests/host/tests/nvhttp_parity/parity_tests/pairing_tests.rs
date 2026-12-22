@@ -42,6 +42,7 @@ fn otp_request(f: &Fixture) -> Args {
     ])
 }
 fn set_otp(f: &Fixture, age: Duration) {
+    let offer = f.host.paired.read().unwrap().offer(None);
     f.host.otp.lock().unwrap().typed = Some(OneTimePin {
         pin: "1234".into(),
         passphrase: "passphrase".into(),
@@ -49,6 +50,7 @@ fn set_otp(f: &Fixture, age: Duration) {
         created: Instant::now() - age,
         misses: Default::default(),
         permission: None,
+        offer,
     });
 }
 
@@ -297,6 +299,51 @@ async fn pair_over_http(f: &Fixture, args: &Args) -> (StatusCode, String) {
     let status = response.status();
     let body = to_bytes(response.into_body(), 65536).await.unwrap();
     (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn a_pairing_link_never_gives_more_than_it_offered_when_it_was_shown() {
+    use butterpollo_session::state::{
+        FIRST_DEVICE_PERMISSION, LATER_DEVICE_PERMISSION, PLAY_DEVICE_PERMISSION,
+    };
+    let f = Fixture::new();
+    f.client(FIRST_DEVICE_PERMISSION);
+    let peer = "127.0.0.1".parse().unwrap();
+    let show = |pin: &str, permission: u32| {
+        let permission = Some(permission);
+        let offer = f.host.paired.read().unwrap().offer(permission);
+        let mut otp = f.host.otp.lock().unwrap();
+        otp.show_qr(permission, offer, Duration::from_secs(60), || OneTimePin {
+            offer,
+            ..one_time_pin(pin, "qr phrase", permission)
+        });
+    };
+
+    // A Watch only link is sent, and the console goes back to showing a Play games code.
+    show("1111", LATER_DEVICE_PERMISSION);
+    show("2222", PLAY_DEVICE_PERMISSION);
+    let friend = test_client_identity();
+    let request = device_request(&friend, "friend", Some(("1111", "qr phrase")));
+    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    finish_pairing(&f, &friend, "friend", "1111").await.unwrap();
+    assert_eq!(permission_of(&f, "friend"), LATER_DEVICE_PERMISSION);
+    // The code on the screen still pairs, with its own access.
+    let phone = test_other_identity();
+    let request = device_request(&phone, "phone", Some(("2222", "qr phrase")));
+    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    finish_pairing(&f, &phone, "phone", "2222").await.unwrap();
+    assert_eq!(permission_of(&f, "phone"), PLAY_DEVICE_PERMISSION);
+
+    // Every device is unpaired before a Watch only link is used. Its device is now the first
+    // one, which gets everything from a code shown to it, but not from this link.
+    show("3333", LATER_DEVICE_PERMISSION);
+    f.host.unpair_with_network_history(None).unwrap();
+    let late = test_extra_identity();
+    let request = device_request(&late, "late", Some(("3333", "qr phrase")));
+    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    finish_pairing(&f, &late, "late", "3333").await.unwrap();
+    assert_eq!(permission_of(&f, "late"), LATER_DEVICE_PERMISSION);
+    assert!(!f.host.paired.read().unwrap().clients[0].may_approve_pairing());
 }
 
 #[tokio::test]

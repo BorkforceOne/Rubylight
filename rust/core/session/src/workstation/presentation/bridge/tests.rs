@@ -883,6 +883,7 @@ fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_rech
         captured: None,
         last_picture: None,
         input_checked: false,
+        released: Arc::default(),
     };
     let mut remote = Remote {
         exchange: Arc::new(Mutex::new(Some(exchange))),
@@ -972,5 +973,243 @@ fn worker_rejects_disappearance_during_capture_encode_or_poll_before_any_reply()
             "fault must close without returning a stale reply"
         );
         assert!(worker.pump().is_err());
+    }
+}
+
+/// Both ends of the private pipe on two threads, with a live coordinator.
+mod ended_window {
+    use super::*;
+    use crate::workstation::{
+        AccessPath, LockPolicy, Permissions, Role, SessionIdentity,
+        presentation::feed::{
+            TargetPin,
+            input::{Endpoint, Error, Event, Request as InputRequest},
+        },
+        provider::{Coordinator, CoordinatorPhase, DeviceSession, StartRequest},
+        test_provider::FakeProvider,
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    struct Duplex(mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>);
+    impl Port for Duplex {
+        fn try_send(&mut self, data: &[u8]) -> Result<bool> {
+            self.0
+                .send(data.to_owned())
+                .map_err(|_| ProviderError::Unavailable)?;
+            Ok(true)
+        }
+        fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+            match self.1.try_recv() {
+                Ok(data) => Ok(Some(data)),
+                Err(mpsc::TryRecvError::Empty) => Ok(None),
+                Err(mpsc::TryRecvError::Disconnected) => Err(ProviderError::Unavailable),
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Found {
+        Capturing,
+        CheckingInput,
+        BeforeInput,
+        AfterInput,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Release {
+        Confirmed,
+        Failed,
+        WorkerCrashed,
+    }
+
+    #[derive(Clone)]
+    struct Window {
+        gone: Arc<AtomicBool>,
+        input_ends_it: bool,
+        release: Release,
+    }
+    impl Endpoint for Window {
+        fn recheck_input(&mut self) -> Result<bool> {
+            Ok(true)
+        }
+        fn deliver(&mut self, _: Event) -> Result<bool> {
+            self.gone.fetch_or(self.input_ends_it, Ordering::SeqCst);
+            Ok(true)
+        }
+        fn close(self: Box<Self>) -> Result<()> {
+            require(self.release != Release::Failed)
+        }
+    }
+    impl WindowSource for Window {
+        type Image = ();
+        type Encoded = Vec<u8>;
+        fn stream_format(&self) -> Result<super::super::super::feed::StreamFormat> {
+            Ok(counting_stream(false))
+        }
+        fn recheck(&mut self) -> Result<()> {
+            require(!self.gone.load(Ordering::SeqCst))
+        }
+        fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
+            Ok(Some(Box::new(|_| true)))
+        }
+        fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>> {
+            Ok(Some(Box::new(self.clone())))
+        }
+        fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+            Ok(Some((Instant::now(), ())))
+        }
+        fn encode(&mut self, (): (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+            Ok(Output::Whole {
+                data: vec![0, 0, 0, 1, 0x65],
+                independent: true,
+            })
+        }
+        fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn keeps_the_session_only_if_the_worker_confirmed_the_input_release() {
+        for found in [
+            Found::Capturing,
+            Found::CheckingInput,
+            Found::BeforeInput,
+            Found::AfterInput,
+        ] {
+            for release in [Release::Confirmed, Release::Failed, Release::WorkerCrashed] {
+                let case = format!("{found:?}, {release:?}");
+                let presentation = PresentationId::new();
+                let mut host = Coordinator::new(
+                    FakeProvider::new()
+                        .with_identity(SessionIdentity {
+                            provider: "test".into(),
+                            session_id: 2,
+                            account: "S-1-5-21-1000".into(),
+                            logon_id: 7,
+                            desktop: r"WinSta0\Default".into(),
+                            worker_pid: 42,
+                            worker_created: 99,
+                        })
+                        .with_simple_leases(),
+                );
+                let owner = host
+                    .start(StartRequest {
+                        device: DeviceSession::new("dev-a", true, true),
+                        role: Role::Control,
+                        path: AccessPath::Lan,
+                        presentation,
+                        grant: Permissions {
+                            viewer: Some(presentation),
+                            control: true,
+                            ..Default::default()
+                        },
+                        lock_policy: LockPolicy::DisconnectOnLock,
+                    })
+                    .unwrap()
+                    .attachment;
+                let surface = Surface::open(&mut host, &owner, presentation).unwrap();
+                let session = surface.provider.clone();
+                let selection =
+                    Selection::new(session.generation, ApprovalScope::for_surface(&surface))
+                        .unwrap();
+                let binding = Binding::new(session.generation, selection, [3; 16]).unwrap();
+
+                let (to_worker, from_host) = mpsc::channel();
+                let (to_host, from_worker) = mpsc::channel();
+                let window = Window {
+                    gone: Arc::default(),
+                    input_ends_it: found == Found::AfterInput && release != Release::WorkerCrashed,
+                    release,
+                };
+                let gone = window.gone.clone();
+                let crashed = Arc::new(AtomicBool::new(false));
+                let crash = crashed.clone();
+                let worker = std::thread::spawn(move || {
+                    let mut worker =
+                        Worker::new(Duplex(to_host, from_host), binding, window).unwrap();
+                    while !crash.load(Ordering::SeqCst) && worker.pump().is_ok() {
+                        std::thread::sleep(Duration::from_micros(100));
+                    }
+                });
+                let mut leases = Leases::default();
+                let port = Duplex(to_worker, from_worker);
+                let mut feed = connect(&mut leases, port, binding, &session, surface).unwrap();
+                let mut receiver = feed.subscribe(&mut host, &owner).unwrap();
+                while !feed.advance(&mut host, 6000).unwrap() {}
+                assert!(
+                    feed.deliver(&mut host, &mut receiver, |_, _, _| true)
+                        .unwrap()
+                );
+                let (window, incarnation) = receiver.window_key();
+                let request = InputRequest {
+                    window,
+                    incarnation,
+                    challenge: [0x33; 16],
+                    first_picture: 1,
+                };
+                let (link, invitation) =
+                    feed.bind_input(&mut host, &mut receiver, request).unwrap();
+                let mut client = invitation
+                    .accept(&owner.workspace_token(), owner.generation, request)
+                    .unwrap();
+
+                match release {
+                    Release::WorkerCrashed => crashed.store(true, Ordering::SeqCst),
+                    _ => gone.store(found != Found::AfterInput, Ordering::SeqCst),
+                }
+                let confirmed = release == Release::Confirmed;
+                match found {
+                    Found::Capturing => {
+                        while feed.advance(&mut host, 6000).is_ok() {}
+                        assert_eq!(host.recheck_isolation().is_ok(), confirmed, "{case}");
+                        let phase = if confirmed {
+                            CoordinatorPhase::Active
+                        } else {
+                            CoordinatorPhase::Blocked
+                        };
+                        assert_eq!(host.phase(), phase, "{case}");
+                    }
+                    Found::CheckingInput => {
+                        // The worker may take a moment to crash.
+                        let checked = loop {
+                            match host.window_input.as_ref().unwrap().recheck(link) {
+                                Ok(true) => std::thread::yield_now(),
+                                checked => break checked,
+                            }
+                        };
+                        assert_eq!(checked.is_ok(), confirmed, "{case}");
+                    }
+                    Found::BeforeInput | Found::AfterInput => {
+                        let event = Event::Key {
+                            code: 4,
+                            down: true,
+                        };
+                        let result = loop {
+                            let record = client.seal(1, event).unwrap();
+                            match feed.dispatch_input(&mut host, &receiver, link, &record) {
+                                Ok(_) => std::thread::yield_now(),
+                                Err(error) => break error,
+                            }
+                        };
+                        let expected = if confirmed {
+                            Error::Stale
+                        } else {
+                            Error::Unavailable
+                        };
+                        assert_eq!(result, expected, "{case}");
+                    }
+                }
+                if confirmed {
+                    assert!(host.release_window_input().is_ok(), "{case}");
+                    assert!(host.recheck_isolation().is_ok(), "{case}");
+                    assert_eq!(host.phase(), CoordinatorPhase::Active, "{case}");
+                }
+                drop((feed, leases));
+                worker.join().unwrap();
+            }
+        }
     }
 }

@@ -8,11 +8,11 @@ use butterpollo_session::tray::Icon;
 /// `--brand`, the ruby of the Rubylight mark.
 pub const BRAND: [u8; 3] = [0xc4, 0x12, 0x42];
 /// `--media-ok`.
-pub const MEDIA_OK: [u8; 3] = [0x45, 0xe0, 0xa0];
+pub const MEDIA_OK: [u8; 3] = [0x52, 0xdb, 0x9c];
 /// `--media-warn`.
-pub const MEDIA_WARN: [u8; 3] = [0xf5, 0xb0, 0x41];
+pub const MEDIA_WARN: [u8; 3] = [0xf1, 0xbf, 0x4e];
 /// `--media-danger`.
-pub const MEDIA_DANGER: [u8; 3] = [0xff, 0x70, 0x70];
+pub const MEDIA_DANGER: [u8; 3] = [0xfb, 0x87, 0x63];
 /// The badge's outer hairline: reads on dark taskbars.
 pub const RING_LIGHT: [u8; 3] = [0xff, 0xff, 0xff];
 /// The badge's inner ring: reads on light taskbars and gives the fill a crisp edge.
@@ -531,6 +531,19 @@ pub fn menu_with_work(
         ]);
     }
     items
+}
+
+/// Have the menu name the newer release `version` where it otherwise offers to
+/// look for one.
+pub fn name_update(items: &mut [Item], version: &str) {
+    for item in items {
+        if let Item::Entry { action, label, .. } = item
+            && *action == Action::CheckUpdates
+        {
+            *action = Action::ShowUpdate;
+            *label = format!("New version: Rubylight {version}...");
+        }
+    }
 }
 
 /// A label as a menu shows it: an ampersand would underline the next letter.

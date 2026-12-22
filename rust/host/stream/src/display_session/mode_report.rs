@@ -210,6 +210,10 @@ impl ModeReport {
         state.requested = requested;
         state.stream_rate = stream_rate;
     }
+    /// The running stream asks for another HDR state than it was prepared with.
+    pub(super) fn request_hdr(&self, requested: Option<bool>) {
+        self.0.lock().unwrap().requested.2 = requested;
+    }
     /// Whether the display followed the stream's last turn.
     pub(super) fn followed(&self, result: &Result<()>) {
         let mut state = self.0.lock().unwrap();

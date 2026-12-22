@@ -96,7 +96,8 @@
   .stack {
     container-type: inline-size;
   }
-  @container (max-width: 860px) {
+  /* The widest table, Sessions, needs about 970 px. */
+  @container (max-width: 980px) {
     .stack .table,
     .stack .table :global(tbody) {
       display: block;

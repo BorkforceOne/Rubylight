@@ -1336,15 +1336,10 @@ def run_release_prep(
         changed = write_gradle_version(root, version, target_nj_code)
         # The Linux app's version list, which software centers show.
         metainfo = root / nightjar_notes_mod.METAINFO
-        metainfo.write_text(
-            nightjar_notes_mod.with_release(
-                metainfo.read_text(encoding="utf-8"),
-                version,
-                dt.date.today().isoformat(),
-            ),
-            encoding="utf-8",
-            newline="\n",
-        )
+        listed = metainfo.read_text(encoding="utf-8")
+        updated = nightjar_notes_mod.with_release(listed, version, dt.date.today().isoformat())
+        if updated != listed:
+            metainfo.write_text(updated, encoding="utf-8", newline="\n")
         nightjar_bump_step.update({
             "done": True,
             "status": "bumped" if changed else "skipped_already_bumped",

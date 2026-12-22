@@ -105,7 +105,7 @@
     width: var(--control-height);
     padding-inline: 0;
   }
-  @container (max-width: 860px) {
+  @container (max-width: 980px) {
     .row-actions {
       justify-content: flex-start;
     }

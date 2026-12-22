@@ -736,6 +736,60 @@ async fn login_and_first_password_fail_closed_without_the_anonymous_csrf_cookie(
     assert!(f.host.credentials.read().unwrap().is_some());
 }
 
+/// Anyone on the network reaches these routes, and JSON takes many times its size in memory.
+#[tokio::test]
+async fn a_browser_on_another_network_is_told_what_decides() {
+    use axum::{Extension, body::Body, http::Request};
+    use tower::ServiceExt;
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    for path in ["/", "/api/auth/status"] {
+        let connection = butterpollo_stream::tls::Connection {
+            peer: "203.0.113.9:50000".parse().unwrap(),
+            ..f.connection(true)
+        };
+        let response = router(f.host.clone())
+            .layer(Extension(connection))
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let refused = crate::test_support::value(response, StatusCode::FORBIDDEN).await;
+        let message = refused["error"].as_str().unwrap();
+        assert!(message.contains("Web console access"), "{path}: {message}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_before_sign_in_sends_only_a_small_body() {
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    signed_up(&f);
+    let csrf = [
+        ("Cookie", "__Host-apollo_anon_csrf=anon-token"),
+        ("X-CSRF-Token", "anon-token"),
+    ];
+    let padded = |bytes: usize| json!({"username": "user", "password": "password1", "padding": "x".repeat(bytes)});
+    for (method, path) in [
+        ("POST", "/api/auth/login"),
+        ("POST", "/api/auth/refresh"),
+        ("GET", "/api/auth/status"),
+        ("GET", "/api/csrf-token"),
+        ("GET", "/api/configLocale"),
+    ] {
+        let response = console_request(&f, method, path, &csrf, Some(padded(64 * 1024))).await;
+        let refused = crate::test_support::value(response, StatusCode::PAYLOAD_TOO_LARGE).await;
+        assert!(refused["error"].is_string(), "{path}");
+    }
+    let response = console_request(&f, "POST", "/api/auth/login", &csrf, Some(padded(1024))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // The first password on a new PC is the other request without a sign-in.
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    let password = json!({"newUsername": "user", "newPassword": "new-pass",
+        "confirmNewPassword": "new-pass", "padding": "x".repeat(64 * 1024)});
+    let response = console_request(&f, "POST", "/api/password", &csrf, Some(password)).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(f.host.credentials.read().unwrap().is_none());
+}
+
 #[tokio::test]
 async fn api_tokens_cannot_enroll_devices() {
     let f = butterpollo_stream::state::test_support::Fixture::new();

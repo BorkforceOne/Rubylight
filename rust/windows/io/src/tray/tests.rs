@@ -83,6 +83,10 @@ fn the_pairing_pages_lead_to_the_devices_page() {
         console_url(47990, PAGE_BACKUP),
         "https://localhost:47990/troubleshoot#backup"
     );
+    assert_eq!(
+        console_url(47990, PAGE_UPDATES),
+        "https://localhost:47990/settings/pc#updates"
+    );
     assert!(open_web_page(47990, "//evil.example/").is_err());
 }
 
@@ -187,6 +191,50 @@ fn fixed_menu_items_carry_mnemonics_and_app_names_escape() {
             );
         }
     }
+}
+
+#[test]
+fn a_newer_release_is_named_in_the_menu_and_at_rest_in_the_tooltip() {
+    let updates = |state: &ShownState| -> Vec<(Action, String)> {
+        state
+            .menu(true)
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Entry { action, label, .. }
+                    if matches!(action, Action::CheckUpdates | Action::ShowUpdate) =>
+                {
+                    Some((action, label))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let check = [(Action::CheckUpdates, "Check for updates".to_owned())];
+    let mut state = ShownState::new();
+    assert_eq!(updates(&state), check);
+    assert!(state.set_update(Some("9.9.9")));
+    assert!(!state.set_update(Some("9.9.9")), "unchanged");
+    let named = [(
+        Action::ShowUpdate,
+        "New version: Rubylight 9.9.9...".to_owned(),
+    )];
+    assert_eq!(updates(&state), named);
+    assert_eq!(
+        with_mnemonic(&named[0].1, Action::ShowUpdate),
+        "&New version: Rubylight 9.9.9..."
+    );
+    assert_eq!(
+        state.tooltip(),
+        "Rubylight — Ready · version 9.9.9 is available"
+    );
+    // While something streams the tooltip says only that; the menu still names it.
+    state.set_app(Icon::Streaming, Some("Game"), Some("Streaming Game"));
+    assert_eq!(state.tooltip(), "Rubylight — Streaming Game");
+    assert_eq!(updates(&state), named);
+    state.set_app(Icon::Idle, None, None);
+    assert!(state.set_update(None));
+    assert_eq!(updates(&state), check);
+    assert_eq!(state.tooltip(), "Rubylight — Ready");
 }
 
 #[test]

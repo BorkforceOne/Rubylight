@@ -57,6 +57,9 @@ for (const gallery of document.querySelectorAll('.gallery')) {
       frame.append(zoom);
     }
   });
-  gallery.prepend(choices);
+  const stage = document.createElement('div');
+  stage.className = 'stage';
+  stage.append(...figures);
+  gallery.append(choices, stage);
   select(0);
 }

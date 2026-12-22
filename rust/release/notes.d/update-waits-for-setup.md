@@ -1,0 +1,1 @@
+- **An update from the console now waits up to two minutes for a setup that is already running.** One that met the background repair of a driver failed at once, and an automatic update did not try that version again.

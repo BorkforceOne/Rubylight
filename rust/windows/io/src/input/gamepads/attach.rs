@@ -23,6 +23,10 @@ pub(in crate::input) struct CompletedAttach {
     pub(super) outcome: AttachOutcome,
 }
 
+/// How often the USB/IP pads' connections are looked at. A pad found without one twice in a
+/// row has lost it: usbip-win2 may just be importing a new one.
+pub(super) const USB_CHECK: Duration = Duration::from_secs(1);
+
 impl Gamepads {
     fn next_generation(&mut self) -> u64 {
         self.next_attach_gen += 1;
@@ -289,6 +293,7 @@ impl Gamepads {
                     if let Some(old) = self.switch2s.insert(id, pad) {
                         self.detach_usb_pad(id, old);
                     }
+                    self.restore_battery(id);
                     self.queue_motion_request(id);
                 }
                 AttachOutcome::Switch2(Err(error)) => {
@@ -325,6 +330,7 @@ impl Gamepads {
                     if let Some(old) = self.dualsenses.insert(id, pad) {
                         self.detach_usb_pad(id, old);
                     }
+                    self.restore_battery(id);
                     self.queue_motion_request(id);
                     self.warnings.clear("input_dualsense");
                     tracing::info!(
@@ -344,6 +350,96 @@ impl Gamepads {
             }
         }
         forced_error.map_or(Ok(()), Err)
+    }
+
+    /// Counts controller `id`'s attach of `kind` as failed: the same warning, and the same pad
+    /// instead.
+    fn fail_attach(&mut self, kind: AttachKind, id: u16, error: anyhow::Error) -> Result<()> {
+        self.cancel_attach(kind, id);
+        let generation = self.next_generation();
+        self.attaching.insert((kind, id), generation);
+        self.attaches.lock().unwrap().push_back(CompletedAttach {
+            kind,
+            id,
+            generation,
+            outcome: match kind {
+                AttachKind::Deck => AttachOutcome::Deck(Err(error)),
+                AttachKind::Switch2 => AttachOutcome::Switch2(Err(error)),
+                AttachKind::DualSense => AttachOutcome::DualSense(Err(error)),
+            },
+        });
+        self.attach_pending
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.finish_attaches()
+    }
+
+    /// Finds USB/IP pads whose connection to usbip-win2 broke. Windows unplugged them, and
+    /// without this their controllers did nothing until they arrived again.
+    pub(super) fn replace_unlinked_usb_pads(&mut self, now: Instant) -> Result<()> {
+        if self
+            .usb_checked_at
+            .is_some_and(|at| now.saturating_duration_since(at) < USB_CHECK)
+        {
+            return Ok(());
+        }
+        self.usb_checked_at = Some(now);
+        let decks = self.decks.iter().filter(|(_, pad)| !pad.linked());
+        let switch2s = self.switch2s.iter().filter(|(_, pad)| !pad.linked());
+        let dualsenses = self.dualsenses.iter().filter(|(_, pad)| !pad.linked());
+        let unlinked: BTreeSet<u16> = decks
+            .map(|(&id, _)| id)
+            .chain(switch2s.map(|(&id, _)| id))
+            .chain(dualsenses.map(|(&id, _)| id))
+            .collect();
+        let before = std::mem::replace(&mut self.usb_unlinked, unlinked);
+        let lost: Vec<u16> = before.intersection(&self.usb_unlinked).copied().collect();
+        let mut result = Ok(());
+        for id in lost {
+            result = result.and(self.replace_usb_pad(id));
+        }
+        result
+    }
+
+    /// Takes out controller `id`'s USB/IP pad and gives it one that works: the same kind
+    /// attached again the first time, what a failed attach gives after that.
+    fn replace_usb_pad(&mut self, id: u16) -> Result<()> {
+        let kind = if let Some(pad) = self.decks.remove(&id) {
+            self.detach_usb_pad(id, pad);
+            AttachKind::Deck
+        } else if let Some(pad) = self.switch2s.remove(&id) {
+            self.detach_usb_pad(id, pad);
+            AttachKind::Switch2
+        } else if let Some(pad) = self.dualsenses.remove(&id) {
+            self.detach_usb_pad(id, pad);
+            AttachKind::DualSense
+        } else {
+            return Ok(());
+        };
+        self.reconciled = None;
+        self.usb_unlinked.remove(&id);
+        self.usb_stopped.push(id);
+        let again = self.usb_replugged.insert(id);
+        tracing::warn!(
+            controller = id,
+            ?kind,
+            again,
+            "a controller attached through usbip-win2 lost its connection to Windows"
+        );
+        if !again {
+            self.fail_attach(
+                kind,
+                id,
+                anyhow::anyhow!("it lost its connection to Windows twice"),
+            )?;
+        }
+        if !self.ensure_switch2(id)? && !self.ensure_deck(id)? {
+            self.ensure(id)?;
+        }
+        // What is held now, on the virtual pad it plays on meanwhile or from here on.
+        if self.active.contains_key(&id) && self.states.contains_key(&id) {
+            self.submit_guide_target(id)?;
+        }
+        Ok(())
     }
 
     /// Attaches a real Steam Deck controller for a Steam Deck client when
@@ -701,6 +797,7 @@ impl Gamepads {
             );
             self.send_steam_attributes(id);
         }
+        self.restore_battery(id);
         if replaced
             && seed_replaced
             && let Some(Event::Controller {

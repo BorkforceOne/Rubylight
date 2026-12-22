@@ -601,6 +601,35 @@ mod lock_tests {
     }
 }
 
+mod restore_retry_tests {
+    use super::super::*;
+
+    #[test]
+    fn a_frame_limit_rtss_did_not_give_back_is_restored_later_unless_a_stream_took_it_over() {
+        let state = Mutex::new(State {
+            active: "rtss".into(),
+            rate: Some(Rate(60_000)),
+            lease_gen: 3,
+            message: "RTSS did not answer".into(),
+            ..State::default()
+        });
+        assert!(!retry_restore_once(&state, 3, |_| bail!("still busy")));
+        assert_eq!(state.lock().unwrap().message, "still busy");
+        assert!(retry_restore_once(&state, 3, |_| Ok(())));
+        {
+            let state = state.lock().unwrap();
+            assert_eq!((state.active.as_str(), state.rate), ("none", None));
+            assert_eq!(state.message, "");
+        }
+        // A new stream restores or replaces it itself, also when it is over again.
+        let untouched =
+            |_: &mut ManagedProcess| -> Result<()> { panic!("not this retry's limiter") };
+        assert!(retry_restore_once(&state, 2, untouched));
+        state.lock().unwrap().users = 1;
+        assert!(retry_restore_once(&state, 3, untouched));
+    }
+}
+
 mod sign_in_tests {
     use super::super::sign_in::*;
     use super::super::*;

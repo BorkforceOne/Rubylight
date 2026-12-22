@@ -1,0 +1,1 @@
+- **Clearer answer for invited friends.** A friend paired from an invite who picks a game nobody is playing is told that they can only join a game someone plays. They no longer read which permission to turn on in your console.

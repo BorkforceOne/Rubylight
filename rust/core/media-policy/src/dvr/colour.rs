@@ -8,8 +8,6 @@ use super::nal::Bits;
 
 /// SMPTE ST 2084 (PQ), the transfer that takes `mdcv` and `clli` static metadata.
 pub const TRANSFER_PQ: u8 = 16;
-/// ARIB STD-B67 (HLG).
-pub const TRANSFER_HLG: u8 = 18;
 
 /// ISO/IEC 23091-2 colour code points and the sample range of a stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

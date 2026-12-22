@@ -50,6 +50,43 @@ fn viewer_packet_authorized(
     !stopping && expected.viewer_current() && auth_gate.allow(recheck_locked)
 }
 
+/// The longest viewers can hold up the owner at once. A viewer whose link can carry the
+/// stream gets even a large keyframe through in this time.
+const VIEWER_BUDGET: Duration = Duration::from_millis(250);
+
+/// Time all viewers together may spend on blocking writes while the owner's next picture,
+/// input and sound wait. It refills with the time they leave free, so over time they get at
+/// most half. A viewer slower than the stream runs out and is dropped.
+pub(super) struct ViewerBudget {
+    left: Duration,
+    at: Instant,
+}
+
+impl ViewerBudget {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            left: VIEWER_BUDGET,
+            at: now,
+        }
+    }
+
+    /// Deadline for the next of `waiting` viewers. Each gets an equal share of what is
+    /// left, so one stalled viewer can't cost the others their connection.
+    fn deadline(&mut self, now: Instant, waiting: usize) -> Instant {
+        let free = now.saturating_duration_since(self.at);
+        self.left = (self.left + free).min(VIEWER_BUDGET);
+        self.at = now;
+        now + self.left / u32::try_from(waiting.max(1)).unwrap_or(u32::MAX)
+    }
+
+    fn spent(&mut self, now: Instant) {
+        self.left = self
+            .left
+            .saturating_sub(now.saturating_duration_since(self.at));
+        self.at = now;
+    }
+}
+
 pub(super) struct ViewerRelay<'a, D: ChildDesktop> {
     pub live: &'a Mutex<Live<D>>,
     pub auth_epoch: &'a AtomicU64,
@@ -68,7 +105,8 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
 
     /// The socket write is outside the coordinator lock. Check the original
     /// publisher, the recipient and its exact encrypted route before each
-    /// packet, including packets from the middle of a large keyframe.
+    /// packet, including packets from the middle of a large keyframe. While an
+    /// owner is connected, `budget` limits how long it waits for its viewers.
     pub(super) fn deliver<S: WindowSource<Encoded = AccessUnit>>(
         &self,
         members: &mut Vec<(Viewer, Vec<video::Sender>)>,
@@ -76,6 +114,7 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
         index: usize,
         timestamp: u32,
         scratch: &mut PacketScratch,
+        mut budget: Option<&mut ViewerBudget>,
     ) -> Result<(), Error> {
         if members.is_empty() {
             return Ok(());
@@ -91,6 +130,10 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
             {
                 return Err(Error::Denied);
             }
+            let waiting = members[current..]
+                .iter()
+                .filter(|(_, senders)| !senders.is_empty())
+                .count();
             let (viewer, senders) = &mut members[current];
             if senders.is_empty() {
                 current += 1;
@@ -112,6 +155,11 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
                             })
                         })
                     };
+                    let now = Instant::now();
+                    let deadline = match budget.as_deref_mut() {
+                        Some(budget) => budget.deadline(now, waiting),
+                        None => now + VIDEO_PICTURE_SEND_BUDGET,
+                    };
                     let ok = deliver_staged_video(
                         self.services,
                         authorized,
@@ -119,10 +167,13 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
                         &owner,
                         track,
                         scratch.as_slice(),
-                        Instant::now() + VIDEO_PICTURE_SEND_BUDGET,
+                        deadline,
                         |record, limit| viewer.socket.send_until(record, limit),
                     )
                     .is_ok();
+                    if let Some(budget) = budget.as_deref_mut() {
+                        budget.spent(Instant::now());
+                    }
                     // Reclaim the viewer's leased packet buffers immediately outside
                     // the coordinator lock before advancing to the next viewer, removing
                     // a failed viewer, or returning to idle waits in `continue_viewers`.
@@ -284,6 +335,7 @@ pub(super) fn continue_viewers<D, S>(
                         index,
                         timestamp,
                         &mut video_scratch,
+                        None,
                     )
                     .is_err()
                 {
@@ -745,6 +797,32 @@ mod tests {
         assert_eq!(locked_rechecks.load(Ordering::Acquire), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn viewers_share_an_allowance_that_only_a_viewer_slower_than_the_stream_uses_up() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        for (write, free, kept) in [(2, 14, true), (8, 8, true), (20, 6, false)] {
+            let mut budget = ViewerBudget::new(start);
+            let mut now = start;
+            let in_time = (0..600).all(|_| {
+                let deadline = budget.deadline(now, 1);
+                now += ms(write);
+                budget.spent(now);
+                let in_time = now <= deadline;
+                now += ms(free);
+                in_time
+            });
+            assert_eq!(in_time, kept, "{write} ms writing, {free} ms free");
+        }
+
+        // A stalled viewer uses only its own share.
+        let mut budget = ViewerBudget::new(start);
+        let stalled = budget.deadline(start, 2);
+        assert_eq!(stalled, start + VIEWER_BUDGET / 2);
+        budget.spent(stalled);
+        assert_eq!(budget.deadline(stalled, 1), start + VIEWER_BUDGET);
     }
 
     #[test]

@@ -328,6 +328,17 @@ impl Enhancer {
         nvidia_enhance::enhancement_transition_changes_format(self.inner.selected, wanted)
     }
 
+    /// Whether RTX HDR makes the HDR picture of `image`, also when it only starts with it.
+    pub(crate) fn makes_hdr(
+        &mut self,
+        s: &Session,
+        config: &Config,
+        revision: u64,
+        image: &GpuImage,
+    ) -> bool {
+        self.resolve_choice(s, config, revision, image) == Enhancement::RtxHdr
+    }
+
     fn resolve_choice(
         &mut self,
         s: &Session,

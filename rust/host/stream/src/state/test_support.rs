@@ -101,7 +101,10 @@ impl Fixture {
             warnings: Default::default(),
         }
     }
+    /// A stand-in stream without a worker. Nothing takes it off the host's list when it is
+    /// stopped, so End session and Close game wait only briefly for it.
     pub fn session(&self, client: Client, role: Role) -> Arc<Session> {
+        *self.host.teardown_wait.lock().unwrap() = Some(Duration::from_millis(300));
         let session = Session::new(self.launch(client, role), Negotiated::default());
         self.host
             .sessions

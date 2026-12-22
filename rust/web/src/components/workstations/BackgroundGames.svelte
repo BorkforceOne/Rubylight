@@ -8,7 +8,7 @@
   // No Work provider can keep a game's sound and controllers apart yet (`Services::games`), so the
   // host refuses these games whether Workstation Mode is on or not.
   const label = $derived(mode === 'coop_helper' ? 'Co-op helper' : mode === 'invalid' ? 'Choose a mode'
-    : 'Workstation unavailable');
+    : 'Not with Workstation yet');
 </script>
 
 {#if mode}

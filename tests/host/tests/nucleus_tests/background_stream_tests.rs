@@ -159,7 +159,10 @@ fn a_background_stream_nucleus_cannot_run_is_refused_with_the_reason() {
         let config = Config::parse(&format!("background_mode = {old}\n")).unwrap();
         let err = background(&registry, &apps[1], old, &owner, &config).unwrap_err();
         assert_eq!(err.status, 503);
-        assert!(err.message.contains("isolated Windows session"));
+        assert!(
+            err.message
+                .contains("run in the background with Workstation yet")
+        );
     }
     // Where Nucleus Co-op can't run, the reason.
     registry.use_pc(Arc::new(fake::Pc::unavailable()));

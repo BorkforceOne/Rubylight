@@ -1,0 +1,1 @@
+- **The tray tells you about a new version.** Its menu and tooltip name it, and one click opens **Updates** in the console, where you install it. **Check for updates** opens the same place and shows the result; before, it said nothing when you were up to date and otherwise named a page that no longer exists.

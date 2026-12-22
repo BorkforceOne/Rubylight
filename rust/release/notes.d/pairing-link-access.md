@@ -1,0 +1,1 @@
+- **A pairing link keeps the access it was made with.** A **Watch only** link you had sent could turn into **Play games** when the console showed its usual QR code again before the link was used, and into full access when you removed every device meanwhile. Another access now makes another code, and a code that gives more than your latest choice stops working.

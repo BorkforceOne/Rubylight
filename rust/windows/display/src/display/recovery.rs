@@ -311,6 +311,51 @@ fn lease_hdr(
     }
     Ok(())
 }
+/// Change the HDR state of a display a stream leases already, while it streams: to `requested`,
+/// or without one back to what the display had before its streams. Only its sole stream changes
+/// it, and teardown still restores the state from before the streams. False when the display is
+/// left as it is although it has another state.
+fn switch_hdr(
+    settings: &mut Settings,
+    chosen: &Monitor,
+    requested: Option<bool>,
+    journal: impl Fn(bool, bool) -> Result<()>,
+    set: impl FnOnce(&Monitor, bool) -> Result<()>,
+) -> Result<bool> {
+    let before = settings.color.clone();
+    let original = before.as_ref().map(|(_, previous, _)| *previous);
+    match hdr_action(
+        chosen.hdr_supported,
+        chosen.hdr_enabled,
+        requested.or(original),
+    ) {
+        HdrAction::Keep => Ok(true),
+        HdrAction::Skip => {
+            tracing::warn!(output = %chosen.display_name, "the display does not support HDR; it stays in SDR");
+            Ok(false)
+        }
+        HdrAction::Set(_) if settings.users > 1 => {
+            tracing::warn!(output = %chosen.display_name, hdr = chosen.hdr_enabled, "another stream uses this display; keeping its HDR state");
+            Ok(false)
+        }
+        HdrAction::Set(enabled) => {
+            journal(chosen.hdr_enabled, enabled)?;
+            settings.color = Some((
+                chosen.clone(),
+                original.unwrap_or(chosen.hdr_enabled),
+                enabled,
+            ));
+            if let Err(error) = set(chosen, enabled) {
+                // The display went back to the state it had: teardown must find that one.
+                settings.color = before;
+                journal(chosen.hdr_enabled, chosen.hdr_enabled)?;
+                return Err(error);
+            }
+            tracing::info!(output = %chosen.display_name, hdr = enabled, "changed HDR during the stream");
+            Ok(true)
+        }
+    }
+}
 /// Undo what a display's streams changed. False when its journal entry must
 /// stay: a physical display that is gone gets its settings back when it
 /// returns (Windows remembers them per display), and recovery retries a

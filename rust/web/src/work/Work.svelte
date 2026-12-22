@@ -75,6 +75,10 @@
   let connectionState = $state('disconnected');
   let now = $state(Date.now());
   let notice = $state('');
+  /** It says that something failed or waits for an answer, so it does not leave by itself. */
+  let noticeStays = $state(false);
+  /** The panel that shows the same: opening it answers the notice. */
+  let noticeDrawer = $state<WorkDrawer | null>(null);
   /** What an open panel already shows: spoken for screen readers, not drawn a second time. */
   let spoken = $state('');
   let drawerHeight = $state(0);
@@ -248,19 +252,30 @@
     onEscape: () => releaseLocalInput(),
   });
 
+  function say(message: string, stays = false, drawer: WorkDrawer | null = null) {
+    notice = message;
+    noticeStays = stays;
+    noticeDrawer = drawer;
+  }
+
   /** Says what a panel's own action did: in the panel while it is open, as a notice otherwise. */
-  function tell(drawer: WorkDrawer, message: string) {
+  function tell(drawer: WorkDrawer, message: string, stays = false) {
     if (activeDrawer === drawer) {
       notice = '';
       spoken = message;
     } else {
-      notice = message;
+      say(message, stays, drawer);
     }
   }
 
-  // A notice leaves by itself; the desktop's own corner is underneath.
+  // Passing news leaves by itself; the desktop's own corner is underneath.
   $effect(() => {
     if (!notice) return;
+    if (noticeDrawer !== null && activeDrawer === noticeDrawer) {
+      notice = '';
+      return;
+    }
+    if (noticeStays) return;
     const timer = setTimeout(() => (notice = ''), NOTICE_MS);
     return () => clearTimeout(timer);
   });
@@ -529,7 +544,7 @@
     surface?.blur();
     wakeToolbar();
     if (!silent) {
-      notice = 'Your keyboard and mouse are yours again.';
+      say('Your keyboard and mouse are yours again.');
     }
   }
 
@@ -923,7 +938,7 @@
         : error instanceof Error
           ? error.message
           : String(error);
-      notice = `${failurePrefix}: ${neutral(msg)}`;
+      say(`${failurePrefix}: ${neutral(msg)}`, true);
     } finally {
       bounded.cleanup();
       if (activeTakeoverController === reqController) {
@@ -1031,7 +1046,7 @@
     fileOffers = [offer, ...fileOffers].slice(0, 16);
     const first = offer.files[0];
     const summary = offer.files.length === 1 && first ? `"${first.name}"` : `${offer.files.length} files`;
-    tell('files', `The PC offers ${summary}. Open Files to take it.`);
+    tell('files', `The PC offers ${summary}. Open Files to take it.`, true);
   }
 
   function handleFileTransferUpdate(myId: number, mySignal: AbortSignal, update: WorkFileTransferUpdate) {
@@ -1086,10 +1101,10 @@
         tell('files', update.message || `Checking ${label}…`);
         break;
       case 'rejected':
-        tell('files', update.message || `The PC refused ${label}.`);
+        tell('files', update.message || `The PC refused ${label}.`, true);
         break;
       case 'failed':
-        tell('files', update.message || `${label} could not be moved.`);
+        tell('files', update.message || `${label} could not be moved.`, true);
         break;
       case 'cancelled':
         tell('files', update.message || `${label} was cancelled.`);
@@ -1200,7 +1215,7 @@
             } else {
               // H4: Reconcile DOM focus on transport recovery so indicator and forwarding always agree.
               surfaceFocused = Boolean(surface && document.activeElement === surface);
-              notice = 'You’re connected again.';
+              say('You’re connected again.');
             }
           },
           onApproved: (patch) => {
@@ -1256,7 +1271,7 @@
                 void loadSharesAndInitialListing(myId, mySignal);
               }
             }
-            notice = message;
+            say(message, true);
           },
           onEnded: (why) => {
             if (myId !== activeAttachmentId) return;
@@ -1369,11 +1384,11 @@
   function handleApproveAgent(boundRequestId: string) {
     const requestId = boundRequestId.trim();
     if (!requestId) {
-      notice = 'Not approved: the request is no longer pending.';
+      say('Not approved: the request is no longer pending.', true);
       return;
     }
     if (!agentState?.awaiting_approval || agentState.pending_request_id?.trim() !== requestId) {
-      notice = 'Not approved: the request changed before confirmation. Look again.';
+      say('Not approved: the request changed before confirmation. Look again.', true);
       return;
     }
     void sendAgentControlAction(
@@ -1422,9 +1437,9 @@
           );
         }
       }
-      notice = requested
+      say(requested
         ? 'Asked the PC for a fresh picture.'
-        : 'Still reconnecting. If the picture does not come back, use a new code.';
+        : 'Still reconnecting. If the picture does not come back, use a new code.');
       return;
     }
     // Re-authorize: a used code never opens a second connection.
@@ -1523,10 +1538,10 @@
         grant = { ...grant, activeDisplayId: confirmed.displayId, displays: confirmed.displays };
       }
       const label = confirmed.displays.find((d) => d.id === confirmed.displayId)?.label ?? confirmed.displayId;
-      notice = `Now showing ${label}.`;
+      say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
     }
   }
 
@@ -1549,14 +1564,14 @@
       }
       const updated = confirmed.displays.find((d) => d.id === confirmed.displayId);
       activeDrawer = null;
-      notice = updated
+      say(updated
         ? `The display is now ${updated.width}×${updated.height} at ${updated.scalePercent ?? config.scalePercent}%.`
-        : `The display is now ${config.width}×${config.height} at ${config.scalePercent}%.`;
+        : `The display is now ${config.width}×${config.height} at ${config.scalePercent}%.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
       displayError = error instanceof Error ? error.message : String(error);
       // The panel shows it; without the panel (Reset display) it is a notice.
-      tell('display', displayError);
+      tell('display', displayError, true);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         applyingDisplay = false;
@@ -1603,10 +1618,10 @@
         grant = { ...grant, activePresentationId: confirmedId };
       }
       const label = grant?.presentations.find((p) => p.id === confirmedId)?.label ?? confirmedId;
-      notice = `Now showing ${label}.`;
+      say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         switchingPresentation = false;
@@ -1732,7 +1747,7 @@
       });
       tell('files', `Downloading "${entry.name}"…`);
     } catch (error) {
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
     }
   }
 
@@ -1753,7 +1768,7 @@
       stream.acceptFileOffer(offer.transferId);
     } catch (error) {
       requestedDownloadIds.delete(offer.transferId);
-      notice = error instanceof Error ? error.message : String(error);
+      say(error instanceof Error ? error.message : String(error), true);
       return;
     }
     fileOffers = fileOffers.filter((item) => item.transferId !== offer.transferId);
@@ -1861,7 +1876,7 @@
         totalBytes: file.size,
         message: neutral(msg),
       });
-      tell('files', cancelled ? `"${displayName}" was cancelled.` : `Could not upload "${displayName}": ${neutral(msg)}`);
+      tell('files', cancelled ? `"${displayName}" was cancelled.` : `Could not upload "${displayName}": ${neutral(msg)}`, !cancelled);
       return true;
     } finally {
       mySignal?.removeEventListener('abort', onAttachmentAbort);
@@ -1882,9 +1897,7 @@
       hasWritableShare: sharedFolders.some((f) => !f.readOnly),
     });
     if (!activeStream || !destination.allowed || !isAttachmentCurrent(myId, mySignal)) {
-      notice = destination.allowed
-        ? 'You may not upload files here.'
-        : destination.reason;
+      say(destination.allowed ? 'You may not upload files here.' : destination.reason, true);
       return;
     }
     for (const file of files) {
@@ -1942,15 +1955,15 @@
       }
       return;
     }
-    notice = 'Asking for control…';
+    say('Asking for control…', true);
     const result = await activeStream.requestHandoff();
     if (!isAttachmentCurrent(myId, mySignal)) return;
     if (result.confirmed) {
-      notice = 'You’re in control.';
+      say('You’re in control.');
     } else if (result.rejected) {
-      notice = result.message || 'The PC refused to give you control.';
+      say(result.message || 'The PC refused to give you control.', true);
     } else {
-      notice = 'Asked for control. The PC has not answered yet.';
+      say('Asked for control. The PC has not answered yet.', true);
     }
   }
 
@@ -2584,7 +2597,7 @@
       {/if}
 
       {#if notice}
-        <div class="live-notice" role="status">
+        <div class="live-notice" role={noticeStays ? 'alert' : 'status'}>
           <span>{notice}</span>
           <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={() => (notice = '')} />
         </div>
@@ -2944,6 +2957,8 @@
       top: auto;
       bottom: 0;
       inset-inline: 0;
+      /* Its own height ends at the maximum, so the panel fills it and its content scrolls. */
+      align-items: stretch;
       width: 100%;
       max-height: min(72dvh, calc(100dvh - var(--work-bar-space, 0px) - var(--work-agent-space, 0px) - var(--space-4)));
     }

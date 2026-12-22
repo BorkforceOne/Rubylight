@@ -32,14 +32,14 @@ fn require_party_read(h: &Shared, client: &Client) -> Result<(), Failure> {
     if client.allows(VIEW) || client.allows(LAUNCH) || is_active_participant(h, client) {
         return Ok(());
     }
-    Err(permission_required("view"))
+    Err(permission_required("View streams"))
 }
 
 fn require_party_write(h: &Shared, client: &Client) -> Result<(), Failure> {
     if client.allows(LAUNCH) || is_active_participant(h, client) {
         return Ok(());
     }
-    Err(permission_required("launch"))
+    Err(permission_required("Launch apps"))
 }
 
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {

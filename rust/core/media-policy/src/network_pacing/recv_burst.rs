@@ -21,8 +21,9 @@ pub fn recv_burst_limit_bytes(recv_buf_kib: u32) -> Option<u64> {
 
 /// Whether nearly every ordinary picture of a stream would fit, so that bursts make its delivery
 /// steadier. Nearer the limits, pictures would alternate between the route's pace and the cap,
-/// which arrives less evenly than capping them all. An average picture, and what the stream
-/// sends in one [`RECV_BUF_DRAIN_WINDOW`], must each leave a fifth of their limit free.
+/// which arrives less evenly than capping them all. An average picture, and all the pictures that
+/// start within one [`RECV_BUF_DRAIN_WINDOW`], must each leave a quarter of their limit free.
+/// Whole pictures count, as in [`RecvBurst::admit`]: at 90 fps that is two, not 1.44.
 pub fn recv_burst_suits(recv_buf_kib: u32, needed_bps: u64, period: Duration) -> bool {
     let (Some(limit), Some(window)) = (
         recv_burst_limit_bytes(recv_buf_kib),
@@ -30,8 +31,9 @@ pub fn recv_burst_suits(recv_buf_kib: u32, needed_bps: u64, period: Duration) ->
     ) else {
         return false;
     };
-    let sent_in = |span: Duration| needed_bps as f64 / 8. * span.as_secs_f64();
-    sent_in(period) <= limit as f64 * 0.8 && sent_in(RECV_BUF_DRAIN_WINDOW) <= window as f64 * 0.8
+    let average = needed_bps as f64 / 8. * period.as_secs_f64();
+    let pictures = (RECV_BUF_DRAIN_WINDOW.as_secs_f64() / period.as_secs_f64()).ceil();
+    average <= limit as f64 * 0.75 && pictures * average <= window as f64 * 0.75
 }
 
 /// Decides, picture by picture, whether one may skip the small-buffer cap. No 16 ms carries more

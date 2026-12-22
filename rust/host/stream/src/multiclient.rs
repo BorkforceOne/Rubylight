@@ -892,6 +892,7 @@ impl DeviceGuests {
                 .waiting()
                 .map(|r| WaitingView {
                     id: r.id,
+                    device: r.device.clone(),
                     name: r.name.clone(),
                     seconds_left: APPROVAL_WAIT.saturating_sub(r.asked.elapsed()).as_secs(),
                 })

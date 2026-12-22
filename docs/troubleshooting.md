@@ -108,7 +108,7 @@ In the host log, `WebRTC offer's host candidate` and `guest offer's host candida
 
 The stream card shows the active encoder and warnings for the current session. Each warning also writes a `WARN` log line with its cause and a next step. Capture recovery and audio capture warnings clear when those paths recover. Dropped packets, frames and input, and audio device changes, stay on the card for 30 seconds after they last happened. A warning describes a fallback or limitation, not a measured latency penalty.
 
-![The stream card on Home with a warning that the game renders about 48 fps, below the 120 fps the stream can show.](media/showcase/console-source-rate.webp)
+![The stream card of a phone, with the warning that the game renders about 48 fps, below the 120 fps the stream can show.](media/showcase/console-source-rate.webp)
 
 - **Encoder failure:** AMF on Radeon and NVENC on NVIDIA are the only encoders for H.264, HEVC and AV1. If the GPU's encoder cannot start, the stream fails with its error in the log; there is no software encoder to fall back to. Check that error and the graphics driver.
 - **Graphics queue conversion or copies:** compute setup failed. A busy game can delay capture or conversion. Lower the game's GPU load or check the graphics driver.
@@ -352,14 +352,15 @@ If a Radeon setting is greyed out, its state says why: some need a one-time setu
 
 **Help → Log analysis** reads the newest part of the host log on the host itself and explains the encoder, capture, network and driver failures it recognises, each with how often and when it last happened and a link to its section here. It sends nothing anywhere.
 
-Use **Advanced → Logs → Download log** for the host log, or **Download support bundle** (on **Help** and **Logs**) for a ZIP with the logs and configuration diagnostics. The bundle replaces IP and MAC addresses, user names and folders, the PC's, devices' and games' names and secrets with marks such as `[lan-ip]`, `[user]` and `[device-1]`, and keeps error codes, GPU, driver, codec and timings. The newest crash memory dump comes only when you turn on **Include the crash memory dump**: a memory dump holds whatever Rubylight had in memory, which can't be redacted, so share it only with someone you trust. Review the contents before posting them publicly.
+Use **Advanced → Logs → Download log** for the host log, or **Download support bundle** (on **Help** and **Logs**) for a ZIP with the host, service and setup logs and configuration diagnostics. The bundle replaces IP and MAC addresses, user names and folders, the PC's, devices' and games' names and secrets with marks such as `[lan-ip]`, `[user]` and `[device-1]`, and keeps error codes, GPU, driver, codec and timings. The newest crash memory dump comes only when you turn on **Include the crash memory dump**: a memory dump holds whatever Rubylight had in memory, which can't be redacted, so share it only with someone you trust. Review the contents before posting them publicly.
 
 | File | Default location |
 | --- | --- |
 | Installed host log | `%PROGRAMDATA%\Butterpollo\config\logs\butterpollo.log` |
 | Installed service log | `%PROGRAMDATA%\Butterpollo\config\logs\service.log` |
 | Portable host log | `config\logs\butterpollo.log` beside `butterpollo.exe` when that `config` folder exists; otherwise `%LOCALAPPDATA%\ButterpolloRust\config\logs\butterpollo.log` |
-| Setup log | `%TEMP%\butterpollo-setup-<timestamp>.log` |
+| Setup log | `%TEMP%\butterpollo-setup-<timestamp>.log`; the last two runs are also in `%PROGRAMDATA%\Butterpollo\config\logs` as `setup.log` and `setup.log.1` |
+| Driver repair log | `%PROGRAMDATA%\Butterpollo\config\logs\driver-repair.log` |
 
 A custom `--config-dir` changes the profile location; `log_path` can override the host log path. The support-bundle download is named `butterpollo-support.zip`.
 

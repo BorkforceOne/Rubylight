@@ -206,10 +206,9 @@ fn end_session_waits_for_the_stream_worker_to_release_its_resources() {
     // The deadline only reports the session idle; it removes nothing. So an
     // empty map well before it means End session waited for the worker.
     let wait = Duration::from_secs(30);
-    TEARDOWN_WAIT_OVERRIDE.set(Some(wait));
+    *setup.host().teardown_wait.lock().unwrap() = Some(wait);
     let started = Instant::now();
     assert_eq!(setup.host().end_session(None), Ok(Outcome::Done));
-    TEARDOWN_WAIT_OVERRIDE.set(None);
     assert!(setup.host().sessions.lock().unwrap().active.is_empty());
     assert!(started.elapsed() < wait, "it did not wait for nothing");
     worker.join().unwrap();
