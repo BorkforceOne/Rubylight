@@ -37,7 +37,7 @@
     flex-wrap: wrap;
     padding: var(--space-4);
     border-radius: var(--radius-lg);
-    background: var(--accent-soft);
+    background: var(--sunken);
     animation: arrive var(--duration-slow) var(--ease-enter);
   }
   /* A device arrives: its request slides into place once. */

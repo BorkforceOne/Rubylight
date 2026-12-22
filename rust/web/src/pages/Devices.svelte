@@ -397,6 +397,8 @@
 
 <style>
   .devices-heading {
+    /* As tall with its button as without, so the title keeps its place. */
+    min-height: var(--control-height);
     display: flex;
     align-items: center;
     justify-content: space-between;

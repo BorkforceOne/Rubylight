@@ -535,6 +535,14 @@
   .selectbar .select {
     width: auto;
   }
+  /* It stays on screen while games are picked, so a phone gets two rows of it and no more:
+     the filter above and Select all pick a launcher's games there. */
+  @container (max-width: 520px) {
+    .selectbar { padding: var(--space-2) var(--space-3); }
+    .selectbar .select { display: none; }
+    .selectbar .push { width: 100%; }
+    .selectbar .push > :global(.button:first-child) { flex: 1; }
+  }
   .picked-count {
     font-weight: var(--weight-semibold);
     margin-inline-end: var(--space-2);

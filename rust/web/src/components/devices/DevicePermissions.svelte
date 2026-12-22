@@ -16,7 +16,7 @@
   }
 </script>
 
-<div class="groups">
+<div class="permissions"><div class="groups">
   {#each PERMISSION_GROUPS as group (group.name)}
     <fieldset>
       <legend>{group.name}</legend>
@@ -68,9 +68,12 @@
       {/if}
     </fieldset>
   {/each}
-</div>
+</div></div>
 
 <style>
+  .permissions {
+    container-type: inline-size;
+  }
   .note {
     font-size: var(--text-xs);
     color: var(--muted);
@@ -78,9 +81,26 @@
   }
   .groups {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4) var(--space-5);
     margin-block-start: var(--space-3);
+  }
+  /* The last group has the sentences, so it gets the room. */
+  @container (min-width: 440px) {
+    .groups {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    fieldset:last-child {
+      grid-column: 1 / -1;
+    }
+  }
+  @container (min-width: 640px) {
+    .groups {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+    }
+    fieldset:last-child {
+      grid-column: auto;
+    }
   }
   /* A named group of ticks, not another box inside the device's row. */
   fieldset {

@@ -368,7 +368,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: 0 var(--space-3);
     min-width: 0;
   }
   .edit .select,
@@ -394,20 +394,20 @@
   }
   .reset {
     min-height: var(--control-height);
-    padding: 0 var(--space-3);
-    border: 1px solid transparent;
-    border-radius: var(--radius);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
     background: none;
     color: var(--ink-2);
     font-size: var(--text-sm);
     font-weight: var(--weight-medium);
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color var(--duration-fast) var(--ease-standard);
   }
   .reset:hover {
-    background: var(--sunken);
     color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .error {
     color: var(--danger);

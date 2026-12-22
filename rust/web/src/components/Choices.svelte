@@ -73,8 +73,9 @@
     position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
+    align-content: start;
     align-items: start;
-    gap: var(--space-3);
+    gap: var(--space-1) var(--space-3);
     padding: var(--space-4);
     border-radius: var(--radius-lg);
     background: var(--sunken);
@@ -84,6 +85,7 @@
       background-color var(--duration-fast) var(--ease-standard);
   }
   .plain { grid-template-columns: minmax(0, 1fr) auto; }
+  .choice-set { container-type: inline-size; }
   .choice:hover { background: var(--control); }
   .choice.on { background: var(--control); box-shadow: var(--ring-selected); }
   .choice:has(input:disabled) { background: var(--sunken); cursor: default; }
@@ -93,12 +95,22 @@
   .choice:has(input:focus-visible) { outline: var(--focus-width) solid var(--focus); outline-offset: var(--focus-offset); }
   .well { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius); background: var(--control); color: var(--ink-2); }
   .on .well { background: var(--control-hover); color: var(--ink); }
-  .text { display: grid; gap: var(--space-1); min-width: 0; }
-  .label { font-weight: var(--weight-semibold); }
+  /* The name shares its line with the tick; the sentence has the whole width under both. */
+  .text { display: contents; }
+  .well { grid-row: 1 / span 2; }
+  .hint { grid-column: 2 / -1; grid-row: 2; min-width: 0; }
+  .plain .hint { grid-column: 1 / -1; }
+  .label { min-width: 0; font-weight: var(--weight-semibold); }
   .tag { color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-medium); margin-inline-start: var(--space-1); }
   .hint { color: var(--ink-2); font-size: var(--text-sm); line-height: var(--leading-snug); }
-  .tick { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--field); color: transparent; }
-  .on .tick { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  .tick { grid-row: 1; grid-column: -2; display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--field); color: transparent; }
+  /* Chosen is ink, like every selection: ruby stays with the action and what is switched on. */
+  .on .tick { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+  @container (max-width: 340px) {
+    .choice { align-items: center; }
+    .well { grid-row: 1; }
+    .hint { grid-column: 1 / -1; margin-block-start: var(--space-1); }
+  }
   @media (forced-colors: active) {
     .choice.on { outline: 2px solid Highlight; }
   }

@@ -428,12 +428,8 @@
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
-    max-width: 420px;
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
-    border-radius: var(--radius);
-    background: var(--sunken);
   }
-  .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; overflow-wrap: anywhere; }
   .host-address bdi { font-weight: var(--weight-semibold); }
   .host-address .num { color: var(--ink-2); }
   .copy { display: inline-flex; flex: none; align-items: center; }
@@ -447,7 +443,7 @@
   .waiting strong { font-weight: var(--weight-semibold); }
   .waiting p { color: var(--ink-2); max-width: 46ch; }
   .waiting > :global(.button) { margin-top: var(--space-2); }
-  .more { display: grid; margin-block-start: var(--space-5); border-top: 1px solid var(--line); font-size: var(--text-sm); }
+  .more { display: grid; margin-block: var(--space-5) calc(-1 * var(--space-2)); border-top: 1px solid var(--line); font-size: var(--text-sm); }
   .more > * + * { border-top: 1px solid var(--line); }
   .more > p { padding-block: var(--space-3); }
   .access summary {
@@ -457,6 +453,7 @@
     gap: var(--space-2);
     color: var(--ink-2);
   }
+  .access summary::after { margin-inline-start: 0; }
   .access summary strong { color: var(--ink); font-weight: var(--weight-semibold); }
   .access[open],
   .alternatives[open] { padding-block-end: var(--space-4); }
@@ -468,7 +465,6 @@
     .ways { grid-template-columns: minmax(0, 1fr); }
     .words :global(.cinema) { gap: var(--space-4); }
     .qr-way { justify-items: center; }
-    .host-address { max-width: none; }
     .welcome { justify-content: flex-start; }
     .methods {
       display: grid;

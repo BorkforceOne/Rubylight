@@ -41,8 +41,14 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-lg);
-    background: var(--accent-soft);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow-raised);
     overflow-wrap: anywhere;
+  }
+  /* Someone is waiting: the mark is ruby, the words and the surface stay calm. */
+  .banner > :global(svg) {
+    flex: none;
+    color: var(--accent-text);
   }
   .text {
     display: grid;
