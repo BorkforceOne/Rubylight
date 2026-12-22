@@ -11,7 +11,7 @@ use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use butterpollo_config::config::{Config, FOLDED_KEYS, RENAMED_KEYS};
 use rubylight_native_api::mcp_ipc::{
@@ -1035,6 +1035,7 @@ impl HostMcpDispatcher {
             if !matches!(cur_state, AgentState::AwaitingApproval | AgentState::Active) {
                 return guard.approve_session(now_ms);
             }
+            guard.note_approval_started(now_ms);
             (
                 guard.config().prefer_spectator_virtual_display,
                 leases.spectator_lease.clone(),
@@ -1134,6 +1135,8 @@ impl HostMcpDispatcher {
             armed: true,
         };
 
+        // The display takes seconds, and the session only starts once it is there.
+        let clicked = Instant::now();
         let (lease_info, snap) = self.backend.request_spectator_display_lease()?;
         let lease_token = snap.as_ref().map(|s| s.lease_token).unwrap_or(0);
         let verified = self.acquisition_is_verified(&lease_info, snap.as_ref());
@@ -1150,6 +1153,7 @@ impl HostMcpDispatcher {
         }
 
         let monitor_healthy = self.backend.physical_input_monitor_healthy();
+        let now_ms = now_ms.saturating_add(clicked.elapsed().as_millis() as u64);
         let commit_result = {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
@@ -4786,6 +4790,59 @@ mod tests {
         // So does movement once the hand should have come to rest.
         let dispatcher = approved();
         assert!(dispatcher.note_human_motion(2_200).is_some());
+    }
+
+    #[test]
+    fn an_approval_settles_from_when_its_display_is_there() {
+        for pressed in [false, true] {
+            let backend = FakeBackend::new();
+            backend.state().spectator_supported = true;
+            let dispatcher =
+                HostMcpDispatcher::new(enabled_spectator_cfg(true, 10), backend.clone(), false);
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, None), 100)
+                    .ok
+            );
+            // Longer than an approval settles.
+            backend.state().on_request_spectator = Some(Box::new(|| {
+                std::thread::sleep(std::time::Duration::from_millis(2_100));
+            }));
+            assert_eq!(dispatcher.approve_local(200).unwrap(), AgentState::Active);
+            if pressed {
+                assert!(dispatcher.note_human_input(2_400).is_some());
+            } else {
+                assert!(dispatcher.note_human_motion(2_400).is_none());
+                assert_eq!(dispatcher.hud_snapshot(2_400).state, AgentState::Active);
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_does_not_expire_while_its_approval_makes_the_display() {
+        use rubylight_native_api::mcp_ipc::APPROVAL_REQUEST_TIMEOUT_MS;
+        let backend = FakeBackend::new();
+        backend.state().spectator_supported = true;
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            enabled_spectator_cfg(true, 10),
+            backend.clone(),
+            false,
+        ));
+        assert!(
+            dispatcher
+                .handle_request(request_control_req(1, None), 100)
+                .ok
+        );
+        let clicked = 100 + APPROVAL_REQUEST_TIMEOUT_MS - 1;
+        let id = dispatcher.pending_request_id(clicked).unwrap();
+        let watchdog = Arc::clone(&dispatcher);
+        backend.state().on_request_spectator = Some(Box::new(move || {
+            let _ = watchdog.sweep_watchdog(clicked + 3_000);
+        }));
+        assert_eq!(
+            dispatcher.approve_local_for_request(&id, clicked),
+            Ok(AgentState::Active)
+        );
     }
 
     #[test]
