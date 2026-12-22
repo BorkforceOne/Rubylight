@@ -74,7 +74,7 @@ Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. W
 ## Behaviour
 
 - Everything that loads has a loading line or skeleton, an error with Retry (`LoadState`) and an empty state.
-- Everything works with the keyboard, with a visible ring. Lists that act as one control use `rovingIndex` from `lib/design/keys.ts`. Icon-only buttons carry their words for screen readers and as a tooltip.
+- Everything works with the keyboard, with a visible ring. A button that goes away with what it did hands the focus on: `use:returnFocus` from `lib/design/keys.ts`. Icon-only buttons carry their words for screen readers and as a tooltip.
 - A disabled control says why.
 
 ## Screenshots

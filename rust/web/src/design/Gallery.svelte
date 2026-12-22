@@ -3,7 +3,6 @@
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
   import Button from '../components/Button.svelte';
-  import Card from '../components/Card.svelte';
   import Dialog from '../components/Dialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Field from '../components/Field.svelte';
@@ -13,7 +12,6 @@
   import Skeleton from '../components/Skeleton.svelte';
   import StatusPill, { statusLabels, type Status } from '../components/StatusPill.svelte';
   import Table from '../components/Table.svelte';
-  import Tabs from '../components/Tabs.svelte';
   import Toggle from '../components/Toggle.svelte';
   import DisplayTopologyCanvas from '../components/devices/DisplayTopologyCanvas.svelte';
   import OverrideCascadeCards from '../components/library/OverrideCascadeCards.svelte';
@@ -29,14 +27,13 @@
   let pairing = $state(true);
   let wake = $state(false);
   let dialogOpen = $state(false);
-  let tab = $state('video');
 
   const swatches = ['bg', 'panel', 'panel-raised', 'sunken', 'field', 'ink', 'ink-2', 'muted', 'line', 'line-strong',
     'accent', 'accent-strong', 'accent-text', 'accent-soft', 'accent-line', 'focus',
-    'ok', 'ok-soft', 'ok-line', 'warn', 'warn-soft', 'warn-line', 'danger', 'danger-soft', 'danger-line'];
+    'ok', 'ok-soft', 'warn', 'warn-soft', 'warn-line', 'danger', 'danger-soft', 'danger-line'];
   const media = ['media-bg', 'media-panel', 'media-panel-raised', 'media-line', 'media-ink', 'media-ink-2', 'media-idle',
     'media-ok', 'media-warn', 'media-danger', 'media-accent', 'media-focus', 'media-viz-1', 'media-viz-2', 'media-viz-3', 'media-viz-4'];
-  /** Fixtures for the display map and the override cascade: a desk with three displays, a TV with a game profile. */
+  /** Fixtures for the display map and the stream settings: a desk with three displays, a TV with a game profile. */
   const displays = [
     { device_id: 'a', display_name: 'DISPLAY1', friendly_name: 'Studio display', hdr_supported: true, hdr_enabled: true, primary: true, x: 0, y: 0, width: 3840, height: 2160, refresh: 144, scale: 150, virtual: false },
     { device_id: 'b', display_name: 'DISPLAY2', friendly_name: 'Side display', hdr_supported: false, hdr_enabled: false, primary: false, x: -1200, y: -220, width: 1200, height: 1920, refresh: 60, scale: 100, virtual: false },
@@ -157,14 +154,8 @@
     </div>
   </Panel>
 
-  <Panel title="Tabs, dialog and table">
+  <Panel title="Dialog and table">
     <div class="stack">
-      <Tabs label="Stream settings" bind:selected={tab} tabs={[
-        { id: 'video', label: 'Video' }, { id: 'audio', label: 'Audio', badge: 2 },
-        { id: 'input', label: 'Input' }, { id: 'usb', label: 'USB', disabled: true },
-      ]}>
-        {#snippet panel(id)}<p class="muted">The {id} panel. Arrow keys move between tabs.</p>{/snippet}
-      </Tabs>
       <div><Button onclick={() => (dialogOpen = true)}>Open dialog</Button></div>
       <Table caption="Connected devices">
         <thead><tr><th>Device</th><th>State</th><th class="numeric">Bitrate</th></tr></thead>
@@ -176,26 +167,18 @@
     </div>
   </Panel>
 
-  <Panel title="Cards, empty and loading">
-    <div class="cards">
-      <Card href="#devices" label="Pixel 9 settings">
-        <div class="row between"><h3>Pixel 9</h3><StatusPill status="streaming" /></div>
-        <p class="muted">2400 x 1080 at 120 Hz</p>
-        {#snippet footer()}<Badge>Files</Badge><Badge>Clipboard</Badge>{/snippet}
-      </Card>
-      <Card selected>
-        <div class="row between"><h3>Living room TV</h3><StatusPill status="offline" /></div>
-        <p class="muted">Last seen yesterday</p>
-      </Card>
-      <Card><Skeleton label="Loading device" lines={3} /></Card>
-      <Card padding="none"><EmptyState icon="devices" title="No devices yet">Pair a phone, TV or PC to stream to it.</EmptyState></Card>
+  <Panel title="Empty and loading">
+    <div class="samples">
+      <EmptyState icon="devices" title="No devices yet">Pair a phone, TV or PC to stream to it.</EmptyState>
+      <Skeleton label="Loading device" lines={3} />
     </div>
   </Panel>
+
   <Panel title="Display map: read-only, drawn as Windows arranges the displays">
     <DisplayTopologyCanvas {displays} target="c" />
   </Panel>
 
-  <Panel title="Override cascade: who decides a stream setting">
+  <Panel title="Stream settings a game or a device sets for itself">
     <OverrideCascadeCards
       id="gallery-cascade"
       groups={[{ id: 'stream', title: 'Stream and codec', keys: ['max_bitrate', 'fec_percentage', 'dd_hdr_option', 'hevc_mode'] }]}
@@ -314,12 +297,10 @@
   .tight {
     gap: 0;
   }
-  .cards {
+  .samples {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    align-items: center;
     gap: var(--space-4);
-  }
-  .between {
-    justify-content: space-between;
   }
 </style>

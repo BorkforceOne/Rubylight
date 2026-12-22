@@ -24,23 +24,6 @@ async function gallery(t, options = {}) {
   return page;
 }
 
-test('tabs move with the arrow keys, skip disabled tabs and keep one tab stop', async t => {
-  const page = await gallery(t);
-  const list = page.getByRole('tablist', { name: 'Stream settings' });
-  await list.getByRole('tab', { name: 'Video' }).focus();
-  await page.keyboard.press('ArrowRight');
-  const audio = list.getByRole('tab', { name: /Audio/ });
-  assert.equal(await audio.getAttribute('aria-selected'), 'true');
-  assert.equal(await audio.evaluate(node => node === document.activeElement), true);
-  await page.getByText('The audio panel.', { exact: false }).waitFor();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await list.getByRole('tab', { name: 'Video' }).getAttribute('aria-selected'), 'true', 'USB is disabled');
-  await page.keyboard.press('End');
-  assert.equal(await list.getByRole('tab', { name: 'Input' }).getAttribute('aria-selected'), 'true');
-  assert.equal(await list.locator('[tabindex="0"]').count(), 1);
-});
-
 test('a dialog takes focus, closes on Escape and gives focus back', async t => {
   const page = await gallery(t);
   const opener = page.getByRole('button', { name: 'Open dialog' });
