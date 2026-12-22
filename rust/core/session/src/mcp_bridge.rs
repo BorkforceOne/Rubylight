@@ -1611,6 +1611,16 @@ impl HostMcpDispatcher {
         Ok(exec_guard)
     }
 
+    /// The clipboard belongs to no display, so only the human's epoch guards it. Called
+    /// under the guard's lock, which authorized the action.
+    fn clipboard_guard(&self) -> ExecutionGuard {
+        ExecutionGuard::new(
+            None,
+            self.human_epoch(),
+            Some(Arc::clone(&self.human_epoch)),
+        )
+    }
+
     fn dispatch_op(
         &self,
         conn_id: Option<u64>,
@@ -1711,7 +1721,7 @@ impl HostMcpDispatcher {
                 Ok(McpResult::Ack { detail: None })
             }
             McpOp::ClipboardGet => {
-                {
+                let exec_guard = {
                     let mut guard = self.lock_guard();
                     let mut leases = self.lock_leases();
                     ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
@@ -1720,13 +1730,18 @@ impl HostMcpDispatcher {
                         "clipboard_get",
                         &redact_clipboard_summary(0),
                     )?;
-                }
+                    self.clipboard_guard()
+                };
                 self.require_physical_input_monitor_healthy(now_ms)?;
+                exec_guard.check_human_epoch()?;
                 let text = self.backend.clipboard_get()?.unwrap_or_default();
+                // Another program can hold the clipboard for a while: what is read after
+                // the human ended the session stays here.
+                exec_guard.check_human_epoch()?;
                 Ok(McpResult::Clipboard { text })
             }
             McpOp::ClipboardSet { text } => {
-                {
+                let exec_guard = {
                     let mut guard = self.lock_guard();
                     let mut leases = self.lock_leases();
                     ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
@@ -1735,8 +1750,10 @@ impl HostMcpDispatcher {
                         "clipboard_set",
                         &redact_clipboard_summary(text.len()),
                     )?;
-                }
+                    self.clipboard_guard()
+                };
                 self.require_physical_input_monitor_healthy(now_ms)?;
+                exec_guard.check_human_epoch()?;
                 self.backend.clipboard_set(&text)?;
                 Ok(McpResult::Ack { detail: None })
             }
@@ -3972,6 +3989,7 @@ mod tests {
         on_before_mouse: Option<GuardCheckHook>,
         on_before_text: Option<GuardCheckHook>,
         on_before_hotkey: Option<GuardCheckHook>,
+        on_clipboard_get: Option<Box<dyn FnOnce() + Send>>,
     }
 
     impl Default for FakeBackendState {
@@ -4007,6 +4025,7 @@ mod tests {
                 on_before_mouse: None,
                 on_before_text: None,
                 on_before_hotkey: None,
+                on_clipboard_get: None,
             }
         }
     }
@@ -4266,6 +4285,10 @@ mod tests {
         }
 
         fn clipboard_get(&self) -> Result<Option<String>, McpIpcError> {
+            let hook = self.state().on_clipboard_get.take();
+            if let Some(hook) = hook {
+                hook();
+            }
             Ok(self.state().clipboard.clone())
         }
 
@@ -4688,6 +4711,36 @@ mod tests {
         assert_eq!(typed.error.unwrap().code, McpErrorCode::Preempted);
         assert!(backend.state().injected_text.is_empty());
         assert_eq!(dispatcher.hud_snapshot(120).state, AgentState::Idle);
+    }
+
+    #[test]
+    fn clipboard_text_read_while_the_human_denies_is_not_returned() {
+        let backend = FakeBackend::new();
+        let dispatcher = Arc::new(HostMcpDispatcher::new(
+            enabled_cfg(false, 10),
+            backend.clone(),
+            false,
+        ));
+        assert!(
+            dispatcher
+                .handle_request(request_control_req(1, None), 100)
+                .ok
+        );
+        backend.state().clipboard = Some("private".to_owned());
+        let read = |id| {
+            dispatcher.handle_request(
+                req(id, McpProfile::ComputerUse, McpOp::ClipboardGet),
+                100 + id,
+            )
+        };
+        assert!(read(2).ok);
+        let human = Arc::clone(&dispatcher);
+        backend.state().on_clipboard_get = Some(Box::new(move || {
+            let _ = human.deny_local(103);
+        }));
+        let denied = read(3);
+        assert!(denied.result.is_none());
+        assert_eq!(denied.error.unwrap().code, McpErrorCode::Preempted);
     }
 
     #[test]
