@@ -17,7 +17,7 @@ pub enum Mode {
     Nucleus,
 }
 
-pub const UNAVAILABLE: &str = "Workstation background games are unavailable in this build. Rubylight cannot verify separate game audio and controllers in an isolated Windows session. For supported games, select Co-op helper on the PC in Settings › Games › Play together › Background game mode and save.";
+pub const UNAVAILABLE: &str = "Games can’t run in the background with Workstation yet, because Rubylight can’t keep their audio and controllers separate. To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console. For supported games, select Co-op helper there in Settings › Games › Play together › Background game mode and save.";
 pub const INVALID: &str = "Choose Workstation or Co-op helper in Settings › Games › Play together › Background game mode.";
 
 pub fn parse(text: &str) -> Result<Mode, String> {
@@ -81,7 +81,7 @@ mod tests {
             let blocked = Decision::for_setting(value, false);
             assert_eq!(blocked.mode, Some(Mode::Workstation));
             assert_eq!(blocked.reason, UNAVAILABLE);
-            assert!(blocked.reason.contains("unavailable in this build"));
+            assert!(blocked.reason.contains("turn off Stream in the background"));
             assert!(blocked.reason.contains("audio and controllers"));
             assert!(blocked.reason.contains("select Co-op helper"));
             assert!(blocked.reason.contains("Background game mode and save"));
