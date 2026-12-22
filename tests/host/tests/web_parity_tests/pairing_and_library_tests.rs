@@ -300,6 +300,50 @@ async fn browse_and_app_icon_routes_return_the_local_library_assets() {
 }
 
 #[tokio::test]
+async fn the_hdr_card_saves_only_the_games_own_settings_and_undo_takes_them_back() {
+    let f = Fixture::new();
+    for app in [
+        json!({"name": "ELDEN RING", "uuid": "elden", "steam-id": "1245620",
+            "display-output": "{tv}", "virtual-display-mode": "disabled"}),
+        json!({"name": "Dota 2", "uuid": "dota", "steam-id": "570"}),
+    ] {
+        value(request(&f, "POST", "/api/apps", app).await, StatusCode::OK).await;
+    }
+    let post = |uuid: &str, action: &str| {
+        request(
+            &f,
+            "POST",
+            "/api/apps/hdr-display",
+            json!({"uuid": uuid, "action": action}),
+        )
+    };
+    let saved = |uuid: &str| {
+        let apps = f.host.apps.read().unwrap();
+        let app = apps.iter().find(|app| app.extra["uuid"] == uuid).unwrap();
+        app.extra.clone()
+    };
+    let dota = saved("dota");
+    // An unknown action or game, and a game that asks Windows for HDR.
+    for (uuid, action) in [("elden", "on"), ("gone", "undo"), ("dota", "hdr10")] {
+        value(post(uuid, action).await, StatusCode::BAD_REQUEST).await;
+    }
+    assert_eq!(saved("dota"), dota);
+    value(post("elden", "hdr10").await, StatusCode::OK).await;
+    assert_eq!(
+        saved("elden")["config-overrides"],
+        json!({"hdr_picture": "hdr10"})
+    );
+    assert_eq!(saved("elden")["display-output"], "{tv}");
+    value(post("elden", "windows").await, StatusCode::OK).await;
+    assert!(!saved("elden").contains_key("config-overrides"));
+    value(post("elden", "hdr10").await, StatusCode::OK).await;
+    value(post("elden", "undo").await, StatusCode::OK).await;
+    for key in ["config-overrides", "display-output", "virtual-display-mode"] {
+        assert!(!saved("elden").contains_key(key), "{key}");
+    }
+}
+
+#[tokio::test]
 async fn library_restore_takes_chosen_or_all_removed_games_and_refuses_a_bad_list() {
     let f = Fixture::new();
     butterpollo_stream::steam::update_library(&f.host, |_, document| {

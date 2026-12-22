@@ -34,8 +34,8 @@ pub struct Game {
     title: Option<&'static str>,
 }
 
-/// Reported by players, several with the calls traced; `docs/designs/41-hdr-picture.md` has the
-/// sources. A game that asks Windows does not belong here.
+/// Reported by players (sources in `docs/designs/41-hdr-picture.md`). A game that asks Windows
+/// does not belong here.
 pub const GAMES: &[Game] = &[
     game(1_245_620, Some("eldenring.exe"), Some("eldenring")),
     game(814_380, Some("sekiro.exe"), Some("sekiroshadowsdietwice")),
