@@ -31,6 +31,8 @@ pub(crate) const CAPTURE_CHANGED: &str = "This capture or wait is no longer vali
 pub const CAPTURE_REQUEST_TIMEOUT: Duration = Duration::from_millis(DEFAULT_CAPTURE_DEADLINE_MS);
 /// Timeout for control, input, clipboard, and diagnostic IPC round-trips.
 pub const CONTROL_REQUEST_TIMEOUT: Duration = Duration::from_millis(DEFAULT_CONTROL_DEADLINE_MS);
+/// AI troubleshooting reads the log's end and may list the graphics cards.
+const ASSIST_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Target bridge selection mode for `--target`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -720,6 +722,7 @@ impl McpIpcClient {
     ) -> Result<(McpResult, Value, u64), IpcError> {
         let timeout = match op {
             McpOp::ScreenCapture { .. } => CAPTURE_REQUEST_TIMEOUT,
+            McpOp::Assist { .. } => ASSIST_REQUEST_TIMEOUT,
             _ => CONTROL_REQUEST_TIMEOUT,
         };
 
