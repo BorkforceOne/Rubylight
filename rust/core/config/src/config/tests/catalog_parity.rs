@@ -38,6 +38,8 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert_eq!(c.game_exit_grace_secs(), 5);
     assert_eq!(c.privacy_curtain_mode(), PrivacyCurtainMode::Off);
     assert!(!c.steam_big_picture());
+    assert!(c.steam_account_return());
+    assert_eq!(c.get("steam_account", ""), "");
 }
 
 #[test]
@@ -91,7 +93,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 294);
+    assert_eq!(toml_keys.len(), 296);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
