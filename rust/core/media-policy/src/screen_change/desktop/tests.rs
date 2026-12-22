@@ -238,6 +238,25 @@ fn windows_doing_something_else_is_noticed_and_put_back() {
 }
 
 #[test]
+fn a_monitor_that_arrives_meanwhile_does_not_spoil_the_way_back() {
+    let mut fake = windows();
+    let change = ready(&mut fake);
+    fake.on_set = Some(|now, size| {
+        (now.display.size, now.active) = (size, size);
+        now.others = vec![placed("tv", 9000, 0, COVER)];
+    });
+    assert_eq!(apply(&mut fake, &change), Err(Reason::Drift));
+    assert_eq!(restore(&mut fake, &change), Ok(()));
+    assert_eq!(fake.shown().display, change.from.display);
+    assert_eq!(fake.shown().others.len(), 1, "it stays on");
+    assert_eq!(fake.journal, Some((false, COVER)));
+    // Only the monitor came: the display is as it was, and is not set again.
+    let sets = fake.count("set");
+    assert_eq!(restore(&mut fake, &change), Ok(()));
+    assert_eq!(fake.count("set"), sets);
+}
+
+#[test]
 fn a_display_somebody_else_changed_is_left_to_them() {
     let mut fake = windows();
     let change = ready(&mut fake);

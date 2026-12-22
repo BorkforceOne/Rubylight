@@ -419,12 +419,10 @@ impl Fixture {
                 *out = initial;
             }
         }
-        let foldable = self
-            .foldable
-            .lock()
-            .unwrap()
-            .clone()
-            .filter(|_| crate::display_session::launch_offers_screens(h, &s.launch, &config));
+        // Asked first: the answer looks at `foldable` too.
+        let foldable = crate::display_session::launch_offers_screens(h, &s.launch, &config)
+            .then(|| self.foldable.lock().unwrap().clone())
+            .flatten();
         let _screens = foldable.as_ref().map(|display| display.follow(s));
         while !h.stop.load(Ordering::Acquire) && !s.stopping() {
             if let Some(display) = &foldable {

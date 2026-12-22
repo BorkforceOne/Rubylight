@@ -197,12 +197,6 @@ impl ScreenChanges {
         });
     }
 
-    /// Whether the stream negotiated screen changes. The display then follows only them, not
-    /// the picture's shape.
-    pub fn is_open(&self) -> bool {
-        self.lock().is_some()
-    }
-
     /// No further change on this stream: requests are answered with `reason`. A change that is
     /// running goes back.
     pub fn close(&self, reason: Reason) {

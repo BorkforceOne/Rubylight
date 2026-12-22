@@ -680,8 +680,6 @@ impl SessionThread<'_> {
                     tracing::warn!(client = %self.s.launch.client.name, error = %format!("{error:#}"), "co-op window resize refused");
                 }
             }
-            // A foldable's display follows its screens instead, not the picture's shape.
-            None if self.s.screen_changes.is_open() => {}
             None => prepared.follow_shape(size),
         }
     }

@@ -34,7 +34,6 @@ fn answers(changes: &ScreenChanges) -> Vec<(u32, Reason)> {
 fn a_stream_that_did_not_ask_takes_nothing_and_says_nothing() {
     let changes = ScreenChanges::default();
     let now = Instant::now();
-    assert!(!changes.is_open());
     assert!(!changes.on_payload(now, &select(1, Panel::B, INNER)));
     changes.picture(INNER, true);
     changes.submitted(INNER);

@@ -50,6 +50,8 @@ struct Faults {
     never_parks: bool,
     /// Somebody changed the display since it was checked.
     touched: Option<Reason>,
+    /// The user looks at another monitor from the mode change on.
+    elsewhere: bool,
 }
 
 struct Rig {
@@ -128,7 +130,8 @@ impl Rig {
                     }
                     let desktop = *windows.lock().unwrap();
                     // Back on the earlier size, pictures come again.
-                    if changes.awaits_keyframe() && !(faults.no_picture && desktop == INNER) {
+                    let hidden = faults.elsewhere || faults.no_picture && desktop == INNER;
+                    if changes.awaits_keyframe() && !hidden {
                         changes.submitted(desktop);
                         if !(faults.no_keyframe && desktop == INNER) {
                             changes.keyframe();
@@ -241,6 +244,9 @@ impl Display for FakeDisplay {
     fn is_ours(&mut self) -> Result<(), Reason> {
         self.asked += 1;
         self.step("ours", Step::Ours(self.asked));
+        if self.faults.elsewhere && self.count("apply") > 0 {
+            return Err(Reason::Ineligible);
+        }
         Ok(())
     }
     fn untouched(&mut self, _: &Change) -> Result<(), Reason> {
@@ -478,6 +484,13 @@ fn every_failure_leaves_the_stream_on_the_earlier_screen() {
                 ..Default::default()
             },
             Reason::Drift,
+        ),
+        (
+            Faults {
+                elsewhere: true,
+                ..Default::default()
+            },
+            Reason::Ineligible,
         ),
     ];
     for (faults, reason) in cases {

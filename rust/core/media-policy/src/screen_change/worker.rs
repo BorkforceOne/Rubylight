@@ -21,7 +21,8 @@ pub trait Display {
     /// Reserves the display for this change and checks it. On an error, and when it already
     /// has the size, nothing stays reserved.
     fn prepare(&mut self, to: Size) -> Result<Prepared, Reason>;
-    /// Still this stream's own, with nobody asking to join.
+    /// Still this stream's own, with nobody asking to join. `Ineligible` when the stream shows
+    /// something else in its place.
     fn is_ours(&mut self) -> Result<(), Reason>;
     /// Nobody changed the display since `prepare` ([`super::desktop::untouched`]).
     fn untouched(&mut self, change: &Change) -> Result<(), Reason>;
@@ -162,7 +163,8 @@ fn go_back(
         && match changes.wait_picture(Instant::now() + PICTURE_BUDGET, true, || display.waiting()) {
             // Without a stream there is no picture. What Windows shows has to do.
             Ok(()) | Err(Unproven::StreamEnded) => true,
-            Err(_) => false,
+            // Nor does one of this display come when another one is shown in its place.
+            Err(_) => display.is_ours() == Err(Reason::Ineligible),
         };
     display.resume_input();
     tracing::warn!(?reason, proven, ?from, to = ?change.to, took_ms = started.elapsed().as_millis() as u64, "screen change: the display went back");

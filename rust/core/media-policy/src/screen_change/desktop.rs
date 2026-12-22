@@ -131,7 +131,18 @@ pub fn apply(desktop: &mut impl Desktop, change: &Change) -> Result<(), Reason> 
         tracing::warn!(error = %format!("{error:#}"), to = ?change.to, "screen change: Windows refused the size");
     }
     // Windows can answer with an error and still have done it.
-    settle(desktop, &change.from, change.to)?;
+    let now = settle(desktop, &change.from, change.to)?;
+    let from = &change.from;
+    if (now.display.position, now.display.primary) != (from.display.position, from.display.primary)
+        || now.others != from.others
+    {
+        tracing::warn!(
+            ?from,
+            ?now,
+            "screen change: the desktop around the display changed"
+        );
+        return Err(Reason::Drift);
+    }
     if let Err(error) = desktop.note_result(&change.from, change.to) {
         // The noted intent still leads back to the original after a crash.
         tracing::warn!(error = %format!("{error:#}"), "screen change: the new size was not noted");
@@ -139,10 +150,13 @@ pub fn apply(desktop: &mut impl Desktop, change: &Change) -> Result<(), Reason> 
     Ok(())
 }
 
-/// Puts the display back as it was before the change, and proves it.
+/// Puts the display back as it was before the change, and proves it. What came, went or moved
+/// beside it meanwhile is not this change's to undo: the stream's layout looks after that.
 pub fn restore(desktop: &mut impl Desktop, change: &Change) -> Result<(), Reason> {
     let back = change.from.display.size;
-    let already = desktop.look().is_ok_and(|now| now == change.from);
+    let already = desktop
+        .look()
+        .is_ok_and(|now| has(&now, &change.from, back, change.from.scale));
     if !already {
         // Going back is right even when it cannot be noted: the way back was, before the change.
         if let Err(error) = desktop.note_intent(&change.from, back) {
@@ -157,19 +171,28 @@ pub fn restore(desktop: &mut impl Desktop, change: &Change) -> Result<(), Reason
     Ok(())
 }
 
-/// Reads back what a mode change came to, and sets the scale right, which Windows picks per
-/// resolution.
-fn settle(desktop: &mut impl Desktop, from: &Shown, size: Size) -> Result<(), Reason> {
-    let look = |desktop: &mut _| {
-        Desktop::look(desktop).map_err(failed("the change was not seen", Reason::WindowsRefused))
-    };
-    let mut now = look(desktop)?;
+/// Whether the display has `size` and `scale`, with the refresh and HDR it had in `from`.
+fn has(now: &Shown, from: &Shown, size: Size, scale: Option<u32>) -> bool {
+    has_mode(now, from, size) && now.hdr == from.hdr && (scale.is_none() || now.scale == scale)
+}
+
+fn has_mode(now: &Shown, from: &Shown, size: Size) -> bool {
     // Windows may write the same rate as another fraction.
     let same_rate = crate::display_policy::refresh_matches_exact(
         millihertz(from.display.refresh),
         millihertz(now.display.refresh),
     );
-    if now.display.size != size || now.active != size || !same_rate {
+    now.display.size == size && now.active == size && same_rate
+}
+
+/// Reads back what a mode change came to, and sets the scale right, which Windows picks per
+/// resolution.
+fn settle(desktop: &mut impl Desktop, from: &Shown, size: Size) -> Result<Shown, Reason> {
+    let look = |desktop: &mut _| {
+        Desktop::look(desktop).map_err(failed("the change was not seen", Reason::WindowsRefused))
+    };
+    let mut now = look(desktop)?;
+    if !has_mode(&now, from, size) {
         tracing::warn!(wanted = ?size, refresh = ?from.display.refresh, shown = ?now.display, active = ?now.active, "screen change: Windows shows another mode");
         return Err(Reason::WindowsRefused);
     }
@@ -186,16 +209,11 @@ fn settle(desktop: &mut impl Desktop, from: &Shown, size: Size) -> Result<(), Re
             .map_err(failed("the display's scale", Reason::Drift))?;
         now = look(desktop)?;
     }
-    let same = now.hdr == from.hdr
-        && (scale.is_none() || now.scale == scale)
-        && now.display.position == from.display.position
-        && now.display.primary == from.display.primary
-        && now.others == from.others;
-    if !same {
+    if !has(&now, from, size, scale) {
         tracing::warn!(before = ?from, ?now, "screen change: more than the size changed");
         return Err(Reason::Drift);
     }
-    Ok(())
+    Ok(now)
 }
 
 /// Whether the desktop holds together around the display at its new size, with every other
