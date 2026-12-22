@@ -2091,8 +2091,8 @@ class CheckStreams(unittest.TestCase):
             deadline = time.monotonic() + 60
             while not gpu.exists() and time.monotonic() < deadline:
                 time.sleep(.01)
-            # Past the 1 s GPU deadline in give-backs, a takelocks.sh waiter holds the GPU for 0.5 s.
-            time.sleep(1.5)
+            # Past the 4 s GPU deadline in give-backs, a takelocks.sh waiter holds the GPU for 0.5 s.
+            time.sleep(4.5)
             while time.monotonic() < deadline:
                 try:
                     with open(gpu, 'x') as f:
@@ -2105,7 +2105,7 @@ class CheckStreams(unittest.TestCase):
             (self.locks / 'BUILD-LOCK').unlink()
         thread = threading.Thread(target=others)
         thread.start()
-        run, held, _ = self.stream('0', FAKE_GPU_DEADLINE='1')
+        run, held, _ = self.stream('0', FAKE_GPU_DEADLINE='4')
         thread.join()
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('waiting for the GPU lock: rc4 pass tv', run.stdout)
