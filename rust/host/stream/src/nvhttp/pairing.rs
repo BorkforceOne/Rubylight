@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// The console's Devices page offers this button where pairing is off.
+const PAIRING_OFF: &str = "Pairing is turned off on this PC. In the Rubylight console, open Devices and choose Allow pairing.";
 const ANOTHER_DEVICE_PAIRING_MSG: &str =
     "another device is pairing with this PC; finish or cancel that first";
 
@@ -229,11 +231,13 @@ async fn do_pair_peer(
     // that ID for every other device waiting to pair.
     let id = pairing_id(&id, peer);
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
-        bail!("pairing is disabled");
+        bail!(PAIRING_OFF);
     }
     if args.get("phrase").is_some_and(|s| s == "getservercert") {
         if !pairing_initiation_allowed(peer_addr, local_addr) {
-            bail!("pairing is only available from the local network");
+            bail!(
+                "This PC pairs new devices only on its own network. Connect this device to the same network, then pair again."
+            );
         }
         let text = args
             .get("clientcert")
@@ -360,8 +364,8 @@ async fn do_pair_peer(
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
         let (pin, name, permission, approver) = response
-            .context("PIN entry timed out")?
-            .context("pairing cancelled")?;
+            .context("Nobody entered the PIN on the PC within 5 minutes. Pair again.")?
+            .context("Pairing was cancelled on the PC. Pair again to get a new PIN.")?;
         let mut pair = Pairing::new(id, name, certificate, &salt, &pin)?;
         pair.peer = Some(peer);
         pair.permission = permission;

@@ -119,7 +119,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | **Network, pairing and access** | | |
 | Allow pairing — `enable_pairing` | `true` | New devices can pair. Turn it off once yours are paired. |
 | Local network encryption — `lan_encryption_mode` | `0` (Off) | Encryption costs performance on slower devices; the local network is yours. |
-| Internet encryption — `wan_encryption_mode` | `1` (When the device supports it) | Streams leaving your network are encrypted whenever the device can; a device that cannot encrypt still streams, with a warning in the console. Tailscale counts as your network, and Tailscale encrypts it. |
+| Internet encryption — `wan_encryption_mode` | `1` (Optional, when supported) | Streams leaving your network are encrypted whenever the device can; a device that cannot encrypt still streams, with a warning in the console. Tailscale counts as your network, and Tailscale encrypts it. |
 | Console access — `origin_web_ui_allowed` | `lan` | The console and its API answer only on your local network. |
 | **Permissions and sharing** | | |
 | USB forwarding — `usb_forwarding` | `false` | A USB device on the PC is a real device; you choose to allow it, and each device needs its own permission. See [Clipboard, files and USB](#clipboard-files-and-usb). |

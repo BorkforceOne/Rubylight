@@ -39,7 +39,7 @@ fn to_wire_status(snap: CurtainSnapshot) -> PrivacyCurtainStatus {
 
 /// The second screen belongs to the same paired device as the first.
 fn require_toggle(h: &Shared, client: &Client) -> Result<(), Failure> {
-    require(client, LAUNCH, "Launch applications")?;
+    require(client, LAUNCH, "Launch apps")?;
     if host_control(client)
         || h.session_snapshot().owner.as_deref().is_some_and(|owner| {
             butterpollo_session::state::device_uuid(owner)
@@ -70,7 +70,7 @@ pub async fn toggle(
     request: Request,
 ) -> Reply {
     let client = caller(&h, &c)?;
-    require(&client, LAUNCH, "Launch applications")?;
+    require(&client, LAUNCH, "Launch apps")?;
     let bytes = read_body(request).await?;
     let req: PrivacyCurtainToggleRequest = serde_json::from_slice(&bytes).map_err(|error| {
         Failure::new(

@@ -175,7 +175,7 @@ impl Item for PrivacyCurtainItem {
         let Some(client) = client else {
             return Availability::Hidden;
         };
-        if session_actions::require(client, LAUNCH, "Launch applications").is_err() {
+        if session_actions::require(client, LAUNCH, "Launch apps").is_err() {
             return Availability::Hidden;
         }
         if !may_toggle_curtain(h, &client.uuid, native::host_control(client)) {
@@ -217,7 +217,7 @@ impl Item for PrivacyCurtainItem {
     }
 
     fn set(&self, h: &Shared, s: &Session, client: &Client, value: Value) -> Result<(), Failure> {
-        session_actions::require(client, LAUNCH, "Launch applications")?;
+        session_actions::require(client, LAUNCH, "Launch apps")?;
         if s.stopping() || s.launch.role != Role::Stream {
             return Err(Refusal::NoSession.into());
         }
@@ -294,7 +294,7 @@ impl Item for SaveClipItem {
         let Some(client) = client else {
             return Availability::Hidden;
         };
-        if session_actions::require(client, LAUNCH, "Launch applications").is_err() {
+        if session_actions::require(client, LAUNCH, "Launch apps").is_err() {
             return Availability::Hidden;
         }
         if !dvr::owned_by(h, &client.uuid) {
@@ -325,7 +325,7 @@ impl Item for SaveClipItem {
     }
 
     fn set(&self, h: &Shared, s: &Session, client: &Client, value: Value) -> Result<(), Failure> {
-        session_actions::require(client, LAUNCH, "Launch applications")?;
+        session_actions::require(client, LAUNCH, "Launch apps")?;
         if s.launch.guest().is_some() {
             return Err(dvr_refused(DvrReason::PermissionDenied));
         }

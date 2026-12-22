@@ -476,7 +476,7 @@ pub const RULES: &[Rule] = &[
         at_least: None,
         title: "The virtual display did not switch on",
         explanation: "Windows left the new virtual display off, often because it recalled a saved layout for the other displays.",
-        fix: "Update Rubylight; current versions switch the display on themselves.",
+        fix: "Try again. If it keeps happening, report it with this PC's log.",
         anchor: DEADLINE,
         setting: None,
     },

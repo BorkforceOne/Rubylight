@@ -51,8 +51,7 @@ fn may_write(client: &Client) -> Result<(), Failure> {
 }
 /// Reading the panel needs View or Launch.
 fn reader(client: &Client) -> Result<(), Failure> {
-    require(client, VIEW, "View streams")
-        .or_else(|_| require(client, LAUNCH, "Launch applications"))
+    require(client, VIEW, "View streams").or_else(|_| require(client, LAUNCH, "Launch apps"))
 }
 
 /// A write or restore is for the owner of a streaming or suspended session.
