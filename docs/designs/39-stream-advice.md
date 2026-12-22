@@ -24,7 +24,7 @@ An evening counts once, however many streams it had, because they share the game
 | --- | --- |
 | Shown sooner: codec or pacing | 5 evenings with each value, at least 2 ms, cautiously at least 1 ms |
 | Steadier: codec, pacing, frame rate, HDR | 5 evenings with each value, at least 3 % fewer seconds with missing pictures (HDR 6 %), cautiously half of that |
-| The Wi-Fi router keeps leaving its channel: a fixed one in its settings may help | Seen on 4 of the last 5 evenings with any settings, not on a cable (`nightjar_policy::channel_scan`). A hint with "Got it", nothing to switch |
+| The Wi-Fi router keeps leaving its channel: a fixed one in its settings may help | Seen on 4 of the last 5 evenings with any settings, not on a cable (`nightjar_policy::channel_scan`). A hint with "Got it", nothing to switch. **Not fed yet**, see Limits |
 | Pictures get lost: a third less bitrate | Loss in 2 % of the seconds, on 4 of the last 5 evenings. Not when a lower bitrate lost them too, nor when an automatic lowers it anyway |
 | Decoder too slow: HEVC, H.264 or fewer pictures | Longer than a picture lasts and pictures missing, on 4 of the last 5 evenings |
 | Device gets hot: the highest frame rate that stayed cool, else the next lower | On 4 of the last 5 evenings of 15 minutes and more |
@@ -62,7 +62,7 @@ The noise is an assumption, not a measurement of real homes. Real books should r
 
 - Most players use one codec, so most tips will be about loss, heat and room.
 - LG TVs do not say when a picture is shown or how warm they are: only lost pictures lead to a tip there. On Windows and X11 the time ends when the picture is handed over, which is fine for a comparison on one device.
-- Android does not feed the router detector yet, and LG TVs have no such measurement.
+- No client feeds the router detector yet (`Extra::router_scan_ms`): it still takes some other rhythms, such as a radio that sleeps, for a router. The hint starts with a stricter detector.
 - "Room" rests on how fast large pictures arrive, and the PC's pacing limits that. It errs towards silence.
 
 ## Off
