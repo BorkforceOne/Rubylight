@@ -48,6 +48,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.github/actions/setup-windows-rust/cache_keys.py']), ['host', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['.github/scripts/trim_caches.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools'])

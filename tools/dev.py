@@ -568,10 +568,13 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
         if (
             (path.startswith(('.github/workflows/', 'client/.github/workflows/')) and path.endswith(('.yml', '.yaml')))
-            or path.startswith(('client/.github/scripts/', '.github/actions/'))
+            or path.startswith(('client/.github/scripts/', '.github/scripts/', '.github/actions/'))
         ):
             tools = True
             tools_paths.append('tools/test_ci.py')
+            own = f'tools/test_{pathlib.PurePosixPath(path).stem}.py'
+            if (root / own).is_file():
+                tools_paths.append(own)
             hit = True
         # The metainfo's version list is tested against versionName there.
         if path.startswith('client/scripts/') or path == 'client/app/build.gradle' or path.endswith('.metainfo.xml'):

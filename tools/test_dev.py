@@ -1917,6 +1917,11 @@ class LinuxTier0(unittest.TestCase):
             self.assertEqual(wf['tools-py'].items, ['test_ci.py'], wf_path)
             self.assertEqual(unchecked, [], wf_path)
 
+        # A workflow's script runs the workflow tests and its own.
+        ws, unchecked = dev.plan(['.github/scripts/trim_caches.py'], ROOT, platform='linux', local=True)
+        self.assertEqual({check.name: check.items for check in ws}['tools-py'], ['test_ci.py', 'test_trim_caches.py'])
+        self.assertEqual(unchecked, [])
+
         # client/scripts and client/decky have their own test lanes.
         for path in (
             'client/scripts/play_upload.py',
