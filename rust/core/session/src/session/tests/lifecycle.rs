@@ -59,6 +59,33 @@ fn warnings_survive_preparation_and_clear_after_recovery() {
     launch.warnings.set("audio", "Audio interrupted");
     assert_eq!(other.info()["warnings"], serde_json::json!([]));
 }
+/// The capture keeps its own list, so a device that heard only the launch's would never learn
+/// why its picture stands still.
+#[test]
+fn a_stopped_capture_and_a_lost_display_reach_the_device() {
+    use crate::native::doctor::problems;
+    use rubylight_native_api::doctor::HostProblem;
+    let session = Session::new(super::launch("device", Role::Stream), Negotiated::default());
+    let capture = Arc::new(Warnings::default());
+    *session.capture_warnings.write().unwrap() = capture.clone();
+    session.launch.warnings.set("audio_ping", "No audio ping");
+    capture.set("capture_recovery", "Capture interrupted");
+    capture.set("capture_display", "The stream's display disappeared");
+    assert_eq!(
+        problems(&session.warnings()),
+        [
+            HostProblem::PictureStopped,
+            HostProblem::DisplayLost,
+            HostProblem::SoundNotConnected
+        ]
+    );
+    capture.clear("capture_recovery");
+    capture.clear("capture_display");
+    assert_eq!(
+        problems(&session.warnings()),
+        [HostProblem::SoundNotConnected]
+    );
+}
 #[test]
 fn console_keeps_the_coded_depth_when_hdr_falls_back_to_sdr() {
     let session = Session::new(

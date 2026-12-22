@@ -396,9 +396,15 @@ impl<P, A> Session<P, A> {
             .as_ref()
             .map(butterpollo_media_policy::pipeline_rates::PipelineRates::from)
     }
-    pub fn info(&self) -> serde_json::Value {
+    /// Everything wrong with this stream now: its own warnings and those of the capture it
+    /// shows, which another stream of the same display may share.
+    pub fn warnings(&self) -> Vec<Warning> {
         let mut warnings = self.launch.warnings.snapshot();
         warnings.extend(self.capture_warnings.read().unwrap().snapshot());
+        warnings
+    }
+    pub fn info(&self) -> serde_json::Value {
+        let warnings = self.warnings();
         // The size and rate the stream runs at: the negotiated ones until the
         // client switches modes (0x5532). The rate is the one encoded, which
         // `limit_framerate` takes from the launch request; the stream

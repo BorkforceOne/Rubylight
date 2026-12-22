@@ -225,7 +225,7 @@ fn snapshot(h: &Shared, may_change: bool, s: Option<&Session>) -> DoctorSnapshot
         live_keepawake_ms: s.wifi_keepawake_ms(),
         encoder: Some(encoder),
         stages: doctor::stages(&report, rates.as_ref()),
-        problems: doctor::problems(&s.launch.warnings.snapshot()),
+        problems: doctor::problems(&s.warnings()),
     };
     doctor::snapshot(
         facts,
