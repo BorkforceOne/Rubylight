@@ -838,7 +838,8 @@
   .dot.ok { background: var(--ok); }
   .dot.warn { background: var(--warn); }
   .details { animation: console-enter var(--duration-base) var(--ease-enter); display: grid; gap: var(--space-5); }
-  .address { display: flex; align-items: center; gap: var(--space-2); }
+  /* The copy button is a full target without pushing its row apart. */
+  .address { display: flex; align-items: center; gap: var(--space-2); margin-block: calc((1lh - var(--control-height)) / 2); }
   .context { color: var(--ink-2); font-weight: var(--weight-medium); }
   .lead { display: grid; gap: var(--space-3); }
   .lead h2 {

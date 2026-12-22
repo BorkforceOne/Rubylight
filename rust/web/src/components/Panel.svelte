@@ -74,6 +74,10 @@
   header > div {
     min-width: 0;
   }
+  /* One quiet button stays on the title's line; the words beside it wrap instead. */
+  header:has(> .actions > :global(.button.ghost:only-child)) {
+    flex-wrap: nowrap;
+  }
   .title {
     font-size: var(--text-lg);
     letter-spacing: var(--tracking-tight);
