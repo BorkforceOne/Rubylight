@@ -49,7 +49,9 @@ let dates: string | undefined;
 let decimal = '.';
 /** Shown text to its English, for what the code derives from a name, such as a link's anchor. */
 let origins = new Map<string, string>();
+/** The host's messages seen lately, by their English, and back. Values make them endless, so both are emptied now and then. */
 let hostSeen = new Map<string, string>();
+let hostSaid = new Map<string, string>();
 let patterns: { test: RegExp; start: string; to: string; names: string[] }[] | null = null;
 
 /** The language of a browser's preference, when the console speaks it. */
@@ -123,6 +125,7 @@ export function useLanguage(id: string, data: LanguageFile | null): void {
   decimal = data ? (new Intl.NumberFormat(dates).formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.') : '.';
   origins = new Map();
   hostSeen = new Map();
+  hostSaid = new Map();
   patterns = null;
   if (typeof document !== 'undefined') document.documentElement.lang = current;
 }
@@ -189,8 +192,8 @@ export function rich(text: string): Part[] {
   return parts;
 }
 
-/** The English of a text `t` gave out: names that also make an address keep the English one. */
-export const sourceText = (text: string): string => origins.get(text) ?? text;
+/** The English of a text `t` or `hostText` gave out: a name that also makes an address keeps the English one. */
+export const sourceText = (text: string): string => origins.get(text) ?? hostSaid.get(text) ?? text;
 
 /** The rows of a table with their labels and descriptions in the reader's language. */
 export const translated = <T extends { label: string; description: string }>(rows: readonly T[]): T[] =>
@@ -220,9 +223,12 @@ export function hostText(message: string): string {
       break;
     }
   }
-  if (words !== message) origins.set(words, message);
-  if (hostSeen.size > 2000) hostSeen.clear();
+  if (hostSeen.size > 2000) {
+    hostSeen.clear();
+    hostSaid.clear();
+  }
   hostSeen.set(message, words);
+  if (words !== message) hostSaid.set(words, message);
   return words;
 }
 

@@ -16,8 +16,8 @@ export function tableTexts(file) {
   return rows.flatMap((row) => ['label', 'description'].filter((name) => row[name]).map((name) => ({ key: row[name], file, line: 1, kind: 'script', place: `${name} of ${row.id}` })));
 }
 
-/** The component gallery is a page for developers. */
-const SKIP = /^design\//;
+/** The component gallery is a page for developers; `neutral` works on the host's English. */
+const SKIP = /^design\/|^lib\/neutral\.ts$/;
 
 export function sources(dir = SRC) {
   const found = [];

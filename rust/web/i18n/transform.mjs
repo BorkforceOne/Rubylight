@@ -54,7 +54,7 @@ export function isText(text, file = '', property = false) {
   const value = text.trim();
   if (!letters(value) || refused(value, file)) return false;
   if (Object.hasOwn(SMALL_WORDS, value)) return SMALL_WORDS[value].includes(file);
-  if (/^[A-Z]:\\|^%\w+%|^HK(CU|LM)\\|^data:|^\S+\.\w{2,4}$|^X-|^[a-z]+_[a-z_]+$|^\(?(max|min)-(width|height):|\w="|^(min|max|clamp)\(/.test(value)) return false;
+  if (/^[A-Z]:\\|^%\w+%|^HK(CU|LM)\\|^data:|^\S+\.\w{2,4}$|^X-|^[a-z]+_[a-z_]+$|^\(?(max|min)-(width|height):|^\((pointer|hover|prefers-)|\w="|^(min|max|clamp)\(/.test(value)) return false;
   if (/[<>]\w|:\/\/|var\(|calc\(|^[#/.?&]|^--|\\\\|^[a-z]+:\S+$|^\w+\([^ ]*$|^[MLHVCSQTAZmlhvcsqtaz]\s?-?[\d.]+[ ,-]+[\d.]/.test(value) && !SPOKEN.test(value)) return false;
   if (/\s/.test(value)) {
     // Class lists, media queries and CSS values have no capital, no sentence and often a dash or a digit unit.
@@ -724,7 +724,7 @@ const words = (parts) => parts.map((part) => part.type === 'text' ? part.text : 
 
 function isTemplateText(flat) {
   const value = flat.replaceAll('\u0001', '');
-  if (/^HK(CU|LM)\\|^data:|^[A-Z]:\\/.test(value)) return false;
+  if (/^HK(CU|LM)\\|^data:|^url\(|^[A-Z]:\\/.test(value)) return false;
   if (/[<>=]["\w]|:\/\/|var\(|calc\(|^\s*[/#?&]|--\w|\bpx\b|\b(translate|rotate|scale|matrix|rgba?|hsla?|color-mix|repeat|minmax)\(|[{};]\s*$|\\\\/.test(value)) return false;
   if (/^[\w./:?&=#%@[\]-]+$/.test(flat.replaceAll('\u0001', '').trim()) && !/\s/.test(flat.trim())) return false;
   return true;
