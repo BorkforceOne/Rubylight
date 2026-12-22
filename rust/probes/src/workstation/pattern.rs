@@ -207,7 +207,9 @@ fn sample_rgb(image: &Image, x: u32, y: u32) -> Result<[u8; 3]> {
                 to_code(read(offset + 4)),
             ])
         }
-        Pixel::Rgba10Pq | Pixel::RgbaF16Pq => bail!("unsupported capture pixel format for marker samples"),
+        Pixel::Rgba10Pq | Pixel::RgbaF16Pq => {
+            bail!("unsupported capture pixel format for marker samples")
+        }
     }
 }
 

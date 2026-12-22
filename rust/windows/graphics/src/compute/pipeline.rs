@@ -5,7 +5,9 @@ use super::*;
 pub(crate) fn format(pixel: crate::capture::Pixel) -> DXGI_FORMAT {
     match pixel {
         crate::capture::Pixel::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
-        crate::capture::Pixel::RgbaF16 | crate::capture::Pixel::RgbaF16Pq => DXGI_FORMAT_R16G16B16A16_FLOAT,
+        crate::capture::Pixel::RgbaF16 | crate::capture::Pixel::RgbaF16Pq => {
+            DXGI_FORMAT_R16G16B16A16_FLOAT
+        }
         crate::capture::Pixel::Rgba10Pq => DXGI_FORMAT_R10G10B10A2_UNORM,
     }
 }

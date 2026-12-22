@@ -27,6 +27,7 @@ fn facts(owner: bool, live: u32) -> Facts {
         encoder: Some(encoder(live)),
         stages: None,
         problems: Vec::new(),
+        hdr: HdrFacts::default(),
     }
 }
 
@@ -180,6 +181,7 @@ fn without_a_stream_nothing_is_offered() {
             encoder: None,
             stages: None,
             problems: Vec::new(),
+            hdr: HdrFacts::default(),
         },
         &trials,
     );
@@ -322,4 +324,154 @@ fn the_streams_warnings_reach_its_player_as_problems_until_the_host_clears_them(
         "The window closed; the stream waits for it to return",
     );
     assert_eq!(problems(&warnings.snapshot()), [HostProblem::WindowLost]);
+}
+
+fn screen() -> Screen {
+    Screen {
+        id: "{tv}".into(),
+        name: "Living room TV".into(),
+        real: true,
+        hdr: true,
+        primary: true,
+    }
+}
+
+/// The offer for `id` in a snapshot, as `Ok(display)` or `Err(reason)`.
+fn offer(answer: &DoctorSnapshot, id: RemedyId) -> Option<Result<Option<String>, String>> {
+    let remedy = answer.eligible_remedies.iter().find(|r| r.id == id)?;
+    Some(match &remedy.reason {
+        None => Ok(remedy.display.clone()),
+        Some(reason) => Err(reason.clone()),
+    })
+}
+
+#[test]
+fn the_hdr_remedies_come_only_beside_their_problem() {
+    let trials = Trials::default();
+    let quiet = snapshot(facts(true, 20_000), &trials);
+    assert_eq!(offer(&quiet, RemedyId::Hdr10Picture), None);
+    assert_eq!(offer(&quiet, RemedyId::HdrDisplay), None);
+    let washed_out = |owner, may_change, reads_hdr10| {
+        let facts = Facts {
+            may_change,
+            problems: problems(&[Warning {
+                code: "hdr_picture_unlabelled".into(),
+                message: String::new(),
+            }]),
+            hdr: HdrFacts {
+                reads_hdr10,
+                ..Default::default()
+            },
+            ..facts(owner, 20_000)
+        };
+        offer(&snapshot(facts, &trials), RemedyId::Hdr10Picture).unwrap()
+    };
+    assert_eq!(washed_out(true, true, false), Ok(None));
+    assert_eq!(washed_out(false, true, false), Err("not_owner".into()));
+    assert_eq!(
+        washed_out(true, false, false),
+        Err("permission_required".into())
+    );
+    assert_eq!(washed_out(true, true, true), Err("already_active".into()));
+    let grey = |display: Option<Screen>, host_control| {
+        let facts = Facts {
+            problems: problems(&[Warning {
+                code: "hdr_needs_real_display".into(),
+                message: String::new(),
+            }]),
+            hdr: HdrFacts {
+                display,
+                host_control,
+                ..Default::default()
+            },
+            ..facts(true, 20_000)
+        };
+        offer(&snapshot(facts, &trials), RemedyId::HdrDisplay)
+    };
+    assert_eq!(
+        grey(Some(screen()), true),
+        Some(Ok(Some("Living room TV".into())))
+    );
+    assert_eq!(
+        grey(Some(screen()), false),
+        Some(Err("host_control_required".into()))
+    );
+    assert_eq!(grey(None, true), None, "nothing to click without a display");
+}
+
+#[test]
+fn the_hdr10_trial_ends_with_its_undo_or_a_change_elsewhere() {
+    let mut trials = Trials::default();
+    assert_eq!(trials.undo_hdr10(true, None, true), Err(Refusal::NoTrial));
+    trials.check_apply_hdr10(true, false).unwrap();
+    let id = trials.applied_hdr10();
+    let active = |trials: &Trials, reads_hdr10| {
+        let facts = Facts {
+            hdr: HdrFacts {
+                reads_hdr10,
+                ..Default::default()
+            },
+            ..facts(true, 20_000)
+        };
+        snapshot(facts, trials).active_trials
+    };
+    let shown = active(&trials, true);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].remedy, RemedyId::Hdr10Picture);
+    assert_eq!((shown[0].applied_value, shown[0].previous_value), (1, 0));
+    assert!(shown[0].can_undo);
+    assert!(
+        !active(&trials, false)[0].can_undo,
+        "the setting changed since"
+    );
+    assert_eq!(trials.undo_hdr10(false, None, true), Err(Refusal::NotOwner));
+    assert_eq!(
+        trials.undo_hdr10(true, Some("t-99"), true),
+        Err(Refusal::NoTrial)
+    );
+    assert_eq!(trials.undo_hdr10(true, Some(&id), true), Ok(()));
+    assert!(active(&trials, false).is_empty());
+    trials.applied_hdr10();
+    assert_eq!(trials.undo_hdr10(true, None, false), Err(Refusal::Replaced));
+}
+
+#[test]
+fn the_display_trial_puts_back_only_what_still_stands() {
+    let mut game: crate::state::App =
+        serde_json::from_value(serde_json::json!({"name": "Atomfall", "uuid": "a"})).unwrap();
+    let mut trials = Trials::default();
+    let mut hdr = HdrFacts {
+        display: Some(screen()),
+        host_control: true,
+        ..Default::default()
+    };
+    let chosen = trials.check_apply_display(true, &hdr).unwrap();
+    let before = crate::card_hdr::play_on(&mut game, &chosen);
+    let id = trials.applied_display("a".into(), chosen, before);
+    hdr.display_stands = crate::card_hdr::stands(&game, &screen());
+    assert!(hdr.display_stands);
+    assert_eq!(
+        trials.check_apply_display(true, &hdr),
+        Err(Refusal::AlreadyActive)
+    );
+    let refused = HdrFacts {
+        display_stands: false,
+        ..hdr.clone()
+    };
+    assert_eq!(
+        trials.check_undo_display(true, Some(&id), &refused),
+        Err(Refusal::Changed)
+    );
+    assert_eq!(
+        trials.check_undo_display(false, Some(&id), &hdr),
+        Err(Refusal::NotOwner)
+    );
+    let trial = trials.check_undo_display(true, Some(&id), &hdr).unwrap();
+    crate::card_hdr::restore(&mut game, &trial.before.clone());
+    trials.undone_display();
+    assert_eq!(game.extra.len(), 1, "only the uuid is left");
+    assert_eq!(
+        trials.check_undo_display(true, None, &hdr),
+        Err(Refusal::NoTrial)
+    );
 }

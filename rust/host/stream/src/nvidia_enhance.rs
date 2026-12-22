@@ -282,6 +282,8 @@ pub(crate) struct ApplyOutcome {
 #[derive(Default)]
 pub(crate) struct Enhancer {
     inner: active::Inner,
+    /// Whether the game's picture is read as HDR10, which every enhancement then leaves alone.
+    picture: crate::stream::hdr_picture::Picture,
 }
 
 impl Enhancer {
@@ -302,7 +304,17 @@ impl Enhancer {
         image: Arc<GpuImage>,
     ) -> (Arc<GpuImage>, ApplyOutcome) {
         let wanted = self.resolve_choice(s, config, revision, &image);
-        self.inner.apply(s, config, wanted, image)
+        let (image, relabelled) = self.picture.apply(s, image);
+        let (image, mut outcome) = self.inner.apply(s, config, wanted, image);
+        outcome.changed |= relabelled;
+        outcome.refreshed |= relabelled;
+        (image, outcome)
+    }
+
+    /// Looks who is in front and how the game's picture is to be read, once for each picture
+    /// before the other calls.
+    pub(crate) fn look(&mut self, h: &Shared, s: &Session, config: &Config, image: &GpuImage) {
+        self.picture.look(h, s, config, image);
     }
 
     /// Whether the chosen enhancement differs from the one currently active,
@@ -360,6 +372,9 @@ impl Enhancer {
         revision: u64,
         image: &GpuImage,
     ) -> Enhancement {
+        if self.picture.reads(s, image) {
+            return Enhancement::None;
+        }
         let device = image.gpu.key();
         // Check negotiated HDR for non-WebRTC streams so toggling RTX HDR back ON
         // mid-stream after an SDR fallback can re-select RtxHdr and restore HDR.
@@ -439,6 +454,7 @@ impl Enhancer {
     /// Drops the filters: the capture is recreated, possibly on a new device.
     pub(crate) fn reset(&mut self) {
         self.inner = active::Inner::default();
+        self.picture.release();
     }
 }
 

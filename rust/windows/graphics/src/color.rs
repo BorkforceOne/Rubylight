@@ -1257,7 +1257,12 @@ mod tests {
     }
     #[test]
     fn a_composed_hdr10_picture_shrinks_in_light_as_a_captured_one_does() {
-        let codes = [[520u16, 300, 100], [769, 769, 769], [0, 0, 0], [600, 200, 640]];
+        let codes = [
+            [520u16, 300, 100],
+            [769, 769, 769],
+            [0, 0, 0],
+            [600, 200, 640],
+        ];
         let mut packed = Vec::new();
         for [r, g, b] in codes.map(|rgb| rgb.map(u32::from)) {
             packed.extend_from_slice(&(r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes());
@@ -1275,12 +1280,17 @@ mod tests {
         hdr_rgba_scaled_luminance(&composed(&codes, 2, 2, 240.), 1, 1, [240., 1.], &mut got);
         for channel in 0..3 {
             let code = |bytes: &[u8]| {
-                f32::from(u16::from_le_bytes([bytes[channel * 2], bytes[channel * 2 + 1]]))
-                    / 65535.
+                f32::from(u16::from_le_bytes([
+                    bytes[channel * 2],
+                    bytes[channel * 2 + 1],
+                ])) / 65535.
                     * 1023.
             };
             let (wanted, got) = (code(&wanted), code(&got));
-            assert!((wanted - got).abs() < 1., "channel {channel}: {got}, wanted {wanted}");
+            assert!(
+                (wanted - got).abs() < 1.,
+                "channel {channel}: {got}, wanted {wanted}"
+            );
         }
     }
     #[test]

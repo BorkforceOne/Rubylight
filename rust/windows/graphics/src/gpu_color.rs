@@ -322,9 +322,7 @@ fn validate_source(
     // takes back to sRGB; PQ has an SDR path only through the tone mapping.
     // Refusing FP16 failed every fallback from the compute queue on such a
     // desktop.
-    if !config.hdr
-        && matches!(source.2, Pixel::Rgba10Pq | Pixel::RgbaF16Pq)
-        && !config.sdr_tone_map
+    if !config.hdr && matches!(source.2, Pixel::Rgba10Pq | Pixel::RgbaF16Pq) && !config.sdr_tone_map
     {
         bail!("HDR surface supplied to an SDR converter (hdr_sdr_tone_map is off)");
     }

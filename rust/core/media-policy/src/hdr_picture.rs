@@ -39,7 +39,11 @@ pub struct Game {
 pub const GAMES: &[Game] = &[
     game(1_245_620, Some("eldenring.exe"), Some("eldenring")),
     game(814_380, Some("sekiro.exe"), Some("sekiroshadowsdietwice")),
-    game(1_888_160, Some("armoredcore6.exe"), Some("armoredcorevifiresofrubicon")),
+    game(
+        1_888_160,
+        Some("armoredcore6.exe"),
+        Some("armoredcorevifiresofrubicon"),
+    ),
     game(883_710, Some("re2.exe"), None),
     game(952_060, Some("re3.exe"), None),
     game(801_800, None, Some("atomfall")),
@@ -94,7 +98,12 @@ pub fn reads_as_hdr10(look: Look) -> bool {
 
 /// What the check needs to be worth running. Only a display connected to an AMD or NVIDIA card
 /// can show such a picture, so every virtual display is left out.
-pub fn check_applies(chosen: bool, real_display: bool, windows_hdr: Option<bool>, vendor: u32) -> bool {
+pub fn check_applies(
+    chosen: bool,
+    real_display: bool,
+    windows_hdr: Option<bool>,
+    vendor: u32,
+) -> bool {
     const AMD: u32 = 0x1002;
     const NVIDIA: u32 = 0x10de;
     !chosen && real_display && windows_hdr == Some(true) && matches!(vendor, AMD | NVIDIA)
@@ -140,17 +149,23 @@ impl Check {
     /// Adds one picture's pixels, in scRGB as captured. `white_scale` is Windows' SDR brightness
     /// over 80 nits.
     pub fn observe(&mut self, pixels: &[[f32; 3]], white_scale: f32) {
-        if self.ordinary || pixels.len() < Self::MIN_PIXELS || !white_scale.is_normal()
+        if self.ordinary
+            || pixels.len() < Self::MIN_PIXELS
+            || !white_scale.is_normal()
             || white_scale < 0.
         {
             return;
         }
-        let (mut beyond, mut bright, mut peaks) = (0usize, 0usize, Vec::with_capacity(pixels.len()));
+        let (mut beyond, mut bright, mut peaks) =
+            (0usize, 0usize, Vec::with_capacity(pixels.len()));
         let (mut coloured, mut inside) = (0u32, 0u32);
         for pixel in pixels {
             let linear = pixel.map(|value| value / white_scale);
             // Codes taken for sRGB end at white and are never negative.
-            if linear.iter().any(|v| !v.is_finite() || *v > 1.02 || *v < -0.01) {
+            if linear
+                .iter()
+                .any(|v| !v.is_finite() || *v > 1.02 || *v < -0.01)
+            {
                 beyond += 1;
                 continue;
             }
@@ -179,9 +194,7 @@ impl Check {
         self.peak = self
             .peak
             .max(*peaks.select_nth_unstable_by(at, f32::total_cmp).1);
-        if self.bright >= 3
-            || (self.coloured >= Self::MIN_COLOURED && self.inside_share() < 0.85)
-        {
+        if self.bright >= 3 || (self.coloured >= Self::MIN_COLOURED && self.inside_share() < 0.85) {
             self.ordinary = true;
         }
     }

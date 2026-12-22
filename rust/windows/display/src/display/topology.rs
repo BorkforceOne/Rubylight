@@ -11,7 +11,9 @@ mod routes;
 
 pub use identity::edid_refresh;
 use identity::monitor_id;
-pub(super) use identity::{Route, is_physical_monitor, is_rubylight_monitor, is_virtual_monitor};
+pub(super) use identity::{
+    Route, is_physical_monitor, is_rubylight_monitor, is_virtual_monitor, monitor_edid,
+};
 pub(super) use routes::activate_target;
 #[cfg(test)]
 use routes::{

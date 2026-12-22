@@ -135,3 +135,19 @@ test('a background switch says what it stops while no mode can run games, and on
   assert.match(helper, /The co-op helper runs these games/);
   assert.doesNotMatch(helper, /Nothing starts|choose Co-op helper/);
 });
+
+test('a game that needs a real HDR display says what to do on this PC, one click away', async () => {
+  const card = (view, edited = false) => body('library/HdrDisplayCard', {
+    app: { name: 'Atomfall', uuid: 'a', ...(view ? { 'hdr-display': view } : {}) }, edited, onchanged: async () => {},
+  });
+  assert.doesNotMatch(await card(null), /HDR|<button/);
+  const play = await card({ state: 'play', display: 'Living room TV' });
+  assert.match(play, /only offers HDR on a real HDR display/);
+  assert.match(play, /<button[\s\S]*Play it on Living room TV/);
+  assert.match(await card({ state: 'play', display: 'Living room TV' }, true), /<button[^>]*disabled/);
+  const ready = await card({ state: 'ready', display: 'Living room TV' });
+  assert.match(ready, /Plays in HDR on Living room TV[\s\S]*Undo/);
+  const connect = await card({ state: 'connect' });
+  assert.match(connect, /dummy plug that reports HDR/);
+  assert.doesNotMatch(connect, /<button/);
+});

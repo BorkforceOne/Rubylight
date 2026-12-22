@@ -389,6 +389,21 @@ fn steam_app_id(app: &App) -> Option<u32> {
     None
 }
 
+/// The game of [`butterpollo_media_policy::hdr_picture::GAMES`] an app is: one that asks the
+/// graphics card, not Windows, for an HDR display.
+pub fn card_hdr_game(app: &App) -> Option<&'static butterpollo_media_policy::hdr_picture::Game> {
+    let command = app.cmd.trim();
+    let program = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        // Without quotes a path may hold spaces: it ends with its extension.
+        None => match command.to_ascii_lowercase().find(".exe") {
+            Some(end) => &command[..end + 4],
+            None => command,
+        },
+    };
+    butterpollo_media_policy::hdr_picture::known(steam_app_id(app), Some(program), &app.name)
+}
+
 /// The store an app belongs to and its `<source>:<id>` key, from
 /// `launcher-source` and `launcher-id`, or `steam-id` for Steam apps.
 fn store_of(app: &App) -> Option<(Store, String)> {

@@ -106,6 +106,39 @@ impl Refresh {
         }
     }
 }
+/// Whether the display says it takes HDR10: ST 2084 among the EOTFs of its HDR static metadata
+/// data block (CTA-861.3: extended tag 6 of a CTA-861 extension, bit 2 of the byte after it).
+/// The answer for a monitor that is connected but switched off, which Windows does not give.
+pub fn declares_hdr10(bytes: &[u8]) -> bool {
+    if bytes.len() < 256 {
+        return false;
+    }
+    bytes[128..]
+        .as_chunks::<128>()
+        .0
+        .iter()
+        .take(usize::from(bytes[126]))
+        .filter(|block| block[0] == 2)
+        .any(|block| {
+            // The data blocks end where the detailed timings start; 0 is a block without either.
+            let end = usize::from(block[2]).min(127);
+            let mut at = 4;
+            while at < end {
+                let length = usize::from(block[at] & 0x1f);
+                let Some(data) = block
+                    .get(at + 1..at + 1 + length)
+                    .filter(|_| at + length < end)
+                else {
+                    return false;
+                };
+                if block[at] >> 5 == 7 && data.len() >= 2 && data[0] == 6 {
+                    return data[1] & 4 != 0;
+                }
+                at += 1 + length;
+            }
+            false
+        })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +242,43 @@ mod tests {
         bytes[132] = 0xe0; // tag 7, length 0
         let info = Refresh::parse(&bytes);
         assert!((info.max_timing_hz.unwrap() - 60.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn hdr10_is_read_from_the_static_metadata_block() {
+        // One CTA extension: a video block of two modes, then the HDR static metadata block.
+        let with = |eotfs: u8| {
+            let mut edid = vec![0u8; 256];
+            edid[126] = 1;
+            edid[128..130].copy_from_slice(&[2, 3]);
+            let blocks = [0x42, 0x61, 0x5f, 0xe3, 0x06, eotfs, 0x01];
+            edid[132..132 + blocks.len()].copy_from_slice(&blocks);
+            edid[130] = 4 + blocks.len() as u8;
+            edid
+        };
+        assert!(declares_hdr10(&with(0b0101)));
+        assert!(declares_hdr10(&with(0b1101)));
+        assert!(!declares_hdr10(&with(0b0001)), "SDR only");
+        assert!(!declares_hdr10(&with(0b1001)), "HLG only");
+        assert!(!declares_hdr10(&[]));
+        assert!(!declares_hdr10(&with(0b0101)[..255]));
+        let mut none = with(0b0101);
+        none[126] = 0;
+        assert!(!declares_hdr10(&none), "the extension is not counted");
+        // A block longer than the room for it is no block.
+        let mut broken = with(0b0101);
+        broken[132] = 0x5f;
+        assert!(!declares_hdr10(&broken));
+        // Any bytes: no panic.
+        let mut seed = 1u32;
+        for _ in 0..2000 {
+            let bytes: Vec<u8> = (0..384)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect();
+            declares_hdr10(&bytes);
+        }
     }
 }
