@@ -856,8 +856,21 @@ class Signing(unittest.TestCase):
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
         self.assertIn("vars.CERTUM_SIGNING != 'true'", publish.split('LOCAL_SIGNING:')[1].split('\n')[0])
         check = (ROOT / '.github/workflows/signing-check.yml').read_text(encoding='utf-8')
-        self.assertIn('workflow_dispatch', check)
+        # By hand only, and its files are kept only when asked, for a version not released
+        # yet, after the signatures were checked, under a name nobody takes for a release.
+        self.assertIn("on:\n  workflow_dispatch:\n    inputs:\n      keep:\n", check)
+        self.assertIn('type: boolean\n        default: false\n', check)
         self.assertNotIn('gh release', check)
+        self.assertNotIn('contents: write', check)
+        self.assertLess(check.index('is released already'), check.index('- name: Log in to SimplySign'))
+        self.assertEqual(check.count('upload-artifact@'), 1)
+        kept = check.split('- name: Check the signatures')[1].split('upload-artifact@')[1]
+        self.assertIn('        if: inputs.keep\n', kept)
+        self.assertIn('name: not-a-release-signed-test-files\n', kept)
+        self.assertIn('path: ${{ runner.temp }}/certum/out/\n', kept)
+        self.assertIn('retention-days: 1\n', kept)
+        test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
+        self.assertIn('-n not-a-release-signed-test-files ', test)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
         self.assertIn('[ValidateRange(1, 2)][int]$Attempts = 2', login)
         self.assertIn('$attempt -le $Attempts', login)
@@ -1246,6 +1259,20 @@ class GamepadDriverPolicy(unittest.TestCase):
 
     def test_memory_integrity_alone_does_not_refuse(self):
         self.assertEqual(self.results['hvci_only'], 'NONE')
+
+
+class OfflineDriver(unittest.TestCase):
+    """A signed driver whose signer's root Windows cannot fetch without the internet."""
+
+    def test_both_drivers_say_to_connect_and_run_the_installer_again(self):
+        for driver in ('rubylight-vdisplay', 'rubylight-vgamepad'):
+            installer = (ROOT / 'rust/drivers' / driver / 'install-local.ps1').read_text(encoding='utf-8')
+            [offline] = re.findall(r"if \(\$status -eq 'UnknownError'\) \{ throw '([^']+)' \}", installer)
+            self.assertIn('connect it to the internet', offline)
+            self.assertIn('run the Rubylight installer again', offline)
+            # Before the general refusal, which would hide it, and before anything changes.
+            self.assertLess(installer.index(offline), installer.index('has a signature Windows rejects'))
+            self.assertLess(installer.index(offline), installer.index('$refusal = if'))
 
 
 class LinkCompare(unittest.TestCase):
