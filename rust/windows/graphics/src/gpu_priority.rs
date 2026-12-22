@@ -323,8 +323,8 @@ impl Drop for Raised {
     }
 }
 
-/// Whether the class is raised now. A queue made while it was not may stay slower for its life
-/// ([`crate::compute::Compute`]).
+/// Whether the class is raised now. A stream's queue is made while it is
+/// ([`crate::compute::Compute`]), as in a capture that makes its own.
 pub(crate) fn raised() -> bool {
     state().previous.is_some()
 }
