@@ -227,7 +227,7 @@
       </EmptyState>
     {/if}
 
-    <Disclosure
+    <div class="reported"><Disclosure
       title="What each launcher reported"
       level={2}
       flush
@@ -241,7 +241,7 @@
           </li>
         {/each}
       </ul>
-    </Disclosure>
+    </Disclosure></div>
     <p class="muted source-help">
       Launchers can add every installed game by themselves. Turn them on in <a href="/library" use:link>Games</a>, and choose game folders in <a href="/settings/games#game-folders" use:link>Settings</a>.
     </p>
@@ -285,6 +285,8 @@
   }
   .back-icon {
     display: inline-flex;
+    /* The chevron's own stroke, not its box, starts at the page's edge. */
+    margin-inline-start: calc(-1 * var(--space-1));
     transform: rotate(180deg);
   }
   .toolbar {
@@ -438,7 +440,13 @@
   .warn {
     color: var(--warn);
   }
+  /* Further from the covers than their rows are from each other. */
+  .reported {
+    margin-block-start: var(--space-5);
+  }
   .source-help {
+    max-width: 70ch;
+    text-wrap: pretty;
     font-size: var(--text-sm);
   }
   .import-bar {

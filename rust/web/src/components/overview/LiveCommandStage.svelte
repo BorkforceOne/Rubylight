@@ -8,7 +8,7 @@
   import StreamCard from './StreamCard.svelte';
   import SuspendButton from '../session/SuspendButton.svelte';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageTitle, traces, worstHealth } from './studio-telemetry';
+  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageFacts, stageTitle, traces, worstHealth } from './studio-telemetry';
   import { api, type App, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionStatus, type StreamSession, type StutterStageId } from '../../lib/api';
   import { copyText } from '../../lib/clipboard';
   import { confirm, failed } from '../../lib/feedback.svelte';
@@ -46,7 +46,7 @@
   const detailsId = $props.id();
   let detailsOpen = $state(false);
   const readings = $derived(single && detailsOpen ? traces(lead) : []);
-  const pills = $derived(specPills(lead));
+  const facts = $derived(stageFacts(lead));
   const title = $derived(single && detailsOpen ? stageTitle(streams, game?.name ?? null) : '');
   const appName = $derived(status?.app?.name || status?.appName || game?.name || 'the game');
   const presentToSent = $derived(single && detailsOpen && measured && lead.performance.stages && lead.performance.stages.frames > 0 ? lead.performance.stages.present_to_sent : null);
@@ -157,7 +157,7 @@
       <strong>{device}</strong>{#if otherCount} and {otherCount} more{/if}
     </p>
     <h2>{name}</h2>
-    <p class="format">{pills.join(' · ')}</p>
+    <p class="format">{facts.join(' · ')}</p>
     {#if stale}
       <p class="old" role="status">Waiting for this PC. These figures are a few seconds old.</p>
     {:else if health?.level === 'action'}
@@ -185,6 +185,7 @@
       <div class="spec">
         <div>
           <h3>{title}</h3>
+          <p class="format">{specPills(lead).join(' · ')}</p>
           <p>
             {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
             {#if !stale && health && health.level !== 'action'}
@@ -289,6 +290,7 @@
   .format {
     color: var(--ink-2);
     font-variant-numeric: tabular-nums;
+    text-wrap: pretty;
   }
   .deck {
     display: flex;

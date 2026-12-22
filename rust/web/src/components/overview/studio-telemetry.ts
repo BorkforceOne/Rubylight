@@ -33,12 +33,9 @@ export function colorFormat(stream: StreamSession): string | null {
   return stream.bit_depth ? `${chroma} ${stream.bit_depth}-bit` : chroma;
 }
 
-/** The short facts under the stage's title: picture, rate, range, codec, colour format, encoder, capture. */
+/** Everything known about the picture, for Stream details and a support request: picture, rate, range, codec, colour format, encoder, capture. */
 export function specPills(stream: StreamSession): string[] {
-  const pills = [`${stream.width}×${stream.height}`, `${stream.fps} fps`];
-  if (stream.hdr) pills.push('HDR');
-  if (stream.vrr) pills.push('VRR');
-  pills.push(codecName(stream));
+  const pills = stageFacts(stream);
   const color = colorFormat(stream);
   if (color) pills.push(color);
   const encoder = ENCODERS[stream.encoder];
@@ -46,6 +43,15 @@ export function specPills(stream: StreamSession): string[] {
   const capture = captureName(stream);
   if (capture) pills.push(capture);
   return pills;
+}
+
+/** What a player recognises, for the line under the game's name. Stream details has the rest (specPills). */
+export function stageFacts(stream: StreamSession): string[] {
+  const facts = [`${stream.width}×${stream.height}`, `${stream.fps} fps`];
+  if (stream.hdr) facts.push('HDR');
+  if (stream.vrr) facts.push('VRR');
+  facts.push(codecName(stream));
+  return facts;
 }
 
 export type PhaseId = 'capture' | 'convert' | 'encode' | 'send';

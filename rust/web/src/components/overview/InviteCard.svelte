@@ -101,7 +101,7 @@
         </small>
       {/if}
     </span>
-    <Icon name="chevron" />
+    <Icon name="chevron" size={17} />
   </button>
   <div class="card" hidden={!open}>
     <p class="muted">Share a link so one person can join your game in Nightjar, on your network or over the internet.</p>
@@ -188,6 +188,12 @@
 </section>
 
 <style>
+  .invite {
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
+  }
+  /* The same row as Workstations beside it on Home. */
   .invite-action {
     display: flex;
     width: 100%;
@@ -195,31 +201,32 @@
     text-align: start;
     cursor: pointer;
     gap: var(--space-4);
-    min-height: var(--bar-height);
     color: var(--ink);
     background: none;
     border: 0;
-    border-radius: var(--radius);
-    padding: var(--space-2);
-    font-size: var(--text-md);
-    font-weight: var(--weight-medium);
+    border-radius: var(--radius-lg);
+    padding: var(--space-4) var(--inset);
+    font-weight: var(--weight-semibold);
   }
+  .invite-action :global(svg) { flex: none; color: var(--ink-2); }
   .card:not([hidden]) { animation: console-enter var(--duration-base) var(--ease-enter); }
   .invite-action small {
     display: block;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     font-weight: var(--weight-regular);
     color: var(--muted);
   }
   .invite-action:hover { background: var(--sunken); }
-  .invite-action :global(svg:last-child) { margin-inline-start: auto; transform: rotate(90deg); }
+  .invite-action :global(svg:last-child) { margin-inline-start: auto; color: var(--muted); transform: rotate(90deg); }
   .invite-action[aria-expanded='true'] :global(svg:last-child) { transform: rotate(-90deg); }
   .card[hidden] { display: none; }
 
   .card {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-4);
+    padding: var(--space-1) var(--inset) var(--inset);
   }
+  .card > .muted { max-width: 70ch; text-wrap: pretty; }
   .form,
   .made {
     display: flex;

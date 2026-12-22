@@ -775,14 +775,15 @@
     gap: inherit;
     min-width: 0;
   }
-  header, .games-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    justify-content: space-between;
-    gap: var(--space-3) var(--space-5);
+  /* PageHeader's shape: the button on the name's line, the state and its counts under them. */
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(var(--control-height), auto);
+    align-items: center;
+    column-gap: var(--space-4);
   }
-  .identity { min-width: 0; }
+  .identity { display: contents; }
   .machine {
     font-family: var(--font-display);
     font-size: var(--text-2xl);
@@ -791,6 +792,8 @@
     line-height: var(--leading-tight);
   }
   .state {
+    grid-column: 1 / -1;
+    grid-row: 2;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -865,7 +868,13 @@
   /* A quiet button lines its words up with the text above. */
   .pair .actions > :global(.button.ghost:first-child) { margin-inline-start: calc(-1 * var(--space-4)); }
   .games { display: grid; gap: var(--space-3); min-width: 0; }
-  .games-heading { align-items: center; }
+  .games-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-5);
+  }
   .games-heading a {
     display: inline-flex;
     align-items: center;
@@ -971,11 +980,8 @@
     .state { column-gap: var(--space-4); }
   }
   @media (max-width: 520px) {
-    /* The name shares its row with the button, and the state and its counts take one row below. */
-    header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); }
-    .identity { display: contents; }
     .machine { font-size: var(--text-xl); }
-    .state { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
+    .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
     .state > * { gap: var(--space-1-5); }
     .which { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .what { display: inline-block; }

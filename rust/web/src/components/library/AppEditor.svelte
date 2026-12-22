@@ -674,6 +674,8 @@
   }
   .back-icon {
     display: inline-flex;
+    /* The chevron's own stroke, not its box, starts at the page's edge. */
+    margin-inline-start: calc(-1 * var(--space-1));
     transform: rotate(180deg);
   }
   .sections :global(#game-overrides > summary) { scroll-margin-block-start: calc(var(--bar-height) + var(--space-3)); }

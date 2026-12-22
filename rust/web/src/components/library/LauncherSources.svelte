@@ -360,7 +360,7 @@
         </li>
       {/if}
     </ul>
-    <p class="foot muted">
+    <p class="foot muted note">
       {automatic ? 'Every installed game is added by itself and removed when you uninstall it.' : 'Launchers that do not sync automatically are synced with Sync now.'}
       {#if playnite?.active}While Playnite runs, it adds the games of every launcher.{/if}
       <a href={GAMES_SETTINGS} use:link>Change this in Settings</a>
@@ -530,6 +530,9 @@
     padding: var(--space-3) var(--inset);
     border-top: 1px solid var(--line);
     font-size: var(--text-sm);
+  }
+  .note {
+    text-wrap: pretty;
   }
   .removed {
     display: flex;

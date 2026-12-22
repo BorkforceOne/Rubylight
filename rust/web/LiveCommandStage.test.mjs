@@ -48,6 +48,12 @@ test('the pills name the picture, the range, the codec, the encoder and the capt
   assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'future', capture_backend: 'future' })), ['2400×1080', '120 fps', 'HEVC']);
 });
 
+test('the stage keeps to what a player recognises; the colour format, encoder and capture are in the details', () => {
+  const full = stream({ chroma: '420', bit_depth: 8, vrr: true, capture_backend: 'idd-push' });
+  assert.deepEqual(telemetry.stageFacts(full), ['2400×1080', '120 fps', 'HDR', 'VRR', 'HEVC']);
+  assert.deepEqual(telemetry.specPills(full).slice(5), ['4:2:0 8-bit', 'AMD AMF', 'Direct driver push']);
+});
+
 test('the pills name the colour format after the codec when the host reports it', () => {
   assert.deepEqual(telemetry.specPills(stream({ chroma: 'packed_444', bit_depth: 10 })),
     ['2400×1080', '120 fps', 'HDR', 'HEVC', 'Packed 4:4:4 10-bit', 'AMD AMF']);
