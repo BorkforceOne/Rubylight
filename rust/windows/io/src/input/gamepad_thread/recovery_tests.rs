@@ -1,5 +1,6 @@
 //! Unit tests for gamepad thread PnP recovery scheduling and dead-handle teardown (#138).
 
+use super::tests::{arrival, idle};
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
@@ -20,20 +21,9 @@ impl Pads for RecoveringPads {
         }
         Ok(())
     }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        Vec::new()
-    }
-    fn motion_supported(&self, _id: u16) -> bool {
-        false
-    }
+    idle!(refresh feedback motion_supported release_all);
     fn plugged(&self) -> bool {
         self.plugged
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
     }
     fn recovering_driver() -> bool {
         RECOVERING_FLAG.load(Ordering::SeqCst)
@@ -54,20 +44,9 @@ impl Pads for LosingPads {
         self.lost = true;
         anyhow::bail!("handle refused")
     }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        Vec::new()
-    }
-    fn motion_supported(&self, _id: u16) -> bool {
-        false
-    }
+    idle!(refresh feedback motion_supported release_all);
     fn plugged(&self) -> bool {
         false
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
     }
     fn lost(&self) -> bool {
         self.lost
@@ -85,47 +64,61 @@ impl Pads for LosingPads {
     }
 }
 
+/// The thread over what `open` returns at its first, second, ... call, the count of those calls,
+/// and its warnings.
+fn thread_over<P: Pads + 'static>(
+    backoff: [Duration; 4],
+    reopen: Duration,
+    mut open: impl FnMut(usize) -> Result<P> + Send + 'static,
+) -> (
+    GamepadThread,
+    Arc<AtomicUsize>,
+    Arc<butterpollo_session::session::Warnings>,
+) {
+    let opens = Arc::new(AtomicUsize::new(0));
+    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let counted = opens.clone();
+    let thread = GamepadThread::spawn_polled(
+        move || open(counted.fetch_add(1, Ordering::SeqCst) + 1),
+        warnings.clone(),
+        Polling {
+            every: Duration::from_millis(5),
+            backoff,
+            reopen,
+        },
+    )
+    .unwrap();
+    (thread, opens, warnings)
+}
+/// Waits until `counter` moves, `limit` at most.
+fn wait_for_count(counter: &AtomicUsize, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while counter.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 #[test]
 fn fresh_session_retries_automatically_while_pnp_recovery_is_in_progress() {
     let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
     RECOVERING_FLAG.store(true, Ordering::SeqCst);
-    let attempts = Arc::new(AtomicUsize::new(0));
     let log = Arc::new(Mutex::new(Vec::new()));
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let poll = Polling {
-        every: Duration::from_millis(5),
-        backoff: BACKOFF,
-        reopen: Duration::from_millis(15),
-    };
-    let thread = GamepadThread::spawn_polled(
-        {
-            let attempts = attempts.clone();
-            let log = log.clone();
-            move || {
-                let n = attempts.fetch_add(1, Ordering::SeqCst);
-                if n < 2 {
-                    anyhow::bail!("virtual gamepad unavailable during recovery (0x80070103)");
-                }
-                RECOVERING_FLAG.store(false, Ordering::SeqCst);
-                Ok(RecoveringPads {
-                    plugged: false,
-                    log: log.clone(),
-                })
+    let pads_log = log.clone();
+    let (thread, attempts, warnings) =
+        thread_over(BACKOFF, Duration::from_millis(15), move |attempt| {
+            if attempt < 3 {
+                anyhow::bail!("virtual gamepad unavailable during recovery (0x80070103)");
             }
-        },
-        warnings.clone(),
-        poll,
-    )
-    .unwrap();
+            RECOVERING_FLAG.store(false, Ordering::SeqCst);
+            Ok(RecoveringPads {
+                plugged: false,
+                log: pads_log.clone(),
+            })
+        });
 
     // Only one Arrival is sent; with recovery active the thread must retry at
     // `poll.reopen` instead of sleeping forever or waiting `poll.backoff`.
-    thread.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
-    });
+    thread.send(arrival(0, 2, 0));
     assert!(
         thread.wait_ready(1, Duration::from_secs(2)),
         "fresh session did not reopen automatically after PnP recovery completed"
@@ -145,36 +138,14 @@ fn fresh_session_retries_automatically_while_pnp_recovery_is_in_progress() {
 fn fresh_session_stops_fast_polling_once_recovery_is_no_longer_active() {
     let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
     RECOVERING_FLAG.store(false, Ordering::SeqCst);
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let poll = Polling {
-        every: Duration::from_millis(5),
-        backoff: BACKOFF,
-        reopen: Duration::from_millis(10),
-    };
-    let thread = GamepadThread::spawn_polled(
-        {
-            let attempts = attempts.clone();
-            move || -> Result<RecoveringPads> {
-                attempts.fetch_add(1, Ordering::SeqCst);
-                anyhow::bail!("driver missing or exhausted");
-            }
-        },
-        warnings,
-        poll,
-    )
-    .unwrap();
+    let (thread, attempts, _warnings) = thread_over(
+        BACKOFF,
+        Duration::from_millis(10),
+        |_| -> Result<RecoveringPads> { anyhow::bail!("driver missing or exhausted") },
+    );
 
-    thread.send(Event::Arrival {
-        id: 0,
-        kind: 1,
-        capabilities: 0,
-        buttons: 0,
-    });
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while attempts.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    thread.send(arrival(0, 1, 0));
+    wait_for_count(&attempts, Duration::from_secs(1));
     std::thread::sleep(Duration::from_millis(60));
     assert_eq!(
         attempts.load(Ordering::SeqCst),
@@ -189,42 +160,18 @@ fn forget_lost_drops_refused_handle_before_requesting_pnp_recovery() {
     let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
     DROP_BEFORE_RECOVER.lock().unwrap().clear();
     RECOVER_CALLS.store(0, Ordering::SeqCst);
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let poll = Polling {
-        every: Duration::from_millis(5),
-        backoff: BACKOFF,
-        reopen: Duration::from_secs(1),
-    };
-    let opens = Arc::new(AtomicUsize::new(0));
-    let thread = GamepadThread::spawn_polled(
-        {
-            let opens = opens.clone();
-            move || {
-                if opens.fetch_add(1, Ordering::SeqCst) == 0 {
-                    Ok(LosingPads {
-                        lost: false,
-                        present: false,
-                    })
-                } else {
-                    anyhow::bail!("still restarting")
-                }
-            }
-        },
-        warnings,
-        poll,
-    )
-    .unwrap();
-
-    thread.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
+    let (thread, _opens, _warnings) = thread_over(BACKOFF, Duration::from_secs(1), |open| {
+        if open > 1 {
+            anyhow::bail!("still restarting")
+        }
+        Ok(LosingPads {
+            lost: false,
+            present: false,
+        })
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while RECOVER_CALLS.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(2));
-    }
+
+    thread.send(arrival(0, 2, 0));
+    wait_for_count(&RECOVER_CALLS, Duration::from_secs(2));
     drop(thread);
     assert_eq!(
         *DROP_BEFORE_RECOVER.lock().unwrap(),
@@ -233,19 +180,25 @@ fn forget_lost_drops_refused_handle_before_requesting_pnp_recovery() {
     );
 }
 
-struct NoMoreItemsOnCreatePads {
+/// Pads that lose the driver at the arrival on their first open and play from the second on. With
+/// `CRASHED` the driver's process ended and PnP recovery runs, else it had no more items.
+struct LostOnce<const CRASHED: bool> {
     opened: usize,
     lost: bool,
     log: Arc<Mutex<Vec<String>>>,
 }
-impl Pads for NoMoreItemsOnCreatePads {
+impl<const CRASHED: bool> Pads for LostOnce<CRASHED> {
     fn apply(&mut self, event: &Event) -> Result<()> {
+        use super::super::gamepad_backend::{driver_error, driver_lost, plug_error};
+        use windows::Win32::Foundation::{ERROR_DRIVER_PROCESS_TERMINATED, ERROR_NO_MORE_ITEMS};
         if let Event::Arrival { id, .. } = event {
             if self.opened == 1 {
-                let err = super::super::gamepad_backend::plug_error(
-                    windows::Win32::Foundation::ERROR_NO_MORE_ITEMS.into(),
-                );
-                self.lost = super::super::gamepad_backend::driver_lost(&err);
+                let err = if CRASHED {
+                    driver_error(ERROR_DRIVER_PROCESS_TERMINATED.into())
+                } else {
+                    plug_error(ERROR_NO_MORE_ITEMS.into())
+                };
+                self.lost = driver_lost(&err);
                 return Err(err);
             }
             self.log
@@ -255,170 +208,59 @@ impl Pads for NoMoreItemsOnCreatePads {
         }
         Ok(())
     }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        Vec::new()
-    }
-    fn motion_supported(&self, _id: u16) -> bool {
-        false
-    }
+    idle!(refresh feedback motion_supported release_all);
     fn plugged(&self) -> bool {
         !self.lost && self.opened > 1
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn lost(&self) -> bool {
-        self.lost
-    }
-}
-
-#[test]
-fn create_controller_0x80070103_reopens_handle_and_recovers_controller() {
-    let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
-    let opens = Arc::new(AtomicUsize::new(0));
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let poll = Polling {
-        every: Duration::from_millis(5),
-        backoff: [
-            Duration::from_millis(25),
-            Duration::from_millis(50),
-            Duration::from_millis(100),
-            Duration::from_millis(200),
-        ],
-        reopen: Duration::from_millis(10),
-    };
-    let thread = GamepadThread::spawn_polled(
-        {
-            let opens = opens.clone();
-            let log = log.clone();
-            move || {
-                let opened = opens.fetch_add(1, Ordering::SeqCst) + 1;
-                Ok(NoMoreItemsOnCreatePads {
-                    opened,
-                    lost: false,
-                    log: log.clone(),
-                })
-            }
-        },
-        warnings.clone(),
-        poll,
-    )
-    .unwrap();
-
-    thread.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0xfb,
-        buttons: 0,
-    });
-    assert!(
-        thread.wait_ready(1, Duration::from_secs(2)),
-        "0x80070103 on create_controller must close handle, reopen, and replay arrival"
-    );
-    assert_eq!(opens.load(Ordering::SeqCst), 2);
-    assert_eq!(*log.lock().unwrap(), vec!["2 arrival 0".to_owned()]);
-    assert!(warnings.snapshot().is_empty());
-}
-
-struct CrashThenRecoverPads {
-    opened: usize,
-    lost: bool,
-    log: Arc<Mutex<Vec<String>>>,
-}
-impl Pads for CrashThenRecoverPads {
-    fn apply(&mut self, event: &Event) -> Result<()> {
-        if let Event::Arrival { id, .. } = event {
-            if self.opened == 1 {
-                let err = super::super::gamepad_backend::driver_error(
-                    windows::Win32::Foundation::ERROR_DRIVER_PROCESS_TERMINATED.into(),
-                );
-                self.lost = super::super::gamepad_backend::driver_lost(&err);
-                return Err(err);
-            }
-            self.log
-                .lock()
-                .unwrap()
-                .push(format!("{} arrival {id}", self.opened));
-        }
-        Ok(())
-    }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        Vec::new()
-    }
-    fn motion_supported(&self, _id: u16) -> bool {
-        false
-    }
-    fn plugged(&self) -> bool {
-        !self.lost && self.opened > 1
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
     }
     fn lost(&self) -> bool {
         self.lost
     }
     fn driver_present(&self) -> bool {
-        self.opened > 1
+        !CRASHED || self.opened > 1
     }
     fn recover_driver() -> bool {
-        true
+        CRASHED
     }
+}
+/// One arrival is enough: the handle closes, opens again and gets the arrival replayed.
+fn plays_after_one_loss<const CRASHED: bool>(
+    backoff: [Duration; 4],
+    reopen: Duration,
+    expected: &str,
+) {
+    let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let pads_log = log.clone();
+    let (thread, opens, warnings) = thread_over(backoff, reopen, move |opened| {
+        Ok(LostOnce::<CRASHED> {
+            opened,
+            lost: false,
+            log: pads_log.clone(),
+        })
+    });
+    thread.send(arrival(0, 2, 0xfb));
+    assert!(thread.wait_ready(1, Duration::from_secs(2)), "{expected}");
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert_eq!(*log.lock().unwrap(), vec!["2 arrival 0".to_owned()]);
+    assert!(warnings.snapshot().is_empty());
+}
+
+#[test]
+fn create_controller_0x80070103_reopens_handle_and_recovers_controller() {
+    plays_after_one_loss::<false>(
+        [25, 50, 100, 200].map(Duration::from_millis),
+        Duration::from_millis(10),
+        "0x80070103 on create_controller must close handle, reopen, and replay arrival",
+    );
 }
 
 #[test]
 fn forget_lost_uses_fast_reopen_while_pnp_recovery_is_active() {
-    let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
-    let opens = Arc::new(AtomicUsize::new(0));
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let poll = Polling {
-        every: Duration::from_millis(5),
-        // Intentionally huge backoff so the test fails if `forget_lost` ignores
-        // `poll.reopen` after `recover_driver()` returns true (#310).
-        backoff: [
-            Duration::from_secs(30),
-            Duration::from_secs(30),
-            Duration::from_secs(30),
-            Duration::from_secs(60),
-        ],
-        reopen: Duration::from_millis(15),
-    };
-    let thread = GamepadThread::spawn_polled(
-        {
-            let opens = opens.clone();
-            let log = log.clone();
-            move || {
-                let opened = opens.fetch_add(1, Ordering::SeqCst) + 1;
-                Ok(CrashThenRecoverPads {
-                    opened,
-                    lost: false,
-                    log: log.clone(),
-                })
-            }
-        },
-        warnings.clone(),
-        poll,
-    )
-    .unwrap();
-
-    thread.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0xfb,
-        buttons: 0,
-    });
-    assert!(
-        thread.wait_ready(1, Duration::from_secs(2)),
-        "0x8007050B with active PnP recovery must reopen at poll.reopen instead of sleeping through backoff"
+    // Intentionally huge backoff so the test fails if `forget_lost` ignores
+    // `poll.reopen` after `recover_driver()` returns true (#310).
+    plays_after_one_loss::<true>(
+        [30, 30, 30, 60].map(Duration::from_secs),
+        Duration::from_millis(15),
+        "0x8007050B with active PnP recovery must reopen at poll.reopen instead of sleeping through backoff",
     );
-    assert_eq!(opens.load(Ordering::SeqCst), 2);
-    assert_eq!(*log.lock().unwrap(), vec!["2 arrival 0".to_owned()]);
-    assert!(warnings.snapshot().is_empty());
 }
