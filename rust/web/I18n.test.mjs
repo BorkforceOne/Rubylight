@@ -281,6 +281,14 @@ test('warnings name settings as the console does today', () => {
   }
 });
 
+test('no percent sign stands alone at the start of a line', () => {
+  for (const language of LANGUAGES) {
+    const texts = Object.values(readLocale(language));
+    const loose = texts.flatMap((text) => (typeof text === 'string' ? [text] : Object.values(text))).filter((text) => /[\d}] %(?!\{)/.test(text));
+    assert.deepEqual(loose, [], language);
+  }
+});
+
 test('why a game keeps another Steam account or stays closed is said in the language', () => {
   const english = "The game was not started. Steam on the PC still uses the account of the device that played before, and that one goes first. Steam did not close when asked. Close it on the PC, then try again.";
   const refused = 'Background games have stereo sound. Set the sound of this device to stereo, then start the game again.';

@@ -6162,7 +6162,7 @@
 "{streamPreset} (not a preset)": "{streamPreset}（非有效預設組合）",
 "{streams} streams": "{streams} 個串流",
 "{streams} streams are running": "{streams} 個串流進行中",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · {number} % 的秒數內遺失畫面",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · {number}% 的秒數內遺失畫面",
 "{text} (not a choice)": "{text}（非有效選項）",
 "{text} · primary": "{text} · 主要顯示器",
 "{title} (Co-op)": "{title} (Co-op)",

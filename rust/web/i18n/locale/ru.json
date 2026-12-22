@@ -6179,7 +6179,7 @@
 "{streamPreset} (not a preset)": "{streamPreset} (нет такого пресета)",
 "{streams} streams": "Трансляций: {streams}",
 "{streams} streams are running": "Идёт трансляций: {streams}",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Потерянные кадры в {number} % секунд",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Потерянные кадры в {number}% секунд",
 "{text} (not a choice)": "{text} (нет такого варианта)",
 "{text} · primary": "{text} · основной",
 "{title} (Co-op)": "{title} (кооператив)",

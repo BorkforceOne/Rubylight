@@ -6100,7 +6100,7 @@
 "{streamPreset} (not a preset)": "{streamPreset} (preset non valido)",
 "{streams} streams": "{streams} stream",
 "{streams} streams are running": "{streams} stream in corso",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Immagini perse nel {number} % dei secondi",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Immagini perse nel {number}% dei secondi",
 "{text} (not a choice)": "{text} (non valida)",
 "{text} · primary": "{text} · principale",
 "{title} did not start: {error}": "{title} non si è avviato: {error}",

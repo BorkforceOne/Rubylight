@@ -6126,7 +6126,7 @@
 "{streamPreset} (not a preset)": "{streamPreset} (não é uma predefinição)",
 "{streams} streams": "{streams} transmissões",
 "{streams} streams are running": "{streams} transmissões em andamento",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Imagens perdidas em {number} % dos segundos",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Imagens perdidas em {number}% dos segundos",
 "{text} (not a choice)": "{text} (não é uma opção)",
 "{text} · primary": "{text} · principal",
 "{title} did not start: {error}": "{title} não iniciou: {error}",

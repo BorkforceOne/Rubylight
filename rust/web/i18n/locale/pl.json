@@ -6138,7 +6138,7 @@
 "{streamPreset} (not a preset)": "{streamPreset} (nie ma takiego szablonu)",
 "{streams} streams": "Strumienie: {streams}",
 "{streams} streams are running": "Aktywne strumienie: {streams}",
-"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Zgubione klatki w {number} % sekund",
+"{streams} · Pictures lost in {number} % of the seconds": "{streams} · Zgubione klatki w {number}% sekund",
 "{text} (not a choice)": "{text} (nie ma takiej opcji)",
 "{text} · primary": "{text} · główny",
 "{title} did not start: {error}": "Nie uruchomiono {title}: {error}",
