@@ -447,6 +447,7 @@ impl Media {
         let mut upkeep: Option<RouteUpkeep> = None;
         let mut upkeep_dead_warned = false;
         let mut dvr_passthrough_warned = false;
+        let mut bursts = butterpollo_media_policy::audio_burst::BurstSchedule::default();
         let timer = butterpollo_win_graphics::timing::Timer::new()?;
         let silence = couch.silence(frames);
         // Each pass's packets, in room kept from pass to pass.
@@ -755,21 +756,19 @@ impl Media {
                     s.launch.warnings.clear("dvr_audio_passthrough");
                 }
                 // Counted before the mutable pass below borrows the samples.
-                let packet_count = packets.samples.len();
+                let burst = bursts.pass(now, interval, packets.samples.len());
                 for (index, (samples, &at)) in packets
                     .samples
                     .iter_mut()
                     .zip(&packets.positions)
                     .enumerate()
                 {
-                    // A pass that read a stall's backlog at once sends it at
-                    // packet pace instead of bursting the socket (whose
-                    // ENOBUFS wait then stalls the drain); their positions
-                    // already carry where each packet belongs.
-                    pace_burst_packet(
-                        &timer,
-                        audio_sink::burst_send_at(now, interval, index, packet_count),
-                    );
+                    // A pass that read a stall's backlog catches up on the
+                    // last pass's schedule: late packets go at once, a few at
+                    // most, and the rest at packet pace instead of bursting
+                    // the socket (whose ENOBUFS wait then stalls the drain).
+                    // Their positions already carry where each one belongs.
+                    pace_burst_packet(&timer, burst.send_at(index));
                     let packet_at = if index == 0 { now } else { Instant::now() };
                     if index >= pre_processed && !hires {
                         couch.process_with_party(
@@ -851,8 +850,8 @@ fn pace_burst_packet(timer: &butterpollo_win_graphics::timing::Timer, until: Opt
 #[cfg(test)]
 mod tests {
     use super::audio_sink::{
-        AudioCapture, AudioPace, ChunkAssembler, HAPTICS_TAP_FRAMES, Packets, burst_send_at,
-        collect_chunked_into, retire,
+        AudioCapture, AudioPace, ChunkAssembler, HAPTICS_TAP_FRAMES, Packets, collect_chunked_into,
+        retire,
     };
     use super::surround_shortfall;
     use anyhow::Result;
@@ -1038,26 +1037,6 @@ mod tests {
         let mut packets = vec![vec![0.0; 480]];
         assert_eq!(pace.stamp(base, &mut packets, &[0.0; 480]), vec![960]);
     }
-    #[test]
-    fn a_stall_burst_is_paced_at_the_packet_interval_only_for_short_bursts() {
-        let start = Instant::now();
-        let interval = Duration::from_millis(10);
-        assert_eq!(burst_send_at(start, interval, 0, 3), Some(start));
-        assert_eq!(
-            burst_send_at(start, interval, 2, 3),
-            Some(start + Duration::from_millis(20))
-        );
-        // An ordinary one- or two-packet pass is never delayed.
-        assert_eq!(burst_send_at(start, interval, 1, 2), None);
-        // A burst spanning more than 25 ms is sent as it comes.
-        assert_eq!(burst_send_at(start, interval, 3, 4), None);
-        assert_eq!(
-            burst_send_at(start, Duration::from_millis(8), 3, 4),
-            Some(start + Duration::from_millis(24))
-        );
-        assert_eq!(burst_send_at(start, Duration::from_millis(32), 2, 3), None);
-    }
-
     #[test]
     fn burst_drain_paces_through_high_res_timer_and_skips_past_deadlines() {
         let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
