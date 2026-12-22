@@ -1,19 +1,7 @@
-<script lang="ts" module>
-  /** How long a code the host made can pair a device (`ONE_TIME_PIN_LIFETIME`). */
-  const CODE_LIFETIME_MS = 180_000;
-  /**
-   * That the last closed panel allowed less than usual. The host hands the same code out again while it is
-   * fresh and gives it the rights asked for last, so a panel opened soon after must ask for the same ones:
-   * a "Watch only" link that is already out must not become a "Play games" one. More than usual is never
-   * kept: the next device to ask may be someone else's.
-   */
-  let kept: { access: import('./access').Access; at: number } | null = null;
-</script>
-
 <script lang="ts">
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
-  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
@@ -62,8 +50,7 @@
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
   const firstDevice = $derived(session.metadata?.paired_devices === 0);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
-  let access = $state<Access>(kept && Date.now() - kept.at < CODE_LIFETIME_MS ? kept.access : 'play');
-  onDestroy(() => (kept = access === 'view' ? { access, at: Date.now() } : null));
+  let access = $state<Access>('play');
   let allowing = $state(false);
 
   // The pairing moment: a device that wasn't in the list the panel saw before.
