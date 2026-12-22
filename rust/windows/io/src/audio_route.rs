@@ -43,12 +43,10 @@ pub use microphone::{
     MicrophoneFormats, MicrophoneRoute, SavedDefaults, SteamMicrophoneGain,
     install_steam_microphone, match_steam_microphone_format, recover_microphone, steam_microphone,
 };
-#[cfg(test)]
-use policy::host_owned;
 pub use policy::{Endpoint, endpoints};
 use policy::{
     Policy, ROLES, all_endpoints, all_endpoints_with_render, defaults_for, device_names,
-    disabled_endpoints, endpoints_for,
+    disabled_endpoints, endpoints_for, host_owned,
 };
 pub(crate) use policy::{defaults, device_id, find};
 pub(crate) use snapshot::verify_active_sink;
