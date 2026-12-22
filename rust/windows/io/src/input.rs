@@ -40,6 +40,7 @@ mod vhf_input;
 mod vigem;
 mod virtual_hid;
 mod virtual_route;
+mod xinput_pad;
 
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
@@ -96,7 +97,7 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     if config.boolean("controller", true)
         && !matches!(
             config.get("gamepad", "auto"),
-            "disabled" | "vhf_xbox" | "vhf_xbox_one" | "vigem_x360"
+            "disabled" | "vhf_xbox" | "vhf_xbox_one" | "vigem_x360" | "xinput_x360"
         )
     {
         // Stock moonlight-common-c gates BOTH controller touchpad AND controller motion
@@ -192,6 +193,8 @@ pub struct Injector {
     /// including the bars around a display of another shape.
     stream: Option<(u32, u32)>,
     rect_read: std::time::Instant,
+    /// The display is changing its size ([`Self::hold_positions`]).
+    resizing: bool,
     lookup: Option<Lookup>,
     /// The virtual screen (every display), which an unconfined cursor's clip covers: read by
     /// `os_cursor` once after each read of the display's rectangle, not on every call.
@@ -361,6 +364,7 @@ impl Injector {
             output: output.to_owned(),
             stream: None,
             rect_read: std::time::Instant::now(),
+            resizing: false,
             lookup: None,
             virtual_screen: None,
             display_warned: None,
@@ -462,7 +466,7 @@ impl Injector {
         // A game can change its display's resolution or position mid-stream,
         // and the stream's display can appear after input began.
         self.settle_lookup(false);
-        if self.rect_read.elapsed() >= rect_interval(&self.output) {
+        if !self.resizing && self.rect_read.elapsed() >= rect_interval(&self.output) {
             if self.rect.is_none() {
                 self.resolve_rect();
             } else {

@@ -149,7 +149,11 @@ fn a_manifest_that_runs_past_its_file_is_an_error() {
         state_manifest_size(&damaged, size);
         let error = format!("{:#}", manifest_need(&damaged).unwrap_err());
         assert!(error.contains("damaged.exe's manifest"), "{error}");
-        assert!(error.contains(says), "{error}");
+        // Newer Windows refuses such a file itself (ERROR_BAD_EXE_FORMAT), in its own language.
+        assert!(
+            error.contains(says) || error.contains("0x800700C1"),
+            "{error}"
+        );
     }
 }
 

@@ -7,6 +7,7 @@ mod collections;
 mod launch;
 mod shortcuts;
 mod sync;
+mod updates;
 
 fn binary_entry(appid: u32, kv: &[u8]) -> Vec<u8> {
     let mut entry = appid.to_le_bytes().to_vec();

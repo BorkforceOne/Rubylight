@@ -524,7 +524,7 @@ fn cpu_readback_rejects_missing_producer_completion_before_mapping() -> Result<(
         .err()
         .context("an unfinished producer must prevent CPU readback")?;
     assert!(
-        format!("{error:#}").contains("GPU work did not finish within two seconds"),
+        format!("{error:#}").contains("GPU work did not finish within"),
         "unexpected readback error: {error:#}"
     );
     assert!(before.elapsed() < Duration::from_secs(5));

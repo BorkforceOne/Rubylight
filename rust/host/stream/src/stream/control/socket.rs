@@ -182,11 +182,22 @@ pub(in crate::stream) struct ControlSocket {
     /// datagrams intercepted before ENet.
     pub(in crate::stream) direct_input: butterpollo_session::direct_input::DirectInputTable<PeerID>,
     /// Decrypted direct-UDP input payloads queued during `service()` for immediate dispatch.
-    pub(in crate::stream) direct_inputs: Vec<(
-        PeerID,
-        [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
-        usize,
-    )>,
+    pub(in crate::stream) direct_inputs: Vec<DirectInput>,
+}
+
+/// An authentic direct-UDP datagram's plaintext.
+pub(in crate::stream) struct DirectInput {
+    pub(in crate::stream) peer: PeerID,
+    plain: [u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
+    len: usize,
+    /// Its number, when the plaintext is an `input_repeat` body and not one packet.
+    pub(in crate::stream) repeat: Option<u32>,
+}
+
+impl DirectInput {
+    pub(in crate::stream) fn payload(&self) -> &[u8] {
+        &self.plain[..self.len]
+    }
 }
 
 impl ControlSocket {
@@ -288,7 +299,12 @@ impl rusty_enet::Socket for ControlSocket {
                     // only datagrams arriving, and replies must leave from the same source.
                     self.socket.answer_from(from, local);
                     self.first_received.get_or_insert_with(Instant::now);
-                    self.direct_inputs.push((peer_id, plain, len));
+                    self.direct_inputs.push(DirectInput {
+                        peer: peer_id,
+                        plain,
+                        len,
+                        repeat: butterpollo_session::direct_input::repeat_seq(&buffer[..size]),
+                    });
                     if self.direct_inputs.len() >= SWALLOWED_PER_RECEIVE {
                         return Ok(None);
                     }

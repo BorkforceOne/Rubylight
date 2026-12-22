@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
@@ -134,4 +135,43 @@ test('a background switch says what it stops while no mode can run games, and on
   const helper = await hint({ background_mode: 'coop_helper' }, true);
   assert.match(helper, /The co-op helper runs these games/);
   assert.doesNotMatch(helper, /Nothing starts|choose Co-op helper/);
+});
+
+test('a game that needs a real HDR display says what to do on this PC, one click away', async () => {
+  const card = (view, edited = false) => body('library/HdrDisplayCard', {
+    app: { name: 'Atomfall', uuid: 'a', ...(view ? { 'hdr-display': view } : {}) }, edited, onchanged: async () => {},
+  });
+  assert.doesNotMatch(await card(null), /HDR|<button/);
+  const play = await card({ state: 'play', display: 'Living room TV' });
+  assert.match(play, /only offers HDR on a real HDR display/);
+  assert.match(play, /<button[\s\S]*Play it on Living room TV/);
+  assert.match(await card({ state: 'play', display: 'Living room TV' }, true), /<button[^>]*disabled/);
+  const ready = await card({ state: 'ready', display: 'Living room TV', hdr10: false, undo: true });
+  assert.match(ready, /Plays on Living room TV[\s\S]*turn HDR on[\s\S]*<button[\s\S]*Read as HDR10[\s\S]*Undo/);
+  const read = await card({ state: 'ready', display: 'Living room TV', hdr10: true, undo: false });
+  assert.match(read, /Keep HDR on in the game[\s\S]*Read as Windows reports it/);
+  // Set up by hand: there is no click to undo.
+  assert.doesNotMatch(read, /Undo/);
+  const connect = await card({ state: 'connect' });
+  assert.match(connect, /dummy plug that reports HDR/);
+  assert.doesNotMatch(connect, /<button/);
+});
+
+test('a background switch can’t be turned on while no mode runs games, and can always be turned off', async () => {
+  const { backgroundSwitchLocked: locked } = await server.ssrLoadModule('/src/components/BackgroundGameHint.svelte');
+  for (const host of [{ background_mode: 'workstation' }, {}]) {
+    assert.equal(locked(host, false, false), true);
+    assert.equal(locked(host, true, true), false);
+    // Turned off but not saved yet: turning it back on only undoes the edit.
+    assert.equal(locked(host, true, false), false);
+    // On in the draft before the host's mode was read: it has to come off.
+    assert.equal(locked(host, false, true), false);
+  }
+  assert.equal(locked({ background_mode: 'coop_helper' }, false, false), false);
+  // Settings that were not read must not lock a switch.
+  assert.equal(locked(null, false, false), false);
+  for (const editor of ['devices/DeviceEditor', 'library/AppEditor']) {
+    const source = await readFile(new URL(`./src/components/${editor}.svelte`, import.meta.url), 'utf8');
+    assert.match(source, /backgroundSwitchLocked\((?:hostConfig, saved\.|host, draft\.savedFlag\()/, editor);
+  }
 });

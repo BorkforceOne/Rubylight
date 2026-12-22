@@ -164,6 +164,32 @@ fn last_played_comes_from_the_stores_and_stays_out_of_the_revision() {
 }
 
 #[test]
+fn updates_reach_the_installed_steam_games_and_stay_out_of_the_revision() {
+    use rubylight_native_api::library::{GameUpdate, UpdateState};
+    let gone = app(json!({"name": "Gone", "uuid": "g", "steam-id": 440}));
+    let epic =
+        app(json!({"name": "Epic", "uuid": "e", "launcher-source": "epic", "launcher-id": "570"}));
+    let manual = app(json!({"name": "Desktop", "uuid": "d"}));
+    let scan = Scan::new(["steam:570".into(), "epic:570".into()]);
+    let mut library = library(&[dota(), gone, epic, manual], Some(&scan), None);
+    let before = library.revision.clone();
+    let text = serde_json::to_string(&library).unwrap();
+    assert!(!text.contains("update"), "absent, not null: {text}");
+    assert_eq!(crate::steam::apps_of(&library), [570].into());
+
+    let update = GameUpdate {
+        state: UpdateState::Waiting,
+        bytes_total: Some(12),
+        bytes_done: Some(0),
+    };
+    let updates = [(570, update), (440, update)].into();
+    crate::steam::add_updates(&mut library, &updates);
+    let found: Vec<_> = library.games.iter().map(|g| g.update).collect();
+    assert_eq!(found, [Some(update), None, None, None]);
+    assert_eq!(library.revision, before);
+}
+
+#[test]
 fn playtime_is_the_longer_of_the_stores_and_stays_out_of_the_revision() {
     let never = app(json!({"name": "Never", "uuid": "n", "steam-id": 440}));
     let kart =

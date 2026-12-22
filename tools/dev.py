@@ -25,7 +25,7 @@ with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -79,6 +79,7 @@ SETUP_PATH_INPUTS = (
     'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/core/session/src/acl.rs',
     'rust/core/session/src/host_service.rs',
+    'rust/core/session/src/installed_by.rs',
     'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs',
     'rust/windows/io/src/net_adapter.rs',
@@ -140,7 +141,8 @@ SERVICE_INPUTS = ('rust/service/', 'rust/core/src/update_recovery.rs', 'rust/cor
 # Fallback suites from rust/release when discovering against a synthetic test root.
 RELEASE_SUITES = ('test_release.py', 'test_gpu_hang.py', 'test_timing_report.py', 'test_cadence_matrix.py',
                   'test_user_idle.py', 'test_e2e_result.py')
-RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml') + SERVICE_INPUTS
+RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml',
+                  '.github/workflows/driver-update.yml') + SERVICE_INPUTS
 # Edits to shared plumbing run the full unittest suite even in --local mode.
 TOOLS_SHARED_PLUMBING = frozenset({
     'dev.py', 'dev_cargo.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
@@ -568,10 +570,13 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
         if (
             (path.startswith(('.github/workflows/', 'client/.github/workflows/')) and path.endswith(('.yml', '.yaml')))
-            or path.startswith(('client/.github/scripts/', '.github/actions/'))
+            or path.startswith(('client/.github/scripts/', '.github/scripts/', '.github/actions/'))
         ):
             tools = True
             tools_paths.append('tools/test_ci.py')
+            own = f'tools/test_{pathlib.PurePosixPath(path).stem}.py'
+            if (root / own).is_file():
+                tools_paths.append(own)
             hit = True
         # The metainfo's version list is tested against versionName there.
         if path.startswith('client/scripts/') or path == 'client/app/build.gradle' or path.endswith('.metainfo.xml'):
@@ -1209,6 +1214,9 @@ def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False
     env.setdefault('NEXTEST_TEST_THREADS', threads)
     env.setdefault('RUST_TEST_THREADS', threads)
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
+    # Nightjar's dev profile aborts on a panic, but tests always unwind: with a program in the same command Cargo
+    # would compile all of its 190 dependencies twice.
+    env.setdefault('CARGO_PROFILE_DEV_PANIC', 'unwind')
     return apply_sccache(apply_gnu_lld(env), start_server=start_server, incremental=incremental)
 
 
@@ -1232,7 +1240,7 @@ def service_env(target, fast=False, lock_directory=None, set_target_dir_env=Fals
     for name in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS',
                  'CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS',
                  'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_INCREMENTAL',
-                 'CARGO_PROFILE_DEV_DEBUG'):
+                 'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_DEV_PANIC'):
         env.pop(name, None)
     return env
 
@@ -1458,6 +1466,30 @@ def _ensure_gradle_daemon(root, env, temp_dir=None):
 
 
 def run(command, log, cwd, env=None, shell=False, json_messages=False):
+    """Run one command of a check into its log, and note there how long it took (step_times())."""
+    start = time.monotonic()
+    code = _run(command, log, cwd, env, shell, json_messages)
+    words = command.split() if isinstance(command, str) else [str(word) for word in command]
+    step = ' '.join([pathlib.PurePath(words[0]).name, *itertools.takewhile(lambda word: not word.startswith('-'), words[1:4])])
+    with open(log, 'a', encoding='utf-8', errors='replace') as f:
+        f.write(f'\n== took {time.monotonic() - start:.0f} s: {step}{" --no-run" if "--no-run" in words else ""}\n')
+    return code
+
+
+def step_times(log_text, least=10):
+    """Where a check's time went: `cargo clippy 120 s, cargo nextest run 300 s (tests 45 s)`, for steps of `least` seconds."""
+    steps, tests = [], None
+    for line in _ANSI_RE.sub('', log_text).splitlines():
+        if found := re.match(r'\s*Summary \[\s*([\d.]+)s\]', line):
+            tests = float(found[1])
+        elif found := re.match(r'== took (\d+) s: (.*)', line):
+            if int(found[1]) >= least:
+                steps.append(f'{found[2]} {found[1]} s' + (f' (tests {tests:.0f} s)' if tests is not None else ''))
+            tests = None
+    return ', '.join(steps)
+
+
+def _run(command, log, cwd, env, shell, json_messages):
     with open(log, 'a', encoding='utf-8', errors='replace') as f:
         f.write(f'\n== {command if isinstance(command, str) else " ".join(map(str, command))}\n')
         f.flush()
@@ -1865,6 +1897,9 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 list_path = pathlib.Path(raw)
                 command = gradle_command(root, check.items, test_list_path=list_path,
                                          temp_dir=normalized, app_build_dir=app_dir)
+            if local:
+                # The unit tests run in three groups: one run shows every group's failures.
+                command = [*command, '--continue']
             if '--no-daemon' not in command and not _ensure_gradle_daemon(root, env, temp_dir=normalized):
                 prefix_len = 3 if sys.platform == 'win32' else 1
                 command = [*command[:prefix_len], '--no-daemon', *command[prefix_len:]]
@@ -1914,8 +1949,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 node_cmd = [node_bin, '--experimental-strip-types', '--test', str(steam_test)]
             else:
                 node_cmd = None
-                log.write(f'== skipping {steam_test.name}: Node {ver.stdout.strip()} < 22.6 (needs native TS stripping)\n')
-                log.flush()
+                with log.open('a', encoding='utf-8') as out:
+                    out.write(f'== skipping {steam_test.name}: Node {ver.stdout.strip()} < 22.6 (needs native TS stripping)\n')
             if node_cmd and run(node_cmd, log, root, env=env) != 0:
                 return False
         return True
@@ -2173,6 +2208,10 @@ def main(argv=None):
     print(f'{"check":<16} {"result":<7} {"time":>6} {"wait":>6}  detail')
     for name, result, took, wait, detail in rows:
         print(f'{name:<16} {result:<7} {took:>6} {wait:>6}  {detail}')
+        log = log_dir / f'{name}.log'
+        steps = step_times(log.read_text(encoding='utf-8', errors='replace')) if took and log.is_file() else ''
+        if steps:
+            print(f'{"":<16} {steps}')
     if failed:
         failed_items = [(checks[idx], log_dir / f'{checks[idx].name}.log')
                         for idx, row in enumerate(rows) if row[1] == 'FAIL']

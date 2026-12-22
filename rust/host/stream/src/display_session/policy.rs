@@ -602,6 +602,28 @@ pub(super) fn take_profile<L>(
     Ok(())
 }
 
+/// The device's own display mode (`display_mode`), which its display gets instead of the
+/// stream's.
+pub(super) fn device_mode(launch: &Launch) -> Option<DeviceMode> {
+    launch
+        .client
+        .extra
+        .get("display_mode")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .and_then(|text| {
+            let mode = butterpollo_media_policy::display_policy::parse_display_mode(text);
+            if mode.is_none() {
+                tracing::warn!(
+                    display_mode = text,
+                    "ignoring a device display mode that is not WIDTHxHEIGHTxREFRESH"
+                );
+            }
+            mode
+        })
+}
+
 /// The frame limiter and the display refresh for `stream`: the stream's rate,
 /// the app's frame generation, the device's own display mode, VRR and
 /// Lossless Scaling. Also returns that display mode.
@@ -634,23 +656,7 @@ pub(super) fn frame_policy(
             .any(|key| crate::process::app_bool(a, key, false))
         })
     };
-    let device_mode = launch
-        .client
-        .extra
-        .get("display_mode")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .and_then(|text| {
-            let mode = butterpollo_media_policy::display_policy::parse_display_mode(text);
-            if mode.is_none() {
-                tracing::warn!(
-                    display_mode = text,
-                    "ignoring a device display mode that is not WIDTHxHEIGHTxREFRESH"
-                );
-            }
-            mode
-        });
+    let device_mode = device_mode(launch);
     let mut framegen = Policy::resolve(
         config,
         Rate(stream.fps_millihz()),

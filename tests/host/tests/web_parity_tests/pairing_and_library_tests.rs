@@ -89,6 +89,7 @@ async fn network_history_is_visible_and_only_authenticated_reset_clears_it() {
         StatusCode::OK,
     )
     .await;
+    assert_eq!(listed["clients"][0]["network_pace_links"], json!([]));
     let routes = &listed["clients"][0]["network_loss_routes"];
     assert_eq!(routes[0]["address"], "127.0.0.1");
     assert_eq!(routes[0]["sessions_until_probe"], 2);
@@ -112,17 +113,23 @@ async fn network_history_is_visible_and_only_authenticated_reset_clears_it() {
             &f,
             "POST",
             "/api/clients/update",
-            json!({"uuid":client.uuid,"network_loss_routes":[{"address":"forged"}]}),
+            json!({
+                "uuid":client.uuid,
+                "network_loss_routes":[{"address":"forged"}],
+                "network_pace_links":[{"network":"forged"}],
+            }),
         )
         .await,
         StatusCode::OK,
     )
     .await;
-    assert!(
-        !f.host.paired.read().unwrap().clients[0]
-            .extra
-            .contains_key("network_loss_routes")
-    );
+    for key in ["network_loss_routes", "network_pace_links"] {
+        assert!(
+            !f.host.paired.read().unwrap().clients[0]
+                .extra
+                .contains_key(key)
+        );
+    }
     value(
         request(
             &f,
@@ -297,6 +304,86 @@ async fn browse_and_app_icon_routes_return_the_local_library_assets() {
             .iter()
             .any(|entry| entry["name"] == "playnite_fixture.png")
     );
+}
+
+#[tokio::test]
+async fn the_hdr_card_saves_only_the_games_own_settings_and_undo_puts_back_what_was_there() {
+    let f = Fixture::new();
+    for app in [
+        json!({"name": "ELDEN RING", "uuid": "elden", "steam-id": "1245620",
+            "display-output": "{tv}", "virtual-display-mode": "disabled"}),
+        json!({"name": "Dota 2", "uuid": "dota", "steam-id": "570"}),
+    ] {
+        value(request(&f, "POST", "/api/apps", app).await, StatusCode::OK).await;
+    }
+    let post = |uuid: &str, action: &str| {
+        request(
+            &f,
+            "POST",
+            "/api/apps/hdr-display",
+            json!({"uuid": uuid, "action": action}),
+        )
+    };
+    let saved = |uuid: &str| {
+        let apps = f.host.apps.read().unwrap();
+        let app = apps.iter().find(|app| app.extra["uuid"] == uuid).unwrap();
+        app.extra.clone()
+    };
+    let dota = saved("dota");
+    // An unknown action or game, and a game that asks Windows for HDR.
+    for (uuid, action) in [("elden", "on"), ("gone", "undo"), ("dota", "hdr10")] {
+        value(post(uuid, action).await, StatusCode::BAD_REQUEST).await;
+    }
+    assert_eq!(saved("dota"), dota);
+    value(post("elden", "hdr10").await, StatusCode::OK).await;
+    assert_eq!(
+        saved("elden")["config-overrides"],
+        json!({"hdr_picture": "hdr10"})
+    );
+    assert_eq!(saved("elden")["display-output"], "{tv}");
+    value(post("elden", "windows").await, StatusCode::OK).await;
+    assert!(!saved("elden").contains_key("config-overrides"));
+    value(post("elden", "hdr10").await, StatusCode::OK).await;
+    // The display was chosen by hand: no click, nothing to undo, nothing lost.
+    let own = saved("elden");
+    value(post("elden", "undo").await, StatusCode::BAD_REQUEST).await;
+    assert_eq!(saved("elden"), own);
+    // The click for another display, as this PC may have none, and a save in the editor.
+    let screen = butterpollo_media_policy::hdr_picture::Screen {
+        id: "{projector}".into(),
+        name: "Projector".into(),
+        real: true,
+        hdr: true,
+        primary: false,
+    };
+    for app in f.host.apps.write().unwrap().iter_mut() {
+        if app.extra["uuid"] == "elden" {
+            butterpollo_session::card_hdr::play_on(app, &screen);
+        }
+    }
+    let before = butterpollo_session::card_hdr::BEFORE;
+    let mut listed = value(
+        request(&f, "GET", "/api/apps", json!({})).await,
+        StatusCode::OK,
+    )
+    .await["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["uuid"] == "elden")
+        .unwrap()
+        .clone();
+    assert!(listed.get(before).is_none(), "the host's own note");
+    listed["name"] = json!("Elden Ring");
+    value(
+        request(&f, "POST", "/api/apps", listed).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(saved("elden")["display-output"], "{projector}");
+    assert!(saved("elden").contains_key(before));
+    value(post("elden", "undo").await, StatusCode::OK).await;
+    assert_eq!(saved("elden"), own);
 }
 
 #[tokio::test]

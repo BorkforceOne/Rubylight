@@ -53,6 +53,30 @@ fn a_chosen_vigem_pad_without_its_driver_says_what_to_install() {
     );
 }
 
+/// #224: with a driver that lacks the pad, the stream names it and what to do,
+/// and an earlier installation problem doesn't hide that.
+#[test]
+fn a_driver_without_the_unfocused_pad_says_how_to_get_it() {
+    let error = anyhow::Error::from(XinputPadMissing);
+    let message = unavailable(&error);
+    for part in [
+        "Xbox 360 (works without focus)",
+        "Rubylight setup",
+        "choose another controller type",
+        "keyboard and mouse remain available",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    assert!(!message.contains("ViGEmBus"), "{message}");
+    assert_eq!(
+        unavailable_text(&error, Some("Smart App Control is on".into())),
+        message
+    );
+    // The reason survives the context the pads add on the way up.
+    let wrapped = unavailable(&error.context("open the controllers"));
+    assert!(wrapped.contains("works without focus"), "{wrapped}");
+}
+
 #[test]
 fn only_an_empty_feedback_queue_is_not_a_poll_failure() {
     assert!(

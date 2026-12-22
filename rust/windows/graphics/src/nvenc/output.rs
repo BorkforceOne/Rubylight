@@ -214,7 +214,15 @@ impl Session {
                     "unlock output",
                 )?;
                 let unit = unit?;
-                if streamed && size > sent && !consistent && !self.offsets_warned {
+                // A driver may count no slice until the picture is done (an
+                // RTX 2070 SUPER does for HEVC, driver 621.24): there is no
+                // offset to doubt then, and the frame leaves whole.
+                if streamed
+                    && lock.numSlices > 0
+                    && size > sent
+                    && !consistent
+                    && !self.offsets_warned
+                {
                     self.offsets_warned = true;
                     tracing::warn!(
                         slices = lock.numSlices,
@@ -578,7 +586,13 @@ impl Session {
     /// output fence, through `drain_event` set when the fence reaches the
     /// frame's value, or on the completion event the driver signals for its
     /// slot. A slot whose event an earlier wait consumed has no handle left.
+    /// A completion event of a lost D3D11 device never comes, so one wait ends
+    /// after [`LOSS_CHECK`] and the caller's next collect sees the loss.
     pub(super) fn wait_oldest(&mut self, timeout: Duration) -> Result<drain::DrainWait> {
+        let timeout = match self.probe {
+            Some(_) => timeout.min(lost::LOSS_CHECK),
+            None => timeout,
+        };
         let Some(pending) = self.pending.front() else {
             return Ok(drain::DrainWait::Unavailable);
         };

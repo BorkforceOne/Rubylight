@@ -35,7 +35,7 @@ pub(super) unsafe extern "C" fn set_io_cuda_streams(
     })
 }
 
-fn open_cuda(config: &Negotiated, ctx: Rc<cuda::Context>) -> Result<Session> {
+pub(super) fn open_cuda(config: &Negotiated, ctx: Rc<cuda::Context>) -> Result<Session> {
     let tuning = Tuning::new(&Config::default(), config)?;
     Session::open(
         Arc::new(Runtime {

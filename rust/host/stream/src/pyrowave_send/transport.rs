@@ -291,7 +291,9 @@ pub(super) fn run(
             .stats
             .latency_us
             .store(frame.latency, Ordering::Relaxed);
-        current.stats.frames.fetch_add(1, Ordering::Relaxed);
+        if current.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
+            crate::stream::first_picture::sent(&current);
+        }
         let period = current.stream_mode().period();
         // A frame with packets dropped on send never had its last packet sent.
         let stamps = frame

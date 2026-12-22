@@ -44,6 +44,68 @@ fn vigem_x360_is_chosen_by_name_only_and_never_replaced() {
     let config = Config::parse("gamepad=vigem_x360\n").unwrap();
     assert_eq!(Policy::resolve(&config).unwrap().session_pad, VIGEM_X360);
 }
+/// #224: the pad that works without focus is chosen by name only. When the
+/// driver lacks it there is no pad, never one that stops with the focus.
+#[test]
+fn xinput_x360_is_chosen_by_name_only_and_never_replaced() {
+    assert_eq!(gamepad_profile("xinput_x360"), XINPUT_X360);
+    // The names older hosts and other projects use stay what they were.
+    assert_eq!(gamepad_profile("x360"), VHF_XBOX_ONE);
+    assert_eq!(gamepad_profile("vigem_x360"), VIGEM_X360);
+    let policy = Policy::resolve(&Config::default()).unwrap();
+    let own = 1u32 << (XINPUT_X360 - 1);
+    let others = !own;
+    for kind in 0..=4 {
+        for caps in [0, 8, 0x30, 0x38, 0x600] {
+            for steam in [false, true] {
+                let chosen = |available| {
+                    policy.controller_profile(XINPUT_X360, kind, caps, available, steam)
+                };
+                assert_eq!(chosen(own), Some(XINPUT_X360));
+                assert_eq!(chosen(u32::MAX), Some(XINPUT_X360));
+                assert_eq!(chosen(others), None, "no other pad stands in");
+                // Neither Automatic nor another type ends up on it, even
+                // when the driver offers nothing else.
+                for configured in [0, VHF_XBOX_ONE, VHF_XBOX_SERIES, VHF_DS4, VHF_DUALSENSE] {
+                    for available in [own, u32::MAX] {
+                        assert_ne!(
+                            policy.controller_profile(configured, kind, caps, available, steam),
+                            Some(XINPUT_X360)
+                        );
+                    }
+                }
+            }
+            for mode in [DeckPad::Auto, DeckPad::SteamDeck, DeckPad::VirtualPad] {
+                assert!(!wants_steam_deck(
+                    XINPUT_X360,
+                    mode,
+                    Some((kind, caps)),
+                    None
+                ));
+            }
+        }
+    }
+}
+/// #224: a co-op or background stream keeps the pad that works without focus,
+/// and no other choice leads to it.
+#[test]
+fn a_background_session_keeps_the_pad_that_works_without_focus() {
+    let session_pad = |value: &str| {
+        let config = Config::parse(&format!("gamepad={value}\n")).unwrap();
+        Policy::resolve(&config).unwrap().session_pad
+    };
+    assert_eq!(session_pad("xinput_x360"), XINPUT_X360);
+    for other in [
+        "auto",
+        "vhf_xbox",
+        "vhf_xbox_one",
+        "vhf_ds5",
+        "vigem_x360",
+        "x360",
+    ] {
+        assert_ne!(session_pad(other), XINPUT_X360, "{other}");
+    }
+}
 /// #108: the ViGEmBus DualShock 4 is chosen by name only, whatever the client
 /// is; a co-op session, which needs XInput, gets ViGEmBus's Xbox 360 pad.
 #[test]

@@ -8,6 +8,7 @@
 // * Exposes clipboard, file transfer, playback and microphone controls only when BOTH
 //   browser-supported AND explicitly host-granted (and never for view-only sessions).
 
+import { hostWords, sourceText } from '../i18n';
 import { neutral } from '../neutral';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
 import { Signalling, SignallingError, type Message } from './signalling';
@@ -1282,7 +1283,7 @@ export async function authorizeWorkSession(
   const text = await response.text();
   let parsed: Record<string, unknown> | null = null;
   try {
-    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    parsed = text ? hostWords(JSON.parse(text) as Record<string, unknown>) : null;
   } catch {
     parsed = null;
   }
@@ -1887,7 +1888,7 @@ function isOrderedReliableChannel(channel: RTCDataChannel): boolean {
 }
 
 function isPolicyRefreshError(message: string): boolean {
-  return /shared folders changed/i.test(message);
+  return /shared folders changed/i.test(sourceText(message));
 }
 
 /**
@@ -2596,7 +2597,7 @@ export class WorkStream implements SurfaceInputStream {
     if (this.closed || typeof rawData !== 'string') return;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(rawData);
+      parsed = hostWords(JSON.parse(rawData));
     } catch {
       return;
     }

@@ -625,3 +625,14 @@ fn the_earlier_staging_folder_in_program_data_is_removed() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn a_package_managers_uninstall_takes_the_drivers_but_never_the_settings() {
+    let by_hand = quiet_uninstall("C:\\Program Files\\Rubylight\\uninstall.exe", false);
+    assert_eq!(
+        by_hand,
+        "\"C:\\Program Files\\Rubylight\\uninstall.exe\" --uninstall --quiet"
+    );
+    let packaged = quiet_uninstall("C:\\Rubylight\\uninstall.exe", true);
+    assert!(packaged.ends_with(" --uninstall --quiet --remove-drivers"));
+    assert!(!packaged.contains("--factory-reset"));
+}

@@ -193,6 +193,40 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
     }
 }
 
+/// Tell the viewers who asked that window `index` has ended. One that can't take the
+/// record in time is dropped, like one that can't take a picture.
+pub(super) fn tell_viewers_of_end<D: ChildDesktop>(
+    live: &Mutex<Live<D>>,
+    members: &mut Vec<(Viewer, Vec<video::Sender>)>,
+    index: usize,
+    mut budget: Option<&mut ViewerBudget>,
+) -> Result<(), Error> {
+    let mut ends = {
+        let mut live = live.lock().map_err(|_| Error::Unavailable)?;
+        members
+            .iter()
+            .map(|(_, senders)| senders.get(index)?.end_record(&mut live))
+            .collect::<Vec<_>>()
+            .into_iter()
+    };
+    members.retain_mut(|(viewer, _)| {
+        let Some(end) = ends.next().flatten() else {
+            return true;
+        };
+        let now = Instant::now();
+        let deadline = match budget.as_deref_mut() {
+            Some(budget) => budget.deadline(now, 1),
+            None => now + VIDEO_PICTURE_SEND_BUDGET,
+        };
+        let sent = viewer.socket.send_until(&end, deadline).is_ok();
+        if let Some(budget) = budget.as_deref_mut() {
+            budget.spent(Instant::now());
+        }
+        sent
+    });
+    Ok(())
+}
+
 /// Move the actual feeds, signed senders, sockets and timestamp origin together.
 /// The native publisher loop has already discharged its controller pin.
 /// WebRTC peers can share one selected track with the surviving paired viewers.
@@ -360,6 +394,9 @@ pub(super) fn continue_viewers<D, S>(
                         Vec::new()
                     }
                 };
+                if tell_viewers_of_end(&coordinator, &mut audience.members, index, None).is_err() {
+                    break BrowserExit::Failed;
+                }
                 retire_window(feeds, ids, &mut audience.members, index);
                 services.publisher_pinned(&owner, ids);
                 if let Some((track, _, _)) = &mut browser {

@@ -1,5 +1,6 @@
 // Workstations setup, isolation readiness checks, resource profile preference and per-device grants.
 // Uses the console's authenticated same-origin JSON + CSRF protocol; never auto-replays 409 conflicts.
+import { sourceText } from './i18n';
 import { neutral } from './neutral';
 
 export type WorkstationCheckState = 'pass' | 'blocked' | 'unknown' | 'pending';
@@ -2074,23 +2075,25 @@ export function parseServerSetupErrors(
 ): Partial<ProvisioningValidation> {
   const cleaned = neutral(message.trim());
   if (!cleaned) return {};
+  // The host's words decide the field, whatever language shows them.
+  const said = neutral(sourceText(message.trim()));
   const result: Partial<ProvisioningValidation> = {
     applicationErrors: {},
     sharedFolderErrors: {},
   };
-  if (/\bport\b/i.test(cleaned)) {
+  if (/\bport\b/i.test(said)) {
     result.port = cleaned;
   }
-  if (/desktop presentation|desktop capture/i.test(cleaned)) {
+  if (/desktop presentation|desktop capture/i.test(said)) {
     result.presentation = cleaned;
   }
-  if (/at least one approved application|too many.*application|approved applications allowed/i.test(cleaned)) {
+  if (/at least one approved application|too many.*application|approved applications allowed/i.test(said)) {
     result.applicationsBanner = cleaned;
   }
-  if (/shared folders allowed|too many.*shared folder/i.test(cleaned)) {
+  if (/shared folders allowed|too many.*shared folder/i.test(said)) {
     result.sharedFoldersBanner = cleaned;
   }
-  const appIdMatch = cleaned.match(/application (path|name|id) for id (\d+)/i) ?? cleaned.match(/duplicate application id (\d+)/i);
+  const appIdMatch = said.match(/application (path|name|id) for id (\d+)/i) ?? said.match(/duplicate application id (\d+)/i);
   if (appIdMatch) {
     const id = Number(appIdMatch[appIdMatch.length - 1]);
     if (draft.applications.some((app) => app.id === id)) {
@@ -2099,8 +2102,8 @@ export function parseServerSetupErrors(
     }
   }
   const folderIdMatch =
-    cleaned.match(/shared folder (path|name|id) for id (\d+)/i) ??
-    cleaned.match(/duplicate shared folder (?:id|name) (\d+)/i);
+    said.match(/shared folder (path|name|id) for id (\d+)/i) ??
+    said.match(/duplicate shared folder (?:id|name) (\d+)/i);
   if (folderIdMatch) {
     const id = Number(folderIdMatch[folderIdMatch.length - 1]);
     if (draft.shared_folders.some((folder) => folder.id === id)) {
@@ -2164,7 +2167,7 @@ export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRep
       };
     case 'configure_virtual_audio':
       return {
-        note: 'Verify that Rubylight’s virtual audio playback device is installed and enabled in Windows Sound settings, then re-check PC readiness.',
+        note: 'Work plays its sound through Steam Streaming Speakers. Rubylight adds it from Steam the first time a stream needs it. Make sure Windows Sound settings list it as enabled and not as a default device, or turn off isolated playback, then re-check PC readiness.',
         actionLabel: 'Re-check PC',
         opensSetup: false,
       };

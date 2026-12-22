@@ -1,13 +1,16 @@
 //! Virtual gamepad lifecycle, controller reports, and feedback.
 //! Updated 2026-12-21 to skip repeated removal work for a settled controller mask.
-//! Updated 2026-12-22 to replace USB/IP pads whose connection broke.
+//! Updated 2026-12-22 to replace USB/IP pads whose connection broke, and to plug a DualShock 4
+//! in place of an Xbox pad past Windows' four XInput players.
 
 use super::*;
 use butterpollo_input_policy::{
     input_policy::{
         VHF_STEAM_CONTROLLER, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT, VIGEM_DS4,
+        XINPUT_X360,
     },
     steam_pad,
+    xinput_players::{self, XinputPlayer, XinputPlayers},
 };
 
 mod attach;
@@ -35,6 +38,10 @@ pub(super) use slots::{Slot, interface_present, request};
 use submit::profile_button_word;
 pub(super) use touch::GamepadTouchRequest;
 use touch::{CCAP_DUAL_TOUCHPAD, gamepad_touch_request};
+
+/// The XInput players taken by the pads of every stream.
+#[cfg(not(test))]
+static XINPUT_PLAYERS: XinputPlayers = XinputPlayers::new();
 
 pub struct Gamepads {
     backend: gamepad_backend::Backend,
@@ -85,6 +92,14 @@ pub struct Gamepads {
     /// Controllers whose on-screen Steam Controller controls got another pad in an app started
     /// through Steam: the session's warning stays while any does.
     steam_fallbacks: BTreeSet<u16>,
+    /// Where XInput players are counted; tests count their own.
+    xinput: &'static XinputPlayers,
+    /// The place each Xbox pad here holds, from before its plug until it is gone.
+    xinput_players: BTreeMap<u16, XinputPlayer>,
+    /// Controllers that came as Xbox pads when all four places were taken and play as a
+    /// DualShock 4. They keep it until they leave, so no pad changes in the middle of a game
+    /// because another one left.
+    past_xinput: BTreeSet<u16>,
     /// [`Gamepads::steam_at_arrival`] of the pads before, closed after the
     /// driver refused their handle: each controller's replayed arrival keeps
     /// its answer instead of asking again (#138).
@@ -169,6 +184,8 @@ pub(super) struct PadMemory {
     pub(super) steam_at_arrival: BTreeMap<u16, bool>,
     /// Controllers left without a Steam Controller, whose warning is up.
     pub(super) steam_fallbacks: BTreeSet<u16>,
+    /// Controllers playing as a DualShock 4 because XInput was full, whose notice is up.
+    pub(super) past_xinput: BTreeSet<u16>,
     /// Each controller's last reported battery.
     pub(super) batteries: BTreeMap<u16, (u8, u8)>,
 }
@@ -236,6 +253,10 @@ impl Gamepads {
         warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
     ) {
         self.warnings = warnings;
+        // A new stream's warnings start empty, whatever pads it took over.
+        if !self.past_xinput.is_empty() {
+            self.tell_past_xinput();
+        }
     }
     pub(super) fn preserves_native_paddles(&self, id: u16) -> bool {
         self.decks.contains_key(&id)
@@ -331,6 +352,12 @@ impl Gamepads {
             steam_at_arrival: BTreeMap::new(),
             steam_running: steam_deck_pad::steam_running,
             steam_fallbacks: BTreeSet::new(),
+            #[cfg(not(test))]
+            xinput: &XINPUT_PLAYERS,
+            #[cfg(test)]
+            xinput: Box::leak(Box::new(XinputPlayers::new())),
+            xinput_players: BTreeMap::new(),
+            past_xinput: BTreeSet::new(),
             carried_steam: BTreeMap::new(),
             dualsenses: BTreeMap::new(),
             dualsense_failed: BTreeSet::new(),
@@ -402,6 +429,14 @@ impl Gamepads {
                 self.warnings.clear("input_steam_controls");
             }
         }
+        if self.past_xinput.iter().any(|i| active & (1 << *i) == 0) {
+            self.past_xinput.retain(|i| active & (1 << *i) != 0);
+            self.tell_past_xinput();
+        }
+        // A pad that would not unplug is still one of Windows' four.
+        let plugged = &self.active;
+        self.xinput_players
+            .retain(|i, _| active & (1 << *i) != 0 || plugged.contains_key(i));
         self.steam_attributes.retain(|i, _| active & (1 << *i) != 0);
         self.pending_steam_attributes
             .retain(|i, _| left_mask & (1 << *i) == 0);
@@ -1050,6 +1085,7 @@ impl Gamepads {
         PadMemory {
             steam_at_arrival,
             steam_fallbacks: self.steam_fallbacks.clone(),
+            past_xinput: self.past_xinput.clone(),
             batteries: self.batteries.clone(),
         }
     }
@@ -1060,6 +1096,7 @@ impl Gamepads {
         self.reconciled = None;
         self.carried_steam = memory.steam_at_arrival;
         self.steam_fallbacks.extend(memory.steam_fallbacks);
+        self.past_xinput.extend(memory.past_xinput);
         self.batteries = memory.batteries;
     }
     /// Marks the pads lost when `result` is the driver refusing their handle.

@@ -34,6 +34,18 @@ pub(crate) struct Wanted {
     pub(crate) hlg: bool,
     /// A full-range stream (`Negotiated::full_range`): its 8.1 RPUs say so.
     pub(crate) full_range: bool,
+    /// How a packed 4:4:4 stream takes the metadata; `None` for any other.
+    pub(crate) packed: Option<Packed>,
+}
+
+/// What the client of a packed 4:4:4 stream does with dynamic metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Packed {
+    /// It asked for HDR10+ (`Negotiated::packed_hdr10_plus`) and applies it
+    /// to the picture it unpacked.
+    Hdr10Plus,
+    /// It did not: an older client, or a screen that has no use for it.
+    Static,
 }
 
 impl Wanted {
@@ -45,12 +57,18 @@ impl Wanted {
             dolby_vision: false,
             hlg: false,
             full_range: false,
+            packed: None,
         }
     }
 
     /// The units the statistics become, and the RPU profile.
     fn writers(self, target_nits: u16) -> (Writer, Option<dovi::Writer>) {
         let writer = Writer::new(self.codec);
+        let writer = if self.packed.is_some() {
+            writer.with_packed()
+        } else {
+            writer
+        };
         // AV1 carries Dolby Vision over PQ only (`dovi::negotiated`).
         let (writer, profile) = if self.hlg {
             (writer.with_hlg(), dovi::Profile::P84)
@@ -94,6 +112,11 @@ pub(crate) fn wanted(
         dolby_vision,
         hlg,
         full_range: config.full_range(),
+        packed: (config.chroma_packing != 0).then_some(if config.packed_hdr10_plus {
+            Packed::Hdr10Plus
+        } else {
+            Packed::Static
+        }),
     };
     (wanted.t35 || wanted.dolby_vision).then_some(wanted)
 }
@@ -168,6 +191,8 @@ fn unmeasured(wanted: Wanted, stream: &str, why: &str, warnings: &dyn Warnings) 
     if wanted.t35 {
         let message = if wanted.hlg {
             format!("HDR Vivid is off for {stream}: {why}")
+        } else if wanted.packed.is_some() {
+            format!("HDR10+ is off for {stream}: {why}. It carries static HDR10 metadata only")
         } else {
             format!(
                 "HDR10+ and HDR Vivid are off for {stream}: {why}. It carries static HDR10 metadata only"
@@ -190,41 +215,48 @@ fn unmeasured(wanted: Wanted, stream: &str, why: &str, warnings: &dyn Warnings) 
 /// by the statistics pass behind its conversion (`stats`; `None` for an
 /// input that has none). Without the pass, HDR10+ is off and Dolby Vision
 /// goes on with the static metadata; the log and the session's warnings say
-/// why. `packed` 4:4:4 carries neither and runs no statistics pass: its
-/// bitstream says SDR, and the device unpacks the picture in its own shader
-/// and takes the static HDR10 metadata from the control channel, so no
-/// decoder would read them (`stream_policy::packed_drops_dolby_vision`).
+/// why. Packed 4:4:4 never carries Dolby Vision
+/// (`stream_policy::packed_drops_dolby_vision`). It carries HDR10+, measured on
+/// the capture before it is packed, for a client that asked
+/// ([`Packed::Hdr10Plus`]): its bitstream says SDR and the device unpacks the
+/// picture in its own shader, so a client that does not ask gets static HDR10
+/// from the control channel, and no statistics pass runs.
 pub(crate) fn start(
-    wanted: Wanted,
-    packed: bool,
+    mut wanted: Wanted,
     stats: Option<&mut (impl Stats + ?Sized)>,
     warnings: &dyn Warnings,
 ) -> Option<Box<Dynamic>> {
-    if packed {
+    if let Some(packed) = wanted.packed {
         if wanted.dolby_vision {
             off(
                 warnings,
                 "hdr_dolby_vision",
-                "Dolby Vision is off for this stream: packed 4:4:4 streams carry static HDR10 only. Report this with the host log, the negotiation should have dropped it".to_owned(),
+                "Dolby Vision is off for this stream: packed 4:4:4 streams never carry it. Report this with the host log, the negotiation should have dropped it".to_owned(),
             );
+            wanted.dolby_vision = false;
         }
-        if wanted.t35 {
-            tracing::info!(
-                codec = ?wanted.codec,
-                "HDR10+ and HDR Vivid are off for this packed 4:4:4 stream: the device unpacks the picture itself and takes the static HDR10 metadata from the control channel, so no decoder would read them"
-            );
+        if packed == Packed::Static {
+            if wanted.t35 {
+                tracing::info!(
+                    codec = ?wanted.codec,
+                    "HDR10+ is off for this packed 4:4:4 stream: the device did not ask for it, so the picture has the static HDR10 metadata of the control channel"
+                );
+            }
+            return None;
         }
-        return None;
+        if !wanted.t35 {
+            return None;
+        }
     }
     let why = match stats.map(|stats| stats.enable()) {
         Some(Ok(())) => {
             tracing::info!(
                 codec = ?wanted.codec,
                 hdr10_plus = wanted.t35 && !wanted.hlg,
-                vivid = wanted.t35 && wanted.codec == Codec::Hevc,
+                vivid = wanted.t35 && wanted.codec == Codec::Hevc && wanted.packed.is_none(),
                 dolby_vision = wanted.dolby_vision,
                 hlg = wanted.hlg,
-                packed,
+                packed = wanted.packed.is_some(),
                 "HDR dynamic metadata on"
             );
             return Some(Box::new(Dynamic::with(wanted, true)));

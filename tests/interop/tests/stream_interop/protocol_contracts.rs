@@ -409,6 +409,107 @@ async fn direct_input_and_stream_fences_order_live_motion_and_reliable_0x0206() 
     h.finish().await
 }
 
+/// Numbered input (`0x5554`) between Nightjar and the host: Nightjar asks for it at launch, and
+/// keys, clicks and controller buttons reach the game once and in order although each travels
+/// twice, over ENet and in the direct datagrams.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn numbered_input_0x5554_reaches_the_game_once_and_in_order() -> Result<()> {
+    use rubylight_protocol::input_repeat::{INPUT_REPEAT_MESSAGE_TYPE, LAUNCH_PARAMETER};
+    const TAPS: u16 = 12;
+    const BUTTON: u32 = 0x1000;
+    let h = Harness::configured(10_000, 1, "").await?;
+    h.fixture.record_inputs.store(true, Ordering::Release);
+    let client = device(&h, u32::MAX, &[])?;
+    let (launch, _session, stream, _recorder) = stream(&h, &client).await?;
+    assert_eq!(
+        launch.options.get(LAUNCH_PARAMETER).map(String::as_str),
+        Some("1")
+    );
+    assert!(
+        stream
+            .outcome()
+            .host_control_messages
+            .contains(&INPUT_REPEAT_MESSAGE_TYPE)
+    );
+    let forwarded = || h.fixture.forwarded_inputs.lock().unwrap().clone();
+    let is_up = |event: &Input, vk: u16| matches!(event, Input::Keyboard { key, down: false, .. } if *key == vk);
+
+    // Nightjar's own moves that wake the display come before this tap.
+    stream.input(|q| {
+        q.send_keyboard(0x42, true, 0, 0)?;
+        q.send_keyboard(0x42, false, 0, 0)
+    })?;
+    until("the first tap", LOADED, || {
+        forwarded().iter().any(|event| is_up(event, 0x42))
+    })
+    .await;
+    let start = forwarded().len();
+
+    for n in 0..TAPS {
+        let stick = (1000 * (n as i16 + 1), 0);
+        stream.input(|q| {
+            q.send_keyboard(0x43 + n, true, 0, 0)?;
+            q.send_controller(0, 1, BUTTON, 0, 0, stick, (0, 0))?;
+            q.send_mouse_move(3, -2)?;
+            q.send_mouse_button(1, true)
+        })?;
+        tokio::time::sleep(Duration::from_millis(3)).await;
+        stream.input(|q| {
+            q.send_controller(0, 1, BUTTON, 0, 0, (stick.0 + 1, 0), (0, 0))?;
+            q.send_mouse_button(1, false)?;
+            q.send_controller(0, 1, 0, 0, 0, stick, (0, 0))?;
+            q.send_keyboard(0x43 + n, false, 0, 0)
+        })?;
+        tokio::time::sleep(Duration::from_millis(3)).await;
+    }
+    stream.input(|q| q.send_controller(0, 1, 0, 0, 0, (0, 0), (0, 0)))?;
+    until("every tap at the game", LOADED, || {
+        let events = forwarded();
+        let released = events.iter().rev().find_map(|event| match event {
+            Input::Controller {
+                buttons, sticks, ..
+            } => Some((*buttons, sticks[0]) == (0, 0)),
+            _ => None,
+        });
+        released == Some(true) && events.iter().any(|event| is_up(event, 0x42 + TAPS))
+    })
+    .await;
+    // Copies that came second would show by now.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let (mut keys, mut clicks, mut moved) = (Vec::new(), Vec::new(), (0, 0));
+    let (mut held, mut presses) = (false, 0);
+    for event in &forwarded()[start..] {
+        match *event {
+            Input::Keyboard { key, down, .. } => keys.push((key, down)),
+            Input::Relative { x, y } => moved = (moved.0 + x, moved.1 + y),
+            Input::MouseButton { down, .. } => clicks.push((down, moved)),
+            Input::Controller { buttons, .. } => {
+                let down = buttons & BUTTON != 0;
+                presses += u16::from(down && !held);
+                held = down;
+            }
+            _ => {}
+        }
+    }
+    let expected_keys: Vec<_> = (0..TAPS)
+        .flat_map(|n| [(0x43 + n, true), (0x43 + n, false)])
+        .collect();
+    assert_eq!(keys, expected_keys);
+    let expected_clicks: Vec<_> = (1..=TAPS as i16)
+        .flat_map(|n| [(true, (3 * n, -2 * n)), (false, (3 * n, -2 * n))])
+        .collect();
+    assert_eq!(clicks, expected_clicks, "each click where the pointer was");
+    assert_eq!((presses, held), (TAPS, false));
+
+    stream.stop();
+    until("sessions released", LOADED, || {
+        h.h.sessions.lock().unwrap().idle()
+    })
+    .await;
+    h.finish().await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capture_timing_headers_and_0x5510_0x5511_share_host_clock() -> Result<()> {
     let h = Harness::configured(10_000, 1, "").await?;

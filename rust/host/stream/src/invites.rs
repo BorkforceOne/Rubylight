@@ -104,6 +104,22 @@ pub fn invited_expired(client: &Client) -> bool {
     invited(client).is_some_and(|guest| guest.ended(unix_now()))
 }
 
+/// Which apps `client` sees, by the ids the app list has now: every app, or for a device paired
+/// from an invite only the game being played, which is all it can join. A background game is
+/// nobody's to join, so such a device doesn't see it either.
+pub fn visible_apps(h: &Shared, client: &Client) -> impl Fn(u32) -> bool + use<> {
+    let every = invited(client).is_none();
+    let running = h
+        .current_app
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|app| !every && !app.background)
+        .map(|app| app.id);
+    let playing = running.map(|id| h.app_id_now(id));
+    move |id| every || playing == Some(id)
+}
+
 /// The link of a new invite: its secret, this PC's identity and name, and what the friend's
 /// first path can start from, alongside whether any local fallback path exists.
 fn link(

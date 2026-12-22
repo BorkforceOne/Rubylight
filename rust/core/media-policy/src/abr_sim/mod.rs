@@ -24,6 +24,7 @@
 
 mod baseline;
 mod link;
+mod pace;
 mod scenarios;
 
 use std::time::{Duration, Instant};

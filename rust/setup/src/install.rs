@@ -11,7 +11,7 @@ pub(crate) use driver_repair::{
 };
 pub(crate) use drivers::{
     LIBVIRTUALDISPLAY, LIBVIRTUALGAMEPAD, RUBYLIGHT_DISPLAY_SCRIPT, RUBYLIGHT_GAMEPAD_SCRIPT,
-    install_drivers, notes_to_show,
+    forget_turned_off_told, install_drivers, notes_to_show,
 };
 pub(crate) use profile::{
     prepare_install, prepare_profile, trust_console, trust_console_or_warn, unrepairable,
@@ -38,6 +38,7 @@ use staging::{SwitchFailure, copy_package, create_install, remove_legacy, switch
 use crate::{
     detect::{self, OLD_SERVICES, UNINSTALL},
     host_service,
+    installed_by::PackageManager,
     log::line,
     payload::{self, Payload},
     system,
@@ -62,6 +63,8 @@ pub struct Options {
     pub end_streams: bool,
     /// Keep other hosts and install alongside them ([`detect::Found::side_by_side`]).
     pub side_by_side: bool,
+    /// The package manager that runs setup.
+    pub installed_by: Option<PackageManager>,
 }
 pub struct Outcome {
     pub install: PathBuf,
@@ -332,6 +335,7 @@ fn install_with(
         ensure_idle(probe(&profile), options.end_streams)?;
         // The launcher and the scripts read the record, should it be lost.
         detect::record_service(side_by_side)?;
+        remember_package_manager(options, &mut notes);
         // As a reinstall did before, the service starts automatically again;
         // a disabled service would otherwise fail the update's start check.
         system::install_service(
@@ -529,6 +533,7 @@ fn install_with(
         }
     }
     detect::record_service(side_by_side)?;
+    remember_package_manager(options, &mut notes);
     system::install_service(
         service,
         SERVICE_DISPLAY_NAME,
@@ -649,6 +654,17 @@ fn install_with(
         notes,
         warnings,
     })
+}
+/// Before `register`, whose uninstall command depends on it. Losing the record only costs a hint.
+fn remember_package_manager(options: &Options, notes: &mut Vec<String>) {
+    if let Some(manager) = options.installed_by
+        && let Err(error) = detect::record_installed_by(manager)
+    {
+        notes.push(format!(
+            "That {} installed Rubylight could not be saved: {error:#}",
+            manager.name()
+        ));
+    }
 }
 /// Why Rubylight is not ready after an update or a move that succeeded: only a disabled service is
 /// left stopped then, any other failure is rolled back.
@@ -869,6 +885,7 @@ fn move_install(
     // Vulkan program would still load the old folder's copy.
     crate::uninstall::remove_layers(old);
     crate::uninstall::remove_earlier_folder(install);
+    remember_package_manager(options, &mut notes);
     if let Err(error) = register(install, &entries) {
         notes.push(format!("Rubylight could not be listed in Apps: {error:#}"));
     }

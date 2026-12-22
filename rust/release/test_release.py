@@ -254,6 +254,8 @@ class ReleaseVersions(unittest.TestCase):
           if [ "$1" = run ]; then
             [[ " $* " == *" --event push "* ]] || return 1
             printf '%s' "$MOCK_RUN"
+          elif [[ "$2" == */jobs\\?* ]]; then
+            printf '%s' "$MOCK_JOBS"
           else
             [ "$MOCK_ARTIFACT" != error ] || return 1
             printf '%s' "$MOCK_ARTIFACT"
@@ -262,11 +264,15 @@ class ReleaseVersions(unittest.TestCase):
         '''
         # A configured SignPath project signs the release, so it never reuses
         # main's unsigned build.
-        for candidate, artifact, project, expected in [('', '', '', 'run=\n'), ('123', '456', '', 'run=123\n'),
-                                                        ('123', '', '', 'run=\n'), ('123', 'error', '', 'run=\n'),
-                                                        ('123', '456', 'rubylight', 'sign=true\n')]:
-            with self.subTest(candidate=candidate, artifact=artifact, project=project):
-                env = dict(os.environ, MOCK_RUN=candidate, MOCK_ARTIFACT=artifact, SIGNPATH_PROJECT=project,
+        # Nor does it reuse a green run in which the tests or the package were skipped.
+        both = 'checks windows'
+        for candidate, artifact, project, jobs, expected in [('', '', '', both, 'run=\n'), ('123', '456', '', both, 'run=123\n'),
+                                                              ('123', '', '', both, 'run=\n'), ('123', 'error', '', both, 'run=\n'),
+                                                              ('123', '456', '', 'windows', 'run=\n'), ('123', '456', '', '', 'run=\n'),
+                                                              ('123', '456', '', 'checks', 'run=\n'),
+                                                              ('123', '456', 'rubylight', both, 'sign=true\n')]:
+            with self.subTest(candidate=candidate, artifact=artifact, project=project, jobs=jobs):
+                env = dict(os.environ, MOCK_RUN=candidate, MOCK_ARTIFACT=artifact, SIGNPATH_PROJECT=project, MOCK_JOBS=jobs,
                            GITHUB_OUTPUT='output.txt', GITHUB_REPOSITORY='owner/repo',
                            GITHUB_SHA='abc', GITHUB_SERVER_URL='https://github.com')
                 out = self.root / 'output.txt'
@@ -791,7 +797,7 @@ class Signing(unittest.TestCase):
         # the release publish made, without signing anything.
         job = lambda name: re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         publish = job('publish')
-        self.assertIn('    needs: [tag, test, lint, web-lint, windows, certum]\n', publish)
+        self.assertIn('    needs: [tag, checks, windows, certum]\n', publish)
         self.assertNotIn('nvidia', publish)
         self.assertNotIn('nvidia', job('certum').split('steps:')[0])
         assets = job('nvidia-assets')
@@ -850,16 +856,32 @@ class Signing(unittest.TestCase):
         for other in ('tag', 'test', 'lint', 'web-lint', 'windows', 'nvidia', 'publish', 'nvidia-assets'):
             self.assertNotIn('CERTUM_TOTP_SECRET', job(other), other)
         publish = job('publish')
-        self.assertIn('needs: [tag, test, lint, web-lint, windows, certum]', publish)
+        self.assertIn('needs: [tag, checks, windows, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
         self.assertIn("CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}", publish)
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
         self.assertIn("vars.CERTUM_SIGNING != 'true'", publish.split('LOCAL_SIGNING:')[1].split('\n')[0])
         check = (ROOT / '.github/workflows/signing-check.yml').read_text(encoding='utf-8')
-        self.assertIn('workflow_dispatch', check)
+        # By hand only, and its files are kept only when asked, for a version not released
+        # yet, after the signatures were checked, under a name nobody takes for a release.
+        self.assertIn("on:\n  workflow_dispatch:\n    inputs:\n      keep:\n", check)
+        self.assertIn('type: boolean\n        default: false\n', check)
         self.assertNotIn('gh release', check)
+        self.assertNotIn('contents: write', check)
+        self.assertLess(check.index('is released already'), check.index('- name: Log in to SimplySign'))
+        self.assertEqual(check.count('upload-artifact@'), 1)
+        kept = check.split('- name: Check the signatures')[1].split('upload-artifact@')[1]
+        self.assertIn('        if: inputs.keep\n', kept)
+        self.assertIn('name: not-a-release-signed-test-files\n', kept)
+        self.assertIn('path: ${{ runner.temp }}/certum/out/\n', kept)
+        self.assertIn('retention-days: 1\n', kept)
+        test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
+        self.assertIn('-n not-a-release-signed-test-files ', test)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
-        self.assertIn("$attempt -le 2", login)
+        self.assertIn('[ValidateRange(1, 2)][int]$Attempts = 2', login)
+        self.assertIn('$attempt -le $Attempts', login)
+        self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
+        self.assertIn('certum-login.ps1 -Attempts 1', check)
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
 
     def test_certum_totp_matches_rfc_6238(self):
@@ -1082,6 +1104,10 @@ class Signing(unittest.TestCase):
         rollback = installer[installer.index('    } catch {\n        $failure = $_'):]
         for step in ("pnputil /remove-device", "Where-Object { $_ -notin $before }", "Remove-Trust $signer.Thumbprint", "Set-Problem"):
             self.assertIn(step, rollback)
+        # An update takes the pads' remembered devices off the old package before that package goes.
+        done = installer[installer.index('Set-ItemProperty $state Installed'):]
+        self.assertLess(done.index('if ($before | Where-Object { $_ -ne $ours }) { Remove-PadRecords }'),
+                        done.index('pnputil /delete-driver $other'))
         inx = (ROOT / 'rust/drivers/rubylight-vgamepad/rubylight_vgamepad.inx').read_text(encoding='utf-8')
         self.assertIn('$UMDFVERSION$', inx)
         self.assertNotIn('$UMDFCOINSTALLERVERSION$', inx)
@@ -1243,6 +1269,20 @@ class GamepadDriverPolicy(unittest.TestCase):
 
     def test_memory_integrity_alone_does_not_refuse(self):
         self.assertEqual(self.results['hvci_only'], 'NONE')
+
+
+class OfflineDriver(unittest.TestCase):
+    """A signed driver whose signer's root Windows cannot fetch without the internet."""
+
+    def test_both_drivers_say_to_connect_and_run_the_installer_again(self):
+        for driver in ('rubylight-vdisplay', 'rubylight-vgamepad'):
+            installer = (ROOT / 'rust/drivers' / driver / 'install-local.ps1').read_text(encoding='utf-8')
+            [offline] = re.findall(r"if \(\$status -eq 'UnknownError'\) \{ throw '([^']+)' \}", installer)
+            self.assertIn('connect it to the internet', offline)
+            self.assertIn('run the Rubylight installer again', offline)
+            # Before the general refusal, which would hide it, and before anything changes.
+            self.assertLess(installer.index(offline), installer.index('has a signature Windows rejects'))
+            self.assertLess(installer.index(offline), installer.index('$refusal = if'))
 
 
 class LinkCompare(unittest.TestCase):

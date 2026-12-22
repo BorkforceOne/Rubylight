@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lower } from '../../lib/i18n';
   import { tick } from 'svelte';
   import { gameOverrides } from './game-overrides';
   import Badge from '../Badge.svelte';
@@ -86,7 +87,7 @@
   const filterPhrase = $derived.by(() => {
     if (!activeFilterOption || filter === 'all') return '';
     if (filter === 'recent' || filter === 'not-installed' || filter === 'custom') {
-      return activeFilterOption.label.toLowerCase();
+      return lower(activeFilterOption.label);
     }
     return activeFilterOption.label;
   });

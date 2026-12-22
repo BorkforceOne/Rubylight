@@ -135,6 +135,82 @@ fn add_request_refuses_bad_sizes_and_fields() {
     );
 }
 
+/// A foldable's cover screen first, its inner screen as the other one.
+fn fold_pair() -> AddPairRequest {
+    AddPairRequest {
+        add: AddRequest {
+            session_id: 0x6000_1234_5678_9ABC,
+            width: 1972,
+            height: 1248,
+            refresh_mhz: 480_000,
+            preferred_monitor_id: 7,
+            flags: ADD_FLAG_EXACT_ID,
+            max_luminance_nits: 800,
+            max_frame_avg_nits: 320,
+            min_luminance_millinits: 50,
+        },
+        other_width: 2448,
+        other_height: 1848,
+    }
+}
+
+#[test]
+fn a_pair_request_is_the_plain_one_with_a_size_behind_it() {
+    let pair = fold_pair();
+    let bytes = pair.encode();
+    assert_eq!(bytes.len(), 56);
+    assert_eq!(bytes[..48], pair.add.encode());
+    assert_eq!(bytes[48..], [0x90, 0x09, 0, 0, 0x38, 0x07, 0, 0]);
+    assert_eq!(AddPairRequest::decode(&bytes), Ok(pair));
+    // Neither verb takes the other's request.
+    assert!(AddRequest::decode(&bytes).is_err());
+    assert!(AddPairRequest::decode(&bytes[..48]).is_err());
+}
+
+#[test]
+fn a_pair_request_refuses_what_the_plain_one_does_and_a_bad_other_size() {
+    let good = fold_pair();
+    let refused = |pair: AddPairRequest| match AddPairRequest::decode(&pair.encode()) {
+        Err(WireError::Invalid(field)) => field,
+        other => panic!("{other:?}"),
+    };
+    let plain = |add| AddPairRequest { add, ..good };
+    let add = good.add;
+    assert_eq!(refused(plain(AddRequest { flags: 4, ..add })), "flags");
+    assert_eq!(refused(plain(AddRequest { width: 0, ..add })), "mode");
+    for (width, height) in [(0, 1848), (2448, 0), (16_385, 1848), (1972, 1248)] {
+        let pair = AddPairRequest {
+            other_width: width,
+            other_height: height,
+            ..good
+        };
+        assert_eq!(refused(pair), "other size", "{width}x{height}");
+    }
+    let mut reserved = good.encode();
+    reserved[44] = 1;
+    assert!(AddPairRequest::decode(&reserved).is_err());
+}
+
+#[test]
+fn the_plain_create_request_keeps_its_bytes() {
+    // What every installed driver and host exchange. The paired create must not move it.
+    let mut expected = Vec::new();
+    expected.extend(0x6000_1234_5678_9ABCu64.to_le_bytes());
+    for field in [1972u32, 1248, 480_000, 7, 1, 800, 320, 50, 0, 0] {
+        expected.extend(field.to_le_bytes());
+    }
+    assert_eq!(fold_pair().add.encode()[..], expected[..]);
+    assert_eq!((IOCTL_ADD, IOCTL_ADD_PAIR), (0x0022_2C04, 0x0022_2C3C));
+    let others = CAP_FRAME_RING
+        | CAP_HDR
+        | CAP_UPDATE_MODES
+        | CAP_SCOPED_CLEAR
+        | CAP_FENCE_RING
+        | CAP_HARDWARE_CURSOR
+        | CAP_D3D12_SWAP_CHAIN;
+    assert_eq!((CAP_ADD_PAIR, CAP_ADD_PAIR & others), (1 << 7, 0));
+}
+
 #[test]
 fn replies_round_trip() {
     let info = InfoReply {

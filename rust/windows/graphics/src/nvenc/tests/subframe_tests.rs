@@ -420,6 +420,15 @@ fn a_subframe_frame_ends_at_the_drivers_completion_and_bad_offsets_hold_it() -> 
     let last = encoder.poll()?;
     assert_eq!(last[0].unit, crate::encoder::Unit::Last { index: 1 });
     assert_eq!(last[0].bytes.len(), 6);
+    // Bytes without a counted slice, as an RTX 2070 SUPER's HEVC locks have
+    // until the picture is done, are no fault: the frame leaves whole.
+    state(|d| d.partial.push_back((0, 12)));
+    encoder.submit(slot, None, false, Instant::now())?;
+    assert!(encoder.poll()?.is_empty());
+    assert!(!encoder.offsets_warned);
+    let output = encoder.poll()?;
+    assert_eq!(output[0].unit, crate::encoder::Unit::Whole);
+    assert_eq!(output[0].bytes.len(), 24);
     // Slice offsets past the bytes written send nothing early, once warned.
     state(|d| {
         d.bad_offsets = true;
@@ -431,7 +440,7 @@ fn a_subframe_frame_ends_at_the_drivers_completion_and_bad_offsets_hold_it() -> 
     let output = encoder.poll()?;
     assert_eq!(output[0].unit, crate::encoder::Unit::Whole);
     assert_eq!(output[0].bytes.len(), 24);
-    assert_eq!(encoder.subframe_traced, 3);
+    assert_eq!(encoder.subframe_traced, 4);
     let lock = NV_ENC_LOCK_BITSTREAM {
         numSlices: 3,
         bitstreamSizeInBytes: 30,

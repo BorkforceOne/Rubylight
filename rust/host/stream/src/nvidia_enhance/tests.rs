@@ -89,8 +89,21 @@ fn rtx_hdr_is_usable_on_an_nvidia_capture_until_it_fails_there() {
     assert!(enhancer.rtx_hdr_usable());
     enhancer.inner.failed = Some(Enhancement::RtxHdr);
     assert!(!enhancer.rtx_hdr_usable());
-    enhancer.reset();
+    enhancer.reset(&Default::default());
     assert!(enhancer.rtx_hdr_usable(), "a new capture tries again");
+}
+
+#[test]
+fn a_new_capture_withdraws_the_warning_of_an_enhancement_it_tries_again() {
+    let warnings = butterpollo_session::session::Warnings::default();
+    let mut enhancer = Enhancer::default();
+    warnings.set(FAILED, "RTX Video enhancement failed");
+    warnings.set("hdr", "another warning");
+    enhancer.inner.failed = Some(Enhancement::RtxVideo);
+    enhancer.reset(&warnings);
+    assert_eq!(enhancer.inner.failed, None);
+    let left: Vec<_> = warnings.snapshot().into_iter().map(|w| w.code).collect();
+    assert_eq!(left, ["hdr"]);
 }
 
 #[test]

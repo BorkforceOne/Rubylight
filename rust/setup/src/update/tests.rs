@@ -673,6 +673,33 @@ fn a_service_left_disabled_is_a_warning_on_the_installed_record() -> Result<()> 
     }
     Ok(())
 }
+/// Power loss while a package file was replaced leaves the new one half
+/// written beside it. The rollback does not know its name; the next update
+/// that succeeds clears it away.
+#[test]
+fn a_finished_update_clears_what_a_cut_off_one_left_half_written() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let install = root.path().join("installed");
+    let entries = package(&install, env!("CARGO_PKG_VERSION"), "assets/web/new.js")?;
+    let left = [
+        install.join(".butterpollo-new-77-1700000000000000000"),
+        install.join("assets/web/.butterpollo-old-77-1700000000000000001-0"),
+    ];
+    let kept = [
+        install.join(".butterpollo-new-notes.txt"),
+        install.join("mine/.butterpollo-new-77-1700000000000000000"),
+    ];
+    std::fs::create_dir(install.join("mine"))?;
+    for path in left.iter().chain(&kept) {
+        std::fs::write(path, b"half")?;
+    }
+    let work = root.path().join("work");
+    let result = root.path().join("update-result.json");
+    finish_update(&install, &work, &result, &[], &entries, None)?;
+    assert!(left.iter().all(|path| !path.exists()));
+    assert!(kept.iter().all(|path| path.exists()));
+    Ok(())
+}
 /// Failed updates keep their backup in the installation folder's
 /// staging folder now, where the host's updater no longer prunes them.
 #[test]

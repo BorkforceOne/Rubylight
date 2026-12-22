@@ -618,6 +618,7 @@ pub(crate) async fn api(
             ("GET", "/api/apps")
             | ("POST", "/api/apps")
             | ("POST", "/api/apps/delete")
+            | ("POST", "/api/apps/hdr-display")
             | ("POST", "/api/apps/reorder")
             | ("POST", "/api/apps/close")
             | ("POST", "/api/apps/launch") => apps::handle(&h, method.as_str(), path, &data)?,

@@ -300,6 +300,7 @@ impl Encoder {
             config.chroma_packing,
             &tuning,
         )?;
+        session.watch_device(lost::probe(converter.as_deref(), &gpu));
         // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
         // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
         let actual_av1_8_to_10 = session.av1_nv12.is_some();
@@ -345,6 +346,7 @@ impl Encoder {
             source: None,
             luminance: [100., 1.],
             overlay: None,
+            limit_notice: Default::default(),
             warnings: warnings.clone(),
             dynamic: None,
             stats: None,
@@ -392,15 +394,14 @@ impl Encoder {
     /// stream, not the coded one: a packed 4:4:4 stream codes SDR.
     fn enable_dynamic(&mut self, options: &Config) -> Option<Box<crate::amf::dynamic::Dynamic>> {
         let wanted = crate::amf::dynamic::wanted(&self.config, options)?;
-        let packed = self.config.chroma_packing != 0;
-        if !packed && self.compute.is_none() {
+        let measures = wanted.packed != Some(crate::amf::dynamic::Packed::Static);
+        if measures && self.compute.is_none() {
             self.stats = Some(HdrStatsBox::Gpu(Box::new(crate::gpu_color::HdrStats::new(
                 &self.gpu,
             ))));
         }
         let dynamic = crate::amf::dynamic::start(
             wanted,
-            packed,
             stats(self.compute.as_deref_mut(), self.stats.as_mut()),
             &self.warnings,
         );
@@ -722,7 +723,13 @@ impl Encoder {
         if !self.session.pending.is_empty() {
             self.session.collect()?;
         }
-        let clamped = bitrate.min(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS);
+        let clamped = bitrate.min(self.session.rate_limit);
+        self.limit_notice.update(
+            bitrate,
+            self.session.rate_limit,
+            self.config.codec,
+            self.warnings.as_ref(),
+        );
         match self.session.apply_bitrate(bitrate, true)? {
             BitrateOutcome::Applied => {
                 if !self.session.cap_refused && std::mem::take(&mut self.cap_warned) {
@@ -1044,6 +1051,7 @@ mod repeat_dynamic_tests {
                 dolby_vision: false,
                 hlg: false,
                 full_range: false,
+                packed: None,
             },
             true,
         )));

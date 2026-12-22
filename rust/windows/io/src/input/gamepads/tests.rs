@@ -4,6 +4,7 @@ use super::*;
 use std::collections::VecDeque;
 
 mod feedback_touch;
+mod past_xinput;
 mod steam_profiles;
 
 fn touch(id: u8, touchpad: u8, event: u8, pointer: u32) -> Event {
@@ -393,6 +394,7 @@ fn unchanged_controller_mask_retries_unplug_and_cleans_late_state() {
     pads.remember(PadMemory {
         steam_at_arrival: BTreeMap::from([(0, true)]),
         steam_fallbacks: BTreeSet::from([0]),
+        past_xinput: BTreeSet::from([0]),
         batteries: BTreeMap::from([(0, (2, 40))]),
     });
     pads.apply(&state(0, 0)).unwrap();
@@ -604,6 +606,18 @@ fn custom_guide_button_chord_emulates_guide_on_gamepads() {
     pads.active.clear();
 }
 
+impl Gamepads {
+    /// Every controller gets a pad that works without focus from `client`.
+    pub(in crate::input) fn on_xinput(client: xinput_pad::Client) -> Self {
+        use butterpollo_input_policy::input_policy::XINPUT_X360;
+        let mut pads = broken_pads();
+        pads.profile = XINPUT_X360;
+        pads.available = 1 << (XINPUT_X360 - 1);
+        pads.backend = gamepad_backend::Backend::Xinput(client);
+        pads
+    }
+}
+
 /// A driver whose answers a test scripts, for the paths that only a real
 /// sleep can otherwise reach.
 fn scripted_pads() -> Gamepads {
@@ -679,12 +693,13 @@ fn prepared_vhf_xbox_counts_the_actual_profiles_for_this_launch() {
 }
 
 #[test]
-fn prepared_vhf_xbox_includes_xbox_one_and_excludes_vigem() {
-    use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VIGEM_X360};
+fn prepared_vhf_xbox_includes_xbox_one_and_the_xinput_pad_and_excludes_vigem() {
+    use butterpollo_input_policy::input_policy::{VHF_XBOX_ONE, VIGEM_X360, XINPUT_X360};
     let mut pads = broken_pads();
     pads.profiles.insert(0, VHF_XBOX_ONE);
     pads.profiles.insert(1, VIGEM_X360);
-    assert_eq!(pads.vhf_xbox_pads(), 1);
+    pads.profiles.insert(2, XINPUT_X360);
+    assert_eq!(pads.vhf_xbox_pads(), 0b101);
 }
 
 #[test]

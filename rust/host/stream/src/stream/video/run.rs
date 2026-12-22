@@ -317,7 +317,7 @@ impl SessionThread<'_> {
             if let Some(sender) = inline_sender.video_sender.get() {
                 sender.backlog()?;
             }
-            if let Some(loss) = recovery.device_loss.take() {
+            if let Some(loss) = recovery.take_device_loss() {
                 // A GPU reset or device loss is not the compute path's
                 // fault, so its failure event never counts against it.
                 counted_failures.device_loss(recovery.failure_epoch);
@@ -385,16 +385,27 @@ impl SessionThread<'_> {
             // conversion scales its picture to the new size, unless the
             // stream turned and the device's display follows it
             // (dd_rotation_option = auto): the heartbeat reshapes or
-            // turns it then, off this loop.
-            apply_pending_reconfigure(
-                self,
-                &runtime_config,
-                &prepared,
-                &mut stream,
-                resolution_cap,
-                &mut switching,
-                &mut rebuild_encoder,
-            );
+            // turns it then, off this loop. While a foldable's display changes
+            // to its other screen, the picture stays as it is.
+            if !s.screen_changes.holds_picture() {
+                apply_pending_reconfigure(
+                    self,
+                    &runtime_config,
+                    &prepared,
+                    &mut stream,
+                    resolution_cap,
+                    &mut switching,
+                    &mut rebuild_encoder,
+                );
+            }
+            if s.screen_changes.asks_picture() {
+                let settled = switching.is_none()
+                    && !rebuild_encoder
+                    && encoder.is_some()
+                    && s.reconfigure.lock().unwrap().settled();
+                s.screen_changes
+                    .picture((stream.width, stream.height), settled);
+            }
             // Pacing follows the stream's rate: a new rate starts a new
             // cadence, and a phase lock locks again at it.
             if stream.fps_millihz() != paced_rate {
@@ -433,6 +444,7 @@ impl SessionThread<'_> {
             if let Some(sender) = webrtc_sender
                 && !sender.has_receivers()
             {
+                latest.device_recovered_unwatched(&latest.warnings);
                 // Park GPU conversion and hardware encode while a PC-owned guest room has zero
                 // viewers, waking immediately when the first guest attaches or every 20 ms to
                 // stay responsive to session stop/teardown and stall watch progress marks.
@@ -556,6 +568,7 @@ impl SessionThread<'_> {
                     );
             }
             let checks_started = Instant::now();
+            enhancer.look(&h, &s, &runtime_config, &raw_image);
             // WebRTC HDR: a transient SDR frame (mode switch, exclusive
             // fullscreen) is held back inside the fallback grace instead of
             // ending the stream; only sustained SDR ends it. The held frame
@@ -904,6 +917,10 @@ impl SessionThread<'_> {
             if submitted {
                 submitted_origin = raw_image.origin;
                 s.stats.pipeline.submitted(picture != Picture::New);
+                if fresh && desktop_updated && s.screen_changes.awaits_keyframe() {
+                    s.screen_changes
+                        .submitted((raw_image.width, raw_image.height));
+                }
             }
             if fresh && submitted {
                 claims
@@ -997,7 +1014,7 @@ fn release_capture_resources(
         drop(released);
     }
     *last_image = None;
-    enhancer.reset();
+    enhancer.reset(&s.launch.warnings);
     frame_warp.reset();
     pacer.reset_source_phase();
     cadence.reset_phase();
@@ -1137,7 +1154,9 @@ fn wait_for_capture_or_recovery<T, E: EncoderOutput>(
 }
 
 /// Clears stale encoder stall timing and drains one batch of completed in-flight
-/// encoder outputs before parking a PC-owned guest room with zero viewers.
+/// encoder outputs before parking a PC-owned guest room with zero viewers. The
+/// encoder's recovery budget goes too: nothing is asked of a parked encoder, and
+/// the time without viewers ended the room as its next viewer came.
 /// Returns `true` while more in-flight output or a newly detected device loss
 /// still needs another pass before sleeping the full park interval.
 fn drain_encoder_before_park<E: EncoderOutput>(
@@ -1147,6 +1166,7 @@ fn drain_encoder_before_park<E: EncoderOutput>(
     claims: &std::cell::RefCell<butterpollo_media_policy::performance::Claims>,
 ) -> Result<bool> {
     recovery.full_backlog = None;
+    recovery.failing = None;
     if !encoder.as_ref().is_some_and(EncoderOutput::pending) {
         return Ok(false);
     }
@@ -1297,12 +1317,15 @@ mod tests {
         assert!(recovery.full_backlog.is_none());
         assert!(!encoder.as_ref().unwrap().pending());
 
-        // Even with nothing pending, a stale full_backlog is cleared before parking.
+        // Even with nothing pending, a stale full_backlog is cleared before parking, and so is
+        // a failure from before it.
         recovery.full_backlog = Some(encoder_backlog::StallTimer::new(stale_since));
+        recovery.failing = Some(stale_since);
         assert!(
             !drain_encoder_before_park(&mut encoder, &mut recovery, &warnings, &claims).unwrap()
         );
         assert!(recovery.full_backlog.is_none());
+        assert!(recovery.failing.is_none());
     }
 
     #[test]

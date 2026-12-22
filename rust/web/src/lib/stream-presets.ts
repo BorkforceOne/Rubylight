@@ -4,6 +4,7 @@
 // file, and a host test fails if they differ.
 import type { ConfigValue } from './api';
 import type { Setting } from './settings-types';
+import { translated } from './i18n';
 import table from './stream_presets.json';
 
 export interface Preset {
@@ -14,7 +15,7 @@ export interface Preset {
 }
 
 export const SETTING = table.setting;
-export const presets: readonly Preset[] = table.presets as readonly Preset[];
+export const presets: readonly Preset[] = translated(table.presets as readonly Preset[]);
 export const defaultPreset: string = table.default;
 /** The settings a preset may set. */
 export const covered: readonly string[] = table.covered.map((entry) => entry.key);

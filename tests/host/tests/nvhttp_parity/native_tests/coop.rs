@@ -176,6 +176,25 @@ async fn a_hidden_co_op_entry_is_left_out_of_coop_and_the_library() {
 }
 
 #[tokio::test]
+async fn an_invited_device_sees_no_co_op_game_and_no_session() {
+    let s = Setup::new();
+    let (_, id) = with_nucleus(&s);
+    let friend = device(&s.f, "friend");
+    s.host().paired.write().unwrap().clients[1].extra.insert(
+        butterpollo_session::invites::MARKER.into(),
+        json!({"until": 32_503_680_000_u64, "permission": "view"}),
+    );
+    let seat = launch(&s, 0, "own-launch");
+    assert_eq!(coop(&s.get("/coop").await).sessions.len(), 1);
+    let listed = coop(&api(&s.f, &friend, "GET", "/coop").await);
+    assert!(listed.games.is_empty() && listed.sessions.is_empty());
+    let reply = api(&s.f, &friend, "GET", "/library").await;
+    let library: Library = serde_json::from_slice(&reply.body).unwrap();
+    assert!(library.games.iter().all(|game| game.app_id != id));
+    assert!(s.host().nucleus.end(seat.session));
+}
+
+#[tokio::test]
 async fn coop_lists_the_games_and_the_sessions_as_the_device_sees_them() {
     let s = Setup::new();
     let (_, id) = with_nucleus(&s);

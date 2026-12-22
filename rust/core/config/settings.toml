@@ -23,7 +23,7 @@ hardware_metrics = [
   "gpu_vram_usage_percent",
 ]
 settings_30_order = ["pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "dd_rotation_option", "dd_manual_rotation", "background_mode", "nucleus_path", "nucleus_coop_players"]
-override_order = ["controller", "gamepad", "sdl_gamepad_compatibility", "ds4_back_as_touchpad_click", "back_button_timeout", "guide_button_chord", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_activate_virtual_display", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_high_refresh", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "steam_big_picture"]
+override_order = ["controller", "gamepad", "sdl_gamepad_compatibility", "ds4_back_as_touchpad_click", "back_button_timeout", "guide_button_chord", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_activate_virtual_display", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_high_refresh", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "hdr_picture", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "steam_big_picture"]
 restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "nvenc_latency_over_power", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
 
 [web]
@@ -286,6 +286,7 @@ keys = [
   "virtual_display_hdr_calibration",
   "hdr_dynamic_metadata",
   "hdr_sdr_tone_map",
+  "hdr_picture",
   "rtx_hdr",
   "rtx_hdr_sdr_brightness",
   "rtx_hdr_contrast",
@@ -673,6 +674,7 @@ renamed_app_switches = [
 
 [[setting]]
 key = "sunshine_name"
+search = ["host name", "computer name", "rename pc"]
 part = "basics_core"
 type = "string"
 default = ""
@@ -693,13 +695,14 @@ default = "en"
 category = "general"
 group = "Name and language"
 label = "Couch menu language"
-description = "Language of the couch menu you open during a stream. This console is in English only."
+description = "Language of the couch menu you open during a stream."
 validate = { kind = "select" }
 control = { kind = "select", options_ref = "locales" }
 aliases = { match = "dash" }
 
 [[setting]]
 key = "enable_pairing"
+search = ["network access", "add device", "new phone"]
 part = "basics_core"
 type = "bool"
 default = true
@@ -724,6 +727,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "system_tray"
+search = ["taskbar icon", "notification area"]
 part = "basics_core"
 type = "bool"
 default = true
@@ -750,6 +754,7 @@ visible_when = { on = "system_tray", default = true }
 
 [[setting]]
 key = "updates"
+search = ["new version", "upgrade"]
 part = "basics_core"
 type = "enum"
 default = "tell_me"
@@ -803,6 +808,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "sleep_after_idle_minutes"
+search = ["power saving", "standby", "turn off pc"]
 part = "basics_core"
 type = "int"
 default = 0
@@ -831,6 +837,7 @@ validate = { kind = "bool", error = "sleep_while_suspended must be true or false
 
 [[setting]]
 key = "lock_on_last_disconnect"
+search = ["password", "lock screen", "log out"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -843,6 +850,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "privacy_curtain_mode"
+search = ["black screen on pc", "hide screen", "spying"]
 part = "basics_core"
 type = "enum"
 default = "off"
@@ -873,6 +881,7 @@ visible_when = { text_eq = "privacy_curtain_mode", default = "off", value = "pos
 
 [[setting]]
 key = "min_log_level"
+search = ["debug logs", "bug report"]
 part = "basics_core"
 type = "enum"
 default = "info"
@@ -887,6 +896,7 @@ aliases = { match = "case", spellings = { 0 = "verbose", 1 = "debug", 2 = "info"
 
 [[setting]]
 key = "hardware_metrics"
+search = ["gpu temperature", "cpu usage", "fps counter", "stats"]
 part = "basics_core"
 type = "bool"
 default = true
@@ -946,6 +956,7 @@ doc_default = "`logs/butterpollo.log`"
 
 [[setting]]
 key = "usb_forwarding"
+search = ["steering wheel", "racing wheel", "flight stick", "usb passthrough"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -974,6 +985,7 @@ validate = { kind = "int_range", min = 1, max = 16, error = "usb_max_devices mus
 
 [[setting]]
 key = "port"
+search = ["port conflict", "firewall", "47989"]
 part = "basics_core"
 type = "int"
 default = 47989
@@ -1015,6 +1027,7 @@ control = { kind = "text", placeholder = "All addresses", mono = true }
 
 [[setting]]
 key = "enable_discovery"
+search = ["pc not found", "not showing up", "bonjour"]
 part = "basics_core"
 type = "bool"
 default = true
@@ -1027,6 +1040,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "upnp"
+search = ["port forwarding", "router", "open ports"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1042,6 +1056,7 @@ doc_summary = "Forward streaming ports automatically through UPnP, PCP, or NAT-P
 
 [[setting]]
 key = "internet_play"
+search = ["away from home", "remote access", "vpn", "outside network", "port forwarding"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1073,6 +1088,7 @@ doc_summary = "Comma-separated STUN servers (host:port) for public IP detection.
 
 [[setting]]
 key = "away_wake_relay"
+search = ["wake up pc", "wake on lan", "turn on pc", "magic packet"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1089,6 +1105,7 @@ doc_summary = "Allow an always-on paired Nightjar device on your LAN to wake thi
 
 [[setting]]
 key = "webrtc_server"
+search = ["browser", "smart tv", "samsung tv", "no app"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1137,6 +1154,7 @@ validate = { kind = "int_range", min = 1024, max = 65535, error = "webrtc_media_
 
 [[setting]]
 key = "file_transfer"
+search = ["send files", "copy files", "upload"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1193,6 +1211,7 @@ validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "fi
 
 [[setting]]
 key = "shared_folders"
+search = ["network drive", "nas", "browse files"]
 part = "basics_core"
 type = "list"
 default = "[]"
@@ -1206,6 +1225,7 @@ doc_default = "none"
 
 [[setting]]
 key = "clipboard_image"
+search = ["copy paste", "screenshot", "shared clipboard", "ctrl v"]
 part = "basics_core"
 type = "bool"
 default = true
@@ -1261,6 +1281,7 @@ caution_when = { when = { text_eq = "wan_encryption_mode", default = "1", value 
 
 [[setting]]
 key = "ping_timeout"
+search = ["wifi drops", "connection lost", "disconnects"]
 part = "basics_core"
 type = "int"
 default = 10000
@@ -1274,6 +1295,7 @@ control = { kind = "number", min = 1000, max = 300000, step = 1, unit = "ms", pr
 
 [[setting]]
 key = "dscp_tagging"
+search = ["qos", "router priority", "lag spikes"]
 part = "basics_core"
 type = "bool"
 default = true
@@ -1286,6 +1308,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "origin_web_ui_allowed"
+search = ["password", "remote access", "open console from phone"]
 part = "basics_core"
 type = "enum"
 default = "lan"
@@ -1326,6 +1349,7 @@ control = { kind = "number", min = 60, max = 604800, step = 1, unit = "s", prese
 
 [[setting]]
 key = "remember_me_refresh_token_ttl_seconds"
+search = ["password", "stay logged in", "login"]
 part = "basics_core"
 type = "int"
 default = 604800
@@ -1339,6 +1363,7 @@ control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", pre
 
 [[setting]]
 key = "mcp_computer_use_enabled"
+search = ["ai agent", "claude"]
 part = "basics_core"
 type = "bool"
 default = false
@@ -1439,6 +1464,7 @@ validate = { kind = "bool", error = "mcp_spectator_virtual_display must be true 
 
 [[setting]]
 key = "stream_audio"
+search = ["no sound", "mute", "silent"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -1452,6 +1478,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "play_audio_on_pc"
+search = ["no sound on pc", "mute pc", "pc speakers", "sound on both"]
 part = "basics_io"
 type = "bool"
 default = false
@@ -1484,6 +1511,7 @@ visible_when = { ref = "streamsAudio" }
 
 [[setting]]
 key = "audio_night_mode"
+search = ["too loud at night", "loud explosions", "quiet voices", "compressor"]
 part = "basics_io"
 type = "bool"
 default = false
@@ -1499,6 +1527,7 @@ validate = { kind = "bool", error = "audio_night_mode must be true or false" }
 
 [[setting]]
 key = "audio_headphone_surround"
+search = ["5.1", "7.1", "spatial audio", "dolby", "headphones"]
 part = "basics_io"
 type = "bool"
 default = false
@@ -1530,6 +1559,7 @@ visible_when = { ref = "systemAudio" }
 
 [[setting]]
 key = "virtual_sink"
+search = ["5.1", "7.1", "surround sound", "steam streaming speakers"]
 part = "basics_io"
 type = "string"
 default = ""
@@ -1615,6 +1645,7 @@ visible_when = { any = [{ ref = "streamsAudio" }, { on = "stream_mic", default =
 
 [[setting]]
 key = "stream_mic"
+search = ["voice chat", "headset", "discord", "talk"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -1652,6 +1683,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "controller"
+search = ["gamepad", "joystick", "controller not working"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -1664,6 +1696,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "enable_input_only_mode"
+search = ["controller only", "no video", "remote control"]
 part = "basics_io"
 type = "bool"
 default = false
@@ -1734,6 +1767,7 @@ visible_when = { ref = "keyboardOn" }
 
 [[setting]]
 key = "keybindings"
+search = ["remap keys", "rebind"]
 part = "basics_io"
 type = "json"
 default = []
@@ -1826,6 +1860,7 @@ visible_when = { ref = "mouseOn" }
 
 [[setting]]
 key = "native_pen_touch"
+search = ["apple pencil", "s pen", "drawing", "pressure"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -1840,6 +1875,7 @@ visible_when = { ref = "mouseOn" }
 
 [[setting]]
 key = "mouse_mode"
+search = ["mouse stuck", "camera spins", "anti cheat"]
 part = "basics_io"
 type = "enum"
 default = "auto"
@@ -1874,6 +1910,7 @@ doc_summary = "Forward client touchpad input as a Windows precision touchpad for
 
 [[setting]]
 key = "gamepad"
+search = ["ps5 controller", "ps4 controller", "xinput", "virtual gamepad", "vigem", "dualsense"]
 part = "basics_io"
 type = "enum"
 default = "auto"
@@ -1882,10 +1919,10 @@ category = "input"
 group = "Controllers"
 label = "Virtual controller type"
 description = "Controller model shown to games. Automatic matches each client's physical controller; USB/IP and ViGEmBus options require their drivers."
-details = "Applies to all controllers unless overridden per device. Automatic maps PlayStation to DualSense, Nintendo to Switch Pro (or Switch 2 Pro with usbip-win2), and others to Xbox Series. DualSense (USB/IP) and Switch 2 Pro (USB/IP) require usbip-win2; Xbox 360 and DualShock 4 (ViGEmBus) require ViGEmBus installed separately. If a game drifts or misreads DualSense, try DualSense (USB/IP) or Xbox Series."
+details = "Applies to all controllers unless overridden per device. Automatic maps PlayStation to DualSense, Nintendo to Switch Pro (or Switch 2 Pro with usbip-win2), and others to Xbox Series. DualSense (USB/IP) and Switch 2 Pro (USB/IP) require usbip-win2; Xbox 360 and DualShock 4 (ViGEmBus) require ViGEmBus installed separately. If a game drifts or misreads DualSense, try DualSense (USB/IP) or Xbox Series. Xbox 360 (works without focus) keeps working while another window is in front, but every open XInput game on this PC receives its input, so choose it only for the game or device that needs it. Only games that use XInput see it, up to four controllers, without motion or touchpad. It needs the current gamepad driver; without it, controllers stay off and the stream says why."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 validate = { kind = "select" }
-control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "vhf_xbox", label = "Xbox Series" }, { value = "vhf_xbox_one", label = "Xbox One" }, { value = "vhf_ds4", label = "DualShock 4" }, { value = "vhf_ds5", label = "DualSense" }, { value = "usbip_ds5", label = "DualSense (USB/IP, waveform haptics)" }, { value = "usbip_switch2", label = "Switch 2 Pro (USB/IP)" }, { value = "vhf_switch", label = "Switch Pro" }, { value = "vhf_steam", label = "Steam Controller" }, { value = "vigem_x360", label = "Xbox 360 (ViGEmBus)" }, { value = "vigem_ds4", label = "DualShock 4 (ViGEmBus)" }] }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "vhf_xbox", label = "Xbox Series" }, { value = "vhf_xbox_one", label = "Xbox One" }, { value = "vhf_ds4", label = "DualShock 4" }, { value = "vhf_ds5", label = "DualSense" }, { value = "usbip_ds5", label = "DualSense (USB/IP, waveform haptics)" }, { value = "usbip_switch2", label = "Switch 2 Pro (USB/IP)" }, { value = "vhf_switch", label = "Switch Pro" }, { value = "vhf_steam", label = "Steam Controller" }, { value = "xinput_x360", label = "Xbox 360 (works without focus)" }, { value = "vigem_x360", label = "Xbox 360 (ViGEmBus)" }, { value = "vigem_ds4", label = "DualShock 4 (ViGEmBus)" }] }
 aliases = { spellings = { x360 = "vhf_xbox_one", ds4 = "vhf_ds4", ds5 = "vhf_ds5", vhf = "auto" } }
 visible_when = { ref = "controllerOn" }
 doc_summary = "Virtual controller model shown to games. Automatic matches each device's controller; USB/IP and ViGEmBus types require their respective drivers."
@@ -1909,6 +1946,7 @@ doc_summary = "Disable SDL Raw Input for games Rubylight starts with 1–4 virtu
 
 [[setting]]
 key = "motion_as_ds4"
+search = ["gyro", "motion aim", "gyroscope"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -1990,6 +2028,7 @@ doc_summary = "Controller button or `+`-joined chord (default `back`, e.g. `lb+r
 
 [[setting]]
 key = "enable_dsu_server"
+search = ["cemu", "dolphin", "gyro", "cemuhook"]
 part = "basics_io"
 type = "bool"
 default = false
@@ -2039,6 +2078,7 @@ rust_accessor = { kind = "bool", method = "dsu_server_lan", doc = "Whether the D
 
 [[setting]]
 key = "forward_rumble"
+search = ["rumble", "haptics", "force feedback"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -2082,6 +2122,7 @@ visible_when = { ref = "audioHapticsOn" }
 
 [[setting]]
 key = "couch_menu"
+search = ["overlay menu", "pause menu", "in game menu"]
 part = "basics_io"
 type = "bool"
 default = true
@@ -2272,6 +2313,7 @@ visible_when = { ref = "controllerOn" }
 
 [[setting]]
 key = "global_prep_cmd"
+search = ["scripts", "run before game", "batch file"]
 part = "basics_io"
 type = "list"
 default = []
@@ -2294,6 +2336,7 @@ control = { kind = "commands" }
 
 [[setting]]
 key = "server_cmd"
+search = ["shutdown pc", "restart pc", "scripts"]
 part = "basics_io"
 type = "list"
 default = []
@@ -2306,6 +2349,7 @@ doc_summary = "Custom commands devices with PC commands permission can run from 
 
 [[setting]]
 key = "stream_preset"
+search = ["video encoder quality", "blurry", "blocky picture", "input lag", "latency"]
 part = "video_stream"
 type = "enum"
 default = "balanced"
@@ -2322,6 +2366,7 @@ aliases = { match = "dash" }
 
 [[setting]]
 key = "capture"
+search = ["black picture", "wgc", "desktop duplication"]
 part = "video_stream"
 type = "enum"
 default = "auto"
@@ -2420,6 +2465,7 @@ visible_when = { ref = "streamsWindow" }
 
 [[setting]]
 key = "hevc_mode"
+search = ["h265", "codec"]
 part = "video_stream"
 type = "enum"
 default = 0
@@ -2436,6 +2482,7 @@ validate = { kind = "int_range", min = 0, max = 3, error = "hevc_mode must be be
 
 [[setting]]
 key = "av1_mode"
+search = ["codec"]
 part = "video_stream"
 type = "enum"
 default = 0
@@ -2452,6 +2499,7 @@ validate = { kind = "int_range", min = 0, max = 3, error = "av1_mode must be bet
 
 [[setting]]
 key = "rtx_video"
+search = ["sharpen image", "upscaling", "super resolution"]
 part = "video_stream"
 type = "bool"
 default = false
@@ -2506,6 +2554,7 @@ host_reason = "rtx_video"
 
 [[setting]]
 key = "prefer_sdr_10bit"
+search = ["banding", "gradient", "stripes in the sky", "10 bit"]
 part = "video_stream"
 type = "bool"
 default = false
@@ -2526,12 +2575,13 @@ category = "hdr"
 group = "HDR"
 label = "HDR dynamic metadata"
 description = "Embed per-scene HDR10+ brightness metadata so compatible HDR displays tone-map more accurately. Turn off if brightness flickers."
-details = "Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams use static HDR10 only."
+details = "Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it."
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "hdr_dynamic_metadata", doc = "HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default)." }
 
 [[setting]]
 key = "hdr_sdr_tone_map"
+search = ["washed out colors", "too bright", "grey picture"]
 part = "video_stream"
 type = "bool"
 default = false
@@ -2545,7 +2595,24 @@ control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "hdr_sdr_tone_map", doc = "BT.2446 Method B for SDR streams of an HDR desktop (`hdr_sdr_tone_map`, off by default)." }
 
 [[setting]]
+key = "hdr_picture"
+part = "video_stream"
+type = "enum"
+default = "windows"
+override_allowed = true
+category = "hdr"
+group = "HDR"
+label = "HDR picture"
+description = "Read as HDR10 fixes washed-out colors in older games that turn HDR on through the graphics card instead of Windows. Wrong for every other game, so set it for that game only."
+details = "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher. Set it once HDR is on in the game: with HDR off there, the picture is far too bright."
+control = { kind = "select", options = [{ value = "windows", label = "As Windows reports it" }, { value = "hdr10", label = "Read as HDR10" }] }
+caution_when = { when = { read_eq = "hdr_picture", default = "windows", value = "hdr10" }, message = "Games that use Windows HDR look far too bright with this. Set it for one game in the library instead." }
+doc_summary = "How to read a game's HDR picture: `windows` (as Windows reports it) or `hdr10` (as HDR10, for games that turn HDR on through the graphics card)."
+validate = { kind = "select" }
+
+[[setting]]
 key = "frame_pacing"
+search = ["vsync", "stutter", "judder", "input lag", "latency"]
 part = "video_stream"
 type = "enum"
 default = "arrival"
@@ -2604,6 +2671,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "max_bitrate"
+search = ["blocky picture", "bandwidth", "mbps", "data usage"]
 part = "video_stream"
 type = "int"
 default = 0
@@ -2618,6 +2686,7 @@ validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "ma
 
 [[setting]]
 key = "fec_percentage"
+search = ["packet loss", "glitches", "artifacts", "lost packets"]
 part = "video_stream"
 type = "int"
 default = 20
@@ -2626,7 +2695,7 @@ category = "video"
 group = "Bitrate and network"
 label = "Error correction (FEC)"
 description = "Extra recovery data sent to repair lost network packets. Higher values handle packet loss better but reduce video quality at the same bitrate."
-details = "Percentage of each frame's video packets sent as recovery data instead of picture. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share."
+details = "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share."
 control = { kind = "number", min = 0, max = 80, step = 1, unit = "%" }
 validate = { kind = "int_range", min = 0, max = 80, error = "fec_percentage must be between 0 and 80" }
 
@@ -2649,6 +2718,7 @@ doc_summary = "Legacy PyroWave error correction override; reset to follow Error 
 
 [[setting]]
 key = "packet_pacing"
+search = ["lag spikes", "bufferbloat", "stutter"]
 part = "video_stream"
 type = "string"
 default = "auto"
@@ -2663,6 +2733,7 @@ control = { kind = "text", placeholder = "120000", presets = [{ value = "auto", 
 
 [[setting]]
 key = "bitrate_adaptation"
+search = ["dynamic bitrate", "unstable wifi", "lag spikes"]
 part = "video_stream"
 type = "enum"
 default = "on"
@@ -2681,6 +2752,7 @@ rust_accessor = { kind = "enum_ci", method = "bitrate_adaptation", ret = "Bitrat
 
 [[setting]]
 key = "dvr_enabled"
+search = ["record gameplay", "shadowplay", "recording", "save clip"]
 part = "video_stream"
 type = "bool"
 default = false
@@ -2755,6 +2827,7 @@ rust_accessor = { kind = "opt_path", method = "dvr_directory", doc = "The clips 
 
 [[setting]]
 key = "encoder"
+search = ["gpu encoding", "quicksync", "software encoding", "cpu encoding"]
 part = "video_encoders"
 type = "enum"
 default = "auto"
@@ -2771,6 +2844,7 @@ aliases = { spellings = { amdvce = "amf", amdvce_experimental = "amf", amdvce_ff
 
 [[setting]]
 key = "adapter_name"
+search = ["gpu", "integrated graphics", "dedicated gpu", "laptop graphics"]
 part = "video_encoders"
 type = "string"
 default = ""
@@ -2814,6 +2888,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "encoder_focus"
+search = ["sharpen image", "blurry text"]
 part = "video_encoders"
 type = "enum"
 default = "off"
@@ -3307,6 +3382,7 @@ validate = { kind = "bool", error = "nvenc_latency_over_power must be true or fa
 
 [[setting]]
 key = "nvidia_virtual_display_vsync"
+search = ["screen tearing", "gsync"]
 part = "video_encoders"
 type = "bool"
 default = false
@@ -3463,6 +3539,7 @@ visible_when = { ref = "nvenc" }
 
 [[setting]]
 key = "output_name"
+search = ["second monitor", "wrong monitor", "which screen", "multi monitor"]
 part = "display_screen"
 type = "string"
 default = ""
@@ -3477,6 +3554,7 @@ doc_summary = "Physical monitor to stream when not using a virtual display (empt
 
 [[setting]]
 key = "virtual_display_mode"
+search = ["ultrawide", "black bars", "headless", "dummy plug", "second monitor", "no monitor"]
 part = "display_screen"
 type = "enum"
 default = ""
@@ -3492,6 +3570,7 @@ control = { kind = "select", options = [{ value = "", label = "Automatic (per de
 
 [[setting]]
 key = "virtual_display_layout"
+search = ["monitors while streaming", "turn off monitor", "black screen on pc", "privacy", "extended desktop"]
 part = "display_screen"
 type = "enum"
 default = "exclusive"
@@ -3507,6 +3586,7 @@ aliases = { match = "dash", spellings = { ensure_active = "extended", ensure_pri
 
 [[setting]]
 key = "dd_virtual_display_scale"
+search = ["small text", "dpi", "text size"]
 part = "display_screen"
 type = "enum"
 default = 0
@@ -3571,6 +3651,7 @@ caution_when = { when = { read_eq = "dd_configuration_option", default = "verify
 
 [[setting]]
 key = "dd_resolution_option"
+search = ["wrong resolution", "4k", "black bars", "aspect ratio", "stream resolution", "ultrawide"]
 part = "display_screen"
 type = "enum"
 default = "auto"
@@ -3603,6 +3684,7 @@ doc_summary = "WIDTHxHEIGHT, for example 2560x1440. The width can be 320 to 7680
 
 [[setting]]
 key = "dd_refresh_rate_option"
+search = ["120 fps", "120 hz", "60 hz", "144 hz"]
 part = "display_screen"
 type = "enum"
 default = "auto"
@@ -3636,6 +3718,7 @@ doc_default = "empty"
 
 [[setting]]
 key = "dd_disconnect_behavior"
+search = ["resolution not restored", "monitor stays off"]
 part = "display_screen"
 type = "enum"
 default = "restore"
@@ -3660,7 +3743,7 @@ category = "display"
 group = "After a stream"
 label = "Display restore delay"
 description = "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker."
-details = "Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay. The longest is 30 days."
+details = "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days."
 validate = { kind = "host" }
 control = { kind = "number", min = 0, step = 100, unit = "ms", presets = [{ value = 0, label = "Right away" }, { value = 1000, label = "1 second" }, { value = 3000, label = "3 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }] }
 
@@ -3710,6 +3793,7 @@ doc_summary = "JSON list of display device IDs skipped when restoring the saved 
 
 [[setting]]
 key = "dd_snapshot_restore_hotkey"
+search = ["monitor stays off", "resolution not restored", "reset displays"]
 part = "display_screen"
 type = "string"
 default = ""
@@ -3784,6 +3868,7 @@ control = { kind = "toggle" }
 
 [[setting]]
 key = "frame_limiter_enable"
+search = ["fps cap", "limit fps", "rivatuner"]
 part = "display_extras"
 type = "enum"
 default = "auto"
@@ -3812,6 +3897,7 @@ control = { kind = "number", min = 0, max = 1000, step = 0.001, unit = "fps" }
 
 [[setting]]
 key = "virtual_display_refresh"
+search = ["120 fps", "144 hz", "vrr"]
 part = "display_extras"
 type = "enum"
 default = "legacy"
@@ -3856,6 +3942,7 @@ doc_summary = "RTSS frame-limiting timing mode (`auto` picks NVIDIA Reflex on NV
 
 [[setting]]
 key = "dd_hdr_option"
+search = ["turn on hdr", "washed out colors", "auto hdr"]
 part = "display_extras"
 type = "enum"
 default = "auto"
@@ -3885,6 +3972,7 @@ host_gated = "virtual_display_os"
 
 [[setting]]
 key = "virtual_display_hdr_calibration"
+search = ["hdr too dark", "washed out colors"]
 part = "display_extras"
 type = "bool"
 default = false
@@ -3900,6 +3988,7 @@ host_gated = "virtual_display_os"
 
 [[setting]]
 key = "hdr_peak_brightness"
+search = ["hdr too dark", "nits", "dim screen"]
 part = "display_extras"
 type = "int"
 default = 1000
@@ -4019,6 +4108,7 @@ doc_summary = "Fallback resolution and FPS (WIDTHxHEIGHTxFPS) when a client omit
 
 [[setting]]
 key = "max_stream_resolution"
+search = ["4k", "limit resolution"]
 part = "display_extras"
 type = "string"
 default = "native"
@@ -4034,6 +4124,7 @@ validate = { kind = "max_stream_resolution" }
 
 [[setting]]
 key = "terminate_on_pause"
+search = ["quit stream", "game keeps running", "close game"]
 part = "library"
 type = "bool"
 default = false
@@ -4077,6 +4168,7 @@ validate = { kind = "int_range", min = 0, max = 60, error = "game_exit_grace_sec
 
 [[setting]]
 key = "quick_suspend"
+search = ["pause game", "freeze game", "quick resume"]
 part = "library"
 type = "enum"
 default = "off"
@@ -4091,6 +4183,7 @@ rust_accessor = { kind = "enum_ci", method = "quick_suspend", ret = "QuickSuspen
 
 [[setting]]
 key = "launch_curtain"
+search = ["hide desktop", "splash", "loading screen"]
 part = "library"
 type = "bool"
 default = false
@@ -4104,6 +4197,7 @@ rust_accessor = { kind = "bool", method = "launch_curtain", doc = "Whether a dev
 
 [[setting]]
 key = "steam_big_picture"
+search = ["gamepad ui", "steamos", "couch mode"]
 part = "library"
 type = "bool"
 default = false
@@ -4523,6 +4617,7 @@ visible_when = { ref = "playnite" }
 
 [[setting]]
 key = "library_local_folders"
+search = ["add games", "custom games", "portable games"]
 part = "library"
 type = "list"
 default = []
@@ -4548,6 +4643,7 @@ visible_when = { ref = "folders" }
 
 [[setting]]
 key = "library_rom_profiles"
+search = ["emulator games", "retroarch", "roms"]
 part = "library"
 type = "list"
 default = "[]"
@@ -4561,6 +4657,7 @@ doc_default = "none"
 
 [[setting]]
 key = "steamgriddb_api_key"
+search = ["game covers", "artwork", "missing pictures"]
 part = "library"
 type = "string"
 default = ""
@@ -4585,6 +4682,7 @@ control = { kind = "text", placeholder = "Found automatically", mono = true, bro
 
 [[setting]]
 key = "guest_join"
+search = ["split screen", "multiplayer", "second player", "local coop"]
 part = "library"
 type = "enum"
 default = "off"
@@ -4615,6 +4713,7 @@ visible_when = { str_trim_neq = "guest_join", default = "off", value = "off" }
 
 [[setting]]
 key = "pen_barrel_roll"
+search = ["apple pencil", "s pen", "drawing"]
 part = "extensions"
 type = "bool"
 default = true
@@ -4761,6 +4860,7 @@ control = { kind = "select", options = [{ value = "workstation", label = "Workst
 
 [[setting]]
 key = "nucleus_path"
+search = ["split screen", "local coop", "two instances"]
 part = "extensions"
 type = "string"
 default = ""

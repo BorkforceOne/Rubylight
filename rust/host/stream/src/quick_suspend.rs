@@ -27,7 +27,7 @@ use rubylight_native_api::quick_suspend::{QuickSuspendStatus, SuspendState};
 use rubylight_protocol::quick_suspend::{HostState, Reason, State};
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// The suspended game, if any, and a count of state changes the control
@@ -35,6 +35,8 @@ use std::sync::{
 #[derive(Default)]
 pub struct Tracker {
     suspended: Mutex<Option<Suspended>>,
+    /// Whether `suspended` holds a game, for [`Self::suspended_now`].
+    paused: AtomicBool,
     revision: AtomicU64,
 }
 
@@ -58,12 +60,21 @@ impl Tracker {
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
-    fn changed(&self) -> u64 {
+    /// `slot`, still locked, holds another state now.
+    fn changed(&self, slot: &Option<Suspended>) -> u64 {
+        self.paused.store(slot.is_some(), Ordering::Release);
         self.revision.fetch_add(1, Ordering::AcqRel) + 1
     }
-    /// Whether a game is suspended now.
+    /// Whether a game is suspended, once a suspend or resume in progress is through: what decides
+    /// whether an app or its display stays must not miss one that is just being suspended.
     pub fn suspended(&self) -> bool {
         self.lock().is_some()
+    }
+    /// [`Self::suspended`] as of the last suspend or resume that finished, without waiting for one
+    /// in progress. For the threads that carry the devices' input: a suspend or resume holds the
+    /// lock while it writes the journal and the watchdog process starts or ends.
+    pub fn suspended_now(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
     }
     #[cfg(test)]
     pub(crate) fn set_suspended_for_test(&self, title: &str) {
@@ -74,13 +85,13 @@ impl Tracker {
             by: "test".into(),
             generation: String::new(),
         });
-        let _ = self.changed();
+        let _ = self.changed(&slot);
     }
     #[cfg(test)]
     pub(crate) fn clear_suspended_for_test(&self) {
         let mut slot = self.lock();
         *slot = None;
-        let _ = self.changed();
+        let _ = self.changed(&slot);
     }
 }
 
@@ -373,7 +384,7 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
             Err((refused, Some(leftover))) => {
                 let generation = leftover.generation.clone();
                 *slot = Some(*leftover);
-                let _ = h.quick_suspend.changed();
+                let _ = h.quick_suspend.changed(&slot);
                 drop(slot);
                 if check_post_freeze_stop(&generation) {
                     thaw(h, "the session ends");
@@ -385,7 +396,7 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
         let generation = suspended.generation.clone();
         let answer = suspended_status(&suspended);
         *slot = Some(suspended);
-        let revision = h.quick_suspend.changed();
+        let revision = h.quick_suspend.changed(&slot);
         drop(slot);
         // A teardown or host shutdown that runs without `launch_transition` may have
         // entered Stopping (or already finished and cleared `current_app`) while we froze:
@@ -744,7 +755,7 @@ fn thaw_with(
         *slot = Some(suspended);
         Err(ThawError::Failed(failed))
     };
-    let _ = h.quick_suspend.changed();
+    let _ = h.quick_suspend.changed(&slot);
     drop(slot);
     outcome
 }
@@ -763,7 +774,7 @@ pub fn tick(h: &Host) {
     if ended {
         slot.take();
         forget(h);
-        let _ = h.quick_suspend.changed();
+        let _ = h.quick_suspend.changed(&slot);
         drop(slot);
         tracing::info!("Quick Suspend: the suspended game ended");
     }

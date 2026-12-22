@@ -1,0 +1,639 @@
+//! The Xbox 360 pad that works without focus (`gamepad = xinput_x360`, #224).
+//!
+//! Each pad is a software device of its own, which Rubylight's gamepad driver answers XInput
+//! for. It is there as long as this file holds its two handles: the driver hides the pad when
+//! the first closes, and Windows removes the device with the second, also when the host dies.
+
+use anyhow::{Context, Result, anyhow, bail};
+use rubylight_vgamepad_proto::xinput::{
+    HARDWARE_ID, HOST_INTERFACE_GUID, MAX_PADS, container_id,
+    host::{Feedback, IOCTL_FEEDBACK, IOCTL_PLUG, IOCTL_SUBMIT, PadIdentity, Submit},
+    wire::{BUTTONS, Battery, GUIDE, PadState},
+};
+use std::{
+    collections::BTreeMap,
+    ffi::c_void,
+    mem::size_of,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Devices::{
+            DeviceAndDriverInstallation::*,
+            Enumeration::Pnp::{
+                HSWDEVICE, SW_DEVICE_CREATE_INFO, SWDeviceCapabilitiesDriverRequired,
+                SWDeviceCapabilitiesRemovable, SWDeviceCapabilitiesSilentInstall, SwDeviceClose,
+                SwDeviceCreate,
+            },
+        },
+        Foundation::*,
+        Storage::FileSystem::*,
+        System::IO::DeviceIoControl,
+    },
+    core::{GUID, HRESULT, PCWSTR, w},
+};
+
+const HOST_INTERFACE: GUID = GUID::from_u128(HOST_INTERFACE_GUID);
+/// How long Windows may take to start a pad's device. The first one on a PC waits for the
+/// driver to be installed on it; the others take a fraction of a second.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a pad that would not start isn't tried again. Every input asks for a missing pad.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Names a player's device may have. A game that still holds a pad that is gone keeps its name
+/// taken, so the next pad moves on to another.
+const NAMES: u8 = 4;
+
+/// The players that have a pad, for the whole host: XInput has four numbers for all sessions.
+static PLAYERS: Mutex<[bool; MAX_PADS as usize]> = Mutex::new([false; MAX_PADS as usize]);
+
+struct Player(u8);
+impl Player {
+    fn reserve() -> Result<Self> {
+        let mut players = PLAYERS.lock().unwrap();
+        let free = players
+            .iter()
+            .position(|taken| !taken)
+            .context(butterpollo_input_policy::xinput_players::XINPUT_FULL)?;
+        players[free] = true;
+        Ok(Self(free as u8))
+    }
+}
+impl Drop for Player {
+    fn drop(&mut self) {
+        PLAYERS.lock().unwrap()[usize::from(self.0)] = false;
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn device_name(player: u8, name: u8) -> String {
+    match name {
+        0 => format!("Pad{player}"),
+        _ => format!("Pad{player}_{name}"),
+    }
+}
+
+/// What Windows says about a software device it was asked for: its instance ID, or why not.
+type Created = Mutex<Option<windows::core::Result<String>>>;
+
+struct SoftwareDevice {
+    device: HSWDEVICE,
+    created: Arc<Created>,
+}
+// SAFETY: the handle names a device, not a thread's state, and only its owner closes it.
+unsafe impl Send for SoftwareDevice {}
+
+impl SoftwareDevice {
+    fn create(name: &str, player: u8) -> Result<Self> {
+        let name = wide(name);
+        // A list of strings ends with an empty one.
+        let hardware_ids = wide(&format!("{HARDWARE_ID}\0"));
+        let container = GUID::from_u128(container_id(player));
+        let info = SW_DEVICE_CREATE_INFO {
+            cbSize: size_of::<SW_DEVICE_CREATE_INFO>() as u32,
+            pszInstanceId: PCWSTR(name.as_ptr()),
+            pszzHardwareIds: PCWSTR(hardware_ids.as_ptr()),
+            pContainerId: &container,
+            CapabilityFlags: (SWDeviceCapabilitiesRemovable.0
+                | SWDeviceCapabilitiesSilentInstall.0
+                | SWDeviceCapabilitiesDriverRequired.0) as u32,
+            pszDeviceDescription: w!("Rubylight Xbox 360 Controller"),
+            ..Default::default()
+        };
+        let created = Arc::new(Created::default());
+        let context = Arc::into_raw(created.clone());
+        // SAFETY: every pointer in `info` outlives the call. `context` is one reference to
+        // `created`, which `on_created` takes back; if Windows never calls it, the reference
+        // stays, so the callback can't meet freed memory however late it comes.
+        let device = unsafe {
+            SwDeviceCreate(
+                w!("RubylightXInput"),
+                w!("HTREE\\ROOT\\0"),
+                &info,
+                None,
+                Some(on_created),
+                Some(context.cast()),
+            )
+        };
+        match device {
+            Ok(device) => Ok(Self { device, created }),
+            Err(error) => {
+                // SAFETY: a refused call has no callback, so the reference is still ours.
+                drop(unsafe { Arc::from_raw(context) });
+                Err(error).context("Windows would not create the controller's device")
+            }
+        }
+    }
+
+    /// The instance ID, once Windows has made the device.
+    fn instance(&self, until: Instant, cancelled: &AtomicBool) -> Result<String> {
+        wait_unless(cancelled, until, || self.created.lock().unwrap().take())
+            .context("Windows did not create the controller's device in time")?
+            .context("Windows could not create the controller's device")
+    }
+}
+impl Drop for SoftwareDevice {
+    fn drop(&mut self) {
+        // SAFETY: `SwDeviceCreate` returned this handle, and it is closed once.
+        unsafe { SwDeviceClose(self.device) };
+    }
+}
+
+unsafe extern "system" fn on_created(
+    _device: HSWDEVICE,
+    result: HRESULT,
+    context: *const c_void,
+    instance: PCWSTR,
+) {
+    // SAFETY: `context` is the reference `SoftwareDevice::create` gave away, and Windows calls
+    // back once per device.
+    let created = unsafe { Arc::from_raw(context.cast::<Created>()) };
+    // SAFETY: on success Windows passes a terminated string that lives through the callback.
+    let instance = result
+        .ok()
+        .and_then(|()| Ok(unsafe { instance.to_string() }?));
+    *created.lock().unwrap() = Some(instance);
+}
+
+/// Asks `check` every few milliseconds until it has something or the time is up.
+fn wait_until<T>(until: Instant, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+    loop {
+        if let Some(found) = check() {
+            return Some(found);
+        }
+        if Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// [`wait_until`], which also ends when nobody wants the answer any more.
+fn wait_unless<T>(
+    cancelled: &AtomicBool,
+    until: Instant,
+    mut check: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    wait_until(until, || {
+        if cancelled.load(Ordering::Acquire) {
+            return Some(None);
+        }
+        check().map(Some)
+    })
+    .flatten()
+}
+
+/// The path of the host's interface on a device, once the driver runs on it.
+fn host_interface(instance: &[u16]) -> Option<Vec<u16>> {
+    let instance = PCWSTR(instance.as_ptr());
+    let mut len = 0;
+    // SAFETY: `instance` is terminated and `len` receives the size in characters.
+    let found = unsafe {
+        CM_Get_Device_Interface_List_SizeW(
+            &mut len,
+            &HOST_INTERFACE,
+            instance,
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+        )
+    };
+    // An empty list is its terminator alone.
+    if found != CR_SUCCESS || !(2..=4096).contains(&len) {
+        return None;
+    }
+    let mut paths = vec![0u16; len as usize];
+    // SAFETY: as above; `paths` has the size Windows asked for.
+    let found = unsafe {
+        CM_Get_Device_Interface_ListW(
+            &HOST_INTERFACE,
+            instance,
+            &mut paths,
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+        )
+    };
+    (found == CR_SUCCESS && paths[0] != 0 && paths.ends_with(&[0])).then_some(paths)
+}
+
+/// The number Device Manager shows for a device that doesn't run ("Code 52").
+fn problem(instance: &[u16]) -> Option<u32> {
+    let mut node = 0;
+    let mut state = CM_DEVNODE_STATUS_FLAGS::default();
+    let mut problem = CM_PROB::default();
+    // SAFETY: `instance` is terminated and the three locals receive the answers.
+    let known = unsafe {
+        CM_Locate_DevNodeW(
+            &mut node,
+            PCWSTR(instance.as_ptr()),
+            CM_LOCATE_DEVNODE_NORMAL,
+        ) == CR_SUCCESS
+            && CM_Get_DevNode_Status(&mut state, &mut problem, node, 0) == CR_SUCCESS
+    };
+    (known && problem.0 != 0).then_some(problem.0)
+}
+
+/// Creates the device and opens the host's side of it.
+fn start(
+    name: &str,
+    player: u8,
+    until: Instant,
+    cancelled: &AtomicBool,
+) -> Result<(OwnedHandle, SoftwareDevice)> {
+    let device = SoftwareDevice::create(name, player)?;
+    let instance = wide(&device.instance(until, cancelled)?);
+    let Some(path) = wait_unless(cancelled, until, || host_interface(&instance)) else {
+        match problem(&instance) {
+            Some(code) => bail!("Windows did not start the controller's driver (Code {code})"),
+            None => bail!("the controller's driver did not start in time"),
+        }
+    };
+    // SAFETY: `path` is terminated, and the new handle goes to its only owner.
+    let handle = unsafe {
+        OwnedHandle::from_raw_handle(
+            CreateFileW(
+                PCWSTR(path.as_ptr()),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+            .context("the gamepad driver did not let the host open the controller")?
+            .0,
+        )
+    };
+    Ok((handle, device))
+}
+
+/// One request to a pad's driver, and how many bytes it answered.
+fn control(
+    handle: &OwnedHandle,
+    code: u32,
+    input: &[u8],
+    output: &mut [u8],
+) -> windows::core::Result<usize> {
+    let mut written = 0;
+    // SAFETY: both buffers live through this synchronous call, with their own lengths.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(handle.as_raw_handle()),
+            code,
+            (!input.is_empty()).then_some(input.as_ptr().cast()),
+            input.len() as u32,
+            (!output.is_empty()).then_some(output.as_mut_ptr().cast()),
+            output.len() as u32,
+            Some(&mut written),
+            None,
+        )?;
+    }
+    Ok(written as usize)
+}
+
+/// A pad that no longer takes requests has lost its device: the host never sends one the driver
+/// refuses. The pads create it again on this error, as after a sleep.
+fn gone(error: windows::core::Error) -> anyhow::Error {
+    anyhow::Error::new(windows::core::Error::from(ERROR_DEVICE_REMOVED))
+        .context(format!("the controller's device is gone ({error})"))
+}
+
+fn state(buttons: u32, left: u8, right: u8, sticks: &[i16; 4]) -> PadState {
+    // Moonlight's lower half is XInput's own order. Its Misc button (Share) has no place on an
+    // Xbox 360 pad and is Guide here, as on the ViGEmBus one.
+    let misc = if buttons & 0x20_0000 != 0 { GUIDE } else { 0 };
+    PadState {
+        buttons: (buttons as u16 & BUTTONS) | misc,
+        left_trigger: left,
+        right_trigger: right,
+        left_x: sticks[0],
+        left_y: sticks[1],
+        right_x: sticks[2],
+        right_y: sticks[3],
+    }
+}
+
+/// Moonlight's battery (`LI_BATTERY_STATE_*`, percent or 255) in XInput's four steps. Only a
+/// controller that runs on its battery has one here: XInput can't say that it is charging.
+fn battery(state: u8, percent: u8) -> Battery {
+    const DISCHARGING: u8 = 2;
+    if state != DISCHARGING {
+        return Battery::default();
+    }
+    let (kind, level) = match percent {
+        0..10 => (Battery::NIMH, 0),
+        10..40 => (Battery::NIMH, 1),
+        40..70 => (Battery::NIMH, 2),
+        70..=100 => (Battery::NIMH, Battery::FULL),
+        _ => (Battery::UNKNOWN, Battery::FULL),
+    };
+    Battery { kind, level }
+}
+
+/// The motors as Moonlight's rumble report, when a game changed them since `seen`.
+fn rumble(seen: &mut u32, feedback: Feedback) -> Option<(u16, Vec<u8>)> {
+    if std::mem::replace(seen, feedback.sequence) == feedback.sequence {
+        return None;
+    }
+    let mut report = vec![0; 8];
+    report[..2].copy_from_slice(&(u16::from(feedback.large_motor) * 257).to_le_bytes());
+    report[2..4].copy_from_slice(&(u16::from(feedback.small_motor) * 257).to_le_bytes());
+    Some((4, report))
+}
+
+/// The driver's side of a pad that runs.
+trait Device: Send {
+    fn submit(&self, next: Submit) -> Result<()>;
+    fn feedback(&self) -> Result<Feedback>;
+}
+
+struct DriverPad {
+    // In the order they go: the driver hides the pad, then Windows removes the device.
+    handle: OwnedHandle,
+    _device: SoftwareDevice,
+}
+impl DriverPad {
+    fn plug(player: u8, session: Option<u32>, cancelled: &AtomicBool) -> Result<Box<dyn Device>> {
+        let until = Instant::now() + START_TIMEOUT;
+        let mut name = 0;
+        let (handle, device) = loop {
+            match start(&device_name(player, name), player, until, cancelled) {
+                Ok(started) => break started,
+                Err(error) => {
+                    name += 1;
+                    if name == NAMES || Instant::now() >= until || cancelled.load(Ordering::Acquire)
+                    {
+                        return Err(error);
+                    }
+                    tracing::debug!(
+                        player,
+                        error = format!("{error:#}"),
+                        "an XInput pad's device did not start; trying its next name"
+                    );
+                }
+            }
+        };
+        if cancelled.load(Ordering::Acquire) {
+            bail!("the controller left before its device had started");
+        }
+        let identity = PadIdentity { player, session };
+        control(&handle, IOCTL_PLUG, &identity.to_bytes(), &mut [])
+            .context("the gamepad driver refused the controller")?;
+        Ok(Box::new(Self {
+            handle,
+            _device: device,
+        }))
+    }
+}
+impl Device for DriverPad {
+    fn submit(&self, next: Submit) -> Result<()> {
+        control(&self.handle, IOCTL_SUBMIT, &next.to_bytes(), &mut [])
+            .map(|_| ())
+            .map_err(gone)
+    }
+    fn feedback(&self) -> Result<Feedback> {
+        let mut reply = [0; Feedback::LEN];
+        let len = control(&self.handle, IOCTL_FEEDBACK, &[], &mut reply).map_err(gone)?;
+        Feedback::from_bytes(&reply[..len])
+            .context("the gamepad driver's rumble answer has another format")
+    }
+}
+
+struct Pad {
+    // The player is free for another once the device is gone.
+    device: Box<dyn Device>,
+    _player: Player,
+    last: Submit,
+    /// The last [`Feedback::sequence`] a game's motors were read at.
+    rumble: u32,
+}
+impl Pad {
+    fn submit(&mut self, next: Submit) -> Result<()> {
+        self.device.submit(next)?;
+        self.last = next;
+        Ok(())
+    }
+}
+
+/// What a start and the client that waits for it share.
+#[derive(Default)]
+struct Handover {
+    cancelled: AtomicBool,
+    ended: Mutex<Option<Result<Pad>>>,
+}
+impl Handover {
+    /// The start's thread hands its pad over, or unplugs it when nobody wants it any more. The
+    /// lock leaves no moment in between, so no pad stays plugged in without a controller.
+    fn finish(&self, ended: Result<Pad>) {
+        let mut place = self.ended.lock().unwrap();
+        if !self.cancelled.load(Ordering::Acquire) {
+            *place = Some(ended);
+        }
+    }
+}
+
+/// Tells a start that nobody waits for it any more, and unplugs a pad it has handed over.
+struct CancelOnDrop(Arc<Handover>);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancelled.store(true, Ordering::Release);
+        let unwanted = self.0.ended.lock().unwrap().take();
+        drop(unwanted);
+    }
+}
+
+/// A pad whose device Windows still starts, on a thread of its own.
+struct Starting {
+    thread: JoinHandle<()>,
+    cancel: CancelOnDrop,
+    /// What the controller holds meanwhile. The pad begins with it.
+    wanted: Submit,
+}
+
+enum Place {
+    Starting(Starting),
+    Ready(Pad),
+}
+
+type Plug = dyn Fn(u8, Option<u32>, &AtomicBool) -> Result<Box<dyn Device>> + Send + Sync;
+
+/// One client's pads that work without focus. A pad may take [`START_TIMEOUT`] to start, and the
+/// client's other pads play on meanwhile.
+pub(super) struct Client {
+    pads: BTreeMap<u32, Place>,
+    /// Starts whose controller left. Each may hold its player number for a moment longer.
+    leaving: Vec<JoinHandle<()>>,
+    /// The only Windows session whose games may read these pads; `None` lets all of them.
+    session: Option<u32>,
+    /// When a pad last would not start, and why.
+    failed: Option<(Instant, String)>,
+    /// [`DriverPad::plug`]; tests need no driver.
+    plug: Arc<Plug>,
+}
+impl Client {
+    pub(super) fn open(session: Option<u32>) -> Self {
+        Self {
+            pads: BTreeMap::new(),
+            leaving: Vec::new(),
+            session,
+            failed: None,
+            plug: Arc::new(DriverPad::plug),
+        }
+    }
+    /// The slot's pad, with a start that has ended taken in. A slot without one says that its
+    /// device is gone, on which the pads ask for it again.
+    fn place(&mut self, slot: u32) -> Result<&mut Place> {
+        if let Some(Place::Starting(starting)) = self.pads.get(&slot)
+            && starting.thread.is_finished()
+            && let Some(Place::Starting(starting)) = self.pads.remove(&slot)
+        {
+            let _ = starting.thread.join();
+            let ended = starting.cancel.0.ended.lock().unwrap().take();
+            match ended.unwrap_or_else(|| Err(anyhow!("starting the controller panicked"))) {
+                Ok(mut pad) => {
+                    self.failed = None;
+                    let sent = pad.submit(starting.wanted);
+                    self.pads.insert(slot, Place::Ready(pad));
+                    sent?;
+                }
+                Err(error) => {
+                    let why = format!("{error:#}");
+                    tracing::warn!(slot, error = why, "an XInput pad did not start");
+                    self.failed = Some((Instant::now(), why));
+                }
+            }
+        }
+        if !self.pads.contains_key(&slot) {
+            let why = self.failed.as_ref().map(|(_, why)| why.clone());
+            return Err(
+                anyhow::Error::new(windows::core::Error::from(ERROR_DEVICE_REMOVED))
+                    .context(why.unwrap_or_else(|| format!("no XInput pad in slot {slot}"))),
+            );
+        }
+        Ok(self.pads.get_mut(&slot).expect("the slot has a pad"))
+    }
+    /// Why no pad may start now: one failed a moment ago.
+    fn resting(&self) -> Option<&str> {
+        self.failure().map(|(_, why)| why)
+    }
+    /// The last failed start and its reason, until pads may start again.
+    pub(super) fn failure(&self) -> Option<(Instant, &str)> {
+        let (when, why) = self.failed.as_ref()?;
+        (when.elapsed() < RETRY_AFTER).then_some((*when, why.as_str()))
+    }
+    /// Whether games can see the slot's pad.
+    pub(super) fn started(&self, slot: u32) -> bool {
+        matches!(self.pads.get(&slot), Some(Place::Ready(_)))
+    }
+    fn remove(&mut self, slot: u32) {
+        self.leaving.retain(|thread| !thread.is_finished());
+        if let Some(Place::Starting(Starting { thread, cancel, .. })) = self.pads.remove(&slot) {
+            drop(cancel);
+            self.leaving.push(thread);
+        }
+    }
+    fn reserve(&mut self) -> Result<Player> {
+        Player::reserve().or_else(|full| {
+            if self.leaving.is_empty() {
+                return Err(full);
+            }
+            // They were told to stop, so this takes milliseconds.
+            for thread in self.leaving.drain(..) {
+                let _ = thread.join();
+            }
+            Player::reserve()
+        })
+    }
+    /// Starts a pad and returns at once; [`Self::submit`] and [`Self::feedback`] take it in,
+    /// and [`Self::started`] says when.
+    pub(super) fn plug(&mut self, slot: u32) -> Result<()> {
+        // The old pad gives its player number back first.
+        self.remove(slot);
+        let player = self.reserve()?;
+        if let Some(why) = self.resting() {
+            bail!("{why}");
+        }
+        let cancel = CancelOnDrop(Arc::default());
+        let (plug, session, handover) = (self.plug.clone(), self.session, cancel.0.clone());
+        let thread = std::thread::Builder::new()
+            .name("xinput-pad-start".into())
+            .spawn(move || {
+                let asked = Instant::now();
+                let started = plug(player.0, session, &handover.cancelled).map(|device| {
+                    tracing::info!(
+                        player = player.0,
+                        started_ms = asked.elapsed().as_millis() as u64,
+                        "an XInput pad started"
+                    );
+                    Pad {
+                        device,
+                        _player: player,
+                        last: Submit::default(),
+                        rumble: 0,
+                    }
+                });
+                handover.finish(started);
+            })
+            .context("no thread to start the controller on")?;
+        let starting = Starting {
+            thread,
+            cancel,
+            wanted: Submit::default(),
+        };
+        self.pads.insert(slot, Place::Starting(starting));
+        Ok(())
+    }
+    /// Removes the pad, if the slot has one: a pad that never started is gone already.
+    pub(super) fn unplug(&mut self, slot: u32) {
+        self.remove(slot);
+    }
+    fn send(&mut self, slot: u32, change: impl FnOnce(Submit) -> Submit) -> Result<()> {
+        match self.place(slot)? {
+            Place::Ready(pad) => pad.submit(change(pad.last)),
+            Place::Starting(starting) => {
+                starting.wanted = change(starting.wanted);
+                Ok(())
+            }
+        }
+    }
+    pub(super) fn submit(
+        &mut self,
+        slot: u32,
+        buttons: u32,
+        left: u8,
+        right: u8,
+        sticks: &[i16; 4],
+    ) -> Result<()> {
+        let state = state(buttons, left, right, sticks);
+        self.send(slot, |last| Submit { state, ..last })
+    }
+    pub(super) fn battery(&mut self, slot: u32, state: u8, percent: u8) -> Result<()> {
+        let battery = battery(state, percent);
+        self.send(slot, |last| Submit { battery, ..last })
+    }
+    pub(super) fn feedback(&mut self, slot: u32) -> Result<Option<(u16, Vec<u8>)>> {
+        // Nothing to ask for again yet, so no poll has to fail for it.
+        if !self.pads.contains_key(&slot) && self.resting().is_some() {
+            return Ok(None);
+        }
+        match self.place(slot)? {
+            Place::Ready(pad) => {
+                let feedback = pad.device.feedback()?;
+                Ok(rumble(&mut pad.rumble, feedback))
+            }
+            Place::Starting(_) => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "xinput_pad_driver_tests.rs"]
+mod driver_tests;
+#[cfg(test)]
+#[path = "xinput_pad_tests.rs"]
+mod tests;

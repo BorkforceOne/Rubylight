@@ -5,7 +5,7 @@ use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
 use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
-use butterpollo_session::workstation::supervisor::RefusalReason;
+use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
 use butterpollo_win_io::workstation::supervisor::setup as windows;
 use butterpollo_win_io::workstation::{
     Edition,
@@ -24,13 +24,17 @@ use std::{
 
 const DISABLED: &str = "Work is off. Choose approved applications and turn on Work in Setup.";
 const CONFIG: &str = "Review approved applications, local folder paths and the Work port in Setup.";
+const PORT_OVERLAP: &str = "The Work port overlaps a host service. Choose another port.";
+const PORT_TAKEN: &str =
+    "The configured Work TLS port is unavailable. Choose a free port in Setup.";
+const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
+const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 const ACL: &str = "Review the host profile permissions. Only SYSTEM and Administrators may own or modify Work setup.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
-const SIGN_OUT: &str =
-    "Save your work, sign out of Windows and sign back in to enable automatic child sign-in.";
+const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
     "End the current workstation after saving your work, then apply these settings again.";
 const MEASURE: &str = "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying.";
@@ -39,7 +43,7 @@ const CLIPBOARD_ROAMING: &str = "Windows Clipboard sync across devices is turned
 const CLIPBOARD_PRIVACY: &str = "Windows could not verify that Clipboard history and cloud sync are turned off. Open Windows Settings → System → Clipboard (or use Repair), then try again.";
 const OWNER_CONSOLE: &str = "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running.";
 const OWNER_CONTROL: &str = "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC.";
-const OWNER_SIGN_IN: &str = "Windows could not connect or sign in to the child session. If child sessions were enabled after sign-in, save your work, sign out of Windows and sign back in.";
+const OWNER_SIGN_IN: &str = "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password.";
 const OWNER_IDENTITY: &str = "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying.";
 const OWNER_REDIRECTION: &str = "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection.";
 const OWNER_PLAYBACK: &str = "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry.";
@@ -53,6 +57,9 @@ const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existi
 /// Which readiness check row best explains the last startup refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupBlocker {
+    /// The saved setup itself: a moved or removed application, a folder or
+    /// the port. Only a change in Setup clears it, never a new check.
+    Setup,
     Provider,
     Clipboard,
     Audio,
@@ -63,6 +70,7 @@ pub enum StartupBlocker {
 pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     match readiness(path) {
         DISABLED | CHECKING | READY | APPS_READY => None,
+        CONFIG | PORT_OVERLAP | PORT_TAKEN => Some(StartupBlocker::Setup),
         CLIPBOARD_HISTORY | CLIPBOARD_ROAMING | CLIPBOARD_PRIVACY => {
             Some(StartupBlocker::Clipboard)
         }
@@ -199,7 +207,7 @@ fn validate(h: &Shared, policy: &WorkstationProvisioning) -> std::result::Result
     let (base, extra) = host_reserved_ports(h)?;
     policy
         .validate_against_host_ports(base, &extra)
-        .map_err(|_| "The Work port overlaps a host service. Choose another port.")
+        .map_err(|_| PORT_OVERLAP)
 }
 
 pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
@@ -448,19 +456,17 @@ fn install(
     if !butterpollo_win_io::process::is_system() {
         return Err("Start the installed host service in the signed-in console session.");
     }
-    const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
     workstation::inventory()
         .and_then(|i| i.check_child_parent())
-        .map_err(|_| PARENT)?;
-    workstation::rdp::check()
-        .map_err(|_| "Windows Remote Desktop must own the loopback RDP listener.")?;
+        .map_err(|error| refused_check("child_parent_err", &error, PARENT))?;
+    workstation::rdp::check().map_err(|error| refused_check("rdp_err", &error, LISTENER))?;
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
     let video = Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2);
     let initial = policy.applications.first().map_or(0, |a| a.id);
     let mut apps = Approved::new();
     let mut images = vec![];
     for app in &policy.applications {
-        let image = ApprovedExecutable::pin(&app.path).map_err(|_| CONFIG)?;
+        let image = pin_application(&app.path)?;
         images.push(ApprovedApplication::new(app.id, image, &video, &config).map_err(|_| CONFIG)?);
         apps.insert(app.id, Default::default());
     }
@@ -509,12 +515,30 @@ fn install(
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED);
     }
-    let socket = TcpListener::bind((bind, policy.port))
-        .map_err(|_| "The configured Work TLS port is unavailable. Choose a free port in Setup.")?;
+    let socket = TcpListener::bind((bind, policy.port)).map_err(|_| PORT_TAKEN)?;
     WorkstationRuntime::register(h, &proof, services, socket, SignIn::Automatic, images).map_err(
         |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
     )
 }
+
+/// Log which step and Windows number refused a check that runs before the
+/// helper does. Never the error's text, which can hold paths or identities.
+fn refused_check(stage: &'static str, error: &anyhow::Error, reason: &'static str) -> &'static str {
+    let refusal = workstation::refusal::classify(error, RefusalReason::OwnerConsole);
+    tracing::warn!(
+        stage,
+        step = refusal.step.map(RefusalStep::code),
+        status = refusal.status,
+        reason,
+        "Work startup check failed"
+    );
+    reason
+}
+
+fn pin_application(path: &Path) -> std::result::Result<ApprovedExecutable, &'static str> {
+    ApprovedExecutable::pin(path).map_err(|error| refused_check("application_err", &error, CONFIG))
+}
+
 fn measurement_result<T>(
     proof: Result<T>,
     closed: bool,
@@ -690,6 +714,23 @@ mod tests {
             assert_eq!(measurement_result(proof, true, false), Err(RECOVER));
             report(path, message);
             assert_eq!(blocker(path), Some(row));
+        }
+        report(path, DISABLED);
+    }
+
+    #[test]
+    fn a_missing_application_or_taken_port_blames_the_setup() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let missing = fixture.host.directory.join("moved-away.exe");
+        assert_eq!(pin_application(&missing).err(), Some(CONFIG));
+        let path = Path::new("workstation-setup-blocker-test");
+        for message in [CONFIG, PORT_TAKEN, PORT_OVERLAP] {
+            report(path, message);
+            assert_eq!(blocker(path), Some(StartupBlocker::Setup), "{message}");
+        }
+        for message in [PARENT, LISTENER] {
+            report(path, message);
+            assert_eq!(blocker(path), Some(StartupBlocker::Provider), "{message}");
         }
         report(path, DISABLED);
     }

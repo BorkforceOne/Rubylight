@@ -291,7 +291,7 @@
         title: 'Sign out and back in to finish setup',
         body:
           setupMessage ||
-          'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign back in.',
+          'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.',
       };
     }
     if (setupState === 'needs_restart') {
@@ -813,7 +813,7 @@
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-playback">Isolated audio playback</label>
-                <p id="{uid}-playback-hint">Workstation sound goes to the controlling device through its own virtual output. The PC’s speakers never change.</p>
+                <p id="{uid}-playback-hint">Workstation sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.</p>
               </div>
               <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
             </div>

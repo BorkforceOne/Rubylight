@@ -139,7 +139,9 @@ impl Sender {
                 Submit::Queued => {
                     let sent_at = Instant::now();
                     stats.latency_us.store(micros(latency), Ordering::Relaxed);
-                    stats.frames.fetch_add(1, Ordering::Relaxed);
+                    if stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
+                        butterpollo_stream::stream::first_picture::sent(session);
+                    }
                     stats.bytes.fetch_add(bytes, Ordering::Relaxed);
                     let age = claim.as_ref().map_or(0, |claim| {
                         micros(claim.claimed.saturating_duration_since(claim.presented))

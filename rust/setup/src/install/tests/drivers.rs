@@ -901,6 +901,21 @@ fn that_a_device_is_turned_off_is_told_once() {
     assert!(main.contains("for note in install::notes_to_show(&outcome.notes) {"));
     assert!(main.contains("outcome.not_ready.iter().chain(&outcome.notes)"));
 }
+/// A device's key that held only that it was told goes with it at an
+/// uninstall, or Rubylight's own key would stay for an empty one.
+#[test]
+fn forgetting_what_was_told_leaves_no_empty_key() {
+    // A Windows checkout may have CRLF line ends.
+    let code = include_str!("../drivers.rs").replace("\r\n", "\n");
+    assert!(code.contains(
+        "        forget_told(driver);\n        system::delete_empty_keys(HKEY_LOCAL_MACHINE, state_key(driver), host_service::KEY);"
+    ));
+    // Both keys are right under Rubylight's own, where the deleting ends.
+    for name in ["VirtualDisplay", "VirtualGamepad"] {
+        let key = format!("{}\\{name}", crate::host_service::KEY).replace('\\', "\\\\");
+        assert!(code.contains(&format!("\"{key}\"")), "{key}");
+    }
+}
 
 #[test]
 fn gamepad_post_install_restarts_and_settles_when_driver_package_changed_in_place() {

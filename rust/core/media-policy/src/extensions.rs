@@ -12,9 +12,10 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
-    frame_warp_v2, gamepad_override, hdr, hdr_calibration, keyboard_layout, launch_curtain,
-    motion_cover, party_audio, pen, pipeline_rates, quick_suspend, rate_change, session_cipher,
-    stream_dvr, text_input, transport_feedback, usb, video_packet, wifi_keepawake,
+    frame_warp_v2, gamepad_override, hdr, hdr_calibration, input_repeat, keyboard_layout,
+    launch_curtain, motion_cover, packed444, party_audio, pen, pipeline_rates, quick_suspend,
+    rate_change, screen_change, session_cipher, stream_dvr, text_input, transport_feedback, usb,
+    video_packet, wifi_keepawake,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -145,6 +146,9 @@ pub struct Offered {
     /// `HdrDynamicControl`: a launch may turn HDR10+ and HDR Vivid off with
     /// `rlHdrDynamic=0`. A serverinfo element only.
     pub hdr_dynamic_control: bool,
+    /// `a=x-rl-video.packed444Hdr10Plus:1`: a 10-bit packed 4:4:4 stream of this
+    /// launch can carry HDR10+ ([`packed_hdr10_plus`]). A DESCRIBE line only.
+    pub packed_hdr10_plus: bool,
     /// `AwayWakeRelayVersion`: Play over the internet and Away wake relay are both on.
     pub away_wake_relay: bool,
     /// `PartyAudioVersion` serverinfo element: Couch Party Audio routing & spatial mix.
@@ -164,6 +168,11 @@ pub struct Offered {
     pub session_ciphers: u8,
     /// `LtrAckVersion`: host honours `rlLtrAck=1` to mark LTR frames for `0x0350` acks.
     pub ltr_ack: bool,
+    /// `InputRepeatVersion`: a launch may ask for numbered input with `rlInputRepeat=1`.
+    pub input_repeat: bool,
+    /// Numbered input and its confirmations (`0x5554`), in the DESCRIBE of a stream whose launch
+    /// asked.
+    pub input_repeat_stream: bool,
     /// `HdrCalibrationVersion`: host honours `rlHdrMinMillinits`, `rlHdrPeakNits`, and
     /// `rlHdrMaxFallNits` launch options for virtual display HDR EDID volume and tone mapping.
     pub hdr_calibration: bool,
@@ -173,6 +182,13 @@ pub struct Offered {
     /// `WifiKeepAwakeVersion` and `a=x-rl-video.wifiKeepAwake:1`: opt-in idle-gap keep-awake
     /// datagrams on the video UDP socket to prevent aggressive Wi-Fi radio sleep batching.
     pub wifi_keepawake: bool,
+    /// `ScreenChangeVersion`: the virtual display driver makes a display with a second size, so a
+    /// foldable's display can follow its screens. A serverinfo element only; the message
+    /// (0x555E) is [`Offered::screen_change_stream`].
+    pub screen_change: bool,
+    /// Screen changes (0x555E), in the DESCRIBE of a stream whose launch named both screens
+    /// (`rlScreenChange=1`, `rlOtherScreen`) and got a display of its own that lists them.
+    pub screen_change_stream: bool,
 }
 
 impl Offered {
@@ -205,6 +221,7 @@ impl Offered {
         nvidia_enhancements: 0,
         max_video_packet: 0,
         hdr_dynamic_control: false,
+        packed_hdr10_plus: false,
         away_wake_relay: false,
         party_audio: false,
         party_audio_stream: false,
@@ -213,9 +230,13 @@ impl Offered {
         pake_pairing: false,
         session_ciphers: 0,
         ltr_ack: false,
+        input_repeat: false,
+        input_repeat_stream: false,
         hdr_calibration: false,
         gamepad_override: false,
         wifi_keepawake: false,
+        screen_change: false,
+        screen_change_stream: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -361,6 +382,12 @@ impl Offered {
                 session_cipher::LTR_ACK_SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.input_repeat {
+            fields.push((
+                input_repeat::SERVERINFO_FIELD,
+                input_repeat::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         if self.hdr_calibration {
             fields.push((
                 hdr_calibration::SERVERINFO_FIELD,
@@ -379,6 +406,12 @@ impl Offered {
                 wifi_keepawake::SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.screen_change {
+            fields.push((
+                screen_change::SERVERINFO_FIELD,
+                screen_change::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         fields
     }
 
@@ -392,6 +425,12 @@ impl Offered {
                 "a={}:{}\r\n",
                 hdr::DESCRIBE_ATTRIBUTE,
                 self.hdr_bits()
+            ));
+        }
+        if self.packed_hdr10_plus {
+            lines.push_str(&format!(
+                "a={}:1\r\n",
+                packed444::HDR10_PLUS_DESCRIBE_ATTRIBUTE
             ));
         }
         if self.max_video_packet != 0 {
@@ -503,6 +542,14 @@ impl Offered {
                 self.party_audio_stream,
                 party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE,
             ),
+            (
+                self.input_repeat_stream,
+                input_repeat::INPUT_REPEAT_MESSAGE_TYPE,
+            ),
+            (
+                self.screen_change_stream,
+                screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
+            ),
         ]
         .into_iter()
         .filter_map(|(offered, id)| offered.then_some(id))
@@ -550,6 +597,17 @@ impl Offered {
                 bail!(
                     "{attribute} needs HEVC, Dolby Vision profile 8.1, HDR and full range (x-nv-video[0].encoderCscMode)"
                 );
+            }
+        }
+        if n.packed_hdr10_plus {
+            let attribute = packed444::HDR10_PLUS_ANNOUNCE_ATTRIBUTE;
+            if !self.packed_hdr10_plus {
+                bail!("{attribute} was not offered");
+            }
+            if packed444::mode_bit(n.codec, n.ten_bit()) & packed444::TEN_BIT_MODES == 0
+                || n.chroma_packing == 0
+            {
+                bail!("{attribute} needs a 10-bit packed 4:4:4 stream");
             }
         }
         let codec = n.audio_codec;
@@ -690,6 +748,22 @@ pub fn hdr_dynamic_choice(options: &BTreeMap<String, String>) -> Result<bool> {
         Some("0") => Ok(false),
         Some(_) => bail!("invalid {}", hdr::DYNAMIC_LAUNCH_PARAMETER),
     }
+}
+
+/// Whether a launch is offered HDR10+ in its packed 4:4:4 stream: the host
+/// packs 10-bit (`modes`), `measures` its pictures (the encoders that write
+/// dynamic metadata), and neither the host's setting nor the launch turned
+/// dynamic metadata off.
+pub fn packed_hdr10_plus(
+    config: &butterpollo_config::config::Config,
+    options: &BTreeMap<String, String>,
+    modes: u8,
+    measures: bool,
+) -> bool {
+    modes & packed444::TEN_BIT_MODES != 0
+        && measures
+        && config.hdr_dynamic_metadata()
+        && hdr_dynamic_choice(options).unwrap_or(false)
 }
 
 /// Applies [`hdr_dynamic_choice`] over `hdr_dynamic_metadata` for one stream;

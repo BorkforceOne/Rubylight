@@ -6,10 +6,11 @@
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
   import PathPicker from '../PathPicker.svelte';
-  import BackgroundGameHint from '../BackgroundGameHint.svelte';
+  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import CoverPicker from './CoverPicker.svelte';
   import GameStudioHeader from './GameStudioHeader.svelte';
+  import HdrDisplayCard from './HdrDisplayCard.svelte';
   import { studioFacts } from './game-studio';
   import DetachedList from './DetachedList.svelte';
   import DisplaySettings from './DisplaySettings.svelte';
@@ -351,8 +352,8 @@
   }
 </script>
 
-{#snippet flag(key: FlagKey, label: string, hint?: string)}
-  <Toggle {label} {hint} bind:checked={() => draft.flag(key), (value) => draft.setFlag(key, value)} />
+{#snippet flag(key: FlagKey, label: string, hint?: string, disabled = false)}
+  <Toggle {label} {hint} {disabled} bind:checked={() => draft.flag(key), (value) => draft.setFlag(key, value)} />
 {/snippet}
 
 {#snippet foldMeta(count: number, invalid = 0)}
@@ -397,6 +398,7 @@
         <Button icon="image" onclick={editCover}>Edit cover</Button>
       {/snippet}
     </GameStudioHeader>
+    <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
   {/if}
 
 
@@ -517,7 +519,12 @@
               'Skips the host-wide pause and resume commands configured in Settings.',
             )}
             <div>
-              {@render flag('background-stream', 'Stream in the background', 'Play this game while someone uses the PC.')}
+              {@render flag(
+                'background-stream',
+                'Stream in the background',
+                'Play this game while someone uses the PC.',
+                backgroundSwitchLocked(host, draft.savedFlag('background-stream'), draft.flag('background-stream')),
+              )}
               <div class="background-hint">
                 <BackgroundGameHint {host} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
               </div>

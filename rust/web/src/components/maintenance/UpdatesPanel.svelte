@@ -131,7 +131,9 @@
       {#if updates.phase === 'failed' || lastInstall?.error}
         <p class="muted">If it keeps failing, <a href="/help" use:link>get the support bundle from Help</a> and attach it to a bug report.</p>
       {/if}
-      {#if available && !updates.install_supported}
+      {#if updates.installed_by}
+        <p class="muted">Installed with {updates.installed_by.name}. {updates.install_supported ? 'You can update here or with this command:' : 'Update it with this command:'} <code>{updates.installed_by.command}</code></p>
+      {:else if available && !updates.install_supported}
         <p class="notice">This copy of Rubylight can’t update itself. Download the new version from the release page.</p>
       {/if}
       <div class="row">

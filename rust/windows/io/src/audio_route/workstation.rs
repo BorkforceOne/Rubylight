@@ -315,21 +315,17 @@ impl TopologyWatch {
     }
 }
 
-/// Both setup rows must refer to the same observation. No device handle,
-/// name, identifier, or authority to route audio leaves this check.
+/// The setup row for playback. The microphone uses a private endpoint and no
+/// local device. No device handle, name, identifier, or authority to route
+/// audio leaves this check.
 pub struct RouteChecks {
     pub playback: Result<(), PinRefusal>,
-    pub duplex: Result<(), PinRefusal>,
 }
 
 impl RouteChecks {
     pub fn observe() -> Self {
-        Self::read().unwrap_or_else(|error| {
-            let reason = CandidatePin::refusal(&error);
-            Self {
-                playback: Err(reason),
-                duplex: Err(reason),
-            }
+        Self::read().unwrap_or_else(|error| Self {
+            playback: Err(CandidatePin::refusal(&error)),
         })
     }
 
@@ -345,9 +341,6 @@ impl RouteChecks {
     fn assess(snapshot: &Snapshot) -> Self {
         Self {
             playback: resolve_playback(snapshot)
-                .map(|_| ())
-                .map_err(|e| CandidatePin::refusal(&e)),
-            duplex: resolve(snapshot)
                 .map(|_| ())
                 .map_err(|e| CandidatePin::refusal(&e)),
         }
@@ -1318,7 +1311,7 @@ mod tests {
         }
     }
 
-    fn duplex_refusal(snapshot: &Snapshot) -> PinRefusal {
+    pub(super) fn duplex_refusal(snapshot: &Snapshot) -> PinRefusal {
         CandidatePin::refusal(&resolve(snapshot).err().unwrap())
     }
 
@@ -1336,7 +1329,7 @@ mod tests {
         snapshot.capture.wave.pop();
         let routes = RouteChecks::assess(&snapshot);
         assert!(routes.playback.is_ok());
-        assert_eq!(routes.duplex, Err(PinRefusal::CaptureCandidate));
+        assert_eq!(duplex_refusal(&snapshot), PinRefusal::CaptureCandidate);
         assert!(PinCore::new(snapshot.clone(), 0).is_err());
         let mut pin = PinCore::playback(snapshot.clone(), 0).unwrap();
         pin.verify(&snapshot, 0).unwrap();
@@ -1597,10 +1590,10 @@ mod tests {
             direction.defaults[role] = Some(pinned.to_ascii_uppercase());
             let checks = RouteChecks::assess(&flipped);
             if render {
-                assert_eq!(checks.duplex, Err(PinRefusal::DefaultOutput));
+                assert_eq!(duplex_refusal(&flipped), PinRefusal::DefaultOutput);
                 assert_eq!(checks.playback, Err(PinRefusal::DefaultOutput));
             } else {
-                assert_eq!(checks.duplex, Err(PinRefusal::DefaultMicrophone));
+                assert_eq!(duplex_refusal(&flipped), PinRefusal::DefaultMicrophone);
                 assert_eq!(checks.playback, Ok(()));
             }
             assert!(pin.verify(&flipped, 3).is_err());

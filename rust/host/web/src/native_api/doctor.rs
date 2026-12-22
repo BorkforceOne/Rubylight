@@ -5,15 +5,17 @@
 //! ownership. The rules live in `butterpollo_session::native::doctor`; this
 //! gathers what the host already measures, on request only.
 use super::{Failure, Reply, caller, json, read_body, require, require_view_or_launch};
+use crate::card_hdr;
 use axum::{
     Extension,
     extract::{Request, State},
     http::StatusCode,
 };
+use butterpollo_media_policy::hdr_picture::Plan;
 use butterpollo_session::{
     native::{
         LAUNCH,
-        doctor::{self, Facts, Refusal},
+        doctor::{self, Facts, HdrFacts, Refusal, Trials},
     },
     session::Role,
     state::Client,
@@ -25,7 +27,8 @@ use butterpollo_stream::{
 };
 use rubylight_native_api::{
     doctor::{
-        DoctorAction, DoctorApplyRequest, DoctorSnapshot, EncoderFacts, RemedyId, WINDOW_SECONDS,
+        DoctorAction, DoctorApplyRequest, DoctorSnapshot, EncoderFacts, HostProblem, RemedyId,
+        WINDOW_SECONDS,
     },
     error::ErrorCode,
 };
@@ -40,7 +43,7 @@ pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) 
     require_view_or_launch(&client)?;
     let snapshot = tokio::task::spawn_blocking(move || {
         let own = own_stream(&h, &client);
-        snapshot(&h, client.allows(LAUNCH), own.as_deref())
+        snapshot(&h, &client, client.allows(LAUNCH), own.as_deref())
     })
     .await
     .map_err(|error| Failure::internal("read the stream doctor", error))?;
@@ -148,10 +151,62 @@ fn run(
                 if undo { "undone" } else { "applied" }
             );
         }
+        RemedyId::Hdr10Picture => {
+            let reads = s.reads_hdr10();
+            if undo {
+                trials.undo_hdr10(owner, request.trial_id.as_deref(), reads)
+            } else {
+                trials.check_apply_hdr10(owner, reads)
+            }
+            .map_err(refused)?;
+            s.set_reads_hdr10(!undo);
+            if !undo {
+                trials.applied_hdr10();
+            }
+            tracing::info!(
+                client = %client.name,
+                hdr10 = !undo,
+                "stream doctor: reading the game's picture as HDR10 {}",
+                if undo { "undone" } else { "applied" }
+            );
+        }
+        RemedyId::HdrDisplay => {
+            let hdr = hdr_facts(h, client, &s, &trials, true);
+            let saved = |error: anyhow::Error| Failure::internal("save the game's settings", error);
+            if undo {
+                let trial = trials
+                    .check_undo_display(owner, request.trial_id.as_deref(), &hdr)
+                    .map_err(refused)?;
+                card_hdr::change_app(h, &trial.app, |app| {
+                    // Without a memory the click changed nothing: it was set so before.
+                    butterpollo_session::card_hdr::undo(app);
+                    Ok(())
+                })
+                .map_err(saved)?;
+                trials.undone_display();
+            } else {
+                let screen = trials.check_apply_display(owner, &hdr).map_err(refused)?;
+                let uuid = card_hdr::running(h)
+                    .and_then(|app| app.extra.get("uuid")?.as_str().map(str::to_owned))
+                    .ok_or_else(|| refused(Refusal::NoDisplay))?;
+                card_hdr::change_app(h, &uuid, |app| {
+                    butterpollo_session::card_hdr::play_on(app, &screen);
+                    Ok(())
+                })
+                .map_err(saved)?;
+                trials.applied_display(uuid, screen);
+            }
+            tracing::info!(
+                client = %client.name,
+                undo,
+                "stream doctor: the game's next start on the real HDR display {}",
+                if undo { "undone" } else { "saved" }
+            );
+        }
         RemedyId::Unknown => return Err(refused(Refusal::UnknownRemedy)),
     }
     drop(trials);
-    Ok(snapshot(h, true, Some(&s)))
+    Ok(snapshot(h, client, true, Some(&s)))
 }
 
 /// The most a client may set on `s` now: `max_bitrate` and its codec's
@@ -182,8 +237,30 @@ fn owns(s: &Session) -> bool {
     s.launch.guest().is_none()
 }
 
+/// What the HDR remedies need to know. Windows is asked for its displays only when one of those
+/// games is on a virtual display (`asked`), or its settings were changed for it.
+fn hdr_facts(h: &Shared, client: &Client, s: &Session, trials: &Trials, asked: bool) -> HdrFacts {
+    let display = asked
+        .then(|| card_hdr::running(h))
+        .flatten()
+        .and_then(|app| butterpollo_session::card_hdr::plan(&app, &card_hdr::screens()))
+        .and_then(|plan| match plan {
+            Plan::PlayOn(screen) | Plan::Ready(screen) => Some(screen),
+            Plan::Connect => None,
+        });
+    HdrFacts {
+        reads_hdr10: s.reads_hdr10(),
+        host_control: butterpollo_session::native::host_control(client),
+        display,
+        display_stands: trials.display_trial().is_some_and(|trial| {
+            card_hdr::app(h, &trial.app)
+                .is_some_and(|app| butterpollo_session::card_hdr::stands(&app, &trial.screen))
+        }),
+    }
+}
+
 /// The caller's snapshot; `may_change` is its Launch permission.
-fn snapshot(h: &Shared, may_change: bool, s: Option<&Session>) -> DoctorSnapshot {
+fn snapshot(h: &Shared, client: &Client, may_change: bool, s: Option<&Session>) -> DoctorSnapshot {
     let Some(s) = s else {
         let idle = Facts {
             session_active: false,
@@ -194,6 +271,7 @@ fn snapshot(h: &Shared, may_change: bool, s: Option<&Session>) -> DoctorSnapshot
             encoder: None,
             stages: None,
             problems: Vec::new(),
+            hdr: HdrFacts::default(),
         };
         return doctor::snapshot(idle, &Default::default());
     };
@@ -217,6 +295,9 @@ fn snapshot(h: &Shared, may_change: bool, s: Option<&Session>) -> DoctorSnapshot
         .stats
         .stutter_recent(mode.period(), window, Instant::now());
     let rates = s.console_pipeline_rates();
+    let problems = doctor::problems(&s.warnings());
+    let trials = s.doctor.lock().unwrap_or_else(PoisonError::into_inner);
+    let asked = problems.contains(&HostProblem::HdrNeedsRealDisplay);
     let facts = Facts {
         session_active: true,
         owner: owns(s),
@@ -225,10 +306,8 @@ fn snapshot(h: &Shared, may_change: bool, s: Option<&Session>) -> DoctorSnapshot
         live_keepawake_ms: s.wifi_keepawake_ms(),
         encoder: Some(encoder),
         stages: doctor::stages(&report, rates.as_ref()),
-        problems: doctor::problems(&s.warnings()),
+        problems,
+        hdr: hdr_facts(h, client, s, &trials, asked),
     };
-    doctor::snapshot(
-        facts,
-        &s.doctor.lock().unwrap_or_else(PoisonError::into_inner),
-    )
+    doctor::snapshot(facts, &trials)
 }

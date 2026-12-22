@@ -2,6 +2,7 @@
 //! (Vibepollo, Rubylight C++, Apollo, Sunshine) and legacy NSIS installs.
 use crate::{
     host_service,
+    installed_by::{self, PackageManager},
     system::{self, registry_dword, registry_string_view, service_program, subkeys},
 };
 use std::path::{Path, PathBuf};
@@ -66,6 +67,26 @@ pub fn record_service(side_by_side: bool) -> anyhow::Result<()> {
         forget_service();
         Ok(())
     }
+}
+/// The package manager that ran setup, if one did: later runs, a person's included, keep it.
+pub fn installed_by() -> Option<PackageManager> {
+    system::registry_string(HKEY_LOCAL_MACHINE, host_service::KEY, installed_by::VALUE)
+        .and_then(|name| PackageManager::parse(&name))
+}
+pub fn record_installed_by(manager: PackageManager) -> anyhow::Result<()> {
+    system::write_key(
+        HKEY_LOCAL_MACHINE,
+        host_service::KEY,
+        &[(installed_by::VALUE, system::Value::Text(manager.name()))],
+    )
+}
+pub fn forget_installed_by() {
+    system::delete_value(
+        HKEY_LOCAL_MACHINE,
+        host_service::KEY,
+        installed_by::VALUE,
+        KEY_WOW64_64KEY,
+    );
 }
 /// The record goes; `HKLM\SOFTWARE\Rubylight` may hold the display driver's.
 pub fn forget_service() {
@@ -249,7 +270,7 @@ fn check_version(installed: &str, incoming: &str) -> anyhow::Result<()> {
     }
     if crate::version::newer(installed, incoming) {
         anyhow::bail!(
-            "Rubylight {installed} is newer than this installer ({incoming}). Downgrades are not supported; your settings have not been changed."
+            "Rubylight {installed} is newer than this installer ({incoming}), so nothing has been changed. To go back to {incoming}, first remove Rubylight in Windows Settings under Apps, without the factory reset: settings and paired devices stay. Then run this installer again."
         );
     }
     Ok(())

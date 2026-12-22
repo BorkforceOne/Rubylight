@@ -111,7 +111,7 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, var(--setting-control-compact, 36%));
     align-items: center;
     gap: var(--space-1-5) var(--space-6);
     padding: var(--space-4) var(--inset);

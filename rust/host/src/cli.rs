@@ -248,16 +248,13 @@ pub fn run() -> Result<()> {
         return smoke(&args);
     }
     if let Some(creds) = &args.creds {
-        // The service's profile, unless another one is named.
+        // The profile this copy of Rubylight uses, unless another one is named.
         let directory = match args.config_dir.clone() {
             Some(directory) => directory,
             None => {
-                let installed = butterpollo_session::paths::installed_profile();
-                if installed.join("sunshine.conf").is_file() {
-                    installed
-                } else {
-                    butterpollo_session::paths::portable_profile()?
-                }
+                let program = std::env::current_exe()?;
+                let package = program.parent().context("package directory unavailable")?;
+                credentials_profile(butterpollo_win_io::service::installed_in(package))?
             }
         };
         let saved_dir = reset_credentials(directory, creds[0].clone(), &creds[1])?;
@@ -293,6 +290,16 @@ pub fn run() -> Result<()> {
 /// thread stacks and idle scheduler state.
 fn tokio_worker_threads(available: usize) -> usize {
     available.clamp(2, 4)
+}
+
+/// Where `--creds` saves. A new installation has no `sunshine.conf` until its
+/// first setting is saved, so whether that file is there says nothing.
+fn credentials_profile(installed: bool) -> Result<PathBuf> {
+    if installed {
+        Ok(butterpollo_session::paths::installed_profile())
+    } else {
+        butterpollo_session::paths::portable_profile()
+    }
 }
 
 fn reset_credentials(directory: PathBuf, username: String, password: &str) -> Result<PathBuf> {
@@ -349,6 +356,19 @@ mod tests {
         let aliases = reloaded.aliases.lock().unwrap();
         assert_eq!(aliases["root"]["session_tokens"], serde_json::json!([]));
         assert_eq!(aliases["root"]["api_tokens"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn creds_go_to_the_profile_of_the_copy_that_runs() {
+        // Neither answer looks for a sunshine.conf, which a new installation lacks.
+        assert_eq!(
+            super::credentials_profile(true).unwrap(),
+            butterpollo_session::paths::installed_profile()
+        );
+        assert_eq!(
+            super::credentials_profile(false).unwrap(),
+            butterpollo_session::paths::portable_profile().unwrap()
+        );
     }
 
     #[test]

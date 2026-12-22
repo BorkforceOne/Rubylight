@@ -382,7 +382,7 @@
                 {open ? 'Close' : 'Settings'}<span class="visually-hidden"> {client.name}</span>
               </Button>
               <details class="more" use:menu><summary>More<span class="visually-hidden"> for {client.name}</span><Icon name="chevron" size={14} /></summary><div class="menu-list">
-              {#if client.network_loss_routes?.length}
+              {#if client.network_loss_routes?.length || client.network_pace_links?.length}
                 <Button size="sm" disabled={acting} busy={busy === `network-reset:${client.uuid}`} onclick={() => resetNetworkHistory(client)}>
                   Reset network history<span class="visually-hidden"> for {client.name}</span>
                 </Button>

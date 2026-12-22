@@ -2,6 +2,8 @@
 //! transports (`launch_back_half`). Its steps are in `launch_steps`.
 
 use super::*;
+use butterpollo_media_policy::launch_timeline::Timeline;
+use std::sync::Arc;
 
 // Launching prepares displays and audio and runs prep commands, for seconds
 // to minutes: on the blocking pool, not on the workers that serve every
@@ -51,15 +53,37 @@ pub fn check_streaming_session(h: &Shared, phase: &'static str) -> Result<()> {
 pub(crate) fn timed<T>(step: &'static str, work: impl FnOnce() -> T) -> T {
     let began = Instant::now();
     let result = work();
-    tracing::info!(
-        step,
-        ms = began.elapsed().as_millis() as u64,
-        "launch step timing"
-    );
+    let took = began.elapsed();
+    TIMELINE.with_borrow(|timeline| {
+        if let Some(timeline) = timeline {
+            timeline.took(step, began, took);
+        }
+    });
+    tracing::info!(step, ms = took.as_millis() as u64, "launch step timing");
     result
+}
+thread_local! {
+    /// The launch this thread works on, for [`timed`]: many steps run before its [`Launch`] is
+    /// built, or in code that never sees it.
+    static TIMELINE: std::cell::RefCell<Option<Arc<Timeline>>> = const { std::cell::RefCell::new(None) };
+}
+/// [`timed`] steps on this thread count for one launch until this is dropped.
+struct TimedLaunch(Arc<Timeline>);
+impl TimedLaunch {
+    fn since(began: Instant) -> Self {
+        let timeline = Arc::new(Timeline::since(began));
+        TIMELINE.set(Some(timeline.clone()));
+        Self(timeline)
+    }
+}
+impl Drop for TimedLaunch {
+    fn drop(&mut self) {
+        TIMELINE.set(None);
+    }
 }
 pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
     let began = Instant::now();
+    let timing = TimedLaunch::since(began);
     // A game an earlier host run left running with its settings files swapped in is the running
     // app this launch joins, not one to start beside it (issue #187).
     crate::game_settings::adopt(&h);
@@ -283,6 +307,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         }
         let mut launch =
             build_launch_session(&connection, &args, client, app_id, role, key, key_id);
+        launch.timeline = timing.0.clone();
         if let Some(id) = guest {
             launch.options.insert(
                 butterpollo_session::multiclient::LAUNCH_OPTION.into(),
@@ -359,7 +384,11 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     })();
     if result.is_ok() {
         attempt.succeeded();
+    } else {
+        // No stream follows that would take them.
+        butterpollo_win_graphics::capture::prepared::release();
     }
+    timing.0.mark("reply");
     tracing::info!(
         ok = result.is_ok(),
         ms = began.elapsed().as_millis() as u64,
@@ -603,6 +632,13 @@ fn launch_back_half(
             }
         }
     }
+    // The rest of the launch and the client's handshake need no GPU: open it meanwhile.
+    let gpu = if role != Role::InputOnly && launch.nucleus.is_none() {
+        let hdr = args.get("hdrMode").is_some_and(|v| v == "1");
+        crate::stream::first_picture::prepare_gpu(h, &launch, hdr)
+    } else {
+        None
+    };
     // A co-op player's controller drives its slot's pad, never one of its own; a view-only
     // guest has none on the PC.
     let prepared_controllers =
@@ -706,6 +742,7 @@ fn launch_back_half(
     if let Some(display) = recheck_display {
         display.recheck_mode_after_prep();
     }
+    crate::stream::first_picture::wait_for_conversion(h, &launch, gpu.as_ref());
     if let Err(error) = check_streaming_session(
         h,
         if resume {
@@ -845,6 +882,7 @@ pub fn launch_webrtc(
     h: &Shared,
     request: WebRtcLaunch,
 ) -> std::result::Result<Launch, WebRtcLaunchError> {
+    let timing = TimedLaunch::since(Instant::now());
     h.stop_launch(|device| device == request.client.uuid);
     let _transition = h.launch_transition.lock().unwrap();
     // See [`start`]: an orphaned game is the running app a launch joins.
@@ -934,6 +972,7 @@ pub fn launch_webrtc(
             rand::random(),
         );
         launch.transport = Transport::WebRtc;
+        launch.timeline = timing.0.clone();
         if request.this_pc {
             launch.options.insert(
                 crate::display_session::BROWSER_ON_THIS_PC.into(),
@@ -964,6 +1003,8 @@ pub fn launch_webrtc(
     })();
     if outcome.is_ok() {
         attempt.succeeded();
+    } else {
+        butterpollo_win_graphics::capture::prepared::release();
     }
     outcome.map_err(|error| match error.downcast_ref::<LaunchFailure>() {
         Some(LaunchFailure(404, _)) => WebRtcLaunchError::InvalidApplication,

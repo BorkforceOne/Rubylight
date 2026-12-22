@@ -1,13 +1,18 @@
 """GitHub CI status and check lane: inspect main or watch a pushed wip/** branch, emit bounded digests.
 
-python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools|all] [--timeout SECONDS] [--no-wait] [--json]
+python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools|all] [--anyway]
+                    [--timeout SECONDS] [--no-wait] [--json]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
 --dispatch is refused on `main`, while status and --json digests work for `main` as well as `wip/**`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
-nightjar-macos.yml, nightjar-ios.yml, nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workflows whose path filter
-matches what the push changed, as on main: docs-only pushes run nothing. GitHub
+nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workflows whose path filter
+matches what the push changed, as on main: docs-only pushes run nothing. Macs are scarce, so
+nightjar-macos.yml and nightjar-ios.yml run by themselves on main only: start them once per finished
+batch with `--dispatch macos,ios`. They start only once Linux has compiled the same commit
+(Nightjar Android's desktop-lint job, about 4 minutes): on 2026-12-22 six Mac jobs failed on one
+compile error that job had found. --anyway skips that. Main takes over what passed on the same commit. GitHub
 compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch
 starts the named workflows on the branch anyway (workflow_dispatch ignores path
@@ -39,6 +44,9 @@ WORKFLOW_NAMES = {
     'windows': 'Nightjar Windows',
     'tools': 'Developer workflow checks',
 }
+# The Macs, and the quick job that must have compiled the commit before one is used.
+SCARCE = ('macos', 'ios')
+COMPILES = ('android', 'desktop-lint')
 _ANSI_RE = log_digest.ANSI_RE
 _ISO_TS_RE = log_digest.ISO_TS_RE
 
@@ -138,6 +146,43 @@ def runs_for(branch, sha):
     fields = 'databaseId,workflowName,headSha,status,conclusion,event,url,createdAt,updatedAt'
     data = json.loads(gh('run', 'list', '--branch', branch, '--limit', '50', '--json', fields) or '[]')
     return [r for r in data if r['headSha'] == sha]
+
+
+def compiled(branch, sha, earlier=()):
+    """What the COMPILES job says of this commit: its conclusion, 'pending', or None where no run has it. Runs in
+    `earlier` don't count."""
+    workflow, wanted = WORKFLOW_NAMES[COMPILES[0]], COMPILES[1]
+    runs = [r for r in runs_for(branch, sha) if r['workflowName'] == workflow and r['databaseId'] not in earlier]
+    for run_info in sorted(runs, key=lambda r: r['createdAt'], reverse=True):
+        jobs = json.loads(gh('run', 'view', str(run_info['databaseId']), '--json', 'jobs', check=False) or '{}').get('jobs', [])
+        job = next((j for j in jobs if j.get('name') == wanted), None)
+        if job and job.get('conclusion') not in ('skipped', 'cancelled'):
+            return job.get('conclusion') or 'pending'
+        if run_info['status'] != 'completed':
+            return 'pending'
+    return None
+
+
+def wait_until_compiled(branch, sha, args, earlier=()):
+    """None once the commit compiles, else why the Macs stay off and the exit code for it."""
+    started = time.monotonic()
+    while True:
+        state = compiled(branch, sha, earlier)
+        waited = time.monotonic() - started
+        if state == 'success':
+            # The Macs start on the branch, not on a commit.
+            head = remote_head(branch)
+            if head != sha:
+                return f'No Mac started: {branch} moved from {sha[:9]} to {(head or "nothing")[:9]}. Run this again.', 2
+            return None
+        if state not in ('pending', None):
+            return f'No Mac started: {COMPILES[1]} did not pass on {sha[:9]} ({state}). Fix that first.', 1
+        if state is None and (args.no_wait or waited >= args.settle):
+            return (f'No Mac started: nothing has compiled {sha[:9]} on Linux yet. '
+                    f'Add {COMPILES[0]} to --dispatch, or use --anyway.'), 2
+        if args.no_wait or waited >= args.timeout:
+            return f'No Mac started: {COMPILES[1]} is still running on {sha[:9]}.', 3
+        time.sleep(args.poll)
 
 
 def failed_jobs_detail(run_id):
@@ -265,6 +310,7 @@ def main(argv=None):
     parser.add_argument('branch', nargs='?', default=None,
                         help='branch on origin to inspect (defaults to the current git branch)')
     parser.add_argument('--dispatch', default='', help='start these workflows on the branch: ' + ','.join(WORKFLOWS) + ' or all')
+    parser.add_argument('--anyway', action='store_true', help='start the Macs without waiting for Linux to compile the commit')
     parser.add_argument('--timeout', type=float, default=5400, help='give up watching after this many seconds')
     parser.add_argument('--settle', type=float, default=90, help='how long to wait for expected runs to appear')
     parser.add_argument('--poll', type=float, default=30)
@@ -306,7 +352,20 @@ def main(argv=None):
     if wanted:
         # Runs of an earlier dispatch on the same head are not this one's.
         before = {r['databaseId'] for r in runs_for(branch, sha)}
-        for key in wanted:
+        for key in sorted(wanted, key=lambda k: k in SCARCE):
+            if key in SCARCE and not args.anyway:
+                # A new run was started above: an earlier one's result is no answer.
+                refused = wait_until_compiled(branch, sha, args, before if COMPILES[0] in wanted else ())
+                if refused:
+                    msg, code = refused
+                    if as_json:
+                        _emit_json({
+                            'branch': branch, 'sha': sha, 'status': 'not_compiled', 'exit_code': code, 'error': msg,
+                            'expected': [], 'missing': [], 'runs': [], 'failure_digest': [],
+                        })
+                    else:
+                        print(msg)
+                    return code
             gh('workflow', 'run', WORKFLOWS[key], '--ref', branch)
             say(f'started {WORKFLOWS[key]} on {branch}')
         hint = wanted

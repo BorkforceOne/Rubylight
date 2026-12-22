@@ -16,6 +16,7 @@ mod doctor;
 pub mod dvr;
 pub mod files;
 mod folders;
+mod game_updates;
 mod guests;
 mod hub;
 pub mod pairing;
@@ -149,6 +150,10 @@ pub fn router() -> Router<Shared> {
         .route(
             &path("/library"),
             get(core_routes::library).fallback(unknown),
+        )
+        .route(
+            &path("/library/update"),
+            post(game_updates::update).fallback(unknown),
         )
         .route(
             &path("/session"),
@@ -636,6 +641,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             feature::POWER_RESTART,
             feature::POWER_SHUTDOWN,
             feature::HUB_SYNC,
+            // Asking for an update needs Launch apps.
+            feature::LIBRARY_UPDATES,
         ]
         .into_iter()
         // The Radeon endpoints answer only where the host started its Radeon worker.

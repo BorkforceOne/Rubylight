@@ -32,6 +32,7 @@ windows = { version = "0.62.2", features = [
     "Foundation",
     "Management_Deployment",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Enumeration_Pnp",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_Properties",
     "Win32_Foundation",

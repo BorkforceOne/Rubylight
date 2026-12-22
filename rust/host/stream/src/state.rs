@@ -22,8 +22,11 @@ mod desktop_sound;
 mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
+pub(crate) mod lost_connection;
+pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
+mod rehearsal_note;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
@@ -86,6 +89,8 @@ pub struct Host {
     pub aliases_path: PathBuf,
     pub aliases: Mutex<Value>,
     pub config: RwLock<Config>,
+    /// The settings as they were when the host started, which some are only read from.
+    pub started_config: Config,
     /// What [`Host::config_snapshot`] last handed out.
     config_snapshot: Mutex<Option<Arc<Config>>>,
     pub config_version: std::sync::atomic::AtomicU64,
@@ -152,6 +157,9 @@ pub struct Host {
     /// Whether the installed Rubylight virtual display driver advertises
     /// `CAP_HARDWARE_CURSOR` (probed on startup and refreshed when virtual displays open).
     pub vdisplay_hardware_cursor: std::sync::atomic::AtomicBool,
+    /// Whether that driver makes a display with a second size (`CAP_ADD_PAIR`), for a
+    /// foldable's two screens. Probed with the cursor.
+    pub vdisplay_second_size: std::sync::atomic::AtomicBool,
     /// Why the startup check found an enhancement unavailable, per
     /// enhancement, for the console; empty in other builds.
     pub nvidia_enhancement_errors: Mutex<Vec<(&'static str, String)>>,
@@ -234,6 +242,8 @@ pub struct Host {
     pub(crate) retry_until: Mutex<Option<Instant>>,
     /// Each client's game display, kept between its streams while the app runs.
     pub app_display: Mutex<BTreeMap<String, RetainedDisplay>>,
+    /// Watches the PC while a display waits for a device whose connection was lost.
+    pub(crate) lost_connections: lost_connection::LostConnections,
     /// Active primary streams eligible for live monitor switching, keyed by launch ID.
     pub monitor_targets: Mutex<HashMap<String, std::sync::Weak<crate::display_session::Ready>>>,
     /// Shared live monitor-override slots keyed by capture switch scope.
@@ -253,6 +263,8 @@ pub struct Host {
     pub last_failures: Mutex<BTreeMap<String, LastFailure>>,
     /// The encoder family selected by the current probe's first 4:2:0 mode.
     pub probed_encoder: Mutex<&'static str>,
+    /// Whether the encoder's rehearsal runs, for its note on disk.
+    pub rehearsal_note: rehearsal_note::RehearsalNote,
     /// Why each codec the last probe pass did not advertise is missing.
     pub codec_missing: Mutex<Vec<butterpollo_media_policy::codec_support::Unavailable>>,
     /// Which session changed Radeon settings, and when they go back.
@@ -364,7 +376,8 @@ impl Host {
         );
     }
 
-    pub fn refresh_vdisplay_hardware_cursor(&self) {
+    /// Asks the installed virtual display driver again what it can do.
+    pub fn refresh_vdisplay_capabilities(&self) {
         #[cfg(any(test, feature = "test-support"))]
         if self.reconnect_fixture().is_some() {
             return;
@@ -373,6 +386,10 @@ impl Host {
             butterpollo_win_display::display::rubylight_vdd::hardware_cursor_supported();
         self.vdisplay_hardware_cursor
             .store(supported, std::sync::atomic::Ordering::Release);
+        self.vdisplay_second_size.store(
+            butterpollo_win_display::display::rubylight_vdd::second_size_supported(),
+            std::sync::atomic::Ordering::Release,
+        );
     }
 
     /// What [`Host::wake_maintenance`] notifies.

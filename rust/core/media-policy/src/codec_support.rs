@@ -266,6 +266,8 @@ pub enum Outcome {
     Available,
     /// The user's `hevc_mode` / `av1_mode` setting turned it off.
     Disabled,
+    /// The GPU's own encoder says that it does not have the codec: nothing to repair.
+    NoEncoder,
     /// The encoder failed to open or produced no packet: the driver's text.
     Failed(String),
 }
@@ -285,6 +287,15 @@ pub struct Unavailable {
     pub codec: Codec,
     pub cause: Cause,
     pub reason: String,
+}
+
+/// The codec's name without its bit depth or chroma.
+fn family(codec: Codec) -> &'static str {
+    match codec.id {
+        0 => "H.264",
+        1 => "HEVC",
+        _ => "AV1",
+    }
 }
 
 fn encoder_driver_label(backend: &str, adapter: &str, driver: &str) -> &'static str {
@@ -346,6 +357,19 @@ pub fn explain_with_backend(
                 codec.label()
             ),
         ),
+        // The same words for 8 and 10 bit, which the console's warning then says once.
+        Outcome::NoEncoder => (
+            Cause::Failed,
+            format!(
+                "{} encoding is not available: {} has no encoder for it. Nothing is wrong with the driver, and streams use another codec.",
+                family(codec),
+                if adapter.is_empty() {
+                    "this GPU"
+                } else {
+                    adapter
+                },
+            ),
+        ),
         // AMD's table says nothing about 4:4:4, which VCN never encodes: the
         // encoder's own words say why (NVENC's capability or AMF's 4:2:0).
         Outcome::Failed(error) if codec.yuv444 => (
@@ -365,11 +389,7 @@ pub fn explain_with_backend(
                     "{} encoding is not available on this GPU: {} has no {} encoder in AMD's multimedia table. Driver: {driver}",
                     codec.label(),
                     engine.label(),
-                    match codec.id {
-                        0 => "H.264",
-                        1 => "HEVC",
-                        _ => "AV1",
-                    },
+                    family(codec),
                 ),
                 Some(true) => format!(
                     "{} encoding failed although {} should support it. Update the Radeon driver; if it persists, report it with the host log. Driver: {driver}",
@@ -425,13 +445,9 @@ pub fn warning(missing: &[Unavailable]) -> Option<String> {
     if failed.is_empty() {
         return None;
     }
-    Some(
-        failed
-            .iter()
-            .map(|m| m.reason.as_str())
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    let mut reasons: Vec<&str> = failed.iter().map(|m| m.reason.as_str()).collect();
+    reasons.dedup();
+    Some(reasons.join(" "))
 }
 
 /// Why a launch is refused when the client asks for `codec` and the host does

@@ -230,7 +230,7 @@ impl Cursor {
     }
     pub fn blend(&self, image: &mut crate::capture::Image) {
         use crate::capture::Pixel;
-        let step = if image.pixel == Pixel::RgbaF16 { 8 } else { 4 };
+        let step = if image.pixel.is_fp16() { 8 } else { 4 };
         let white_scale = self.sdr_white_nits.unwrap_or(100.0) / 80.0;
         for y in 0..self.height as i32 {
             for x in 0..self.width as i32 {
@@ -257,7 +257,7 @@ impl Cursor {
                         };
                     }
                 } else {
-                    let mut rgb = crate::color::pointer_read(bytes, image.pixel);
+                    let mut rgb = crate::color::pointer_read(bytes, image.pixel, white_scale);
                     let alpha = f32::from(c[3]) / 255.;
                     for channel in 0..3 {
                         if self.logic && c[3] == 128 {
@@ -274,7 +274,7 @@ impl Cursor {
                                     * alpha;
                         }
                     }
-                    crate::color::pointer_write(bytes, image.pixel, rgb);
+                    crate::color::pointer_write(bytes, image.pixel, rgb, white_scale);
                 }
             }
         }

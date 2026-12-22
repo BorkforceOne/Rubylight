@@ -478,6 +478,14 @@ fn each_pictures_parameters_are_reset_not_left_from_the_frame_before() -> Result
     Ok(())
 }
 #[test]
+fn missing_block_statistics_blame_the_driver_only_when_it_is_too_old() {
+    let old = crate::nvenc::focus::no_block_stats(ApiVersion(12, 0));
+    assert!(old.contains("driver 531.61 or newer"), "{old}");
+    let gpu = crate::nvenc::focus::no_block_stats(ApiVersion(13, 0));
+    assert!(gpu.contains("this NVIDIA GPU's NVENC reports no"), "{gpu}");
+    assert!(!gpu.contains("driver"), "{gpu}");
+}
+#[test]
 fn block_statistics_are_read_for_measured_frames_from_api_12_1() -> Result<()> {
     reset();
     let stream = Negotiated::default();

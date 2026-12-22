@@ -195,6 +195,10 @@ The base work and rest intervals for Balanced, Strong and Sustained and the batt
 
 The opt-in Fast V-Sync cooperative pacing loop (`client/app/src/main/java/com/limelight/binding/video/NanoPacer.java`), opt-in Immediate frame release (`releaseOutputBuffer(index, 0L)`), and opt-in MediaTek Boost keys (`media.low-latency.enable`, `vendor.low-latency.enable`, `ultra-low-latency`, `KEY_PRIORITY = 0`, and try 1 `vdec-lowlatency` in `MediaCodecLowLatencyOptions.java`) are adapted from `derflacco/moonlight-android` branch `Artemide_Experimental_Async` (`NanoPacer.java` commit `6796bc6c`, `MediaCodecHelper.java`/`MediaCodecDecoderRenderer.java` commit `bfdadbb8`, GPL-3.0).
 
+## XInput pad that works without focus
+
+The gamepad driver's XInput pad (`rust/drivers/rubylight-vgamepad-proto/src/xinput/`, `rust/drivers/rubylight-vgamepad/driver/src/xinput.rs`, `rust/windows/io/src/input/xinput_pad.rs`) was written for Rubylight on 2026-12-22 and contains no copied code. The interface class, control codes, and request and reply layouts are facts documented by [HIDMaestro 5cf2311](https://github.com/hifihedgehog/HIDMaestro/tree/5cf2311) (MIT, Copyright (c) 2026 HIDMaestro Contributors; notice under [Composite DualSense haptics](#composite-dualsense-haptics)), [Punktfunk f09a232](https://github.com/punktfunk/punktfunk/tree/f09a232)'s `pf-xusb` (MIT OR Apache-2.0, Copyright (c) 2026 unom - Enrico Bühler; notice under [the ports from Punktfunk](#rubylight-74-transport-crypto-and-recovery-ports-from-punktfunk)), [Musa.Veil 491b3eb](https://github.com/MiroKaku/Musa.Veil/tree/491b3eb) (MIT) and [XInputHooker f31d644](https://github.com/nefarius/XInputHooker/tree/f31d644) (MIT, Copyright (c) 2016 Benjamin Höglinger). [NOTICE](../NOTICE) says which fact came from where.
+
 ## PyroWave patches from Punktfunk
 
 The PyroWave SDK patches `0002-payload-data-444-sizing` and `0003-decoder-reject-short-block` in `rust/codec-patches/pyrowave` are adapted from patches 0001 and 0008 of [Punktfunk](https://git.unom.io/unom/punktfunk) (MIT OR Apache-2.0), used here under the MIT License. They are compiled into the shipped `libpyrowave-shared-1.dll`.

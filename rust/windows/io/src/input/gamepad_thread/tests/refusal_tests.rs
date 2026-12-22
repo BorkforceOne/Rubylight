@@ -51,6 +51,7 @@ impl Pads for Refusing {
         PadMemory {
             steam_at_arrival: [(0, self.opened % 2 == 1)].into(),
             steam_fallbacks: [self.opened as u16].into(),
+            past_xinput: Default::default(),
             batteries: Default::default(),
         }
     }
@@ -642,6 +643,7 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
         memory: Some(crate::input::gamepads::PadMemory {
             steam_at_arrival: [(0, false), (1, false)].into(),
             steam_fallbacks: [0].into(),
+            past_xinput: Default::default(),
             batteries: [(0, (2, 40)), (1, (2, 50))].into(),
         }),
         ..Default::default()
