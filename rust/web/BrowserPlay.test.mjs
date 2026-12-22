@@ -23,6 +23,8 @@ const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surfa
 const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
 const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
 const picture = await server.ssrLoadModule('/src/play/play-picture.ts');
+const library = await server.ssrLoadModule('/src/play/play-library.ts');
+const { default: Library } = await server.ssrLoadModule('/src/play/PlayLibrary.svelte');
 const { default: TypeText } = await server.ssrLoadModule('/src/play/PlayTypeText.svelte');
 const { default: Dock } = await server.ssrLoadModule('/src/play/PlayDock.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
@@ -783,4 +785,37 @@ test('fingers are a trackpad only where the player turned it on, and never the m
   const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, ontrackpad() {} };
   assert.match(render(Dock, { props: { ...dock, source: 'touch' } }).body, />Trackpad</);
   assert.doesNotMatch(render(Dock, { props: { ...dock, source: 'mouse' } }).body, />Trackpad</);
+});
+
+test('the play page finds a game by its name and shows the last played ones first', () => {
+  const app = (id, title, running = false) => ({ id, title, artworkAvailable: false, running });
+  const apps = [app('1', 'Astro Bot'), app('2', 'Pokémon Violet'), app('3', 'Portal 2'), app('4', 'The Portal Chronicles', true)];
+  const ids = (list) => list.map((entry) => entry.id).join('');
+  assert.equal(ids(library.recentFirst(apps, [])), '4123');
+  assert.equal(ids(library.recentFirst(apps, ['3', '9', '4', '2'])), '4321');
+  assert.equal(ids(apps), '1234', 'the PC’s list itself stays');
+
+  assert.equal(ids(library.matching(apps, 'pokemon')), '2');
+  assert.equal(ids(library.matching(apps, ' PORTAL  chron ')), '4');
+  assert.equal(ids(library.matching(apps, '  ')), '1234');
+  assert.equal(ids(library.matching(apps, 'zelda')), '');
+
+  const items = new Map();
+  const store = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v) };
+  for (const id of ['1', '2', '1']) library.savePlayed(id, store);
+  assert.deepEqual(library.loadRecent(store), ['1', '2']);
+  for (let id = 0; id < 100; id++) library.savePlayed(`${id}`, store);
+  assert.equal(library.loadRecent(store).length, 24);
+  for (const broken of ['{', '{"a":1}', '[1,null]']) {
+    items.set(library.RECENT_KEY, broken);
+    assert.deepEqual(library.loadRecent(store), [], broken);
+  }
+
+  const many = Array.from({ length: library.SEARCH_FROM }, (_, i) => app(`${i}`, `Game ${i}`));
+  const show = (list) => render(Library, { props: { apps: list, covers: {}, loading: false, onstart() {} } }).body;
+  assert.match(show(many), /<input type="search" data-nav[^>]*aria-label="Search games"/);
+  assert.doesNotMatch(show(many.slice(1)), /type="search"/);
+  // The page opens on a game: a field in focus would bring up the keyboard of a phone or TV.
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  assert.match(page, /querySelector<HTMLElement>\('\[data-nav\]:not\(input\)'\)\?\.focus\(\);/);
 });

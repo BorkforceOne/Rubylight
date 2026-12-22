@@ -17,6 +17,7 @@
   import PlayReplaceCard from './PlayReplaceCard.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import PlayTypeText from './PlayTypeText.svelte';
+  import { loadRecent, recentFirst, savePlayed } from './play-library';
   import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
@@ -391,7 +392,7 @@
     try {
       const list = await from.apps();
       if (gone || stream !== from || libraryRun !== run) return;
-      apps = list;
+      apps = recentFirst(list, loadRecent());
       const running = refused && inTheWay(refused.error, list, refused.app);
       if (refused && running) {
         notice = '';
@@ -556,6 +557,7 @@
     }
     if (attempt !== current) return;
     phase = 'stream';
+    savePlayed(app.id);
     playedFrom = performance.now();
     status = '';
     surfaceInput.reset();
@@ -789,8 +791,9 @@
     void library();
   }
 
+  /** The first control, never a text field: that would bring up a phone's or TV's keyboard. */
   function focusFirst() {
-    (menuBox ?? screen)?.querySelector<HTMLElement>('[data-nav]')?.focus();
+    (menuBox ?? screen)?.querySelector<HTMLElement>('[data-nav]:not(input)')?.focus();
   }
 
   /** The focus moves over the menu while it is open, else over the page with its header. */
@@ -897,6 +900,10 @@
     if (video && choice) return cropPadding(video, { width: choice.width, height: choice.height });
   });
 
+  /** Left and Right move the caret there; Up and Down leave the field. */
+  const inTextField = (target: EventTarget | null) =>
+    target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'search');
+
   function windowKey(event: KeyboardEvent) {
     const from = keySource(event, agent);
     if (from !== source) source = from;
@@ -911,7 +918,7 @@
       return;
     }
     const action = keyAction(event);
-    if (!action || (event.target instanceof HTMLTextAreaElement && (event.isComposing || action === 'left' || action === 'right'))) return;
+    if (!action || (inTextField(event.target) && (event.isComposing || action === 'left' || action === 'right'))) return;
     event.preventDefault();
     // Holding Back opened the menu; its repeats must not close it again.
     if (action === 'back' && event.repeat) return;
