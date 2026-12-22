@@ -25,7 +25,8 @@ use crate::process::RunManifest;
 // A single long-lived connection also carries multi-megabyte screenshots.
 // The independent MAX_IPC_RESPONSE_BYTES limit still bounds complete replies.
 const IPC_READ_BUFFER_BYTES: usize = 64 * 1024;
-pub(crate) const CAPTURE_CHANGED: &str = "The capture target changed. Start a new capture or wait.";
+pub(crate) const CAPTURE_CHANGED: &str =
+    "The capture target changed or the connection was lost. Start a new capture or wait.";
 
 /// Timeout for `screen_capture` IPC round-trips.
 pub const CAPTURE_REQUEST_TIMEOUT: Duration = Duration::from_millis(DEFAULT_CAPTURE_DEADLINE_MS);
