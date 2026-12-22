@@ -44,6 +44,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'ios', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
+        self.assertEqual(ci.expected('wip/x', ['.github/actions/setup-windows-rust/cache_keys.py']), ['host', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools'])
@@ -418,7 +419,7 @@ class Filters(unittest.TestCase):
             )
             self.assertEqual(run_key(''), expected_default)
 
-    def test_only_complete_shaders_are_kept_and_never_by_a_signed_build(self):
+    def test_only_complete_shaders_are_kept_and_never_by_a_signpath_build(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
         for name in ('test', 'windows'):
             steps = jobs[name]['steps']

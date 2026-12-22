@@ -114,8 +114,8 @@ pub fn compile(out: &Path) {
     write_shader_bindings_all(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
 }
 
-/// Whether to write stand-ins. Refuses them for anything but Cargo's `debug` profiles, so no
-/// package can be built without its shaders.
+/// Whether to write stand-ins. Refuses them for anything but Cargo's `debug` profiles;
+/// `rust/build.ps1 -Package` refuses them for every profile, so no package lacks its shaders.
 #[cfg(any(windows, test))]
 fn placeholders_wanted(requested: Option<&str>, profile: Option<&str>) -> bool {
     if requested != Some("1") {

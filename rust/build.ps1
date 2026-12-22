@@ -36,6 +36,10 @@ if ($Package -and $env:RLVD_IDDCX_LIB) {
     # A driver built against that IddCx stub is probe-only: IddCxDeviceInitConfig rejects its client config.
     throw 'RLVD_IDDCX_LIB is set (a probe-only driver build); unset it before packaging'
 }
+if ($Package -and $env:BUTTERPOLLO_SHADER_PLACEHOLDERS) {
+    # The build script refuses it for release builds only; -DebugBuild would package empty shaders.
+    throw 'BUTTERPOLLO_SHADER_PLACEHOLDERS is set (shaders for Clippy only); unset it before packaging'
+}
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 # Stay in this shell so callers retain the SDK environment, as before.
 . (Join-Path $repo 'rust\release\check_streams.ps1')

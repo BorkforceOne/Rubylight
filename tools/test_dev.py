@@ -1881,6 +1881,7 @@ class LinuxTier0(unittest.TestCase):
             '.github/workflows/developer-tools.yml',
             'client/.github/workflows/release.yml',
             'client/.github/scripts/rc.mjs',
+            '.github/actions/setup-windows-rust/cache_keys.py',
         ):
             planned_wf, unchecked = dev.plan([wf_path], ROOT, platform='linux', local=True)
             wf = {c.name: c for c in planned_wf}

@@ -568,7 +568,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
         if (
             (path.startswith(('.github/workflows/', 'client/.github/workflows/')) and path.endswith(('.yml', '.yaml')))
-            or path.startswith('client/.github/scripts/')
+            or path.startswith(('client/.github/scripts/', '.github/actions/'))
         ):
             tools = True
             tools_paths.append('tools/test_ci.py')
