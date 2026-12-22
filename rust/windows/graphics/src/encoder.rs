@@ -9,7 +9,9 @@ use crate::capture::{GpuImage, Image};
 use anyhow::{Context, Result};
 use butterpollo_media_policy::{WarningSink, encoder_focus, recorded_warnings, rtsp::Negotiated};
 
+mod rehearsal;
 mod types;
+pub use rehearsal::Rehearsed;
 #[cfg(test)]
 use types::require_encoding_among;
 pub use types::{Encoded, NotOnThisGpu, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot};

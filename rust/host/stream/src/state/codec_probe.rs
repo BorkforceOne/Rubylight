@@ -283,6 +283,12 @@ impl Host {
                     h.start_packed_probe(crate::win_bridge::probe_packed);
                 }
                 if !again {
+                    // On its own thread: a driver that never returns holds up nothing else.
+                    let (host, rehearsed) = (h.clone(), config.clone());
+                    std::thread::Builder::new()
+                        .name("encoder-rehearsal".into())
+                        .spawn(move || host.rehearse_encoder(&rehearsed, flags))
+                        .ok();
                     if let Some(delay) = retry_pyrowave {
                         h.retry_pyrowave_probe(&config, delay, crate::win_bridge::probe_pyrowave);
                     }
@@ -293,6 +299,121 @@ impl Host {
                 }
             }
         });
+    }
+
+    /// A launch is being prepared, or a stream runs or closes.
+    fn launching_or_streaming(&self) -> bool {
+        matches!(
+            self.launch_transition.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ) || !self.sessions.lock().unwrap().idle()
+    }
+
+    /// Makes a stream's encoder once, right after the startup probe, so that the driver has
+    /// loaded and compiled what the first stream needs before anyone presses Play
+    /// ([`butterpollo_win_graphics::encoder::Encoder::rehearse`]). Never beside a launch or a
+    /// stream, which would wait for the driver behind it, and never again with a driver that did
+    /// not end it well ([`butterpollo_media_policy::rehearsal`]).
+    fn rehearse_encoder(&self, config: &Config, flags: u32) {
+        use butterpollo_media_policy::rehearsal::{self, Ended};
+        use butterpollo_win_graphics::device_loss::DeviceLost;
+        if !matches!(*self.probed_encoder.lock().unwrap(), "nvenc" | "amf") {
+            return;
+        }
+        let stop =
+            || self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming();
+        if stop() {
+            return;
+        }
+        let system = butterpollo_win_graphics::host_diag::cached();
+        let key = format!(
+            "{} {} {}",
+            env!("CARGO_PKG_VERSION"),
+            system.gpu.as_deref().unwrap_or_default(),
+            system.gpu_driver.as_deref().unwrap_or_default()
+        );
+        let path = self.directory.join("encoder-rehearsal.txt");
+        let note = rehearsal::note(&key);
+        let found = match std::fs::read(&path) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            // There is one, whatever it says.
+            Err(_) => Some(String::new()),
+        };
+        let allowed = rehearsal::allowed(found.as_deref(), &key);
+        // Flushed to the disk before the driver is asked, or a blue screen would take it along.
+        if found.as_deref() != Some(note.as_str())
+            && let Err(error) = butterpollo_session::state::atomic_write(&path, note.as_bytes())
+        {
+            tracing::debug!(error = %format!("{error:#}"), "no encoder rehearsal: its note could not be written");
+            return;
+        }
+        if !allowed {
+            tracing::warn!(
+                %key,
+                "an encoder rehearsal did not end well with this graphics driver; it stays off until the driver or Rubylight is updated"
+            );
+            return;
+        }
+        let mut keep = false;
+        for (codec, hdr) in rehearsal::streams(flags) {
+            if stop() {
+                tracing::debug!("the encoder rehearsal leaves the GPU to a stream");
+                break;
+            }
+            let stream = butterpollo_media_policy::rtsp::Negotiated {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                bitrate_kbps: 20_000,
+                codec,
+                hdr,
+                ..Default::default()
+            };
+            let began = Instant::now();
+            let rehearsed = butterpollo_win_graphics::capture::ComGuard::new().and_then(|_com| {
+                butterpollo_win_graphics::encoder::Encoder::rehearse(&stream, config, &stop)
+            });
+            let ended = match &rehearsed {
+                Ok(Some(done)) if done.picture.is_some() => Ended::Encoded,
+                Ok(Some(_)) => Ended::NoPicture,
+                Ok(None) => Ended::Stopped,
+                Err(error) if DeviceLost::from_error(error).is_some() => Ended::DeviceLost,
+                Err(_) => Ended::Refused,
+            };
+            match &rehearsed {
+                Ok(Some(done)) => tracing::info!(
+                    encoder = done.backend,
+                    codec,
+                    hdr,
+                    total_ms = done.total.as_millis() as u64,
+                    conversion_setup_ms = done.conversion.map(|time| time.as_millis() as u64),
+                    first_picture_ms = done.picture.map(|time| time.as_millis() as u64),
+                    all_ms = began.elapsed().as_millis() as u64,
+                    "encoder rehearsal timing"
+                ),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::debug!(error = %format!("{error:#}"), codec, hdr, "encoder rehearsal failed");
+                }
+            }
+            keep = ended.keeps_note();
+            if keep {
+                tracing::warn!(
+                    ?ended,
+                    codec,
+                    hdr,
+                    %key,
+                    "the graphics driver failed in the encoder rehearsal; it is not tried again with this driver"
+                );
+            }
+            if !ended.goes_on() {
+                break;
+            }
+        }
+        if !keep && let Err(error) = std::fs::remove_file(&path) {
+            tracing::debug!(%error, "the encoder rehearsal's note stays: the next start skips the rehearsal");
+        }
     }
 
     /// The encoder focus check's verdict for a codec and bit depth.

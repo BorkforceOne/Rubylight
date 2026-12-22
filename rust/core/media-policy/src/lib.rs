@@ -188,6 +188,7 @@ pub mod pyrowave_probe;
 pub mod radeon_profile;
 pub mod rate_change;
 pub mod reconfigure;
+pub mod rehearsal;
 pub mod rtsp;
 mod rtt_floor;
 pub mod send_gaps;
