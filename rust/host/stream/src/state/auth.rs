@@ -324,6 +324,17 @@ impl Host {
         }
     }
 
+    /// The id the app list has now for the app that had `id`: a new name or cover gives an app a
+    /// new one (`catalog::assign`), also while its game runs under the old one. `id` itself for
+    /// an app that is not in the list.
+    pub fn app_id_now(&self, id: u32) -> u32 {
+        let apps = self.apps.read().unwrap();
+        apps.iter()
+            .find(|app| app.id() == id)
+            .or_else(|| apps.iter().find(|app| app.aliases.contains(&id)))
+            .map_or(id, App::id)
+    }
+
     pub fn assign_apps(&self, apps: &mut [App]) -> Result<()> {
         let mut aliases = self.aliases.lock().unwrap();
         let mut next = aliases.clone();

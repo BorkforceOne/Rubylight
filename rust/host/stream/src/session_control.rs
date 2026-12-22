@@ -325,8 +325,13 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 fn session_app(apps: &[App], id: u32, name: &str) -> SessionApp {
+    // A new name or cover gave the app another id while its game runs.
+    let app = apps
+        .iter()
+        .find(|app| app.id() == id)
+        .or_else(|| apps.iter().find(|app| app.aliases.contains(&id)));
     SessionApp {
-        install_id: apps.iter().find(|app| app.id() == id).map_or_else(
+        install_id: app.map_or_else(
             || {
                 uuid::Uuid::new_v5(
                     &uuid::Uuid::NAMESPACE_URL,
@@ -336,7 +341,7 @@ fn session_app(apps: &[App], id: u32, name: &str) -> SessionApp {
             },
             native::install_id,
         ),
-        app_id: id,
+        app_id: app.map_or(id, App::id),
         title: name.to_owned(),
     }
 }

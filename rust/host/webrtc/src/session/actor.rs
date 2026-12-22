@@ -89,7 +89,9 @@ async fn next_event(live: &mut Option<Live>) -> Option<Event> {
 }
 
 fn running_app(h: &Shared) -> Option<u32> {
-    h.current_app.lock().unwrap().as_ref().map(|app| app.id)
+    let id = h.current_app.lock().unwrap().as_ref().map(|app| app.id)?;
+    // As the browser's app list has it.
+    Some(h.app_id_now(id))
 }
 
 fn host_status(
@@ -394,7 +396,7 @@ impl Actor {
             }
         };
         let running = running_app(&self.h);
-        let same = running == Some(checked.app_id);
+        let same = running == Some(self.h.app_id_now(checked.app_id));
         // Replacing or taking over a different running app must honor owner/remote-session/Continue Here
         // guards and WebRTC exclusivity before stopping any stream.
         if !same && nvhttp::terminate_refused(&self.h, &checked.client.uuid) {

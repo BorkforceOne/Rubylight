@@ -257,9 +257,10 @@ impl Host {
             return;
         }
         let app = {
+            let id = self.app_id_now(session.launch.app_id);
             let apps = self.apps.read().unwrap_or_else(PoisonError::into_inner);
             apps.iter()
-                .find(|app| app.id() == session.launch.app_id)
+                .find(|app| app.id() == id)
                 .map(|app| app.name.clone())
                 .unwrap_or_default()
         };

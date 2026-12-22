@@ -248,7 +248,14 @@ pub fn resolve_launch_app(
     if role == Role::Stream && app.is_none() && !(resume && plays_game(h, &client.uuid)) {
         return Err(LaunchFailure(404, APPLICATION_NOT_FOUND).into());
     }
-    let app_id = app.as_ref().map_or(app_id, |a| a.id());
+    // A game that runs keeps the id its app had as it started: a launch of the app is of that game,
+    // not of another one to close first.
+    let running = h.current_app.lock().unwrap().as_ref().map(|game| game.id);
+    let app_id = app.as_ref().map_or(app_id, |app| {
+        running
+            .filter(|id| app.aliases.contains(id))
+            .unwrap_or_else(|| app.id())
+    });
     Ok((role, app, app_id, None))
 }
 pub fn build_launch_session(

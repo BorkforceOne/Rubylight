@@ -79,10 +79,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     // and the client is the device's second screen (`as_requested`), which every session rule
     // treats as a device of its own, so it neither replaces the first screen's stream nor shares
     // its display. Only a launch of a paired, authorized device gets there.
-    let joins_running = control.is_none()
-        && !resume
-        && requested != 0
-        && active.as_ref().is_some_and(|game| game.app.id == requested);
+    let joins_running = control.is_none() && !resume && names_game(&h, requested, active.as_ref());
     let mut invited_view = false;
     let mut guest_view_only = false;
     let authorized = validate_launch_client(&h, &connection, control, resume).or_else(|error| {
@@ -146,11 +143,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         let active_now = remote_game(&h);
         let joins_game = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
-            || (control.is_none()
-                && requested != 0
-                && active_now
-                    .as_ref()
-                    .is_some_and(|game| game.app.id == requested));
+            || (control.is_none() && names_game(&h, requested, active_now.as_ref()));
         let guest = match h.device_guests.gate(
             &h,
             &crate::multiclient::Join {
@@ -171,9 +164,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         let transition = h.launch_transition.lock().unwrap();
         let joins_now = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
-            || (control.is_none()
-                && requested != 0
-                && remote_game(&h).is_some_and(|game| game.app.id == requested));
+            || (control.is_none() && names_game(&h, requested, remote_game(&h).as_ref()));
         if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
         {
             drop(transition);
@@ -200,7 +191,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         invited_view,
         client.allows(butterpollo_session::state::LAUNCH_APPS),
         guest.is_some(),
-        requested,
+        h.app_id_now(requested),
         running_app_id,
     ) {
         tracing::warn!(

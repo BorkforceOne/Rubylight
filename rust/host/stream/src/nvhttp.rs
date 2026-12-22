@@ -188,6 +188,8 @@ fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
             app.generation.clone(),
         )
     })?;
+    // As the devices' app lists have it.
+    let id = h.app_id_now(id);
     let uuid = h
         .apps
         .read()
@@ -209,6 +211,15 @@ fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
         owner,
         generation,
     })
+}
+/// Whether `requested` names the running game, also by an id its app had before: a device can have
+/// an older app list, and joining a game asks its owner whatever the device calls it.
+fn names_game(
+    h: &Shared,
+    requested: u32,
+    game: Option<&butterpollo_session::remote::Game>,
+) -> bool {
+    requested != 0 && game.is_some_and(|game| game.app.id == h.app_id_now(requested))
 }
 fn is_xml10_char(c: char) -> bool {
     matches!(
