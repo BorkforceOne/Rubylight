@@ -204,6 +204,40 @@ pub const RESTART_KEYS: &[&str] = &[
     "pkey",
 ];
 
+/// What the host starts with when one of [`RESTART_KEYS`] is not set, as `sunshine.conf` would spell it.
+pub(super) const RESTART_DEFAULTS: &[(&str, &str)] = &[
+    ("port", "47989"),
+    ("address_family", "ipv4"),
+    ("bind_address", ""),
+    ("enable_discovery", "true"),
+    ("sunshine_name", ""),
+    ("upnp", "false"),
+    ("origin_web_ui_allowed", "lan"),
+    ("internet_play", "false"),
+    ("internet_play_stun_servers", ""),
+    ("webrtc_server", "false"),
+    ("webrtc_port", "8000"),
+    ("webrtc_media_port", "8001"),
+    ("enable_dsu_server", "false"),
+    ("dsu_server_port", "26760"),
+    ("dsu_server_lan", "false"),
+    ("system_tray", "true"),
+    ("hide_tray_controls", "false"),
+    ("log_path", ""),
+    ("hevc_mode", "0"),
+    ("av1_mode", "0"),
+    ("encoder", "auto"),
+    ("adapter_name", ""),
+    ("adapter_pnp_id", ""),
+    ("output_name", ""),
+    ("nvenc_latency_over_power", "true"),
+    ("file_state", "sunshine_state.json"),
+    ("credentials_file", ""),
+    ("file_apps", "apps.json"),
+    ("cert", "credentials/cacert.pem"),
+    ("pkey", "credentials/cakey.pem"),
+];
+
 /// Every 3.0 setting with its default, as `sunshine.conf` would spell it.
 pub const SETTINGS_30: &[(&str, &str)] = &[
     ("pen_barrel_roll", "true"),
