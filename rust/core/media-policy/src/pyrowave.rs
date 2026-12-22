@@ -132,17 +132,9 @@ pub fn max_frame_bytes_for_header(
     (packet_size.saturating_sub(16) * if critical_fec { 3000 } else { 4000 })
         .saturating_sub(header_bytes)
 }
-/// [`max_frame_bytes`] for the stream's FEC scheme and frame header size. A GF(2^16) stream is
-/// held to its own frame limit instead of Moonlight's four blocks; it frames no critical block.
-pub fn max_frame_bytes_for(packet_size: usize, critical_fec: bool, scheme: FecScheme) -> usize {
-    max_frame_bytes_for_header_and_scheme(
-        packet_size,
-        critical_fec,
-        BASE_FRAME_HEADER_BYTES,
-        scheme,
-    )
-}
-/// [`max_frame_bytes_for`] accounting for variable frame header size (8 B or 16 B with capture timing).
+/// [`max_frame_bytes`] for the stream's FEC scheme and frame header size (8 B, or 16 B with
+/// capture timing). A GF(2^16) stream is held to its own frame limit instead of Moonlight's four
+/// blocks; it frames no critical block.
 pub fn max_frame_bytes_for_header_and_scheme(
     packet_size: usize,
     critical_fec: bool,
@@ -306,48 +298,6 @@ pub fn budget_with_minimum(
         FecScheme::Gf8,
     )
 }
-pub fn budget_with_header(
-    kbps: u32,
-    interval: Duration,
-    packet_size: usize,
-    records: bool,
-    critical_fec_percentage: u32,
-    minimum: usize,
-    header_bytes: usize,
-) -> usize {
-    budget_with_header_and_scheme(
-        kbps,
-        interval,
-        packet_size,
-        records,
-        critical_fec_percentage,
-        minimum,
-        header_bytes,
-        FecScheme::Gf8,
-    )
-}
-/// [`budget_with_minimum`] bounded by `scheme`'s frame limit so GF(2^16) PyroWave
-/// streams can use bitrates beyond Moonlight's four-block GF(2^8) ceiling.
-pub fn budget_with_minimum_for(
-    kbps: u32,
-    interval: Duration,
-    packet_size: usize,
-    records: bool,
-    critical_fec_percentage: u32,
-    minimum: usize,
-    scheme: FecScheme,
-) -> usize {
-    budget_with_header_and_scheme(
-        kbps,
-        interval,
-        packet_size,
-        records,
-        critical_fec_percentage,
-        minimum,
-        BASE_FRAME_HEADER_BYTES,
-        scheme,
-    )
-}
 /// Whole-frame GF(2^16) parity percentage for a PyroWave stream whose critical-band
 /// percentage is `critical_fec_percentage`.
 ///
@@ -364,7 +314,8 @@ pub fn gf16_whole_frame_fec_percentage(critical_fec_percentage: usize) -> usize 
         .clamp(2, 5)
         .min(critical_fec_percentage)
 }
-/// [`budget_with_header`] combined with `scheme` (GF(2^8) or GF(2^16)).
+/// [`budget_with_minimum`] with the frame's header size and `scheme`'s frame limit, so GF(2^16)
+/// PyroWave streams can use bitrates beyond Moonlight's four-block GF(2^8) ceiling.
 #[allow(clippy::too_many_arguments)]
 pub fn budget_with_header_and_scheme(
     kbps: u32,

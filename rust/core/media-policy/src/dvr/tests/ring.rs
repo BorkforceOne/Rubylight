@@ -322,10 +322,11 @@ fn shrinking_limits_evict_at_once() {
     let info = info(VideoCodec::H264);
     let mut ring = ring(60 * SECOND, usize::MAX);
     feed(&mut ring, &info, h264_gops(0, 5 * SECOND));
-    ring.set_limits(Limits {
+    let limits = Limits {
         max_us: SECOND,
         max_bytes: usize::MAX,
-    });
+    };
+    ring.set_limits_recycling(limits, &mut Vec::new());
     assert_eq!(ring.snapshot(u64::MAX).unwrap().video[0].pts_us, 3 * SECOND);
 }
 
