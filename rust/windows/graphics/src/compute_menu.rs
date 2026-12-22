@@ -3,7 +3,8 @@
 //! variant over the panel's blocks after the closed dispatch, the colours
 //! read from the panel image. Closed, nothing here is recorded. The pass is
 //! made on a thread of its own while the menu is still closed: making it takes
-//! the driver up to 31 ms, which the first open took from the video loop.
+//! the driver seconds the first time (3.1 s recorded on NVIDIA, 4.5 s on AMD) and
+//! milliseconds once it knows it, which the first open took from the video loop.
 use super::*;
 use crate::overlay::Overlay;
 use std::sync::mpsc::{Receiver, channel};
