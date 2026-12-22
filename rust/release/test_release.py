@@ -1088,6 +1088,13 @@ class Signing(unittest.TestCase):
         for step in ("pnputil /remove-device", "Where-Object { $_ -notin $before }", "Remove-Trust $signer.Thumbprint", "Set-Problem"):
             self.assertIn(step, rollback)
 
+    def test_a_driver_is_signed_on_the_pc_without_asking_every_key_provider(self):
+        # A cloud signing service's provider may never answer, and setup would wait for it.
+        for driver in ('vdisplay', 'vgamepad'):
+            installer = (ROOT / f'rust/drivers/rubylight-{driver}/install-local.ps1').read_text(encoding='utf-8')
+            [command] = re.findall(r'New-SelfSignedCertificate(?:.*`\n)*.*', installer)
+            self.assertIn("-Provider 'Microsoft Software Key Storage Provider'", command, driver)
+
     def test_the_gamepad_driver_is_packaged_where_setup_and_signing_look(self):
         build = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
         self.assertIn(r"$distribution 'drivers\rubylight-gamepad'", build)
