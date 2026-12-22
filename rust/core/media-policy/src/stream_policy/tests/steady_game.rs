@@ -302,6 +302,42 @@ fn a_turn_the_loop_missed_is_left_out() {
 }
 
 #[test]
+fn the_client_may_change_its_answer_at_any_time() {
+    let start = Instant::now();
+    let period = Duration::from_secs_f64(1. / 60.);
+    let new = || StillRefresh::new(start, &stream(60), "", false);
+    let (mut still, mut never) = (new(), new());
+    let mut at = start;
+    for _ in 0..13 {
+        at += period * 2;
+        still.new_picture(at);
+        never.new_picture(at);
+    }
+    let off = |a: Instant, b: Instant| a.max(b) - a.min(b);
+    let beat = at + period;
+    // Between two pictures, each time from the next look on: the rhythm is known
+    // either way, and no repeat that was due before still goes out.
+    for tenth in 0..9 {
+        let now = at + period * tenth / 10;
+        still.repeat_steady_games(now, true);
+        assert!(off(still.due(), beat) < Duration::from_micros(1));
+        still.repeat_steady_games(now, false);
+        assert_eq!(still.due(), never.due());
+    }
+    // One that went out leaves the next picture and its own resends as they were.
+    still.repeat_steady_games(at, true);
+    still.resent(still.due());
+    still.repeat_steady_games(beat, false);
+    assert_eq!(still.due(), never.due());
+    at += period * 2;
+    still.new_picture(at);
+    never.new_picture(at);
+    assert_eq!(still.due(), never.due());
+    still.repeat_steady_games(at, true);
+    assert!(off(still.due(), at + period) < Duration::from_micros(1));
+}
+
+#[test]
 fn only_a_client_with_a_queue_gets_them() {
     let vrr = Negotiated {
         vrr_low_latency: true,
