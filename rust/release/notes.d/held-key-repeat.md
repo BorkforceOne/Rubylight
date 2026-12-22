@@ -1,0 +1,1 @@
+- **Held keys keep repeating.** If Windows dropped the virtual keyboard just as you pressed a key, holding that key typed only one character.
