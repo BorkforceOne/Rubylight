@@ -129,13 +129,16 @@ impl VirtualDisplay {
                         hotplug::Protection::empty()
                     }
                 };
-                let result = driver.add_bytes(&rubylight_vdd::add_request_with_options(
-                    id,
-                    (width, height, listed),
-                    options.peak_nits,
-                    options.hdr_volume,
-                    request_d3d12,
-                ))?;
+                let result = driver.add_bytes(
+                    &rubylight_vdd::add_request_with_options(
+                        id,
+                        (width, height, listed),
+                        options.peak_nits,
+                        options.hdr_volume,
+                        request_d3d12,
+                    ),
+                    options.other_screen((width, height)),
+                )?;
                 Ok((result, protection))
             },
             CREATE_RETRY,
@@ -709,15 +712,16 @@ impl VirtualDisplay {
         let recreated = (self.mode.0, self.mode.1, listed);
         let request_d3d12 =
             self.options.d3d12_swap_chain && self.driver.supports_d3d12_swap_chain();
-        let response = self
-            .driver
-            .add_bytes(&rubylight_vdd::add_request_with_options(
+        let response = self.driver.add_bytes(
+            &rubylight_vdd::add_request_with_options(
                 self.id,
                 recreated,
                 self.options.peak_nits,
                 self.options.hdr_volume,
                 request_d3d12,
-            ))?;
+            ),
+            self.options.other_screen((recreated.0, recreated.1)),
+        )?;
         // A new display: its driver list starts again from the mode it is created with.
         let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);
         let previous_protection = self.startup_protection.replace(protection);

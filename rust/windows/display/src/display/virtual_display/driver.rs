@@ -155,6 +155,20 @@ pub struct VirtualOptions {
     /// Copy Engine swap chain (`ADD_FLAG_D3D12`). False uses the default
     /// IddCx 1.10 D3D11 swap chain.
     pub d3d12_swap_chain: bool,
+    /// Both screens of a foldable whose stream this display serves. Created at one of them, it
+    /// lists the other size too, if the driver can ([`rubylight_vdd::second_size_supported`]).
+    pub screens: Option<[(u32, u32); 2]>,
+}
+impl VirtualOptions {
+    /// The other screen of a display at `size`; none when that is neither screen's size.
+    pub(super) fn other_screen(&self, size: (u32, u32)) -> Option<(u32, u32)> {
+        let [a, b] = self.screens?;
+        match size {
+            size if size == a => Some(b),
+            size if size == b => Some(a),
+            _ => None,
+        }
+    }
 }
 impl Default for VirtualOptions {
     fn default() -> Self {
@@ -167,6 +181,7 @@ impl Default for VirtualOptions {
             mode_list_mhz: 0,
             skip_hotplug_settle: false,
             d3d12_swap_chain: false,
+            screens: None,
         }
     }
 }
@@ -295,6 +310,21 @@ impl DisplayProvider for Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_display_lists_the_other_screen_whichever_it_is_created_at() {
+        let (cover, inner) = ((1972, 1248), (2448, 1848));
+        let options = VirtualOptions {
+            screens: Some([cover, inner]),
+            ..Default::default()
+        };
+        assert_eq!(options.other_screen(cover), Some(inner));
+        // The driver was restarted after a switch: the inner screen leads now.
+        assert_eq!(options.other_screen(inner), Some(cover));
+        // A size chosen in Windows belongs to neither screen.
+        assert_eq!(options.other_screen((1920, 1080)), None);
+        assert_eq!(VirtualOptions::default().other_screen(cover), None);
+    }
 
     #[test]
     fn an_unsupported_windows_build_is_reported_whatever_setup_recorded() {
