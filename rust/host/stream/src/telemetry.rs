@@ -644,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn target_adapter_clears_and_cache_does_not_starve_or_cross_adapters() {
+    fn target_adapter_clears_and_does_not_cross_adapters() {
         let mut target = TargetAdapter::default();
         // Before any internal poll sets a stream adapter, external samples have no target.
         assert_eq!(target.active(|_| true), None);
