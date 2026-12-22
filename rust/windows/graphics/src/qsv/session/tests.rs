@@ -31,6 +31,10 @@ enum Mode {
     ResetLost,
     ReopenChangedRate,
     RejectCodingOptionBuffers,
+    /// A VPL runtime of a GPU without an AV1 encoder, such as Tiger Lake's.
+    NoAv1,
+    /// It has the encoder, but not for these parameters.
+    Av1Refused,
 }
 
 struct Driver {
@@ -135,6 +139,13 @@ unsafe extern "C" fn query(
     // input except for mode 1 where the input must be null.
     unsafe {
         let driver = &mut *session.cast::<Driver>();
+        if matches!(driver.mode, Mode::NoAv1 | Mode::Av1Refused) {
+            return if input.is_null() && driver.mode == Mode::Av1Refused {
+                OK
+            } else {
+                mfxStatus_MFX_ERR_UNSUPPORTED
+            };
+        }
         if input.is_null() {
             driver.reset_queries += 1;
             if (*output).NumExtParam != 1
@@ -401,7 +412,8 @@ fn legacy_runtime_uses_selected_adapter_and_declines_av1() -> Result<()> {
     assert!(!session.uses_vpl());
     let mut av1 = coded.clone();
     av1.codec = 2;
-    assert!(session.configure(&av1, 10_000).is_err());
+    let error = session.configure(&av1, 10_000).unwrap_err();
+    assert!(error.is::<NotOnThisGpu>(), "{error:#}");
     session.configure(&coded, 10_000)?;
     let mut slot = SurfaceSlot::new(
         session.frame_info(),
@@ -415,6 +427,25 @@ fn legacy_runtime_uses_selected_adapter_and_declines_av1() -> Result<()> {
         driver(&session).last_mem_type,
         MFX_MEMTYPE_SYSTEM_MEMORY as u16
     );
+    Ok(())
+}
+
+#[test]
+fn a_gpu_without_av1_is_told_from_a_driver_that_refuses_it() -> Result<()> {
+    let av1 = Negotiated {
+        width: 320,
+        height: 192,
+        fps: 60,
+        codec: 2,
+        ..Default::default()
+    };
+    for (mode, lacking) in [(Mode::NoAv1, true), (Mode::Av1Refused, false)] {
+        let mut session = Session::start(runtime()?, Path::new("mock"), 0, &av1)?;
+        // SAFETY: init constructed this session from a live Driver.
+        unsafe { (*session.raw.cast::<Driver>()).mode = mode };
+        let error = session.configure(&av1, 10_000).unwrap_err();
+        assert_eq!(error.is::<NotOnThisGpu>(), lacking, "{error:#}");
+    }
     Ok(())
 }
 

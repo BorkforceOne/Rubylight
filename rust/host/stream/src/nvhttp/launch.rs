@@ -633,9 +633,12 @@ fn launch_back_half(
         }
     }
     // The rest of the launch and the client's handshake need no GPU: open it meanwhile.
-    if role != Role::InputOnly && launch.nucleus.is_none() {
-        crate::stream::first_picture::prepare_gpu(h, &launch);
-    }
+    let gpu = if role != Role::InputOnly && launch.nucleus.is_none() {
+        let hdr = args.get("hdrMode").is_some_and(|v| v == "1");
+        crate::stream::first_picture::prepare_gpu(h, &launch, hdr)
+    } else {
+        None
+    };
     // A co-op player's controller drives its slot's pad, never one of its own; a view-only
     // guest has none on the PC.
     let prepared_controllers =
@@ -739,6 +742,7 @@ fn launch_back_half(
     if let Some(display) = recheck_display {
         display.recheck_mode_after_prep();
     }
+    crate::stream::first_picture::wait_for_conversion(h, &launch, gpu.as_ref());
     if let Err(error) = check_streaming_session(
         h,
         if resume {

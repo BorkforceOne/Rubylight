@@ -36,6 +36,8 @@ pub struct Device {
     /// The GPU's compute queue made ahead of the stream with this device ([`super::prepared`]),
     /// kept so that the capture and its encoders share it.
     _queue: Option<std::sync::Arc<crate::compute::Compute>>,
+    /// The colour conversion's shaders on this D3D11 device, made once for all its encoders.
+    pub(crate) shaders: std::sync::Arc<crate::gpu_color::Shaders>,
 }
 impl Device {
     /// Forget the display's colour, so a test picture counts as an HDR desktop's.
@@ -83,6 +85,7 @@ impl Device {
             vendor: 0x10de,
             color: None,
             _queue: None,
+            shaders: Default::default(),
         })
     }
     /// The D3D11 device's identity, to tell a recreated device from this one.
@@ -358,11 +361,11 @@ impl Device {
         output: Option<IDXGIOutput1>,
         display: Display,
     ) -> Result<Self> {
-        let (device, context, queue) = match super::prepared::take(adapter) {
-            Some(made) => (made.device, made.context, made.queue),
+        let (device, context, queue, shaders) = match super::prepared::take(adapter) {
+            Some(made) => (made.device, made.context, made.queue, made.shaders),
             None => {
                 let (device, context) = create_d3d11(adapter)?;
-                (device, context, None)
+                (device, context, None, Default::default())
             }
         };
         // SAFETY: `adapter` is a live DXGI adapter and `context` belongs to the live device.
@@ -388,7 +391,39 @@ impl Device {
                 vendor,
                 color,
                 _queue: queue,
+                shaders,
             })
+        }
+    }
+    /// A device that only converts, for work before the stream's display is asked about: `vendor`'s
+    /// GPU without a monitor.
+    pub(super) fn converting(
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        vendor: u32,
+        shaders: std::sync::Arc<crate::gpu_color::Shaders>,
+    ) -> Self {
+        Self {
+            device,
+            context,
+            output: None,
+            display: std::sync::Arc::new(Display {
+                device_id: String::new(),
+                display_name: String::new(),
+                friendly_name: String::new(),
+                width: 0,
+                height: 0,
+                x: 0,
+                y: 0,
+                primary: false,
+                adapter: String::new(),
+                adapter_index: 0,
+                output_index: 0,
+            }),
+            vendor,
+            color: None,
+            _queue: None,
+            shaders,
         }
     }
 }

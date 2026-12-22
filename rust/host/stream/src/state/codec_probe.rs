@@ -115,6 +115,16 @@ pub(super) fn focus_verdict(
     )
 }
 
+/// What an encoder that did not open says about its codec.
+fn failed_outcome(error: &anyhow::Error) -> butterpollo_media_policy::codec_support::Outcome {
+    use butterpollo_media_policy::codec_support::Outcome;
+    if error.is::<butterpollo_win_graphics::encoder::NotOnThisGpu>() {
+        Outcome::NoEncoder
+    } else {
+        Outcome::Failed(format!("{error:#}"))
+    }
+}
+
 /// Why a probed encoder cannot open a native 4:4:4 mode, where the backend
 /// refuses it before the probe tries one.
 fn native_444_refusal(backend: &str, codec: u8) -> Option<&'static str> {
@@ -320,8 +330,9 @@ impl Host {
         if !matches!(*self.probed_encoder.lock().unwrap(), "nvenc" | "amf") {
             return;
         }
-        let stop =
-            || self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming();
+        let stop = || {
+            self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming()
+        };
         if stop() {
             return;
         }
@@ -507,6 +518,7 @@ impl Host {
         // name. AMF and Intel Quick Sync encode 4:2:0 only and are not opened
         // for it.
         use butterpollo_media_policy::codec_support::{Codec, Outcome};
+        let mut shared = butterpollo_win_graphics::encoder::SharedDevice::default();
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
@@ -541,10 +553,11 @@ impl Host {
                 yuv444: probed.yuv444,
                 ..Default::default()
             };
-            match butterpollo_win_graphics::encoder::Encoder::new_options(
+            match butterpollo_win_graphics::encoder::Encoder::new_checking(
                 &negotiated,
                 config.get("output_name", ""),
                 config,
+                &mut shared,
             ) {
                 Ok(mut encoder) => {
                     if adapter.is_empty() {
@@ -598,15 +611,11 @@ impl Host {
                 Err(error) => {
                     first_error.get_or_insert_with(|| format!("{error:#}"));
                     tracing::debug!(%error, codec, hdr, "encoder capability initialization failed");
-                    outcomes.push((
-                        probed,
-                        butterpollo_media_policy::codec_support::Outcome::Failed(format!(
-                            "{error:#}"
-                        )),
-                    ));
+                    outcomes.push((probed, failed_outcome(&error)));
                 }
             }
         }
+        drop(shared);
         if selected_backend.is_none() {
             *self.probed_encoder.lock().unwrap() = "";
         }
@@ -830,6 +839,20 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    fn a_codec_the_gpu_lacks_is_not_a_failure() {
+        use butterpollo_media_policy::codec_support::Outcome;
+        let lacking = butterpollo_win_graphics::encoder::NotOnThisGpu("no AV1".into());
+        assert_eq!(
+            failed_outcome(&anyhow::Error::new(lacking).context("probing")),
+            Outcome::NoEncoder
+        );
+        assert_eq!(
+            failed_outcome(&anyhow::anyhow!("no runtime").context("probing")),
+            Outcome::Failed("probing: no runtime".into())
+        );
+    }
 
     #[test]
     fn native_444_refusal_words_qsv_without_amf_or_nvidia() {

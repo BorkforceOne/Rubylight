@@ -36,6 +36,8 @@ pub(super) struct Devices {
     /// The GPU's shared queue, which lives as long as someone holds it: the capture and the
     /// encoders find this one ([`crate::compute::Compute::for_device_for_config`]).
     pub(super) queue: Option<Arc<crate::compute::Compute>>,
+    /// What the conversion made ahead left on the device ([`warm_conversion`]).
+    pub(super) shaders: Arc<crate::gpu_color::Shaders>,
 }
 // SAFETY: D3D11 devices are free-threaded. The immediate context is used by one thread at a time:
 // the one that made it until it is stored, then the one that takes it out of the slot.
@@ -168,16 +170,37 @@ impl<T> Shelf<T> {
 
 static SHELF: Shelf<Devices> = Shelf::new();
 
+/// Lets a launch wait until the devices it started making are ready, or were not made after all.
+pub struct Preparing(std::sync::mpsc::Receiver<()>);
+impl Preparing {
+    /// Waits up to `limit`, or until `stop` says that nobody needs them any more.
+    pub fn wait(&self, limit: Duration, stop: &dyn Fn() -> bool) {
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline && !stop() {
+            // The other end is dropped when the devices are ready.
+            if self.0.recv_timeout(Duration::from_millis(50))
+                == Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            {
+                return;
+            }
+        }
+    }
+}
+
 /// Starts making the devices a stream of `output` with `config` will open, on a thread of their
 /// own. `done` is told how long it took once they are ready. Call it once the display is in place.
 /// With Desktop Duplication, which always captures on the display's own GPU, nothing is made.
+/// `ten_bit`: the client asked for HDR, so its conversion writes 10-bit pictures.
 pub fn prepare(
     output: &str,
     config: &butterpollo_config::config::Config,
+    ten_bit: bool,
     done: impl FnOnce(Instant, Duration) + Send + 'static,
-) {
+) -> Preparing {
+    let (making, ready) = std::sync::mpsc::channel::<()>();
+    let preparing = Preparing(ready);
     if butterpollo_media_policy::encoder_gpu::display_bound(config.get("capture", "auto")) {
-        return;
+        return preparing;
     }
     let (output, config) = (output.to_owned(), config.clone());
     let token = SHELF.ticket();
@@ -199,18 +222,20 @@ pub fn prepare(
             if !SHELF.begin(luid, token) {
                 return;
             }
-            let made = make(luid, &config);
+            let made = make(luid, &config, ten_bit);
             match &made {
                 Ok(_) => done(began, began.elapsed()),
                 Err(error) => {
                     tracing::debug!(error = %format!("{error:#}"), "GPU devices were not made ahead; the capture makes its own");
                 }
             }
+            drop(making);
             SHELF.offer(token, made.ok(), EXPIRY);
         });
     if let Err(error) = spawned {
         tracing::debug!(%error, "GPU devices are not made ahead: no thread");
     }
+    preparing
 }
 
 /// Nothing prepared may stay: a display is about to be made (see the top of this file), the
@@ -229,7 +254,42 @@ pub(super) fn take(adapter: &IDXGIAdapter1) -> Option<Devices> {
     Some(devices)
 }
 
-fn make(luid: Luid, config: &butterpollo_config::config::Config) -> Result<Devices> {
+/// How long the conversion made ahead waits for the GPU once the driver has translated its shader.
+const CONVERSION: Duration = Duration::from_secs(5);
+
+/// Has Intel's driver translate the colour conversion's shader now. On a UHD 620 that took over ten
+/// seconds for every device, inside a stream's first picture, and clients give up after ten (#257).
+/// AMD's and NVIDIA's encoders convert on the D3D12 queue instead.
+fn warm_conversion(
+    adapter: &IDXGIAdapter1,
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    ten_bit: bool,
+) -> Arc<crate::gpu_color::Shaders> {
+    let shaders = Arc::<crate::gpu_color::Shaders>::default();
+    // SAFETY: `adapter` is a live DXGI adapter; GetDesc1 returns an owned struct.
+    let vendor = unsafe { adapter.GetDesc1() }.map_or(0, |desc| desc.VendorId);
+    if butterpollo_media_policy::encoder_gpu::is_intel(vendor) {
+        let gpu =
+            super::Device::converting(device.clone(), context.clone(), vendor, shaders.clone());
+        match crate::gpu_color::warm(&gpu, ten_bit, CONVERSION) {
+            Ok(took) => tracing::info!(
+                shader_ms = took.shader.as_millis() as u64,
+                dispatch_ms = took.dispatch.as_millis() as u64,
+                finish_ms = took.finish.as_millis() as u64,
+                driver = %crate::qsv::driver_version(device),
+                shader_cache = %crate::gpu_color::shader_cache(device),
+                "colour conversion made ready before the client connects"
+            ),
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "the colour conversion could not be made ready ahead; the first picture waits for it");
+            }
+        }
+    }
+    shaders
+}
+
+fn make(luid: Luid, config: &butterpollo_config::config::Config, ten_bit: bool) -> Result<Devices> {
     // SAFETY: the factory is a live COM object and the adapter it returns is owned.
     let adapter: IDXGIAdapter1 = unsafe {
         CreateDXGIFactory1::<IDXGIFactory4>()?.EnumAdapterByLuid(LUID {
@@ -249,10 +309,12 @@ fn make(luid: Luid, config: &butterpollo_config::config::Config) -> Result<Devic
             )
             .ok()
     };
+    let shaders = warm_conversion(&adapter, &device, &context, ten_bit);
     Ok(Devices {
         device,
         context,
         queue,
+        shaders,
     })
 }
 
@@ -332,6 +394,26 @@ mod tests {
                 .as_ref()
                 .is_some_and(|e| e.token == later)
         );
+    }
+
+    #[test]
+    fn a_launch_waits_only_while_devices_are_being_made() {
+        let (making, ready) = std::sync::mpsc::channel::<()>();
+        let preparing = Preparing(ready);
+        // Stopped by the client: no need to wait for a driver.
+        let began = Instant::now();
+        preparing.wait(STUCK, &|| true);
+        // Too slow: the launch answers all the same.
+        preparing.wait(Duration::from_millis(60), &|| false);
+        assert!(began.elapsed() >= Duration::from_millis(60));
+        std::thread::scope(|scope| {
+            let launch = scope.spawn(|| preparing.wait(STUCK, &|| false));
+            assert!(!launch.is_finished());
+            drop(making);
+        });
+        // Ready, or never made: at once from then on.
+        preparing.wait(STUCK, &|| false);
+        assert!(began.elapsed() < STUCK);
     }
 
     #[test]
