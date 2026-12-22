@@ -9,10 +9,11 @@
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
+  import { onTv } from '../play/play-input-source';
   import { clampVolume } from '../play/play-picture';
   import { copyText } from '../lib/clipboard';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { countConnectedPads } from '../lib/webrtc/gamepad-loop';
+  import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { GuestStream, Rejoins, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
@@ -204,6 +205,12 @@
     stream = current;
   }
 
+  /** The guest's pads between two frames. */
+  const padReads = new PadReads((now) => {
+    if (gone || !stream || stream.padsWaiting || isGuestGamepadPaused(document.hidden, windowFocused)) return;
+    stream.pollPads(navigator.getGamepads?.() ?? [], now);
+  }, !onTv(typeof navigator === 'undefined' ? '' : navigator.userAgent));
+
   function streaming(live: GuestStream) {
     if (stream !== live || gone) return;
     rejoins.reset();
@@ -226,6 +233,7 @@
         const paused = isGuestGamepadPaused(document.hidden, windowFocused);
         if (paused) return;
         frame = requestAnimationFrame(poll);
+        padReads.run(true);
         try {
           live.pollPads(navigator.getGamepads?.() ?? [], now, paused);
         } catch (error) {
@@ -240,6 +248,7 @@
           !gamepads(joined.permission) ||
           !shouldResumeGuestGamepadLoop(connectedPads, document.hidden, windowFocused)
         ) {
+          padReads.run(false);
           if (frame) {
             cancelAnimationFrame(frame);
             frame = 0;
@@ -264,6 +273,7 @@
     pointerLocked = false;
     cursor.reset();
     syncPadLoop = null;
+    padReads.run(false);
     cancelAnimationFrame(frame);
     frame = 0;
     stream = null;

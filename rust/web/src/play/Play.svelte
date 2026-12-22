@@ -15,7 +15,7 @@
   import PlayLibrary from './PlayLibrary.svelte';
   import PlayPairCard from './PlayPairCard.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
-  import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
+  import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
     applySetVolume,
@@ -38,7 +38,7 @@
   import { copyText } from '../lib/clipboard';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { countConnectedPads } from '../lib/webrtc/gamepad-loop';
+  import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -742,11 +742,21 @@
   function syncLoop() {
     if (!gone && shouldResumePlayGamepadLoop(connectedPads, backKey, document.hidden, windowFocused)) {
       if (!frame) frame = requestAnimationFrame(loop);
-    } else if (frame) {
+      return;
+    }
+    padReads.run(false);
+    if (frame) {
       cancelAnimationFrame(frame);
       frame = 0;
     }
   }
+
+  /** The game's pads between two frames; what they do to this page waits for the frame. */
+  const padReads = new PadReads((now) => {
+    if (gone || phase !== 'stream' || menu || !stream || stream.padsWaiting) return;
+    if (isPlayGamepadPaused(document.hidden, windowFocused)) return;
+    stream.pollPads(navigator.getGamepads?.() ?? [], now);
+  }, !onTv(agent));
 
   function onGamepadConnected() {
     connectedPads = Math.max(1, countConnectedPads());
@@ -775,6 +785,7 @@
     const paused = isPlayGamepadPaused(document.hidden, windowFocused);
     if (paused) return;
     frame = requestAnimationFrame(loop);
+    padReads.run(phase === 'stream' && !menu && connectedPads > 0);
     try {
       const pads = navigator.getGamepads?.() ?? [];
       const family = activePad(pads);
@@ -902,6 +913,7 @@
     attempt = null;
     exitPointerLock();
     cursor.reset();
+    padReads.run(false);
     if (frame) {
       cancelAnimationFrame(frame);
       frame = 0;

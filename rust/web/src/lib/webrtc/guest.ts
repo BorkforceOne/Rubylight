@@ -377,6 +377,11 @@ export class GuestStream {
     for (const message of this.held.releaseAll()) this.send(message);
   }
 
+  /** An earlier pad state has not left the browser yet: another would only wait behind it. */
+  get padsWaiting(): boolean {
+    return (this.pad?.bufferedAmount ?? 0) > 0;
+  }
+
   /** Sends what changed on this browser's pads, when the invite allows them; `idle` sends them released. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (!this.joined || !gamepads(this.joined.permission) || this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;

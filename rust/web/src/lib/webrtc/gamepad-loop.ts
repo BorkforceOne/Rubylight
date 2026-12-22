@@ -29,6 +29,42 @@ export function shouldPollGamepadLoop(connectedPads: number, holdActive = false)
   return connectedPads > 0 || holdActive;
 }
 
+/** How often the pads are read while a game plays. Chromium asks the pads themselves as often. */
+export const PAD_READ_MS = 4;
+
+/**
+ * Reads the pads between two animation frames while a game has them: with frames alone a press
+ * waits 8 ms on average at 60 Hz, and 17 at worst. The page's frame loop goes on as before and
+ * says in each frame, with `run`, whether a game plays; menus, and browsers that are not `able`
+ * to do more, stay with frames.
+ */
+export class PadReads {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private read: (now: number) => void,
+    private able: boolean,
+  ) {}
+
+  run(playing: boolean) {
+    if (!playing) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    } else if (this.able) this.timer ??= setTimeout(this.tick, PAD_READ_MS);
+  }
+
+  private readonly tick = () => {
+    this.timer = setTimeout(this.tick, PAD_READ_MS);
+    try {
+      this.read(performance.now());
+    } catch (error) {
+      // The next frame starts the reads again, so a lasting fault is told once a frame.
+      this.run(false);
+      console.error('Gamepad read failed:', error);
+    }
+  };
+}
+
 function safeNavigator(): GamepadSource | undefined {
   return typeof navigator !== 'undefined' ? navigator : undefined;
 }

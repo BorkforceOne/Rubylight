@@ -41,6 +41,8 @@ export function activePad(pads: readonly (PadSnapshot | null)[]): PadFamily | nu
 
 /** TVs, consoles and cars: their browsers are driven by a remote, whatever keys it sends. */
 const REMOTE_AGENT = /Web0S|webOS|Tizen|SMART-TV|SmartTV|\bTV\b|AFT|BRAVIA|Tesla|QtCarBrowser/i;
+/** The browser of a TV or a car: slow, and driven by a remote. */
+export const onTv = (agent: string): boolean => REMOTE_AGENT.test(agent);
 const REMOTE_KEYS = new Set(['GoBack', 'BrowserBack', 'XF86Back', 'MediaPlayPause', 'MediaRewind', 'MediaFastForward']);
 
 /** A key press comes from a remote on a TV, and from a remote's own keys anywhere. */

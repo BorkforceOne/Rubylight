@@ -1,7 +1,9 @@
 // What a player notices in a browser stream that the wire alone does not show: keys that stay
-// down and rumble that lasts.
+// down, rumble that lasts and input that waits for the next frame.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { WebIdlGamepad } from './test-gamepad.mjs';
 import { createTestServer } from './test-server.mjs';
 
 globalThis.location ??= new URL('http://localhost/');
@@ -10,6 +12,9 @@ const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
 const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
 const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
+const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
+const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts');
+const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
@@ -207,5 +212,86 @@ test('a second finger neither moves the pointer nor lets go of a drag', (t) => {
   // Nor does a second finger the browser takes away.
   for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
     assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointercancel=\{\(event\) => event\.isPrimary && pressed\(0\)\}/, file);
+  }
+});
+
+test('a game’s controller is read every 4 ms, but only what changed is sent', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  const step = (ms) => {
+    for (; ms > 0; ms -= 1) {
+      now += 1;
+      t.mock.timers.tick(1);
+    }
+  };
+  t.mock.method(performance, 'now', () => now);
+  const stream = Object.assign(Object.create(play.PlayStream.prototype), { control: channel(), pad: channel(), pads: new gamepad.Pads() });
+  const pad = new WebIdlGamepad();
+  let reads = 0;
+  const loop = new PadReads((at) => {
+    reads++;
+    if (!stream.padsWaiting) stream.pollPads([pad], at);
+  }, true);
+  loop.run(true);
+  loop.run(true);
+  step(200);
+  assert.equal(reads, 50);
+  assert.equal(stream.pad.sent.length, 1, 'a held state is not sent again on every read');
+  step(100);
+  assert.equal(stream.pad.sent.length, 2, 'the host still hears from a held pad four times a second');
+
+  pad.axes[0] = 0.5;
+  step(4);
+  assert.equal(stream.pad.sent.at(-1).leftStickX, 0.5, 'a change goes with the next read');
+
+  // A link too slow for this keeps the newest state here instead of a line of old ones.
+  stream.pad.bufferedAmount = 200;
+  pad.axes[0] = 0.75;
+  step(40);
+  pad.axes[0] = 1;
+  step(40);
+  assert.equal(stream.pad.sent.at(-1).leftStickX, 0.5);
+  stream.pad.bufferedAmount = 0;
+  step(4);
+  assert.equal(stream.pad.sent.at(-1).leftStickX, 1);
+
+  loop.run(false);
+  reads = 0;
+  step(100);
+  assert.equal(reads, 0, 'nothing is read once the game no longer has the pads');
+});
+
+test('a failed controller read stops the reads until the next frame, and TVs keep to frames', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const told = t.mock.method(console, 'error', () => {});
+  let reads = 0;
+  const broken = new PadReads(() => {
+    reads++;
+    throw new Error('blocked');
+  }, true);
+  broken.run(true);
+  pass(t, 100, 1);
+  assert.deepEqual([reads, told.mock.callCount()], [1, 1]);
+  broken.run(true);
+  pass(t, 100, 1);
+  assert.equal(reads, 2);
+
+  const tv = new PadReads(() => assert.fail('read between frames'), false);
+  tv.run(true);
+  pass(t, 100, 1);
+  assert.equal(onTv('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/94.0'), true);
+  assert.equal(onTv('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143.0'), false);
+});
+
+test('the player and guest pages read pads between frames only while a game has them', () => {
+  const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const player = source('./src/play/Play.svelte');
+  assert.match(player, /padReads\.run\(phase === 'stream' && !menu && connectedPads > 0\);/);
+  assert.match(player, /new PadReads\(\(now\) => \{\s*if \([^)]*phase !== 'stream' \|\| menu \|\|[^)]*stream\.padsWaiting\) return;\s*if \(isPlayGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
+  const page = source('./src/guest/Guest.svelte');
+  assert.match(page, /new PadReads\(\(now\) => \{\s*if \([^{]*stream\.padsWaiting \|\| isGuestGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
+  for (const [name, text] of Object.entries({ player, page })) {
+    assert.match(text, /\}, !onTv\(/, `${name}: a TV’s browser keeps to frames`);
+    assert.ok(text.match(/padReads\.run\(false\);/g).length >= 2, `${name}: the reads stop`);
   }
 });

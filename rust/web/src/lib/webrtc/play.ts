@@ -277,6 +277,11 @@ export class PlayStream extends ConsoleStream {
     for (const message of this.pads.release()) this.control.send(JSON.stringify(message));
   }
 
+  /** An earlier pad state has not left the browser yet: another would only wait behind it. */
+  get padsWaiting(): boolean {
+    return (this.pad?.bufferedAmount ?? 0) > 0;
+  }
+
   /** Sends what changed on this browser's pads; `idle` sends them as let go, for the menu. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
