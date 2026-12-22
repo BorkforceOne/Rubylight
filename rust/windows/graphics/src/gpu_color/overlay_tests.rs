@@ -599,5 +599,21 @@ fn overlay_pass_is_made_before_the_menu_opens() -> Result<()> {
         assert_eq!(converter.menu_counts(), (5, 5));
         println!("made ahead: {ahead}, closed ms: {closed:.2?}, first five panels ms: {open:.2?}");
     }
+    // D3D11 makes its shader at the first open: what that costs the video loop.
+    let mut converter =
+        Converter::new(&rig.gpu, &config, (image.width, image.height, image.pixel))?;
+    let mut run = |overlay: Option<&Overlay>| -> Result<f64> {
+        converter.set_overlay(overlay);
+        let started = Instant::now();
+        converter.convert(image)?;
+        // SAFETY: The immediate context of this test's own device, used on this thread only.
+        unsafe { rig.gpu.context.Flush() };
+        Ok(started.elapsed().as_secs_f64() * 1e3)
+    };
+    let closed = (0..30).map(|_| run(None)).collect::<Result<Vec<_>>>()?;
+    let open = (1..6)
+        .map(|revision| run(Some(&sofa_panel(revision))))
+        .collect::<Result<Vec<_>>>()?;
+    println!("D3D11, closed ms: {closed:.2?}, first five panels ms: {open:.2?}");
     Ok(())
 }
