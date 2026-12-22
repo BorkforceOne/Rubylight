@@ -163,7 +163,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         && !args.get("input_only").is_some_and(|v| v == "1")
         && !args.get("remote_monitor").is_some_and(|v| v == "1");
     let mut gate_attempts = 0u8;
-    let (guest, _transition) = loop {
+    let (guest, transition) = loop {
         let active_now = remote_game(&h);
         let joins_game = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
@@ -234,7 +234,10 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             Some("There is no game to watch right now. To start one, this device needs Launch apps, in the Rubylight console under Devices.".into()),
         );
     }
-    let _started = h.launch_started(&client.uuid);
+    let mut turn = Some(Turn {
+        _started: h.launch_started(&client.uuid),
+        _transition: transition,
+    });
     // Whatever refuses this launch below, a press of Continue here it was for ends with it.
     let attempt = crate::continue_here::Attempt::new(
         &h,
@@ -365,6 +368,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             resume,
             owner,
             required_permission,
+            &mut turn,
         )?;
         if let Some(id) = guest
             && (!h.device_guests.guest_live(&h, id) || !h.device_guests.joined(id, &launch))
@@ -384,8 +388,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     })();
     if result.is_ok() {
         attempt.succeeded();
-    } else {
-        // No stream follows that would take them.
+    } else if turn.is_some() {
+        // No stream follows that would take them. Without the turn they
+        // belong to a later launch.
         butterpollo_win_graphics::capture::prepared::release();
     }
     timing.0.mark("reply");
@@ -408,10 +413,19 @@ pub fn keep_background_sound_off_the_pc(launch: &mut Launch) {
     }
 }
 
+/// A launch's turn: nobody else starts, resumes or quits until it drops.
+struct Turn<'a> {
+    // Drops first: whoever stops launches looks for a name while the lock is held.
+    _started: crate::session_control::LaunchStarted<'a>,
+    _transition: std::sync::MutexGuard<'a, ()>,
+}
+
 /// What a launch does once its client is known and the request is parsed, the same for a
 /// Moonlight and a WebRTC launch: end the sessions it replaces, wait for their resources, begin
 /// the session state, queue the launch, prepare the display, controllers and app, and keep the
-/// app. The caller holds `launch_transition`. The launch stays queued until its transport starts it.
+/// app. The caller holds `launch_transition` in `turn`, which a game in a Windows session of its
+/// own gives back as soon as it needs nothing of the PC's. The launch stays queued until its
+/// transport starts it.
 /// Co-op and private background games leave the host's own app running.
 #[allow(
     clippy::too_many_arguments,
@@ -426,6 +440,7 @@ fn launch_back_half(
     resume: bool,
     owner: remote::Owner,
     required_permission: Option<u32>,
+    turn: &mut Option<Turn<'_>>,
 ) -> Result<Launch> {
     // The app as this device streams it: the device's block in its `device-overrides` on top,
     // for its Radeon profile and its managed game files.
@@ -438,6 +453,8 @@ fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
+    // Before anything of this launch reaches Windows as input.
+    h.steam_account.launching();
     // Select before supersede, display preparation, controller parking
     // or any co-op probing. A refusal must leave existing streams alone.
     if coop.is_none()
@@ -464,7 +481,16 @@ fn launch_back_half(
             &launch.client,
             permission,
         )?;
-        return provider.start(h, launch, game, size, resume);
+        return provider
+            .start(h, launch, game, size, &mut || drop(turn.take()))
+            .map_err(|error| {
+                match error
+                    .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
+                {
+                    Some(refusal) => LaunchFailure(503, refusal.text()).into(),
+                    None => error,
+                }
+            });
     }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams
@@ -884,10 +910,13 @@ pub fn launch_webrtc(
 ) -> std::result::Result<Launch, WebRtcLaunchError> {
     let timing = TimedLaunch::since(Instant::now());
     h.stop_launch(|device| device == request.client.uuid);
-    let _transition = h.launch_transition.lock().unwrap();
+    let transition = h.launch_transition.lock().unwrap();
     // See [`start`]: an orphaned game is the running app a launch joins.
     crate::game_settings::adopt(h);
-    let _started = h.launch_started(&request.client.uuid);
+    let mut turn = Some(Turn {
+        _started: h.launch_started(&request.client.uuid),
+        _transition: transition,
+    });
     let attempt = crate::continue_here::Attempt::new(h, &request.client.uuid, true);
     let outcome = (|| -> Result<Launch> {
         check_streaming_session(h, "launch_request")?;
@@ -999,7 +1028,7 @@ pub fn launch_webrtc(
         } else {
             launch.background = Some(coop.is_none() && validate_background_launch(h, &launch)?);
         }
-        launch_back_half(h, &args, launch, app, coop, false, owner, None)
+        launch_back_half(h, &args, launch, app, coop, false, owner, None, &mut turn)
     })();
     if outcome.is_ok() {
         attempt.succeeded();
@@ -1450,5 +1479,88 @@ mod tests {
         ] {
             assert!(size(bad).is_err(), "expected error for mode {bad:?}");
         }
+    }
+
+    #[test]
+    fn a_game_that_opens_its_own_windows_session_lets_other_devices_go_on() {
+        use crate::{state::test_support::Fixture, workstation::games::BackgroundGames};
+        use butterpollo_session::workstation::game::Game;
+        use std::sync::{Arc, Mutex};
+
+        /// Opens a session for ever, unless its device gives up.
+        #[derive(Default)]
+        struct Opening(Mutex<Option<String>>);
+        impl BackgroundGames for Opening {
+            fn check(&self, _: &Client, _: &Game) -> std::result::Result<(), &'static str> {
+                Ok(())
+            }
+            fn start(
+                &self,
+                h: &Shared,
+                launch: Launch,
+                _: Game,
+                _: (u32, u32),
+                begun: &mut dyn FnMut(),
+            ) -> Result<Launch> {
+                assert!(h.launch_transition.try_lock().is_err());
+                *self.0.lock().unwrap() = Some(launch.client.uuid);
+                begun();
+                // Another device takes its turn, and only its own launch is its to stop.
+                let other = Turn {
+                    _transition: h.launch_transition.try_lock().expect("still held"),
+                    _started: h.launch_started("phone"),
+                };
+                assert!(!h.launch_stopped());
+                drop(other);
+                assert!(!h.stop_launch(|device| device == "phone"));
+                assert!(self.0.lock().unwrap().is_some());
+                assert!(h.stop_launch(|device| device == "parity-device"));
+                assert!(self.0.lock().unwrap().is_none());
+                // No later launch is told that it was stopped.
+                assert!(!h.launch_stopped());
+                bail!("given up")
+            }
+            fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool {
+                let mut starting = self.0.lock().unwrap();
+                let stopped = starting.as_deref().is_some_and(may);
+                if stopped {
+                    *starting = None;
+                }
+                stopped
+            }
+        }
+
+        let f = Fixture::new();
+        let h = &f.host;
+        let games: Arc<dyn BackgroundGames> = Arc::new(Opening::default());
+        assert!(h.background_games.set(games).is_ok());
+        let client = f.client(u32::MAX);
+        let app = {
+            let mut apps = h.apps.write().unwrap();
+            apps[0].cmd = r"C:\Games\Duck\Duck.exe".into();
+            apps[0].clone()
+        };
+        let mut launch = f.launch(client, Role::Stream);
+        launch.background = Some(true);
+        let args = Args::from([("mode".to_owned(), "1280x720x60".to_owned())]);
+        let mut turn = Some(Turn {
+            _transition: h.launch_transition.lock().unwrap(),
+            _started: h.launch_started(&launch.client.uuid),
+        });
+        let error = launch_back_half(
+            h,
+            &args,
+            launch,
+            Some(app),
+            None,
+            false,
+            remote::Owner::None,
+            Some(1 << 26),
+            &mut turn,
+        )
+        .err()
+        .expect("the fake opens nothing");
+        assert_eq!(error.to_string(), "given up");
+        assert!(turn.is_none() && h.launch_transition.try_lock().is_ok());
     }
 }

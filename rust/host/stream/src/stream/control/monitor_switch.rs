@@ -7,7 +7,7 @@ use super::peer::ControlPeer;
 /// Guardrail checking whether session `s` under effective `config` may switch monitors.
 pub(in crate::stream) fn monitor_switch_allowed(s: &Session, config: &Config) -> bool {
     s.launch.role == Role::Stream
-        && s.launch.nucleus.is_none()
+        && !s.launch.runs_apart()
         && s.launch.guest().is_none()
         && s.monitor_switch_eligible.load(Ordering::Acquire)
         && s.launch

@@ -54,6 +54,35 @@ impl ControllerWatch {
     }
 }
 
+/// What one private worker has to know about the controllers at the PC.
+/// A game reads controllers, so it may see none but its own. Work is given
+/// no controller and forwards none: one at the PC, or in a game streamed from
+/// the PC's own session beside it, must neither keep Work closed nor end it.
+pub struct WorkerDevices(Option<ControllerWatch>);
+
+impl WorkerDevices {
+    pub fn acquire(game: bool) -> Result<Self, Exposure> {
+        Self::watched(game, ControllerWatch::acquire)
+    }
+
+    fn watched(
+        game: bool,
+        watch: impl FnOnce() -> Result<ControllerWatch, Exposure>,
+    ) -> Result<Self, Exposure> {
+        Ok(Self(game.then(watch).transpose()?))
+    }
+
+    /// See [`ControllerWatch::unchanged`].
+    pub fn unchanged(&self) -> bool {
+        self.0.as_ref().is_none_or(ControllerWatch::unchanged)
+    }
+
+    /// See [`ControllerWatch::recheck`].
+    pub fn recheck(&self) -> Result<(), Exposure> {
+        self.0.as_ref().map_or(Ok(()), ControllerWatch::recheck)
+    }
+}
+
 fn verify(
     changed: &AtomicBool,
     baseline: &Snapshot,
@@ -203,6 +232,31 @@ mod tests {
                 Err(Exposure::Changed)
             );
         }
+    }
+
+    #[test]
+    fn controllers_at_the_pc_concern_a_game_and_never_work() {
+        let present = || Err(Exposure::UnmappedXinput);
+        let work = WorkerDevices::watched(false, present).ok().unwrap();
+        assert!(work.unchanged());
+        assert_eq!(work.recheck(), Ok(()));
+        assert_eq!(
+            WorkerDevices::watched(true, present).err(),
+            Some(Exposure::UnmappedXinput)
+        );
+
+        let game = WorkerDevices::watched(true, || {
+            Ok(ControllerWatch {
+                listener: Listener::register()?,
+                baseline: sample_device(),
+            })
+        })
+        .ok()
+        .unwrap();
+        let changed = &game.0.as_ref().unwrap().listener.changed;
+        signal(changed, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
+        assert!(!game.unchanged());
+        assert_eq!(game.recheck(), Err(Exposure::Changed));
     }
 
     #[test]

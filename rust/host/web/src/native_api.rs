@@ -629,6 +629,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             feature::SESSION,
             feature::CLOSE_GAME,
             feature::SESSION_LAUNCHER,
+            feature::SESSION_LAUNCH_STEP,
             feature::WAKE,
             // Night mode and headphone surround of the caller's own stream.
             feature::AUDIO_NIGHT_MODE,

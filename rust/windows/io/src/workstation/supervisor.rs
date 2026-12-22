@@ -282,6 +282,19 @@ pub fn provisioned_desktop(
     ))
 }
 
+/// The launcher of one background game: that executable alone, its sound on
+/// the isolated output, no microphone and no sign-in window.
+pub fn game_launcher(
+    app: u32,
+    image: identity::ApprovedExecutable,
+    video: (&Negotiated, &Config),
+    link: WorkerLink,
+) -> Result<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + 'static + use<>> {
+    let approved = ApprovedApplication::new(app.into(), image, video.0, video.1)?;
+    ensure!(link.3 == Some(app) && link.2.is_some(), "not a game's link");
+    Ok(Installed(vec![approved], link, true, false))
+}
+
 struct Installed(Vec<ApprovedApplication>, WorkerLink, bool, bool);
 
 struct Helper {
@@ -388,6 +401,7 @@ impl Helper {
             pipes,
             display,
             microphone,
+            game: helper.link.3,
         })?;
         Ok(helper)
     }

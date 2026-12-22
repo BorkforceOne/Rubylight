@@ -292,7 +292,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr, UdpSocket},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -519,6 +519,54 @@ impl Drop for Media {
         }
         if let Some(wake) = &self.mic_wake {
             let _ = wake.send(&[1]);
+        }
+    }
+}
+
+impl Media {
+    /// Sockets on loopback, without the workers that serve them.
+    #[cfg(test)]
+    pub(crate) fn loopback() -> Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            video: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
+            audio: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
+            control_wake: Arc::new(UdpSocket::bind("127.0.0.1:0")?),
+            ping_wake: None,
+            mic_wake: None,
+            workers_stop: Arc::new(AtomicBool::new(false)),
+            mic: None,
+            peers: Mutex::default(),
+            captures: Mutex::new(HashMap::new()),
+            bind: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_told: Default::default(),
+            shutdown_elapsed_ms: Default::default(),
+            shutdown_done: AtomicBool::new(false),
+            roam_seqs: Default::default(),
+            control_seqs: Default::default(),
+        }))
+    }
+
+    /// As if `launch`'s media pings had come from these addresses.
+    #[cfg(test)]
+    pub(crate) fn pinged(&self, launch: &str, video: SocketAddr, audio: SocketAddr) {
+        let mut peers = self.peers.lock().unwrap();
+        peers.insert(launch, false, video);
+        peers.insert(launch, true, audio);
+    }
+
+    /// Where `launch` takes its video or audio, once its ping arrived.
+    pub(crate) fn media_peer(&self, launch: &str, audio: bool) -> Option<SocketAddr> {
+        let peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+        Peers::get(&peers, launch, audio)
+    }
+
+    /// One finished packet of a background game. A lost one is the link's
+    /// business: the device asks for a keyframe.
+    pub(crate) fn send_media(&self, audio: bool, packet: &[u8], peer: SocketAddr) {
+        let socket = if audio { &self.audio } else { &self.video };
+        if let Err(error) = socket.send_to(packet, peer) {
+            tracing::trace!(%error, audio, "media packet not sent");
         }
     }
 }
