@@ -301,8 +301,15 @@ jobs:
         with: &sdk-save
           path: *sdk-paths
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
+      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
+      # but only when every shader is there.
+      - name: Check for new compiled shaders
+        id: new-shaders
+        if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: github.ref == 'refs/heads/main' && steps.shader-cache.outputs.cache-hit != 'true'
+        if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
@@ -370,8 +377,15 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
+      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
+      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
+      # but only when every shader is there.
+      - name: Check for new compiled shaders
+        id: new-shaders
+        if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: github.ref == 'refs/heads/main' && steps.shader-cache.outputs.cache-hit != 'true'
+        if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
@@ -663,8 +677,15 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
+      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
+      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
+      # but only when every shader is there.
+      - name: Check for new compiled shaders
+        id: new-shaders
+        if: ${{ always() && env.SIGNPATH_ENABLED != 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.shader-cache.outputs.cache-hit != 'true'
+        if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}

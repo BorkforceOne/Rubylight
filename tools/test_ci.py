@@ -401,6 +401,43 @@ class Filters(unittest.TestCase):
             )
             self.assertEqual(run_key(''), expected_default)
 
+    def test_only_complete_shaders_are_kept_and_never_by_a_signed_build(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('test', 'windows'):
+            steps = jobs[name]['steps']
+            check = next(s for s in steps if s.get('id') == 'new-shaders')
+            save = steps[steps.index(check) + 1]
+            self.assertEqual(check['run'], f'python {CACHE_KEYS} shaders-complete', name)
+            self.assertIn("startsWith(github.ref, 'refs/heads/')", check['if'], name)
+            self.assertEqual("env.SIGNPATH_ENABLED != 'true'" in check['if'], name == 'windows', name)
+            self.assertEqual(save['if'], "${{ always() && steps.new-shaders.outputs.complete == 'true' }}", name)
+            self.assertEqual(save['with']['key'], '${{ steps.shader-cache.outputs.cache-primary-key }}', name)
+        with tempfile.TemporaryDirectory() as td:
+            local = pathlib.Path(td)
+            output = local / 'output'
+
+            def complete():
+                output.write_text('', encoding='utf-8')
+                subprocess.run([sys.executable, str(ci.ROOT / CACHE_KEYS), 'shaders-complete'], cwd=ci.ROOT, check=True,
+                               env={**os.environ, 'LOCALAPPDATA': td, 'GITHUB_OUTPUT': str(output)}, capture_output=True)
+                return output.read_text(encoding='utf-8').strip()
+
+            self.assertEqual(complete(), 'complete=false')
+            source = (ci.ROOT / 'rust/windows/abi/build_shaders.rs').read_text(encoding='utf-8')
+            production = source.split('#[cfg(all(windows, not(test)))]\npub fn compile', 1)[0]
+            entries = re.findall(r'\("(\w+)", "[vpc]s_5_0"\)', production)
+            rtx = ('vertex', 'prepare', 'resolve')
+            blobs = [f'rtx_video_{e}' if e in rtx else e for e in entries]
+            self.assertEqual(len(blobs), 22)
+            cache = local / 'ButterpolloRust/shader-cache'
+            for blob in blobs:
+                self.assertEqual(complete(), 'complete=false', blob)
+                (cache / f'key-of-{blob}').mkdir(parents=True)
+                (cache / f'key-of-{blob}' / f'{blob}.dxbc').write_bytes(b'DXBC')
+            self.assertEqual(complete(), 'complete=true')
+            (cache / f'key-of-{blobs[0]}' / f'{blobs[0]}.dxbc').write_bytes(b'')
+            self.assertEqual(complete(), 'complete=false')
+
     def test_android_and_macos_workflows_avoid_redundant_rust_builds(self):
         build_android = (ci.ROOT / 'client/protocol/build-android.sh').read_text(encoding='utf-8')
         cargo_lines = [
