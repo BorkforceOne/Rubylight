@@ -663,7 +663,7 @@
           />
         {/if}
       </div>
-      {#if surfaceFocused && phase === 'streaming'}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+      {#if surfaceFocused && phase === 'streaming' && !(screenPad && canTouch)}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
       {#if paused}
         <div class="paused">
           <Button variant="primary" icon="play" onclick={() => video?.srcObject instanceof MediaStream && play(video.srcObject)}>Play</Button>

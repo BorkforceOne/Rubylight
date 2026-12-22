@@ -1125,7 +1125,7 @@
         />
       {/if}
     </div>
-    {#if surfaceFocused}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+    {#if surfaceFocused && source !== 'touch'}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
     {#if phase === 'starting' || status}
       <PlayLaunchCurtain title={playing} cover={playingApp ? covers[playingApp.id] : ''} {host} {picture} {status} curtain={phase === 'starting'} />
     {/if}

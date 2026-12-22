@@ -773,8 +773,8 @@ test('the player’s bitrate is what the host is asked for, and automatic follow
 
   const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'xbox' };
   const body = render(Dock, { props: { ...dock, bitrates: shown, bitrate: 30000, onbitrate() {} } }).body;
-  assert.match(body, /aria-label="Bitrate"/);
-  assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30 Mbps</);
+  assert.match(body, /aria-label="Bitrate in Mbps"/);
+  assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30</);
 });
 
 test('a finger on the trackpad moves, clicks, right-clicks, scrolls and drags', () => {

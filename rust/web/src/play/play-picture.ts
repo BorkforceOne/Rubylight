@@ -63,7 +63,7 @@ export function bitrateOptionsFor(offered: readonly number[] | undefined, option
   if (!automatic || !shown.length) return [];
   return [
     { kbps: 0, label: `Automatic (${automatic / 1000} Mbps)` },
-    ...shown.map((kbps) => ({ kbps, label: `${kbps / 1000} Mbps` })),
+    ...shown.map((kbps) => ({ kbps, label: String(kbps / 1000) })),
   ];
 }
 

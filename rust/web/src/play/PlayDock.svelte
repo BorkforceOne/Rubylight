@@ -274,7 +274,7 @@
         {/if}
         {#if showSizes && onsize}{@render options('Resolution', 'Resolution', sizes, size, (id) => onsize(String(id)))}{/if}
         {#if showRates && onrate}{@render options('Frame rate', 'Frame rate', rates.map((item) => ({ id: item.fps, label: item.label })), rate, (id) => onrate(Number(id)))}{/if}
-        {#if showBitrates && onbitrate}{@render options('Bitrate', 'Bitrate', bitrates.map((item) => ({ id: item.kbps, label: item.label })), bitrate, (id) => onbitrate(Number(id)))}{/if}
+        {#if showBitrates && onbitrate}{@render options('Bitrate in Mbps', 'Bitrate', bitrates.map((item) => ({ id: item.kbps, label: item.label })), bitrate, (id) => onbitrate(Number(id)))}{/if}
         {#if showCodecs && oncodec}{@render options('Video codec', 'Codec', codecs.map((item) => ({ id: item.id, label: item.name })), codec, (id) => oncodec(String(id)))}{/if}
         {#if showRecommended && onrecommended}
           <div class="line" role="group" aria-label="Picture quality reset">
@@ -585,6 +585,14 @@
     }
     .controls {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* Two to a row leave a phone no room to spare: a label must not break inside a word. */
+    .control {
+      gap: 0 0.4em;
+      padding-inline: 0.55em;
+    }
+    .control .switch {
+      font-size: 0.85em;
     }
     .line {
       grid-template-columns: minmax(0, 1fr);

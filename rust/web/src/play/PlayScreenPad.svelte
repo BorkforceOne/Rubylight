@@ -151,8 +151,9 @@
     background: var(--media-accent);
     color: var(--media-accent-ink);
   }
+  /* Within reach of the thumbs, and clear of the stats and the menu's handle at the top edge. */
   .shoulders {
-    top: max(var(--space-3), env(safe-area-inset-top));
+    bottom: calc(var(--foot) + var(--u) * 6.1);
     display: flex;
     gap: var(--space-2);
   }
@@ -260,6 +261,9 @@
     .left-stick,
     .face {
       bottom: calc(var(--foot) + var(--u) * 2.4);
+    }
+    .shoulders {
+      bottom: calc(var(--foot) + var(--u) * 5.4);
     }
     .middle {
       flex-direction: row;
