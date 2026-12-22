@@ -61,6 +61,12 @@ pub enum Prepared {
     Ready(Box<Change>),
 }
 
+/// A refresh as Windows has it, in millihertz, rounded.
+pub fn millihertz((numerator, denominator): (u32, u32)) -> u32 {
+    let (numerator, denominator) = (u64::from(numerator), u64::from(denominator.max(1)));
+    u32::try_from((numerator * 1000 + denominator / 2) / denominator).unwrap_or(u32::MAX)
+}
+
 fn failed(what: &str, reason: Reason) -> impl FnOnce(anyhow::Error) -> Reason {
     let what = what.to_owned();
     move |error| {
@@ -99,6 +105,15 @@ pub fn prepare(desktop: &mut impl Desktop, to: Size) -> Result<Prepared, Reason>
         .note_intent(&from, to)
         .map_err(failed("the way back", Reason::JournalFailure))?;
     Ok(Prepared::Ready(Box::new(Change { from, to })))
+}
+
+/// Whether everything is still as [`prepare`] saw it. Somebody who changed the display in the
+/// meantime keeps it that way.
+pub fn untouched(desktop: &mut impl Desktop, change: &Change) -> Result<(), Reason> {
+    match desktop.look() {
+        Ok(now) if now == change.from => Ok(()),
+        _ => Err(Reason::Drift),
+    }
 }
 
 /// The change was dropped before the display changed: the noted way back goes.
@@ -149,8 +164,12 @@ fn settle(desktop: &mut impl Desktop, from: &Shown, size: Size) -> Result<(), Re
         Desktop::look(desktop).map_err(failed("the change was not seen", Reason::WindowsRefused))
     };
     let mut now = look(desktop)?;
-    if now.display.size != size || now.active != size || now.display.refresh != from.display.refresh
-    {
+    // Windows may write the same rate as another fraction.
+    let same_rate = crate::display_policy::refresh_matches_exact(
+        millihertz(from.display.refresh),
+        millihertz(now.display.refresh),
+    );
+    if now.display.size != size || now.active != size || !same_rate {
         tracing::warn!(wanted = ?size, refresh = ?from.display.refresh, shown = ?now.display, active = ?now.active, "screen change: Windows shows another mode");
         return Err(Reason::WindowsRefused);
     }

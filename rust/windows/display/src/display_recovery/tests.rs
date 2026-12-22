@@ -44,6 +44,20 @@ fn a_crashed_streams_mode_is_restored_only_while_the_display_shows_what_the_stre
 }
 
 #[test]
+fn a_virtual_displays_mode_is_marked_from_its_first_write_and_keeps_the_original() {
+    let (cover, inner) = ((1972, 1248, 480_000), (2448, 1848, 480_000));
+    let mut entry = Entry::default();
+    note_virtual_mode(&mut entry, cover, inner, true);
+    assert!(entry.pending() && entry.virtual_display && entry.mode_rate_requested);
+    note_virtual_mode(&mut entry, cover, inner, false);
+    assert_eq!(entry.mode_rate, Some((cover, inner)));
+    assert!(!entry.mode_rate_requested);
+    // Back again: what the display had before the first change stays the way back.
+    note_virtual_mode(&mut entry, inner, cover, true);
+    assert_eq!(entry.mode_rate, Some((cover, cover)));
+}
+
+#[test]
 fn a_hand_set_mode_with_the_same_refresh_survives_a_crashed_apply() {
     // 3840x2160@60 desktop, the stream asks 1920x1080@60, the host crashes during the
     // apply, and the user then sets 2560x1440@60: only the refresh matches.

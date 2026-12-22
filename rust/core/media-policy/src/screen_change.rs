@@ -218,6 +218,10 @@ impl ScreenChanges {
         self.wake_worker();
     }
 
+    fn has_ended(&self) -> bool {
+        self.lock().as_ref().is_none_or(|m| m.ended)
+    }
+
     fn wake_worker(&self) {
         let wake = self
             .wake

@@ -48,6 +48,8 @@ struct Faults {
     no_keyframe: bool,
     /// The streams never let go of the capture.
     never_parks: bool,
+    /// Somebody changed the display since it was checked.
+    touched: Option<Reason>,
 }
 
 struct Rig {
@@ -241,6 +243,13 @@ impl Display for FakeDisplay {
         self.step("ours", Step::Ours(self.asked));
         Ok(())
     }
+    fn untouched(&mut self, _: &Change) -> Result<(), Reason> {
+        assert_eq!(
+            self.count("apply"),
+            self.count("keep") + self.count("restore")
+        );
+        self.faults.touched.map_or(Ok(()), Err)
+    }
     fn apply(&mut self, change: &Change) -> Result<(), Reason> {
         self.step("apply", Step::Apply);
         assert!(self.reserved && self.input_paused);
@@ -346,59 +355,68 @@ fn a_change_without_trouble_is_one_mode_change() {
     assert_eq!(answer.display, Some((Panel::B, 2448, 1848)));
 }
 
+/// One change with one event, and everything that must hold afterwards.
+fn the_last_word_wins(step: Step, event: Event) {
+    let what = format!("{event:?} at {step:?}");
+    let (rig, display, answered) = play(Faults::default(), (step, event));
+    let struck = rig.strike.lock().unwrap().is_none();
+    let windows = *rig.windows.lock().unwrap();
+    assert_eq!(windows, display.counted, "{what}: {:?}", display.log);
+    assert!(display.count("give up") == 0, "{what}");
+    let expected: &[u32] = match event {
+        _ if !struck => &[1],
+        Event::Cancel | Event::SameScreen | Event::OtherScreen => &[1, 2],
+        Event::CancelThenSame => &[1, 2, 3],
+        Event::Join => &[1],
+        // Answers from before the end may still be there.
+        Event::End | Event::None => &[],
+    };
+    if event != Event::End || !struck {
+        let sequences: Vec<u32> = answered.keys().copied().collect();
+        assert_eq!(sequences, expected, "{what}: {:?}", display.log);
+        let last = answered.values().next_back().unwrap();
+        let size = last.display.map(|(_, w, h)| (u32::from(w), u32::from(h)));
+        assert_eq!(size, Some(windows), "{what}: the last answer is the truth");
+    }
+    let wanted = match event {
+        _ if !struck => INNER,
+        Event::SameScreen | Event::CancelThenSame => INNER,
+        Event::OtherScreen => COVER,
+        // Done before the event came: it stays.
+        Event::Cancel | Event::Join | Event::End
+            if matches!(step, Step::Keep | Step::ResumeInput)
+                && display.count("restore") == 0
+                && display.count("apply") == 1 =>
+        {
+            INNER
+        }
+        _ => COVER,
+    };
+    assert_eq!(windows, wanted, "{what}: {:?}", display.log);
+    // Forth and back at most, and forth again only when asked again.
+    let most = if event == Event::CancelThenSame { 2 } else { 1 };
+    let applied = display.count("apply");
+    let back = usize::from(event == Event::OtherScreen && display.count("restore") == 0);
+    assert!(applied <= most + back, "{what}: {:?}", display.log);
+}
+
 #[test]
 fn whatever_comes_whenever_the_last_word_wins() {
-    for step in STEPS {
-        for event in [
-            Event::Cancel,
-            Event::SameScreen,
-            Event::OtherScreen,
-            Event::CancelThenSame,
-            Event::Join,
-            Event::End,
-        ] {
-            let what = format!("{event:?} at {step:?}");
-            let (rig, display, answered) = play(Faults::default(), (step, event));
-            let struck = rig.strike.lock().unwrap().is_none();
-            let windows = *rig.windows.lock().unwrap();
-            assert_eq!(windows, display.counted, "{what}: {:?}", display.log);
-            assert!(display.count("give up") == 0, "{what}");
-            let expected: &[u32] = match event {
-                _ if !struck => &[1],
-                Event::Cancel | Event::SameScreen | Event::OtherScreen => &[1, 2],
-                Event::CancelThenSame => &[1, 2, 3],
-                Event::Join => &[1],
-                // Answers from before the end may still be there.
-                Event::End | Event::None => &[],
-            };
-            if event != Event::End || !struck {
-                let sequences: Vec<u32> = answered.keys().copied().collect();
-                assert_eq!(sequences, expected, "{what}: {:?}", display.log);
-                let last = answered.values().next_back().unwrap();
-                let size = last.display.map(|(_, w, h)| (u32::from(w), u32::from(h)));
-                assert_eq!(size, Some(windows), "{what}: the last answer is the truth");
+    let events = [
+        Event::Cancel,
+        Event::SameScreen,
+        Event::OtherScreen,
+        Event::CancelThenSame,
+        Event::Join,
+        Event::End,
+    ];
+    // Each case mostly waits, on a rig of its own: all steps of an event run side by side.
+    for event in events {
+        thread::scope(|cases| {
+            for step in STEPS {
+                cases.spawn(move || the_last_word_wins(step, event));
             }
-            let wanted = match event {
-                _ if !struck => INNER,
-                Event::SameScreen | Event::CancelThenSame => INNER,
-                Event::OtherScreen => COVER,
-                // Done before the event came: it stays.
-                Event::Cancel | Event::Join | Event::End
-                    if matches!(step, Step::Keep | Step::ResumeInput)
-                        && display.count("restore") == 0
-                        && display.count("apply") == 1 =>
-                {
-                    INNER
-                }
-                _ => COVER,
-            };
-            assert_eq!(windows, wanted, "{what}: {:?}", display.log);
-            // Forth and back at most, and forth again only when asked again.
-            let most = if event == Event::CancelThenSame { 2 } else { 1 };
-            let applied = display.count("apply");
-            let back = usize::from(event == Event::OtherScreen && display.count("restore") == 0);
-            assert!(applied <= most + back, "{what}: {:?}", display.log);
-        }
+        });
     }
 }
 
@@ -454,6 +472,13 @@ fn every_failure_leaves_the_stream_on_the_earlier_screen() {
             },
             Reason::CaptureTimeout,
         ),
+        (
+            Faults {
+                touched: Some(Reason::Drift),
+                ..Default::default()
+            },
+            Reason::Drift,
+        ),
     ];
     for (faults, reason) in cases {
         let (rig, display, answered) = play(faults, (Step::Keep, Event::None));
@@ -462,8 +487,8 @@ fn every_failure_leaves_the_stream_on_the_earlier_screen() {
         assert_eq!(answered[&1].reason, reason, "{faults:?}");
         assert_eq!(answered[&1].display, Some((Panel::A, 1972, 1248)));
         assert!(display.count("apply") <= 1);
-        let touched = !faults.never_parks;
-        assert_eq!(display.count("restore"), usize::from(touched));
+        // A display that never changed is not put back either.
+        assert_eq!(display.count("restore"), display.count("apply"));
         // The next one is tried again.
         assert!(rig.changes.lock().as_ref().unwrap().closed.is_none());
     }

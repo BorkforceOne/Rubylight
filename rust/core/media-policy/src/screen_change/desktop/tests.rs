@@ -238,6 +238,30 @@ fn windows_doing_something_else_is_noticed_and_put_back() {
 }
 
 #[test]
+fn a_display_somebody_else_changed_is_left_to_them() {
+    let mut fake = windows();
+    let change = ready(&mut fake);
+    assert_eq!(untouched(&mut fake, &change), Ok(()));
+    fake.shown().display.size = (1920, 1080);
+    assert_eq!(untouched(&mut fake, &change), Err(Reason::Drift));
+    assert_eq!(fake.count("set"), 0);
+}
+
+#[test]
+fn the_same_rate_as_another_fraction_is_the_same() {
+    assert_eq!(millihertz((60_000, 1001)), 59_940);
+    assert_eq!(millihertz((480, 1)), 480_000);
+    assert_eq!(millihertz((0, 0)), 0);
+    let mut fake = windows();
+    let change = ready(&mut fake);
+    fake.on_set = Some(|now, size| {
+        (now.display.size, now.active) = (size, size);
+        now.display.refresh = (480_000, 1000);
+    });
+    assert_eq!(apply(&mut fake, &change), Ok(()));
+}
+
+#[test]
 fn an_error_from_windows_does_not_hide_that_it_was_done() {
     let mut fake = windows();
     let change = ready(&mut fake);

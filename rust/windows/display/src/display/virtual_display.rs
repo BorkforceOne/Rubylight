@@ -21,7 +21,8 @@ use driver::{apply_render_adapter, reresolve_render_adapter};
 pub use lease::joinable_mode;
 use lease::reshape;
 pub(super) use lease::{
-    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, retime_lease_exclusive,
+    DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, reserve_lease,
+    retime_lease_exclusive,
 };
 #[cfg(test)]
 use lease::{Leases, join, joined_lease, lease, lease_or_join, retime, take_name};
@@ -29,10 +30,12 @@ use presence::{
     Heartbeat, cloned_with_physical, connected, heartbeat, lease_exists, listed, listed_by_path,
     not_active, retry_busy, still_duplicated, wait_for_monitor, wait_listed,
 };
+pub use resize::{ScaleRule, SizeChange};
 
 mod driver;
 mod lease;
 mod presence;
+mod resize;
 
 /// How long a create retries while a previous host's display with the same identity departs.
 const CREATE_RETRY: Duration = Duration::from_secs(10);
@@ -57,6 +60,9 @@ pub struct VirtualDisplay {
     /// Windows showed `mode`'s resolution after it was last set, at that or a
     /// slower refresh it accepted.
     size_applied: std::sync::atomic::AtomicBool,
+    /// A change of the display's size is under way ([`resize`]): what Windows shows
+    /// meanwhile is neither the stream's mode nor the user's choice.
+    changing: Option<std::sync::Arc<resize::Reservation>>,
     options: VirtualOptions,
     pub(super) generation: u64,
     startup_protection: Option<hotplug::Protection>,
@@ -155,6 +161,7 @@ impl VirtualDisplay {
             created: (width, height, listed),
             offered: vec![(width, height, listed)],
             size_applied: std::sync::atomic::AtomicBool::new(false),
+            changing: None,
             options,
             generation: 0,
             startup_protection: Some(startup_protection),
@@ -555,9 +562,16 @@ impl VirtualDisplay {
     /// The stream's resolution, when Windows showed it after it was last set:
     /// a display at another one then is the user's choice, not a refusal.
     pub(super) fn applied_size(&self) -> Option<(u32, u32)> {
-        self.size_applied
-            .load(std::sync::atomic::Ordering::Relaxed)
+        (self.changing.is_none() && self.size_applied.load(std::sync::atomic::Ordering::Relaxed))
             .then_some((self.mode.0, self.mode.1))
+    }
+    /// Whether the display was created to list both `sizes`.
+    pub(super) fn lists_both(&self, sizes: [(u32, u32); 2]) -> bool {
+        self.driver.supports_second_size()
+            && self
+                .options
+                .screens
+                .is_some_and(|[a, b]| [a, b] == sizes || [b, a] == sizes)
     }
     pub(super) fn expected_mode(&self) -> (u32, u32, u32) {
         self.mode

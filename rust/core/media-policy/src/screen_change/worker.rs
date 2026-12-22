@@ -23,6 +23,8 @@ pub trait Display {
     fn prepare(&mut self, to: Size) -> Result<Prepared, Reason>;
     /// Still this stream's own, with nobody asking to join.
     fn is_ours(&mut self) -> Result<(), Reason>;
+    /// Nobody changed the display since `prepare` ([`super::desktop::untouched`]).
+    fn untouched(&mut self, change: &Change) -> Result<(), Reason>;
     fn apply(&mut self, change: &Change) -> Result<(), Reason>;
     fn restore(&mut self, change: &Change) -> Result<(), Reason>;
     /// Ends the reservation with the display as it was before the change. `unused` when the
@@ -81,7 +83,8 @@ fn carry_out(changes: &ScreenChanges, fence: &Fence, display: &mut impl Display,
     });
     let go = match stands(changes, display) {
         Ok(()) if !parked => Err(Reason::CaptureTimeout),
-        stands => stands,
+        Ok(()) => display.untouched(&change),
+        dropped => dropped,
     };
     if let Err(reason) = go {
         drop(closed);
@@ -146,7 +149,9 @@ fn go_back(
         let closed = fence.close();
         // The display goes back whether or not the capture went in time: one that meets the
         // change recovers from it as from any other.
-        closed.wait_parked(Instant::now() + PARK_BUDGET, || display.stopping());
+        closed.wait_parked(Instant::now() + PARK_BUDGET, || {
+            changes.has_ended() || display.stopping()
+        });
         closed
     });
     let restored = display.restore(change);

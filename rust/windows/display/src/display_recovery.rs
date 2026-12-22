@@ -542,6 +542,30 @@ pub fn mode_rate_requested(id: &str, output: &str, before: Mode, requested: Mode
     })
 }
 
+/// [`mode_rate_requested`], or [`mode_rate`] once the mode landed, for a virtual display. The
+/// entry carries its mark ([`mark_virtual`]) from the first write on, so a host that dies in
+/// between never leaves it waiting for a display that departed with the host.
+pub fn virtual_mode(
+    id: &str,
+    output: &str,
+    before: Mode,
+    applied: Mode,
+    requested: bool,
+) -> Result<()> {
+    change(id, output, |e| {
+        note_virtual_mode(e, before, applied, requested)
+    })
+}
+
+fn note_virtual_mode(e: &mut Entry, before: Mode, applied: Mode, requested: bool) {
+    e.virtual_display = true;
+    e.mode_rate = Some((
+        e.mode_rate.map_or(before, |(original, _)| original),
+        applied,
+    ));
+    e.mode_rate_requested = requested;
+}
+
 pub fn hdr(id: &str, output: &str, before: bool, applied: bool) -> Result<()> {
     change(id, output, |e| {
         e.hdr = Some((e.hdr.map_or(before, |(original, _)| original), applied))
