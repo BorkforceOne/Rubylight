@@ -141,7 +141,8 @@ SERVICE_INPUTS = ('rust/service/', 'rust/core/src/update_recovery.rs', 'rust/cor
 # Fallback suites from rust/release when discovering against a synthetic test root.
 RELEASE_SUITES = ('test_release.py', 'test_gpu_hang.py', 'test_timing_report.py', 'test_cadence_matrix.py',
                   'test_user_idle.py', 'test_e2e_result.py')
-RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml') + SERVICE_INPUTS
+RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml',
+                  '.github/workflows/driver-update.yml') + SERVICE_INPUTS
 # Edits to shared plumbing run the full unittest suite even in --local mode.
 TOOLS_SHARED_PLUMBING = frozenset({
     'dev.py', 'dev_cargo.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
