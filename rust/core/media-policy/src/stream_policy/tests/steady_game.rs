@@ -192,9 +192,11 @@ fn they_start_and_end_with_the_games_rhythm() {
     let within =
         |encodes: &Encodes, from: f64, to: f64| repeats(encodes, from) - repeats(encodes, to);
     assert_eq!(within(&with, 0., 2360.), within(&without, 0., 2360.));
-    // Known after 11 distances, and over with the second picture off the beat.
+    // Known after 11 distances, and over with the fourth new one: 0.1 s in which
+    // no new picture waits for a repeat either.
     assert!((45..=48).contains(&within(&with, 2400., 4000.)));
-    assert!(within(&with, 4000., 6000.) <= 1);
+    assert_eq!(within(&with, 4100., 6000.), within(&without, 4100., 6000.));
+    assert!(within(&with, 4000., 4100.) <= 4);
     assert!((45..=48).contains(&within(&with, 6400., 8000.)));
     // The stopped picture gets one more on the beat, and is then sharpened as
     // any other: the still desktop after it costs nothing more.
@@ -258,10 +260,16 @@ fn a_dropped_picture_and_a_repair_keep_the_rhythm() {
     at += period * 2;
     still.new_picture(at);
     assert_eq!(due(&mut still, at), whole);
-    // Another one missing so soon after the first isn't steady any more.
+    // Another one missing so soon after the first isn't steady any more: only
+    // what any picture gets.
     at += period * 4;
     still.new_picture(at);
-    assert!(due(&mut still, at) > whole * 3);
+    at += period * 2;
+    still.new_picture(at);
+    let steady = due(&mut still, at);
+    still.repeat_steady_games(at, false);
+    assert_eq!(steady, (still.due() - at).as_micros());
+    assert!(steady > whole);
 }
 
 #[test]

@@ -61,8 +61,8 @@ fn run_with(repeats: bool, stream_fps: u32, ready: &[f64], kbps: u32, most: u32)
     for (index, &ready_at) in ready.iter().enumerate() {
         source.observe_focus((ready_at * 1e6).round() as u64, 0, None);
         let begin = ready_at.max(sent.last().map_or(0., |last| last.0 + period));
-        while index > 0 {
-            still.repeat_steady_games(at(sent[sent.len() - 1].0), repeats);
+        while let Some(&(last, _)) = sent.last() {
+            still.repeat_steady_games(at(last), repeats);
             let due = still.due();
             if due >= at(begin) {
                 break;
