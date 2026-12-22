@@ -58,7 +58,7 @@ mod wmi;
 
 use std::{
     path::PathBuf,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const TITLE: &str = "Rubylight setup";
@@ -189,6 +189,7 @@ Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with
 Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed.";
 
 fn main() {
+    let started = SystemTime::now();
     // Restrict implicit/transitive DLL loads to System32 before any COM/UI/WMI call
     // so a DLL planted beside setup.exe in Downloads is never loaded elevated.
     {
@@ -330,7 +331,14 @@ fn main() {
     } else {
         Duration::ZERO
     };
-    let _setup_lock = match wait_for_lock(wait, Duration::from_secs(1), system::try_setup_lock) {
+    let lock = wait_for_lock(wait, Duration::from_secs(1), system::try_setup_lock);
+    if args.update && update::installed_meanwhile(&install::profile(), started) {
+        // The setup it waited for did the work, and its window may still be
+        // open. Not kept with the host's logs, as for the refusals.
+        log::line("another setup installed this version meanwhile; nothing is left to update");
+        std::process::exit(0);
+    }
+    let _setup_lock = match lock {
         Ok(file) => Some(file),
         Err(error) if system::setup_lock_contended(&error) => {
             log::line("another Rubylight setup is running; not starting a second one");
@@ -1102,6 +1110,34 @@ mod tests {
             words.starts_with("if args.update { UPDATE_LOCK_WAIT } else { Duration::ZERO };"),
             "{words}"
         );
+    }
+    #[test]
+    fn an_update_ends_when_the_setup_it_waited_for_installed_its_version() {
+        let profile = tempfile::tempdir().unwrap();
+        let started = SystemTime::now() - Duration::from_secs(60);
+        let installed = format!(
+            r#"{{"version":"{}","phase":"installed","error":null}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
+        // The first of two updates holds the lock, then finishes.
+        let mut tries = 0;
+        let lock = wait_for_lock(Duration::from_secs(60), Duration::from_millis(1), || {
+            tries += 1;
+            if tries < 3 {
+                return Err(std::io::Error::from_raw_os_error(32));
+            }
+            std::fs::write(profile.path().join("update-result.json"), &installed)
+        });
+        assert!(lock.is_ok());
+        assert!(update::installed_meanwhile(profile.path(), started));
+        // Asked with the lock taken or given up, before either is acted on.
+        let main = include_str!("main.rs");
+        let at = |needle: &str| main.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let asked =
+            at("if args.update && update::installed_meanwhile(&install::profile(), started) {");
+        assert!(at("let lock = wait_for_lock(wait, ") < asked);
+        assert!(asked < at("let _setup_lock = match lock {"));
+        assert!(asked < at("update::run(&folder"));
     }
     #[test]
     fn every_refusal_before_an_update_starts_reaches_the_console() {
