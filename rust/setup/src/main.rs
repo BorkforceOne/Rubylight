@@ -55,9 +55,16 @@ mod wake;
 #[path = "../../windows/io/src/wmi.rs"]
 mod wmi;
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 const TITLE: &str = "Rubylight setup";
+/// How long an in-app update waits for a setup that is already running. The
+/// service's driver repair takes a moment, and the host installs a version by
+/// itself only once: giving up at once would leave the PC on the old one.
+const UPDATE_LOCK_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 struct Arguments {
@@ -312,7 +319,12 @@ fn main() {
     // switch and remove under the first. The service's unattended driver
     // repair is the one exception: it skips quietly and the service asks
     // again later, as it does on the driver lock.
-    let _setup_lock = match system::try_setup_lock() {
+    let wait = if args.update {
+        UPDATE_LOCK_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let _setup_lock = match wait_for_lock(wait, Duration::from_secs(1), system::try_setup_lock) {
         Ok(file) => Some(file),
         Err(error) if system::setup_lock_contended(&error) => {
             log::line("another Rubylight setup is running; not starting a second one");
@@ -791,6 +803,23 @@ fn wake_on_lan_notes(install: &std::path::Path, notes: &mut Vec<String>) {
         )),
     }
 }
+/// Takes the setup-wide lock, asking again every `pause` for up to `wait` while
+/// another setup holds it.
+fn wait_for_lock<T>(
+    wait: Duration,
+    pause: Duration,
+    mut take: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match take() {
+            Err(error) if system::setup_lock_contended(&error) && Instant::now() < deadline => {
+                std::thread::sleep(pause);
+            }
+            taken => return taken,
+        }
+    }
+}
 /// Setup ends before it starts any work. An in-app update has no window, and
 /// the console shows the update record, so it says why there.
 fn refused(args: &Arguments, heading: &str, error: &anyhow::Error) -> i32 {
@@ -1007,6 +1036,43 @@ mod tests {
         assert!(!main.contains(concat!("continuing without ", "it")));
         assert!(main.contains("args.repair_drivers && !args.now"));
         assert!(main.contains("system::sweep_stale_setup_tasks()"));
+    }
+    #[test]
+    fn an_update_waits_for_a_setup_that_is_running() {
+        let error = std::io::Error::from_raw_os_error;
+        let pause = Duration::from_millis(1);
+        // A driver repair that ends meanwhile.
+        let mut tries = 0;
+        let taken = wait_for_lock(Duration::from_secs(60), pause, || {
+            tries += 1;
+            if tries < 3 { Err(error(32)) } else { Ok(tries) }
+        });
+        assert_eq!(taken.unwrap(), 3);
+        // Setup's window left open: refused, but only after the wait.
+        let (started, wait) = (Instant::now(), Duration::from_millis(30));
+        let refused = wait_for_lock(wait, pause, || Err::<(), _>(error(32)));
+        assert!(system::setup_lock_contended(&refused.unwrap_err()));
+        assert!(started.elapsed() >= wait);
+        // Without a wait, and for a lock that cannot be taken at all, once.
+        for (wait, code) in [(Duration::ZERO, 32), (Duration::from_secs(60), 5)] {
+            let mut tries = 0;
+            let refused = wait_for_lock(wait, pause, || {
+                tries += 1;
+                Err::<(), _>(error(code))
+            });
+            assert_eq!(refused.unwrap_err().raw_os_error(), Some(code));
+            assert_eq!(tries, 1);
+        }
+        // Only the in-app update waits: a person is told at once, and the
+        // service's own repair skips.
+        let main = include_str!("main.rs");
+        let before = main.split("wait_for_lock(wait, ").next().unwrap();
+        let wait = before.rsplit("let wait = ").next().unwrap();
+        let words = wait.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.starts_with("if args.update { UPDATE_LOCK_WAIT } else { Duration::ZERO };"),
+            "{words}"
+        );
     }
     #[test]
     fn every_refusal_before_an_update_starts_reaches_the_console() {
