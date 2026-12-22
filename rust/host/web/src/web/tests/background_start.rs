@@ -110,13 +110,13 @@ async fn the_switch_opens_for_exactly_the_games_that_start() {
             value(saved, StatusCode::OK).await;
         }
         // The console shows this and opens or locks the switch by it.
-        let shown = request(&f, "GET", "/api/config", json!({})).await;
+        let shown = request(&f, "GET", "/api/config", Value::Null).await;
         assert_eq!(
             value(shown, StatusCode::OK).await["background_start"],
             *offer,
             "{name}"
         );
-        let shown = request(&f, "GET", "/api/workstations", json!({})).await;
+        let shown = request(&f, "GET", "/api/workstations", Value::Null).await;
         assert_eq!(
             value(shown, StatusCode::OK).await["background_start"],
             *offer,
@@ -178,8 +178,9 @@ fn launch_as_usual(f: &Fixture, client: &Client) -> Result<(), String> {
 /// No pretence here: whatever PC the tests run on, both sides give one answer.
 #[tokio::test]
 async fn a_new_host_says_the_same_to_the_console_and_to_a_device() {
-    let f = Fixture::new();
-    let shown = request(&f, "GET", "/api/config", json!({})).await;
+    // Work's setup is read only from a folder without short names such as RUNNER~1 in its path.
+    let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+    let shown = request(&f, "GET", "/api/config", Value::Null).await;
     let offer = value(shown, StatusCode::OK).await["background_start"].take();
     assert_eq!(offer["open"], false);
     let why: Closed = serde_json::from_value(offer["closed"].clone()).unwrap();
