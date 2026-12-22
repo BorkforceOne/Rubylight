@@ -22,6 +22,7 @@ mod policy;
 mod remembered;
 mod restore;
 mod scale;
+mod screen_change;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]
@@ -46,6 +47,7 @@ pub(crate) use policy::{
 pub use policy::{LEARNED_OVER, RESUMES_GAME, SET_BY_USER, client_display};
 #[cfg(test)]
 pub(crate) use policy::{browser_keeps_monitors, virtual_display_layout};
+pub(crate) use screen_change::ScreenSlot;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::DISPLAYS_SETTLING;
 use turn::Follow;
@@ -91,6 +93,8 @@ pub struct Prepared {
     /// How the stream's own display follows a stream that turns, when
     /// `dd_rotation_option` is auto.
     follow: Option<Follow>,
+    /// Both screens of a foldable, when its own virtual display lists both sizes.
+    screens: Option<[(u32, u32); 2]>,
     /// The identity of the virtual display it holds, by which streams lease it.
     identity: Option<String>,
     /// That display is a running game's, which this stream joined: it takes the
@@ -155,6 +159,7 @@ impl Prepared {
             resolution_owner: None,
             scale_baseline: None,
             follow: None,
+            screens: None,
             identity: None,
             joined: false,
             #[cfg(any(test, feature = "test-support"))]

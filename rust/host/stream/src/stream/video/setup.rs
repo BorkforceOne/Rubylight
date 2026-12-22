@@ -271,6 +271,15 @@ impl SessionThread<'_> {
             s.monitor_switch_generation.store(0, Ordering::Release);
             s.monitor_switch_eligible.store(false, Ordering::Release);
         }
+        // A foldable's display changes with its screens from here on. A picture that cannot
+        // change its size, known only now, answers every request with a refusal.
+        if let Some(screens) = prepared.screens_for(&s.launch) {
+            stream_preparation.follow_screens(&s.screen_changes, screens);
+            if butterpollo_media_policy::reconfigure::refusal(&s.config, true).is_some() {
+                s.screen_changes
+                    .close(butterpollo_media_policy::screen_change::Reason::Ineligible);
+            }
+        }
         let output = prepared.output();
         *s.output.write().unwrap() = output.clone();
         Ok(StreamDisplay { output, prepared })

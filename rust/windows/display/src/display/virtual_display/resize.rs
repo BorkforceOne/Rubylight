@@ -72,19 +72,19 @@ pub struct SizeChange {
 /// The Windows scale a display has at a new size.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScaleRule {
-    /// The stream's own setting (`dd_virtual_display_scale`): a percentage, a negative one for
-    /// automatic, 0 for the scale the display has.
+    /// The scale the stream set up (`dd_virtual_display_scale`). A negative one is automatic
+    /// and follows the size. Any other stays as the display has it now.
     pub configured: i64,
-    /// The scale the display had before its first change, when that was lowered to fit.
+    /// The scale the display had before a change lowered it to fit.
     pub wanted: Option<u32>,
 }
 
 impl ScaleRule {
     fn at(&self, (width, height): Size, before: Option<u32>, largest: Option<u32>) -> Option<u32> {
-        let percent = if self.configured == 0 {
-            self.wanted.or(before)?
-        } else {
+        let percent = if self.configured < 0 {
             scale_percent(self.configured, width, height).ok()?
+        } else {
+            self.wanted.or(before)?
         };
         // A smaller screen can offer less than the larger one had, as at launch.
         Some(largest.map_or(percent, |largest| percent.min(largest)))
@@ -414,11 +414,12 @@ mod tests {
             ..kept
         };
         assert_eq!(lowered.at(INNER, Some(225), Some(350)), Some(300));
+        // One picked in Windows during the stream stays, whatever was configured.
         let fixed = ScaleRule {
             configured: 200,
-            wanted: Some(300),
+            wanted: None,
         };
-        assert_eq!(fixed.at(INNER, Some(150), Some(350)), Some(200));
+        assert_eq!(fixed.at(INNER, Some(150), Some(350)), Some(150));
         // Automatic reads the short side, which differs between the screens.
         let automatic = ScaleRule {
             configured: -1,

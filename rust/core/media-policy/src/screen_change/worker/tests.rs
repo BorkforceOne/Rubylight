@@ -297,7 +297,7 @@ impl Display for FakeDisplay {
         assert!(!self.fence.is_closed(), "the capture opens first");
         self.input_paused = false;
     }
-    fn stopping(&self) -> bool {
+    fn waiting(&self) -> bool {
         false
     }
 }

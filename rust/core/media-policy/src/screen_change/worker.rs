@@ -38,8 +38,9 @@ pub trait Display {
     /// Lets go of held touches and buttons, and takes none until [`Self::resume_input`].
     fn pause_input(&mut self);
     fn resume_input(&mut self);
-    /// The worker has to end: nothing waits any more. Must not use the mailbox.
-    fn stopping(&self) -> bool;
+    /// Called every few milliseconds while a step waits, to keep the display alive. True
+    /// when the worker has to end: nothing waits any more.
+    fn waiting(&self) -> bool;
 }
 
 /// Runs the changes that are due. When to look again, if something waits.
@@ -79,7 +80,7 @@ fn carry_out(changes: &ScreenChanges, fence: &Fence, display: &mut impl Display,
     display.pause_input();
     let closed = fence.close();
     let parked = closed.wait_parked(Instant::now() + PARK_BUDGET, || {
-        changes.dropped().is_some() || display.stopping()
+        changes.dropped().is_some() || display.waiting()
     });
     let go = match stands(changes, display) {
         Ok(()) if !parked => Err(Reason::CaptureTimeout),
@@ -104,7 +105,7 @@ fn carry_out(changes: &ScreenChanges, fence: &Fence, display: &mut impl Display,
     drop(closed);
     let deadline = Instant::now() + PICTURE_BUDGET;
     let done = changes
-        .wait_picture(deadline, false, || display.stopping())
+        .wait_picture(deadline, false, || display.waiting())
         .map_err(|why| match why {
             Unproven::Dropped(reason) => reason,
             Unproven::StreamEnded => Reason::OwnershipChanged,
@@ -150,7 +151,7 @@ fn go_back(
         // The display goes back whether or not the capture went in time: one that meets the
         // change recovers from it as from any other.
         closed.wait_parked(Instant::now() + PARK_BUDGET, || {
-            changes.has_ended() || display.stopping()
+            changes.has_ended() || display.waiting()
         });
         closed
     });
@@ -158,8 +159,7 @@ fn go_back(
     changes.await_picture(from);
     drop(closed);
     let proven = restored.is_ok()
-        && match changes.wait_picture(Instant::now() + PICTURE_BUDGET, true, || display.stopping())
-        {
+        && match changes.wait_picture(Instant::now() + PICTURE_BUDGET, true, || display.waiting()) {
             // Without a stream there is no picture. What Windows shows has to do.
             Ok(()) | Err(Unproven::StreamEnded) => true,
             Err(_) => false,

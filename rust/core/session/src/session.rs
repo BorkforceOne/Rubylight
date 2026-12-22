@@ -304,6 +304,10 @@ pub struct Session<P = (), A = ()> {
     /// Bitrate and rate changes for a client that launched with `rlRateChange=1` (0x553C):
     /// their switches and answers, sent by the control loop. Take after `reconfigure`.
     pub rate_changes: butterpollo_media_policy::rate_change::RateChanges,
+    /// A foldable's screens (0x555E): requests from the control loop, the picture and its
+    /// keyframe from the video loop, and answers from the display's worker. Shared with the
+    /// display while the stream shows it; takes nothing unless the stream negotiated it.
+    pub screen_changes: Arc<butterpollo_media_policy::screen_change::ScreenChanges>,
     pub stats: Stats,
     /// The stream doctor's session-only remedies (`native::doctor`), which end with the stream.
     pub doctor: std::sync::Mutex<crate::native::doctor::Trials>,
@@ -504,6 +508,7 @@ impl<P, A> Session<P, A> {
             applied_mode: AtomicU64::new(applied_mode),
             chacha20_key,
             rate_changes: Default::default(),
+            screen_changes: Default::default(),
             stats: Stats::default(),
             doctor: Default::default(),
             started,

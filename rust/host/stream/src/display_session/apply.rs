@@ -639,6 +639,7 @@ impl Prepared {
             resolution_owner: (remember && owns_display).then(|| launch.client.uuid.clone()),
             scale_baseline,
             follow,
+            screens: None,
             identity: (virtual_mode && owns_display).then(|| shared_id.clone()),
             joined: joined_any,
             #[cfg(any(test, feature = "test-support"))]

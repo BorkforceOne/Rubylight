@@ -74,6 +74,8 @@ pub struct ScreenChanges {
     holds_picture: AtomicBool,
     /// A picture of the new desktop is awaited ([`Self::submitted`]).
     awaits_keyframe: AtomicBool,
+    /// The control thread takes no pointer positions and touches ([`Self::holds_input`]).
+    holds_input: AtomicBool,
     inner: Mutex<Option<Machine>>,
     /// The display worker waits here for a picture.
     changed: Condvar,
@@ -247,6 +249,12 @@ impl ScreenChanges {
         taken
     }
 
+    /// Positions on the display mean nothing while its size changes: the control thread lets go
+    /// of what it holds there, and drops new ones until this is over.
+    pub fn holds_input(&self) -> bool {
+        self.holds_input.load(Ordering::Acquire)
+    }
+
     pub fn queued(&self) -> bool {
         self.answers.load(Ordering::Acquire)
     }
@@ -300,6 +308,10 @@ impl ScreenChanges {
 
     // The display worker.
 
+    pub fn hold_input(&self, hold: bool) {
+        self.holds_input.store(hold, Ordering::Release);
+    }
+
     /// What to do now. A returned change is running from here on.
     pub fn due(&self, now: Instant) -> Due {
         self.with(|m| m.due(now)).unwrap_or(Due::Nothing)
@@ -332,16 +344,17 @@ impl ScreenChanges {
     }
 
     /// Waits for that picture's keyframe until `deadline`. The way `back` waits on although
-    /// its change was dropped; nothing waits for a stream that ended. `stopping` must not
-    /// use this mailbox.
+    /// its change was dropped; nothing waits for a stream that ended. `stopping` runs without
+    /// the lock.
     fn wait_picture(
         &self,
         deadline: Instant,
         back: bool,
         stopping: impl Fn() -> bool,
     ) -> Result<(), Unproven> {
-        let mut inner = self.lock();
         loop {
+            let stop = stopping();
+            let inner = self.lock();
             let Some((run, ended)) = inner.as_ref().and_then(|m| Some((m.running?, m.ended)))
             else {
                 return Err(Unproven::StreamEnded);
@@ -350,7 +363,7 @@ impl ScreenChanges {
             if run.proof == Proof::Seen && (back || run.dropped.is_none()) {
                 return Ok(());
             }
-            if ended || stopping() {
+            if ended || stop {
                 return Err(Unproven::StreamEnded);
             }
             match run.dropped {
@@ -360,11 +373,11 @@ impl ScreenChanges {
                 _ => return Err(Unproven::NoPicture),
             }
             let wait = (deadline - now).min(Duration::from_millis(50));
-            inner = self
-                .changed
-                .wait_timeout(inner, wait)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            drop(
+                self.changed
+                    .wait_timeout(inner, wait)
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
         }
     }
 
