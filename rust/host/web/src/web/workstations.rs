@@ -519,23 +519,23 @@ fn enrich(
     let (mut state, mut message) = services::setup_state(h);
     if let Err(reason) = configured.as_ref() {
         state = "blocked";
-        message = reason;
+        message = (*reason).into();
     }
     let recovery = services::cleanup_pending(h) || value["repair"]["id"] == "retry_cleanup";
     if recovery {
         state = "blocked";
-        message = "Work cleanup is pending. Retry cleanup to verify the changes owned by this workstation.";
+        message = "Work cleanup is pending. Retry cleanup to verify the changes owned by this workstation.".into();
         value["repair"] = repair(RetryCleanup);
     } else if value["session"]["phase"] == "blocked" {
         state = "blocked";
-        message = "Work stopped because a session isolation check failed. Verify the child session and its devices.";
+        message = "Work stopped because a session isolation check failed. Verify the child session and its devices.".into();
     }
     let policy = configured.unwrap_or_default();
     let blocker = services::blocker(&h.directory);
     let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
-        message = "Work is ready.";
+        message = "Work is ready.".into();
     }
     let caps = runtime
         .as_ref()

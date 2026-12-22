@@ -113,6 +113,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
     ) -> Result<()> {
         let ids = self.launcher.application_ids();
         require(ids.len() <= MAX_APPLICATIONS)?;
+        self.unopened.clear();
         for (index, &id) in ids.iter().enumerate() {
             require(id != 0 && !ids[..index].contains(&id))?;
             let worker = self.worker.as_mut().ok_or(ProviderError::Unavailable)?;
@@ -122,11 +123,21 @@ impl<L: Launcher> SupervisedDesktop<L> {
             // An unacknowledged transfer aborts startup. Reap the job during
             // rollback rather than closing a possibly recycled remote handle.
             let key = approval.key;
-            require(
-                worker.call(Command::ProvisionApplication {
-                    approval: Box::new(approval),
-                })? == Status::Provisioned { key },
-            )?;
+            match worker.call(Command::ProvisionApplication {
+                approval: Box::new(approval),
+            })? {
+                Status::Provisioned { key: echo } if echo == key => {}
+                Status::Unopened { key: echo, error } if echo == key => {
+                    tracing::warn!(
+                        application = id,
+                        status = error,
+                        "the workstation goes on without a program Windows does not let it open"
+                    );
+                    self.approvals.withdraw(key)?;
+                    self.unopened.push(id);
+                }
+                _ => return Err(ProviderError::Unavailable),
+            }
             require(&self.check_pair(pair, stamp)? == account)?;
         }
         Ok(())

@@ -143,6 +143,12 @@ pub enum Status {
     Provisioned {
         key: ApprovalKey,
     },
+    /// Windows does not let the worker open this one program. It holds nothing
+    /// of it and goes on; the number is why.
+    Unopened {
+        key: ApprovalKey,
+        error: Option<i32>,
+    },
     Withdrawn {
         key: ApprovalKey,
     },
@@ -222,9 +228,10 @@ fn phase_after(generation: u64, command: Command, status: Status) -> Result<Phas
         }
         (Enter { .. }, Status::Ready {}) | (Check {}, Status::Checked {}) => Phase::Bound,
         (Pin { .. }, Status::Pinned { logon }) if logon != 0 => Phase::Bound,
-        (ProvisionApplication { approval }, Status::Provisioned { key }) if approval.key == key => {
-            Phase::Bound
-        }
+        (
+            ProvisionApplication { approval },
+            Status::Provisioned { key } | Status::Unopened { key, .. },
+        ) if approval.key == key => Phase::Bound,
         (WithdrawApplication { key }, Status::Withdrawn { key: echo }) if key == echo => {
             Phase::Bound
         }
@@ -494,6 +501,7 @@ pub struct SupervisedDesktop<L: Launcher> {
     evidence: Option<SessionEvidence>,
     pending_launch: Option<LaunchTicket>,
     approvals: Approvals,
+    unopened: Vec<u64>,
 }
 
 impl<L: Launcher> SupervisedDesktop<L> {
@@ -508,7 +516,13 @@ impl<L: Launcher> SupervisedDesktop<L> {
             evidence: None,
             pending_launch: None,
             approvals: Approvals::default(),
+            unopened: Vec::new(),
         }
+    }
+
+    /// The approved programs that the newest worker could not open.
+    pub fn unopened_applications(&self) -> &[u64] {
+        &self.unopened
     }
 
     /// Requires both the limited worker's local desktop observation and the

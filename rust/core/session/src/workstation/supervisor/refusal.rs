@@ -54,6 +54,8 @@ codes! {
         ChildAudio = "child_audio",
         ChildMicrophone = "child_microphone",
         WorkerCheck = "worker_check",
+        /// One approved program. The worker itself is fine.
+        Application = "application",
     }
 }
 

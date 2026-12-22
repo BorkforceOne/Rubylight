@@ -1,5 +1,6 @@
 //! Exercise the real two-ended lifecycle without invoking Windows.
 use super::*;
+use crate::workstation::retained::RetainedDesktop;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -340,7 +341,16 @@ impl Channel for Handle {
                     Status::Checked {},
                 ),
                 Command::ProvisionApplication { approval } => {
-                    ("provision", Status::Provisioned { key: approval.key })
+                    let key = approval.key;
+                    let status = if state.fail.get() == "unopened" && key.id() == 7 {
+                        Status::Unopened {
+                            key,
+                            error: Some(5),
+                        }
+                    } else {
+                        Status::Provisioned { key }
+                    };
+                    ("provision", status)
                 }
                 Command::WithdrawApplication { key } => ("withdraw", Status::Withdrawn { key }),
                 Command::Stop {} => ("stop", Status::Stopped {}),
@@ -828,6 +838,9 @@ fn provision_is_worker_only_bounded_strict_and_bound_to_one_receipt() {
     }
     let other = fixture_provision(u64::MAX);
     assert!(phase_after(4, command.clone(), Status::Provisioned { key: other.key }).is_err());
+    let unopened = |key| Status::Unopened { key, error: None };
+    assert!(phase_after(4, command.clone(), unopened(other.key)).is_err());
+    assert!(phase_after(4, command.clone(), unopened(app.key)).is_ok());
     assert!(phase_after(4, command, Status::Withdrawn { key: app.key }).is_err());
     let mut approvals = Approvals::default();
     approvals.insert(&app).unwrap();
@@ -869,6 +882,99 @@ fn partial_or_unacknowledged_provision_never_publishes_worker_and_rolls_back() {
             assert!(!events.contains(&"duplicate"));
         }
     }
+}
+
+/// Rubylight#341: a program the limited worker can't open ended the whole start.
+#[test]
+fn a_program_the_worker_cannot_open_leaves_the_others_usable() {
+    let (mut host, state) = fixture();
+    *state.apps.borrow_mut() = vec![7, 8];
+    state.fail.set("unopened");
+    host.connect(4).unwrap();
+    assert_eq!(host.unopened_applications(), &[7]);
+    assert!(host.approval(4, 7).is_none() && host.approval(4, 8).is_some());
+    assert!(host.recheck(4).is_ok());
+    // The next worker may be able to open it, so the approval itself stays.
+    assert_eq!(&*state.apps.borrow(), &[7, 8]);
+    host.end(4).unwrap();
+}
+
+/// Only a refusal about the program itself lets the worker go on.
+#[test]
+fn a_worker_answers_for_a_program_it_cannot_open_and_ends_for_anything_else() {
+    struct Child;
+    impl HelperPlatform for Child {
+        type Worker = ();
+        type Peer = ();
+        fn owner(&self, _: u32, _: bool) -> Result<RetainedDesktop> {
+            unreachable!()
+        }
+        fn enter(&self, _: ChildSessions) -> Result<()> {
+            Ok(())
+        }
+        fn pin(&self, _: ChildSessions, _: u32, _: u64) -> Result<((), u64)> {
+            unreachable!()
+        }
+        fn check_peer(&self, _: &()) -> Result<()> {
+            unreachable!()
+        }
+        fn check_worker(&self, _: &()) -> Result<()> {
+            Ok(())
+        }
+    }
+    struct Programs;
+    impl WorkerHandler<()> for Programs {
+        fn provision(&mut self, _: &(), approval: Provision) -> Result<()> {
+            match approval.into_parts().0 {
+                7 => Err(Refusal {
+                    status: Some(5),
+                    ..RefusalReason::Application.into()
+                }
+                .into_error()),
+                8 => Ok(()),
+                _ => Err(RefusalReason::WorkerCheck.into_error()),
+            }
+        }
+        fn launch(&mut self, _: &(), _: u64, _: LaunchRequest) -> Result<LaunchReply> {
+            unreachable!()
+        }
+        fn select(
+            &mut self,
+            _: &(),
+            _: u64,
+            _: ApprovalScope,
+            _: Application,
+        ) -> Result<Selection> {
+            unreachable!()
+        }
+        fn bind(&mut self, _: &(), _: Binding) -> Result<()> {
+            unreachable!()
+        }
+    }
+    let mut worker = Endpoint::new(Role::Worker, Child);
+    let ChildSessions { parent, child } = PAIR;
+    worker
+        .answer(req(1, Command::Enter { parent, child }))
+        .unwrap();
+    let mut open = |sequence, id| {
+        let approval = Box::new(fixture_provision(id));
+        let key = approval.key;
+        let request = req(sequence, Command::ProvisionApplication { approval });
+        let reply = worker.answer_with_worker(request, Some(&mut Programs));
+        (key, reply.unwrap().status)
+    };
+    let (key, status) = open(2, 7);
+    assert!(
+        status
+            == Status::Unopened {
+                key,
+                error: Some(5)
+            }
+    );
+    let (key, status) = open(3, 8);
+    assert!(status == Status::Provisioned { key });
+    let (_, status) = open(4, 9);
+    assert!(matches!(status, Status::Refused { .. }));
 }
 
 #[test]
