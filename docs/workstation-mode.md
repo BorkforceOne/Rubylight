@@ -50,6 +50,10 @@ The default **Preserve indefinitely** keeps applications and background jobs run
 
 **End workstation after idle timeout** signs out the child session. Its timer starts when the last controller or viewer leaves. Reconnecting stops the timer and the next disconnect starts a new one. Save your work before disconnecting if you enable this option.
 
+### Copy text and pictures
+
+With **Read clipboard** or **Write clipboard** granted and clipboard sync on in Nightjar, what you copy on one side can be pasted on the other. Nightjar shares the clipboard only while a Work window is in front. Something you copy in another app on your device goes to the workstation when you return to Work. When you leave Work, Nightjar removes text and pictures that came from the workstation from your device's clipboard.
+
 ### Send a file through the clipboard
 
 On the controlling Nightjar device, open **Work → Files → Send file via clipboard** and choose a file. Rubylight requires both **Write clipboard** and **Write files** on that device. Nightjar sends only the selected file. Turning on text or image sync does not automatically send files.
