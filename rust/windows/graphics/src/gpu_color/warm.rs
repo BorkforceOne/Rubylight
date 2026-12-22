@@ -213,7 +213,7 @@ mod tests {
     fn every_converter_of_a_device_uses_the_shader_made_first() -> Result<()> {
         let gpu = Device::warp_for_test()?;
         let ten_bit = has_ten_bit(&gpu);
-        warm(&gpu, true, Duration::from_secs(30))?;
+        warm(&gpu, ten_bit, Duration::from_secs(30))?;
         let made = gpu.shaders.compute(&gpu.device, b"yuv420_cs\0")?.as_raw();
         // A stream's encoder holds a clone of the capture's device; 8 and 10 bit share one entry.
         for hdr in [false, true].into_iter().filter(|hdr| !hdr || ten_bit) {
