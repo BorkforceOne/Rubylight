@@ -73,6 +73,8 @@ struct Active<P, S: WindowSource> {
     sequence: u64,
     // The host waits for the reply to this sequence and has received none of it.
     unanswered: bool,
+    // The input stream that this request has closed, with a confirmed release.
+    closed: Option<u64>,
     last: Option<Instant>,
     last_picture: Option<u64>,
     activity: Instant,
@@ -98,6 +100,7 @@ where
                 key: binding.key(),
                 sequence: 0,
                 unanswered: false,
+                closed: None,
                 last: None,
                 last_picture: None,
                 activity: Instant::now(),
@@ -183,7 +186,11 @@ where
         if !self.unanswered {
             return None;
         }
-        let stream = self.input.take()?.interrupt().ok()?;
+        let stream = match self.input.take() {
+            Some(route) => route.interrupt().ok()?,
+            // This request closed it just before the window ended.
+            None => self.closed?,
+        };
         let deadline = Instant::now() + WAIT;
         let reply = encode(self.key, self.sequence, Reply::InputReleased { stream }).ok()?;
         send(&mut self.port, &reply, deadline).ok()?;
@@ -195,6 +202,16 @@ where
             stream,
             deadline,
         })
+    }
+
+    /// The reply acknowledges the release. Until then `end` may have to.
+    fn close_input(&mut self, stream: u64) -> Result<()> {
+        self.input
+            .take()
+            .ok_or(ProviderError::Unavailable)?
+            .close(stream)?;
+        self.closed = Some(stream);
+        Ok(())
     }
 
     fn workspace_displays(&mut self) -> Result<&Topology> {
@@ -233,6 +250,7 @@ where
             .ok_or(ProviderError::Unavailable)?;
         let request = decode(self.key, self.sequence, &message)?;
         self.unanswered = true;
+        self.closed = None;
         require(matches!(request, Request::Describe {}) == (self.sequence == 1))?;
         // A Check request is itself the read-only full check: verify any pinned
         // workspace topology and the source once before replying, instead of
@@ -329,10 +347,7 @@ where
                 if !delivered {
                     // A refusal also acknowledges release of prior held
                     // controls. Do not send it if cleanup is uncertain.
-                    self.input
-                        .take()
-                        .ok_or(ProviderError::Unavailable)?
-                        .close(stream)?;
+                    self.close_input(stream)?;
                 }
                 (Reply::InputResult { stream, delivered }, None)
             }
@@ -342,15 +357,12 @@ where
                 if !active {
                     // This reply acknowledges the release. A new endpoint
                     // is possible only with a fresh OpenInput sequence.
-                    self.input = None;
+                    self.close_input(stream)?;
                 }
                 (Reply::InputStatus { stream, active }, None)
             }
             Request::CloseInput { stream } => {
-                self.input
-                    .take()
-                    .ok_or(ProviderError::Unavailable)?
-                    .close(stream)?;
+                self.close_input(stream)?;
                 (Reply::InputClosed { stream }, None)
             }
             Request::ObserveTarget { image, target } => {
