@@ -145,6 +145,7 @@ struct Child {
     only_second_window: AtomicBool,
     fail_first_window: Arc<AtomicBool>,
     refuse_second_window: AtomicBool,
+    refuse_opens: AtomicU64,
     input_target: Arc<InputTargetState>,
     file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
@@ -170,6 +171,7 @@ impl worker::Services for Child {
             clipboard_image: true,
             wheel_input: true,
             pen_input: true,
+            window_end: true,
             ..Default::default()
         }
     }
@@ -465,7 +467,14 @@ impl worker::Services for Child {
         };
         use host::provider::ProviderError;
 
+        let refused = self
+            .refuse_opens
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
         if !self.multi_video.load(Ordering::SeqCst)
+            || refused
             || (app_id == 44 && self.refuse_second_window.load(Ordering::SeqCst))
         {
             return None;
@@ -2035,6 +2044,7 @@ fn subscribe(
     let (negotiation, request) =
         nightjar_core::work_video::Pending::new(&mut live.windows, live.stamp, revision)
             .unwrap()
+            .with_window_end(live.channels.capabilities().window_end)
             .negotiate(
                 &live.windows,
                 live.channels.transport().binding().unwrap(),
@@ -2065,6 +2075,7 @@ struct TwoWindows {
     video: nightjar_core::work_video::Video,
     keys: [SurfaceKey; 2],
     frames: [usize; 2],
+    ended: Vec<SurfaceKey>,
     now_us: u64,
 }
 
@@ -2082,6 +2093,7 @@ impl TwoWindows {
             video,
             keys,
             frames: [0; 2],
+            ended: vec![],
             now_us: 1_000,
         };
         until(
@@ -2115,6 +2127,9 @@ impl TwoWindows {
                 .video
                 .receive(&self.live.windows, key, &bytes[32..], self.now_us)
                 .unwrap();
+            if received.ended {
+                self.ended.push(key);
+            }
             if let Some(picture) = received.picture {
                 self.video
                     .present(&mut self.live.windows, picture, |_, _| true)
@@ -2140,6 +2155,38 @@ async fn a_window_that_does_not_open_leaves_the_others_running() -> Result<()> {
     // The next layout tries again.
     refuse.store(false, Ordering::SeqCst);
     let (_, keys) = subscribe(&mut live, 3);
+    assert_eq!(keys.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_layout_waits_for_windows_that_are_just_changing() -> Result<()> {
+    let work = Work::new().await?;
+    work.child.multi_video.store(true, Ordering::SeqCst);
+    // Neither window opens in the first two tries.
+    work.child.refuse_opens.store(4, Ordering::SeqCst);
+    let ticket = work.attach(1, SessionAction::Start {});
+    let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+    let (_, keys) = subscribe(&mut live, 2);
+    assert_eq!(keys.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nightjar_hears_that_a_window_ended_and_can_get_it_back() -> Result<()> {
+    let work = Work::new().await?;
+    let mut windows = TwoWindows::subscribed(&work).await?;
+    let [first, _] = windows.keys;
+    work.child.fail_first_window.store(true, Ordering::SeqCst);
+    until("the end of the window", Duration::from_secs(5), || {
+        assert!(windows.event().is_none());
+        !windows.ended.is_empty()
+    })
+    .await;
+    assert_eq!(windows.ended, [first]);
+
+    work.child.fail_first_window.store(false, Ordering::SeqCst);
+    let (_, keys) = subscribe(&mut windows.live, 3);
     assert_eq!(keys.len(), 2);
     Ok(())
 }

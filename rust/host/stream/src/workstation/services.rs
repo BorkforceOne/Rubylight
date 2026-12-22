@@ -747,6 +747,7 @@ fn windows_capabilities(
         clipboard_image: true,
         files_download: true,
         file_cancel: true,
+        window_end: true,
         ..Default::default()
     }
 }

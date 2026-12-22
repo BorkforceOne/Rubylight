@@ -1,0 +1,1 @@
+- **A Workstation window that stops comes back by itself.** When an app changed its window size or a window's encoder failed, Nightjar kept showing the last picture. Rubylight now tells Nightjar for desktop, which asks for the window again and says so if it keeps failing.

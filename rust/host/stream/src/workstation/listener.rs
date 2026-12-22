@@ -368,7 +368,9 @@ fn finish_browser_driver(
     }
 }
 mod viewers;
-use viewers::{Audience, SharedFeeds, ViewerBudget, ViewerRelay, continue_viewers};
+use viewers::{
+    Audience, SharedFeeds, ViewerBudget, ViewerRelay, continue_viewers, tell_viewers_of_end,
+};
 
 // A pending viewer can outlive its signaller. Until signalling has
 // resolved an exact, approved application there is no eligible track.
@@ -1648,6 +1650,56 @@ fn session_healthy<D: ChildDesktop>(live: &mut Live<D>, m: &Attachment) -> bool 
             .is_some_and(|s| s.validate_attachment(m).is_ok())
 }
 
+/// How long a changing window may take to settle if there is nothing else to show.
+const WINDOW_SETTLE: Duration = Duration::from_secs(1);
+
+/// The feeds of a new layout with their applications, and why a window is missing.
+type OpenedWindows<S> = (Vec<Feed<S>>, Vec<u64>, Option<Error>);
+
+/// Keep the feeds in `retained` and open the other windows. One that closes or changes
+/// while it is opened is left out, and the next layout tries it again.
+fn open_windows<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
+    engine: &Engine<D>,
+    m: &Attachment,
+    apps: Vec<butterpollo_session::workstation::supervisor::Application>,
+    retained: &mut std::collections::BTreeMap<u64, Feed<S>>,
+    open: &impl Fn(
+        &mut Live<D>,
+        butterpollo_session::workstation::supervisor::Application,
+    ) -> Result<Feed<S>, Error>,
+) -> Result<OpenedWindows<S>, Error> {
+    let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+    if !live
+        .workstation()
+        .is_some_and(|s| s.validate_attachment(m).is_ok())
+    {
+        return Err(Error::Denied);
+    }
+    let mut feeds = Vec::with_capacity(apps.len());
+    let mut opened = Vec::with_capacity(apps.len());
+    let mut refused = None;
+    for app in apps {
+        let feed = match retained.remove(&app.id) {
+            Some(feed) => Ok(feed),
+            None => open(&mut live, app),
+        };
+        match feed {
+            Ok(feed) => {
+                feeds.push(feed);
+                opened.push(app.id);
+            }
+            Err(error) => {
+                tracing::debug!(app_id = app.id, ?error, "workstation window did not open");
+                if !session_healthy(&mut live, m) {
+                    return Err(error);
+                }
+                refused = Some(error);
+            }
+        }
+    }
+    Ok((feeds, opened, refused))
+}
+
 fn sort_retirement_indices(failed: &mut Vec<usize>) {
     failed.sort_unstable_by(|a, b| b.cmp(a));
     failed.dedup();
@@ -1980,53 +2032,26 @@ fn serve_loop_inner<
                             *browser_feed = None;
                             *browser_member = None;
                         }
-                        let (_, apps) = engine.windows(&m).ok_or(Error::Denied)?;
-                        let next = apps.iter().map(|app| app.id).collect::<Vec<_>>();
-                        if next != *ids {
-                            let mut re_live = engine.live.lock().map_err(|_| Error::Unavailable)?;
-                            if !re_live
-                                .workstation()
-                                .is_some_and(|s| s.validate_attachment(&m).is_ok())
-                            {
-                                return Err(Error::Denied);
-                            }
-                            let mut refused = None;
+                        let (_, mut apps) = engine.windows(&m).ok_or(Error::Denied)?;
+                        if !apps.iter().map(|app| app.id).eq(ids.iter().copied()) {
                             let mut retained = std::mem::take(ids)
                                 .into_iter()
                                 .zip(std::mem::take(&mut feeds))
                                 .collect::<std::collections::BTreeMap<_, _>>();
-                            let mut opened = Vec::with_capacity(next.len());
-                            for app in apps {
-                                let feed = match retained.remove(&app.id) {
-                                    Some(feed) => Ok(feed),
-                                    None => open(&mut re_live, app),
+                            let until = Instant::now() + WINDOW_SETTLE;
+                            let opened = loop {
+                                let (open_feeds, opened, refused) =
+                                    open_windows(engine, &m, apps, &mut retained, &open)?;
+                                feeds = open_feeds;
+                                let Some(error) = refused.filter(|_| feeds.is_empty()) else {
+                                    break opened;
                                 };
-                                match feed {
-                                    Ok(feed) => {
-                                        feeds.push(feed);
-                                        opened.push(app.id);
-                                    }
-                                    // A window can close or change while it is opened. The
-                                    // next layout tries again.
-                                    Err(error) => {
-                                        tracing::debug!(
-                                            app_id = app.id,
-                                            ?error,
-                                            "workstation window did not open"
-                                        );
-                                        if !session_healthy(&mut re_live, &m) {
-                                            return Err(error);
-                                        }
-                                        refused = Some(error);
-                                    }
+                                if Instant::now() >= until {
+                                    return Err(error);
                                 }
-                            }
-                            drop(re_live);
-                            if feeds.is_empty()
-                                && let Some(error) = refused
-                            {
-                                return Err(error);
-                            }
+                                butterpollo_win_graphics::timing::wait(Duration::from_millis(50));
+                                apps = engine.windows(&m).ok_or(Error::Denied)?.1;
+                            };
                             let removed_any = !retained.is_empty();
                             for mut retired in retained.into_values() {
                                 retired.retire();
@@ -2574,6 +2599,26 @@ fn serve_loop_inner<
             sort_retirement_indices(&mut tick.failed);
             let mut last_retired = 0usize;
             for i in tick.failed {
+                // The owner hears first. Nobody waits for the worker to stop.
+                let end = {
+                    let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
+                    senders[i].end_record(&mut live)
+                };
+                if let Some(end) = end {
+                    let socket = if let Some(member) = member.as_mut() {
+                        member.transport()
+                    } else {
+                        viewer.as_mut().ok_or(Error::Stale)?
+                    };
+                    let deadline = Instant::now() + VIDEO_PICTURE_SEND_BUDGET;
+                    if let Err(error) = socket.send_until(&end, deadline) {
+                        if let Some(member) = member.as_mut() {
+                            let _ = keys.stop(member.transport(), CancelReason::Disconnected);
+                        }
+                        return Err(error);
+                    }
+                }
+                tell_viewers_of_end(&engine.live, audience, i, Some(&mut viewer_budget))?;
                 let retired_key = senders[i].window_key();
                 if should_clear_deferred_input(
                     member.as_ref().and_then(|m| m.input_window()),
