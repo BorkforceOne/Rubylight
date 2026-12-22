@@ -15,7 +15,7 @@ use crate::{
 };
 use butterpollo_config::config::Config;
 use butterpollo_session::{
-    nucleus::mode,
+    nucleus::mode::{self, Closed, Facts},
     state::{Client, SECOND_SCREEN_SUFFIX},
     workstation::game::{
         Game,
@@ -23,7 +23,9 @@ use butterpollo_session::{
         play::{Since, Status},
         refusal::{End, Refusal},
     },
+    workstation::setup::WorkstationProvisioning,
 };
+use butterpollo_win_io::input::PrivatePads;
 use std::sync::Arc;
 
 /// Installed by a verified game-capable provider only. Check is read-only,
@@ -45,7 +47,7 @@ pub trait BackgroundGames: Send + Sync {
     /// Carry the whole stream of a launch that `start` marked isolated.
     /// Returns once it is over. The host has no other way to serve it.
     fn stream(&self, _media: &Media, _session: &Arc<Session>) -> anyhow::Result<()> {
-        anyhow::bail!(mode::UNAVAILABLE)
+        anyhow::bail!(Refusal::NotReady)
     }
     /// Where that stream's controller input goes.
     fn port(&self) -> Option<Port> {
@@ -116,11 +118,108 @@ pub fn isolate(config: &mut Config) {
     }
 }
 
+/// Why no background game can start on this PC now, None if one can. What a single device, game or
+/// moment adds to it, such as Work in use or a controller at the PC, only its launch finds out.
+pub fn closed(h: &Shared) -> Option<Closed> {
+    let (chosen, folder) = {
+        let config = h.config.read().unwrap_or_else(|e| e.into_inner());
+        let chosen = mode::parse(config.get(mode::KEY, ""));
+        (chosen, crate::nucleus::configured(&config))
+    };
+    let mut facts = Facts::default();
+    match chosen {
+        Ok(mode::Mode::Workstation) if h.background_games.get().is_some() => return None,
+        Ok(mode::Mode::Workstation) => facts = work_facts(h),
+        Ok(mode::Mode::Nucleus) => {
+            use crate::nucleus::Install;
+            facts.helper_runs = h.nucleus.unavailable().is_none();
+            facts.helper = matches!(
+                h.nucleus.install(&folder),
+                Install::Installed(_) | Install::Configured(_)
+            );
+        }
+        Err(_) => {}
+    }
+    Closed::of(&chosen, facts)
+}
+
+/// What Workstation needs before it can check itself, as this PC stands now.
+fn work_facts(h: &Shared) -> Facts {
+    use butterpollo_win_io::workstation::{Edition, windows_edition};
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(facts) = *h.work_setup.pretended.lock().unwrap() {
+        return facts;
+    }
+    Facts {
+        windows_home: windows_edition() == Some(Edition::Home),
+        checking: super::services::checking(&h.directory),
+        ..setup_facts(super::services::provisioning(h).ok(), PrivatePads::lately)
+    }
+}
+
+/// What the saved setup chose, None if it can't be read: then nothing is said to be missing, and
+/// the page for Workstations tells what is wrong. `driver` is asked only once the rest is chosen.
+fn setup_facts(setup: Option<WorkstationProvisioning>, driver: fn() -> bool) -> Facts {
+    let Some(setup) = setup else {
+        return Facts {
+            workstation: true,
+            games: true,
+            driver: true,
+            ..Default::default()
+        };
+    };
+    let games = setup.background_games && setup.playback;
+    Facts {
+        workstation: setup.enabled,
+        games,
+        driver: setup.enabled && games && driver(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_saved_setup_says_what_is_missing_and_an_unreadable_one_nothing() {
+    let setup = |enabled, background_games, playback| {
+        Some(WorkstationProvisioning {
+            enabled,
+            background_games,
+            playback,
+            ..Default::default()
+        })
+    };
+    let why = |setup, driver: fn() -> bool| {
+        Closed::of(&Ok(mode::Mode::Workstation), setup_facts(setup, driver)).unwrap()
+    };
+    let unasked = || panic!("the driver decides nothing here");
+    assert_eq!(
+        why(setup(false, true, true), unasked),
+        Closed::NoWorkstation
+    );
+    assert_eq!(why(setup(true, false, true), unasked), Closed::GamesOff);
+    assert_eq!(why(setup(true, true, false), unasked), Closed::GamesOff);
+    assert_eq!(why(setup(true, true, true), || false), Closed::NoDriver);
+    assert_eq!(why(setup(true, true, true), || true), Closed::NotReady);
+    assert_eq!(why(None, unasked), Closed::NotReady);
+}
+
+/// Let a test stand on a PC of another kind, with [`Facts`] of its own.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pretend(h: &Shared, facts: Facts) {
+    *h.work_setup.pretended.lock().unwrap() = Some(facts);
+}
+
+/// What a browser is told, which can't play these games.
+pub(crate) const MAIN_SCREEN: &str =
+    "Start an isolated background game from the paired device's main screen.";
+
 pub(crate) fn checked(
     host: &Shared,
     launch: &Launch,
 ) -> Result<(Arc<dyn BackgroundGames>, Game), &'static str> {
-    let provider = host.background_games.get().ok_or(mode::UNAVAILABLE)?;
+    let provider = host
+        .background_games
+        .get()
+        .ok_or_else(|| closed(host).unwrap_or(Closed::NotReady).refusal())?;
     if host.work_access.disconnect_pending() || host.launch_stopped() {
         return Err("Work is disconnecting. Try the background game again after it finishes.");
     }
@@ -129,7 +228,7 @@ pub(crate) fn checked(
         || launch.client.is_webrtc()
         || launch.client.uuid.ends_with(SECOND_SCREEN_SUFFIX)
     {
-        return Err("Start an isolated background game from the paired device's main screen.");
+        return Err(MAIN_SCREEN);
     }
     let target = Game::select(mode::Mode::Workstation, &launch.client.uuid, launch.app_id)
         .ok_or("Choose a game in the library for background streaming.")?;
@@ -151,8 +250,9 @@ impl Registered {
 
 impl BackgroundGames for Registered {
     fn check(&self, client: &Client, game: &Game) -> Result<(), &'static str> {
-        let h = self.0.upgrade().ok_or(mode::UNAVAILABLE)?;
-        let runtime = h.work_runtime.get().ok_or(mode::UNAVAILABLE)?;
+        let not_ready = Refusal::NotReady.text();
+        let h = self.0.upgrade().ok_or(not_ready)?;
+        let runtime = h.work_runtime.get().ok_or(not_ready)?;
         if !runtime.game_available() || h.work_access.disconnect_pending() {
             return Err(Refusal::WorkOpen.text());
         }
@@ -163,7 +263,7 @@ impl BackgroundGames for Registered {
             .resources
             .services
             .games()
-            .ok_or(mode::UNAVAILABLE)?
+            .ok_or(not_ready)?
             .check(&h, client, game)
             .map_err(Refusal::text)
     }
@@ -179,12 +279,12 @@ impl BackgroundGames for Registered {
         let runtime = h
             .work_runtime
             .get()
-            .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?;
+            .ok_or_else(|| anyhow::anyhow!(Refusal::NotReady))?;
         let games = runtime
             .resources
             .services
             .games()
-            .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?;
+            .ok_or_else(|| anyhow::anyhow!(Refusal::NotReady))?;
         let since = games.since();
         // Held for the whole start: Work and updates wait until it is done.
         let _admission = runtime.admission.try_lock().map_err(|_| {
@@ -206,13 +306,13 @@ impl BackgroundGames for Registered {
                 && !launch.mic_only()
                 && size.0 > 0
                 && size.1 > 0,
-            mode::UNAVAILABLE
+            Refusal::NotReady
         );
         games.open(h, launch, fresh, size, since, begun)
     }
     fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()> {
         self.with(|_, games| games.stream(media, session))
-            .unwrap_or_else(|| anyhow::bail!(mode::UNAVAILABLE))
+            .unwrap_or_else(|| anyhow::bail!(Refusal::NotReady))
     }
     fn port(&self) -> Option<Port> {
         self.with(|_, games| games.port())

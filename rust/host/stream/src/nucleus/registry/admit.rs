@@ -27,7 +27,9 @@ impl Registry {
         let setting = request.config.get(mode::KEY, "");
         let admitted = match mode::parse(setting) {
             Ok(mode::Mode::Nucleus) => self.admit_game(request),
-            Ok(mode::Mode::Workstation) => Err(Refusal::unavailable(mode::UNAVAILABLE)),
+            Ok(mode::Mode::Workstation) => {
+                Err(Refusal::unavailable(mode::Closed::NotReady.reason()))
+            }
             Err(reason) => Err(Refusal::unavailable(reason)),
         };
         admitted.map_err(|refusal| Refusal {

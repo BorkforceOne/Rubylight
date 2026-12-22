@@ -251,7 +251,7 @@ impl BackgroundGames for Pad {
         _: (u32, u32),
         _: &mut dyn FnMut(),
     ) -> anyhow::Result<Launch> {
-        anyhow::bail!(mode::UNAVAILABLE)
+        anyhow::bail!(Refusal::NotReady)
     }
     fn stream(&self, _: &Media, session: &Arc<Session>) -> anyhow::Result<()> {
         self.streamed

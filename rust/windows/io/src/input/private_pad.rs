@@ -12,7 +12,10 @@ use rubylight_vgamepad_proto::xinput::{
     host::{IOCTL_PAD_INFO, PadIdentity},
     wire::INTERFACE_GUID,
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 use windows::{
     Win32::Foundation::{ERROR_ACCESS_DENIED, GENERIC_READ},
     core::{GUID, HRESULT},
@@ -28,18 +31,60 @@ const SLOT: u32 = 0;
 /// Longer than `xinput_pad` lets a device take to start, so its reason comes first.
 const STARTS_WITHIN: Duration = Duration::from_secs(12);
 
+/// How long the driver's answer is good enough for a page of the console, which asks every 3 s.
+const KEPT: Duration = Duration::from_secs(10);
+
 /// Makes the pads of background games with the installed gamepad driver.
 pub struct PrivatePads;
 
+impl PrivatePads {
+    /// [`Maker::available`], as the driver answered in the last seconds.
+    pub fn lately() -> bool {
+        Self::ask(KEPT).is_ok()
+    }
+
+    fn ask(kept: Duration) -> Result<(), Refusal> {
+        static LAST: Mutex<Option<Answer>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        let driver = || gamepad_backend::xinput_driver().map_err(|error| format!("{error:#}"));
+        if let Some(error) = Answer::renew(&mut last, Instant::now(), kept, driver) {
+            tracing::info!(error, "no controller for background games");
+        }
+        match &*last {
+            Some(Answer { error: None, .. }) => Ok(()),
+            _ => Err(Refusal::NoPrivatePad),
+        }
+    }
+}
+
+struct Answer {
+    at: Instant,
+    error: Option<String>,
+}
+
+impl Answer {
+    /// Ask `driver` if `last` is older than `kept`. Returns an error that wasn't there before.
+    fn renew(
+        last: &mut Option<Self>,
+        now: Instant,
+        kept: Duration,
+        driver: impl FnOnce() -> Result<(), String>,
+    ) -> Option<String> {
+        if last.as_ref().is_some_and(|last| now < last.at + kept) {
+            return None;
+        }
+        let error = driver().err();
+        let before = last.replace(Self {
+            at: now,
+            error: error.clone(),
+        });
+        error.filter(|error| before.and_then(|before| before.error).as_ref() != Some(error))
+    }
+}
+
 impl Maker for PrivatePads {
     fn available(&self) -> Result<(), Refusal> {
-        gamepad_backend::xinput_driver().map_err(|error| {
-            tracing::info!(
-                error = format!("{error:#}"),
-                "no controller for background games"
-            );
-            Refusal::NoPrivatePad
-        })
+        Self::ask(Duration::ZERO)
     }
 
     fn plug(&mut self, session: u32) -> Result<Box<dyn PrivatePad>, Refusal> {
@@ -141,6 +186,33 @@ mod tests {
 
     fn path(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
+    }
+
+    #[test]
+    fn a_page_that_keeps_asking_neither_asks_the_driver_nor_logs_each_time() {
+        let start = Instant::now();
+        let (mut last, mut asked, mut logged) = (None, 0, vec![]);
+        // One answer a second: the driver is missing, then of another kind, there, and missing again.
+        for second in 0..60 {
+            let answer = match second {
+                0..20 => Err("missing"),
+                20..30 => Err("too old"),
+                30..40 => Ok(()),
+                _ => Err("missing"),
+            };
+            let now = start + Duration::from_secs(second);
+            logged.extend(Answer::renew(&mut last, now, KEPT, || {
+                asked += 1;
+                answer.map_err(str::to_owned)
+            }));
+            assert_eq!(last.as_ref().unwrap().error.is_none(), answer.is_ok());
+        }
+        assert_eq!(asked, 6);
+        assert_eq!(logged, ["missing", "too old", "missing"]);
+        // A start wants to know it now.
+        let now = start + Duration::from_secs(59);
+        Answer::renew(&mut last, now, Duration::ZERO, || Ok(()));
+        assert!(last.unwrap().error.is_none());
     }
 
     #[test]

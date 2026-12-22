@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
@@ -10,6 +11,8 @@ const load = async (path) => (await server.ssrLoadModule(path)).default;
 const { render } = await server.ssrLoadModule('svelte/server');
 const { createRawSnippet } = await server.ssrLoadModule('svelte');
 const { returnFocus } = await server.ssrLoadModule('/src/lib/design/focus.ts');
+/** What the host answers for every state of a PC, written down beside its rule and tested there too. */
+const OFFERS = JSON.parse(readFileSync(new URL('../core/session/src/nucleus/offers.json', import.meta.url), 'utf8'));
 const html = (text) => createRawSnippet(() => ({ render: () => `<span>${text}</span>` }));
 const body = async (name, props) => render(await load(`/src/components/${name}.svelte`), { props }).body;
 
@@ -120,21 +123,46 @@ test('a button removed under the focus hands it on, and one the focus has left d
   }
 });
 
-test('a background switch says what it stops while no mode can run games, and only then', async () => {
+test('a background switch says what the host says: how games run, or why none can and where to change it', async () => {
   const hint = (host, on) => body('BackgroundGameHint', { host, on, blocks: 'Nothing starts on this device while this is on' });
-  const blocked = await hint({ background_mode: 'workstation' }, true);
-  assert.match(blocked, /role="status"[\s\S]*Nothing starts on this device while this is on/);
-  assert.match(blocked, /<a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a>[\s\S]*turn this off to\s+stream as usual/);
-  // The default is Workstation, also where the setting was never saved.
-  assert.match(await hint({}, true), /Nothing starts on this device/);
-  // Off, or before the host answered, it only explains.
-  for (const quiet of [await hint({}, false), await hint(null, true)]) {
-    assert.doesNotMatch(quiet, /Nothing starts/);
-    assert.match(quiet, /With Workstation, the game stays closed/);
+  const places = {
+    invalid_mode: 'setting=background_mode', helper_cant_run: 'setting=background_mode', windows_home: 'setting=background_mode', no_helper: 'setting=nucleus_path',
+    no_workstation: 'workstations', games_off: 'workstations', no_driver: 'workstations', checking: 'workstations', not_ready: 'workstations',
+  };
+  const seen = new Set();
+  for (const { pc, mode, offer } of OFFERS) {
+    const host = { background_mode: mode, background_start: offer };
+    const on = await hint(host, true);
+    const off = await hint(host, false);
+    assert.doesNotMatch(off, /Nothing starts/, pc);
+    if (offer.open) {
+      assert.equal(on, off, pc);
+      assert.match(on, mode === 'coop_helper' ? /The co-op helper runs these games/ : /Workstation runs these games/, pc);
+      continue;
+    }
+    seen.add(offer.closed);
+    assert.match(on, /role="status"[\s\S]*Nothing starts on this device while this is on/, pc);
+    assert.match(on, /To stream as usual, turn this off/, pc);
+    for (const text of [on, off]) {
+      assert.ok(text.includes(offer.reason), pc);
+      assert.match(text, new RegExp(`<a href="/[^"]*${places[offer.closed]}"`), pc);
+    }
   }
-  const helper = await hint({ background_mode: 'coop_helper' }, true);
-  assert.match(helper, /The co-op helper runs these games/);
-  assert.doesNotMatch(helper, /Nothing starts|choose Co-op helper/);
+  assert.deepEqual([...seen].sort(), Object.keys(places).sort());
+  // Before the host answered it only explains, and promises nothing for this PC.
+  for (const quiet of [await hint(null, true), await hint({}, true), await hint({}, false)]) {
+    assert.doesNotMatch(quiet, /Nothing starts|runs these games/);
+    assert.match(quiet, /setting=background_mode"[^>]*>Background game mode<\/a>[\s\S]*decides how these games run/);
+  }
+});
+
+test('what a background game in Workstation can’t do stays said', async () => {
+  const { offer, mode } = OFFERS.find((one) => one.offer.open && one.mode === 'workstation');
+  const text = (await body('BackgroundGameHint', { host: { background_mode: mode, background_start: offer }, on: true })).replace(/\s+/g, ' ');
+  for (const limit of ['stereo sound and one controller', 'keyboard, mouse and touch don’t reach the game', 'One device can play at a time',
+    'not while Workstation Mode is in use or a controller is connected to this PC', 'games with anti-cheat stay closed', 'So does everything else']) {
+    assert.ok(text.includes(limit), limit);
+  }
 });
 
 test('a game that needs a real HDR display says what to do on this PC, one click away', async () => {
@@ -157,19 +185,22 @@ test('a game that needs a real HDR display says what to do on this PC, one click
   assert.doesNotMatch(connect, /<button/);
 });
 
-test('a background switch can’t be turned on while no mode runs games, and can always be turned off', async () => {
-  const { backgroundSwitchLocked: locked } = await server.ssrLoadModule('/src/components/BackgroundGameHint.svelte');
-  for (const host of [{ background_mode: 'workstation' }, {}]) {
-    assert.equal(locked(host, false, false), true);
-    assert.equal(locked(host, true, true), false);
-    // Turned off but not saved yet: turning it back on only undoes the edit.
-    assert.equal(locked(host, true, false), false);
-    // On in the draft before the host's mode was read: it has to come off.
-    assert.equal(locked(host, false, true), false);
+test('a background switch opens exactly when the host says a game can start, and can always be turned off', async () => {
+  const { backgroundSwitchLocked: locked } = await server.ssrLoadModule('/src/lib/background-start.ts');
+  for (const { pc, mode, offer } of OFFERS) {
+    // The mode's name decides nothing, only the answer does.
+    for (const background_mode of [mode, 'workstation', 'coop_helper']) {
+      const host = { background_mode, background_start: offer };
+      assert.equal(locked(host, false, false), !offer.open, pc);
+      assert.equal(locked(host, true, true), false, pc);
+      // Turned off but not saved yet: turning it back on only undoes the edit.
+      assert.equal(locked(host, true, false), false, pc);
+      // On in the draft before the host answered: it has to come off.
+      assert.equal(locked(host, false, true), false, pc);
+    }
   }
-  assert.equal(locked({ background_mode: 'coop_helper' }, false, false), false);
-  // Settings that were not read must not lock a switch.
-  assert.equal(locked(null, false, false), false);
+  // Settings that were not read, or not understood, must not lock a switch.
+  for (const host of [null, {}, { background_start: 'no' }, { background_start: { open: false } }]) assert.equal(locked(host, false, false), false);
   for (const editor of ['devices/DeviceEditor', 'library/AppEditor']) {
     const source = await readFile(new URL(`./src/components/${editor}.svelte`, import.meta.url), 'utf8');
     assert.match(source, /backgroundSwitchLocked\((?:hostConfig, saved\.|host, draft\.savedFlag\()/, editor);

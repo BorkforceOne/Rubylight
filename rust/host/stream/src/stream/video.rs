@@ -786,7 +786,7 @@ impl Media {
                         let games = h
                             .background_games
                             .get()
-                            .context(butterpollo_session::nucleus::mode::UNAVAILABLE)?;
+                            .context(butterpollo_session::workstation::game::refusal::Refusal::NotReady)?;
                         configure_video_fec(&s, &effective_config(&h, &s.launch)?)?;
                         return games.stream(&m, &s);
                     }

@@ -3,7 +3,8 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
-  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
+  import { backgroundSwitchLocked } from '../../lib/background-start';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
@@ -552,7 +553,7 @@
       bind:checked={draft.background_stream}
       disabled={backgroundSwitchLocked(hostConfig, saved.background_stream, draft.background_stream)}
     />
-    <BackgroundGameHint host={hostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
+    <BackgroundGameHint host={hostConfig} again={loadHostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>
   </details>
 

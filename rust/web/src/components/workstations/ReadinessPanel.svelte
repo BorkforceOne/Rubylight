@@ -123,7 +123,7 @@
     if (setupState === 'ready' || enabled) {
       if (!checks.length) return 'Rubylight reported no PC checks. Refresh after startup to check again.';
       if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows workstation yet.';
-      return 'Windows apps run in an isolated session beside local games. Games can’t run in it yet. Choose which paired devices may view or control it.';
+      return 'Windows apps run in an isolated session beside local games. Choose which paired devices may view or control it.';
     }
     return 'Check this PC, choose the programs and folders your devices may use, then turn it on. Games on this PC keep running beside it.';
   });

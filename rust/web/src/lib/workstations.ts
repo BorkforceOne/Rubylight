@@ -1,5 +1,6 @@
 // Workstations setup, isolation readiness checks, resource profile preference and per-device grants.
 // Uses the console's authenticated same-origin JSON + CSRF protocol; never auto-replays 409 conflicts.
+import { readBackgroundStart, type BackgroundStart } from './background-start';
 import { sourceText } from './i18n';
 import { neutral } from './neutral';
 
@@ -335,6 +336,8 @@ export interface IsolatedGame {
 export interface WorkstationStatus {
   enabled: boolean;
   background_mode?: 'workstation' | 'coop_helper' | 'invalid';
+  /** Whether a game can start in the background on this PC, and why not. */
+  background_start?: BackgroundStart;
   /** This host can run background games in a Windows session of their own. */
   background_isolated?: boolean;
   background_game?: IsolatedGame;
@@ -2731,11 +2734,13 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
   const peripherals = normalizePeripherals(data.peripherals);
   const repair = normalizeRepairAction(data.repair);
   const isolatedGame = normalizeIsolatedGame(data.background_game);
+  const backgroundStart = readBackgroundStart(data.background_start);
   return {
     enabled: data.enabled === true,
     ...(data.background_mode === 'workstation' || data.background_mode === 'coop_helper' || data.background_mode === 'invalid'
       ? { background_mode: data.background_mode }
       : {}),
+    ...(backgroundStart !== undefined ? { background_start: backgroundStart } : {}),
     ...(data.background_isolated === true ? { background_isolated: true } : {}),
     ...(isolatedGame !== undefined ? { background_game: isolatedGame } : {}),
     checks,
