@@ -76,7 +76,7 @@ async function fixture(t, initial = {}, metadata = {}) {
   return { page, writes };
 }
 
-// All settings shows every setting; only the long groups (FOLDED_GROUPS) fold.
+// A category shows every setting it has; only the long groups (FOLDED_GROUPS) fold.
 async function showAdvanced(page) {
   await page.locator('[data-setting]').first().waitFor();
 }
@@ -450,12 +450,12 @@ test('editing a dependency does not hide unsaved child settings and review keeps
 });
 
 
-test('six tabs show every setting, fold the long groups, and keep customized counts visible', async t => {
+test('Essentials and six tabs show every setting, fold the long groups, and keep customized counts visible', async t => {
   const { page, writes } = await fixture(t, { fec_percentage: 30, amd_quality: 'quality', custom_setting: 'keep' });
   await page.goto(base + '/settings/video');
   await page.waitForURL(base + '/settings/picture');
   const groups = page.getByRole('navigation', { name: 'Settings tabs' });
-  assert.deepEqual((await groups.getByRole('link').allInnerTexts()).map(text => text.trim()), ['This PC', 'Picture', 'Sound & controls', 'Games', 'Network', 'Advanced']);
+  assert.deepEqual((await groups.getByRole('link').allInnerTexts()).map(text => text.trim()), ['Essentials', 'This PC', 'Picture', 'Sound & controls', 'Games', 'Network', 'Advanced']);
   // A customized folded group opens by itself; the others stay folded.
   const amf = fold(page, 'AMD AMF');
   assert.equal(await amf.evaluate(node => node.open), true);
@@ -575,10 +575,10 @@ test('long tabs list their sections in a bar that stays at the top and follows t
   // On a phone the section picker sits under the console’s own header.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => scrollTo(0, 2000));
-  const header = await page.locator('aside').boundingBox();
+  const header = await page.locator('.topbar').boundingBox();
   await page.waitForFunction(() => {
     const nav = document.querySelector('nav.contents').getBoundingClientRect();
-    return Math.abs(nav.top - document.querySelector('aside').getBoundingClientRect().bottom) <= 2;
+    return Math.abs(nav.top - document.querySelector('.topbar').getBoundingClientRect().bottom) <= 2;
   });
   assert.ok((await bar.boundingBox()).y >= header.y + header.height - 2);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -593,7 +593,7 @@ test('Advanced holds sign-in and security, each card as tall as its content', as
   const [a, b] = [await browsers.boundingBox(), await password.boundingBox()];
   assert.ok(Math.abs(a.y - b.y) <= 1, 'side by side');
   assert.ok(Math.abs(a.height - b.height) > 1, 'neither card is stretched to the other');
-  await page.getByRole('region', { name: 'Sign-in and security' }).getByRole('link', { name: 'API tokens', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Sign-in and security' }).getByRole('link', { name: /^API tokens/ }).waitFor();
   // Never a Windows password field: the console's own password only.
   assert.equal(await page.getByLabel(/Windows/).count(), 0);
 });
@@ -604,7 +604,7 @@ async function settingsProof(page, name) {
   }
 }
 
-test('topic navigation stays a single row, supports keyboard scrolling and returns to common settings', async t => {
+test('topic navigation stays a single row, supports keyboard scrolling and returns to Essentials', async t => {
   const { page, writes } = await fixture(t);
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await page.goto(base + '/settings/picture');
@@ -629,16 +629,22 @@ test('topic navigation stays a single row, supports keyboard scrolling and retur
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#capture').open);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.getByRole('link', { name: 'Host defaults', exact: true }).click();
+  await page.getByLabel('Settings tab', { exact: true }).selectOption({ label: 'Essentials' });
   await page.waitForURL(base + '/settings');
-  await page.getByRole('searchbox', { name: 'Search all settings' }).fill('phase_lock');
-  await page.keyboard.press('Enter');
-  await page.waitForURL(base + '/settings/picture?setting=phase_lock');
+  await setting(page, 'sunshine_name').waitFor();
+  // The search shows the setting itself, ready to edit, and leaves the address alone.
+  await search(page, 'phase_lock');
+  await setting(page, 'phase_lock').getByRole('switch').press('Space');
+  await page.getByText('1 unsaved change', { exact: true }).waitFor();
+  await setting(page, 'phase_lock').getByRole('button', { name: /^Undo/ }).press('Enter');
+  assert.equal(page.url(), base + '/settings');
+  // A link to one setting, as from Ctrl+K, opens its fold and puts the focus on its control.
+  await page.goto(base + '/settings/picture?setting=phase_lock');
   await page.waitForFunction(() => document.activeElement.matches('[data-setting="phase_lock"] input'));
   assert.deepEqual(writes, []);
 });
 
-test('narrow All settings reviews saved values across topics without echoing private text', async t => {
+test('narrow Settings reviews saved values across topics without echoing private text', async t => {
   const { page, writes } = await fixture(t, { sunshine_name: 'Studio', steamgriddb_api_key: 'fixture-private-value' });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 320, height: 720 });
@@ -669,31 +675,28 @@ test('narrow All settings reviews saved values across topics without echoing pri
   assert.deepEqual(writes, [{ sunshine_name: 'Office', stream_audio: false }]);
 });
 
-test('host defaults keep the game, device and ROM editors separate, including on a phone', async t => {
+test('Essentials lists few settings, leads to the game and device editors and works by touch', async t => {
   const { page, writes } = await fixture(t, { sunshine_name: 'Wohnzimmer-Streamingrechner', enable_pairing: false });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(base + '/settings');
   await setting(page, 'sunshine_name').waitFor();
   const main = page.locator('main');
-  assert.match(await main.innerText(), /all streams from this PC unless a game or device overrides/);
-  const optional = fold(page, 'Overrides & ROM profiles');
-  assert.equal(await optional.evaluate(node => node.open), false);
-  assert.equal(await fold(page, 'Advanced settings').evaluate(node => node.open), false);
-  await optional.locator('summary').click();
-  assert.equal(await optional.getByRole('link', { name: /^Per-game overrides/ }).getAttribute('href'), '/library');
-  assert.equal(await optional.getByRole('link', { name: /^Device overrides/ }).getAttribute('href'), '/devices');
-  for (const width of [1440, 390, 360]) {
+  assert.match(await main.innerText(), /For every stream from this PC\. A game or a device can have its own\./);
+  const own = page.locator('section.panel', { has: page.getByRole('heading', { name: 'For one game or device' }) });
+  assert.equal(await own.getByRole('link', { name: /^Games/ }).getAttribute('href'), '/library');
+  assert.equal(await own.getByRole('link', { name: /^Devices/ }).getAttribute('href'), '/devices');
+  for (const width of [1440, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scrolling at ${width}px`);
     const small = await main.locator('a, button, summary, select, input').evaluateAll(nodes =>
       nodes.filter(node => {
-        const { width, height } = node.getBoundingClientRect();
+        // A switch is pressed by its label, which is the target.
+        const { width, height } = (node.type === 'checkbox' && node.closest('label') || node).getBoundingClientRect();
         return width && height && (width < 43.5 || height < 43.5);
       }).map(node => node.outerHTML.slice(0, 90)));
-    assert.deepEqual(small, [], 'defaults, shortcuts and profile links must be usable by touch');
+    assert.deepEqual(small, [], 'settings, shortcuts and links must be usable by touch');
   }
-  await optional.getByRole('link', { name: /^ROM folder profiles/ }).click();
-  await page.waitForURL(base + '/settings/games?setting=library_rom_profiles');
+  await page.goto(base + '/settings/games?setting=library_rom_profiles');
   const rom = setting(page, 'library_rom_profiles');
   await rom.getByRole('button', { name: 'Add profile' }).waitFor();
   await page.waitForFunction(() => document.querySelector('nav.contents select')?.value === 'ROM folders');
@@ -701,7 +704,7 @@ test('host defaults keep the game, device and ROM editors separate, including on
   assert.deepEqual(writes, []);
 });
 
-test('one save sends only selected host defaults, leaving manual encoder tuning untouched', async t => {
+test('one save sends only the changed essentials, leaving manual encoder tuning untouched', async t => {
   const { page, writes } = await fixture(t, {
     enable_pairing: false, stream_preset: 'balanced', amd_quality: 'quality', controller: false,
   });
@@ -711,43 +714,44 @@ test('one save sends only selected host defaults, leaving manual encoder tuning 
   await setting(page, 'enable_pairing').getByRole('switch').check();
   await page.getByText('2 unsaved changes', { exact: true }).waitFor();
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-  const last = await fold(page, 'Wake & updates').boundingBox();
+  const last = await page.locator('main section.panel').last().boundingBox();
   const bar = await page.locator('.save-bar').boundingBox();
-  assert(last.y + last.height <= bar.y, 'last disclosure scrolls clear of Save');
-  assert(bar.y + bar.height <= 844 && bar.height <= 80, 'one action row fits at 390px');
+  const dock = await page.getByRole('navigation', { name: 'Tabs' }).boundingBox();
+  assert(last.y + last.height <= bar.y, 'the last panel scrolls clear of Save');
+  assert(bar.y + bar.height <= dock.y + 1 && dock.y + dock.height <= 844, 'Save sits above the tab bar');
   await save(page);
   assert.deepEqual(writes, [{ stream_preset: 'lowest_latency', enable_pairing: true }]);
 });
 
-test('maintenance is secondary and a reviewed draft reopens its control', async t => {
+test('an older address opens the update settings, and the review keeps their control editable', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings#updates');
+  await page.waitForURL(base + '/settings/pc#updates');
   const update = setting(page, 'updates').getByRole('combobox');
   await update.waitFor();
   const first = await update.inputValue();
   const next = (await update.locator('option').evaluateAll(opts => opts.map(opt => opt.value))).find(value => value !== first);
   await update.selectOption(next);
-  await fold(page, 'Wake & updates').locator(':scope > summary').click();
+  await page.getByRole('navigation', { name: 'Settings tabs' }).getByRole('link', { name: 'Essentials' }).click();
   await update.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Review changes' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: /Automatic updates/ }).click();
   await update.waitFor();
   assert.equal(await update.inputValue(), next);
-  assert.equal(await update.evaluate(el => el === document.activeElement), true);
+  await update.selectOption(first);
+  assert.equal(await page.getByRole('button', { name: 'Save changes' }).count(), 0);
   assert.deepEqual(writes, []);
 });
 
-test('search jumps to the parent of a compound field and a phone can open any section', async t => {
+test('search finds the parent of a compound field and a phone can open any section', async t => {
   const { page, writes } = await fixture(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + '/settings');
-  const finder = page.getByRole('searchbox', { name: 'Search all settings' });
-  await finder.fill('host name');
-  await page.locator('#setting-results').getByRole('link', { name: /PC name/ }).waitFor();
-  await finder.fill('dd_manual_resolution');
-  await finder.press('Enter');
-  await page.waitForURL(base + '/settings/picture?setting=dd_manual_resolution');
+  await search(page, 'host name');
+  await setting(page, 'sunshine_name').waitFor();
+  await search(page, 'dd_manual_resolution');
+  await setting(page, 'dd_resolution_option').getByRole('combobox').waitFor();
+  await page.goto(base + '/settings/picture?setting=dd_manual_resolution');
   await page.waitForFunction(() => document.activeElement.closest('[data-setting]')?.dataset.setting === 'dd_resolution_option');
   const jump = page.getByRole('combobox', { name: 'Jump to section' });
   await jump.selectOption('Capture');
