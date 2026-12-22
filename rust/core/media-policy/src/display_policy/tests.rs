@@ -712,7 +712,8 @@ fn switching_rtx_hdr_during_an_hdr_stream_asks_for_the_displays_other_state() {
     assert_eq!(change(&on, &on), None);
     // An SDR stream never runs it, and neither does a PC that does not offer it.
     assert_eq!(rtx_hdr_display_change(&off, &on, false, true), None);
-    assert_eq!(change(&off, &config("rtx_hdr = true", 0)), None);
+    let not_offered = config("rtx_hdr = true", 0);
+    assert_eq!(change(&off, &not_offered), None);
     // Other display settings wait for the next stream, as before.
     let forced = config("rtx_hdr = false\ndd_hdr_option = force_off", RTX_HDR);
     assert_eq!(change(&off, &forced), None);
