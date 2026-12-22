@@ -46,6 +46,9 @@ const DOWNLOADS: Duration = Duration::from_secs(5);
 /// How long a launch may take to come to Steam. Later, who is at the PC is asked anew: a game that
 /// waited for someone to sign in to Windows starts long after its launch.
 const LAUNCHING: Duration = Duration::from_secs(120);
+/// How long an account that Steam wanted signed in anew is not tried again, at most: an outage that
+/// ended between the two sign-ins looks the same.
+const EXPIRED: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 struct Inner {
@@ -59,6 +62,18 @@ struct Inner {
     /// Why the latest launch's game starts without its account, for its device.
     kept: Option<String>,
     tried: Option<Instant>,
+    /// The accounts whose sign-in has expired. Trying one closes Steam twice and takes a minute.
+    expired: Vec<Expired>,
+}
+
+/// An account Steam showed its sign-in window for, though it signed in to the PC's own right after.
+struct Expired {
+    /// The Windows user whose Steam it is.
+    user: String,
+    account: u64,
+    /// [`accounts::Account::last`] after that. Signing in to it anew changes it.
+    last: String,
+    at: Instant,
 }
 
 /// How long the PC had not been touched and nobody had streamed, at one moment.
@@ -150,6 +165,10 @@ impl Keeper {
     fn note(&self, user: &str) -> Option<Note> {
         let inner = self.locked();
         inner.notes.iter().find(|note| note.user == user).cloned()
+    }
+    /// The owner looks at the accounts: the next launch tries every one again.
+    fn try_anew(&self) {
+        self.locked().expired.clear();
     }
     /// When an account from before is due to come back; none while nothing is to be put back.
     pub fn due(&self, returns: bool) -> Option<Instant> {
@@ -337,6 +356,57 @@ impl Pc for Host<'_> {
     }
 }
 
+/// The Windows user and [`accounts::Account::last`] of `account`, while Steam is signed in to
+/// another one and nothing of this host's waits to be put back. None when anything is unclear.
+fn beside(h: &Shared, pc: &mut impl Pc, account: u64) -> Option<(String, String)> {
+    let user = pc.user()?;
+    if h.steam_account.note(&user).is_some()
+        || !matches!(pc.look().client, Client::SignedIn(n) if n != number(account))
+    {
+        return None;
+    }
+    let list = accounts::accounts(&pc.list()?).ok()?;
+    let known = list.into_iter().find(|known| known.id == account)?;
+    (known.remembered && !known.last.is_empty()).then_some((user, known.last))
+}
+
+/// Whether Steam wanted `account` signed in anew a while ago and nobody has done it since. The
+/// launch then goes on as after that try, with Steam untouched in the PC's own account.
+fn still_expired(h: &Shared, pc: &mut impl Pc, account: u64) -> bool {
+    {
+        let mut inner = h.steam_account.locked();
+        inner.expired.retain(|old| old.at.elapsed() < EXPIRED);
+        if !inner.expired.iter().any(|old| old.account == account) {
+            return false;
+        }
+    }
+    let now = beside(h, pc, account);
+    let mut inner = h.steam_account.locked();
+    let same = |old: &Expired| {
+        now.as_ref()
+            .is_some_and(|(user, last)| old.user == *user && old.last == *last)
+    };
+    inner
+        .expired
+        .iter()
+        .any(|old| old.account == account && same(old))
+}
+
+fn remember_expired(h: &Shared, pc: &mut impl Pc, account: u64) {
+    if let Some((user, last)) = beside(h, pc, account) {
+        let mut inner = h.steam_account.locked();
+        inner
+            .expired
+            .retain(|old| old.account != account || old.user != user);
+        inner.expired.push(Expired {
+            user,
+            account,
+            last,
+            at: Instant::now(),
+        });
+    }
+}
+
 /// The account of a launch: the host's own argument, or for a start in the console the game's
 /// setting and then the host's.
 fn wanted(app: &App, args: &HashMap<String, String>, config: &Config) -> Option<u64> {
@@ -406,6 +476,13 @@ fn before_launch_on<P: Pc>(
     if wanted.is_none() && stands.is_none() {
         return Ok(());
     }
+    if let Some(account) = wanted
+        && still_expired(h, &mut pc, account)
+    {
+        tracing::warn!("the sign-in of this device's Steam account is still expired");
+        keep(Refusal::WaitsForSignIn);
+        return Ok(());
+    }
     /// The line on the connecting screen goes with the change, however it ends.
     struct Said<'a>(&'a Shared);
     impl Drop for Said<'_> {
@@ -443,6 +520,9 @@ fn before_launch_on<P: Pc>(
                 "the game starts without the Steam account of its device"
             );
             keep(why);
+            if let Some(account) = wanted.filter(|_| why == Refusal::WaitsForSignIn) {
+                remember_expired(h, &mut pc, account);
+            }
         }
         Err(why) => {
             tracing::warn!(?why, ms, "Steam is not back in the account it had");
@@ -536,6 +616,7 @@ fn clear_with(h: &Shared, marks: impl FnOnce() -> Result<()>) -> Result<()> {
 /// `/api/steam/accounts`, for the console alone: the accounts Steam remembers on this PC, and what
 /// is [`left`].
 pub fn list(h: &Shared) -> Value {
+    h.steam_account.try_anew();
     let left = left(h, account::user().as_deref(), account::marks());
     let answer = |accounts: Vec<Value>, problem: Option<&str>| json!({"status": true, "accounts": accounts, "problem": problem, "left": left});
     let Some(root) = account::installation() else {
@@ -685,6 +766,8 @@ mod tests {
         game: bool,
         now: Duration,
         did: Vec<&'static str>,
+        /// The login names Steam shows its sign-in window for.
+        expired: &'static [&'static str],
     }
     impl Fake {
         fn is(&self, account: &str) -> bool {
@@ -704,6 +787,7 @@ mod tests {
             game: false,
             now: Duration::ZERO,
             did: vec![],
+            expired: &[],
         }
     }
     /// It, with the note where the host keeps it.
@@ -744,6 +828,7 @@ mod tests {
             self.1.client = known
                 .iter()
                 .find(|account| account.login == self.1.login)
+                .filter(|account| !self.1.expired.contains(&account.login.as_str()))
                 .map_or(Client::SignedOut, |account| {
                     Client::SignedIn(number(account.id))
                 });
@@ -834,6 +919,110 @@ mod tests {
             assert!(h.steam_account.locked().notes.is_empty());
             assert!(!h.directory.join(NOTE_FILE).exists());
         }
+    }
+
+    /// Mia's sign-in has expired, which her device has just found out.
+    fn expired(h: &Shared) -> Fake {
+        let mut steam = Fake {
+            expired: &["mia"],
+            list: LIST.replace(
+                "\t\t\"RememberPassword\"",
+                "\t\t\"Timestamp\"\t\t\"1766000000\"\n\t\t\"RememberPassword\"",
+            ),
+            ..dads()
+        };
+        tries(h, &mut steam, true);
+        steam
+    }
+    /// Her device starts a game: with a try of her account or without, it is told the same and Dad's
+    /// is signed in.
+    fn tries(h: &Shared, steam: &mut Fake, tried: bool) {
+        steam.did.clear();
+        steam.now = Duration::ZERO;
+        launch(h, steam, MIA, true).unwrap();
+        let told = h.steam_account.kept();
+        assert_eq!(told, Some(Refusal::WaitsForSignIn.kept()));
+        assert!(steam.is(DAD));
+        assert_eq!(due(h), None);
+        assert_eq!(!steam.did.is_empty(), tried, "{:?}", steam.did);
+        assert_eq!(steam.now >= Duration::from_secs(40), tried);
+    }
+
+    #[test]
+    fn an_expired_sign_in_is_waited_for_once() {
+        let f = Fixture::new();
+        let h = &f.host;
+        let mut steam = expired(h);
+        tries(h, &mut steam, false);
+        // Another Windows user's Steam is another one.
+        let mut other = Fake {
+            user: "S-1-5-21-1-2-3-1002",
+            ..dads()
+        };
+        launch(h, &mut other, MIA, true).unwrap();
+        assert!(other.is(MIA));
+        clear_with(h, || Ok(())).unwrap();
+        // Dad signs in again: his own line of the list says nothing about hers.
+        let at = steam.list.rfind("1766000000").unwrap();
+        steam.list.replace_range(at..at + 10, "1766000099");
+        tries(h, &mut steam, false);
+    }
+
+    #[test]
+    fn an_expired_sign_in_is_tried_again_once_anything_may_have_changed() {
+        let f = Fixture::new();
+        let h = &f.host;
+        // The owner looks at the accounts, or ten minutes pass.
+        let mut steam = expired(h);
+        h.steam_account.try_anew();
+        tries(h, &mut steam, true);
+        // A PC that has just started can't count back that far.
+        if let Some(long_ago) = Instant::now().checked_sub(EXPIRED) {
+            h.steam_account.locked().expired[0].at = long_ago;
+            tries(h, &mut steam, true);
+        }
+        // Mia signed in at the PC, then Dad again.
+        steam.expired = &[];
+        steam.list = steam.list.replacen("1766000000", "1766000050", 1);
+        launch(h, &mut steam, MIA, true).unwrap();
+        assert!(steam.is(MIA));
+        assert_eq!(h.steam_account.kept(), None);
+    }
+
+    #[test]
+    fn an_expired_sign_in_never_hides_who_steam_is_signed_in_to() {
+        let f = Fixture::new();
+        let h = &f.host;
+        // She is signed in by now, whatever the list says.
+        let mut steam = expired(h);
+        steam.client = signed_in(MIA);
+        launch(h, &mut steam, MIA, true).unwrap();
+        assert_eq!(h.steam_account.kept(), None);
+        // Steam is in the account of Tom's device, whose game still runs: hers must not start.
+        let mut stands = note(false);
+        stands.before = accounts::parse_setting(DAD);
+        stands.to = accounts::parse_setting(TOM).into_iter().collect();
+        steam.client = signed_in(TOM);
+        steam.game = true;
+        keep_note(h, USER, Some(&stands));
+        assert!(launch(h, &mut steam, MIA, true).is_err());
+    }
+
+    #[test]
+    fn a_sign_in_that_fails_for_everybody_is_not_an_expired_one() {
+        let f = Fixture::new();
+        let h = &f.host;
+        // No network: Steam does not come back to Dad's account either.
+        let mut steam = expired(h);
+        h.steam_account.try_anew();
+        steam.expired = &["mia", "dad"];
+        launch(h, &mut steam, MIA, true).unwrap();
+        assert!(h.steam_account.kept().is_some());
+        // It is back, and so is she.
+        steam.expired = &[];
+        launch(h, &mut steam, MIA, true).unwrap();
+        assert!(steam.is(MIA));
+        assert_eq!(h.steam_account.kept(), None);
     }
 
     #[test]

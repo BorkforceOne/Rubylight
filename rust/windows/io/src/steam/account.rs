@@ -21,11 +21,16 @@ use windows::{
 /// Steam lists a handful of accounts; the file has a few kilobytes.
 const MAX_LIST: u64 = 1024 * 1024;
 
-/// The Steam installation whose accounts are meant: the first that has its program.
+/// The Steam installation whose accounts are meant: the one the signed-in user runs, then the first
+/// that has its program.
 pub fn installation() -> Option<PathBuf> {
-    super::roots()
-        .into_iter()
-        .find(|root| is_local_plain_file(&root.join("steam.exe")))
+    first_of(super::users_own(), super::roots)
+}
+fn first_of(own: Option<PathBuf>, others: impl FnOnce() -> Vec<PathBuf>) -> Option<PathBuf> {
+    let has_program = |root: &PathBuf| is_local_plain_file(&root.join("steam.exe"));
+    own.and_then(|own| super::validated_installation(&own))
+        .filter(has_program)
+        .or_else(|| others().into_iter().find(has_program))
 }
 
 fn list_path(root: &Path) -> PathBuf {
@@ -289,6 +294,33 @@ mod tests {
             client(&[process(7, "steamwebhelper.exe"), process(8, "game.exe")]),
             Client::Closed
         );
+    }
+
+    #[test]
+    fn of_two_installations_the_one_the_user_runs_is_meant() {
+        let temp = tempfile::tempdir().unwrap();
+        // The test folder may be named by a short name.
+        let real = std::fs::canonicalize(temp.path()).unwrap();
+        let text = real.to_string_lossy();
+        let folder = PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
+        let [machines, own, empty] = ["Machine", "Own", "Empty"].map(|name| folder.join(name));
+        for root in [&machines, &own, &empty] {
+            std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        }
+        for root in [&machines, &own] {
+            std::fs::write(root.join("steam.exe"), b"").unwrap();
+        }
+        let others = || vec![empty.clone(), machines.clone(), own.clone()];
+        assert_eq!(first_of(Some(own.clone()), others), Some(own.clone()));
+        // Steam writes it with slashes.
+        let slashes = PathBuf::from(own.to_string_lossy().replace('\\', "/"));
+        assert_eq!(first_of(Some(slashes), others), Some(own.clone()));
+        // One that is gone, has no program or is on a share does not count.
+        for gone in [folder.join("Gone"), empty.clone(), r"\\nas\Steam".into()] {
+            assert_eq!(first_of(Some(gone), others), Some(machines.clone()));
+        }
+        assert_eq!(first_of(None, others), Some(machines.clone()));
+        assert_eq!(first_of(None, Vec::new), None);
     }
 
     #[test]

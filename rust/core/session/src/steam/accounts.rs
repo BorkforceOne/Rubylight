@@ -71,6 +71,8 @@ pub struct Account {
     pub remembered: bool,
     /// Whether the list marks it as the one Steam signs in with next.
     pub chosen: bool,
+    /// When Steam was last signed in to it, as the list says it; empty when it does not.
+    pub last: String,
 }
 
 impl std::fmt::Debug for Account {
@@ -111,6 +113,7 @@ pub fn accounts(text: &str) -> Result<Vec<Account>, Damaged> {
                 login,
                 remembered: row.value("RememberPassword") == Some("1"),
                 chosen: CHOSEN.iter().any(|flag| row.value(flag) == Some("1")),
+                last: row.value("Timestamp").unwrap_or("").to_owned(),
             })
         })
         .collect())
