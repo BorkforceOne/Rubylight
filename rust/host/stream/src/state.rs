@@ -23,6 +23,7 @@ mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
 pub(crate) mod lost_connection;
+pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
 mod rehearsal_note;

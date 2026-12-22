@@ -454,11 +454,20 @@ fn clean_wireless_recovery_revisits_proven_headroom_but_recurring_loss_holds() {
                 }
             }
             let step = stream.healthy();
-            if i >= 2 && (recurring || i < 18) {
-                assert!(step.is_none());
+            // A lone loss is over after three clean seconds. Until the next loss nothing says
+            // that it recurs, so one step is tried; its failure ends that for good.
+            if (2..8).contains(&i) || (recurring && i > 10) {
+                assert!(step.is_none(), "{i}: {step:?}");
             }
             if let Some((old, new)) = step {
-                assert!(new <= old + old / 20);
+                assert!(new <= old + old / 8);
+            }
+            if !recurring && i == 24 {
+                assert_eq!(
+                    stream.pacing.current(),
+                    ceiling,
+                    "back after eleven seconds"
+                );
             }
         }
         assert_eq!(
@@ -466,4 +475,270 @@ fn clean_wireless_recovery_revisits_proven_headroom_but_recurring_loss_holds() {
             if recurring { 62_500_000 } else { ceiling }
         );
     }
+}
+
+/// A Wi-Fi stream at 40 Mbps whose ceiling is four times that. `carried` is the pace an earlier
+/// stream left.
+fn remembering(carried: Option<u64>) -> Stream {
+    let mut stream = Stream {
+        pacing: AdaptivePacing::new(true),
+        now: Instant::now(),
+        traffic: Traffic::default(),
+        last: 0,
+        period: Duration::from_secs_f64(1. / 60.),
+    };
+    stream.pacing.set_wireless_unknown_link(true);
+    if let Some(bps) = carried {
+        stream.pacing.start_towards(bps);
+    }
+    assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), SEED);
+    stream.healthy();
+    stream
+}
+
+const CEILING: u64 = 160_000_000;
+
+/// 120 ms of busy video without a loss: just longer than the feedback delay at 2 ms round trip.
+fn moment(stream: &mut Stream) -> u64 {
+    stream.now += Duration::from_millis(120);
+    stream.traffic.frames += 7;
+    stream.traffic.bytes += 600_000;
+    stream.traffic.packets += 480;
+    stream.last += 7;
+    stream.pacing.on_ping(stream.now, &PING);
+    stream.pacing.tick(
+        stream.now,
+        stream.traffic,
+        Some(stream.last),
+        stream.period,
+        40_000,
+        Duration::from_millis(2),
+    );
+    stream.pacing.current()
+}
+
+#[test]
+fn a_remembered_pace_is_reached_in_the_ordinary_steps_within_a_second() {
+    let mut ordinary = remembering(None);
+    let steps: Vec<u64> = (0..6)
+        .map(|_| ordinary.healthy().expect("a step each half second").1)
+        .collect();
+    assert_eq!(steps.last(), Some(&CEILING));
+
+    let mut stream = remembering(Some(CEILING));
+    let quick: Vec<u64> = (0..6).map(|_| moment(&mut stream)).collect();
+    assert_eq!(quick, steps);
+    for _ in 0..24 {
+        assert_eq!(stream.healthy(), None);
+    }
+    assert_eq!(
+        stream.pacing.carried(),
+        Some(CarriedPace {
+            bps: Some(CEILING),
+            at_ceiling: true,
+            start_failed: false,
+        })
+    );
+}
+
+#[test]
+fn a_pace_faster_than_the_remembered_one_is_watched_as_long_as_ever() {
+    let mut stream = remembering(Some(110_000_000));
+    assert_eq!(moment(&mut stream), 90_000_000);
+    for pace in [101_250_000, 113_906_250, 128_144_531] {
+        // The last step within the remembered pace, and every one beyond it.
+        assert_eq!(moment(&mut stream), pace);
+        for _ in 0..4 {
+            assert_eq!(moment(&mut stream), pace);
+        }
+    }
+}
+
+/// A report can be about a picture from several steps ago, and a few pictures at each step
+/// prove little: any loss takes all of them back.
+#[test]
+fn a_loss_while_start_up_hurries_returns_to_the_ordinary_start_however_late() {
+    let hurry = |moments: usize| {
+        let mut stream = remembering(Some(CEILING));
+        moment(&mut stream);
+        // The first picture at the first step.
+        let frame = stream.last + 1;
+        for _ in 1..moments {
+            moment(&mut stream);
+        }
+        (stream, frame)
+    };
+    // Three steps later, and at the ceiling within half a second of the last step.
+    for moments in [4, 9] {
+        let (mut stream, frame) = hurry(moments);
+        assert!(stream.pacing.current() > 113_000_000);
+        let last = stream.last;
+        stream.report(frame, last, Block::Recovered { lost: 1, data: 100 });
+        assert_eq!(moment(&mut stream), SEED, "{moments}");
+        assert!(!stream.pacing.startup);
+        assert!(stream.pacing.carried().unwrap().start_failed);
+        // Reports that were still under way then change nothing more.
+        let last = stream.last;
+        stream.report(frame + 1, last, Block::Unrecoverable);
+        stream.report(frame + 2, last, Block::Unrecoverable);
+        for _ in 0..8 {
+            assert_eq!(moment(&mut stream), SEED);
+        }
+    }
+    // After that half second the pace is confirmed: one repaired packet is a small loss.
+    let (mut stream, _) = hurry(12);
+    let last = stream.last;
+    stream.report(last, last, Block::Recovered { lost: 1, data: 100 });
+    for _ in 0..5 {
+        moment(&mut stream);
+    }
+    assert_eq!(stream.pacing.current(), CEILING - CEILING / 8);
+    assert!(!stream.pacing.carried().unwrap().start_failed);
+}
+
+#[test]
+fn two_pictures_lost_in_the_first_half_second_count_together_with_a_remembered_pace_too() {
+    for carried in [None, Some(CEILING)] {
+        let mut stream = remembering(carried);
+        for _ in 0..2 {
+            let last = stream.last;
+            stream.report(last, last, Block::Unrecoverable);
+            assert_eq!(moment(&mut stream), SEED);
+            assert_eq!(moment(&mut stream), SEED);
+        }
+        assert_eq!(moment(&mut stream), DEMAND + DEMAND / 4, "{carried:?}");
+    }
+}
+
+#[test]
+fn after_the_first_lost_packet_a_remembered_pace_changes_nothing() {
+    let run = |carried| {
+        let mut stream = remembering(carried);
+        assert_eq!(stream.healthy(), Some((SEED, 90_000_000)));
+        let end = stream.last + 30;
+        stream.report(end, end, Block::Recovered { lost: 1, data: 100 });
+        let mut paces = Vec::new();
+        for _ in 0..120 {
+            stream.healthy();
+            paces.push(stream.pacing.current());
+        }
+        (paces, stream.pacing.carried().unwrap().start_failed)
+    };
+    let (ordinary, failed) = run(None);
+    assert_eq!(ordinary[0], SEED);
+    assert!(!failed);
+    assert_eq!(run(Some(CEILING)), (ordinary, true));
+}
+
+#[test]
+fn a_remembered_pace_neither_hurries_an_unknown_one_nor_other_routes() {
+    for carried in [None, Some(0), Some(SEED - 1)] {
+        let mut stream = remembering(carried);
+        for _ in 0..4 {
+            assert_eq!(moment(&mut stream), SEED, "{carried:?}");
+        }
+    }
+    let mut wired = remembering(Some(CEILING));
+    wired.pacing.set_wireless_unknown_link(false);
+    for _ in 0..4 {
+        assert_eq!(moment(&mut wired), SEED);
+    }
+    assert_eq!(wired.pacing.carried(), None);
+}
+
+/// Adaptive FEC can raise the demand with the very report that fails a step, before the control
+/// loop sees the loss.
+#[test]
+fn a_step_that_fails_while_the_demand_changes_ends_the_quick_start_and_the_quick_return() {
+    let mut stream = remembering(Some(CEILING));
+    moment(&mut stream);
+    let end = stream.last + 1;
+    stream.report(end, end, Block::Unrecoverable);
+    assert_eq!(stream.pacing.rate(FAST, DEMAND + 2_000_000, 40_000), SEED);
+    assert!(!stream.pacing.startup);
+    assert!(stream.pacing.carried().unwrap().start_failed);
+
+    let mut stream = remembering(Some(CEILING));
+    back_after(&mut stream, 8).unwrap();
+    for _ in 0..40 {
+        stream.healthy();
+    }
+    assert_eq!(heavy_loss(&mut stream), Some((CEILING, SEED)));
+    assert_eq!(stream.pacing.wifi.target(SEED, CEILING), Some(CEILING));
+    while stream.pacing.probe.is_none() {
+        stream.healthy();
+    }
+    let end = stream.last + 1;
+    stream.report(end, end, Block::Unrecoverable);
+    stream.pacing.rate(FAST, DEMAND + 2_000_000, 40_000);
+    assert_eq!(stream.pacing.wifi.target(SEED, CEILING), None);
+}
+
+fn heavy_loss(stream: &mut Stream) -> Option<(u64, u64)> {
+    let end = stream.last + 30;
+    for frame in [end - 1, end] {
+        stream.report(frame, end, Block::Unrecoverable);
+    }
+    stream.healthy()
+}
+
+/// Half seconds until the pace is back at the ceiling, at most `limit`.
+fn back_after(stream: &mut Stream, limit: u32) -> Option<u32> {
+    (1..=limit).find(|_| {
+        stream.healthy();
+        stream.pacing.current() == CEILING
+    })
+}
+
+#[test]
+fn a_lone_loss_returns_in_ten_seconds_and_losses_that_keep_coming_wait_longer() {
+    let mut stream = remembering(None);
+    back_after(&mut stream, 8).unwrap();
+    let mut waited = 0;
+    // The seconds since the loss before, and whether the pace is back within ten.
+    for (quiet, quick) in [
+        // The first of the stream.
+        (60, true),
+        // The next quick return takes two minutes without loss, the one after that four.
+        (100, false),
+        (125, true),
+        (125, false),
+        (250, true),
+        // Twice as long as needed starts it over.
+        (970, true),
+        (125, true),
+    ] {
+        while waited < quiet * 2 {
+            assert_eq!(stream.healthy(), None);
+            waited += 1;
+        }
+        assert_eq!(heavy_loss(&mut stream), Some((CEILING, SEED)));
+        waited = back_after(&mut stream, 100).expect("never back");
+        assert_eq!(waited <= 20, quick, "{quiet}: {waited}");
+        assert_eq!(stream.pacing.recovery_hold, wifi::SHORTEST_HOLD);
+    }
+    // Again as soon as the pace is confirmed: the shortest hold, then a longer one each time.
+    for _ in 0..4 {
+        assert_eq!(stream.healthy(), None);
+    }
+    let mut holds = Vec::new();
+    for rising in [false, false, false, true, true, true] {
+        // The third comes at the slowest pace, which is not to blame. The others hit a step up.
+        while rising && stream.pacing.probe.is_none() {
+            stream.healthy();
+        }
+        heavy_loss(&mut stream);
+        let hold = stream.pacing.recovery_hold.max(stream.pacing.wifi.hold);
+        holds.push(hold.as_secs());
+        for _ in 0..6 {
+            assert_eq!(stream.healthy(), None, "no quick return");
+        }
+    }
+    assert_eq!(holds, [8, 16, 16, 16, 32, 60]);
+    // The next loss that is not close to another ends what these added.
+    for _ in 0..16 * 60 {
+        stream.healthy();
+    }
+    assert_eq!(heavy_loss(&mut stream), Some((CEILING, SEED)));
+    assert_eq!(stream.pacing.wifi.hold, Duration::ZERO);
 }

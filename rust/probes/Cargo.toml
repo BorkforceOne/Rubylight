@@ -60,6 +60,11 @@ path = "src/installed_driver_probe.rs"
 test = false
 
 [[bin]]
+name = "input_loss_probe"
+path = "src/input_loss_probe.rs"
+test = true
+
+[[bin]]
 name = "look_probe"
 path = "src/look_probe.rs"
 test = true

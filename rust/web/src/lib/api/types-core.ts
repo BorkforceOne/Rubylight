@@ -243,6 +243,8 @@ export interface Client {
   /** Set for a device paired over WebRTC; the secret never leaves the host. */
   webrtc?: { clientId: string };
   network_loss_routes?: { address: string; expires_in_seconds: number; sessions_until_probe: number }[];
+  /** How fast the device's Wi-Fi carried packets, for its next stream there. Read-only. */
+  network_pace_links?: { network: string; kbps: number; expires_in_seconds: number }[];
   /** The User-Agent of the device's latest /serverinfo since the host started. Read-only. */
   client_agent?: string | null;
   /** A known problem with this client build. The host never refuses the device for it. */
