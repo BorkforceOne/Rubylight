@@ -893,10 +893,13 @@ class Signing(unittest.TestCase):
         test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
         self.assertIn('-n not-a-release-signed-test-files ', test)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
-        self.assertIn('[ValidateRange(1, 2)][int]$Attempts = 2', login)
-        self.assertIn('$attempt -le $Attempts', login)
+        # Wrong codes lock the account: one code is sent, outside any loop, and no caller can ask for more.
+        self.assertEqual(login.count('Send-Text (Get-Totp $key'), 1)
+        self.assertIn("\n$shell.SendKeys('{ENTER}')\n", login)
+        nightjar = (ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        for text in (login, self.workflow, check, nightjar):
+            self.assertNotRegex(text, r'\$?Attempts\b')
         self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
-        self.assertIn('certum-login.ps1 -Attempts 1', check)
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
 
     def test_certum_totp_matches_rfc_6238(self):
