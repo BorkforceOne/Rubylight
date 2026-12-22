@@ -1,13 +1,15 @@
 //! UI Automation event handler and focus/text watcher state machine.
 use super::{
-    WAKE_FOCUS, WAKE_TEXT,
-    element::{bounding_rect, describe, read_text, runtime_id},
+    Place, WAKE_FOCUS, WAKE_TEXT,
+    element::{bounding_rect, bounding_rect_now, describe, off_screen, read_text, runtime_id},
     post,
 };
 use anyhow::{Context, Result};
 use butterpollo_input_policy::text_input::{self, Field, Focused, Watch};
+use std::time::{Duration, Instant};
 use windows::{
     Win32::{
+        Foundation::RECT,
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::Accessibility::{
             CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
@@ -21,9 +23,44 @@ use windows::{
             UIA_Text_TextSelectionChangedEventId, UIA_TextPatternId, UIA_ValueIsReadOnlyPropertyId,
             UIA_ValuePatternId,
         },
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, KillTimer, SetTimer},
     },
     core::{HRESULT, Ref, implement},
 };
+
+/// Reports the focus and says what is known of the field's place. Without the flag, a field
+/// whose place is [`Place::Unknown`] is held back.
+pub(super) type Report<'a> = dyn Fn(Option<Focused>, bool) -> Place + 'a;
+
+/// A menu that slides in may give its field the focus before that has a place on the screen. The
+/// watcher looks this often where it is, and after [`TRIES`] reports it without a place: some
+/// programs never say where theirs is.
+const SOON: Duration = Duration::from_millis(50);
+pub(super) const TRIES: u8 = 6;
+/// How often it looks after that whether the window was dragged: no focus event tells. Only
+/// the window: a field that grows or scrolls as it is typed in would make a client lose the
+/// line it keeps in view.
+const LATER: Duration = Duration::from_millis(250);
+/// The field of a dragged window is reported once that has been still this long. Longer than
+/// a press may open a client's keyboard (Android: a second), so a drag does not look like a
+/// tap on the field.
+pub(super) const STILL: Duration = Duration::from_millis(1100);
+
+/// The window in front and where it is (`[l, t, r, b]`), or `None` without one.
+pub(super) type Window = Option<(isize, [i32; 4])>;
+
+pub(super) fn window_in_front() -> Window {
+    let mut rect = RECT::default();
+    // SAFETY: both only read; `rect` is a live local and a window that is gone fails.
+    unsafe {
+        let window = GetForegroundWindow();
+        GetWindowRect(window, &mut rect).ok()?;
+        Some((
+            window.0 as isize,
+            [rect.left, rect.top, rect.right, rect.bottom],
+        ))
+    }
+}
 
 /// The text events followed in a field whose text is read.
 const TEXT_EVENTS: [UIA_EVENT_ID; 2] = [
@@ -63,7 +100,7 @@ pub(super) struct Watcher {
     text_handler: IUIAutomationEventHandler,
     max_text: usize,
     /// The focused text field and its cached desktop bounding rectangle (`[l, t, r, b]`).
-    field: Option<(IUIAutomationElement, Field, Option<[i32; 4]>)>,
+    pub(super) field: Option<(IUIAutomationElement, Field, Option<[i32; 4]>)>,
     /// The focused text field's id ([`Focused::element`]), from its runtime id each time the
     /// focus moves to another one.
     element: u32,
@@ -71,6 +108,17 @@ pub(super) struct Watcher {
     followed: Option<IUIAutomationElement>,
     /// Whether the focus handler is registered: while the watch is on.
     pub(super) registered: bool,
+    /// How often a field held back was looked at, `None` once it is reported.
+    pub(super) held: Option<u8>,
+    /// The focused field is not on the screen, and the client was told that there is none.
+    hidden: bool,
+    pub(super) off_screen: fn(&IUIAutomationElement) -> bool,
+    /// The window in front as the field's place was read.
+    window: Window,
+    /// Another one, or the same elsewhere, and since when it has been there.
+    moved: Option<(Window, Instant)>,
+    /// The timer that wakes the watcher to [`Self::look`], and how often.
+    timer: Option<(usize, Duration)>,
 }
 
 impl Watcher {
@@ -113,17 +161,19 @@ impl Watcher {
                 element: 0,
                 followed: None,
                 registered: false,
+                held: None,
+                hidden: false,
+                off_screen,
+                window: None,
+                moved: None,
+                timer: None,
             })
         }
     }
 
     /// Pauses for [`Watch::Off`]: no handlers and no field, so the next `On` reads the id of
     /// the field it finds again. `On` follows the focus again and reports it.
-    pub(super) unsafe fn apply(
-        &mut self,
-        watch: Watch,
-        report: &dyn Fn(Option<Focused>),
-    ) -> Result<()> {
+    pub(super) unsafe fn apply(&mut self, watch: Watch, report: &Report<'_>) -> Result<()> {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
             match watch {
@@ -136,6 +186,8 @@ impl Watcher {
                             .RemoveFocusChangedEventHandler(&self.focus_handler);
                     }
                     self.field = None;
+                    self.hidden = false;
+                    self.look_every(None);
                 }
                 Watch::On { max_text } => {
                     self.max_text = max_text;
@@ -174,9 +226,10 @@ impl Watcher {
     }
 
     /// Reads the newest focus and reports it.
-    pub(super) unsafe fn focus_moved(&mut self, report: &dyn Fn(Option<Focused>)) {
+    pub(super) unsafe fn focus_moved(&mut self, report: &Report<'_>) {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
+            let window = window_in_front();
             let focused = match self.automation.GetFocusedElementBuildCache(&self.cache) {
                 Ok(element) => {
                     let mut described = describe(&element);
@@ -256,12 +309,93 @@ impl Watcher {
                 };
             }
             self.field = field;
+            if !same {
+                self.held = Some(0);
+            }
+            self.window = window;
+            self.moved = None;
             self.report(report);
         }
     }
 
+    /// Looks where the field is now, for one held back or once its window was dragged.
+    pub(super) unsafe fn look(&mut self, window: Window, report: &Report<'_>) {
+        // SAFETY: on the watcher's thread, with COM initialized.
+        unsafe {
+            let Some((element, _, told)) = &mut self.field else {
+                self.look_every(None);
+                return;
+            };
+            if let Some(looks) = &mut self.held {
+                *looks = looks.saturating_add(1);
+                self.window = window;
+                let at = bounding_rect_now(element);
+                // Still sliding in: where it is now says nothing.
+                let still = *told == at;
+                *told = at;
+                if at.is_some() && std::mem::take(&mut self.hidden) {
+                    *looks = 0;
+                    self.look_every(Some(SOON));
+                    return;
+                }
+                if still || *looks >= TRIES {
+                    self.report(report);
+                }
+                return;
+            }
+            if window == self.window {
+                self.moved = None;
+                return;
+            }
+            match self.moved {
+                Some((place, since)) if place == window => {
+                    if since.elapsed() < STILL {
+                        return;
+                    }
+                }
+                _ => {
+                    self.moved = Some((window, Instant::now()));
+                    return;
+                }
+            }
+            self.window = window;
+            self.moved = None;
+            let at = bounding_rect_now(element);
+            // Off the screen it keeps its last place: without one, any tap seems to be on it.
+            if at.is_none() || at == *told {
+                return;
+            }
+            let before = std::mem::replace(told, at);
+            if self.tell(report, false) == Place::Unknown
+                && let Some((_, _, told)) = &mut self.field
+            {
+                *told = before;
+            }
+        }
+    }
+
+    /// Wakes the watcher to [`Self::look`] this often, or no more.
+    unsafe fn look_every(&mut self, every: Option<Duration>) {
+        // SAFETY: a timer of this thread without a window or a callback; it only posts to the
+        // thread's queue, and its id is used until it is killed once.
+        unsafe {
+            if self.timer.map(|(_, every)| every) == every {
+                return;
+            }
+            if let Some((id, _)) = self.timer.take() {
+                let _ = KillTimer(None, id);
+            }
+            if let Some(every) = every {
+                match SetTimer(None, 0, every.as_millis() as u32, None) {
+                    0 => tracing::debug!("no timer to follow where the focused field is"),
+                    id => self.timer = Some((id, every)),
+                }
+            }
+        }
+    }
+
     /// Reports the followed field again with its new text.
-    pub(super) unsafe fn text_changed(&mut self, report: &dyn Fn(Option<Focused>)) {
+    pub(super) unsafe fn text_changed(&mut self, report: &Report<'_>) {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
             if self.followed.is_some() {
@@ -270,20 +404,54 @@ impl Watcher {
         }
     }
 
-    unsafe fn report(&self, report: &dyn Fn(Option<Focused>)) {
+    /// Reports the focus, or holds a new field back while its place may still come.
+    unsafe fn report(&mut self, report: &Report<'_>) {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
-            report(self.field.as_ref().map(|(element, field, bounds)| {
-                Focused {
-                    field: *field,
-                    element: self.element,
-                    surrounding: (self.max_text > 0 && !field.sensitive)
-                        .then(|| read_text(element, self.max_text))
-                        .flatten(),
-                    bounds: *bounds,
-                    rect: None,
+            // Start's search box has the focus while only Start shows, so that typing searches
+            // (Rubylight#338). Nobody tapped it: without a place, any tap would seem to be on it.
+            if let Some((element, _, None)) = &self.field
+                && (self.off_screen)(element)
+            {
+                if !std::mem::replace(&mut self.hidden, true) {
+                    report(None, true);
                 }
-            }));
+                self.held.get_or_insert(0);
+                // Often: the tap that shows it opens the keyboard only for half a second.
+                self.look_every(Some(SOON));
+                return;
+            }
+            self.hidden = false;
+            let placeless = self.held.is_none_or(|looks| looks >= TRIES);
+            let place = self.tell(report, placeless);
+            if placeless || place != Place::Unknown {
+                self.held = None;
+            }
+            self.look_every(match (place, self.held) {
+                (Place::Unwanted, _) => None,
+                (_, Some(_)) => Some(SOON),
+                (_, None) => Some(LATER),
+            });
+            // Without a timer nothing would look again.
+            if self.timer.is_none() && self.held.take().is_some() {
+                self.tell(report, true);
+            }
+        }
+    }
+
+    unsafe fn tell(&self, report: &Report<'_>, placeless: bool) -> Place {
+        // SAFETY: on the watcher's thread, with COM initialized.
+        unsafe {
+            let focused = self.field.as_ref().map(|(element, field, bounds)| Focused {
+                field: *field,
+                element: self.element,
+                surrounding: (self.max_text > 0 && !field.sensitive)
+                    .then(|| read_text(element, self.max_text))
+                    .flatten(),
+                bounds: *bounds,
+                rect: None,
+            });
+            report(focused, placeless)
         }
     }
 
@@ -333,6 +501,7 @@ impl Watcher {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
             self.follow(None);
+            self.look_every(None);
             let _ = self
                 .automation
                 .RemoveFocusChangedEventHandler(&self.focus_handler);
