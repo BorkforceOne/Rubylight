@@ -153,6 +153,28 @@ impl LinkRate {
         }
     }
 
+    /// A block the client rebuilt only because the host had raised its parity for a burst
+    /// ([`crate::burst_parity::needed_raise`]): to the link it is the loss it would have been.
+    /// Its holes do not teach the reordering baseline either.
+    pub fn on_saved(&mut self, status: &Status, keyframe: bool, now: Instant) {
+        self.fec_status_seen = true;
+        if self.is_active()
+            && self.admits(Some(status.frame), now)
+            && self.sent(status.frame).is_some()
+        {
+            let missing = u32::from(status.missing_before_highest);
+            self.events.missing = self.events.missing.saturating_add(u64::from(missing));
+            let slot = &mut self.ring[status.frame as usize % RING];
+            slot.missing = slot.missing.saturating_add(missing);
+        }
+        self.on_unrecoverable(status.frame, keyframe, now);
+    }
+
+    /// The share of packets this path delivers late, learned while nothing queues.
+    pub fn reordered(&self) -> f32 {
+        self.reorder_share as f32
+    }
+
     /// A distinct frame the client could not rebuild, already classified by
     /// `KeyframeLoss` (not inside a host-change window, not counted as lost on
     /// send). Feeds E1.

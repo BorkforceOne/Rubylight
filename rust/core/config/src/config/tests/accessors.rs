@@ -333,3 +333,41 @@ fn the_dsu_server_is_off_by_default_and_takes_foundations_port() {
     let lan = super::Config::parse("enable_dsu_server = true\ndsu_server_lan = true\n").unwrap();
     assert!(lan.dsu_server_lan());
 }
+
+/// #329: the console names a setting that waits for a restart, so a default saved as such, or
+/// spelled another way, must not count as a change.
+#[test]
+fn a_host_starts_alike_with_a_default_saved_or_not() {
+    let unset = Config::default();
+    let same = |text: &str, key: &str| {
+        let config = Config::parse(text).unwrap();
+        assert!(config.values.contains_key(key), "{text}");
+        let alike = config.starts_like(&unset, key);
+        assert_eq!(alike, unset.starts_like(&config, key), "{text}");
+        alike
+    };
+    for (text, key) in [
+        ("system_tray = true", "system_tray"),
+        ("system_tray = \"enabled\"", "system_tray"),
+        ("upnp = off", "upnp"),
+        ("port = 47989", "port"),
+        ("port = \"47989\"", "port"),
+        ("hevc_mode = 0", "hevc_mode"),
+        ("address_family = ipv4", "address_family"),
+        ("file_apps = \"apps.json\"", "file_apps"),
+        // What the host refuses, it runs without.
+        ("system_tray = perhaps", "system_tray"),
+    ] {
+        assert!(same(text, key), "{text}");
+    }
+    for (text, key) in [
+        ("system_tray = false", "system_tray"),
+        ("upnp = on", "upnp"),
+        ("port = 48100", "port"),
+        ("hevc_mode = 1", "hevc_mode"),
+        ("address_family = both", "address_family"),
+        ("sunshine_name = Den", "sunshine_name"),
+    ] {
+        assert!(!same(text, key), "{text}");
+    }
+}

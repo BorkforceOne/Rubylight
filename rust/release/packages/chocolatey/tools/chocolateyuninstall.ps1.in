@@ -1,0 +1,19 @@
+$ErrorActionPreference = 'Stop'
+
+$installed = Get-UninstallRegistryKey -SoftwareName 'Rubylight' | Select-Object -First 1
+if (-not $installed) {
+  Write-Host 'Rubylight is already uninstalled.'
+  return
+}
+$silentArgs = '--uninstall --quiet --remove-drivers'
+if ((Get-PackageParameters).ContainsKey('FactoryReset')) {
+  $silentArgs += ' --factory-reset'
+}
+$packageArgs = @{
+  packageName    = $env:ChocolateyPackageName
+  fileType       = 'exe'
+  file           = Join-Path $installed.InstallLocation 'uninstall.exe'
+  silentArgs     = $silentArgs
+  validExitCodes = @(0, 3010)
+}
+Uninstall-ChocolateyPackage @packageArgs

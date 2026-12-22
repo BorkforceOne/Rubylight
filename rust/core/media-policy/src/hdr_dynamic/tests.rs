@@ -429,6 +429,55 @@ fn hlg_streams_carry_hdr_vivid_alone_with_system_start_code_2() {
     assert_eq!(writer.units(), units);
 }
 
+/// The same scenes measured for a 4:2:0 and for a packed 4:4:4 stream: every HDR10+
+/// payload is the same byte for byte, so a client that applies it draws the same curve.
+#[test]
+fn packed_444_carries_the_hdr10plus_of_the_420_stream_and_nothing_else() {
+    let dim = FrameStats {
+        max_pq: nits_to_pq(300.),
+        mean_nits: 12.,
+        mean_pq: nits_to_pq(4.),
+        percentiles_pq: [0.1, 0.4, 1., 3., 8., 20., 60., 120., 260.].map(nits_to_pq),
+        ..sample()
+    };
+    for codec in [Codec::Hevc, Codec::Av1] {
+        let mut plain = Writer::new(codec);
+        let mut packed = Writer::new(codec).with_packed();
+        let mut payloads = Vec::new();
+        // The stand-in, a bright scene, the same again, a cut to a dim one, a cut back.
+        for stats in [
+            None,
+            Some(sample()),
+            Some(sample()),
+            Some(dim),
+            Some(sample()),
+        ] {
+            if let Some(stats) = stats {
+                plain.sample(&stats).unwrap();
+                packed.sample(&stats).unwrap();
+            }
+            let units = packed.units();
+            assert_eq!(&plain.units()[..units.len()], units, "{codec:?}");
+            let t35 = match codec {
+                Codec::Hevc => {
+                    assert_eq!(nal_types(units), [HEVC_PREFIX_SEI], "HDR Vivid");
+                    let mut messages = parse_hevc_sei(units);
+                    assert_eq!(messages.len(), 1);
+                    messages.remove(0).1
+                }
+                Codec::Av1 => {
+                    assert_eq!(plain.units(), units);
+                    parse_av1_metadata(units).1
+                }
+            };
+            parse_hdr10plus(&t35);
+            payloads.push(t35);
+        }
+        assert_ne!(payloads[0], payloads[1]);
+        assert_ne!(payloads[2], payloads[3]);
+    }
+}
+
 #[test]
 fn hevc_sei_wraps_and_escapes_the_payload() {
     let vivid = Vivid {

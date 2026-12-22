@@ -24,6 +24,7 @@ The package has a second device, `Rubylight\XInputPad` (`driver/src/xinput.rs`, 
 - The host creates one software device per pad with `SwDeviceCreate`, up to XInput's four, each with its own container ID and its own WUDFHost. Nothing exists while no such pad is plugged in.
 - The host opens a private interface (reference string `host`), which only SYSTEM and elevated administrators get, and plugs the pad in. Only then does the XInput interface appear. When the host's handle closes, the pad is gone.
 - A pad can belong to one Windows session. The driver then reads the session from each program's token when it opens the pad, and refuses a handle that was passed to another process. Rubylight doesn't use this yet.
+- 128 programs' handles fit on a pad, 16 of one process. Eight processes of the signed-in user can take them all, and games then don't get the pad until one closes. They gain nothing by it, and that user could stop the game as well, so there is no limit per user.
 - `xinputhid` must never stand in this device's `UpperFilters`: it would bring the focus rule back.
 
 ## Building and packaging

@@ -5,6 +5,7 @@
 //! Here: the names both sides share, and putting back what Nucleus Co-op left.
 
 use anyhow::Result;
+use butterpollo_session::installed_by::{self, PackageManager};
 
 /// The service's name in a normal installation, as in
 /// rust/service/src/supervisor.rs.
@@ -46,6 +47,21 @@ fn installed_with(package: &std::path::Path, service: Option<&std::path::Path>) 
                 .is_some_and(|(service, package)| service == package)
     });
     runs_here || package.join("uninstall.exe").is_file()
+}
+/// The package manager that installed this copy. `installed`: it runs from the installation setup
+/// recorded; a portable copy may only be Scoop's, whatever else is on the PC.
+pub fn package_manager(installed: bool) -> Option<PackageManager> {
+    use butterpollo_session::host_service;
+    if installed {
+        return crate::steam::registry_string(
+            windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+            host_service::KEY,
+            installed_by::VALUE,
+        )
+        .and_then(|name| PackageManager::parse(&name));
+    }
+    let program = std::env::current_exe().ok()?;
+    installed_by::scoop(program.parent()?).then_some(PackageManager::Scoop)
 }
 /// The exit code with which the host asks the service to start it again at
 /// once, as in rust/service/src/supervisor.rs.

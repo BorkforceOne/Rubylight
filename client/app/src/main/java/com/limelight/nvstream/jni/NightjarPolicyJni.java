@@ -84,6 +84,13 @@ public final class NightjarPolicyJni {
                                            float networkMs, float lossPercent, float decodeMs,
                                            int unshownTicks);
 
+    // ChannelScan
+    public static native long channelScanCreate();
+    public static native void channelScanDestroy(long handle);
+    public static native void channelScanStall(long handle, long dueUs, long lateUs);
+    /** Returns, apart and pause in milliseconds, or null without a beat. */
+    public static native int[] channelScanTick(long handle, long nowUs);
+
     // AdaptiveQualityController
     public static native double qualityDecodeBudgetMs(int fps);
     public static native long qualityCreate(int modeOrdinal, int width, int height, int fps,
@@ -518,7 +525,8 @@ public final class NightjarPolicyJni {
     /**
      * What the PC says is wrong with the stream right now ({@code nightjar_policy::stream_problems}), of the parts this
      * device uses: {@code snapshot} is the PC's {@code GET /stream/doctor} answer, and the answer is
-     * {@code {"problems": ["sound_stopped", ...], "reconnect": true}} in the order to show them.
+     * {@code {"problems": ["sound_stopped", ...], "reconnect": true, "colour": [{"name", "display", "remedy", "undo",
+     * "trial_id"}]}} in the order to show them, the lines about the picture's colours with what their button sends.
      */
     public static native String streamProblems(String snapshot, boolean picture, boolean sound, boolean input, boolean controller);
 }

@@ -280,14 +280,15 @@ fn restart_required<'a>(mut keys: impl Iterator<Item = &'a String>) -> bool {
 }
 
 /// The settings saved since the host started that it still runs without, for the console to say
-/// beside each one (#329). A change taken back is no longer one of them.
+/// beside each one (#329). A change taken back is no longer one of them, and neither is a default
+/// that is now saved as such.
 fn restart_pending(h: &Shared, saved: &butterpollo_config::config::Config) -> Vec<&'static str> {
     RESTART_KEYS
         .iter()
         .copied()
         // An isolated host was given its port, whatever its file says.
         .filter(|key| *key != "port" || h.port_override.is_none())
-        .filter(|key| saved.values.get(*key) != h.started_config.values.get(*key))
+        .filter(|key| !saved.starts_like(&h.started_config, key))
         .collect()
 }
 

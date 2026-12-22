@@ -373,7 +373,8 @@ keyboard capture across main and external displays (PhysicalKeyboardCapture.java
 Nintendo Joy-Con Left+Right combining and Linux BTN_DPAD_* scan-code fallback
 (JoyConPairing.java, JoyConMapping.java, JoyConControllerSupport.java), password-encrypted
 full-client backup and SAF folder sync workflow (backup/BackupCrypto.java,
-ClientBackupManager.java, BackupSyncActivity.java), configurable Android home-screen PC
+ClientBackupManager.java, BackupSyncActivity.java, and the desktop's
+client/protocol/client/src/backup.rs, which writes the same envelope), configurable Android home-screen PC
 widgets (widget/PcWidgetProvider.java, WidgetConfigurationActivity.java), and embedded
 TLS-pinned host web console viewer (HostWebUiActivity.java, hardened to fail-closed X.509
 SHA-256 pinning) are adapted from or inspired by Moonlight V+ (commit 5840bab3, GPL-3.0).

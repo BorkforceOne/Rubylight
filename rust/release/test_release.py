@@ -254,6 +254,8 @@ class ReleaseVersions(unittest.TestCase):
           if [ "$1" = run ]; then
             [[ " $* " == *" --event push "* ]] || return 1
             printf '%s' "$MOCK_RUN"
+          elif [[ "$2" == */jobs\\?* ]]; then
+            printf '%s' "$MOCK_JOBS"
           else
             [ "$MOCK_ARTIFACT" != error ] || return 1
             printf '%s' "$MOCK_ARTIFACT"
@@ -262,11 +264,15 @@ class ReleaseVersions(unittest.TestCase):
         '''
         # A configured SignPath project signs the release, so it never reuses
         # main's unsigned build.
-        for candidate, artifact, project, expected in [('', '', '', 'run=\n'), ('123', '456', '', 'run=123\n'),
-                                                        ('123', '', '', 'run=\n'), ('123', 'error', '', 'run=\n'),
-                                                        ('123', '456', 'rubylight', 'sign=true\n')]:
-            with self.subTest(candidate=candidate, artifact=artifact, project=project):
-                env = dict(os.environ, MOCK_RUN=candidate, MOCK_ARTIFACT=artifact, SIGNPATH_PROJECT=project,
+        # Nor does it reuse a green run in which the tests or the package were skipped.
+        both = 'checks windows'
+        for candidate, artifact, project, jobs, expected in [('', '', '', both, 'run=\n'), ('123', '456', '', both, 'run=123\n'),
+                                                              ('123', '', '', both, 'run=\n'), ('123', 'error', '', both, 'run=\n'),
+                                                              ('123', '456', '', 'windows', 'run=\n'), ('123', '456', '', '', 'run=\n'),
+                                                              ('123', '456', '', 'checks', 'run=\n'),
+                                                              ('123', '456', 'rubylight', both, 'sign=true\n')]:
+            with self.subTest(candidate=candidate, artifact=artifact, project=project, jobs=jobs):
+                env = dict(os.environ, MOCK_RUN=candidate, MOCK_ARTIFACT=artifact, SIGNPATH_PROJECT=project, MOCK_JOBS=jobs,
                            GITHUB_OUTPUT='output.txt', GITHUB_REPOSITORY='owner/repo',
                            GITHUB_SHA='abc', GITHUB_SERVER_URL='https://github.com')
                 out = self.root / 'output.txt'
@@ -791,7 +797,7 @@ class Signing(unittest.TestCase):
         # the release publish made, without signing anything.
         job = lambda name: re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         publish = job('publish')
-        self.assertIn('    needs: [tag, test, lint, web-lint, windows, certum]\n', publish)
+        self.assertIn('    needs: [tag, checks, windows, certum]\n', publish)
         self.assertNotIn('nvidia', publish)
         self.assertNotIn('nvidia', job('certum').split('steps:')[0])
         assets = job('nvidia-assets')
@@ -850,7 +856,7 @@ class Signing(unittest.TestCase):
         for other in ('tag', 'test', 'lint', 'web-lint', 'windows', 'nvidia', 'publish', 'nvidia-assets'):
             self.assertNotIn('CERTUM_TOTP_SECRET', job(other), other)
         publish = job('publish')
-        self.assertIn('needs: [tag, test, lint, web-lint, windows, certum]', publish)
+        self.assertIn('needs: [tag, checks, windows, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
         self.assertIn("CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}", publish)
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)

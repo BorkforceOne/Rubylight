@@ -10,6 +10,7 @@
   import Toggle from '../Toggle.svelte';
   import CoverPicker from './CoverPicker.svelte';
   import GameStudioHeader from './GameStudioHeader.svelte';
+  import HdrDisplayCard from './HdrDisplayCard.svelte';
   import { studioFacts } from './game-studio';
   import DetachedList from './DetachedList.svelte';
   import DisplaySettings from './DisplaySettings.svelte';
@@ -397,6 +398,7 @@
         <Button icon="image" onclick={editCover}>Edit cover</Button>
       {/snippet}
     </GameStudioHeader>
+    <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
   {/if}
 
 

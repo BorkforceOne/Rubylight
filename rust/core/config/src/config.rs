@@ -433,6 +433,26 @@ impl Config {
             .filter(|v| !unquote(v.trim()).trim().is_empty())
             .unwrap_or(default)
     }
+    /// Whether a host started with `other` reads the same for `key`, one of [`RESTART_KEYS`]: a
+    /// default counts as itself whether it is saved or not, however it is spelled.
+    pub fn starts_like(&self, other: &Self, key: &str) -> bool {
+        let default = catalog_gen::RESTART_DEFAULTS
+            .iter()
+            .find_map(|&(known, default)| (known == key).then_some(default))
+            .unwrap_or_default();
+        let read = |config: &Self| {
+            let text = unquote(config.get(key, default).trim()).trim().to_owned();
+            // As `boolean` and `integer` read it: what they refuse is the default.
+            if matches!(default, "true" | "false") {
+                parse_boolean(&text).map_or(default.to_owned(), |on| on.to_string())
+            } else if parse_integer(default).is_some() {
+                parse_integer(&text).map_or(default.to_owned(), |number| number.to_string())
+            } else {
+                text
+            }
+        };
+        read(self) == read(other)
+    }
     pub fn boolean(&self, key: &str, default: bool) -> bool {
         let Some(value) = self.values.get(key).filter(|v| !v.trim().is_empty()) else {
             return default;

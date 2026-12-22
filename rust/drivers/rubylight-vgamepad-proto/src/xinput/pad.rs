@@ -6,9 +6,9 @@
 //! Every byte a program sends arrives here first, so nothing in this file trusts a length, a pad
 //! number or a handle. All tables have a fixed size.
 
+use super::Refusal;
 use super::host::{self, Feedback, PadIdentity, Submit};
 use super::wire::{self, Battery, PadState};
-use super::{Refusal, u16_at};
 
 /// An open file, as the driver names it.
 pub type Handle = usize;

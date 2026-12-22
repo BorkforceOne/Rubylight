@@ -336,6 +336,13 @@ pub fn frame_units(codec: Codec, stats: &FrameStats) -> Option<Vec<u8>> {
     Some(units)
 }
 
+/// The HDR10+ unit alone, for a packed 4:4:4 stream: the client applies it to the picture
+/// it unpacked, and no client reads HDR Vivid there. The payload is the one [`frame_units`]
+/// carries for the same statistics. `None` for invalid statistics.
+pub fn packed_frame_units(codec: Codec, stats: &FrameStats) -> Option<Vec<u8>> {
+    Some(codec.t35_unit(&Hdr10Plus::from_stats(stats)?.to_t35()))
+}
+
 /// Every dynamic-metadata unit for one frame of an HLG stream: HDR Vivid on HEVC. HDR10+
 /// describes PQ streams only and HDR Vivid has no AV1 carriage, so an AV1 HLG frame
 /// carries none. `None` for invalid statistics.
@@ -442,6 +449,8 @@ pub struct Writer {
     codec: Codec,
     /// An HLG stream: [`hlg_frame_units`] instead of [`frame_units`].
     hlg: bool,
+    /// A packed 4:4:4 stream: [`packed_frame_units`] instead of [`frame_units`].
+    packed: bool,
     smoother: StatsSmoother,
     metadata: crate::hdr::Metadata,
     measured: bool,
@@ -456,10 +465,12 @@ impl Writer {
         Self {
             codec,
             hlg: false,
+            packed: false,
             smoother: StatsSmoother::default(),
             metadata,
             measured: false,
-            units: stand_in_units(codec, &metadata),
+            units: frame_units(codec, &FrameStats::from_static(&metadata))
+                .expect("static levels make valid statistics"),
         }
     }
 
@@ -480,9 +491,21 @@ impl Writer {
         self.hlg
     }
 
+    /// Units for a packed 4:4:4 stream ([`packed_frame_units`]), its stand-in included. Such
+    /// a stream is never HLG.
+    pub fn with_packed(mut self) -> Self {
+        self.packed = true;
+        if !self.measured {
+            self.units = self.stand_in(&self.metadata);
+        }
+        self
+    }
+
     fn frame_units(&self, stats: &FrameStats) -> Option<Vec<u8>> {
         if self.hlg {
             hlg_frame_units(self.codec, stats)
+        } else if self.packed {
+            packed_frame_units(self.codec, stats)
         } else {
             frame_units(self.codec, stats)
         }
@@ -490,12 +513,8 @@ impl Writer {
 
     /// The units of frames before the first sample, from the static levels.
     fn stand_in(&self, metadata: &crate::hdr::Metadata) -> Vec<u8> {
-        if self.hlg {
-            hlg_frame_units(self.codec, &FrameStats::from_static(metadata))
-                .expect("static levels make valid statistics")
-        } else {
-            stand_in_units(self.codec, metadata)
-        }
+        self.frame_units(&FrameStats::from_static(metadata))
+            .expect("static levels make valid statistics")
     }
 
     /// The stream's static HDR10 metadata. Until the first sample, the units are rebuilt
@@ -533,11 +552,6 @@ impl Writer {
     pub fn units(&self) -> &[u8] {
         &self.units
     }
-}
-
-fn stand_in_units(codec: Codec, metadata: &crate::hdr::Metadata) -> Vec<u8> {
-    frame_units(codec, &FrameStats::from_static(metadata))
-        .expect("static levels make valid statistics")
 }
 
 fn hevc_insert_offset(frame: &[u8], mut visit: impl FnMut(&[u8])) -> Option<usize> {

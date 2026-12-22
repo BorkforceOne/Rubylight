@@ -207,9 +207,16 @@ impl SessionThread<'_> {
                 drop(previous);
                 match s.launch.nucleus {
                     Some(_) => crate::nucleus::prepare(&h, &s.launch, &s.config, &c, crate::nucleus::WINDOW_WAIT)?,
-                    None => crate::display_session::prepare_stream(
-                        &h, &s.launch, &s.config, &c,
-                    )?,
+                    None => {
+                        let ended = || s.stopping() || h.stop.load(Ordering::Acquire);
+                        match crate::display_session::prepare_stream(
+                            &h, &s.launch, &s.config, &c, &ended,
+                        ) {
+                            // The device left before its display was made.
+                            Err(_) if ended() => return Ok(None),
+                            prepared => prepared?,
+                        }
+                    }
                 }
             }
         });
@@ -438,6 +445,7 @@ impl SessionThread<'_> {
         // adaptation keep their own policies.
         let keyframe_loss_pacing = crate::video_send::recovery::configure(&s, &c);
         workers.keyframe_loss_memory = Some(h.configure_keyframe_loss(&s, keyframe_loss_pacing));
+        workers.wifi_pace_memory = Some(h.remember_wifi_pace(&s));
         let automatic_pacing = s.automatic_pacing_enabled();
         let encrypted = s.config.encryption & 2 != 0;
         let packetizer = VideoPacketizer {

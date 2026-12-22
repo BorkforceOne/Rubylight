@@ -126,6 +126,8 @@ test('the Updates folds keep a 44 px target without pushing their neighbours apa
   const updates = await source('components/maintenance/UpdatesPanel.svelte');
   assert.match(updates, /<Disclosure variant="inline" title="Schedule and release notes">/);
   assert.doesNotMatch(updates, /<details/);
+  // A package manager's copy names its command; Scoop's is never sent to the release page.
+  assert.match(updates, /\{#if updates\.installed_by\}[\s\S]*?<code>\{updates\.installed_by\.command\}<\/code>[\s\S]*?\{:else if available && !updates\.install_supported\}/);
   const disclosure = await source('components/Disclosure.svelte');
   assert.match(disclosure, /\.inline > summary \{[^}]*min-height: var\(--control-height\);\s*margin-block: calc\(\(20px - var\(--control-height\)\) \/ 2\);/);
 });
