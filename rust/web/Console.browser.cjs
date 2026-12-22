@@ -1635,6 +1635,42 @@ test('QR and PIN methods switch by touch, and a locked PIN link never changes ho
   assert(writes.every(path => path === '/api/pairing/qr'));
 });
 
+/** A host whose codes keep the access they were made with; `asked` is what each request wanted. */
+function pairingCodes(asked, more) {
+  return (method, path, request) => {
+    if (path === '/api/pairing/qr') {
+      asked.push(request.postDataJSON().access);
+      return { json: { status: true, name: 'Fixture host', expires_in_seconds: 180, codes: [{ address: '127.0.0.1',
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>', uri: `rubylight://pair?fixture=${asked.length}` }] } };
+    }
+    return more?.(method, path);
+  };
+}
+
+test('unpairing every device while a code shows replaces it with one for the first device', async t => {
+  const clients = [{ uuid: 'tv', name: 'Den TV', enabled: true, connected: false, perm: 0x071f1f00 }], asked = [];
+  const { page, metadata } = await fixture(t, { clients, api: pairingCodes(asked, (_, path) => {
+    if (path !== '/api/clients/unpair-all') return null;
+    clients.length = 0;
+    metadata.paired_devices = 0;
+    return { json: { status: true } };
+  }) });
+  await page.goto(base + '/devices?pair=qr');
+  const link = page.getByRole('link', { name: 'Open in Nightjar' });
+  await link.waitFor();
+  const before = await link.getAttribute('href');
+  await page.locator('summary', { hasText: 'Manage' }).click();
+  await page.getByRole('button', { name: 'Unpair all' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Unpair all', exact: true }).click();
+  // The page now promises the next device everything, which the code for a later one never gives.
+  await page.getByText(/^The first device gets Everything\./).waitFor();
+  assert.equal(await page.locator('summary', { hasText: 'Pairing access' }).count(), 0);
+  await page.waitForFunction(old => {
+    const now = document.querySelector('a[href^="rubylight:"]')?.getAttribute('href');
+    return now && now !== old;
+  }, before);
+});
+
 test('PIN submission waits for actual paired-device confirmation and keeps view-only permissions', async t => {
   const clients = [{ uuid: 'first', name: 'First device', enabled: true, connected: false, perm: 0x071f1f00 }];
   const { page } = await fixture(t, { clients, pending: [{ uniqueid: 'tablet', name: 'Tablet', age_seconds: 0 }] });
