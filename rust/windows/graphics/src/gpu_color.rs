@@ -175,6 +175,7 @@ pub(crate) fn constants(
             Pixel::Bgra8 => 0,
             Pixel::RgbaF16 => 1,
             Pixel::Rgba10Pq => 2,
+            Pixel::RgbaF16Pq => 3,
         },
         hdr_constant(config),
         u32::from(config.color_matrix()),
@@ -196,7 +197,7 @@ pub(crate) fn frame_constants(
     image: &GpuImage,
     luminance: [f32; 2],
 ) -> [u32; 20] {
-    let display_in_hdr = image.gpu.display_in_hdr();
+    let display_in_hdr = image.in_hdr();
     let hdr_max_nits = source_max_nits(config.sdr_tone_map && !config.hdr, image);
     frame_constants_for(config, image, luminance, display_in_hdr, hdr_max_nits)
 }
@@ -321,7 +322,8 @@ fn validate_source(
     // takes back to sRGB; PQ has an SDR path only through the tone mapping.
     // Refusing FP16 failed every fallback from the compute queue on such a
     // desktop.
-    if !config.hdr && source.2 == Pixel::Rgba10Pq && !config.sdr_tone_map {
+    if !config.hdr && matches!(source.2, Pixel::Rgba10Pq | Pixel::RgbaF16Pq) && !config.sdr_tone_map
+    {
         bail!("HDR surface supplied to an SDR converter (hdr_sdr_tone_map is off)");
     }
     Ok(())
@@ -353,7 +355,7 @@ fn prepare_source_views(
         values[12..17].copy_from_slice(&pointer_values[..5]);
         *dirty = true;
     }
-    let sdr = sdr_desktop(image.pixel, image.gpu.display_in_hdr());
+    let sdr = sdr_desktop(image.pixel, image.in_hdr());
     if values[18] != sdr {
         values[18] = sdr;
         *dirty = true;

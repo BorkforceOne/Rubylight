@@ -794,6 +794,7 @@ async fn run_logged(
     // peer still held; the clients told above detach theirs already.
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
+    h.rehearsal_note.host_stops();
     game_settings::wake_shutdown();
     h.invites.wake_shutdown();
     // UPnP mappings and IPv6 pinholes come down while the rest shuts down.

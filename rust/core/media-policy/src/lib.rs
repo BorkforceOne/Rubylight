@@ -137,6 +137,7 @@ pub mod audio_passthrough;
 pub mod bandwidth_probe;
 pub mod beside;
 pub mod bitstream;
+pub mod burst_parity;
 pub mod capture_policy;
 pub mod clock_sync;
 pub mod codec_level;
@@ -162,6 +163,7 @@ pub use rubylight_protocol::gamepad_override;
 pub mod hdr;
 pub use rubylight_protocol::hdr_calibration;
 pub mod hdr_dynamic;
+pub mod hdr_picture;
 pub mod hdr_static_sei;
 pub mod host_timing;
 #[cfg(any(test, feature = "test-internals"))]

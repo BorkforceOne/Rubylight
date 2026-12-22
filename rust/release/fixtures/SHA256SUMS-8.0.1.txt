@@ -1,0 +1,2 @@
+7869077b055f7ff6b632efff68b35e6e61b3dfdbfb893d95007ded785a221ab8  rubylight-8.0.1-windows-x64.zip
+09c4ceee9674f5e9b90dae6b750123176e6fbe7849374fdaa0d28323205e8ae2  rubylight-setup-8.0.1.exe

@@ -127,7 +127,7 @@ impl Media {
         image: &GpuImage,
         rtx_hdr_active: bool,
     ) -> bool {
-        let display_in_hdr = image.gpu.display_in_hdr();
+        let display_in_hdr = image.in_hdr();
         if !should_fallback_hdr_to_sdr(
             s.launch.transport,
             stream.hdr,
@@ -164,7 +164,7 @@ impl Media {
             s.config.hdr,
             stream.hdr,
             image.pixel == Pixel::Bgra8,
-            image.gpu.display_in_hdr(),
+            image.in_hdr(),
             rtx_hdr_active,
             encoder_missing,
             now,

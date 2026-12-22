@@ -48,7 +48,7 @@ fn fresh_loss_persists_and_an_inherited_latch_does_not_renew_it() {
     let f = Fixture::new();
     let c = f.client(0x071f1f00);
     seed(&f, &c);
-    let initial = read(&PairedState::load(&f.host.paired_path).unwrap(), now());
+    let initial = read(&PairedState::load(&f.host.paired_path).unwrap(), unix_now());
     let s = session(&f, &c, "192.0.2.1", 0);
     let guard = f.host.configure_keyframe_loss(&s, true);
     assert_eq!(
@@ -61,7 +61,7 @@ fn fresh_loss_persists_and_an_inherited_latch_does_not_renew_it() {
     );
     assert!(s.keyframe_loss.lock().unwrap().observed_at().is_none());
     drop(guard);
-    let saved = read(&PairedState::load(&f.host.paired_path).unwrap(), now());
+    let saved = read(&PairedState::load(&f.host.paired_path).unwrap(), unix_now());
     assert_eq!(saved[0].observed_at, initial[0].observed_at);
     assert_eq!(saved[0].revision, initial[0].revision);
     assert_eq!(saved[0].remembered_sessions, 1);
@@ -81,7 +81,7 @@ fn a_second_screen_keeps_and_reads_its_devices_history() {
     let screen = c.clone().second_screen();
     // Loss on the second screen is the device's.
     seed(&f, &screen);
-    let saved = read(&PairedState::load(&f.host.paired_path).unwrap(), now());
+    let saved = read(&PairedState::load(&f.host.paired_path).unwrap(), unix_now());
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].client_id, c.uuid);
     // And the second screen starts from it; the device's next session is the probe.
@@ -186,7 +186,7 @@ fn records_without_a_kind_are_ignored_and_pruned() {
     seed(&f, &c);
     // What every release before this one wrote: no kind, no interface.
     let old = json!([{
-        "client_id": c.uuid, "address": "192.0.2.1", "observed_at": now(),
+        "client_id": c.uuid, "address": "192.0.2.1", "observed_at": unix_now(),
         "revision": "old", "remembered_sessions": 0
     }]);
     f.host.paired.write().unwrap().document["root"][FIELD] = old;
@@ -210,7 +210,7 @@ fn an_older_sustained_record_is_not_read() {
     let f = Fixture::new();
     let c = f.client(0x071f1f00);
     let old = json!([{
-        "client_id": c.uuid, "address": "192.0.2.1", "observed_at": now(),
+        "client_id": c.uuid, "address": "192.0.2.1", "observed_at": unix_now(),
         "revision": "rc4", "remembered_sessions": 0, "kind": "sustained"
     }]);
     f.host.paired.write().unwrap().document["root"][FIELD] = old;
@@ -284,7 +284,7 @@ fn another_host_interface_or_client_link_starts_fresh() {
     loss(&s);
     drop(guard);
     // Both are kept, each for its own path.
-    let saved = read(&f.host.paired.read().unwrap(), now());
+    let saved = read(&f.host.paired.read().unwrap(), unix_now());
     assert_eq!(saved.len(), 2);
     for (interface, hint) in [(7, 1000), (8, 1000)] {
         assert!(
@@ -346,7 +346,7 @@ fn a_probe_count_the_profile_cannot_take_is_not_kept_in_memory_either() {
     let f = Fixture::new();
     let c = f.client(0x071f1f00);
     seed(&f, &c);
-    let count = || read(&f.host.paired.read().unwrap(), now())[0].remembered_sessions;
+    let count = || read(&f.host.paired.read().unwrap(), unix_now())[0].remembered_sessions;
     assert_eq!(count(), 0);
     // An unwritable profile: the paired-devices file is a folder now.
     std::fs::remove_file(&f.host.paired_path).unwrap();
@@ -379,7 +379,7 @@ fn the_session_after_one_remembered_one_probes_and_a_successful_probe_forgets_it
     let token = guard.token.take().unwrap();
     assert!(token.probe_revision.is_some());
     f.host
-        .finish_keyframe_loss(token, None, true, now())
+        .finish_keyframe_loss(token, None, true, unix_now())
         .unwrap();
     assert!(f.host.keyframe_loss_routes().is_empty());
 }
@@ -401,7 +401,7 @@ fn a_short_probe_does_not_clear_history_and_fresh_loss_restarts_the_cycle() {
     assert!(s.keyframe_loss_active());
     loss(&s);
     drop(guard);
-    let saved = read(&f.host.paired.read().unwrap(), now());
+    let saved = read(&f.host.paired.read().unwrap(), unix_now());
     assert_eq!(saved[0].remembered_sessions, 0);
 }
 
@@ -429,7 +429,7 @@ fn history_is_bound_to_authenticated_identity_and_canonical_address() {
         loss(&s);
         drop(guard);
     }
-    assert_eq!(read(&f.host.paired.read().unwrap(), now()).len(), 1);
+    assert_eq!(read(&f.host.paired.read().unwrap(), unix_now()).len(), 1);
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn expiry_and_clock_rollback_restore_the_normal_rate() {
     let f = Fixture::new();
     let c = f.client(0x071f1f00);
     seed(&f, &c);
-    let at = now();
+    let at = unix_now();
     for observed_at in [at - RETENTION, at + 60] {
         f.host.paired.write().unwrap().document["root"][FIELD][0]["observed_at"] =
             json!(observed_at);
@@ -469,7 +469,7 @@ fn explicit_policies_and_pyrowave_neither_inherit_nor_consume_probes() {
     assert!(!s.keyframe_loss_active());
     drop(guard);
     assert_eq!(
-        read(&f.host.paired.read().unwrap(), now())[0].remembered_sessions,
+        read(&f.host.paired.read().unwrap(), unix_now())[0].remembered_sessions,
         0
     );
 }
@@ -479,7 +479,7 @@ fn a_wireless_client_stream_the_controller_owns_leaves_remembered_routes_alone()
     let f = Fixture::new();
     let c = f.client(0x071f1f00);
     seed(&f, &c);
-    let before = read(&f.host.paired.read().unwrap(), now());
+    let before = read(&f.host.paired.read().unwrap(), unix_now());
     assert_eq!(before.len(), 1);
     let mut launch = f.launch(c.clone(), butterpollo_session::session::Role::Stream);
     launch.peer = "192.0.2.1".parse().unwrap();
@@ -499,7 +499,7 @@ fn a_wireless_client_stream_the_controller_owns_leaves_remembered_routes_alone()
     loss(&s);
     assert!(!s.keyframe_loss_active());
     drop(guard);
-    let after = read(&f.host.paired.read().unwrap(), now());
+    let after = read(&f.host.paired.read().unwrap(), unix_now());
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].remembered_sessions, 0);
     assert_eq!(after[0].observed_at, before[0].observed_at);
@@ -531,7 +531,7 @@ fn resetting_fences_existing_sessions_and_a_probe_cannot_erase_new_loss() {
     loss(&s);
     drop(guard);
     f.host
-        .finish_keyframe_loss(probe.token.take().unwrap(), None, true, now())
+        .finish_keyframe_loss(probe.token.take().unwrap(), None, true, unix_now())
         .unwrap();
     assert!(!f.host.keyframe_loss_routes().is_empty());
 }
@@ -561,7 +561,7 @@ fn simultaneous_route_saves_preserve_each_other_and_device_settings() {
         });
     });
     let saved = PairedState::load(&f.host.paired_path).unwrap();
-    assert_eq!(read(&saved, now()).len(), 8);
+    assert_eq!(read(&saved, unix_now()).len(), 8);
     assert_eq!(saved.clients[0].extra["custom"], "keep me");
 }
 

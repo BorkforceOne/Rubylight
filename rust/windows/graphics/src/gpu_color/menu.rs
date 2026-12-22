@@ -50,19 +50,14 @@ impl Menu {
         overlay.validate([values[2], values[3]])?;
         let started = std::time::Instant::now();
         let mut made = false;
-        // SAFETY: `gpu.device` is a live D3D11 device, `compile` gets NUL-terminated names, and
+        // SAFETY: `gpu.device` is a live D3D11 device, its shader's name is NUL-terminated, and
         // every descriptor outlives the call that reads it.
         unsafe {
             let compute = match self.compute.iter().find(|(e, _)| *e == compute_entry) {
                 Some((_, shader)) => shader.clone(),
                 None => {
-                    let mut shader = None;
-                    gpu.device.CreateComputeShader(
-                        &compile(compute_entry, b"cs_5_0\0")?,
-                        None,
-                        Some(&mut shader),
-                    )?;
-                    let shader = shader.context("no couch menu compute shader")?;
+                    // Kept with the device: Intel's driver can take seconds to translate it.
+                    let shader = gpu.shaders.compute(&gpu.device, compute_entry)?;
                     self.compute.push((compute_entry, shader.clone()));
                     made = true;
                     shader

@@ -50,3 +50,4 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [35-touch-preset-transfer.md](35-touch-preset-transfer.md) | Move saved Android touch presets by file or paired PC | Implemented, awaiting device verification |
 | [36-touch-gyro.md](36-touch-gyro.md) | Android gyro aiming for Look touch zones | Implemented, awaiting device verification |
 | [39-stream-advice.md](39-stream-advice.md) | Stream tips: one suggestion from a device's own streams | Implemented, awaiting device verification |
+| [41-hdr-picture.md](41-hdr-picture.md) | HDR for games that ask the graphics card instead of Windows | Implemented, awaiting device verification |

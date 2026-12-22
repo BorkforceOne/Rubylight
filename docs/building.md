@@ -166,7 +166,8 @@ side. Pure Python suites take none. A failure stops later checks by default;
 Every invocation writes a separate run folder, by default under
 `C:\src\butterpollo-release\unified\dev-check\<worktree>` (`-LogDir` chooses
 another), with one log per check and `summary.json` with the commit, worktree,
-selected paths, results and each stage's lock wait (`wait`). The Cargo stages build in a warm slot of the
+selected paths, results and each stage's lock wait (`wait`). Below each check
+the table names its steps of 10 seconds and more. The Cargo stages build in a warm slot of the
 target pool `C:\src\rl-target-pool` (`-Pool` chooses another; `-TargetDir` one folder instead). These are
 development results, not release approval; uncommitted changes may be included.
 
@@ -263,11 +264,23 @@ changes and verify the combined commit before pushing main.
 Pushes to `wip/**` branches run the host, Nightjar and tools workflows with
 main's path filters (docs-only pushes run nothing; only main saves the
 compiled-dependency caches), except the Mac ones: start those once per finished
-batch with `-Dispatch macos,ios`. Nightjar's workflows run once per commit: when
-main gets a commit that passed on a branch, it takes over the result. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
+batch with `-Dispatch macos,ios`. When main gets a commit that passed on a
+branch, it takes over the result: Nightjar's workflows as a whole, the host's
+tests, Clippy and console checks if all three passed in one run of that very
+commit. main always builds its own host package. The `checks` job says what the
+results rest on, links the earlier run, and fails for anything skipped, partial
+or from another commit; release candidates and releases need it. Every Monday
+main runs the host's tests afresh. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
 watches the runs of the branch's head on origin and prints the result;
 `-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
 push touched only docs, since GitHub filters each push by its own changes.
+
+GitHub keeps 10 GB of caches and drops the ones unused the longest first. After
+main's runs, [trim-caches.yml](../.github/workflows/trim-caches.yml) deletes
+large caches that a newer one of main has replaced and those of deleted
+branches, and warns when the rest is close to the limit. Before adding a cache,
+compare what it saves with its size: `python .github/scripts/trim_caches.py
+--dry-run` lists the total.
 
 `tools\remote-check.ps1 -Host laptop -Branch wip/<topic>` runs `tools\dev.ps1
 check -KeepGoing` for a pushed branch on the laptop and copies the run folder
@@ -287,7 +300,7 @@ it once per clone with `python tools/generated_docs.py install`; after a merge
 that touched their sources, run `python tools/generated_docs.py`. The dev check
 fails while one is stale.
 
-The dev and test profiles keep only line tables for the workspace crates (panics and backtraces still show file and line) and no debug info for dependencies, which keeps test target folders small (a cold test build of the core, Windows and host crates: 10 GB instead of 25). Set `CARGO_PROFILE_DEV_DEBUG=full` for a debugger session. Release builds keep their own profile. Two optional tools cut local build time further:
+The dev and test profiles keep only line tables for the workspace crates (panics and backtraces still show file and line) and no debug info for dependencies, which keeps test target folders small (a cold test build of the core, Windows and host crates: 10 GB instead of 25). Set `CARGO_PROFILE_DEV_DEBUG=full` for a debugger session. Release builds keep their own profile. Nightjar's dev profile aborts on a panic like its release, while tests unwind; `dev.py` and CI set `CARGO_PROFILE_DEV_PANIC=unwind` for its tests and Clippy, or Cargo would compile every dependency twice. Two optional tools cut local build time further:
 
 - **sccache** caches compiled crates across target folders and checkouts: `cargo install sccache --locked --no-default-features`, then set `RUSTC_WRAPPER=sccache`, `SCCACHE_DIR` (not under `%LOCALAPPDATA%` if it is virtualized) and `CARGO_INCREMENTAL=0`.
 - **lld** links the test binaries faster than GNU ld: install `mingw-w64-ucrt-x86_64-lld` in MSYS2 and set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Clink-arg=-fuse-ld=lld`. Not `RUSTFLAGS`: it would replace the display driver's `+crt-static`. Rust flags are part of every artifact's fingerprint and cache key, so set them the same way for every build or each change rebuilds everything.

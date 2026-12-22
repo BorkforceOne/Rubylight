@@ -59,6 +59,42 @@ fn disconnected_displays_restore_by_default_and_exclusive_layouts_cannot_be_reta
     }
 }
 
+/// A device whose connection was lost finds its display for a minute, whatever the layout. How
+/// long displays stay is the user's choice once they made one, and longer waits stay longer.
+#[test]
+fn a_lost_connection_keeps_the_display_for_a_minute_unless_a_delay_was_chosen() {
+    use std::time::Duration;
+    for (text, ordinary, exclusive) in [
+        ("", Some(60_000), Some(60_000)),
+        ("dd_config_revert_delay=", Some(60_000), Some(60_000)),
+        ("dd_config_revert_delay=3000", Some(3000), Some(3000)),
+        ("dd_config_revert_delay=0", Some(0), Some(0)),
+        ("dd_config_revert_delay=90000", Some(90_000), Some(90_000)),
+        (
+            "dd_disconnect_behavior=keep_while_paused",
+            Some(7_200_000),
+            Some(60_000),
+        ),
+        (
+            "dd_disconnect_behavior=keep_while_paused\ndd_paused_virtual_display_timeout_secs=0",
+            None,
+            Some(60_000),
+        ),
+    ] {
+        let config = super::Config::parse(text).unwrap();
+        assert_eq!(
+            config.display_lost_delay(false),
+            ordinary.map(Duration::from_millis),
+            "{text}"
+        );
+        assert_eq!(
+            config.display_lost_delay(true),
+            exclusive.map(Duration::from_millis),
+            "{text}"
+        );
+    }
+}
+
 /// The HDR request folds into Display HDR, one choice of four: Match the
 /// stream, Always on, Always off, Don't change HDR.
 #[test]

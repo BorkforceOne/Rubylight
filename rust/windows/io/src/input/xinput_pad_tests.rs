@@ -81,8 +81,164 @@ fn rumble_is_reported_once_per_change() {
     assert_eq!(off, Some((4, vec![0; 8])));
 }
 
+/// The four player numbers are the whole process's, and plain `cargo test` runs these at once.
+fn players_alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A pad without a driver, which writes down what it is sent.
+struct Recorded(Arc<Mutex<Vec<Submit>>>);
+impl Device for Recorded {
+    fn submit(&self, next: Submit) -> Result<()> {
+        self.0.lock().unwrap().push(next);
+        Ok(())
+    }
+    fn feedback(&self) -> Result<Feedback> {
+        Ok(Feedback::default())
+    }
+}
+
+/// A client whose pads start as `plug` says.
+fn client(
+    plug: impl Fn(u8, &AtomicBool) -> Result<Box<dyn Device>> + Send + Sync + 'static,
+) -> Client {
+    Client {
+        plug: Arc::new(move |player, _, cancelled: &AtomicBool| plug(player, cancelled)),
+        ..Client::open(None)
+    }
+}
+
+const SOON: Duration = Duration::from_secs(5);
+
+/// Polls as the gamepad thread does until the slot's pad runs.
+fn ready(client: &mut Client, slot: u32) {
+    let running = wait_until(Instant::now() + SOON, || {
+        client.feedback(slot).unwrap();
+        matches!(client.pads.get(&slot), Some(Place::Ready(_))).then_some(())
+    });
+    assert!(running.is_some(), "slot {slot} did not start");
+}
+
+#[test]
+fn a_pad_that_starts_slowly_holds_no_other_up_and_begins_with_the_newest_state() {
+    let _alone = players_alone();
+    let sent: [Arc<Mutex<Vec<Submit>>>; 2] = Default::default();
+    let go = Arc::new(AtomicBool::new(false));
+    let mut client = client({
+        let (sent, go) = (sent.clone(), go.clone());
+        move |player, _| {
+            wait_until(Instant::now() + 4 * SOON, || {
+                (player != 0 || go.load(Ordering::Acquire)).then_some(())
+            });
+            Ok(Box::new(Recorded(sent[usize::from(player)].clone())))
+        }
+    });
+    let asked = Instant::now();
+    client.plug(0).unwrap();
+    client.plug(1).unwrap();
+    ready(&mut client, 1);
+    client.submit(1, 0x1000, 0, 0, &[0; 4]).unwrap();
+    assert_eq!(
+        sent[1].lock().unwrap().last().unwrap().state.buttons,
+        0x1000
+    );
+    // The slow one takes its input and has nothing to say yet.
+    client.battery(0, 2, 50).unwrap();
+    client.submit(0, 0x2000, 9, 0, &[0; 4]).unwrap();
+    client.submit(0, 0x4000, 0, 7, &[1, 2, 3, 4]).unwrap();
+    assert_eq!(client.feedback(0).unwrap(), None);
+    assert!(sent[0].lock().unwrap().is_empty());
+    assert!(asked.elapsed() < 3 * SOON, "a slow start held the thread");
+
+    go.store(true, Ordering::Release);
+    ready(&mut client, 0);
+    let begins = Submit {
+        state: state(0x4000, 0, 7, &[1, 2, 3, 4]),
+        battery: battery(2, 50),
+    };
+    assert_eq!(*sent[0].lock().unwrap(), [begins]);
+}
+
+#[test]
+fn a_controller_that_leaves_while_its_pad_starts_frees_its_player() {
+    let _alone = players_alone();
+    let mut client = client(|_, cancelled| {
+        let left = wait_until(Instant::now() + 4 * SOON, || {
+            cancelled.load(Ordering::Acquire).then_some(())
+        });
+        assert!(left.is_some(), "nobody told the start to stop");
+        bail!("cancelled")
+    });
+    let asked = Instant::now();
+    for _ in 0..3 {
+        for slot in 0..u32::from(MAX_PADS) {
+            client.plug(slot).unwrap();
+        }
+    }
+    client.unplug(2);
+    assert!(client.feedback(2).is_err());
+    // All four numbers are taken but for the one just given back.
+    client.plug(2).unwrap();
+    assert!(asked.elapsed() < SOON);
+    assert!(client.failed.is_none(), "leaving is no failure");
+    // The next test finds four free numbers.
+    for slot in 0..u32::from(MAX_PADS) {
+        client.unplug(slot);
+    }
+    for thread in client.leaving.drain(..) {
+        assert!(thread.join().unwrap().is_err());
+    }
+}
+
+/// The pads ask again for a device that is gone, so a failed start has to look like one: after
+/// a sleep the driver may need longer than the first try.
+#[test]
+fn a_pad_that_did_not_start_is_asked_for_again_later() {
+    let _alone = players_alone();
+    let sent: Arc<Mutex<Vec<Submit>>> = Arc::default();
+    let works = Arc::new(AtomicBool::new(false));
+    let mut client = client({
+        let (sent, works) = (sent.clone(), works.clone());
+        move |_, _| {
+            if !works.load(Ordering::Acquire) {
+                bail!("Code 52");
+            }
+            Ok(Box::new(Recorded(sent.clone())))
+        }
+    });
+    client.plug(0).unwrap();
+    let error = wait_until(Instant::now() + SOON, || {
+        client.submit(0, 1, 0, 0, &[0; 4]).err()
+    })
+    .expect("the start fails");
+    let device = |error: &anyhow::Error| {
+        let windows = error.downcast_ref::<windows::core::Error>();
+        windows.map(windows::core::Error::code)
+    };
+    assert_eq!(device(&error), Some(ERROR_DEVICE_REMOVED.to_hresult()));
+    assert_eq!(error.to_string(), "Code 52");
+    // For a while it is neither started again nor a failure at every poll.
+    assert_eq!(client.plug(0).unwrap_err().to_string(), "Code 52");
+    assert_eq!(client.feedback(0).unwrap(), None);
+    let error = client.submit(0, 1, 0, 0, &[0; 4]).unwrap_err();
+    assert_eq!(device(&error), Some(ERROR_DEVICE_REMOVED.to_hresult()));
+
+    works.store(true, Ordering::Release);
+    let long_ago = Instant::now().checked_sub(2 * RETRY_AFTER);
+    client.failed.as_mut().unwrap().0 = long_ago.expect("Windows runs for a minute");
+    let error = client.feedback(0).unwrap_err();
+    assert_eq!(device(&error), Some(ERROR_DEVICE_REMOVED.to_hresult()));
+    client.plug(0).unwrap();
+    ready(&mut client, 0);
+    assert!(client.failed.is_none());
+}
+
 #[test]
 fn a_fifth_pad_is_refused_with_the_reason_until_one_leaves() {
+    let _alone = players_alone();
     let mut players: Vec<_> = (0..MAX_PADS)
         .map(|_| Player::reserve().expect("a free number"))
         .collect();
@@ -100,6 +256,7 @@ fn a_fifth_pad_is_refused_with_the_reason_until_one_leaves() {
 
 #[test]
 fn a_pad_that_would_not_start_is_not_tried_again_at_once() {
+    let _alone = players_alone();
     let mut client = Client::open(None);
     client.failed = Some((Instant::now(), "Code 52".into()));
     let asked = Instant::now();
@@ -116,7 +273,8 @@ fn requests_for_a_pad_that_is_not_there_fail() {
     assert!(client.submit(0, 0, 0, 0, &[0; 4]).is_err());
     assert!(client.battery(0, 2, 50).is_err());
     assert!(client.feedback(0).is_err());
-    assert!(client.unplug(0).is_err());
+    // It is as gone as its controller wants it.
+    client.unplug(0);
 }
 
 /// The pads create a controller again on Windows' "device removed", and open the whole driver

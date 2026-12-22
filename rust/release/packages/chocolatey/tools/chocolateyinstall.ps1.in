@@ -1,0 +1,50 @@
+$ErrorActionPreference = 'Stop'
+
+# Rubylight updates itself too: never put an older or the same version over it.
+$installed = Get-UninstallRegistryKey -SoftwareName 'Rubylight' | Select-Object -First 1
+$present = "$($installed.DisplayVersion)" -as [version]
+if ($present -and $present -ge [version]'@VERSION@' -and -not $env:ChocolateyForce) {
+  Write-Host "Rubylight $present is already installed."
+  return
+}
+
+$options = @{
+  SideBySide      = '--side-by-side'
+  ReplaceHost     = '--replace-host'
+  NoGamepadDriver = '--no-gamepad-driver'
+  NoDisplayDriver = '--no-display-driver'
+  UsbAudio        = '--usbip-driver'
+  WakeOnLan       = '--wake-on-lan'
+}
+$given = Get-PackageParameters
+$silentArgs = '--quiet --installed-by chocolatey'
+foreach ($name in $given.Keys) {
+  if ($options.ContainsKey($name)) {
+    $silentArgs += " $($options[$name])"
+  } elseif ($name -eq 'InstallDir') {
+    $silentArgs += " --install-dir `"$($given[$name])`""
+  } else {
+    throw "Unknown package parameter /$name."
+  }
+}
+
+$packageArgs = @{
+  packageName    = $env:ChocolateyPackageName
+  fileType       = 'exe'
+  softwareName   = 'Rubylight'
+  url64bit       = '@URL@'
+  checksum64     = '@SHA256@'
+  checksumType64 = 'sha256'
+  silentArgs     = $silentArgs
+  validExitCodes = @(0, 3010)
+}
+try {
+  Install-ChocolateyPackage @packageArgs
+} catch {
+  switch ($env:ChocolateyExitCode) {
+    '4' { Write-Warning 'Another streaming host is installed. Nothing was changed. Add --params "/SideBySide" to keep it or --params "/ReplaceHost" to replace it.' }
+    '5' { Write-Warning 'Rubylight is streaming. Nothing was changed. Try again after the stream.' }
+    '6' { Write-Warning 'Rubylight needs an AMD, NVIDIA or Intel graphics card with a video encoder and its driver.' }
+  }
+  throw
+}

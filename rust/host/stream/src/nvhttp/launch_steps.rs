@@ -657,7 +657,7 @@ pub(super) fn prepare_launch_display(
             Err(released) => drop(released),
         }
     }
-    crate::display_session::prepare_stream(h, launch, &stream, &config)
+    crate::display_session::prepare_stream(h, launch, &stream, &config, &|| h.launch_stopped())
 }
 pub(super) fn prepare_launch_app(
     h: &Shared,
@@ -787,6 +787,9 @@ pub(super) fn prepare_launch_app(
                 crate::game_files::FRAME_LIMIT_ARG.into(),
                 rate.rounded().to_string(),
             );
+        }
+        if let Some(app) = app {
+            crate::game_updates::note_at_start(h, app);
         }
         return timed("app start", || {
             crate::process::launch(

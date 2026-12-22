@@ -40,6 +40,7 @@ export function scopeLabel(path: string): string {
     '/api/apps/close': 'Quit the running game',
     '/api/apps/launch': 'Launch a game',
     '/api/apps/reorder': 'Reorder games',
+    '/api/apps/hdr-display': 'Choose the HDR display for a game',
     '/api/apps/purge_autosync': 'Remove synced games',
     '/api/clients/list': 'Paired devices',
     '/api/clients/update': 'Update a device',

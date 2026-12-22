@@ -204,6 +204,21 @@ mod tests {
             assert_eq!(converter.compute.as_raw(), made, "hdr {hdr}");
         }
         assert_eq!(gpu.shaders.0.lock().unwrap().len(), 1);
+        // Neither does a converter remade with the menu open ask for the menu's shader again.
+        for _ in 0..2 {
+            let mut menu = crate::gpu_color::menu::Menu::default();
+            menu.set(Some(&crate::overlay::Overlay::new(
+                1,
+                [0, 0],
+                [32, 32],
+                1,
+                vec![0; 32 * 32 * 4].into(),
+            )));
+            let mut values = [0; 20];
+            values[2..4].fill(128);
+            menu.prepare(&gpu, &values, [2, 2], b"yuv420_menu_cs\0")?;
+            assert_eq!(gpu.shaders.0.lock().unwrap().len(), 2);
+        }
         Ok(())
     }
 

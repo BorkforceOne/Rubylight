@@ -5,7 +5,7 @@
 
 use super::Encoder;
 use crate::{
-    capture::{Device, GpuImage, GpuPool, Pixel},
+    capture::{Device, GpuImage, GpuPool, Pixel, ahead},
     device_loss::DeviceLost,
 };
 use anyhow::{Context, Result};
@@ -39,12 +39,28 @@ impl Encoder {
         config: &Config,
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Rehearsed>> {
-        let gpu = Device::for_probe(
-            config.get("output_name", ""),
-            config.get("adapter_name", ""),
-            config.get("adapter_pnp_id", ""),
-            config.get("capture", "auto"),
-        )?;
+        let open = || {
+            Device::for_probe(
+                config.get("output_name", ""),
+                config.get("adapter_name", ""),
+                config.get("adapter_pnp_id", ""),
+                config.get("capture", "auto"),
+            )
+        };
+        Self::rehearse_with(open, stream, config, stop)
+    }
+
+    /// [`Self::rehearse`] on the device `open` makes. A launch that makes a display meanwhile
+    /// waits until it is gone ([`ahead`]).
+    fn rehearse_with(
+        open: impl FnOnce() -> Result<Device>,
+        stream: &Negotiated,
+        config: &Config,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Rehearsed>> {
+        // Before the device, so that it goes after it.
+        let _early = ahead::early();
+        let gpu = open()?;
         let device = gpu.device.clone();
         let result = Self::rehearse_on(gpu, stream, config, stop);
         match (DeviceLost::d3d11(&device), result) {
@@ -60,6 +76,9 @@ impl Encoder {
         config: &Config,
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Rehearsed>> {
+        if stop() {
+            return Ok(None);
+        }
         let (width, height) = (stream.width, stream.height);
         // Shareable like a capture's, or the encoder would convert on the graphics queue.
         let texture = GpuPool::shared()
@@ -98,5 +117,31 @@ impl Encoder {
             conversion: encoder.conversion_setup(),
             picture: done.then(|| encoding.elapsed()),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_display_waits_for_the_rehearsals_device() -> Result<()> {
+        let gone = || !ahead::wait_gone(Duration::ZERO, &|| false).gave_up;
+        let seen = std::cell::Cell::new(None);
+        // A launch arrives while the device exists.
+        let stop = || {
+            seen.set(Some(gone()));
+            true
+        };
+        let rehearsed = Encoder::rehearse_with(
+            Device::warp_for_test,
+            &Negotiated::default(),
+            &Config::default(),
+            &stop,
+        )?;
+        assert!(rehearsed.is_none());
+        assert_eq!(seen.get(), Some(false));
+        assert!(gone());
+        Ok(())
     }
 }

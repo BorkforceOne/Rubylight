@@ -6,6 +6,8 @@ use std::time::Instant;
 
 #[path = "color_contract_tests.rs"]
 mod color_contract;
+#[path = "tests/composed_hdr10_tests.rs"]
+mod composed_hdr10;
 #[path = "downscale_tests.rs"]
 mod downscale;
 #[path = "tests/hdr_hlg_tests.rs"]
