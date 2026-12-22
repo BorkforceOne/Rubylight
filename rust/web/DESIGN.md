@@ -69,7 +69,7 @@ Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. W
 | `devices/DisplayTopologyCanvas` | The displays drawn to scale where Windows puts them, movable where the page allows it, with a list that says the same in words. |
 | `settings/Essentials` | What people come to Settings for. The other tabs hold the rest. |
 | `QuickSwitcher` | Ctrl+K: pages, actions, games, devices, settings. What it lists is `lib/quick-switch-70.ts`. |
-| `styles/media-plane.css` | On a page's `<main>`, points the theme tokens at the media palette (`/play`, `/guest`). No blur over a playing video: it costs frames on the device that decodes. |
+| `styles/media-plane.css` | On a page's `<main>`, points the theme tokens at the media palette (`/play`, `/guest`). No blur over a playing video: it costs frames on the device that decodes. [Players.browser.cjs](Players.browser.cjs) checks both pages in a browser. |
 
 ## Behaviour
 
