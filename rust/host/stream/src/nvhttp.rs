@@ -285,6 +285,10 @@ pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Re
             None => CLIENT_NOT_PAIRED,
         });
     };
+    // An invited device's time ends here, not at the sweep that unpairs it later.
+    if crate::invites::invited_expired(c) {
+        bail!(CLIENT_NOT_PAIRED);
+    }
     if !c.allows(permission) {
         let permission = match permission {
             0x0100_0000 => "List apps",

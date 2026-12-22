@@ -347,6 +347,56 @@ async fn a_pairing_link_never_gives_more_than_it_offered_when_it_was_shown() {
 }
 
 #[tokio::test]
+async fn a_pairing_link_still_works_after_another_device_paired_and_gives_what_it_would_now() {
+    use butterpollo_session::state::{
+        FIRST_DEVICE_PERMISSION, LATER_DEVICE_PERMISSION, PLAY_DEVICE_PERMISSION,
+    };
+    let f = Fixture::new();
+    let peer = "127.0.0.1".parse().unwrap();
+    let show = |pin: &str, permission: Option<u32>| {
+        let offer = f.host.paired.read().unwrap().offer(permission);
+        let mut otp = f.host.otp.lock().unwrap();
+        otp.show_qr(permission, offer, Duration::from_secs(60), || OneTimePin {
+            permission,
+            offer,
+            ..one_time_pin(pin, "qr phrase", None)
+        });
+    };
+    let live = || {
+        let otp = f.host.otp.lock().unwrap();
+        let codes = otp.earlier.iter().chain(&otp.qr);
+        codes.map(|code| code.pin.clone()).collect::<Vec<_>>()
+    };
+
+    // A link is sent while no device is paired. A TV pairs by PIN, and the console asks for its
+    // code again with the same choice: the link offered more, but gives the same as that code now.
+    show("1111", Some(PLAY_DEVICE_PERMISSION));
+    f.client(FIRST_DEVICE_PERMISSION);
+    show("2222", Some(PLAY_DEVICE_PERMISSION));
+    assert_eq!(live(), ["1111", "2222"]);
+    let friend = test_client_identity();
+    let request = device_request(&friend, "friend", Some(("1111", "qr phrase")));
+    do_pair(f.host.clone(), &request, peer).await.unwrap();
+    finish_pairing(&f, &friend, "friend", "1111").await.unwrap();
+    assert_eq!(permission_of(&f, "friend"), PLAY_DEVICE_PERMISSION);
+    let paired = f.host.paired.read().unwrap().clients.clone();
+    assert!(
+        paired
+            .iter()
+            .all(|c| c.name != "friend" || !c.may_approve_pairing())
+    );
+
+    // Choosing less still withdraws a code for more, also one made without a choice, whose device
+    // could approve others.
+    show("3333", Some(LATER_DEVICE_PERMISSION));
+    assert_eq!(live(), ["3333"]);
+    f.host.otp.lock().unwrap().qr = None;
+    show("4444", None);
+    show("5555", Some(LATER_DEVICE_PERMISSION));
+    assert_eq!(live(), ["5555"]);
+}
+
+#[tokio::test]
 async fn a_replayed_pairing_link_with_no_live_code_is_refused_with_400() {
     let f = Fixture::new();
     let scanned = test_client_identity();

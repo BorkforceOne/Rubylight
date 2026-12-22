@@ -458,7 +458,15 @@ fn metadata(
         "host_name": butterpollo_stream::network::host_name(&config),
         "pc_address": pc_address,
         "pc_addresses": addresses,
-        "paired_devices": shared.paired.read().unwrap().clients.len(),
+        // Without the console's own stream page: the next device is still the first after it.
+        "paired_devices": shared
+            .paired
+            .read()
+            .unwrap()
+            .clients
+            .iter()
+            .filter(|client| client.console().is_none())
+            .count(),
         "enable_pairing": config.boolean("enable_pairing", true),
         "qr_pairing": true,
         "warnings": butterpollo_stream::host_warnings::visible(&shared.directory, &shared.warnings),
