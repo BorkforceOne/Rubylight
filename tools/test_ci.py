@@ -591,6 +591,46 @@ class Watch(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn('failure', out)
 
+    def dispatch_macs(self, lint, *argv, others=()):
+        """--dispatch macos,ios where Nightjar Android's desktop-lint ended as `lint` (a list: one answer per look)."""
+        answers = list(lint) if isinstance(lint, list) else [lint]
+        android = [] if lint is None else [('Nightjar Android', 'in_progress', '', 'push')]
+        macs = [(name, 'completed', 'success', 'workflow_dispatch') for name in ('Nightjar macOS', 'Nightjar iOS', *others)]
+        calls = []
+
+        def gh(*args, check=True):
+            calls.append(args)
+            if args[:2] == ('run', 'list'):
+                started = any(call[0] == 'workflow' and 'macos' in call[2] for call in calls)
+                return self.runs(*android, *(macs if started else ()))
+            if args[:2] == ('run', 'view'):
+                answer = answers.pop(0) if len(answers) > 1 else answers[0]
+                return json.dumps(dict(jobs=[dict(name='desktop', conclusion='failure'), dict(name='desktop-lint', conclusion=answer)]))
+            return ''
+        out = io.StringIO()
+        with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
+                mock.patch.object(ci.time, 'sleep'), contextlib.redirect_stdout(out):
+            code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--dispatch', 'macos,ios', *argv])
+        return code, out.getvalue(), [call[2] for call in calls if call[0] == 'workflow']
+
+    def test_the_macs_start_only_once_linux_has_compiled_the_commit(self):
+        both = ['nightjar-macos.yml', 'nightjar-ios.yml']
+        self.assertEqual(self.dispatch_macs(['', '', 'success'])[::2], (0, both))
+        for lint, argv, code, said in (('failure', (), 1, 'did not pass'), (None, (), 2, 'Add android'),
+                                       ('', ('--no-wait',), 3, 'still running'), ('', ('--timeout', '0'), 3, 'still running')):
+            with self.subTest(lint=lint, argv=argv):
+                got, out, started = self.dispatch_macs(lint, *argv)
+                self.assertEqual((got, started), (code, []), out)
+                self.assertIn(said, out)
+        self.assertEqual(self.dispatch_macs('failure', '--anyway')[2], both)
+        self.assertEqual(json.loads(self.dispatch_macs('failure', '--json')[1])['status'], 'not_compiled')
+
+    def test_the_job_the_macs_wait_for_exists(self):
+        workflow, job = ci.COMPILES
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows' / ci.WORKFLOWS[workflow]).read_text(encoding='utf-8'))['jobs']
+        self.assertIn(job, jobs)
+        self.assertNotIn('name', jobs[job])
+
     def test_an_expected_workflow_that_did_not_run_is_no_pass(self):
         with mock.patch.object(ci, 'branch_files', return_value=['rust/core/session/src/lib.rs', 'tools/dev.py']):
             code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))])
