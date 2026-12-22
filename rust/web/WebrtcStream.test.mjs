@@ -1039,7 +1039,7 @@ test('all three stream pages wire createSurfaceInput, pointer lock, cursor suppr
   const guestSrc = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
   assert.match(guestSrc, /\{#if typing && canPointerLock\}/, 'Guest.svelte gates Lock mouse button on typing permission');
   assert.match(guestSrc, /canLock:\s*\(\)\s*=>\s*typing/, 'Guest.svelte guards togglePointerLock on typing');
-  assert.match(guestSrc, /overlayCursor && phase === 'streaming' && !pointerLocked/, 'Guest.svelte suppresses overlay cursor while locked');
+  assert.match(guestSrc, /overlayCursor && phase === 'streaming' && \(pointerLocked \|\|/, 'Guest.svelte draws the PC cursor while locked, where the browser shows none (#250)');
   assert.match(guestSrc, /function stagePointerMove[\s\S]*?if \(pointerLocked\) return;/, 'Guest.svelte keeps floating bar hidden while locked');
   const stoppedBody = guestSrc.slice(guestSrc.indexOf('function stopped()'), guestSrc.indexOf('function over('));
   assert.match(stoppedBody, /exitPointerLock\(\);/, 'Guest.svelte exits pointer lock on stop/leave');
