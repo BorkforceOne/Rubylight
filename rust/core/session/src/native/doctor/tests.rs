@@ -179,6 +179,7 @@ fn without_a_stream_nothing_is_offered() {
             live_keepawake_ms: 0,
             encoder: None,
             stages: None,
+            problems: Vec::new(),
         },
         &trials,
     );

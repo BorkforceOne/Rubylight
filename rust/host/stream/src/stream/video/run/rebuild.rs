@@ -290,18 +290,19 @@ pub(super) fn follow_rtx_hdr(
         return;
     };
     let generation = prepared.next_live_hdr_gen();
-    let display = Arc::clone(prepared);
+    // Not `display`: in a tracing macro that names tracing's own function.
+    let ready = Arc::clone(prepared);
     let client = s.launch.client.name.clone();
     let spawned = std::thread::Builder::new()
         .name("switch-display-hdr".into())
         .spawn(move || {
             let switched = butterpollo_win_io::input::on_input_desktop(|| {
-                display.switch_hdr_live(generation, requested)
+                ready.switch_hdr_live(generation, requested)
             });
             match switched {
                 Ok(Some(true) | None) => {}
-                Ok(Some(false)) => tracing::warn!(client = %client, output = %display.output(), ?requested, "RTX HDR was switched, but the display keeps its HDR state"),
-                Err(error) => tracing::warn!(client = %client, output = %display.output(), ?requested, error = %format!("{error:#}"), "the display could not follow RTX HDR"),
+                Ok(Some(false)) => tracing::warn!(client = %client, output = %ready.output(), ?requested, "RTX HDR was switched, but the display keeps its HDR state"),
+                Err(error) => tracing::warn!(client = %client, output = %ready.output(), ?requested, error = %format!("{error:#}"), "the display could not follow RTX HDR"),
             }
         });
     if let Err(error) = spawned {
