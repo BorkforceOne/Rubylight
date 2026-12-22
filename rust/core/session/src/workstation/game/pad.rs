@@ -45,6 +45,9 @@ pub trait PrivatePad: Send {
 /// Makes the pad. It must be set up for its session before any program can
 /// see it, and there is no version of it that every session can read.
 pub trait Maker: Send {
+    fn available(&self) -> Result<(), Refusal> {
+        Ok(())
+    }
     fn plug(&mut self, session: u32) -> Result<Box<dyn PrivatePad>, Refusal>;
 }
 
@@ -63,6 +66,9 @@ pub trait Witness: Send {
 pub struct NoMaker;
 
 impl Maker for NoMaker {
+    fn available(&self) -> Result<(), Refusal> {
+        Err(Refusal::NoPrivatePad)
+    }
     fn plug(&mut self, _: u32) -> Result<Box<dyn PrivatePad>, Refusal> {
         Err(Refusal::NoPrivatePad)
     }
@@ -229,6 +235,10 @@ fn random() -> State {
 }
 
 impl<M: Maker, W: Witness> Pads for Seat<M, W> {
+    fn available(&self) -> Result<(), Refusal> {
+        self.maker.available()
+    }
+
     fn plug(&mut self, at: Stage) -> Result<(), Refusal> {
         // One at a time, and the old one goes first.
         self.unplug();

@@ -109,6 +109,10 @@ pub trait Sound {
 
 /// One pad that only the game's Windows session can read.
 pub trait Pads {
+    /// Whether this PC can make such a pad at all. Opens nothing.
+    fn available(&self) -> Result<(), Refusal> {
+        Ok(())
+    }
     fn plug(&mut self, at: Stage) -> Result<(), Refusal>;
     /// Prove that the session reads this pad and no other controller.
     fn prove(&mut self, at: Stage) -> Result<Lease, Refusal>;
@@ -293,7 +297,7 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
     /// Whether this launch could begin now. Opens and changes nothing.
     pub fn check(&self, want: &Want) -> Result<(), Refusal> {
         match &self.state {
-            State::Idle => Ok(()),
+            State::Idle => self.pads.available(),
             State::Closing { .. } => Err(Refusal::Closing),
             State::Open(play) if play.want.device != want.device => Err(Refusal::OtherPlayer),
             State::Open(play) if play.want.app != want.app => Err(Refusal::OtherGame),
@@ -515,13 +519,13 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
             Game::Lost => return Some(End::SessionLost),
             Game::Running => {}
         }
+        if proof.is_some_and(|proof| !self.desk.current(proof.picture)) {
+            return Some(End::SessionLost);
+        }
         if !self.sound.current(sound) {
             return Some(End::SoundLost);
         }
         let proof = proof?;
-        if !self.desk.current(proof.picture) {
-            return Some(End::SessionLost);
-        }
         (!self.pads.current(proof.pad)).then_some(End::ControllersChanged)
     }
 

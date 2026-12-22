@@ -15,6 +15,7 @@ use butterpollo_session::{
     state::{App, Client, LAUNCH_APPS, device_uuid},
     workstation::game::{
         Game,
+        desk::Reel,
         fit::Entry,
         pad::Port,
         play::{Desk, Gate, Pads, Pass, Plays, Sound, Stage, Status, Want},
@@ -57,14 +58,6 @@ pub trait Screen: Desk + Send {
         session: &Arc<Session>,
         pass: Pass,
     ) -> Result<Box<dyn Reel>, Refusal>;
-}
-
-/// One stream's encrypted packets, each checked by the worker again. An
-/// error ends the stream; the state machine finds out why.
-pub trait Reel {
-    fn due(&self) -> Option<Instant>;
-    fn picture(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal>;
-    fn sound(&mut self, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal>;
 }
 
 /// Reads the game's files, as the signed-in user and never as SYSTEM.

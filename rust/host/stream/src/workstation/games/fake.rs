@@ -2,10 +2,11 @@
 //! that launch, carry and end one.
 
 use super::{
-    adapter::{Order, Reel, Screen},
+    adapter::{Order, Screen},
     *,
 };
 use butterpollo_session::workstation::game::{
+    desk::Reel,
     pad::{Maker, PrivatePad, Rumble, Seat, State, Witness},
     play::{Desk, Game as Running, Lease, Pass, Plays, Sound, Stage, Want},
 };

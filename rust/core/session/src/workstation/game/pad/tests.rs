@@ -219,6 +219,7 @@ fn rumble_goes_only_to_the_stream_that_plays() {
 fn a_version_without_private_pads_refuses_before_anything_is_plugged() {
     let world = World::default();
     let mut seat = Seat::new(NoMaker, world.clone());
+    assert_eq!(seat.available(), Err(Refusal::NoPrivatePad));
     assert_eq!(seat.plug(AT), Err(Refusal::NoPrivatePad));
     assert!(!seat.port().set(State::default()));
     assert!(world.pc().history.is_empty());
