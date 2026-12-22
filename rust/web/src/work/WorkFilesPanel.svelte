@@ -238,9 +238,9 @@
       <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
     {:else}
       <div class="shares">
-        <div class="tabs" role="tablist" aria-label="Shared folders">
+        <div class="folders" role="group" aria-label="Choose a folder">
           {#each sharedFolders as folder (folder.id)}
-            <button type="button" role="tab" aria-selected={activeShare?.id === folder.id} onclick={() => onselectshare(folder.id)}>
+            <button type="button" class="share" aria-pressed={activeShare?.id === folder.id} onclick={() => onselectshare(folder.id)}>
               {folder.name}
               {#if folder.readOnly}<span class="fact">Read-only</span>{/if}
             </button>
@@ -368,7 +368,7 @@
     justify-content: space-between;
     margin-inline-end: calc(var(--space-3) * -1);
   }
-  .tabs {
+  .folders {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
@@ -376,7 +376,7 @@
     /* The words line up with the heading, not the chosen folder's fill. */
     margin-inline-start: calc(var(--space-3) * -1);
   }
-  [role='tab'] {
+  .share {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
@@ -392,15 +392,15 @@
     text-align: start;
     cursor: pointer;
   }
-  [role='tab']:hover {
+  .share:hover {
     background: var(--sunken);
     color: var(--ink);
   }
-  [role='tab'][aria-selected='true'] {
+  .share[aria-pressed='true'] {
     background: var(--control);
     color: var(--ink);
   }
-  [role='tab'] .fact {
+  .share .fact {
     font-weight: var(--weight-regular);
   }
   .path {
@@ -475,7 +475,7 @@
     transition: width var(--duration-fast) var(--ease-standard);
   }
   @media (forced-colors: active) {
-    [role='tab'][aria-selected='true'] {
+    .share[aria-pressed='true'] {
       outline: 2px solid Highlight;
     }
     .track > div {

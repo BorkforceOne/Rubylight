@@ -1360,6 +1360,10 @@ test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted
   assert.match(filesHtml, /Projects/);
   assert.match(filesHtml, /Archive/);
   assert.match(filesHtml, /Read-only/);
+  assert.match(filesHtml, /role="group" aria-label="Choose a folder"/);
+  assert.match(filesHtml, /aria-pressed="true"[^>]*>\s*Projects/);
+  assert.match(filesHtml, /aria-pressed="false"[^>]*>\s*Archive/);
+  assert.doesNotMatch(filesHtml, /role="tab/);
   assert.match(filesHtml, /summary\.pdf/);
   assert.match(filesHtml, /Download/);
   assert.match(filesHtml, /Drop files here to put them in Projects/);

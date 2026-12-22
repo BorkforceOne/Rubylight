@@ -631,7 +631,10 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
   await filesDrawer.getByText(/^Saved on the workstation · /).waitFor();
   assert.equal(await page.locator('.live-notice').count(), 0, 'the open panel says it, not a notice too');
 
-  await filesDrawer.getByRole('tab', { name: /Reports/ }).click();
+  const folders = filesDrawer.getByRole('group', { name: 'Choose a folder' });
+  await folders.getByRole('button', { name: 'Projects', pressed: true }).waitFor();
+  await folders.getByRole('button', { name: /Reports/, pressed: false }).click();
+  await folders.getByRole('button', { name: /Reports/, pressed: true }).waitFor();
   await filesDrawer.getByText(/Reports is read-only/i).waitFor();
 
   // H6: Open End workstation confirmation dialog, then revoke -> dialog & notice MUST clear immediately!
