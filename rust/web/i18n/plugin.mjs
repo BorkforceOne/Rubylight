@@ -15,7 +15,7 @@ const ROOT = SRC.replaceAll('\\', '/');
 const STREAM = /^host\/(webrtc\/|stream\/src\/(nvhttp\/launch|process|process\/launch)\.rs$)/;
 
 /** Why a game stayed closed, for who starts one in the browser. */
-const LAUNCH = /^core\/session\/src\/(steam\/accounts\/switch|workstation\/game\/refusal)\.rs$/;
+const LAUNCH = /^core\/session\/src\/(nucleus\/mode|steam\/accounts\/switch|workstation\/game\/refusal)\.rs$/;
 
 /** The host's messages a page can get, by where they are written. */
 const HOST = {
