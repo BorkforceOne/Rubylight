@@ -5,7 +5,7 @@ use crate::test_support::value;
 use butterpollo_stream::state::test_support::Fixture;
 use std::time::{Duration, Instant};
 
-async fn log_in(f: &Fixture) -> Value {
+pub(super) async fn log_in(f: &Fixture) -> Value {
     let response = console_request(
         f,
         "POST",

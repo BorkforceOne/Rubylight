@@ -1212,6 +1212,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Hardware metrics: Hardware metrics | `hardware_metrics` | `true` | Allow streaming clients to display this PC's CPU and GPU load, temperatures, and power in their overlay. |
 | Hardware metrics: Metrics update interval | `hardware_metrics_interval` | `1000` ms | Minimum interval between hardware metric updates, from 500 to 10000 ms. |
 | Hardware metrics: Metrics filter | `hardware_metrics_selection` | none | Limit which hardware sensors are sent. Leave empty to send all supported metrics. |
+| Stream tips: Stream tips | `stream_tips` | `true` | After a few streams with lost pictures, the start page suggests a lower bitrate for that device. Nothing changes unless you choose it. |
 | Webhooks: Webhooks | `webhooks` | `[]` | URLs notified when devices pair, apps start or stop, and streams begin or end. |
 
 ### Picture

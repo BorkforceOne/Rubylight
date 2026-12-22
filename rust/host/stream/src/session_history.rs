@@ -252,7 +252,7 @@ impl Host {
     /// Writes the history entry of a stream that just ended; `reason` is one of
     /// the `session_history::REASON_*` values. Input-only and remote-monitor
     /// sessions are not history: only streams carry the statistics.
-    pub fn record_session(&self, session: &Session, reason: &str) {
+    pub fn record_session(self: &Arc<Self>, session: &Session, reason: &str) {
         if session.launch.role != Role::Stream {
             return;
         }
@@ -269,8 +269,9 @@ impl Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&session.launch.id);
-        self.session_history
-            .push(entry(session, reason, app, samples.as_ref()));
+        let entry = entry(session, reason, app, samples.as_ref());
+        crate::stream_tips::ended(self, session, &entry);
+        self.session_history.push(entry);
     }
 
     /// Writes the entry of a stream the previous host stopped during: its journal

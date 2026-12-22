@@ -695,6 +695,7 @@ impl Host {
         );
         let session = crate::session_control::Control::new(&directory);
         let session_history = crate::session_history::History::load(&directory);
+        let stream_tips = crate::stream_tips::StreamTips::load(&directory, config.stream_tips());
         let hub = crate::hub_store::HubStore::load(&directory, &warnings);
         let work_access = butterpollo_session::workstation::access::AccessStore::new(&directory);
         if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
@@ -826,6 +827,7 @@ impl Host {
             dvr: Default::default(),
             session: Mutex::new(session),
             session_history,
+            stream_tips,
             hub,
             work_access,
             workspaces: Default::default(),
