@@ -331,7 +331,9 @@
       width: 100%;
     }
     .agent-btn {
-      flex: 1;
+      flex: 1 1 auto;
+      padding-inline: var(--space-2);
+      white-space: nowrap;
     }
   }
 </style>

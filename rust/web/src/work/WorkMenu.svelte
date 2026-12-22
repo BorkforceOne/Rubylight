@@ -46,7 +46,7 @@
 <div {id} class="menu" role="region" aria-label="More controls">
   {#if compact && controller && (display || (bar.presentations?.length ?? 0) > 0)}
     <div class="group">
-      <div class="fields"><WorkWhat {...bar} wide /></div>
+      <div class="fields"><WorkWhat {...bar} wide onswitchpresentation={(next) => onpick(() => bar.onswitchpresentation(next))} /></div>
       {#if display && bar.ontoggledisplay}
         {@render row('monitor', 'Display', bar.ontoggledisplay, {
           fact: `${display.width}×${display.height}${display.scalePercent ? ` · ${display.scalePercent}%` : ''}`,

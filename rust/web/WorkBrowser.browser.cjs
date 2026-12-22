@@ -1008,7 +1008,9 @@ test('M7: 768x1024 and 390x844 keep Release input & Disconnect on-screen without
       await moreRegion.getByRole('button', { name: /People/ }).waitFor();
       await moreRegion.getByRole('button', { name: /Diagnostics/ }).waitFor();
       await moreRegion.getByRole('button', { name: /Display/ }).waitFor();
-      await moreBtn.click();
+      // Picking what to show closes the menu, so a question about it stands alone.
+      await moreRegion.getByLabel('What to show').selectOption('app-1');
+      await moreRegion.waitFor({ state: 'detached' });
 
       // Open Clipboard drawer and trigger BOTH a live notice toast AND Copy image / Save buttons!
       await toolbar.getByRole('button', { name: /Clipboard/ }).click();

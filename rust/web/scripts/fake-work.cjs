@@ -5,9 +5,9 @@
 //
 // SHOT_DESKTOP takes one state or several with commas, each its own picture (work-<state>):
 //   signin, short-code, denied, approving, connecting   before the desktop
-//   live, bare (the bar gone), viewer, menu, choose (what to show)
+//   live, bare (the bar gone), viewer, menu
 //   people, clipboard, files, files-upload, files-none, display, diagnostics   one open panel
-//   share, restart, end   a question before it happens
+//   choose (the whole desktop instead of shared apps), share (the same while others watch), restart, end   a question first
 //   lost (reconnecting), blocked (the browser holds picture and sound back), notice
 //   agent, agent-feed, agent-paused, agent-asks, agent-stopped
 //   disconnected, revoked, expired, ended, unconfirmed, check   after the desktop
@@ -209,6 +209,14 @@ function install({ stress = '' }) {
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
+  /** Asks for the whole desktop instead of the shared apps. */
+  async function showDesktop() {
+    const find = () => [...document.querySelectorAll('select')].find(s => shown(s) && [...s.options].some(o => o.value === 'desktop'));
+    if (!find()) await press('More');
+    const select = await until(find);
+    select.value = 'desktop';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
   async function run() {
     await until(() => document.querySelector('form'));
     await new Promise(done => later(done, 60));
@@ -258,13 +266,8 @@ function install({ stress = '' }) {
       end: () => open('End'),
       ended: async () => { await open('End'); await until(() => document.querySelector('dialog[open]')); [...document.querySelectorAll('dialog[open] button')].at(-1).click(); },
       unconfirmed: async () => { await open('End'); await until(() => document.querySelector('dialog[open]')); [...document.querySelectorAll('dialog[open] button')].at(-1).click(); later(() => window.__shotSocket.close(), 60); },
-      share: async () => {
-        const find = () => [...document.querySelectorAll('select')].find(s => shown(s) && [...s.options].some(o => o.value === 'desktop'));
-        if (!find()) await press('More');
-        const select = await until(find);
-        select.value = 'desktop';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      },
+      choose: showDesktop,
+      share: showDesktop,
       lost: () => { const peer = window.__shotPeer; peer.iceConnectionState = 'disconnected'; peer.oniceconnectionstatechange?.(); },
       notice: () => tell({ type: 'clipboard-text', text: 'x' }),
       disconnected: () => press('Disconnect'),
