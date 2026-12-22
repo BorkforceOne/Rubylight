@@ -36,13 +36,19 @@
 <style>
   .banner {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, 19rem) auto;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 24rem) auto;
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-lg);
-    background: var(--accent-soft);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow-raised);
     overflow-wrap: anywhere;
+  }
+  /* Someone is waiting: the mark is ruby, the words and the surface stay calm. */
+  .banner > :global(svg) {
+    flex: none;
+    color: var(--accent-text);
   }
   .text {
     display: grid;
@@ -66,7 +72,7 @@
     text-decoration: none;
   }
   .review:hover { text-decoration: underline; }
-  @media (max-width: 1080px) {
+  @media (max-width: 1240px) {
     .banner { grid-template-columns: auto minmax(0, 1fr) auto; }
     .text { grid-column: 2 / -1; }
     .banner :global(.entry) { grid-column: 2; }

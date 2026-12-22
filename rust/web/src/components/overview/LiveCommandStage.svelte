@@ -8,7 +8,7 @@
   import StreamCard from './StreamCard.svelte';
   import SuspendButton from '../session/SuspendButton.svelte';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageTitle, traces, worstHealth } from './studio-telemetry';
+  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageFacts, stageTitle, traces, worstHealth } from './studio-telemetry';
   import { api, type App, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionStatus, type StreamSession, type StutterStageId } from '../../lib/api';
   import { copyText } from '../../lib/clipboard';
   import { confirm, failed } from '../../lib/feedback.svelte';
@@ -46,7 +46,9 @@
   const detailsId = $props.id();
   let detailsOpen = $state(false);
   const readings = $derived(single && detailsOpen ? traces(lead) : []);
-  const pills = $derived(specPills(lead));
+  const facts = $derived(stageFacts(lead));
+  /** Colour format, encoder and capture: what the line under the name leaves to the details. */
+  const rest = $derived(specPills(lead).slice(facts.length));
   const title = $derived(single && detailsOpen ? stageTitle(streams, game?.name ?? null) : '');
   const appName = $derived(status?.app?.name || status?.appName || game?.name || 'the game');
   const presentToSent = $derived(single && detailsOpen && measured && lead.performance.stages && lead.performance.stages.frames > 0 ? lead.performance.stages.present_to_sent : null);
@@ -137,7 +139,7 @@
         {#if network}
           <span class="figure" title={network.label}><span class="visually-hidden">{network.label} </span><b class="num">{network.now}</b> {network.unit}</span>
         {:else}
-          <span class="figure" title="Host frame time"><span class="visually-hidden">Host frame time </span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span>
+          <span class="figure" title="Host processing"><span class="visually-hidden">Host processing </span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span>
         {/if}
       {:else}
         <span>Still picture</span>
@@ -157,12 +159,12 @@
       <strong>{device}</strong>{#if otherCount} and {otherCount} more{/if}
     </p>
     <h2>{name}</h2>
-    <p class="format">{pills.join(' · ')}</p>
+    <p class="format">{facts.join(' · ')}</p>
     {#if stale}
       <p class="old" role="status">Waiting for this PC. These figures are a few seconds old.</p>
     {:else if health?.level === 'action'}
       <p class="notice danger" role="status">
-        {health.cause} <a href="/troubleshoot" use:link>Troubleshoot</a>
+        {health.cause} <a href="/help" use:link>Get help</a>
       </p>
     {/if}
     {#if single || status?.appRunning}
@@ -178,17 +180,16 @@
       </div>
     {/if}
   </ArtStage>
-  <PrivacyCurtainControl {curtain} {onchange} />
-
   {#if single && detailsOpen}
     <div class="drawer" id={detailsId} role="region" aria-label="Stream details">
       <div class="spec">
         <div>
           <h3>{title}</h3>
+          {#if rest.length}<p class="format">{rest.join(' · ')}</p>{/if}
           <p>
             {#if lead.uptime_seconds}Connected for <span class="num">{duration(lead.uptime_seconds)}</span>.{/if}
             {#if !stale && health && health.level !== 'action'}
-              {health.cause}{#if health.level === 'attention'} <a href="/troubleshoot" use:link>Troubleshoot</a>{/if}
+              {health.cause}{#if health.level === 'attention'} <a href="/help" use:link>Get help</a>{/if}
             {/if}
           </p>
         </div>
@@ -207,7 +208,7 @@
           </dd>
         </div>
         <div>
-          <dt>Encoding (p95)</dt>
+          <dt>Encoding (95% below)</dt>
           <dd class="value num">{timing(single.performance.encode_p95_ms)}</dd>
           <dd class="sub">Average <span class="num">{timing(single.performance.encode_mean_ms)}</span></dd>
         </div>
@@ -264,6 +265,9 @@
       </div>
     </div>
   {/if}
+
+  <!-- After the details, which belong right under the figures that open them. -->
+  <PrivacyCurtainControl {curtain} {onchange} />
 </section>
 
 <style>
@@ -289,6 +293,7 @@
   .format {
     color: var(--ink-2);
     font-variant-numeric: tabular-nums;
+    text-wrap: pretty;
   }
   .deck {
     display: flex;
@@ -359,6 +364,11 @@
   }
   .spec > div { flex: 1 1 16rem; }
   .spec p { margin-block-start: var(--space-1); color: var(--muted); }
+  /* The button sits on the title's line, its words ending at the surface's inset. */
+  .spec > :global(.button) {
+    margin-block: calc(-1 * (var(--space-2) + 3px));
+    margin-inline-end: calc(-1 * (var(--space-3) + 3px));
+  }
   .rows .spec { align-items: center; }
   .metrics {
     display: grid;

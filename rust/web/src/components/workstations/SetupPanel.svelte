@@ -12,6 +12,7 @@
   import Toggle from '../Toggle.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
+    isOptionalWorkstationCheck,
     DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORK_PORT,
@@ -285,7 +286,7 @@
     if (setupState === 'needs_sign_out') {
       return {
         tone: 'warn' as const,
-        title: 'Sign out and back in to activate child sessions',
+        title: 'Sign out and back in to finish setup',
         body:
           setupMessage ||
           'Windows child sessions are now enabled. Save open work on this PC, sign out of Windows, and sign back in.',
@@ -606,6 +607,7 @@
                 <li>
                   <WorkCheck
                     {check}
+                    optional={setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })}
                     {stale}
                     primary={check.state === 'blocked'}
                     disabled={locked}
@@ -674,21 +676,21 @@
 
           <div>
             <Button size="sm" variant="ghost" icon="library" expanded={libraryOpen} controls="{uid}-library-import" disabled={locked} onclick={() => void toggleLibraryImport()}>
-              {libraryOpen ? 'Close Games & Apps' : 'Import from Games & Apps'}
+              {libraryOpen ? 'Close Games' : 'Import from Games'}
             </Button>
           </div>
           {#if libraryOpen}
             <div id="{uid}-library-import" class="import-box">
               <div class="import-head">
-                <strong>Programs in Games &amp; Apps</strong>
+                <strong>Programs in Games</strong>
                 <Button size="sm" variant="ghost" icon="refresh" busy={libraryLoading} onclick={() => void loadLibraryApps()}>
                   Refresh list
                 </Button>
               </div>
               {#if libraryLoading && libraryApps === null}
-                <p class="empty-note">Loading Games &amp; Apps library…</p>
+                <p class="empty-note">Loading your games…</p>
               {:else if libraryError}
-                <p class="field-error" role="alert">Could not load Games &amp; Apps: {libraryError}</p>
+                <p class="field-error" role="alert">Could not load your games: {libraryError}</p>
               {:else if importableLibraryApps.length === 0}
                 <p class="empty-note">
                   No library entries point directly to a local Windows <code>.exe</code> path. Use Browse above to choose any installed program.
@@ -738,7 +740,7 @@
                     err.path ?? '', 'C:\\Users\\Name\\Documents\\Work', locked,
                   )}
                   <div class="item-actions">
-                    <Toggle label="Read-only" checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
+                    <Toggle label="Read-only" hint={folder.read_only ? undefined : 'Devices can change and upload files here.'} checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
                     <Button size="sm" variant="ghost" icon="trash" title="Remove {folder.name || 'folder'}" disabled={locked} onclick={() => removeFolder(folder.id)}>
                       <span class="visually-hidden">Remove</span>
                     </Button>

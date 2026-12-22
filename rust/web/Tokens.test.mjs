@@ -37,7 +37,6 @@ const textPairs = [
   ...['--ink', '--ink-2', '--muted'].flatMap((fg) => [...surfaces, ...tints].map((bg) => [fg, bg])),
   ...['--ok', '--warn', '--danger', '--accent-text', '--live'].flatMap((fg) => surfaces.map((bg) => [fg, bg])),
   ['--ok', '--ok-soft'], ['--warn', '--warn-soft'], ['--danger', '--danger-soft'], ['--accent-text', '--accent-soft'],
-  ['--danger', '--accent-soft'], // Retry messages in the PIN request.
   ...['--ink', '--ink-2'].flatMap((fg) => controls.map((bg) => [fg, bg])),
   ['--danger', '--control'], ['--muted', '--control'],
   ['--accent-ink', '--accent'], ['--accent-ink', '--accent-strong'], ['--brand-ink', '--brand'],

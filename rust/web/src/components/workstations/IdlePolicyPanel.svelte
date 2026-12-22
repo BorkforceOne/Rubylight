@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { returnFocus } from '../../lib/design/keys';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
   import Switch from '../settings/Switch.svelte';
@@ -98,7 +99,7 @@
       <div class="lock-copy">
         <label for={lockId}>Disconnect on PC lock</label>
         <p id="{lockId}-hint" class="lock-hint">
-          End remote attachments when the physical PC locks. Rubylight never unlocks Windows and always blocks if session isolation becomes uncertain.
+          Disconnects devices from the workstation when someone locks this PC.
         </p>
       </div>
       <Switch
@@ -113,7 +114,7 @@
     {#if dirty}
       <div class="footer">
         <p class="note">New policy: <strong>{idlePolicySummary(draft)}</strong></p>
-        <div class="buttons">
+        <div class="buttons" use:returnFocus>
           <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
           <Button size="sm" variant="primary" type="submit" {disabled} busy={saving}>Save idle policy</Button>
         </div>

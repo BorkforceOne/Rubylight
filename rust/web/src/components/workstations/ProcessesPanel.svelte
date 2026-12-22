@@ -33,7 +33,7 @@
 
 <WorkSection title="Workstation processes" meta={count ? `${count} ${count === 1 ? 'process' : 'processes'}` : 'None running'}>
   <p class="intro">
-    Lists only processes inside the active workstation session. Termination checks session ownership, process ID and start time before acting.
+    Only programs running in the workstation. What runs on this PC’s own desktop is not listed.
   </p>
 
   {#if count === 0}
@@ -96,7 +96,7 @@
 <Dialog
   open={pending !== null}
   title={pending ? `Terminate ${pending.name}?` : ''}
-  description="Ending a process immediately can lose unsaved changes in that application. Rubylight verifies the workstation session, PID and start time before terminating."
+  description="Ending a process immediately can lose unsaved changes in that application."
   dismissible={terminatingPid === null}
   onclose={() => { if (terminatingPid === null) pending = null; }}
 >

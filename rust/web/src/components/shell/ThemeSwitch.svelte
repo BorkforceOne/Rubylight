@@ -26,21 +26,35 @@
       onclick={() => onchange(option.value)}
     >
       <Icon name={option.icon} size={17} />
+      <span class="word">{option.label}</span>
     </button>
   {/each}
 </div>
 
 <style>
   .theme {
+    container-type: inline-size;
     flex: none;
     display: grid;
     grid-template-columns: repeat(3, minmax(var(--control-height), 1fr));
     border-radius: var(--radius);
     background: var(--sunken);
   }
+  /* The words where they fit; in the rail's narrow menu the tooltip has them. */
+  .word {
+    display: none;
+  }
+  @container (min-width: 280px) {
+    .word {
+      display: inline;
+    }
+  }
   button {
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    font-weight: var(--weight-medium);
     height: var(--control-height);
     padding: 0;
     border: 0;

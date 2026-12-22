@@ -64,7 +64,7 @@
         </div>
       {/if}
       {#if dvr?.clips_dir && !dvr.clips_dir_available}
-        <p class="danger">This PC cannot reach the clips folder. Check that its drive is connected, or choose another folder in the settings.</p>
+        <p class="danger">This PC cannot reach the clips folder. Check that its drive is connected, or change the Clips folder in Settings › Picture.</p>
       {/if}
     </div>
   {/if}

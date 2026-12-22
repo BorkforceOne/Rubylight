@@ -13,7 +13,7 @@
   import UsbDevices from '../components/devices/UsbDevices.svelte';
   import { showUsb } from '../components/devices/usb';
   import { grantedLabels } from '../components/devices/device';
-  import { accessLabel, accessOf, accessSummary } from '../components/devices/access';
+  import { accessLabel, accessSummary } from '../components/devices/access';
   import { api, type Client, type UsbAttachment } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
@@ -35,8 +35,26 @@
 
   function closePairing() {
     pairing = false;
-    if (query('pair')) navigate('/devices');
+    // Still the same page, so nothing unsaved is lost and Back does not open it again.
+    if (query('pair')) navigate('/devices', { replace: true, force: true });
     void tick().then(() => heading?.querySelector('button')?.focus());
+  }
+
+  /** Pairing is off on this PC: the button turns it on and goes straight to the code. */
+  const pairingOff = $derived(session.metadata?.enable_pairing === false);
+  let allowing = $state(false);
+  async function allowPairing() {
+    allowing = true;
+    try {
+      // The panel's own Allow pairing: a code turned off in the settings file comes back with it.
+      await api.config.patch(session.metadata?.qr_pairing === false ? { enable_pairing: true, qr_pairing: true } : { enable_pairing: true });
+      await refreshMetadata();
+      await showPairing();
+    } catch (error) {
+      failed('Turning on pairing failed', error, 'danger');
+    } finally {
+      allowing = false;
+    }
   }
 
   async function showPairing() {
@@ -173,6 +191,7 @@
 
   async function run(key: string, action: () => Promise<unknown>, failure: string) {
     if (acting) return;
+    const at = clients?.findIndex((client) => key.endsWith(`:${client.uuid}`)) ?? -1;
     closeMenus();
     busy = key;
     try {
@@ -186,8 +205,18 @@
         await load();
       } finally {
         busy = '';
+        void focusRow(at);
       }
     }
+  }
+  /** The button pressed is gone with its menu or its device: the keyboard goes on at the row in its place. */
+  async function focusRow(at: number) {
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const rows = document.querySelectorAll<HTMLElement>('#paired-devices .device');
+    const row = at < 0 ? undefined : rows[Math.min(at, rows.length - 1)];
+    const target = row?.querySelector<HTMLElement>('.actions button') ?? heading?.querySelector('button') ?? document.querySelector('main');
+    target?.focus({ preventScroll: true });
   }
 
   async function disconnect(client: Client) {
@@ -277,7 +306,9 @@
 
 <header class="page-header devices-heading" bind:this={heading}>
   <h1>Devices</h1>
-  {#if !pairingOpen}
+  {#if !pairingOpen && (pairingOff || allowing)}
+    <Button variant="primary" icon="plus" busy={allowing} onclick={allowPairing}>Allow pairing</Button>
+  {:else if !pairingOpen}
     <Button variant="primary" icon="plus" onclick={showPairing}>Pair a device</Button>
   {:else if clients?.length && !session.pending.length}
     <Button icon="x" onclick={closePairing}>Close pairing</Button>
@@ -343,15 +374,15 @@
               </div>
               {#if client.network_loss_routes?.length}
                 <p class="network-memory muted">
-                  Recent video loss: future streams at {[...new Set(client.network_loss_routes.map((route) => route.address))].join(', ')} start with smaller packet bursts.
-                  Expires within 24 hours; the normal rate is tested every second stream.
+                  This device recently lost video at {[...new Set(client.network_loss_routes.map((route) => route.address))].join(', ')}, so streams there start more gently.
+                  This ends within 24 hours. After changing the network, use Reset network history under More.
                 </p>
               {/if}
               <ClientAgent {client} />
             </div>
             <div class="actions">
-              <Button size="sm" disabled={acting} icon={open ? 'x' : accessOf(client.perm) === 'view' ? 'key' : 'settings'} onclick={() => toggleEditor(client.uuid)}>
-                {open ? 'Close' : accessOf(client.perm) === 'view' ? 'Change access' : 'Settings'}<span class="visually-hidden"> {client.name}</span>
+              <Button size="sm" disabled={acting} icon={open ? 'x' : 'settings'} onclick={() => toggleEditor(client.uuid)}>
+                {open ? 'Close' : 'Settings'}<span class="visually-hidden"> {client.name}</span>
               </Button>
               <details class="more" use:menu><summary>More<span class="visually-hidden"> for {client.name}</span><Icon name="chevron" size={14} /></summary><div class="menu-list">
               {#if client.network_loss_routes?.length}
@@ -397,6 +428,8 @@
 
 <style>
   .devices-heading {
+    /* As tall with its button as without, so the title keeps its place. */
+    min-height: var(--control-height);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -430,7 +463,7 @@
   .menu-list {
     animation: console-enter var(--duration-fast) var(--ease-enter);
     position: absolute;
-    right: 0;
+    inset-inline-end: 0;
     top: calc(100% + var(--space-1));
     z-index: var(--z-sticky);
     display: grid;
@@ -502,17 +535,15 @@
     border-top: 1px solid var(--line);
   }
   .device {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
     gap: var(--space-3) var(--space-4);
-    flex-wrap: wrap;
     padding: var(--space-4) var(--inset);
   }
   .identity {
     display: grid;
     gap: var(--space-1);
-    flex: 1 1 260px;
     min-width: 0;
   }
   .title {
@@ -535,6 +566,8 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height);
+    /* A full target that takes no more room than its line. */
+    margin-block: calc((20px - var(--control-height)) / 2);
     padding-block: 0;
     cursor: pointer;
     color: var(--muted);
@@ -544,6 +577,7 @@
   .access-details summary:hover { color: var(--ink); }
   .access-details span {
     display: block;
+    margin-block-start: var(--space-2);
     color: var(--ink-2);
     font-size: var(--text-xs);
     line-height: var(--leading-snug);
@@ -553,20 +587,19 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    margin-left: auto;
     align-self: center;
   }
-  @media (max-width: 520px) {
-    .device {
-      padding: var(--space-4);
-      align-items: flex-start;
-    }
+  /* The menu's words, not its empty edge, end where the row does. */
+  .actions .more,
+  :global(#paired-devices > header) .more { margin-inline-end: calc(-1 * var(--space-3)); }
+  .actions .more > .menu-list,
+  :global(#paired-devices > header) .menu-list { inset-inline-end: var(--space-3); }
+  @media (max-width: 600px) {
+    .device { column-gap: var(--space-3); }
     /* Under the name, lined up with it rather than with the avatar. */
     .actions {
-      flex: 1 0 100%;
+      grid-column: 2;
       flex-wrap: wrap;
-      padding-inline-start: calc(40px + var(--space-4));
-      margin-left: 0;
     }
     .load-error {
       margin: var(--space-3) var(--space-4);

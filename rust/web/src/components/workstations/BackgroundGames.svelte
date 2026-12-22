@@ -4,20 +4,19 @@
   import Button from '../Button.svelte';
   import WorkSection from './WorkSection.svelte';
 
-  let { mode, enabled }: { mode: WorkstationStatus['background_mode']; enabled: boolean } = $props();
-  const blocked = $derived(mode === 'workstation' && !enabled);
+  let { mode }: { mode: WorkstationStatus['background_mode'] } = $props();
+  // No Work provider can keep a game's sound and controllers apart yet (`Services::games`), so the
+  // host refuses these games whether Workstation Mode is on or not.
   const label = $derived(mode === 'coop_helper' ? 'Co-op helper' : mode === 'invalid' ? 'Choose a mode'
-    : blocked ? 'Workstation unavailable' : 'Workstation');
+    : 'Workstation unavailable');
 </script>
 
 {#if mode}
-  <WorkSection title="Background games" meta={label} attention={blocked || mode === 'invalid'}>
+  <WorkSection title="Background games" meta={label} attention={mode === 'invalid'}>
     <p>
-      {#if mode === 'workstation' && enabled}
-        Workstation mode requires an isolated Windows session for each background game.
-      {:else if mode === 'workstation'}
-        Workstation background games are unavailable in this build because Rubylight cannot verify separate game audio and controllers.
-        For supported games, select Co-op helper and save.
+      {#if mode === 'workstation'}
+        Games can’t play in the background in this mode: Rubylight can’t confirm separate game audio and controllers.
+        For supported games, choose Co-op helper and save.
       {:else if mode === 'coop_helper'}
         You selected Co-op helper for supported background games on this PC.
       {:else}

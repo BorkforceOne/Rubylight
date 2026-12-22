@@ -309,6 +309,7 @@
 @media (prefers-contrast: more) {
   :root,
   :root[data-theme] {
+    --muted: var(--ink-2);
     --line: var(--line-strong);
     --edge: inset 0 0 0 1px var(--line-strong);
     --ring-art: inset 0 0 0 1px var(--line-strong);

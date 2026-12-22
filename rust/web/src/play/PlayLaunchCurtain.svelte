@@ -58,7 +58,7 @@
     text-align: center;
   }
   .art {
-    width: min(11em, 40vw);
+    width: min(11em, 40vw, 36vh);
     margin-bottom: 0.8em;
     text-align: start;
   }

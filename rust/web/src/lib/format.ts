@@ -39,7 +39,9 @@ export function ago(unix: number): string {
   if (seconds < 90) return 'just now';
   if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
   if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
-  const days = Math.round(seconds / 86400);
+  // By the calendar, so "yesterday" is yesterday.
+  const day = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  const days = Math.max(1, Math.round((day(new Date(Date.now())) - day(new Date(unix * 1000))) / 86_400_000));
   if (days < 7) return days === 1 ? 'yesterday' : `${days} days ago`;
   return new Date(unix * 1000).toLocaleDateString();
 }

@@ -83,7 +83,7 @@ export const schema: Schema = {
     .map(setting => ({ ...setting, advanced: !basicKeys.has(setting.key) })),
 };
 
-/** The All settings tabs, the same names and order as the sections of the Settings home. */
+/** The settings tabs after Essentials, in order. */
 export type TabId = 'pc' | 'picture' | 'sound' | 'games' | 'network' | 'advanced';
 
 export interface SettingsTab {

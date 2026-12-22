@@ -74,6 +74,13 @@
   header > div {
     min-width: 0;
   }
+  /* One quiet button stays on the title's line; the words beside it wrap instead. */
+  header:has(> .actions > :global(.button.ghost:only-child)) {
+    flex-wrap: nowrap;
+  }
+  header > .actions:has(> :global(.button.ghost:only-child)) {
+    flex: none;
+  }
   .title {
     font-size: var(--text-lg);
     letter-spacing: var(--tracking-tight);
@@ -91,6 +98,10 @@
     gap: var(--space-2);
     flex-wrap: wrap;
     justify-content: flex-end;
+  }
+  /* A quiet button has no edge to see, so its words end where the surface below does. */
+  .actions:has(> :global(.button.ghost:last-child)) {
+    margin-inline-end: calc(-1 * (var(--space-3) + 3px));
   }
   .surface {
     min-width: 0;

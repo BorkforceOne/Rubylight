@@ -112,7 +112,7 @@
       return 'Rubylight is applying the requested Workstation repair and re-verifying PC readiness.';
     }
     if (setupState === 'needs_sign_out') {
-      return 'Windows child sessions are enabled. Save your open work, sign out of Windows, and sign back in so automatic child sessions activate.';
+      return 'Save your open work, sign out of Windows and sign back in. Then come back here.';
     }
     if (setupState === 'needs_restart') {
       return 'Applied Workstation changes require a Windows restart before isolated sessions can start.';
@@ -125,7 +125,7 @@
       if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows workstation yet.';
       return 'Work runs in an isolated Windows session beside local games. Choose which paired devices may view or control it.';
     }
-    return 'Review this PC’s checks, approve local applications and shared folders, and enable an isolated remote desktop alongside local games.';
+    return 'Check this PC, choose the programs and folders your devices may use, then turn it on. Games on this PC keep running beside it.';
   });
 </script>
 

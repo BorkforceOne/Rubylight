@@ -158,10 +158,18 @@
     .art-stage:not(.has-art) .words {
       padding-block-start: calc(var(--space-8) * 2);
     }
+    /* The words lie over the cover, which stays a link: only they themselves take the finger. */
     .has-art .words {
       position: relative;
       z-index: var(--z-base);
       padding-block-start: calc(var(--space-8) * 3 + var(--space-4));
+      pointer-events: none;
+    }
+    .has-art .words > :global(*) {
+      pointer-events: auto;
+    }
+    .has-art .cover:focus-visible {
+      outline-offset: calc(-1 * var(--space-2));
     }
     .has-art .cover {
       position: absolute;

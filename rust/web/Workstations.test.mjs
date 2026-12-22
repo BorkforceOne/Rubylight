@@ -398,20 +398,19 @@ test('Background games explain a blocked launch and show the saved helper choice
       background_mode: mode,
       access: { revision: 1, profile: 'balanced', devices: [] },
     });
-    return render(BackgroundGames, { props: { enabled: status.enabled, mode: status.background_mode } }).body;
+    return render(BackgroundGames, { props: { mode: status.background_mode } }).body;
   };
-  const blocked = panel('workstation');
-  assert.match(blocked, /unavailable in this build/);
-  assert.match(blocked, /separate game audio and controllers/);
-  assert.match(blocked, /select Co-op helper and save/);
-  assert.match(blocked, /href="[^"]*background_mode"/);
-  assert.doesNotMatch(blocked, /You selected Co-op helper/);
-  const ready = panel('workstation', true);
-  assert.match(ready, /isolated Windows session/);
-  assert.doesNotMatch(ready, /unavailable in this build|select Co-op helper and save/);
+  // Turning Workstation Mode on doesn't change it: no Work provider can run these games yet.
+  for (const blocked of [panel('workstation'), panel('workstation', true)]) {
+    assert.match(blocked, /can’t play in the background in this mode/);
+    assert.match(blocked, /separate game audio and controllers/);
+    assert.match(blocked, /choose Co-op helper and save/);
+    assert.match(blocked, /href="[^"]*background_mode"/);
+    assert.doesNotMatch(blocked, /You selected Co-op helper/);
+  }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);
-  assert.doesNotMatch(selected, /unavailable in this build|select Co-op helper and save/);
+  assert.doesNotMatch(selected, /can’t play in the background in this mode|choose Co-op helper and save/);
   assert.match(panel('invalid'), /Choose a valid mode/);
   for (const mode of [undefined, 'auto', 'nucleus', 'unrecognized']) {
     assert.doesNotMatch(panel(mode), /Background game mode|You selected Co-op helper/);
@@ -854,7 +853,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Bandwidth ceiling/);
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
-  assert.match(withoutGpu, /global game limiters/i);
+  assert.match(withoutGpu, /Leave a field empty to let Rubylight decide\./);
   assert.doesNotMatch(withoutGpu, /Workstation GPU budget/);
 
   const withGpu = render(ProfilePanel, {
@@ -925,7 +924,7 @@ test('ActiveSessionPanel renders generation, phase, controller, viewers, telemet
       onend: () => {},
     },
   });
-  assert.match(body, /Generation 7/);
+  assert.doesNotMatch(body, /Generation/);
   assert.match(body, /Active/);
   assert.match(body, /VS Code and Terminal/);
   assert.match(body, /Studio Laptop/);
@@ -1039,7 +1038,7 @@ test('DisplaysAndPeripheralsPanel renders display layout and per-class detach/re
   assert.match(body, /Recording \/ live/);
   assert.match(body, /Hardware Security Key/);
   assert.match(body, /Detach/);
-  assert.match(body, /Revoke class/);
+  assert.match(body, /Revoke access/);
   assert.doesNotMatch(body, /internal-slot-id-1|attach-mic-secret|attach-usb-secret/);
 });
 
@@ -1365,7 +1364,7 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
   assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
   assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
-  assert.match(body, /Import from Games &amp; Apps/);
+  assert.match(body, /Import from Games/);
   assert.match(body, /Not verified on this host/);
   assert.match(body, /Enable &amp; verify Workstation Mode/);
   assert.match(body, /Sign out and back in to activate child sessions/);
@@ -1574,7 +1573,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
     automated: false,
   });
   assert.equal(appGuidance.opensSetup, true);
-  assert.equal(appGuidance.actionLabel, 'Open Rubylight Setup');
+  assert.equal(appGuidance.actionLabel, 'Open setup');
   assert.doesNotMatch(appGuidance.note, /Windows Settings/i);
 
   const rdpGuidance = workstations.manualRepairGuidance({

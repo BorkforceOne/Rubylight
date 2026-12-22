@@ -71,7 +71,7 @@
         }
         break;
       case 'audio':
-        options.push({ value: '', label: 'System default' });
+        options.push({ value: '', label: setting.key === 'virtual_sink' ? 'Automatic' : 'System default' });
         for (const sink of meta?.audio_sinks ?? []) {
           // The host matches the id, name, description or adapter name.
           const matches =

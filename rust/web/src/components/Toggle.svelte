@@ -37,6 +37,13 @@
     min-height: var(--control-height);
     cursor: pointer;
   }
+  /* Beside an explanation the switch belongs to the first line, so switches in a row stay level. */
+  .toggle:has(.hint) {
+    align-items: start;
+  }
+  .toggle:has(.hint) .track {
+    inset-block-start: calc((1lh - 26px) / 2);
+  }
   .disabled {
     cursor: default;
   }
@@ -104,5 +111,11 @@
     font-size: var(--text-xs);
     color: var(--muted);
     line-height: 1.45;
+  }
+  /* Forced colours take the fills away: the knob and what is on are drawn again. */
+  @media (forced-colors: active) {
+    .thumb { background: ButtonText; }
+    input:checked + .track { background: Highlight; }
+    input:checked + .track .thumb { background: HighlightText; }
   }
 </style>

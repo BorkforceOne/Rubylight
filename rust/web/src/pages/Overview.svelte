@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
   import ArtStage from '../components/ArtStage.svelte';
@@ -305,7 +305,7 @@
             : 'Session blocked';
       const parts: string[] = [];
       if (workOverview.controller) parts.push(`Controller: ${workOverview.controller}`);
-      else if (workOverview.phase === 'detached') parts.push('Detached — apps running');
+      else if (workOverview.phase === 'detached') parts.push('Nobody connected, apps keep running');
       if (workOverview.viewer_count > 0) {
         const viewerLabel =
           workOverview.viewers.length > 0 && workOverview.viewers.length <= 2
@@ -363,7 +363,17 @@
     };
   });
   // A session in use matters more than the shelf; otherwise the games come first.
-  const workFirst = $derived(Boolean(workAgent || workOverview && ['active', 'detached', 'blocked'].includes(workOverview.phase ?? '')));
+  const workMatters = $derived(Boolean(workAgent || workOverview && ['active', 'detached', 'blocked'].includes(workOverview.phase ?? '')));
+  /** Where Workstations stands. It never moves away from under a pointer or the focus: it waits until both have left. */
+  let workFirst = $state(false);
+  let workElement = $state<HTMLElement>();
+  function placeWork() {
+    if (workFirst !== workMatters && !workElement?.matches(':hover, :focus-within')) workFirst = workMatters;
+  }
+  $effect(() => {
+    void workMatters;
+    untrack(placeWork);
+  });
   // Keep the last or running game reachable by name even outside the first six.
   const shelf = $derived.by(() => {
     if (!apps) return [];
@@ -627,6 +637,8 @@
       <div class="lead">
         <h2>{heading}</h2>
         <p role="status">{copy}</p>
+        <!-- The checks below leave this problem out, so the PC's own words stand here. -->
+        {#if heroProblem?.detail && heroProblem.detail !== copy}<p class="reason">{heroProblem.detail}</p>{/if}
       </div>
       <div class="actions">
         {#if unavailable || nextStep && access === 'unknown'}
@@ -639,7 +651,7 @@
         {:else if heroProblem?.href}
           <Button variant="primary" href={checkLink(heroProblem)}>{heroProblem.settings}</Button>
         {:else if heroProblem?.warning}
-          <Button href="/troubleshoot" variant="primary">Troubleshoot</Button>
+          <Button href="/help" variant="primary">Get help</Button>
           <Button variant="ghost" busy={fixes.running === heroProblem.id} disabled={Boolean(fixes.running)}
             onclick={() => heroProblem && dismissWarning(heroProblem, recheck)}>Dismiss</Button>
         {:else if browseGames}
@@ -700,7 +712,7 @@
 
 <!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
 {#snippet workstations()}
-  <nav class="work" aria-label="Workstations">
+  <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
     <a class="work-link" href={workCard.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
@@ -775,15 +787,22 @@
     gap: inherit;
     min-width: 0;
   }
-  header, .games-heading {
+  /* PageHeader's shape: the button on the name's line, the state and its counts under them.
+     A name too long for that keeps its line and the button goes below, so no name breaks mid-word. */
+  header {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
+    align-items: center;
     justify-content: space-between;
-    gap: var(--space-3) var(--space-5);
+    gap: 0 var(--space-4);
   }
-  .identity { min-width: 0; }
+  .identity { display: contents; }
   .machine {
+    display: grid;
+    align-content: center;
+    min-width: 0;
+    min-height: var(--control-height);
+    overflow-wrap: break-word;
     font-family: var(--font-display);
     font-size: var(--text-2xl);
     font-weight: var(--weight-bold);
@@ -791,6 +810,8 @@
     line-height: var(--leading-tight);
   }
   .state {
+    order: 1;
+    flex: 1 0 100%;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -827,7 +848,8 @@
   .dot.ok { background: var(--ok); }
   .dot.warn { background: var(--warn); }
   .details { animation: console-enter var(--duration-base) var(--ease-enter); display: grid; gap: var(--space-5); }
-  .address { display: flex; align-items: center; gap: var(--space-2); }
+  /* The copy button is a full target without pushing its row apart. */
+  .address { display: flex; align-items: center; gap: var(--space-2); margin-block: calc((1lh - var(--control-height)) / 2); }
   .context { color: var(--ink-2); font-weight: var(--weight-medium); }
   .lead { display: grid; gap: var(--space-3); }
   .lead h2 {
@@ -840,6 +862,12 @@
     color: var(--ink-2);
     font-size: var(--text-md);
     text-wrap: pretty;
+  }
+  .lead .reason {
+    max-width: 62ch;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
   }
   .actions {
     display: flex;
@@ -865,7 +893,13 @@
   /* A quiet button lines its words up with the text above. */
   .pair .actions > :global(.button.ghost:first-child) { margin-inline-start: calc(-1 * var(--space-4)); }
   .games { display: grid; gap: var(--space-3); min-width: 0; }
-  .games-heading { align-items: center; }
+  .games-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-5);
+  }
   .games-heading a {
     display: inline-flex;
     align-items: center;
@@ -966,16 +1000,19 @@
     text-decoration: none;
   }
   .open-work:hover { background: var(--control-hover); }
+  /* Beside the rail on a small window: five covers a name still fits under. */
+  @media (min-width: 861px) and (max-width: 1100px) {
+    .shelf { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .game:nth-child(6) { display: none; }
+  }
   @media (max-width: 860px) {
     .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
     .state { column-gap: var(--space-4); }
   }
   @media (max-width: 520px) {
-    /* The name shares its row with the button, and the state and its counts take one row below. */
-    header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); }
-    .identity { display: contents; }
-    .machine { font-size: var(--text-xl); }
-    .state { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
+    /* A name on two lines still stands clear of the button under it. */
+    .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
+    .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
     .state > * { gap: var(--space-1-5); }
     .which { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .what { display: inline-block; }

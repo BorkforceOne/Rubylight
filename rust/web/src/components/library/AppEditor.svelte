@@ -61,7 +61,7 @@
   } = $props();
 
   const uid = $props.id();
-  /** Where every app's behavior defaults are: All settings › Games, App behavior. */
+  /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
   const draft = new AppDraft(untrack(() => app));
 
@@ -186,7 +186,14 @@
       failed('Saving the app failed', error, 'danger');
     } finally {
       saving = false;
+      void keepFocus();
     }
+  }
+
+  /** Save and Discard leave with the bar they sit in; the keyboard stays with this game. */
+  async function keepFocus() {
+    await tick();
+    if (document.activeElement === document.body) formEl?.focus({ preventScroll: true });
   }
 
   async function discard() {
@@ -200,6 +207,7 @@
     if (!ok) return;
     attemptedSave = false;
     draft.reset(draft.saved);
+    void keepFocus();
   }
 
   // Panels holding a problem open themselves, so a collapsed panel never hides why Save is off.
@@ -348,7 +356,8 @@
 {/snippet}
 
 {#snippet foldMeta(count: number, invalid = 0)}
-  {#if count > 0 || invalid > 0}<DisclosureMeta customized={count} invalid={invalid} />{/if}
+  {#if count > 0}<span class="own">{count} customized</span>{/if}
+  {#if invalid > 0}<DisclosureMeta invalid={invalid} />{/if}
 {/snippet}
 
 <div class="editor">
@@ -391,7 +400,7 @@
   {/if}
 
 
-  <form class="sections" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
+  <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
     <Panel collapsible id="game-overrides" title="Stream overrides" description={overrides.label} bind:open={overridesOpen}>
       {#if overridesOpen || overridesVisited}
         <GameOverrides {draft} {overrides} {host} {hostError} {loadHost} />
@@ -446,7 +455,7 @@
       </Panel>
 
       <Panel id="cover" title="Cover">
-        <CoverPicker {draft} shown={!isNew} bind:preview={coverPreview} />
+        <CoverPicker {draft} bind:preview={coverPreview} />
       </Panel>
     </div>
 
@@ -473,7 +482,7 @@
           <CouchSettings {draft} />
         </Panel>
 
-        <Panel collapsible bind:open={devicesOpen} title="Per device" description="This game’s settings on one device: stream preset, frame limit, what to stream, driver preset and game files.">
+        <Panel collapsible bind:open={devicesOpen} title="Per device" description="This game’s settings on one device, such as 60 fps on the TV and 120 on a handheld.">
           {#snippet facts()}{@render foldMeta(customized.devices, devicesProblems)}{/snippet}
           <DeviceOverrides {draft} {host} {hostError} {loadHost} />
         </Panel>
@@ -483,7 +492,7 @@
     <section class="more-group" aria-labelledby="{uid}-advanced-group">
       <h2 class="group-heading" id="{uid}-advanced-group">Commands &amp; advanced</h2>
       <div class="group-list">
-        <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the PC manages this app’s lifecycle and commands.">
+        <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the game starts, keeps running and closes.">
           {#snippet facts()}{@render foldMeta(customized.behavior, behaviorProblems)}{/snippet}
           <div class="toggles">
             {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
@@ -520,21 +529,21 @@
                 aria-describedby="{uid}-terminate-hint"
                 bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
               >
-                <option value="">Use global default</option>
+                <option value="">Use the host setting</option>
                 <option value="on">On</option>
                 <option value="off">Off</option>
               </select>
               <p class="hint" id="{uid}-terminate-hint">
                 On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to
-                resume later. Global default:
-                <a href={APP_BEHAVIOR} use:link>All settings › Games</a>.
+                resume later. Host setting:
+                <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
             </Field>
             <NumberField
               {draft}
               key="exit-timeout"
               label="App shutdown timeout"
-              hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the global default under All settings › Games › App behavior."
+              hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the default in Settings › Games › App behavior."
               placeholder="Default"
               unit="s"
             />
@@ -563,7 +572,7 @@
           collapsible
           bind:open={menuOpen}
           title="Stream menu commands"
-          description="Commands devices can run on this PC from their stream menu and the host menu while this app runs. Each undo runs when the app closes, if its command ran."
+          description="Commands devices can run on this PC from their stream menu or the couch menu while this app runs. Each undo runs when the app closes, if its command ran."
         >
           {#snippet facts()}{@render foldMeta(customized.menu, draft.menuError ? 1 : 0)}{/snippet}
           <div class="prep">
@@ -674,6 +683,8 @@
   }
   .back-icon {
     display: inline-flex;
+    /* The chevron's own stroke, not its box, starts at the page's edge. */
+    margin-inline-start: calc(-1 * var(--space-1));
     transform: rotate(180deg);
   }
   .sections :global(#game-overrides > summary) { scroll-margin-block-start: calc(var(--bar-height) + var(--space-3)); }
@@ -682,11 +693,17 @@
     gap: var(--space-6);
     min-width: 0;
   }
+  .sections:focus {
+    outline: none;
+  }
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+    grid-template-columns: minmax(0, 1fr) max(240px, 31%);
     gap: var(--space-6) var(--space-5);
-    align-items: start;
+  }
+  /* Side by side, both surfaces end on one line. */
+  .top > :global(.panel) {
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .more {
     display: grid;
@@ -723,6 +740,9 @@
   }
   .group-list > :global(.disclosure.card:last-child:not(:first-child, [open]) > summary) {
     border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+  .own {
+    color: var(--muted);
   }
   .fields {
     display: grid;
@@ -774,6 +794,13 @@
     color: var(--muted);
   }
   .order span { margin-inline-end: var(--space-2); }
+  /* A phone: where it stands on a line of its own, then the two moves side by side. */
+  @media (max-width: 520px) {
+    .game-actions { gap: var(--space-4); }
+    .order { width: 100%; }
+    .order span { flex-basis: 100%; margin: 0; }
+    .order > :global(.button) { flex: 1; }
+  }
   .bar {
     display: flex;
     align-items: center;

@@ -186,7 +186,7 @@
     // A confirmation keeps the keyboard until it is answered.
     if (!switcherOpen && document.querySelector('dialog[open]')) return;
     event.preventDefault();
-    if (!switcherOpen) menuOpen = false;
+    if (!switcherOpen) menuOpen = pcOpen = false;
     switcherOpen = !switcherOpen;
   }
 
@@ -307,7 +307,7 @@
   {/if}
   <ThemeSwitch {theme} onchange={setTheme} />
   <button class="foot-button" disabled={signingOut} aria-busy={signingOut} onclick={signOut}>
-    <Icon name="signout" size={18} />
+    <Icon name="signout" size={compact ? 20 : 18} />
     {signingOut ? 'Signing out…' : 'Sign out'}
   </button>
   {#if session.metadata}<p class="version">Version <span class="num">{session.metadata.version}</span></p>{/if}
@@ -331,7 +331,7 @@
       </header>
     {/if}
     <!-- The rail. On a phone it is the sheet the tab bar's Menu opens, and takes focus as it does. -->
-    <aside class:open={menuOpen} tabindex="-1" bind:this={rail}>
+    <aside class:open={menuOpen} tabindex={compact ? -1 : undefined} bind:this={rail}>
       <div class="side">
         {#if !compact}
           <div class="brand-row">{@render brand()}</div>
@@ -625,6 +625,9 @@
     position: relative;
   }
   .pc-button {
+    /* Above its menu's shadow. */
+    position: relative;
+    z-index: calc(var(--z-raised) + 1);
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -794,8 +797,12 @@
 
   /* A phone or a narrow window: brand and Search on top, the pages people return to in a tab
      bar at the thumb, and the rest of the rail in a sheet above it. */
-  .compact {
+  /* On the root, because toasts stand outside the shell. What the keyboard reaches must not stop under the bars. */
+  :global(:root:has(.dock)) {
     --dock-space: calc(var(--dock-height) + env(safe-area-inset-bottom, 0px));
+    scroll-padding-block: var(--bar-height) var(--dock-space);
+  }
+  .compact {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
@@ -837,6 +844,7 @@
     position: fixed;
     inset: auto 0 var(--dock-space);
     z-index: var(--z-dock);
+    max-height: calc(100vh - var(--dock-space) - var(--space-5));
     max-height: calc(100dvh - var(--dock-space) - var(--space-5));
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -868,7 +876,15 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding-inline: var(--space-2);
+    padding-inline: var(--space-3);
+  }
+  /* The sheet has one column of icons and one of words, the links' own. */
+  .pc-sheet .address,
+  .pc-sheet .version {
+    padding-inline-start: calc(var(--space-3) + 20px + var(--space-3));
+  }
+  .pc-sheet .foot-button {
+    padding-inline: var(--space-3);
   }
   .sheet-scrim {
     position: fixed;

@@ -301,7 +301,7 @@
       }
       row.scrollIntoView({ block: 'center' });
       row.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
-      const mark = getComputedStyle(row).getPropertyValue('--accent-soft').trim();
+      const mark = getComputedStyle(row).getPropertyValue('--control-hover').trim();
       if (mark && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         row.animate([{ backgroundColor: mark }, { backgroundColor: 'transparent' }], { duration: 1800, easing: 'ease-out' });
       }

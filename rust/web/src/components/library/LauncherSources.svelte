@@ -30,9 +30,9 @@
   };
   /** Shown order: the big launchers first, game folders and ROM folders last. */
   export const LAUNCHER_ORDER: LibrarySource[] = ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom'];
-  /** All settings › Games, where the games' settings are. */
+  /** Settings › Games, where the games' settings are. */
   export const GAMES_SETTINGS = '/settings/games';
-  /** A launcher's options: its own group on All settings › Games, as Steam's. */
+  /** A launcher's options: its own group in Settings › Games, as Steam's. */
   export const optionsHref = (source: LibrarySource | 'playnite') =>
     `${GAMES_SETTINGS}#${groupAnchor(LAUNCHER_GROUPS[source] ?? 'Steam options')}`;
 
@@ -108,6 +108,16 @@
   /** Every launcher that is on keeps itself in step; one that does not syncs with Sync now. */
   const automatic = $derived(
     rows.every((source) => source.state === 'disabled' || flag(AUTO_SYNC_KEYS[source.source], flag('library_auto_sync', true))),
+  );
+
+  /** Off, only the games played last are kept in the library. */
+  const everything = $derived(flag('library_sync_all_installed', true));
+  const syncNote = $derived(
+    !automatic
+      ? 'Not every launcher here syncs by itself. After you install a game, press Sync now.'
+      : everything
+        ? 'Every installed game is added by itself and removed when you uninstall it.'
+        : 'The games you played last are added by themselves. Older ones are removed again.',
   );
 
   async function load() {
@@ -290,7 +300,7 @@
   }
 </script>
 
-<Panel title="Where your games come from" description="Games installed with these launchers join your library automatically." flush>
+<Panel title="Where your games come from" flush>
   {#snippet actions()}
     <Button icon="refresh" busy={syncing} disabled={loading && !catalog} onclick={() => syncAll()}>Sync now</Button>
   {/snippet}
@@ -360,8 +370,8 @@
         </li>
       {/if}
     </ul>
-    <p class="foot muted">
-      {automatic ? 'Every installed game is added by itself and removed when you uninstall it.' : 'Launchers that do not sync automatically are synced with Sync now.'}
+    <p class="foot muted note">
+      {syncNote}
       {#if playnite?.active}While Playnite runs, it adds the games of every launcher.{/if}
       <a href={GAMES_SETTINGS} use:link>Change this in Settings</a>
     </p>
@@ -409,7 +419,7 @@
 <Dialog
   bind:open={romOpen}
   title="ROM folder profiles"
-  description="Configure emulator profiles to scan ROM folders into your library. Playnite sync remains separate."
+  description="For each emulator, choose its program and the folder with its games."
   dismissible={!romSaving}
 >
   <div class="rom-dialog-body">
@@ -530,6 +540,9 @@
     padding: var(--space-3) var(--inset);
     border-top: 1px solid var(--line);
     font-size: var(--text-sm);
+  }
+  .note a {
+    white-space: nowrap;
   }
   .removed {
     display: flex;

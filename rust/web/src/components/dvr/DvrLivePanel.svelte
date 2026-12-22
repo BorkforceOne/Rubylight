@@ -52,11 +52,11 @@
   const buffering = $derived(!!dvr && dvr.enabled && (dvr.state === 'armed' || dvr.state === 'recording' || dvr.state === 'saving'));
 </script>
 
-<Panel title="Instant Replay" description="Save the last moments of the stream, or record it, on this PC without encoding again.">
+<Panel title="Instant Replay" description="Save the last moments of the stream, or record it, on this PC.">
   {#if dvr === null}
-    <LoadState {error} what="Stream DVR's state" {onretry} />
+    <LoadState {error} what="Instant Replay" {onretry} />
   {:else}
-    {#if error}<LoadState {error} what="Stream DVR's state" stale {onretry} />{/if}
+    {#if error}<LoadState {error} what="Instant Replay" stale {onretry} />{/if}
     <div class="dvr-live" data-state={dvr.state}>
       <div class="state">
         {#if pill}<StatusPill status={pill.status} label={pill.label} />{/if}

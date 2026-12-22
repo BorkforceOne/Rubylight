@@ -64,7 +64,7 @@ export const PAGES: readonly Entry[] = [
   { id: 'page:/library/new', label: 'Add a program', detail: 'Games', icon: 'plus', href: '/library/new', keywords: 'manually app command exe' },
 ];
 
-/** The link that opens a setting's row in All settings, on whichever tab holds it. */
+/** The link that opens a setting's row in Settings, on whichever tab holds it. */
 export function settingHref(setting: Setting): string {
   return `/settings/${placeOf(setting).tab}?setting=${encodeURIComponent(setting.key)}`;
 }
@@ -75,7 +75,7 @@ export function settingLink(key: string): string {
   return setting ? settingHref(setting) : settingsSearchHref(key);
 }
 
-/** All settings' search for a query, as the Settings home links it. */
+/** The Settings page's own search for a query. */
 export function settingsSearchHref(query: string): string {
   return `/settings/${settingGroups[0]?.id ?? 'general'}?q=${encodeURIComponent(query.trim())}`;
 }
@@ -166,7 +166,7 @@ export function results(query: string, found: { apps: App[] | null; clients: Cli
   }
   const games = (found.apps ?? []).filter((app): app is App & { uuid: string } => !!app.uuid).map(gameEntry);
   const devices = (found.clients ?? []).map(deviceEntry);
-  // Settings are found as All settings finds them, then ranked by their names.
+  // Settings are found as the Settings page finds them, then ranked by their names.
   const settings = searchSettings(schema.settings, categoriesOf, query).map(settingEntry);
   const groups: Group[] = [
     { id: 'pages', title: 'Pages', entries: ranked(PAGES, words).slice(0, LIMITS.pages) },
@@ -183,7 +183,7 @@ export function results(query: string, found: { apps: App[] | null; clients: Cli
   return listed.length ? [...closest, { id: 'settings', title: 'Settings', entries: listed }] : closest;
 }
 
-/** The best settings, and when there are more, one entry that opens All settings' search for all of them. */
+/** The best settings, and when there are more, one entry that opens the Settings page's search for all of them. */
 export function rankedSettings(settings: Entry[], words: readonly string[], query: string): Entry[] {
   const sorted = settings
     .map((entry, at) => ({ entry, at, rank: score(entry, words) }))
@@ -195,7 +195,7 @@ export function rankedSettings(settings: Entry[], words: readonly string[], quer
     {
       id: 'settings:all',
       label: `All ${sorted.length} settings for “${query.trim()}”`,
-      detail: 'All settings',
+      detail: 'Settings',
       icon: 'search',
       href: settingsSearchHref(query),
     },

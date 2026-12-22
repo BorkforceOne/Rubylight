@@ -233,7 +233,7 @@
     if (!count) return suggestAccess
       ? 'Pair a device, then return to Workstations and choose Edit access. Pairing alone gives no Work access.'
       : 'No paired devices. Pairing alone gives no Work access.';
-    if (!devices.some((device) => device.enabled)) return 'Enable a trusted device in Devices before granting it Work access.';
+    if (!devices.some((device) => device.enabled)) return 'All paired devices are switched off. In Devices, turn on Allow this device to connect for one you trust.';
     if (!suggestAccess) return 'Saving permissions won’t enable Work or change game access.';
     if (!grantedDevices.length) return 'Choose Edit access to allow viewing or control. Game permissions are separate.';
     if (count === 1) return 'This device has saved Work access. Game permissions are separate.';
@@ -1119,7 +1119,7 @@
 
     <div class="options">
       {#if !stale}
-        <BackgroundGames mode={status.background_mode} enabled={status.enabled} />
+        <BackgroundGames mode={status.background_mode} />
       {/if}
       <ProfilePanel
         saved={status.access.profile}
@@ -1296,7 +1296,7 @@
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
       {/if}
       {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in so child sessions activate.</p>
+        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign back in.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>

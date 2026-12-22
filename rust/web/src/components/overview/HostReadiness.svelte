@@ -115,10 +115,8 @@
 {/if}
 
 <style>
-  section {
-    container-type: inline-size;
-  }
   ul {
+    container-type: inline-size;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -176,6 +174,20 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+  }
+  /* A quiet button has no edge to see, so its words line up with the row's instead. */
+  .row-actions:has(> :global(.ghost:last-child)) {
+    margin-inline-end: calc(-1 * (var(--space-3) + 3px));
+  }
+  @container (max-width: 560px) {
+    .row-actions,
+    .row-actions:has(> :global(.ghost:last-child)) {
+      width: 100%;
+      margin-inline-end: 0;
+    }
+    .row-actions > :global(.ghost:first-child) {
+      margin-inline-start: calc(-1 * (var(--space-3) + 3px));
+    }
   }
   /* What is fine: one quiet line that opens to the checks. */
   .fine {

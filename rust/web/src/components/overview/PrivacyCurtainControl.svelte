@@ -156,6 +156,16 @@
     font-weight: var(--weight-medium);
     cursor: pointer;
   }
+  @media (max-width: 520px) {
+    /* All four on one row, their words starting under the title. */
+    .curtain-pills {
+      gap: 0;
+      margin-inline-start: calc(-1 * var(--space-3));
+    }
+    .curtain-pill {
+      padding-inline: var(--space-3);
+    }
+  }
   .curtain-pill:hover:not(:disabled):not(.active) {
     background: var(--sunken);
     color: var(--ink);

@@ -41,8 +41,8 @@ const clipsPanel = (props) =>
 const button = (html, label) => html.match(new RegExp(`<button[^>]*>(?:(?!</button>)[\\s\\S])*${label}`))?.[0] ?? '';
 
 test('each refusal reads as the plain sentence the design gives, the same as the host locale', () => {
-  assert.equal(view.reasonText('disabled'), 'Instant Replay is turned off on this PC. Enable Stream DVR in Rubylight settings to save clips.');
-  assert.equal(view.reasonText('pyrowave'), 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use Stream DVR.');
+  assert.equal(view.reasonText('disabled'), 'Instant Replay is turned off on this PC. Enable “Instant replay & clips” in Rubylight settings to save clips.');
+  assert.equal(view.reasonText('pyrowave'), 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use “Instant replay & clips”.');
   assert.equal(view.reasonText('disk_full'), 'Not enough free disk space on the host PC to save this clip. Free up space or delete older clips.');
   assert.equal(view.reasonText('quota_exceeded'), view.reasonText('disk_full'));
   assert.equal(view.reasonText('no_keyframe_yet'), 'Waiting for the stream to capture a full frame. Try saving again in a moment.');
@@ -217,15 +217,15 @@ test('turned off: the reason, a link to the setting, and the buttons disabled', 
 test('a PyroWave stream: unsupported, with the codec to switch to', () => {
   const out = live(status({ state: 'unsupported', reason: 'pyrowave' }));
   assert.match(out, /Unavailable/);
-  assert.match(out, /Switch to H\.264, HEVC, or AV1 to use Stream DVR\./);
+  assert.match(out, /Switch to H\.264, HEVC, or AV1 to use “Instant replay &amp; clips”\./);
   assert.match(button(out, 'Save clip'), /disabled/);
   assert.match(button(out, 'Start recording'), /disabled/);
   assert.match(button(out, 'Save clip'), /title="Clips cannot be saved while streaming with PyroWave/);
 });
 
 test('before the first answer the panel says it is loading, and a failure offers Retry', () => {
-  assert.match(live(null), /Loading Stream DVR's state…/);
-  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Stream DVR's state: HTTP 500/);
+  assert.match(live(null), /Loading Instant Replay…/);
+  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Instant Replay: HTTP 500/);
 });
 
 test('no clips yet: the empty state says how to save one', () => {
@@ -302,7 +302,7 @@ test('the Clips page draws its title, live panel and list without a host', () =>
   const out = render(Clips, { props: {} }).body;
   assert.match(out, /<h1[^>]*>Clips<\/h1>/);
   assert.match(out, /Open clips folder/);
-  assert.match(out, /Loading Stream DVR's state…/);
+  assert.match(out, /Loading Instant Replay…/);
   assert.match(out, /Loading the saved clips…/);
 });
 

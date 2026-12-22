@@ -22,7 +22,7 @@
   let status = $state<SessionStatus | null>(null);
   const running = $derived(runningName(status));
   // Only a game that runs changes what can be done here; the covers need no instructions.
-  const guidance = $derived(running ? `Close ${running} before starting another game. You can still edit any title.` : undefined);
+  const guidance = $derived(running ? `Quit ${running} to start another game.` : undefined);
   let reordering = $state(false);
   let latestLoad = 0;
 
@@ -145,7 +145,7 @@
   {:else}
     <LibraryGrid {apps} {status} {reordering} onreorder={reorder} onstatus={refreshStatus} onremoved={load} />
   {/if}
-  <LauncherSources {removed} onsynced={load} />
+  <div class="origins"><LauncherSources {removed} onsynced={load} /></div>
 {:else}
   {#key editing}
     {#if editing === 'new'}
@@ -192,6 +192,10 @@
 {/if}
 
 <style>
+  /* A part of its own, further from the covers than their rows are from each other. */
+  .origins {
+    margin-block-start: var(--space-5);
+  }
   .wide {
     display: contents;
   }

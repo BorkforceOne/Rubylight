@@ -5,6 +5,7 @@
    * request, a device that just paired), so the rail never runs ahead of what happened.
    */
   import type { Snippet } from 'svelte';
+  import Icon from '../Icon.svelte';
   import { pairingLead, pairingStage, pairingSteps, type PairingFacts } from './pairing-steps';
 
   let { facts, children, showLead = true }: { facts: PairingFacts; children: Snippet; showLead?: boolean } = $props();
@@ -20,13 +21,14 @@
       {#each steps as step (step.id)}
         <li class={step.state} aria-current={step.state === 'now' ? 'step' : undefined}>
           <span class="line" aria-hidden="true"></span>
-          <span class="title">{step.title}{#if step.state === 'done'}<span class="visually-hidden">: done</span>{/if}</span>
+          <span class="title">{#if step.state === 'done'}<Icon name="check" size={14} />{/if}{step.title}{#if step.state === 'done'}<span class="visually-hidden">: done</span>{/if}</span>
         </li>
       {/each}
     </ol>
   {/if}
   {#if showLead}
-    <p class="lead" role="status">{#key stage}<span>{lead}</span>{/key}</p>
+    <!-- Once paired, the device's own card says it; the sentence stays for screen readers. -->
+    <p class="lead" class:visually-hidden={stage === 'ready'} role="status">{#key stage}<span>{lead}</span>{/key}</p>
   {/if}
   {@render children()}
 </div>
@@ -67,7 +69,13 @@
   }
   .now .line { background: var(--ink); }
   .done { color: var(--ink-2); }
+  .title { display: inline-flex; align-items: flex-start; gap: var(--space-1); }
+  .title :global(svg) { flex: none; height: 1lh; color: var(--ok); }
   .done .line { background: var(--ok); }
+  /* A phone: each as wide as its words need, so none of them breaks. */
+  @container (max-width: 420px) {
+    .rail { grid-template-columns: repeat(3, auto); }
+  }
   .lead span { animation: console-fade var(--duration-base) var(--ease-enter); }
   .lead {
     max-width: 60ch;

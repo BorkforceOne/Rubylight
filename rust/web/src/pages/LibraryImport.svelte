@@ -8,6 +8,7 @@
   import SearchField from '../components/SearchField.svelte';
   import AppCover from '../components/library/AppCover.svelte';
   import { api, type DiscoveredGame, type LibraryDiscovery, type LibraryImportResult } from '../lib/api';
+  import { returnFocus } from '../lib/design/keys';
   import { link } from '../lib/router.svelte';
 
   let catalog = $state<LibraryDiscovery | null>(null);
@@ -24,14 +25,14 @@
   const canAdd = (game: DiscoveredGame) => !game.already_added && !game.unavailable_reason;
   const alreadyAdded = $derived((catalog?.games ?? []).filter((game) => game.already_added).length);
   const hasFilters = $derived(Boolean(search.trim()) || source !== 'all');
-  const visible = $derived(
+  const matching = $derived(
     (catalog?.games ?? []).filter(
       (game) =>
         (source === 'all' || game.source === source) &&
-        (showAdded || !game.already_added) &&
         game.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
     ),
   );
+  const visible = $derived(showAdded ? matching : matching.filter((game) => !game.already_added));
   const selectedSet = $derived(new Set(selected));
   const sourceNames = $derived(new Map((catalog?.sources ?? []).map((item) => [item.source, item.name])));
   const sourceCounts = $derived.by(() => {
@@ -59,7 +60,7 @@
       return 'Turned off';
     }
     if (launcher.state === 'error') return 'Scan incomplete';
-    if (launcher.state === 'unavailable') return 'Launcher not found';
+    if (launcher.state === 'unavailable') return 'Not installed on this PC';
     return count ? count + ' installed' : 'No installed games';
   }
 
@@ -67,6 +68,14 @@
     search = '';
     source = 'all';
   }
+
+  /** Where the keyboard goes on when the pressed button leaves with what it did. */
+  let page = $state<HTMLElement>();
+  let cleared = false;
+  /** On a touch screen the field would only call up the keyboard over the games. */
+  const searchField = () =>
+    page?.querySelector<HTMLElement>(matchMedia('(pointer: coarse)').matches ? '.games input:enabled' : '.search input');
+  const afterBar = () => (cleared ? searchField() : page?.querySelector<HTMLElement>('.result'));
 
   let alive = true;
   let scanSeq = 0;
@@ -103,6 +112,7 @@
   async function importGames() {
     if (!catalog || importing || scanning || !selected.length) return;
     importing = true;
+    cleared = false;
     error = '';
     results = [];
     try {
@@ -133,9 +143,9 @@
   });
 </script>
 
-<div class="page">
+<div class="page" bind:this={page}>
   <a class="back" href="/library" use:link><span class="back-icon"><Icon name="chevron" size={16} /></span>Games</a>
-  <PageHeader title="Add games" subtitle="Pick from what is installed on this PC. Each game still opens through its launcher.">
+  <PageHeader title="Add games" subtitle="Pick from what is installed on this PC.">
     {#snippet actions()}
       <Button icon="refresh" onclick={scan} disabled={scanning || importing} busy={scanning}>Scan again</Button>
       <Button href="/library/new">Add manually</Button>
@@ -153,7 +163,7 @@
   {#if scanning}<p class="scanning muted" role="status"><span class="spinner" aria-hidden="true"></span>Looking for games installed on this PC…</p>{/if}
   {#if error}<p class="notice danger" role="alert">{error} Scan again to refresh the list.</p>{/if}
   {#if results.length}
-    <div class="notice result" role="status">
+    <div class="notice result" role="status" tabindex="-1">
       <div>
         <p>{added} {added === 1 ? 'game' : 'games'} added.{existing ? ' ' + existing + ' already in your library.' : ''}</p>
         {#each failures as result (key(result))}<p class="error">{catalog?.games.find((game) => key(game) === key(result))?.name ?? result.id}: {result.error}</p>{/each}
@@ -172,14 +182,13 @@
               bind:this={selectAllBox}
               checked={allSelected}
               disabled={importing}
-              aria-label="Select all available games shown"
               onchange={(event) => toggleVisible(event.currentTarget.checked)}
             />
             <span>Select all {selectable.length}</span>
           </label>
         {/if}
         {#if alreadyAdded}
-          <button type="button" class="known" aria-pressed={showAdded} onclick={() => (showAdded = !showAdded)}>
+          <button type="button" class="known" onclick={() => (showAdded = !showAdded)}>
             {showAdded ? 'Hide' : 'Show'} the {alreadyAdded} you already have
           </button>
         {/if}
@@ -212,10 +221,15 @@
           </li>
         {/each}
       </ul>
+    {:else if hasFilters && matching.length}
+      <EmptyState icon="check" title={matching.length === 1 ? `You already have ${matching[0]!.name}` : `You already have all ${matching.length} of these`}>
+        <p>Games in your library are left out here.</p>
+        <span use:returnFocus={() => page?.querySelector<HTMLElement>('.known')}><Button onclick={() => (showAdded = true)}>Show {matching.length === 1 ? 'it' : 'them'}</Button></span>
+      </EmptyState>
     {:else if hasFilters}
       <EmptyState icon="search" title="No matching games">
         <p>Try another name or launcher.</p>
-        <Button onclick={clearFilters}>Clear filters</Button>
+        <span use:returnFocus={searchField}><Button onclick={clearFilters}>Clear filters</Button></span>
       </EmptyState>
     {:else if alreadyAdded}
       <EmptyState icon="check" title="Every installed game is in your library">
@@ -227,7 +241,7 @@
       </EmptyState>
     {/if}
 
-    <Disclosure
+    <div class="reported"><Disclosure
       title="What each launcher reported"
       level={2}
       flush
@@ -241,7 +255,7 @@
           </li>
         {/each}
       </ul>
-    </Disclosure>
+    </Disclosure></div>
     <p class="muted source-help">
       Launchers can add every installed game by themselves. Turn them on in <a href="/library" use:link>Games</a>, and choose game folders in <a href="/settings/games#game-folders" use:link>Settings</a>.
     </p>
@@ -250,8 +264,8 @@
   {#if selected.length}
     <div class="import-bar" role="group" aria-label="Selected games">
       <p>{selected.length} selected{' '}<span class="muted">Names and covers can be changed later.</span></p>
-      <div class="row">
-        <Button variant="ghost" disabled={importing} onclick={() => (selected = [])}>Clear</Button>
+      <div class="row" use:returnFocus={afterBar}>
+        <Button variant="ghost" disabled={importing} onclick={() => { cleared = true; selected = []; }}>Clear</Button>
         <Button variant="primary" disabled={scanning || !catalog} busy={importing} onclick={importGames}>
           {importing ? 'Adding games…' : 'Add selected games'}
         </Button>
@@ -285,6 +299,8 @@
   }
   .back-icon {
     display: inline-flex;
+    /* The chevron's own stroke, not its box, starts at the page's edge. */
+    margin-inline-start: calc(-1 * var(--space-1));
     transform: rotate(180deg);
   }
   .toolbar {
@@ -438,7 +454,13 @@
   .warn {
     color: var(--warn);
   }
+  /* Further from the covers than their rows are from each other. */
+  .reported {
+    margin-block-start: var(--space-5);
+  }
   .source-help {
+    max-width: 70ch;
+    text-wrap: pretty;
     font-size: var(--text-sm);
   }
   .import-bar {

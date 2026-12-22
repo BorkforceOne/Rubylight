@@ -249,10 +249,10 @@ export function customizedReviewKeys(
   ];
 }
 
+/** How much of the window's top the narrow layout's bar covers; the section bar and jumps stop below it. */
 export function measureStickyHeader(): number {
-  // The console's navigation sticks to the top of narrow windows; the contents stick below it.
-  const aside = document.querySelector('aside');
-  return aside && getComputedStyle(aside).position === 'sticky' ? Math.round(aside.getBoundingClientRect().height) : 0;
+  const bar = document.querySelector('.topbar');
+  return bar ? Math.round(bar.getBoundingClientRect().height) : 0;
 }
 
 /** Follow a visible, focused control after a search jump, otherwise the first section under the sticky bars. */
@@ -290,10 +290,6 @@ export function scrollSectionIntoTrack(track: HTMLElement | undefined, current: 
 
 export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): () => void {
   onMeasure();
-  // The header grows while its menu is open on a narrow window.
-  const aside = document.querySelector('aside');
-  const observer = typeof ResizeObserver === 'function' && aside ? new ResizeObserver(() => onMeasure()) : null;
-  if (aside) observer?.observe(aside);
   let frameRequest = 0;
   const onScroll = () => {
     cancelAnimationFrame(frameRequest);
@@ -308,7 +304,6 @@ export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): (
   window.addEventListener('resize', onResize);
   return () => {
     cancelAnimationFrame(frameRequest);
-    observer?.disconnect();
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('focusin', onScroll);
     window.removeEventListener('resize', onResize);

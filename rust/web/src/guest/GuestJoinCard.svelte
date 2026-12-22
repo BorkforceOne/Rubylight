@@ -64,8 +64,8 @@
       <p>You’re invited to a game on someone’s PC. The host sees the name you pick.</p>
     </header>
     <form onsubmit={submit}>
-      <Field label="Your name" id="guest-name">
-        <Input id="guest-name" bind:value={name} maxlength={32} autocomplete="nickname" placeholder="Guest" required />
+      <Field label="Your name" id="guest-name" hint={String(name ?? '').trim() ? undefined : 'Enter a name to join.'}>
+        <Input id="guest-name" bind:value={name} maxlength={32} autocomplete="nickname" required />
       </Field>
       <Button variant="primary" type="submit" icon="play" disabled={!String(name ?? '').trim()}>Join</Button>
     </form>

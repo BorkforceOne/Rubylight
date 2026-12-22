@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { gameOverrides } from './game-overrides';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -7,6 +8,7 @@
   import AppCover from './AppCover.svelte';
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import { returnFocus } from '../../lib/design/keys';
   import { link } from '../../lib/router.svelte';
   import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import {
@@ -40,7 +42,7 @@
     /** An app was started or closed. */
     onstatus: () => void;
     /** Apps were removed: one whose game is not installed, or the selected ones. */
-    onremoved?: () => void;
+    onremoved?: () => void | Promise<void>;
   } = $props();
 
   const uid = $props.id();
@@ -116,6 +118,13 @@
     return '';
   });
 
+  /** Where the keyboard goes on when the pressed button leaves with what it did. */
+  let library = $state<HTMLElement>();
+  const find = (selector: string) => library?.querySelector<HTMLElement>(selector);
+  /** On a touch screen the field would only call up the keyboard over the games. */
+  const afterClear = () =>
+    matchMedia('(pointer: coarse)').matches ? find('.summary-row .button') : find('.search input');
+
   function clearFilters() {
     query = '';
     filter = 'all';
@@ -132,24 +141,35 @@
   // The host marks an app `not-installed` when its launcher was read and the game is gone.
   const notInstalled = (app: App) => app['not-installed'] === true;
 
+  /** The button pressed left with its game: the keyboard goes on at the game in its place. */
+  async function focusCard(at: number) {
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const cards = document.querySelectorAll<HTMLElement>('.library .card');
+    const card = cards[Math.max(0, Math.min(at, cards.length - 1))];
+    (card?.querySelector<HTMLElement>('a, input') ?? document.querySelector('main'))?.focus({ preventScroll: true });
+  }
+
   async function remove(app: App) {
     if (!app.uuid) return;
     const name = app.name || 'this game';
     const ok = await confirm({
       title: `Remove ${name}?`,
-      message: 'Its game is not installed on this PC. It leaves the library, and no sync adds it back.',
+      message: 'It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.',
       confirm: 'Remove',
       danger: true,
     });
     if (!ok) return;
+    const at = shown.indexOf(app);
     busy = `remove:${app.uuid}`;
     try {
       await api.apps.remove(app.uuid);
-      onremoved?.();
+      await onremoved?.();
     } catch (error) {
       failed('Removing the game failed', error, 'danger');
     } finally {
       busy = '';
+      void focusCard(at);
     }
   }
 
@@ -173,7 +193,8 @@
     } finally {
       busy = '';
       // Also after a failure: the host may have removed some before it gave up.
-      onremoved?.();
+      await onremoved?.();
+      void focusCard(0);
     }
   }
 
@@ -242,7 +263,7 @@
   }
 </script>
 
-<div class="library">
+<div class="library" bind:this={library}>
   <div class="toolbar">
     <div class="search"><SearchField label="Search games by name" placeholder="Search by name" bind:value={query} /></div>
     <div class="filters">
@@ -265,7 +286,7 @@
   </div>
 
   {#if selecting}
-    <div class="selectbar" role="group" aria-label="Selected games">
+    <div class="selectbar" role="group" aria-label="Selected games" use:returnFocus={() => find('.summary-row .button')}>
       <span class="picked-count" role="status">{chosen.length} selected</span>
       <Button size="sm" variant="ghost" onclick={() => selection.add(shown)}>Select all</Button>
       <Button size="sm" variant="ghost" disabled={chosen.length === 0} onclick={() => selection.clear()}>Select none</Button>
@@ -309,10 +330,10 @@
       {#if hint}<span class="dot" aria-hidden="true">·</span> <span>{hint}</span>{/if}
     </p>
     {#if hasActiveView && !selecting && shown.length > 0}
-      <button type="button" class="text-action clear-link" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="text-action clear-link" use:returnFocus={afterClear} onclick={clearFilters}>Clear filters</button>
     {/if}
     {#if !selecting}
-      <span class="push">
+      <span class="push" use:returnFocus={() => find('.selectbar .button')}>
         <div class="view-switch" role="group" aria-label="Library layout">
           <button
             type="button"
@@ -343,7 +364,7 @@
   </div>
 
   {#if shown.length === 0}
-    <div class="empty-match">
+    <div class="empty-match" use:returnFocus={afterClear}>
       <p class="none">
         {#if query.trim() && filterPhrase}
           No {filterPhrase} games match “{query.trim()}”.
@@ -371,7 +392,7 @@
             {:else if isRunning}
               {#if status?.paused}<Badge tone="warn">Paused</Badge>{:else}<Badge tone="live">Running</Badge>{/if}
             {:else if notInstalled(app)}
-              <Badge>Not installed</Badge>
+              <span class="note">Not installed</span>
             {:else if isLatest}
               <span class="note">Last played{#if launcher}{' · '}{LAUNCHER_NAMES[launcher]}{/if}</span>
             {:else if launcher}
@@ -415,9 +436,9 @@
             {#if selecting}
               <!-- Select mode only picks apps; Launch and Close come back with Done. -->
             {:else if isRunning}
-              <button type="button" class="fab stop" title="Close" aria-busy={busy === 'close'} disabled={busy === 'close'} onclick={close}>
+              <button type="button" class="fab stop" title="Quit game" aria-busy={busy === 'close'} disabled={busy === 'close'} onclick={close}>
                 {#if busy === 'close'}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="stop" size={18} />{/if}
-                <span class="visually-hidden">Close {app.name}</span>
+                <span class="visually-hidden">Quit {app.name}</span>
               </button>
             {:else if notInstalled(app)}
               <button
@@ -436,7 +457,7 @@
                 type="button"
                 class="fab launch reveal"
                 class:busy={busy === `launch:${app.uuid}`}
-                title={running ? `Close ${running} first` : 'Launch on PC'}
+                title={running ? `Quit ${running} first` : 'Launch on PC'}
                 aria-busy={busy === `launch:${app.uuid}`}
                 disabled={running !== '' || busy !== ''}
                 onclick={() => launch(app)}
@@ -498,8 +519,8 @@
     width: auto;
   }
   .filters { display: contents; }
-  .source-filter { flex: 0 1 15rem; }
-  @container (max-width: 800px) {
+  .source-filter { flex: 0 1 12rem; }
+  @container (max-width: 650px) {
     .toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
     .filters {
       display: grid;
@@ -510,7 +531,7 @@
     .filters:has(.source-filter) .sort label { position: absolute; clip-path: inset(50%); }
     .sort .select { width: 100%; }
   }
-  @container (max-width: 330px) {
+  @container (max-width: 300px) {
     .filters { grid-auto-flow: row; }
   }
   .selectbar {
@@ -534,6 +555,14 @@
   }
   .selectbar .select {
     width: auto;
+  }
+  /* It stays on screen while games are picked, so a phone gets two rows of it and no more:
+     the filter above and Select all pick a launcher's games there. */
+  @container (max-width: 520px) {
+    .selectbar { padding: var(--space-2) var(--space-3); }
+    .selectbar .select { display: none; }
+    .selectbar .push { width: 100%; }
+    .selectbar .push > :global(.button:first-child) { flex: 1; }
   }
   .picked-count {
     font-weight: var(--weight-semibold);
@@ -621,7 +650,7 @@
     align-items: center;
     column-gap: var(--space-5);
     min-width: 0;
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-2) var(--inset);
     transition: background-color var(--duration-fast) var(--ease-standard);
     animation: console-fade var(--duration-fast) var(--ease-enter);
   }
@@ -703,17 +732,18 @@
     font-size: var(--text-xs);
     color: var(--muted);
   }
-  .actions { grid-column: 3; display: flex; }
+  /* The round button's icon, not its empty edge, ends with the row. */
+  .actions { grid-column: 3; display: flex; margin-inline-end: calc(-1 * var(--space-3)); }
   .actions:empty { display: none; }
   @container (max-width: 610px) {
-    .grid:not(.covers-grid) .card { column-gap: var(--space-2); padding-inline: var(--space-3); }
+    .grid:not(.covers-grid) .card { column-gap: var(--space-2); }
     .grid:not(.covers-grid) .card:has(.overrides) {
       grid-template-columns: minmax(0, 1fr) var(--control-height);
       grid-template-rows: auto auto;
     }
     .grid:not(.covers-grid) .card:has(.overrides) .open { align-items: end; padding-inline-start: calc(44px + var(--space-3)); }
-    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--space-3); top: 50%; transform: translateY(-50%); }
-    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); justify-self: start; }
+    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--inset); top: 50%; transform: translateY(-50%); }
+    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); margin-block: calc(-1 * var(--space-2)); justify-self: start; }
     .grid:not(.covers-grid) .card:has(.overrides) .actions { grid-column: 2; grid-row: 1 / span 2; }
   }
   /* The covers, on the page itself: the art is the tile, the words stand under it. */
@@ -751,6 +781,20 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  /* Its target reaches into the gap below, so the row under it does not drop. */
+  .covers-grid .overrides {
+    justify-self: start;
+    margin-block: calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
+  }
+  /* A drawn cover's name stands above the button in its corner, never under it. */
+  .covers-grid .card:has(.fab:not(.reveal)) .art :global(.blank:not(.editorial) .name) {
+    inset-block-end: calc(var(--control-height) + var(--space-3));
+  }
+  @media (max-width: 860px), (any-pointer: coarse) {
+    .covers-grid .card:has(.fab) .art :global(.blank:not(.editorial) .name) {
+      inset-block-end: calc(var(--control-height) + var(--space-3));
+    }
+  }
   /* The buttons sit in the cover's corner and rise with it. */
   .covers-grid .actions {
     position: absolute;
@@ -759,6 +803,7 @@
     display: grid;
     place-items: end;
     aspect-ratio: 2 / 3;
+    margin: 0;
     padding: var(--space-2);
     pointer-events: none;
     transition: translate var(--duration-base) var(--ease-standard);

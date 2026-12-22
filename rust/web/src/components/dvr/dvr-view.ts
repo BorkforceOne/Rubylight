@@ -16,8 +16,8 @@ export const DVR_QUOTA_HREF = '/settings/picture?setting=dvr_quota_gb';
 /** One sentence per reason: what is wrong and what to do. */
 const REASONS: Record<DvrReason, string> = {
   none: '',
-  disabled: 'Instant Replay is turned off on this PC. Enable Stream DVR in Rubylight settings to save clips.',
-  pyrowave: 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use Stream DVR.',
+  disabled: 'Instant Replay is turned off on this PC. Enable “Instant replay & clips” in Rubylight settings to save clips.',
+  pyrowave: 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use “Instant replay & clips”.',
   disk_full: 'Not enough free disk space on the host PC to save this clip. Free up space or delete older clips.',
   quota_exceeded: 'Not enough free disk space on the host PC to save this clip. Free up space or delete older clips.',
   no_keyframe_yet: 'Waiting for the stream to capture a full frame. Try saving again in a moment.',

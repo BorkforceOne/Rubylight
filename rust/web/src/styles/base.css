@@ -151,6 +151,16 @@ input[type='checkbox']:not([role='switch']):disabled {
   input[type='checkbox']:not([role='switch']) {
     appearance: auto;
   }
+  /* What is chosen is a fill everywhere, and forced colours take fills away. */
+  :is([aria-pressed='true'], [aria-current='page'], [aria-selected='true']) {
+    /* Else the browser lays its own black behind the letters, as dark as they are. */
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+  :is([aria-pressed='true'], [aria-current='page'], [aria-selected='true']) * {
+    color: HighlightText !important;
+  }
 }
 
 button {

@@ -1,7 +1,18 @@
+<script lang="ts" module>
+  /** How long a code the host made can pair a device (`ONE_TIME_PIN_LIFETIME`). */
+  const CODE_LIFETIME_MS = 180_000;
+  /**
+   * What the last closed panel allowed. The host hands the same code out again while it is fresh and
+   * gives it the rights asked for last, so a panel opened soon after must ask for the same ones: a
+   * "Watch only" link that is already out must not become a "Play games" one.
+   */
+  let kept: { access: import('./access').Access; at: number } | null = null;
+</script>
+
 <script lang="ts">
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
-  import { onMount, tick, untrack, type Snippet } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
@@ -49,7 +60,8 @@
   // The first device always gets Everything, so the choice waits for the second.
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
-  let access = $state<Access>('play');
+  let access = $state<Access>(kept && Date.now() - kept.at < CODE_LIFETIME_MS ? kept.access : 'play');
+  onDestroy(() => (kept = { access, at: Date.now() }));
   let allowing = $state(false);
 
   // The pairing moment: a device that wasn't in the list the panel saw before.
@@ -295,16 +307,16 @@
     {#if !bare}
       <p class="next">
         {#if !device.enabled}
-          This device is disabled. Check its settings below.
+          This device is switched off. Turn on Allow this device to connect in its settings below.
         {:else if device.perm & PERM.LAUNCH_APPS}
           Pick a game on the device to start playing.
         {:else}
-          This device can’t start games. Check its access below.
+          This device can’t start games. To let it, open its access below and choose Play games.
         {/if}
       </p>
     {/if}
     <div class="next-actions">
-      {#if !bare}<Button href="/" icon="gamepad">Game streaming on Home</Button>{/if}
+      {#if !bare}<Button href="/" icon="gamepad">Go to Home</Button>{/if}
       <Button onclick={pairAnother}>Pair another device</Button>
     </div>
   </section>
@@ -331,6 +343,12 @@
             {@render unlock()}
           </div>
         {:else}
+          {#if choosing}
+            <details class="access">
+              <summary>Pairing access <strong>{preset?.label}</strong></summary>
+              <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
+            </details>
+          {/if}
           <div class="methods" role="group" aria-label="Pairing method">
             <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
               Scan QR code
@@ -354,12 +372,7 @@
   {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
   {#if !pairingOff && (!welcome || asking)}
     <div class="more">
-      {#if choosing}
-        <details class="access">
-          <summary>Pairing access <strong>{preset?.label}</strong></summary>
-          <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
-        </details>
-      {:else if session.metadata?.paired_devices === 0}
+      {#if session.metadata?.paired_devices === 0}
         <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
       {/if}
       {#if !welcome}
@@ -407,6 +420,10 @@
     letter-spacing: var(--tracking-tight);
     overflow-wrap: anywhere;
     scroll-margin-top: var(--space-5);
+    /* It takes the focus when its step comes: a ring around the words, not across the panel. */
+    justify-self: start;
+    border-radius: var(--radius-xs);
+    outline-offset: var(--space-1);
   }
   .welcome {
     display: flex;
@@ -428,12 +445,8 @@
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
-    max-width: 420px;
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
-    border-radius: var(--radius);
-    background: var(--sunken);
   }
-  .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; overflow-wrap: anywhere; }
   .host-address bdi { font-weight: var(--weight-semibold); }
   .host-address .num { color: var(--ink-2); }
   .copy { display: inline-flex; flex: none; align-items: center; }
@@ -447,20 +460,25 @@
   .waiting strong { font-weight: var(--weight-semibold); }
   .waiting p { color: var(--ink-2); max-width: 46ch; }
   .waiting > :global(.button) { margin-top: var(--space-2); }
-  .more { display: grid; margin-block-start: var(--space-5); border-top: 1px solid var(--line); font-size: var(--text-sm); }
+  .more { display: grid; margin-block: var(--space-5) calc(-1 * var(--space-2)); border-top: 1px solid var(--line); font-size: var(--text-sm); }
   .more > * + * { border-top: 1px solid var(--line); }
   .more > p { padding-block: var(--space-3); }
+  /* What the next device may do holds for the code and the PIN alike, so it stands before both
+     and looks like the menu it is. */
   .access summary {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: 0 var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
     color: var(--ink-2);
   }
+  .access summary:hover { background: var(--control); }
+  .access summary::after { flex: none; margin-inline-start: auto; }
   .access summary strong { color: var(--ink); font-weight: var(--weight-semibold); }
-  .access[open],
   .alternatives[open] { padding-block-end: var(--space-4); }
-  .access[open] summary { margin-block-end: var(--space-2); }
+  .access[open] summary { margin-block-end: var(--space-4); }
   .alternatives > p { margin: var(--space-2) 0 var(--space-4); color: var(--ink-2); }
   .addresses { font-size: var(--text-sm); color: var(--ink-2); }
   @container (max-width: 760px) {
@@ -468,7 +486,6 @@
     .ways { grid-template-columns: minmax(0, 1fr); }
     .words :global(.cinema) { gap: var(--space-4); }
     .qr-way { justify-items: center; }
-    .host-address { max-width: none; }
     .welcome { justify-content: flex-start; }
     .methods {
       display: grid;
@@ -517,6 +534,9 @@
     }
     .ways.with-pin .qr-way, .ways:not(.with-pin) .pin { display: none; }
     .next-actions { width: 100%; }
+  }
+  @container (max-width: 420px) {
+    .next-actions > :global(.button) { flex: 1 1 auto; }
   }
   @media (prefers-reduced-motion: reduce) {
     .mark, .welcome { animation: none; }

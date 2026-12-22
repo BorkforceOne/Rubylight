@@ -101,4 +101,10 @@
     outline: var(--focus-width) solid var(--focus);
     outline-offset: 2px;
   }
+  /* Forced colours take the fills away: the knob and what is on are drawn again. */
+  @media (forced-colors: active) {
+    .thumb { background: ButtonText; }
+    input:checked + .track { background: Highlight; }
+    input:checked + .track .thumb { background: HighlightText; }
+  }
 </style>

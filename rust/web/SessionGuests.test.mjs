@@ -150,7 +150,7 @@ test('an invites reply without its lists draws the card, not a crash', () => {
   const fixture = readFileSync(new URL('./scripts/screenshots.cjs', import.meta.url), 'utf8');
   assert.match(fixture, /replies\['\/api\/session-guests\/invites'\] = \{\s*links: \[/);
   const fake = readFileSync(new URL('./scripts/fake-stream.cjs', import.meta.url), 'utf8');
-  assert.match(fake, /SHOT_KEYS=Enter,Enter plays the game in focus/);
+  assert.match(fake, /SHOT_KEYS=Enter plays the game in focus/);
   assert.match(fake, /SHOT_CLICK=Join sends/);
 });
 
