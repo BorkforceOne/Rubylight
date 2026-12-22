@@ -329,13 +329,15 @@ async fn an_unavailable_encoder_does_not_queue_a_launch_or_start_an_app() {
     assert_eq!(root.attributes["status_code"], "503");
     let message = &root.attributes["status_message"];
     assert!(message.contains("No video encoder is ready"), "{message}");
-    assert!(message.contains("AMD Radeon GPU"), "{message}");
-    assert!(message.contains("NVIDIA GPU and its NVENC"), "{message}");
-    assert!(message.contains("update the graphics driver"), "{message}");
-    assert!(
-        message.contains("Intel GPU and its Quick Sync"),
-        "{message}"
-    );
+    // The step comes first, then what Rubylight needs.
+    for text in [
+        "Update the graphics driver",
+        "AMD (AMF)",
+        "NVIDIA (NVENC)",
+        "Intel (Quick Sync)",
+    ] {
+        assert!(message.contains(text), "{text}: {message}");
+    }
     assert!(!message.contains("/releases/tag/v2.6.0"), "{message}");
     assert!(f.host.sessions.lock().unwrap().pending.is_empty());
     assert!(f.host.current_app.lock().unwrap().is_none());
@@ -605,7 +607,7 @@ async fn launch_failures_preserve_the_actionable_cause() {
     let root = document(launch_response(Err(error), 1, "gamesession", false, false)).await;
     let message = &root.attributes["status_message"];
     assert!(
-        message.starts_with("The virtual display did not switch on. Try again."),
+        message.starts_with("The virtual display did not switch on. Start the stream again."),
         "{message}"
     );
 }

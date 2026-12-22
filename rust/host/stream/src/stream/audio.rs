@@ -554,7 +554,7 @@ impl Media {
                         Err(error) => {
                             let detail = format!("{error:#}");
                             if audio_error.as_ref() != Some(&detail) {
-                                s.launch.warnings.set("audio_route", format!("Audio routing failed ({detail}); sending silence while retrying. Select an available playback or virtual audio device in Audio settings."));
+                                s.launch.warnings.set("audio_route", format!("Audio routing failed ({detail}); sending silence while retrying. Choose another Audio output device or Virtual audio device in Settings, Sound & controls on the PC."));
                                 audio_error = Some(detail);
                             }
                         }
