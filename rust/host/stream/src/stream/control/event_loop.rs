@@ -793,6 +793,11 @@ fn poll_peer(
         let wire = host.socket().roaming.wire_of(address);
         p.qos.follow(socket, wire, true);
     }
+    if s.launch.isolated {
+        tick_and_send_qos(host, peer_id, p, &s, poll_feedback);
+        super::isolated::poll(h, host, peer_id, p, &s);
+        return true;
+    }
     // A session takes roaming probes once its stream and ENet peer are up,
     // and only if its DESCRIBE offered roaming.
     if !p.roaming
@@ -941,6 +946,9 @@ fn handle_control_packet(
     p.seen = now;
     p.input_released = false;
     let peer_channels = host.peer(peer_id).channel_count();
+    if s.launch.isolated && !super::isolated::admits(s, kind) {
+        return;
+    }
     match kind {
         controller_audio::CONTROL | controller_audio::MICROPHONE
             if encrypted && haptics_negotiated(&s.config, peer_channels) =>

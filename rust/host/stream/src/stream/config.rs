@@ -454,7 +454,14 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     } else {
         app_window_capture(&mut config, &launch.warnings);
     }
-    if launch.nucleus.is_some() {
+    if launch.isolated {
+        // The game's own worker captures it: the PC's display, sound and
+        // microphone have no part in this stream.
+        crate::workstation::games::isolate(&mut config);
+        config
+            .values
+            .remove(butterpollo_session::background::SETTING);
+    } else if launch.nucleus.is_some() {
         crate::nucleus::isolate(&mut config);
         config
             .values

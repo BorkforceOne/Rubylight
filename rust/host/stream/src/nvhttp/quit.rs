@@ -1,6 +1,7 @@
 //! `/cancel` and what else ends streams: who may close the running app, and what a quit means for a co-op player.
 
 use super::*;
+use std::sync::PoisonError;
 
 /// Also said while a device that pressed Continue here is about to take the game.
 const QUIT_REFUSED: &str =
@@ -129,6 +130,7 @@ pub(super) fn quit_vacated_background(h: &Shared, client: &str) -> Option<Vec<St
 }
 /// The native End session, Close game (or Disconnect, `disconnect`) of a Nucleus Co-op player,
 /// who owns no host session: [`quit_nucleus_player`], waiting up to five seconds for its streams.
+/// Or of a background game in its own Windows session ([`quit_isolated_game`]).
 /// False when it did nothing; `Busy` while a launch holds the launch lock, as the session's own
 /// actions answer.
 pub fn quit_nucleus_stream(
@@ -137,6 +139,9 @@ pub fn quit_nucleus_stream(
     disconnect: bool,
 ) -> Result<bool, butterpollo_session::session_state::Refusal> {
     let _transition = h.transition()?;
+    if quit_isolated_game(h, client, disconnect) {
+        return Ok(true);
+    }
     let Some(ids) = quit_nucleus_player(h, client, disconnect, true) else {
         return Ok(false);
     };
@@ -154,6 +159,40 @@ pub enum StopStreams {
     /// A stream worker outlived the wait.
     TimedOut,
 }
+/// The quit of a device whose game runs in a Windows session of its own, also after its stream
+/// ended: that game closes, or only its stream with `disconnect`, and nothing on the PC's desktop
+/// does. False when the device has no such game or means another stream or app of its own. The
+/// caller holds `launch_transition`.
+fn quit_isolated_game(h: &Shared, client: &str, disconnect: bool) -> bool {
+    let Some(games) = h.background_games.get() else {
+        return false;
+    };
+    let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut isolated, mut other) = (false, false);
+    let running = sessions.active.values().filter(|s| !s.stopping());
+    for launch in sessions.pending.values().chain(running.map(|s| &s.launch)) {
+        if launch.role == Role::Stream && launch.client.uuid == client {
+            *(if launch.isolated {
+                &mut isolated
+            } else {
+                &mut other
+            }) = true;
+        }
+    }
+    let canceled = sessions.stop_isolated(client);
+    drop(sessions);
+    drop(canceled);
+    if disconnect || isolated {
+        if isolated && !disconnect {
+            games.quit(client);
+        }
+        return isolated;
+    }
+    !other
+        && !remote_game(h).is_some_and(|game| same_device(&game.owner, client))
+        && games.quit(client)
+}
+
 /// Stop every non-Nucleus host stream, and the running app with them when `terminate_app` names
 /// the client asking. Remote Monitor, InputOnly, and Nucleus Co-op/background sessions stay.
 pub fn stop_streams(h: &Shared, terminate_app: Option<&str>) -> StopStreams {
@@ -258,6 +297,9 @@ fn cancel_app(h: Shared, connection: Connection) -> Response {
     // A Quit during the device's own launch stops that launch instead of waiting for it.
     h.stop_launch(|device| same_device(device, &client.uuid));
     let _transition = h.launch_transition.lock().unwrap();
+    if quit_isolated_game(&h, &client.uuid, false) {
+        return xml(200, &[("cancel", "1".into())], None);
+    }
     if quit_nucleus_player(&h, &client.uuid, false, true).is_some() {
         return xml(200, &[("cancel", "1".into())], None);
     }
