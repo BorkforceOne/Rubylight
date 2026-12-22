@@ -879,6 +879,15 @@ def cut_off_at_the_drivers(test, old, drivers):
     # The older host shows only the error. From 8.0.3 on it adds what this mark means.
     test.check(f'{label}: the record tells that the drivers may be newer', changed and record.get('drivers_started') is True,
                f'{record}, drivers {found}, changed: {changed}')
+    # Whichever driver Windows ended up with, the PC works with it, and with the older host.
+    try:
+        found = wait_until('both devices', lambda: (d := devices()).keys() == DEVICES.keys()
+                           and all(x['status'] == 'OK' for x in d.values()) and d, 90, 2)
+    except TimeoutError:
+        found = devices()
+    test.check(f'{label}: both devices are started', found.keys() == DEVICES.keys()
+               and all(device['status'] == 'OK' for device in found.values()), found)
+    test.input(label, older_driver='gamepad' not in changed)
 
 
 def update(test, old_setup):
