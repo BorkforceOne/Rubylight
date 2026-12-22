@@ -91,7 +91,7 @@ export const settings: Setting[] = [
   {
     key: 'library_autosync_remove_uninstalled',
     label: 'Remove uninstalled games',
-    description: 'Automatically remove synced entries when a game is uninstalled. Manually added apps are never removed.',
+    description: 'Automatically remove synced entries when a game is uninstalled. Games you added or edited yourself are never removed.',
     details: 'In recent-games mode, entries that drop out of the recent list are always removed.',
     category: 'library',
     group: 'Library sync',

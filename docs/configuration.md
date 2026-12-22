@@ -1408,7 +1408,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | App behavior: Launch curtain | `launch_curtain` | `false` | Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front. |
 | App behavior: Stream-scoped Steam Big Picture | `steam_big_picture` | `false` | Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam. |
 | Library sync: Auto-sync libraries | `library_auto_sync` | `true` | Automatically check enabled game launchers and folders for new or removed games. When off, update manually with Sync now. |
-| Library sync: Remove uninstalled games | `library_autosync_remove_uninstalled` | `true` | Automatically remove synced entries when a game is uninstalled. Manually added apps are never removed. |
+| Library sync: Remove uninstalled games | `library_autosync_remove_uninstalled` | `true` | Automatically remove synced entries when a game is uninstalled. Games you added or edited yourself are never removed. |
 | Library sync: Sync all installed games | `library_sync_all_installed` | `true` | Import every installed game from supported launchers. Turn off to sync only your most recently played games. |
 | Library sync: Recent games limit | `library_recent_games` | `10` | Maximum number of recently played games to import when Sync all installed games is off (0 disables). |
 | Library sync: Recent games max age | `library_recent_max_age_days` | `30` days | Only import games played within this many days. Set to 0 to include all games regardless of last played date. |
