@@ -14,6 +14,7 @@ use butterpollo_session::{
     state::Client,
 };
 use butterpollo_stream::{
+    invites,
     nucleus::{self, JoinError, Listed},
     state::Shared,
     tls::Connection,
@@ -41,7 +42,8 @@ pub async fn list(State(h): State<Shared>, Extension(c): Extension<Connection>) 
 
 /// The co-op games and sessions as `client` sees them. A background session
 /// is private and never listed; who plays a co-op session is named only to a
-/// device with Join co-op or a slot in it.
+/// device with Join co-op or a slot in it. A device paired from an invite sees neither, as in its
+/// app list.
 fn listing(h: &Shared, client: &Client) -> wire::Coop {
     let apps = h
         .apps
@@ -49,10 +51,12 @@ fn listing(h: &Shared, client: &Client) -> wire::Coop {
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     let configured = nucleus::configured(&h.config.read().unwrap_or_else(PoisonError::into_inner));
+    let visible = invites::visible_apps(h, client);
     let games = h
         .nucleus
         .entries(&apps, &configured)
         .into_iter()
+        .filter(|coop| visible(coop.id()))
         .map(|coop| wire::Game {
             app_id: coop.id(),
             title: coop.entry.name,
@@ -64,7 +68,7 @@ fn listing(h: &Shared, client: &Client) -> wire::Coop {
         .nucleus
         .sessions()
         .into_iter()
-        .filter(|listed| listed.session.kind == Kind::Coop)
+        .filter(|listed| listed.session.kind == Kind::Coop && visible(listed.app_id))
         .map(|listed| session_of(&listed, client))
         .collect();
     wire::Coop {

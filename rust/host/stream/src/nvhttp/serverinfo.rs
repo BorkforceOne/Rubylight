@@ -276,6 +276,11 @@ pub fn serverinfo_response(
                         butterpollo_session::remote::Confirmation::Replace,
                         &game.generation,
                     )
+                    // An invited device's app list is the game it can join. Nightjar reads the
+                    // list again when this changes.
+                    || (client.perm & VIEW != 0
+                        && crate::invites::invited_live(client)
+                        && crate::invites::visible_apps(h, client)(game.app.id))
             })
         })
         .map_or(0, |game| game.app.id);

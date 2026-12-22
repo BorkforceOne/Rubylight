@@ -162,6 +162,19 @@ pub fn project(
     }
 }
 
+/// The app list of a device that only ever joins the running `game`: that game, under the id every
+/// device knows it by, and no control tiles. Empty while no game runs.
+pub fn joinable(game: Option<&Game>, configured: Vec<Entry>) -> Vec<Entry> {
+    let Some(game) = game else {
+        return Vec::new();
+    };
+    let listed = configured.into_iter().find(|app| app.id == game.app.id);
+    vec![Entry {
+        index: 0,
+        ..listed.unwrap_or_else(|| game.app.clone())
+    }]
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Confirmation {
     Terminate,
@@ -300,6 +313,31 @@ mod tests {
             input.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
             [73, 2147483505]
         );
+    }
+    #[test]
+    fn a_device_that_only_joins_sees_the_running_game_under_its_usual_id() {
+        let app = |id: u32, title: &str, index: usize| Entry {
+            id,
+            title: title.into(),
+            index,
+            ..Default::default()
+        };
+        let apps = vec![app(72, "Desktop", 0), app(73, "Game", 1)];
+        assert!(joinable(None, apps.clone()).is_empty());
+        let running = |id: u32| Game {
+            app: app(id, "Running", 0),
+            owner: "owner".into(),
+            generation: "1".into(),
+        };
+        let listed = joinable(Some(&running(73)), apps.clone());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].id, listed[0].title.as_str(), listed[0].index),
+            (73, "Game", 0)
+        );
+        // Its app was removed from the list while it runs: it can still be joined.
+        let removed = joinable(Some(&running(99)), apps);
+        assert_eq!((removed[0].id, removed[0].title.as_str()), (99, "Running"));
     }
     #[test]
     fn confirmations_are_scoped_to_client_action_generation_target_and_expiry() {

@@ -788,6 +788,9 @@ pub(super) fn prepare_launch_app(
                 rate.rounded().to_string(),
             );
         }
+        if let Some(app) = app {
+            crate::game_updates::note_at_start(h, app);
+        }
         return timed("app start", || {
             crate::process::launch(
                 h,

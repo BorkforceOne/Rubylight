@@ -54,6 +54,7 @@ GET /api/native/v1/capabilities
 | Feature | Listed | Section |
 | --- | --- | --- |
 | `library`, `session`, `session.close_game`, `session.launcher`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
+| `library.updates` | always | [Updates of games](#updates-of-games-libraryupdates) |
 | `wake`, `audio.night_mode`, `audio.headphone_surround` | always | [Wake targets](#wake-targets-wake), [Audio processing](#audio-processing-audionight_mode-audioheadphone_surround) |
 | `power.restart`, `power.shutdown` | always | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
 | `radeon.read`, `radeon.write`, `radeon.profile` | where the host started its Radeon worker | [Radeon state and writes](#radeon-state-and-writes) |
@@ -83,6 +84,7 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | GET | `/serverinfo` (existing) | none | `NativeApiVersion` |
 | GET | `/capabilities` | paired | Capabilities |
 | GET | `/library` | List apps | Library |
+| POST | `/library/update` `{"install_id": "..."}` | Launch; 403 `forbidden` for a device paired from an invite | `{"asked", "update"?}`: whether the game's store was asked to update it (feature `library.updates`, see [Updates of games](#updates-of-games-libraryupdates)) |
 | GET | `/appasset?appid=N&AssetType=2&AssetIdx=0` (existing) | List apps | Cover image |
 | POST | `/workstation/workspaces` | View streams and the active Work control attachment | Shared definitions and this device’s layouts |
 | GET | `/workstation/status` | a live Work grant (view or control) | Workstation Status: phase, members, effective caller grants, counts and scoped telemetry |
@@ -161,7 +163,8 @@ GET /api/native/v1/library
         "version": "a41c09e2"
       },
       "last_played": 1788025796,
-      "playtime_minutes": 5412
+      "playtime_minutes": 5412,
+      "update": { "state": "waiting", "bytes_total": 12884901888, "bytes_done": 0 }
     },
     {
       "install_id": "8d4b3f55-0c2e-4f8a-9a61-2f1c6f0e9b17",
@@ -193,7 +196,26 @@ The entries are the host's configured apps (`h.apps`), in console order. The syn
 - `last_played`: when the game was last played, in seconds since the epoch, from its store: Steam's `LastPlayed` for a Steam game, Playnite's last activity for an app linked to a Playnite game (the later of the two when both say). `0` means the store says never played. The field is absent when no store says (a manual app, a store that keeps no such time, Steam history that couldn't be read, a Playnite time that doesn't parse, before the first scan) and from older hosts; clients show nothing then. It comes with the cached launcher scan, so it can be up to 5 minutes old.
 - `playtime_minutes`: how long the game has been played, in minutes, from its store: Steam's `Playtime` for a Steam game, Playnite's play time for an app linked to a Playnite game (the longer of the two when both say, since Playnite imports the store's time rather than adding to it). `0` means the store says never played. Absent when no store says (a manual app, a store that keeps no such time, Steam history that couldn't be read, a Playnite plugin that sent none, before the first scan) and from older hosts. Like `last_played`, it comes with the cached launcher scan.
 - `collections`: the names of the Steam collections or Playnite categories the game is in, absent when none. Steam's come from its cloud-storage file, read only: that of the account `loginusers.vdf` marks `MostRecent`, or where it marks none or that account has no file, the one Steam wrote last of any account. When the file can't be read, the last collections it gave stay for two more scans at most; the third failed scan in a row drops them. At most 20 names a game, 100 bytes a name and 1 MiB of JSON for all of a scan's names; the host logs what it cuts. Part of `revision`.
-- `revision` is a hash of the whole response body without `running`, `last_played` and `playtime_minutes`. Clients refetch when it changes.
+- `update`: what the game's store still has to download, absent when there is nothing to say. See [Updates of games](#updates-of-games-libraryupdates).
+- `revision` is a hash of the whole response body without `running`, `last_played`, `playtime_minutes` and `update`. Clients refetch when it changes.
+
+### Updates of games (`library.updates`)
+
+A game whose store wants to update it first makes the player wait after Play. `update` on a game of the library says so before the press:
+
+| Field | Meaning |
+|---|---|
+| `state` | `waiting`: the store knows of an update and is not downloading it. `updating`: it is. `paused`: started, then paused in the store. Clients say nothing for a value they don't know |
+| `bytes_total` | the whole download; absent while the store has not worked it out |
+| `bytes_done` | how much of it is here, never more than `bytes_total` and only beside it |
+
+- Only Steam's games have it. Their `appmanifest_<id>.acf` holds `StateFlags`, `BytesToDownload` and `BytesDownloaded`. The local files of Epic, GOG and Xbox name only the installed version, and those of Battle.net keep fields nobody documents, so their games have no `update` rather than a guess.
+- The host reads the manifests when a device reads the library, asks for an update or starts a game, and parses one again only when its size or time changed. There is no timer.
+- Steam leaves its flags as they are when it is closed in the middle of an update, so `updating` needs a running Steam; otherwise it is `waiting`.
+- A damaged manifest, one of another app, and one whose game folder is gone give no `update`. After a move to another library folder the manifest beside the game counts.
+- Moonlight and Nightjars older than the field ignore it.
+
+`POST /library/update` asks the store to start the update, without a stream: the host opens `steam://install/<id>` as the signed-in user. What Steam does with that link for an installed game is not documented, so `asked` means only that Steam has the request; the `update` of the next `GET /library` says whether it acts on it. `asked` is false, and nothing is opened, for a game that is up to date or updating already. Refusals: 404 `not_found` for a game that is not in the library, 409 `update_unavailable` for a game the host has no store to ask for, 409 `host_in_use` while a game or stream runs, 409 `no_console_user` when nobody is signed in to Windows.
 
 ## Session
 
@@ -318,7 +340,7 @@ Only asking for the game shares: `/resume`, or a `/launch` of a Resume tile. Any
 | POST | `/session/guests/invites` | `{"permission"?, "seconds"?}` | `{"id", "link", "expires", "permission"}`. `permission` defaults to `guest_permission` and is lowered to the input the caller holds; `seconds` is 300 to 604800, a day without it. 503 `temporarily_unavailable` while pairing is off; 422 `invalid_value` for another lifetime or with 8 unused invites |
 | POST | `/session/guests/invites/revoke` | `{"id"}` or `{"uuid"}` | GuestInvites. Takes back an unused invite, or unpairs a device paired from one |
 
-GuestInvites is `{"links": [{"id", "permission", "created", "expires"}], "friends": [{"uuid", "name", "permission", "until"}], "max_links", "default_seconds"}`; the link itself is answered only once, when it is made. A device paired from an invite holds List and View plus its permission's input, never Launch; its `/launch` or `/resume` may only join a game another device plays, always asks the player, and otherwise fails with "You can only join a game someone is playing on this PC".
+GuestInvites is `{"links": [{"id", "permission", "created", "expires"}], "friends": [{"uuid", "name", "permission", "until"}], "max_links", "default_seconds"}`; the link itself is answered only once, when it is made. A device paired from an invite holds List and View plus its permission's input, never Launch; its `/launch` or `/resume` may only join a game another device plays, always asks the player, and otherwise fails with "You can only join a game someone is playing on this PC". It sees only that game, under its usual app id: `/library`, `/applist`, `/coop` and `/hub/snapshot` leave every other one out, and `/appasset` and `/hub/covers/{app_id}` answer 404 for it. While nobody plays, or the game runs in the background, the lists are empty. Its `/serverinfo` names the game in `currentgame` and `currentgameuuid`, which other devices read only of their own game, so an app that reads the lists again when those change stays right.
 
 SessionGuests is `{"policy", "default_permission", "manage", "you", "asking"?, "owner", "max_guests", "version", "keyboard_mouse", "guests": [{"id", "name", "permission", "streaming", "since", "expires"}], "waiting": [{"id", "name", "seconds_left"}]}`. A permission is `view`, `controller` or `controller-keyboard-mouse`; any other is 422 `invalid_value`. `you` is the caller's own guest id, `asking` its own join request while that waits for an answer (host 8.0.2 and later), `keyboard_mouse` the guest holding them (null: the owner), `version` changes with every change, and `since` and `expires` are Unix seconds. An id no longer there is 404 `not_found`. Clients poll it about every 2 s while streaming, only while the feature is listed. When the host ends a guest's stream (kick, block, expiry, the game ending), the device's `/serverinfo` `RustHostLastFailure` says why, for example "The player removed you from the game".
 
@@ -1072,7 +1094,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 | --- | --- |
 | crate root | `API_VERSION` (1), `PREFIX` (`/api/native/v1`), `SERVERINFO_FIELD` (`NativeApiVersion`), and `feature`, the feature strings above |
 | `capabilities` | `Capabilities`, `HostInfo`, `Permissions` |
-| `library` | `Library`, `Game`, `Store`, `Artwork` |
+| `library` | `Library`, `Game`, `GameUpdate`, `Store`, `Artwork`, `UpdateRequest`, `UpdateReply` |
 | `session` | `Session`, `State`, `Owner`, `Action`, `ActionId`, `SessionApp`, `LauncherNotice`, `LauncherKind`, `RadeonProfile`, `ProfileState`, `PlayingOn`, `MovedTo`, `CouchMenuRequest`, `CouchMenu` |
 | `radeon` | `Radeon`, `Gpu`, `Setting`, `ControlState`, `Kind`, `Value`, `Range`, `Choice`, `Restore`, `SettingsWrite`, `Change` |
 | `wake` | `Wake`, `Target`, `AdapterKind`, `TargetState`, `Check`, `CheckState`, `System`, `Sleep`, `FastStartup`, `ShutdownWake`, `IdleSleep`, `IdleSleepState`; check ids in `wake::check` |

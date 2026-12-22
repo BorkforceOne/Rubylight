@@ -7,6 +7,7 @@ async fn an_unpaired_request_gets_403_not_paired_on_every_endpoint() {
     let endpoints = [
         ("GET", "/capabilities"),
         ("GET", "/library"),
+        ("POST", "/library/update"),
         ("GET", "/session"),
         ("POST", "/session/disconnect"),
         ("POST", "/session/end"),
@@ -191,6 +192,7 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
             "power.restart",
             "power.shutdown",
             "hub.sync",
+            "library.updates",
             "session.couch_menu",
             "stream.doctor_v2",
             "session.privacy_curtain",
@@ -247,6 +249,7 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
             "power.restart",
             "power.shutdown",
             "hub.sync",
+            "library.updates",
             "session.couch_menu",
             "stream.doctor_v2",
             "session.privacy_curtain",

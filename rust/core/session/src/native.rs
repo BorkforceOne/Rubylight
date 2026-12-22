@@ -438,6 +438,13 @@ fn store_of(app: &App) -> Option<(Store, String)> {
     ))
 }
 
+/// The `game_id` (`steam:570`) `/library` gives the app, as [`library_with_artwork`] finds it.
+pub fn game_id(app: &App, scan: Option<&Scan>) -> Option<String> {
+    store_of(app)
+        .or_else(|| scan?.playnite_store(app))
+        .map(|(_, game_id)| game_id)
+}
+
 /// The app's `uuid` from `apps.json`. An app without one gets a v5 UUID of its
 /// name, which is stable until the app is renamed.
 pub fn install_id(app: &App) -> String {
@@ -537,6 +544,7 @@ pub fn library_with_artwork(
             collections: scan
                 .map(|scan| scan.collections_with_store(app, direct_id.as_deref()))
                 .unwrap_or_default(),
+            update: None,
         });
         played.push(scan.map_or((None, None), |scan| {
             (
