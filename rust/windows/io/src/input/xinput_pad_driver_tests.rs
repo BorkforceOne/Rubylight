@@ -108,7 +108,8 @@ fn four_pads_reach_games_through_every_xinput_library() -> Result<()> {
         let plugged = asked.elapsed();
         let now = main.settle(slot as usize + 1)?;
         println!("pad {slot}: plugged in {plugged:?}, players {now:?}");
-        players.extend(now.into_iter().filter(|id| !players.contains(id)));
+        let new: Vec<u32> = now.into_iter().filter(|id| !players.contains(id)).collect();
+        players.extend(new);
         ensure!(players.len() == slot as usize + 1, "a player changed place");
     }
     let full = pads.plug(4).expect_err("XInput has four players");

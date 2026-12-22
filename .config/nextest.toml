@@ -8,6 +8,11 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(=pyrowave_probe::tests::a_client_receives_every_packet_of_a_loopback_probe)'
 threads-required = "num-test-threads"
 
+# Ten real delay probes with 2 s each: on a busy PC one starved probe counts as lost.
+[[profile.default.overrides]]
+filter = 'test(=network_test::tests::a_pc_that_answers_has_its_delay_measured_over_plain_http)'
+threads-required = "num-test-threads"
+
 # Unoptimized CPU rasterization / full-window layout sweeps: the frame-warp mesh
 # sweep, every_option_is_reachable_with_the_keyboard, and the cards_and_hover
 # full-window layout tests (arrow-keys focus, tabs vs search button). Measured
