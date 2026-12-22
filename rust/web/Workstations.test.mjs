@@ -854,7 +854,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Bandwidth ceiling/);
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
-  assert.match(withoutGpu, /never use a global game limiter/i);
+  assert.match(withoutGpu, /Leave a field empty to let Rubylight decide/);
   assert.doesNotMatch(withoutGpu, /Workstation GPU budget/);
 
   const withGpu = render(ProfilePanel, {
