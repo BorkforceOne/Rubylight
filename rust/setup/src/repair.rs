@@ -129,14 +129,10 @@ pub fn run_repair(quiet: bool) -> i32 {
             for line_text in outcome.done.iter().chain(&outcome.problems) {
                 line(format!("repair: {line_text}"));
             }
-            if !quiet {
-                ui::finished(
-                    crate::TITLE,
-                    outcome.heading(),
-                    &outcome.text(),
-                    outcome.problems.is_empty(),
-                    None,
-                );
+            if !quiet && outcome.problems.is_empty() {
+                ui::finished(crate::TITLE, outcome.heading(), &outcome.text(), true, None);
+            } else if !quiet {
+                crate::show_problem(outcome.heading(), &outcome.text());
             }
             outcome.exit_code()
         }

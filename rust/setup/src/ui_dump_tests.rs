@@ -180,13 +180,23 @@ fn setup_dialog_dump() {
             true,
             Some(crate::finish_qr::OPEN_CONSOLE),
         );
+        shot("finish-not-ready");
+        finished(
+            crate::TITLE,
+            crate::finish_qr::NOT_READY,
+            &format!(
+                "Windows could not start Rubylight: The service did not respond in time.\n\nRestart Windows, then open Rubylight from the Start menu.\n\n{summary}\n\nSetup log: C:\\Users\\you\\AppData\\Local\\Temp\\rubylight-setup.log"
+            ),
+            false,
+            Some(OPEN_LOG),
+        );
         shot("error");
         finished(
             crate::TITLE,
             "Rubylight could not be installed",
             "The Rubylight service did not start.\n\nSetup log: C:\\Users\\you\\AppData\\Local\\Temp\\rubylight-setup.log",
             false,
-            None,
+            Some(OPEN_LOG),
         );
     }
     *DUMP_HOOK.lock().unwrap() = None;

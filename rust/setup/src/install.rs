@@ -66,6 +66,8 @@ pub struct Outcome {
     pub web_port: u16,
     pub side_by_side: bool,
     pub restart_needed: bool,
+    /// Why Rubylight does not answer although setup was to start it.
+    pub not_ready: Option<String>,
     pub notes: Vec<String>,
     /// Prominent warnings beside the notes (rendered by `main.rs`'s finished
     /// dialog after the notes): a security-relevant failure the cosmetic
@@ -377,6 +379,7 @@ fn install_with(
             side_by_side,
             install,
             restart_needed,
+            not_ready: left_disabled(options.start, service),
             notes,
             warnings,
         });
@@ -597,6 +600,7 @@ fn install_with(
     }
 
     let web_port = web_port(&profile);
+    let mut not_ready = None;
     if options.start {
         progress.set("Starting Rubylight…");
         match system::start_service_unless_disabled(service) {
@@ -609,14 +613,20 @@ fn install_with(
                         ));
                     }
                 }
-                Err(error) => notes.push(format!(
-                    "Rubylight is installed but did not answer when started: {error:#}. Start the {service} service in Services, or run setup again; the setup log has the details."
-                )),
+                Err(error) => {
+                    not_ready = Some(format!(
+                        "{error:#}.\n\nIt may still be starting. In a minute, open Rubylight from the Start menu. If that does not work, restart Windows and try again."
+                    ));
+                }
             },
-            Ok(false) => notes.push(crate::update::DISABLED_WARNING.into()),
-            Err(error) => notes.push(format!(
-                "Rubylight is installed but its service could not be started: {error:#}. Start the {service} service in Services; the setup log has the details."
-            )),
+            Ok(false) => not_ready = Some(crate::update::DISABLED_WARNING.into()),
+            Err(error) => {
+                line(format!("starting the {service} service failed: {error:#}"));
+                not_ready = Some(format!(
+                    "Windows could not start Rubylight: {}.\n\nRestart Windows, then open Rubylight from the Start menu.",
+                    error.root_cause().to_string().trim_end_matches('.')
+                ));
+            }
         }
     }
     if let Some(first) = profile_permissions.take() {
@@ -630,9 +640,15 @@ fn install_with(
         web_port,
         side_by_side,
         restart_needed,
+        not_ready,
         notes,
         warnings,
     })
+}
+/// Why Rubylight is not ready after an update or a move that succeeded: only a disabled service is
+/// left stopped then, any other failure is rolled back.
+fn left_disabled(start: bool, service: &str) -> Option<String> {
+    (start && !system::service_running(service)).then(|| crate::update::DISABLED_WARNING.into())
 }
 /// Uninstall the hosts `found` lists. A failure to remove one is a note; only
 /// a removal that cannot run at all fails. Returns whether Windows must restart.
@@ -818,8 +834,6 @@ fn move_install(
                 if system::start_service_unless_disabled(service)? {
                     wait_ready(probe(profile), Some(env!("CARGO_PKG_VERSION")))?;
                     trust_console_or_warn(profile);
-                } else {
-                    notes.push(crate::update::DISABLED_WARNING.into());
                 }
             }
             Ok(())
@@ -873,6 +887,7 @@ fn move_install(
         web_port: web_port(profile),
         side_by_side: service == host_service::SIDE_BY_SIDE,
         restart_needed,
+        not_ready: left_disabled(options.start, service),
         notes,
         warnings,
     })
