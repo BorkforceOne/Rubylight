@@ -557,6 +557,34 @@ mod tests {
     }
 
     #[test]
+    fn stopping_an_isolated_game_leaves_every_other_stream() {
+        let mut sessions = Sessions::default();
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let mut start = |id: &str, device: &str, isolated: bool, role: Role| {
+            let mut launch = test_launch(id, device, peer);
+            launch.isolated = isolated;
+            launch.role = role;
+            assert!(sessions.queue(launch.clone()).unwrap().is_empty());
+            launch
+        };
+        let game = start("game", "tablet", true, Role::Stream);
+        let monitor = start("monitor", "tablet", false, Role::RemoteMonitor);
+        let desktop = start("desktop", "phone", false, Role::Stream);
+        let waiting = start("waiting", "tv", true, Role::Stream);
+        let game = sessions.start(game, Negotiated::default()).unwrap();
+        let monitor = sessions.start(monitor, Negotiated::default()).unwrap();
+        let desktop = sessions.start(desktop, Negotiated::default()).unwrap();
+
+        assert!(sessions.stop_isolated("phone").is_empty());
+        assert!(!desktop.stopping() && !game.stopping());
+        assert!(sessions.stop_isolated("tablet").is_empty());
+        assert!(game.stopping() && !monitor.stopping() && !desktop.stopping());
+        let canceled = sessions.stop_isolated("tv");
+        assert_eq!(canceled.len(), 1);
+        assert_eq!(canceled[0].id, waiting.id);
+    }
+
+    #[test]
     fn a_stuck_teardown_is_reaped_after_its_bound_and_a_fresh_one_is_kept() {
         let mut sessions = Sessions::<(), ()>::default();
         sessions.teardown.insert("stuck".into(), Instant::now());

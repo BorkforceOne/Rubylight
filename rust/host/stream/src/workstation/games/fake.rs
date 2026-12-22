@@ -5,10 +5,13 @@ use super::{
     adapter::{Order, Screen},
     *,
 };
-use butterpollo_session::workstation::game::{
-    desk::Reel,
-    pad::{Maker, PrivatePad, Rumble, Seat, State, Witness},
-    play::{Desk, Game as Running, Lease, Pass, Plays, Sound, Stage, Want},
+use butterpollo_session::{
+    state::device_uuid,
+    workstation::game::{
+        desk::Reel,
+        pad::{Maker, PrivatePad, Rumble, Seat, State, Witness},
+        play::{Desk, Game as Running, Lease, Pass, Plays, Sound, Stage, Want},
+    },
 };
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
@@ -249,5 +252,11 @@ impl BackgroundGames for Pad {
     }
     fn port(&self) -> Option<Port> {
         Some(self.port.clone())
+    }
+    fn quit(&self, client: &str) -> bool {
+        self.plays.lock().unwrap().quit(device_uuid(client))
+    }
+    fn status(&self) -> Option<Status> {
+        self.plays.lock().unwrap().status()
     }
 }

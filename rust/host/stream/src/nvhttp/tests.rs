@@ -395,6 +395,68 @@ fn non_terminating_switch_enforces_owner_webrtc_exclusivity_and_preserves_nucleu
     assert!(f.host.current_app.lock().unwrap().is_some());
 }
 #[test]
+fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
+    use super::quit_nucleus_stream;
+    use crate::{
+        state::{Session, test_support::Fixture},
+        workstation::games::{BackgroundGames, fake::Pad},
+    };
+    use butterpollo_session::session::Role;
+    use std::sync::Arc;
+
+    let stage = || {
+        let f = Fixture::new();
+        let pad = Pad::plugged();
+        let games: Arc<dyn BackgroundGames> = Arc::new(pad.clone());
+        assert!(f.host.background_games.set(games).is_ok());
+        let mut client = f.client(u32::MAX);
+        client.uuid = "device".into();
+        let mut launch = f.launch(client.clone(), Role::Stream);
+        launch.isolated = true;
+        pad.bind(&launch.id);
+        let stream = Session::new(launch, Default::default());
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(stream.launch.id.clone(), stream.clone());
+        (f, pad, client, stream)
+    };
+    let leave = |f: &Fixture, stream: &Session| {
+        let mut sessions = f.host.sessions.lock().unwrap();
+        sessions.active.remove(&stream.launch.id);
+    };
+
+    // Nobody else ends it. Disconnect ends the stream, and a quit after it the game.
+    let (f, pad, _, stream) = stage();
+    assert!(!quit_nucleus_stream(&f.host, "other", false).unwrap());
+    assert!(!stream.stopping() && pad.status().is_some());
+    assert!(quit_nucleus_stream(&f.host, "device", true).unwrap());
+    assert!(stream.stopping() && pad.status().is_some());
+    leave(&f, &stream);
+    assert!(quit_nucleus_stream(&f.host, "device", false).unwrap());
+    assert!(pad.status().is_none());
+
+    let (f, pad, _, stream) = stage();
+    assert!(quit_nucleus_stream(&f.host, "device", false).unwrap());
+    assert!(stream.stopping() && pad.status().is_none());
+
+    // The device left the game and streams something else: its quit means that.
+    let (f, pad, client, stream) = stage();
+    leave(&f, &stream);
+    let ordinary = f.session(client, Role::Stream);
+    assert!(!quit_nucleus_stream(&f.host, "device", false).unwrap());
+    assert!(!ordinary.stopping() && pad.status().is_some());
+
+    // Or it owns the app that runs on the PC.
+    let (f, pad, _, stream) = stage();
+    leave(&f, &stream);
+    running_app(&f, "device");
+    assert!(!quit_nucleus_stream(&f.host, "device", false).unwrap());
+    assert!(pad.status().is_some());
+}
+#[test]
 fn a_failed_app_lookup_keeps_its_own_status_and_only_an_unknown_app_is_a_404() {
     use super::{APPLICATION_NOT_FOUND, LaunchFailure, launch_app_error};
     let status = |error: anyhow::Error| {
