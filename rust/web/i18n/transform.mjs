@@ -18,7 +18,7 @@ const PLAIN_PROPS = new Set([
   'target', 'rel', 'autocomplete', 'inputmode', 'pattern', 'method', 'action', 'form', 'slot', 'as', 'kind',
 ]);
 /** Elements that sit inside a sentence. */
-const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'cite', 'code', 'em', 'i', 'kbd', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var']);
+const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'button', 'cite', 'code', 'em', 'i', 'kbd', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var']);
 /** Elements whose own words are typed or run as they are. */
 const LITERAL = new Set(['code', 'kbd', 'pre', 'samp']);
 /** Elements that may hold only text. */
@@ -583,7 +583,7 @@ export function transform(source, { file, runtime }) {
       if (list.length) sentence(list, parent, textOnly, edits);
     };
     for (const child of node.nodes) {
-      if (child.type === 'Text' || child.type === 'ExpressionTag' || (child.type === 'RegularElement' && INLINE.has(child.name) && !textOnly)) run.push(child);
+      if (child.type === 'Text' || child.type === 'ExpressionTag' || (child.type === 'RenderTag' && !textOnly) || (child.type === 'RegularElement' && INLINE.has(child.name) && !textOnly)) run.push(child);
       else {
         flush();
         visit(child, node, 'nodes', edits);
@@ -597,7 +597,7 @@ export function transform(source, { file, runtime }) {
   const hidden = (child) => child.attributes.some((attribute) => attribute.name === 'class' && attribute.value?.[0]?.data?.includes('visually-hidden'));
   /** An element without words at the end of a sentence stays outside it: a dot, or a name only screen readers get. */
   const wordless = (node) => node.type === 'Text' ? !node.data.trim() : node.type === 'Component' ? !node.fragment.nodes.length : node.type === 'RegularElement' && node.fragment.nodes.every(wordless);
-  const empty = (child) => child.type === 'RegularElement' && (child.fragment.nodes.every(wordless)
+  const empty = (child) => child.type === 'RenderTag' || child.type === 'RegularElement' && (child.fragment.nodes.every(wordless)
     || (hidden(child) && !letters(words(child.fragment.nodes.flatMap((inner) => inner.type === 'Text' ? [{ type: 'text', text: inner.data }] : inner.type === 'ExpressionTag' ? partsOf(inner.expression) : [])))));
 
   function sentence(list, parent, textOnly, edits) {
@@ -625,7 +625,9 @@ export function transform(source, { file, runtime }) {
     const node = { start: first.start, end: last.end };
     // Values joined by signs only, a word standing alone in one of them: nothing to put together.
     const counts = list.length > 1 && list.some((child) => child.type === 'ExpressionTag' && partsOf(child.expression).some((part) => part.type === 'choice' && counted(part)));
-    const own = counts || list.some((child) => child.type === 'Text' && letters(child.data)) || list.some((child) => child.type === 'ExpressionTag' && child.expression.type === 'Literal' && letters(String(child.expression.value)));
+    // "Paused on" or "Playing on" before a name: the name belongs into the sentence.
+    const chosen = list.length > 1 && list.some((child) => child.type === 'RegularElement') && list.some((child) => child.type === 'ExpressionTag' && partsOf(child.expression).some((part) => part.type === 'choice'));
+    const own = counts || chosen || list.some((child) => child.type === 'Text' && letters(child.data)) || list.some((child) => child.type === 'ExpressionTag' && child.expression.type === 'Literal' && letters(String(child.expression.value)));
     if (!own) {
       plainVisit();
       return;
@@ -657,6 +659,11 @@ export function transform(source, { file, runtime }) {
 
   /** An element inside a sentence: `<a>words</a>` when it holds words, `{name}` when it holds a value. */
   function elementParts(node, tags) {
+    if (node.type === 'RenderTag') {
+      const name = nameOf(node.expression.callee ?? node.expression);
+      tags.push({ name, code: slice(node) });
+      return [{ type: 'tag', key: `<${name}/>` }];
+    }
     const inner = node.fragment.nodes;
     const simple = inner.every((child) => child.type === 'Text' || child.type === 'ExpressionTag');
     const parts = simple ? join(inner.flatMap((child) => child.type === 'Text' ? [{ type: 'text', text: child.data }] : partsOf(child.expression))) : [];

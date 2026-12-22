@@ -49,7 +49,8 @@ function exportAll(dir) {
   const rows = [...all].filter(([key]) => !known.has(textId(key))).map(([key, places]) => {
     const max = room(key, places);
     const shown = values(key);
-    return { id: textId(key), text: key, where: where(places[0]), ...(places.length > 1 && { also: places.length - 1 }), ...(max && { max }), ...(shown.length && { keep: shown }) };
+    const [text, means] = key.split('##');
+    return { id: textId(key), text, ...(means && { means }), where: where(places[0]), ...(places.length > 1 && { also: places.length - 1 }), ...(max && { max }), ...(shown.length && { keep: shown }) };
   });
   let parts = names.length;
   for (let at = 0; at < rows.length; at += PART) {

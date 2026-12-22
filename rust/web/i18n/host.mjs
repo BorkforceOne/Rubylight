@@ -30,6 +30,8 @@ const PLACES = [
 ];
 /** Names of games, not sentences. */
 const SKIP = /library\/battlenet\.rs$|nucleus\/fake\.rs$/;
+/** Written into the co-op helper's own files or searched in its answers. */
+const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*)$/;
 const LOGGED = /(?:tracing::|log::)?\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|expect|todo)!?\s*\($/;
 
 function files(path) {
@@ -66,6 +68,8 @@ function read() {
 export function sentences(source) {
   const out = [];
   const calls = [];
+  // `all: &[…]` and `any: &[…]` are what the log analysis searches for, not what it says.
+  const lists = [];
   let line = 1;
   let at = 0;
   let depth = 0;
@@ -101,6 +105,8 @@ export function sentences(source) {
       const char = rest[0];
       if (char === '(') calls.push(LOGGED.test(source.slice(Math.max(0, at - 40), at + 1)));
       else if (char === ')') calls.pop();
+      else if (char === '[') lists.push(/\b(all|any)\s*:\s*&\s*$/.test(source.slice(Math.max(0, at - 24), at)));
+      else if (char === ']') lists.pop();
       else if (char === '{') depth++;
       else if (char === '}' && --depth === testsAt) testsAt = -1;
       step(at + 1);
@@ -109,7 +115,7 @@ export function sentences(source) {
   return out;
 
   function add(raw) {
-    if (testsAt >= 0 || calls.includes(true)) return;
+    if (testsAt >= 0 || calls.includes(true) || lists.includes(true)) return;
     const key = pattern(raw);
     if (isSentence(key)) out.push({ key, line });
   }
@@ -141,6 +147,7 @@ const camel = (name) => name.replace(/_+(\w)/g, (_, next) => next.toUpperCase())
 /** Something to read: starts like a sentence and has at least three words, or two and no code signs. */
 export function isSentence(text) {
   const value = text.trim();
+  if (!/\s/.test(value) || NOT_SHOWN.test(value)) return false;
   if (!/^[“"{]?[\p{Lu}{]/u.test(value) || /\\0$|^[A-Z]:\\|\.pdf$|[<>]\w|::|=>|\b\w+=\S|;\s*$|^[A-Z0-9_ ]+$|\\\\|^SELECT |^HK|\{$/.test(value) || /\n\s*\n/.test(value)) return false;
   const plain = value.replace(/\{[^}]*\}/g, ' ');
   // "{adapter}: wake on magic packet": a change the host names for a device.

@@ -68,6 +68,23 @@ test('names, identifiers, paths and what a person typed are no texts', () => {
   assert.match(app.code, /return 'Overview';/);
 });
 
+test('a word before a name, a button and a snippet stay inside their sentence', () => {
+  assert.deepEqual(step("<p>{paused ? 'Paused on' : 'Playing on'} <strong>{device}</strong></p>").keys, ['Paused on <device/>', 'Playing on <device/>']);
+  assert.deepEqual(step('<p>Learned. <button onclick={clear}>Clear</button> it to follow the host.</p>').keys, ['Learned. <button>Clear</button> it to follow the host.']);
+  assert.deepEqual(step('{#snippet mode()}<b>x</b>{/snippet}<p>Choose it in {@render mode()} and save.</p>').keys, ['Choose it in <mode/> and save.']);
+});
+
+test("a setup error reaches its field in every language", async () => {
+  const { parseServerSetupErrors } = await server.ssrLoadModule('/src/lib/workstations.ts');
+  const draft = { applications: [], shared_folders: [] };
+  i18n.useLanguage('de', say('The port is taken.', 'Der Anschluss ist belegt.'));
+  try {
+    assert.equal(parseServerSetupErrors(i18n.hostText('The port is taken.'), draft).port, 'Der Anschluss ist belegt.');
+  } finally {
+    inEnglish();
+  }
+});
+
 test('a comparison follows the translation of its text', () => {
   const { code } = step("export const wide = (item) => item.name === 'Sleep and wake';", 'lib/sample.ts');
   assert.match(code, /item\.name === __t\("Sleep and wake"\)/);
@@ -165,6 +182,11 @@ test('a component shows the translation, and an untranslated one the English', a
   } finally {
     inEnglish();
   }
+});
+
+test('what the log analysis searches for is no text', () => {
+  const rule = 'Rule { all: &["SubmitInput never returned to us"], any: &["The encoder stopped."], title: "The AMD encoder hung" }';
+  assert.deepEqual(sentences(rule).map(({ key }) => key), ['The AMD encoder hung']);
 });
 
 test('sentences are read from Rust without comments, logs and tests', () => {
