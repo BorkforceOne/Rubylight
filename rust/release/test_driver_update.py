@@ -11,6 +11,15 @@ def workflow(name):
     return yaml.safe_load((ROOT / name).read_text(encoding='utf-8'))
 
 
+class Names(unittest.TestCase):
+    def test_no_function_hides_another_one_behind_a_name_of_its_own(self):
+        # update() runs on GitHub's Windows only: there a hidden name ended all three update parts at once.
+        functions = {name: f.__code__ for name, f in vars(du).items() if isinstance(f, types.FunctionType)}
+        for name, code in functions.items():
+            own = set(code.co_varnames[code.co_argcount:]) | set(code.co_cellvars)
+            self.assertEqual(own & functions.keys(), set(), name)
+
+
 class Reading(unittest.TestCase):
     def test_driver_versions_compare_as_numbers(self):
         self.assertGreater(du.version('8.0.1.8500'), du.version('8.0.1.999'))

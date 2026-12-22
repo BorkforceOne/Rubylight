@@ -10,10 +10,20 @@ use super::fence::{Closed, Fence};
 use super::{After, Due, Reason, ScreenChanges, Size, Unproven};
 use std::time::{Duration, Instant};
 
+const PARK: Duration = Duration::from_millis(1000);
+const PICTURE: Duration = Duration::from_millis(2000);
 /// How long the streams have to let go of the capture. Longer costs the change, not the stream.
-const PARK_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 1000 });
+const PARK_BUDGET: Duration = if cfg!(test) {
+    Duration::from_millis(300)
+} else {
+    PARK
+};
 /// From opening the capture to the first keyframe, on the way there and on the way back.
-const PICTURE_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 2000 });
+const PICTURE_BUDGET: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    PICTURE
+};
 
 /// The stream's display, as the worker changes it. Its locks are taken and given back within
 /// each call, so a stream that ends or a device that joins meets a free display in between.

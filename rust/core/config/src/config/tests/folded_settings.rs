@@ -80,6 +80,23 @@ fn a_lost_connection_keeps_the_display_for_a_minute_unless_a_delay_was_chosen() 
             None,
             Some(60_000),
         ),
+        // Someone who wants paused displays gone sooner gets that after a dropout too.
+        (
+            "dd_disconnect_behavior=keep_while_paused\ndd_paused_virtual_display_timeout_secs=20",
+            Some(20_000),
+            Some(20_000),
+        ),
+        (
+            "dd_disconnect_behavior=keep_while_paused\ndd_paused_virtual_display_timeout_secs=1",
+            Some(1_000),
+            Some(3_000),
+        ),
+        // Without keeping them the time means nothing.
+        (
+            "dd_paused_virtual_display_timeout_secs=20",
+            Some(60_000),
+            Some(60_000),
+        ),
     ] {
         let config = super::Config::parse(text).unwrap();
         assert_eq!(

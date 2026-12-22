@@ -202,7 +202,8 @@ mod tests {
     #[test]
     fn only_a_devices_own_game_stream_takes_part() {
         let fixture = Fixture::new();
-        let changes: [(&str, fn(&mut Launch)); 7] = [
+        type Change = (&'static str, fn(&mut Launch));
+        let changes: [Change; 7] = [
             ("remote monitor", |l| l.role = Role::RemoteMonitor),
             ("input only", |l| l.role = Role::InputOnly),
             ("browser", |l| l.transport = Transport::WebRtc),
