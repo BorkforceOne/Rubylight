@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
-   * The saved clips section of the Clips page: the quota bar ("4.2 GB of 20 GB used", warning from
-   * 90%), the clips folder, then the list or its empty state. The page loads and acts; this part
-   * lays it out.
+   * The saved clips section of the Clips page: how many and how much space they take (a warning
+   * with a bar from 90%), the list or its empty state, then the folder. The page loads and acts;
+   * this part lays it out.
    */
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
@@ -11,11 +11,12 @@
   import Panel from '../Panel.svelte';
   import ClipsTable from './ClipsTable.svelte';
   import DvrMeter from './DvrMeter.svelte';
-  import type { ClipSummary, ConsoleDvrStatus } from '../../lib/api';
+  import type { App, ClipSummary, ConsoleDvrStatus } from '../../lib/api';
   import { DVR_QUOTA_HREF, quotaNearFull, quotaShare, quotaText } from './dvr-view';
 
   let {
     clips,
+    apps = null,
     error = '',
     quota,
     dvr = null,
@@ -29,6 +30,8 @@
   }: {
     /** Newest first; null until the first load. */
     clips: ClipSummary[] | null;
+    /** The library, for the games' covers. */
+    apps?: App[] | null;
     error?: string;
     quota: { used: number; limit: number };
     /** For the clips folder and whether Instant replay is on. */
@@ -43,32 +46,25 @@
   } = $props();
 
   const nearFull = $derived(quotaNearFull(quota.used, quota.limit));
+  const summary = $derived(
+    clips
+      ? `${clips.length}${more ? '+' : ''} ${clips.length === 1 ? 'clip' : 'clips'}, ${quotaText(quota.used, quota.limit)}`
+      : undefined,
+  );
 </script>
 
-<Panel title="Saved clips" description={clips ? `${clips.length}${more ? '+' : ''} ${clips.length === 1 ? 'clip' : 'clips'}` : undefined} flush>
-  {#if clips !== null || quota.limit}
+<Panel title="Saved clips" description={summary} flush>
+  {#if nearFull || (dvr?.clips_dir && !dvr.clips_dir_available)}
     <div class="storage">
-      <DvrMeter
-        label="Space for clips"
-        text={quotaText(quota.used, quota.limit)}
-        share={quotaShare(quota.used, quota.limit)}
-        tone={nearFull ? 'warn' : 'accent'}
-      />
       {#if nearFull}
-        <p class="notice warn">
-          <span>Clips almost fill their space. The oldest replays are deleted to make room for new ones; recordings are kept.</span>
+        <DvrMeter label="Space for clips" text={quotaText(quota.used, quota.limit)} share={quotaShare(quota.used, quota.limit)} tone="warn" />
+        <div class="advice">
+          <p>Clips almost fill their space. The oldest replays are deleted to make room for new ones; recordings are kept.</p>
           <Button size="sm" href={DVR_QUOTA_HREF}>Change the space for clips</Button>
-        </p>
+        </div>
       {/if}
-      {#if dvr?.clips_dir}
-        <p class="folder">
-          <span class="muted">Folder</span>
-          <code>{dvr.clips_dir}</code>
-          <CopyButton value={dvr.clips_dir} label="Copy the clips folder" />
-        </p>
-        {#if !dvr.clips_dir_available}
-          <p class="notice danger">This PC cannot reach the clips folder. Check that its drive is connected, or choose another folder in the settings.</p>
-        {/if}
+      {#if dvr?.clips_dir && !dvr.clips_dir_available}
+        <p class="danger">This PC cannot reach the clips folder. Check that its drive is connected, or choose another folder in the settings.</p>
       {/if}
     </div>
   {/if}
@@ -89,6 +85,7 @@
     {:else}
       <ClipsTable
         {clips}
+        {apps}
         {deleting}
         {more}
         {loadingMore}
@@ -97,6 +94,12 @@
         {onmore}
       />
     {/if}
+    {#if dvr?.clips_dir}
+      <p class="folder">
+        Saved in <code>{dvr.clips_dir}</code>
+        <CopyButton value={dvr.clips_dir} label="Copy the clips folder" />
+      </p>
+    {/if}
   {/if}
 </Panel>
 
@@ -104,40 +107,42 @@
   .storage {
     display: grid;
     gap: var(--space-3);
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
     border-bottom: 1px solid var(--line);
+    font-size: var(--text-sm);
   }
-  .storage .notice {
-    margin: 0;
+  .advice {
+    display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
   }
-  /* The quota link keeps its width and drops below the sentence when the row is narrow. */
-  .storage .notice > span {
+  .advice p {
     flex: 1 1 28ch;
+    max-width: 70ch;
+    color: var(--ink-2);
   }
-  .storage .notice :global(.button) {
-    flex: none;
+  .danger {
+    color: var(--danger);
   }
   .folder {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    margin: 0;
-    font-size: var(--text-sm);
     min-width: 0;
+    padding: var(--space-1) var(--inset);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
   .folder code {
     overflow-wrap: anywhere;
     min-width: 0;
+    color: var(--ink-2);
   }
   .pad {
-    padding: var(--space-4) var(--space-5);
-  }
-  @media (max-width: 520px) {
-    .storage,
-    .pad {
-      padding-inline: var(--space-4);
-    }
+    padding: var(--space-4) var(--inset);
   }
 </style>

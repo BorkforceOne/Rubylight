@@ -30,15 +30,17 @@ export function ms(value: number): string {
 /** Unix seconds as a local date and time. */
 export function when(unix: number): string {
   if (!unix) return 'never';
-  return new Date(unix * 1000).toLocaleString();
+  return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** "3 min ago" for recent times, otherwise the date. */
+/** "3 min ago" and "2 days ago" for the last week, otherwise the date. */
 export function ago(unix: number): string {
   const seconds = Date.now() / 1000 - unix;
   if (seconds < 90) return 'just now';
   if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
   if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
+  const days = Math.round(seconds / 86400);
+  if (days < 7) return days === 1 ? 'yesterday' : `${days} days ago`;
   return new Date(unix * 1000).toLocaleDateString();
 }
 

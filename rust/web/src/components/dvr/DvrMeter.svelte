@@ -1,13 +1,15 @@
 <script lang="ts">
   /**
    * A labelled bar for an amount of a whole: the clips quota ("4.2 GB of 20 GB used") or how much
-   * of the replay buffer is filled. The words carry the value; the bar only shows it.
+   * of the replay buffer is filled. The words carry the value; the bar only shows it. `bare` leaves
+   * them to a sentence that already stands beside the bar.
    */
   let {
     label,
     text,
     share,
-    tone = 'accent',
+    tone = 'neutral',
+    bare = false,
   }: {
     /** Names the bar for assistive technology. */
     label: string;
@@ -15,16 +17,19 @@
     text: string;
     /** 0 to 1. */
     share: number;
-    tone?: 'accent' | 'warn' | 'danger' | 'live';
+    tone?: 'neutral' | 'warn' | 'live';
+    bare?: boolean;
   } = $props();
   const percent = $derived(Math.round(Math.min(1, Math.max(0, share)) * 100));
 </script>
 
 <div class="dvr-meter">
-  <div class="words">
-    <span class="label">{label}</span>
-    <span class="text num">{text}</span>
-  </div>
+  {#if !bare}
+    <div class="words">
+      <span class="label">{label}</span>
+      <span class="text num">{text}</span>
+    </div>
+  {/if}
   <div
     class="bar {tone}"
     role="meter"
@@ -59,23 +64,20 @@
   }
   .bar {
     position: relative;
-    block-size: 8px;
+    block-size: 6px;
     border-radius: var(--radius-pill);
-    background: var(--sunken);
+    background: var(--control);
     overflow: hidden;
   }
   .fill {
     position: absolute;
     inset: 0;
-    background: var(--accent);
+    background: var(--ink-2);
     transform-origin: left center;
     transition: transform var(--duration-base) var(--ease-standard);
   }
   .warn .fill {
     background: var(--warn);
-  }
-  .danger .fill {
-    background: var(--danger);
   }
   .live .fill {
     background: var(--live);

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
-  import Panel from '../Panel.svelte';
   import { api, type ConsoleRecovery } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import Topic from './Topic.svelte';
   import { reason } from './util';
 
   let recovery = $state<ConsoleRecovery | null>(null);
@@ -52,37 +52,26 @@
   onMount(refresh);
 </script>
 
-<Panel title="Windows session" level={3} description="Brings this PC’s desktop back to its own screen after Remote Desktop, so Moonlight can stream it again.">
-  <div class="stack">
-    {#if error}
-      <p class="notice danger" role="alert">Could not check the Windows session: {error}</p>
+<!-- Brings this PC's desktop back to its own screen after Remote Desktop, so Moonlight can stream it again. -->
+<Topic
+  id="windows-session"
+  title="Windows session"
+  text={recovery ? recovery.reason : checking ? 'Checking the Windows session…' : ''}
+  live
+>
+  {#snippet actions()}
+    <!-- Offered only when Windows allows it; the reason beside it says why not. -->
+    {#if recovery?.can_reattach}
+      <Button variant="primary" busy={returning} disabled={checking} onclick={returnToConsole}>Return to console</Button>
     {/if}
-    {#if requested}
-      <p class="notice" role="status">Return requested. Windows may restart Rubylight while it switches sessions.</p>
-    {/if}
-    <div class="line">
-      <p class="state" class:muted={!recovery?.can_reattach} role="status">{recovery ? recovery.reason : checking ? 'Checking the Windows session…' : ''}</p>
-      <div class="row">
-        <!-- Offered only when Windows allows it; the reason beside it says why not. -->
-        {#if recovery?.can_reattach}
-          <Button variant="primary" busy={returning} disabled={checking} onclick={returnToConsole}>Return to console</Button>
-        {/if}
-        <Button icon="refresh" busy={checking} disabled={returning} onclick={refresh}>Refresh status</Button>
-      </div>
-    </div>
-  </div>
-</Panel>
-
-<style>
-  .line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--space-3) var(--space-5);
-  }
-  .state {
-    flex: 1 1 280px;
-    font-size: var(--text-sm);
-  }
-</style>
+    <Button icon="refresh" busy={checking} disabled={returning} onclick={refresh}>
+      Check again<span class="visually-hidden">: Windows session</span>
+    </Button>
+  {/snippet}
+  {#if error}
+    <p class="notice danger" role="alert">Could not check the Windows session: {error}</p>
+  {/if}
+  {#if requested}
+    <p class="notice" role="status">Return requested. Windows may restart Rubylight while it switches sessions.</p>
+  {/if}
+</Topic>

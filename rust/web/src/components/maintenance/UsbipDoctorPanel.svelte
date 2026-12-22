@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
+  import Disclosure from '../Disclosure.svelte';
+  import Icon from '../Icon.svelte';
   import LoadState from '../LoadState.svelte';
-  import Panel from '../Panel.svelte';
-  import StatusPill from '../StatusPill.svelte';
-  import { api, type UsbipDiagnosis, type UsbipFindingSeverity, type UsbipHealthStatus, type UsbipRepairOutcome } from '../../lib/api';
+  import { api, type UsbipDiagnosis, type UsbipHealthStatus, type UsbipRepairOutcome } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import Topic from './Topic.svelte';
   import { reason } from './util';
 
   let { initial = null }: { initial?: UsbipDiagnosis | null } = $props();
@@ -31,11 +31,12 @@
     }
   };
 
-  const badgeTone = (severity: UsbipFindingSeverity): 'ok' | 'warn' | 'danger' => {
-    if (severity === 'ok') return 'ok';
-    if (severity === 'warning') return 'warn';
-    return 'danger';
-  };
+  const service = $derived(diagnosis?.probe.ude_service);
+  const leftovers = $derived(diagnosis?.probe.legacy_vhci_leftovers.length ?? 0);
+  const fixes = $derived(Object.values(diagnosis?.plan ?? {}).some(Boolean));
+  /** A finding to act on stands in the open; that all is well needs no words beyond the summary. */
+  const problems = $derived(diagnosis?.findings.filter((finding) => finding.severity !== 'ok') ?? []);
+  const passed = $derived(diagnosis?.findings.filter((finding) => finding.severity === 'ok') ?? []);
 
   async function load() {
     checking = true;
@@ -83,130 +84,114 @@
   });
 </script>
 
-<Panel
-  id="usbip-doctor"
-  title="USB/IP driver doctor"
-  level={3}
-  description="Inspects the shared usbip-win2 driver, virtual USB hub, and stale legacy filter leftovers for USB forwarding, Steam Deck controllers, and DualSense USB haptics."
->
+<!-- The shared usbip-win2 driver and virtual USB hub behind USB forwarding, Steam Deck controllers and
+     DualSense USB haptics, with what older USB/IP installs left behind. -->
+<Topic id="usb" title="USB/IP driver" state={diagnosis ? statusPill(diagnosis.status) : null} text={diagnosis?.summary}>
   {#snippet actions()}
     {#if diagnosis}
-      {@const pill = statusPill(diagnosis.status)}
-      <StatusPill status={pill.status} label={pill.label} />
+      {#if fixes}
+        <Button variant="primary" busy={repairing} disabled={!diagnosis.can_repair || checking} onclick={repair}>
+          {diagnosis.status === 'not_installed' ? 'Install USB/IP' : 'Repair USB/IP'}
+        </Button>
+      {/if}
+      <Button icon="refresh" busy={checking} disabled={repairing} onclick={load}>
+        Check again<span class="visually-hidden">: USB/IP driver</span>
+      </Button>
     {/if}
   {/snippet}
-
   {#if diagnosis}
-    <div class="stack body">
-      {#if loadError}
-        <LoadState error={loadError} what="USB/IP health" stale onretry={load} />
-      {/if}
-      <p class="summary">{diagnosis.summary}</p>
+    {#if loadError}
+      <LoadState error={loadError} what="USB/IP health" stale onretry={load} />
+    {/if}
+    {#if problems.length}
+      <ul class="findings">
+        {#each problems as finding, i (`${finding.code}-${i}`)}
+          <li class={finding.severity}>
+            <Icon name="alert" size={18} />
+            <div>
+              <strong>{finding.title}</strong>
+              <p>{finding.detail}</p>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if diagnosis.repair_blocked_reason}
+      <p class="hint" role="status">{diagnosis.repair_blocked_reason}</p>
+    {/if}
+    {#if lastOutcome && lastOutcome.steps.length > 0}
+      <div class="outcome">
+        <h4>Last repair</h4>
+        <ul class="steps">
+          {#each lastOutcome.steps as step}
+            <li>{step}</li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+    <Disclosure variant="inline" title="Driver details">
       <dl class="facts">
         <dt>Driver version</dt>
         <dd>{diagnosis.probe.installed_version ?? 'Not installed'} (expected {diagnosis.probe.expected_version})</dd>
         <dt>usbip.exe client</dt>
-        <dd>
-          <Badge tone={diagnosis.probe.client_exe_present ? 'ok' : 'warn'}>
-            {diagnosis.probe.client_exe_present ? 'Present' : 'Missing'}
-          </Badge>
-        </dd>
+        <dd class:warn={!diagnosis.probe.client_exe_present}>{diagnosis.probe.client_exe_present ? 'Present' : 'Missing'}</dd>
         <dt>usbip2_ude service</dt>
-        <dd>
-          <Badge tone={diagnosis.probe.ude_service.running ? 'ok' : diagnosis.probe.ude_service.present ? 'warn' : 'neutral'}>
-            {diagnosis.probe.ude_service.present ? diagnosis.probe.ude_service.state : 'Not installed'}
-          </Badge>
-        </dd>
+        <dd class:warn={!service?.running}>{service?.present ? service.state : 'Not installed'}</dd>
         <dt>Legacy leftovers</dt>
-        <dd>
-          <Badge tone={diagnosis.probe.legacy_vhci_leftovers.length === 0 ? 'ok' : 'danger'}>
-            {diagnosis.probe.legacy_vhci_leftovers.length === 0 ? 'None' : `${diagnosis.probe.legacy_vhci_leftovers.length} found`}
-          </Badge>
-        </dd>
-      </dl>
-
-      <ul class="findings">
-        {#each diagnosis.findings as finding, i (`${finding.code}-${i}`)}
-          <li class="finding">
-            <div class="finding-head">
-              <Badge tone={badgeTone(finding.severity)}>{finding.severity}</Badge>
-              <strong>{finding.title}</strong>
-            </div>
-            <p class="muted detail">{finding.detail}</p>
-          </li>
+        <dd class:warn={leftovers > 0}>{leftovers ? `${leftovers} found` : 'None'}</dd>
+        {#each passed as finding, i (`${finding.code}-${i}`)}
+          <dt>{finding.title}</dt>
+          <dd>{finding.detail}</dd>
         {/each}
-      </ul>
-
-      {#if lastOutcome && lastOutcome.steps.length > 0}
-        <div class="outcome">
-          <h4>Last repair</h4>
-          <ul class="steps">
-            {#each lastOutcome.steps as step}
-              <li>{step}</li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-
-      {#if diagnosis.repair_blocked_reason}
-        <p class="muted hint" role="status">{diagnosis.repair_blocked_reason}</p>
-      {/if}
-
-      <div class="row">
-        {#if diagnosis.plan.clean_legacy_leftovers || diagnosis.plan.enable_ude_service || diagnosis.plan.restart_vhci_devnode || diagnosis.plan.run_installer}
-          <Button
-            variant="primary"
-            busy={repairing}
-            disabled={!diagnosis.can_repair || checking}
-            onclick={repair}
-          >
-            {diagnosis.status === 'not_installed' ? 'Install USB/IP' : 'Repair USB/IP'}
-          </Button>
-        {/if}
-        <Button icon="refresh" busy={checking} disabled={repairing} onclick={load}>Re-check</Button>
-      </div>
-    </div>
+      </dl>
+    </Disclosure>
   {:else}
     <LoadState error={loadError} what="USB/IP driver health" onretry={load} />
   {/if}
-</Panel>
+</Topic>
 
 <style>
-  .summary {
-    margin: 0;
-    font-size: var(--text-sm);
-  }
   .findings {
-    list-style: none;
+    display: grid;
+    gap: var(--space-3);
     margin: 0;
     padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+  .findings li {
     display: grid;
-    gap: var(--space-2);
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: var(--space-3);
+    color: var(--danger);
   }
-  .finding {
-    padding: var(--space-3);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    display: grid;
-    gap: var(--space-1);
+  .findings .warning {
+    color: var(--warn);
   }
-  .finding-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+  .findings strong {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
   }
-  .detail,
+  .findings p,
   .hint {
-    margin: 0;
-    font-size: var(--text-xs);
+    max-width: 72ch;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  .warn {
+    color: var(--warn);
   }
   .outcome h4 {
-    margin: 0 0 var(--space-1);
+    margin-bottom: var(--space-1);
     font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
   }
   .steps {
     margin: 0;
-    padding-left: var(--space-4);
-    font-size: var(--text-xs);
+    padding-inline-start: var(--space-4);
+    color: var(--ink-2);
+    font-size: var(--text-sm);
   }
 </style>

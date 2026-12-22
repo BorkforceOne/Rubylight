@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Badge from '../components/Badge.svelte';
+  import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import GameLabel from '../components/library/GameLabel.svelte';
   import LiveCommandStage from '../components/overview/LiveCommandStage.svelte';
   import { heroGame } from '../components/overview/now-playing';
   import SuspendedGameBanner from '../components/session/SuspendedGameBanner.svelte';
@@ -21,11 +23,13 @@
     bitrateText,
     categoryLabel,
     durationText,
+    formatText,
     fpsText,
     lossText,
     matches,
     p95Text,
     pictureText,
+    rateText,
     reasonLabel,
     reasonTone,
   } from '../lib/session-history';
@@ -43,6 +47,8 @@
   let query = $state('');
 
   const shown = $derived(history ? history.filter((entry) => matches(entry, query)) : []);
+  /** How many rows the list draws; the host keeps up to 200. */
+  let rows = $state(25);
   /** The streams to devices: they get the live command stage, as on Home. */
   const staged = $derived((streams ?? []).filter((stream) => stream.role === 'stream'));
   const others = $derived((streams ?? []).filter((stream) => stream.role !== 'stream'));
@@ -152,8 +158,8 @@
   <PageHeader
     title="Sessions"
     subtitle={caps
-      ? `Every stream this PC ran, newest first: up to the last ${caps.limit}, kept for ${caps.days} days.`
-      : 'Every stream this PC ran, with how it went, newest first.'}
+      ? `Every stream from this PC, up to the last ${caps.limit}, kept for ${caps.days} days.`
+      : 'Every stream from this PC, and how it went.'}
   />
 
   {#if gamesError}<p class="notice warn" role="status">Couldn't refresh the games list ({gamesError}); the live game's name may be out of date.</p>{/if}
@@ -171,17 +177,14 @@
     />
   {/if}
   {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshStreams} />{/if}
-  {#if !staged.length || others.length}
-  <Panel title={staged.length ? 'Other connections' : 'Live now'} description={!staged.length && streams?.length ? `${streams.length} streaming` : undefined} flush>
-    {#if streams === null}
-      <div class="pad"><LoadState error={streamsError} what="the live streams" onretry={refreshStreams} /></div>
-    {:else if streamsError}
-      <div class="pad"><LoadState error={streamsError} what="the live streams" stale onretry={refreshStreams} /></div>
-    {:else if streams.length === 0}
-      <p class="pad muted">Nothing is streaming. A stream shows here while it runs, then in the history below.</p>
-    {:else}
+  {#if streamsError || others.length}
+  <Panel title={staged.length ? 'Other connections' : 'Live now'} flush>
+    {#if streamsError}
+      <div class="pad"><LoadState error={streamsError} what="the live streams" stale={streams !== null} onretry={refreshStreams} /></div>
+    {/if}
+    {#if others.length}
       <ul class="live">
-        {#each staged.length ? others : streams as stream, index (index)}
+        {#each others as stream, index (index)}
           <li>
             <div class="who">
               <span class="name">{stream.device_name || 'Unnamed device'}</span>
@@ -206,21 +209,20 @@
   </Panel>
   {/if}
 
+  <!-- Nothing to search once the history is known to be empty. -->
+  {#snippet search()}
+    <label class="search">
+      <Icon name="search" size={16} />
+      <span class="visually-hidden">Search sessions</span>
+      <input type="search" placeholder="Search a device or game" bind:value={query} autocomplete="off" />
+    </label>
+  {/snippet}
   <Panel
     title="History"
-    description={history ? (query ? `Showing ${shown.length} of ${history.length}` : `${history.length} sessions`) : undefined}
+    description={history?.length ? (query ? `Showing ${shown.length} of ${history.length}` : `${history.length} ${history.length === 1 ? 'session' : 'sessions'}, newest first`) : undefined}
+    actions={history === null || history.length > 0 ? search : undefined}
     flush
   >
-    <!-- Nothing to search once the history is known to be empty. -->
-    {#if history === null || history.length > 0}
-      <div class="toolbar">
-        <label class="search">
-          <Icon name="search" size={16} />
-          <span class="visually-hidden">Search sessions</span>
-          <input type="search" placeholder="Search a device or game" bind:value={query} autocomplete="off" />
-        </label>
-      </div>
-    {/if}
     {#if history === null}
       <div class="pad"><LoadState error={historyError} what="the session history" onretry={loadHistory} /></div>
     {:else if historyError}
@@ -234,43 +236,37 @@
         <p>Nothing in the history matches “{query}”.</p>
       </EmptyState>
     {:else}
-      <div class="history-table">
-      <Table caption="Ended stream sessions">
+      <Table caption="Ended stream sessions" stack>
         <thead>
           <tr>
-            <th>Ended</th>
             <th>Session</th>
+            <th>Ended</th>
+            <th>Length</th>
             <th>Picture</th>
-            <th class="numeric">Frame rate</th>
-            <th class="numeric">Bitrate</th>
-            <th class="numeric">Loss</th>
-            <th class="numeric">Duration</th>
+            <th>Frame rate</th>
+            <th>Bitrate</th>
             <th>How it ended</th>
           </tr>
         </thead>
         <tbody>
-          {#each shown as entry (entry.id)}
+          {#each shown.slice(0, rows) as entry (entry.id)}
+            {@const tone = reasonTone(entry.end_reason)}
             <tr>
-              <td class="when" data-label="Ended"><span class="when-relative">{ago(entry.ended_unix_ms / 1000)}</span><span class="when-full muted">{when(entry.ended_unix_ms / 1000)}</span></td>
-              <td class="session" data-label="Session">
-                <span class="device">{entry.device_name || 'Unknown device'}</span>
-                <span class="game">{entry.app || 'No game'}</span>
+              <td class="session"><GameLabel name={entry.app || 'No game'} {apps}>{entry.device_name || 'Unknown device'}</GameLabel></td>
+              <td class="num" data-label="Ended">{ago(entry.ended_unix_ms / 1000)}<span class="sub">{when(entry.ended_unix_ms / 1000)}</span></td>
+              <td class="num" data-label="Length">{durationText(entry)}</td>
+              <td class="num" data-label="Picture">{pictureText(entry)}<span class="sub">{formatText(entry)}</span></td>
+              <td class="num" data-label="Frame rate">
+                {rateText(entry)}{#if p95Text(entry.p95_fps) !== '–'}<span class="sub">5% low {p95Text(entry.p95_fps)}</span>{/if}
               </td>
-              <td class="picture" data-label="Picture">{pictureText(entry)}</td>
-              <td class="numeric" data-label="Frame rate">
-                <span class="value">{fpsText(entry.mean_fps)}</span>
-                <span class="sub">p95 {p95Text(entry.p95_fps)}</span>
+              <td class="num" data-label="Bitrate">
+                {bitrateText(entry)}{#if lossText(entry) !== '–'}<span class="sub">{lossText(entry)} lost</span>{/if}
               </td>
-              <td class="numeric" data-label="Bitrate">{bitrateText(entry)}</td>
-              <td class="numeric" data-label="Loss">{lossText(entry)}</td>
-              <td class="numeric" data-label="Duration">{durationText(entry)}</td>
               <td class="ended" data-label="How it ended">
-                <Badge tone={reasonTone(entry.end_reason)}>{reasonLabel(entry.end_reason)}</Badge>
-                {#if categoryLabel(entry.end_category)}
-                  <span class="category">{categoryLabel(entry.end_category)}</span>
-                {/if}
+                <span class={tone}>{reasonLabel(entry.end_reason)}</span>
+                {#if categoryLabel(entry.end_category)}<span class="sub">{categoryLabel(entry.end_category)}</span>{/if}
                 {#if entry.end_detail}
-                  <details class="detail">
+                  <details>
                     <summary>Why</summary>
                     <p>{entry.end_detail}</p>
                   </details>
@@ -280,11 +276,13 @@
           {/each}
         </tbody>
       </Table>
-      </div>
-      <p class="footnote muted">
-        Bitrate is what the stream sent on average; when the stream ended below the rate it asked for
-        (the network, the client or the host's limit held it there), the requested rate follows. p95 is the frame rate the slowest 5% of sampled seconds ran at or below. Loss is what the
-        device reported missing, as a share of the video the host sent.
+      {#if shown.length > rows}
+        <div class="more"><Button onclick={() => (rows += 50)}>Show older sessions</Button></div>
+      {/if}
+      <p class="footnote">
+        Bitrate is what the stream sent on average, and what it asked for when it ended below that.
+        5% low is the frame rate the slowest 5% of sampled seconds ran at or below. Lost is the share of
+        the video the device reported missing.
       </p>
     {/if}
   </Panel>
@@ -297,7 +295,7 @@
     min-width: 0;
   }
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   .live {
     list-style: none;
@@ -310,7 +308,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-4);
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   .live li:last-child {
@@ -334,18 +332,15 @@
     color: var(--ink-2);
     font-size: var(--text-sm);
   }
-  .toolbar {
-    padding: var(--space-3) var(--space-5) 0;
-  }
   .search {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    max-width: 340px;
+    width: 300px;
+    max-width: 100%;
     padding: 0 var(--space-3);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--sunken);
     color: var(--muted);
   }
   .search input {
@@ -356,6 +351,7 @@
     background: none;
     color: var(--ink);
     font: inherit;
+    font-size: var(--text-sm);
   }
   .search input:focus-visible {
     outline: none;
@@ -364,135 +360,42 @@
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
   }
-  .device,
-  .game {
-    display: block;
-  }
-  .device {
-    font-weight: var(--weight-medium);
-  }
-  .game {
-    font-size: var(--text-sm);
-    color: var(--muted);
-  }
   .session {
-    min-width: 16ch;
+    min-width: 180px;
   }
-  .picture {
-    min-width: 20ch;
-  }
-  .when {
-    min-width: 11ch;
-  }
-  .when-relative,
-  .when-full {
-    display: block;
-  }
-  /* A row stays one line where it can: on a phone the table scrolls sideways
-     rather than stacking a codec name one syllable per line. */
-  th,
-  td {
+  td.num {
     white-space: nowrap;
   }
-  .session,
-  .picture,
-  .ended,
-  .detail p {
-    white-space: normal;
-  }
-  .value {
-    display: block;
-  }
-  .sub {
-    display: block;
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
   .ended {
-    min-width: 11ch;
+    min-width: 128px;
   }
-  .category {
-    display: inline-block;
-    margin-inline-start: var(--space-2);
-    font-size: var(--text-xs);
+  .warn {
+    color: var(--warn);
+  }
+  .danger {
+    color: var(--danger);
+  }
+  summary {
+    width: fit-content;
     color: var(--muted);
-  }
-  .detail {
-    margin-top: var(--space-1);
-  }
-  .detail summary {
     font-size: var(--text-xs);
-    color: var(--muted);
   }
-  .detail p {
-    margin: var(--space-1) 0 0;
+  details p {
     max-width: 44ch;
+    color: var(--ink-2);
     font-size: var(--text-xs);
-    overflow-wrap: anywhere;
+    line-height: var(--leading-snug);
+  }
+  .more {
+    display: flex;
+    justify-content: center;
+    padding: var(--space-4) var(--inset);
+    border-top: 1px solid var(--line);
   }
   .footnote {
-    margin: 0;
-    padding: var(--space-3) var(--space-5);
+    padding: var(--space-3) var(--inset);
     border-top: 1px solid var(--line);
+    color: var(--muted);
     font-size: var(--text-xs);
-  }
-  @media (max-width: 640px) {
-    .history-table :global(.scroll) {
-      overflow-x: visible;
-      mask-image: none;
-    }
-    .history-table :global(table),
-    .history-table tbody {
-      display: block;
-    }
-    .history-table thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    .history-table tr {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--space-3);
-      padding: var(--space-3) var(--space-4);
-      border-bottom: 1px solid var(--line);
-    }
-    .history-table tr:last-child {
-      border-bottom: 0;
-    }
-    .history-table td,
-    .history-table :global(td.numeric) {
-      display: block;
-      min-width: 0;
-      padding: 0;
-      border: 0;
-      text-align: start;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-    .history-table td[data-label]::before {
-      content: attr(data-label);
-      display: block;
-      margin-bottom: var(--space-1);
-      font-size: var(--text-xs);
-      font-weight: var(--weight-semibold);
-      letter-spacing: var(--tracking-label);
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .history-table .picture,
-    .history-table .ended {
-      grid-column: 1 / -1;
-    }
-  }
-  @media (max-width: 520px) {
-    .live li,
-    .pad,
-    .toolbar,
-    .footnote {
-      padding-inline: var(--space-4);
-    }
   }
 </style>

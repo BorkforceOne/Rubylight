@@ -61,29 +61,11 @@
       <div class="state">
         {#if pill}<StatusPill status={pill.status} label={pill.label} />{/if}
         {#if recording}<span class="timer num" aria-label="Recording time">{clock(dvr.recording_elapsed_secs)}</span>{/if}
+        <p class={tone} role="status">{dvr.enabled ? liveLine(dvr) : reasonText('disabled')}</p>
       </div>
 
-      {#if !dvr.enabled}
-        <p class="notice">
-          <span>{reasonText('disabled')}</span>
-          <Button size="sm" href={DVR_SETTING_HREF}>Open the Instant Replay setting</Button>
-        </p>
-      {:else if tone}
-        <p class="notice {tone}" role="status">{liveLine(dvr)}</p>
-      {:else}
-        <p class="line" role="status">{liveLine(dvr)}</p>
-      {/if}
-
-      {#if buffering}
-        <DvrMeter
-          label="Replay buffer"
-          text={`${Math.min(dvr.ring_buffered_secs, dvr.ring_capacity_secs)} s of ${dvr.ring_capacity_secs} s`}
-          share={bufferShare(dvr)}
-          tone={recording ? 'live' : 'accent'}
-        />
-      {/if}
-
       <div class="actions">
+        {#if !dvr.enabled}<Button size="sm" href={DVR_SETTING_HREF}>Open the Instant Replay setting</Button>{/if}
         <Button
           variant="primary"
           icon="film"
@@ -108,45 +90,60 @@
           </Button>
         {/if}
       </div>
+
+      {#if buffering}
+        <div class="buffer">
+          <DvrMeter
+            label="Replay buffer"
+            text={`${Math.min(dvr.ring_buffered_secs, dvr.ring_capacity_secs)} s of ${dvr.ring_capacity_secs} s`}
+            share={bufferShare(dvr)}
+            tone={recording ? 'live' : 'neutral'}
+            bare
+          />
+        </div>
+      {/if}
     </div>
   {/if}
 </Panel>
 
 <style>
   .dvr-live {
-    display: grid;
-    gap: var(--space-4);
-    min-width: 0;
-  }
-  .state {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-3);
+    justify-content: space-between;
+    gap: var(--space-4) var(--space-5);
+    min-width: 0;
+  }
+  .state {
+    display: grid;
+    flex: 1 1 340px;
+    justify-items: start;
+    gap: var(--space-1);
+    min-width: 0;
   }
   .timer {
-    font-size: var(--text-lg);
-    font-weight: var(--weight-semibold);
-    color: var(--live);
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+    line-height: var(--leading-tight);
   }
-  .line,
-  .notice {
-    margin: 0;
-    max-width: 70ch;
+  p {
+    max-width: 64ch;
+    color: var(--ink-2);
   }
-  /* The setting link keeps its width and drops below the sentence when the row is narrow. */
-  .notice {
-    flex-wrap: wrap;
+  .warn {
+    color: var(--warn);
   }
-  .notice > span {
-    flex: 1 1 28ch;
-  }
-  .notice :global(.button) {
-    flex: none;
+  .danger {
+    color: var(--danger);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-3);
+    gap: var(--space-2);
+  }
+  .buffer {
+    flex: 1 0 100%;
   }
 </style>
