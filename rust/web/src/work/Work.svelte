@@ -3,7 +3,6 @@
   // Uses explicit expiring authorization via /work/auth and signalling via /work/signal.
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Dialog from '../components/Dialog.svelte';
-  import AgentActiveOverlay, { type WorkAgentState } from './AgentActiveOverlay.svelte';
   import WorkAudiencePanel from './WorkAudiencePanel.svelte';
   import WorkAuthCard from './WorkAuthCard.svelte';
   import WorkButton from './WorkButton.svelte';
@@ -26,7 +25,6 @@
     describeWorkEnding,
     detectBrowserCapabilities,
     effectiveWorkCapabilities,
-    isAgentPanicShortcut,
     isInputReleaseShortcut,
     remainingApprovalSeconds,
     remainingGrantSeconds,
@@ -82,7 +80,6 @@
   /** What an open panel already shows: spoken for screen readers, not drawn a second time. */
   let spoken = $state('');
   let drawerHeight = $state(0);
-  let agentHeight = $state(0);
 
   // Per-attachment immutable generation token + AbortController (B2, H6).
   let activeAttachmentId = $state(0);
@@ -149,15 +146,6 @@
 
   let browserCaps = $state<WorkBrowserCapabilities>(detectBrowserCapabilities());
   let stats = $state.raw<StreamStats | null>(null);
-  let agentState = $state<WorkAgentState | null>(null);
-  let agentBusy = $state(false);
-  let agentTakeoverBusy = $state(false);
-  let agentActionSeq = 0;
-  let activeTakeoverSeq = 0;
-  let activeTakeoverController: AbortController | null = null;
-  let activeNonTakeoverController: AbortController | null = null;
-  let agentPollTimer: ReturnType<typeof setTimeout> | undefined;
-  let agentCsrfToken = '';
   let statsLook: Look | null = null;
   let statsTimer: ReturnType<typeof setTimeout> | undefined;
   let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -224,9 +212,8 @@
     viewerCount,
     inputCaptured,
   });
-  /** Where the bar and the agent's line end, so panels and hints stand under them. */
+  /** Where the bar ends, so panels and hints stand under it. */
   const barSpace = $derived(barVisible || barPinned ? toolbarHeight + 8 : 0);
-  const agentSpace = $derived(agentHeight > 0 ? agentHeight + 12 : 0);
   const soundBlocked = $derived(audioBlocked && Boolean(effectiveCaps?.playback) && !muted && volume > 0);
   const diagnosticItems = $derived(
     activeDrawer === 'diagnostics'
@@ -607,21 +594,10 @@
     expiryTimer = undefined;
     clearTimeout(statsTimer);
     statsTimer = undefined;
-    clearTimeout(agentPollTimer);
-    agentPollTimer = undefined;
     clearTimeout(barTimer);
     barTimer = undefined;
     statsLook = null;
     stats = null;
-    agentState = null;
-    agentBusy = false;
-    agentTakeoverBusy = false;
-    agentActionSeq += 1;
-    activeTakeoverSeq = 0;
-    activeTakeoverController?.abort('teardown');
-    activeTakeoverController = null;
-    activeNonTakeoverController?.abort('teardown');
-    activeNonTakeoverController = null;
     closeConfirmDialog();
     applyingDisplay = false;
     displayError = '';
@@ -781,179 +757,6 @@
       }
     }
     wakeToolbar();
-  }
-
-  function parseWorkAgentPayload(raw: unknown): WorkAgentState | null {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const obj = raw as Record<string, unknown>;
-    const candidate =
-      obj.agent && typeof obj.agent === 'object' && !Array.isArray(obj.agent)
-        ? (obj.agent as Record<string, unknown>)
-        : obj.session &&
-            typeof obj.session === 'object' &&
-            !Array.isArray(obj.session) &&
-            (obj.session as Record<string, unknown>).agent &&
-            typeof (obj.session as Record<string, unknown>).agent === 'object'
-          ? ((obj.session as Record<string, unknown>).agent as Record<string, unknown>)
-          : null;
-    if (!candidate) return null;
-    const recent_actions = Array.isArray(candidate.recent_actions)
-      ? candidate.recent_actions
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
-          .slice(-5)
-          .map((item) => ({
-            timestamp_ms: typeof item.timestamp_ms === 'number' && Number.isFinite(item.timestamp_ms) ? Math.trunc(item.timestamp_ms) : 0,
-            tool: typeof item.tool === 'string' && item.tool.trim() ? neutral(item.tool.trim()) : 'action',
-            summary: typeof item.summary === 'string' ? neutral(item.summary.trim()) : '',
-            outcome: typeof item.outcome === 'string' && item.outcome.trim() ? neutral(item.outcome.trim()) : 'ok',
-          }))
-      : [];
-    const awaiting_approval = candidate.awaiting_approval === true;
-    const pending_request_id =
-      awaiting_approval &&
-      typeof candidate.pending_request_id === 'string' &&
-      candidate.pending_request_id.trim()
-        ? candidate.pending_request_id.trim()
-        : null;
-    return {
-      active: candidate.active === true,
-      paused: candidate.paused === true,
-      awaiting_approval,
-      pending_request_id,
-      killed: candidate.killed === true,
-      cooldown_remaining_ms:
-        typeof candidate.cooldown_remaining_ms === 'number' && Number.isFinite(candidate.cooldown_remaining_ms)
-          ? Math.max(0, Math.trunc(candidate.cooldown_remaining_ms))
-          : 0,
-      hotkey:
-        typeof candidate.hotkey === 'string' && candidate.hotkey.trim()
-          ? neutral(candidate.hotkey.trim())
-          : 'Ctrl+Alt+Esc',
-      recent_actions,
-    };
-  }
-
-  async function refreshAgentConsoleSession(
-    signal: AbortSignal,
-    timeoutMs = AGENT_CONTROL_TIMEOUT_MS,
-  ): Promise<AgentAuthRefreshResult> {
-    return runAgentAuthRefresh({
-      signal,
-      getCsrfToken: () => agentCsrfToken,
-      setCsrfToken: (token) => {
-        agentCsrfToken = token;
-      },
-      timeoutMs,
-    });
-  }
-
-  function startAgentPolling(myId: number, mySignal: AbortSignal) {
-    clearTimeout(agentPollTimer);
-    const AGENT_POLL_INTERVAL_MS = 2000;
-    const poll = async () => {
-      if (phase !== 'streaming' || !isAttachmentCurrent(myId, mySignal)) return;
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-        agentPollTimer = setTimeout(() => void poll(), AGENT_POLL_INTERVAL_MS);
-        return;
-      }
-      const pollSeq = agentActionSeq;
-      const outcome = await runAgentPollCycle({
-        signal: mySignal,
-        refreshAuth: (sig) => refreshAgentConsoleSession(sig, AGENT_CONTROL_TIMEOUT_MS),
-        onData: (data) => {
-          if (isAttachmentCurrent(myId, mySignal) && pollSeq === agentActionSeq && !agentTakeoverBusy) {
-            agentState = parseWorkAgentPayload(data);
-          }
-        },
-        timeoutMs: AGENT_POLL_TIMEOUT_MS,
-      });
-      if (outcome === 'stop') return;
-      if (phase === 'streaming' && isAttachmentCurrent(myId, mySignal)) {
-        agentPollTimer = setTimeout(() => void poll(), AGENT_POLL_INTERVAL_MS);
-      }
-    };
-    agentPollTimer = setTimeout(() => void poll(), 250);
-  }
-
-  async function sendAgentControlAction(
-    action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent',
-    successNotice: string,
-    failurePrefix: string,
-    requestId?: string,
-  ): Promise<void> {
-    if (!agentState) return;
-    const isTakeover = action === 'takeover_agent';
-    if (isTakeover) {
-      if (agentTakeoverBusy) return;
-      activeNonTakeoverController?.abort('superseded-by-takeover');
-      activeNonTakeoverController = null;
-      agentTakeoverBusy = true;
-      agentBusy = true;
-    } else {
-      if (agentBusy || agentTakeoverBusy) return;
-      agentBusy = true;
-    }
-
-    const mySeq = ++agentActionSeq;
-    if (isTakeover) activeTakeoverSeq = mySeq;
-    const myAttachmentId = activeAttachmentId;
-    const myAttachmentSignal = activeAttachmentSignal;
-    const bounded = createBoundedRequestController(myAttachmentSignal, AGENT_CONTROL_TIMEOUT_MS);
-    const reqController = bounded.controller;
-    if (isTakeover) {
-      activeTakeoverController = reqController;
-    } else {
-      activeNonTakeoverController = reqController;
-    }
-
-    const isStillCurrent = () =>
-      mySeq === agentActionSeq && isAttachmentCurrent(myAttachmentId, myAttachmentSignal);
-
-    try {
-      const result = await executeAgentControlRequest({
-        action,
-        requestId,
-        signal: reqController.signal,
-        didTimeout: bounded.didTimeout,
-        getCsrfToken: () => agentCsrfToken,
-        setCsrfToken: (token) => {
-          agentCsrfToken = token;
-        },
-        refreshAuth: (sig) => refreshAgentConsoleSession(sig, AGENT_CONTROL_TIMEOUT_MS),
-        isStillCurrent,
-      });
-      if (!isStillCurrent()) return;
-      if (result.applied) {
-        if (result.hasPayload) {
-          agentState = parseWorkAgentPayload(result.payload);
-        }
-        // The agent's own line shows the new state.
-        notice = '';
-        spoken = successNotice;
-      }
-    } catch (error) {
-      if (!isStillCurrent()) return;
-      const msg = bounded.didTimeout()
-        ? 'Request timed out — try again'
-        : error instanceof Error
-          ? error.message
-          : String(error);
-      say(`${failurePrefix}: ${neutral(msg)}`, true);
-    } finally {
-      bounded.cleanup();
-      if (activeTakeoverController === reqController) {
-        activeTakeoverController = null;
-      }
-      if (activeNonTakeoverController === reqController) {
-        activeNonTakeoverController = null;
-      }
-      if (isTakeover && activeTakeoverSeq === mySeq) {
-        agentTakeoverBusy = false;
-      }
-      if (mySeq === agentActionSeq) {
-        agentBusy = false;
-      }
-    }
   }
 
   function startStatsPolling(myId: number, mySignal: AbortSignal) {
@@ -1304,7 +1107,6 @@
       syncAudioElements();
       wakeToolbar();
       startStatsPolling(myId, mySignal);
-      startAgentPolling(myId, mySignal);
       await tick();
       if (!isAttachmentCurrent(myId, mySignal)) return;
       if (canControl) surface?.focus();
@@ -1361,59 +1163,6 @@
     connectionState = 'disconnected';
     ending = describeWorkEnding('disconnected');
     phase = 'disconnected';
-  }
-
-  function handlePauseAgent() {
-    releaseHeldInputOnly();
-    void sendAgentControlAction(
-      'pause_agent',
-      'The AI agent is paused.',
-      'Could not pause the AI agent',
-    );
-  }
-
-  function handleTakeOverAgent() {
-    releaseLocalInput(true);
-    void sendAgentControlAction(
-      'takeover_agent',
-      'You’re in control again.',
-      'Could not take over from the AI agent',
-    );
-  }
-
-  function handleApproveAgent(boundRequestId: string) {
-    const requestId = boundRequestId.trim();
-    if (!requestId) {
-      say('Not approved: the request is no longer pending.', true);
-      return;
-    }
-    if (!agentState?.awaiting_approval || agentState.pending_request_id?.trim() !== requestId) {
-      say('Not approved: the request changed before confirmation. Look again.', true);
-      return;
-    }
-    void sendAgentControlAction(
-      'approve_agent',
-      'The AI agent may work now.',
-      'Could not approve the AI agent',
-      requestId,
-    );
-  }
-
-  function handleDenyAgent() {
-    releaseHeldInputOnly();
-    void sendAgentControlAction(
-      'deny_agent',
-      'The AI agent was turned away.',
-      'Could not turn the AI agent away',
-    );
-  }
-
-  function handleResetAgent() {
-    void sendAgentControlAction(
-      'reset_agent',
-      'The AI agent may ask again.',
-      'Could not reset the AI agent',
-    );
   }
 
   function handleRetryStream() {
@@ -1976,20 +1725,8 @@
     }
   }
 
-  function shouldInterceptAgentPanic(event: KeyboardEvent): boolean {
-    if (!agentState || agentState.killed) return false;
-    if (!(agentState.active || agentState.paused || agentState.awaiting_approval)) return false;
-    return isAgentPanicShortcut(event, agentState.hotkey);
-  }
-
   function onGlobalKeyDown(event: KeyboardEvent) {
     if (phase !== 'streaming') return;
-    if (shouldInterceptAgentPanic(event)) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) handleTakeOverAgent();
-      return;
-    }
     if (isInputReleaseShortcut(event)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1998,12 +1735,6 @@
   }
 
   function onSurfaceKey(event: KeyboardEvent, down: boolean) {
-    if (shouldInterceptAgentPanic(event)) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (down && !event.repeat) handleTakeOverAgent();
-      return;
-    }
     if (down && isInputReleaseShortcut(event)) {
       event.preventDefault();
       releaseLocalInput();
@@ -2160,327 +1891,13 @@
     clearTimeout(barTimer);
     clearTimeout(statsTimer);
     clearTimeout(expiryTimer);
-    clearTimeout(agentPollTimer);
-    agentPollTimer = undefined;
     clearInterval(clockTimer);
-    activeTakeoverController?.abort('unmount');
-    activeTakeoverController = null;
-    activeNonTakeoverController?.abort('unmount');
-    activeNonTakeoverController = null;
     clearDrawerData();
     connectController?.abort('cancelled');
     connectController = null;
     stream?.teardown();
     stream = null;
   });
-</script>
-
-<script module lang="ts">
-  export const AGENT_CONTROL_TIMEOUT_MS = 5000;
-  export const AGENT_POLL_TIMEOUT_MS = 10_000;
-
-  export type AgentAuthRefreshResult = 'refreshed' | 'unauthorized' | 'transient';
-  export type AgentControlAction = 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent';
-
-  export interface BoundedRequestController {
-    controller: AbortController;
-    didTimeout: () => boolean;
-    cleanup: () => void;
-  }
-
-  /**
-   * Creates an `AbortController` bounded by both an optional parent signal (attachment teardown /
-   * unmount) and a hard deadline (`timeoutMs`), so a stalled fetch or Web Lock never permanently
-   * deadlocks emergency takeover or agent monitoring.
-   */
-  export function createBoundedRequestController(
-    parent: AbortSignal | null | undefined,
-    timeoutMs: number,
-  ): BoundedRequestController {
-    const controller = new AbortController();
-    let timedOut = false;
-    const onParentAbort = () => controller.abort('attachment-closed');
-    if (parent?.aborted) {
-      controller.abort('attachment-closed');
-    } else {
-      parent?.addEventListener('abort', onParentAbort, { once: true });
-    }
-    const timer =
-      controller.signal.aborted || !Number.isFinite(timeoutMs) || timeoutMs <= 0
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            controller.abort('timeout');
-          }, timeoutMs);
-    return {
-      controller,
-      didTimeout: () => timedOut,
-      cleanup: () => {
-        if (timer !== undefined) clearTimeout(timer);
-        parent?.removeEventListener('abort', onParentAbort);
-      },
-    };
-  }
-
-  type CsrfFetchOutcome =
-    | { ok: true; token: string }
-    | { ok: false; unauthorized: boolean; status?: number; message: string };
-
-  async function fetchCsrfTokenWithStatus(
-    signal: AbortSignal,
-    fetchImpl: typeof fetch,
-  ): Promise<CsrfFetchOutcome> {
-    const csrfRes = await fetchImpl('/api/csrf-token', {
-      credentials: 'same-origin',
-      signal,
-    });
-    if (!csrfRes.ok) {
-      return {
-        ok: false,
-        unauthorized: csrfRes.status === 401 || csrfRes.status === 403 || csrfRes.status === 404,
-        status: csrfRes.status,
-        message: `HTTP ${csrfRes.status}`,
-      };
-    }
-    const csrfBody = (await csrfRes.json()) as { csrf_token?: string };
-    if (!csrfBody.csrf_token) {
-      return { ok: false, unauthorized: false, message: 'Missing CSRF token' };
-    }
-    return { ok: true, token: csrfBody.csrf_token };
-  }
-
-  export async function runAgentAuthRefresh(opts: {
-    signal: AbortSignal;
-    getCsrfToken: () => string;
-    setCsrfToken: (token: string) => void;
-    fetchImpl?: typeof fetch;
-    locks?: Pick<LockManager, 'request'> | undefined;
-    timeoutMs?: number;
-  }): Promise<AgentAuthRefreshResult> {
-    const fetchImpl = opts.fetchImpl ?? fetch;
-    const bounded = createBoundedRequestController(opts.signal, opts.timeoutMs ?? AGENT_CONTROL_TIMEOUT_MS);
-    const localSignal = bounded.controller.signal;
-
-    let started = false;
-    const run = async (): Promise<AgentAuthRefreshResult> => {
-      started = true;
-      if (localSignal.aborted) return 'transient';
-      try {
-        if (!opts.getCsrfToken()) {
-          const csrf = await fetchCsrfTokenWithStatus(localSignal, fetchImpl);
-          if (!csrf.ok) return csrf.unauthorized ? 'unauthorized' : 'transient';
-          opts.setCsrfToken(csrf.token);
-        }
-        const postRefresh = () =>
-          fetchImpl('/api/auth/refresh', {
-            method: 'POST',
-            credentials: 'same-origin',
-            signal: localSignal,
-            headers: { 'X-CSRF-Token': opts.getCsrfToken() },
-          });
-        let res = await postRefresh();
-        let text = await res.text();
-        if (res.status === 400 && text.includes('CSRF token required')) {
-          opts.setCsrfToken('');
-          const csrf = await fetchCsrfTokenWithStatus(localSignal, fetchImpl);
-          if (!csrf.ok) return csrf.unauthorized ? 'unauthorized' : 'transient';
-          opts.setCsrfToken(csrf.token);
-          res = await postRefresh();
-          text = await res.text();
-        }
-        if (res.status === 401 || res.status === 403) return 'unauthorized';
-        if (!res.ok) return 'transient';
-        try {
-          const body = JSON.parse(text) as { csrf_token?: string };
-          if (body.csrf_token) opts.setCsrfToken(body.csrf_token);
-        } catch {
-          return 'transient';
-        }
-        return 'refreshed';
-      } catch {
-        return 'transient';
-      }
-    };
-
-    const locks = opts.locks ?? (typeof navigator !== 'undefined' ? navigator.locks : undefined);
-    try {
-      if (localSignal.aborted) {
-        return 'transient';
-      }
-      if (!locks) {
-        return await run();
-      }
-      let onAbort: (() => void) | undefined;
-      const aborted = new Promise<AgentAuthRefreshResult>((resolve) => {
-        if (localSignal.aborted) {
-          resolve('transient');
-          return;
-        }
-        onAbort = () => resolve('transient');
-        localSignal.addEventListener('abort', onAbort, { once: true });
-      });
-      const isAbortError = (error: unknown): boolean =>
-        typeof error === 'object' &&
-        error !== null &&
-        'name' in error &&
-        (error as { name?: unknown }).name === 'AbortError';
-      const isUnsupportedOptionsError = (error: unknown): boolean =>
-        error instanceof TypeError ||
-        (typeof error === 'object' &&
-          error !== null &&
-          'name' in error &&
-          (error as { name?: unknown }).name === 'NotSupportedError');
-      const requestWithSignal = async (): Promise<AgentAuthRefreshResult> => {
-        try {
-          return (await locks.request(
-            'rubylight-auth-refresh',
-            { signal: localSignal },
-            run,
-          )) as AgentAuthRefreshResult;
-        } catch (error) {
-          if (started || localSignal.aborted || isAbortError(error)) {
-            return 'transient';
-          }
-          if (isUnsupportedOptionsError(error)) {
-            return (await locks.request('rubylight-auth-refresh', run)) as AgentAuthRefreshResult;
-          }
-          return 'transient';
-        }
-      };
-      const acquired = requestWithSignal().catch((): AgentAuthRefreshResult => 'transient');
-      try {
-        return await Promise.race([acquired, aborted]);
-      } finally {
-        if (onAbort) localSignal.removeEventListener('abort', onAbort);
-      }
-    } finally {
-      bounded.cleanup();
-    }
-  }
-
-  export async function runAgentPollCycle(opts: {
-    signal: AbortSignal;
-    refreshAuth: (signal: AbortSignal) => Promise<AgentAuthRefreshResult>;
-    onData: (data: unknown) => void;
-    fetchImpl?: typeof fetch;
-    timeoutMs?: number;
-  }): Promise<'continue' | 'stop'> {
-    const fetchImpl = opts.fetchImpl ?? fetch;
-    const bounded = createBoundedRequestController(opts.signal, opts.timeoutMs ?? AGENT_POLL_TIMEOUT_MS);
-    try {
-      let res = await fetchImpl('/api/workstations', {
-        credentials: 'same-origin',
-        signal: bounded.controller.signal,
-        headers: { 'X-Rubylight-Poll': '1' },
-      });
-      if (opts.signal.aborted) return 'stop';
-      if (res.status === 401) {
-        const refreshed = await opts.refreshAuth(bounded.controller.signal);
-        if (opts.signal.aborted) return 'stop';
-        if (refreshed === 'unauthorized') return 'stop';
-        if (refreshed === 'transient') return 'continue';
-        res = await fetchImpl('/api/workstations', {
-          credentials: 'same-origin',
-          signal: bounded.controller.signal,
-          headers: { 'X-Rubylight-Poll': '1' },
-        });
-        if (opts.signal.aborted) return 'stop';
-      }
-      if (res.status === 401 || res.status === 403 || res.status === 404) {
-        // Stop polling silently when this Work origin has no console session.
-        return 'stop';
-      }
-      if (res.ok) {
-        const data = (await res.json()) as unknown;
-        if (!opts.signal.aborted) {
-          opts.onData(data);
-        }
-      }
-      return 'continue';
-    } catch {
-      // Ignore transient poll errors (network/timeout) and keep polling while streaming.
-      return opts.signal.aborted ? 'stop' : 'continue';
-    } finally {
-      bounded.cleanup();
-    }
-  }
-
-  export async function executeAgentControlRequest(opts: {
-    action: AgentControlAction;
-    requestId?: string;
-    signal: AbortSignal;
-    didTimeout: () => boolean;
-    getCsrfToken: () => string;
-    setCsrfToken: (token: string) => void;
-    refreshAuth: (signal: AbortSignal) => Promise<AgentAuthRefreshResult>;
-    isStillCurrent: () => boolean;
-    fetchImpl?: typeof fetch;
-  }): Promise<{ applied: boolean; hasPayload: boolean; payload?: unknown }> {
-    const fetchImpl = opts.fetchImpl ?? fetch;
-    let refreshedAuth = false;
-    let refreshedCsrf = false;
-    const payload: Record<string, string> = { action: opts.action };
-    if (
-      opts.action === 'approve_agent' &&
-      typeof opts.requestId === 'string' &&
-      opts.requestId.trim()
-    ) {
-      payload.request_id = opts.requestId.trim();
-    }
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      if (!opts.getCsrfToken()) {
-        const csrf = await fetchCsrfTokenWithStatus(opts.signal, fetchImpl);
-        if (!opts.isStillCurrent()) return { applied: false, hasPayload: false };
-        if (!csrf.ok) throw new Error(csrf.message);
-        opts.setCsrfToken(csrf.token);
-      }
-      const res = await fetchImpl('/api/workstations', {
-        method: 'POST',
-        credentials: 'same-origin',
-        signal: opts.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': opts.getCsrfToken(),
-        },
-        body: JSON.stringify(payload),
-      });
-      const text = await res.text();
-      if (!opts.isStillCurrent()) return { applied: false, hasPayload: false };
-      if (res.status === 401 && !refreshedAuth) {
-        refreshedAuth = true;
-        const refreshed = await opts.refreshAuth(opts.signal);
-        if (!opts.isStillCurrent()) return { applied: false, hasPayload: false };
-        if (opts.didTimeout()) throw new Error('Request timed out');
-        if (refreshed === 'refreshed') continue;
-      }
-      if (res.status === 400 && !refreshedCsrf && text.includes('CSRF token required')) {
-        refreshedCsrf = true;
-        opts.setCsrfToken('');
-        continue;
-      }
-      if (!res.ok) {
-        let message = text || `HTTP ${res.status}`;
-        try {
-          const parsed = JSON.parse(text) as { error?: string };
-          if (parsed.error) message = parsed.error;
-        } catch {
-          // Keep plain-text error body.
-        }
-        throw new Error(message);
-      }
-      try {
-        return {
-          applied: true,
-          hasPayload: true,
-          payload: text ? (JSON.parse(text) as unknown) : null,
-        };
-      } catch {
-        // Keep last authoritative state until next poll if response wasn't JSON.
-        return { applied: true, hasPayload: false };
-      }
-    }
-    return { applied: false, hasPayload: false };
-  }
 </script>
 
 <main class="work-root" class:streaming={phase === 'streaming'}>
@@ -2521,22 +1938,9 @@
       bind:this={stage}
       aria-label="Workstation"
       style:--work-bar-space={`${barSpace}px`}
-      style:--work-agent-space={`${agentSpace}px`}
       style:--work-drawer-h={`${activeDrawer ? drawerHeight : 0}px`}
       onpointermove={onStagePointerMove}
     >
-      <AgentActiveOverlay
-        agent={agentState}
-        busy={agentBusy}
-        takeoverBusy={agentTakeoverBusy}
-        bind:height={agentHeight}
-        onpause={handlePauseAgent}
-        ontakeover={handleTakeOverAgent}
-        onapprove={handleApproveAgent}
-        ondeny={handleDenyAgent}
-        onreset={handleResetAgent}
-      />
-
       <WorkToolbar
         visible={barVisible}
         pinned={barPinned}
@@ -2881,7 +2285,7 @@
   /* The way back from the keyboard, said with the bar and gone with it. */
   .escape-hint {
     position: fixed;
-    top: calc(var(--work-bar-space, 0px) + var(--work-agent-space, 0px) + var(--space-2));
+    top: calc(var(--work-bar-space, 0px) + var(--space-2));
     left: 50%;
     z-index: var(--z-sticky);
     width: max-content;
@@ -2931,7 +2335,7 @@
   .drawer {
     --drawer-width: 25rem;
     position: fixed;
-    top: calc(var(--work-bar-space, 0px) + var(--work-agent-space, 0px) + var(--space-3));
+    top: calc(var(--work-bar-space, 0px) + var(--space-3));
     bottom: var(--space-3);
     inset-inline-end: var(--space-3);
     z-index: var(--z-dock);
@@ -2960,7 +2364,7 @@
       /* Its own height ends at the maximum, so the panel fills it and its content scrolls. */
       align-items: stretch;
       width: 100%;
-      max-height: min(72dvh, calc(100dvh - var(--work-bar-space, 0px) - var(--work-agent-space, 0px) - var(--space-4)));
+      max-height: min(72dvh, calc(100dvh - var(--work-bar-space, 0px) - var(--space-4)));
     }
     .live-notice,
     .stream-stage:has(> .drawer) .live-notice {

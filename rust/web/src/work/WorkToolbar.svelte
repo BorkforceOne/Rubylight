@@ -344,8 +344,7 @@
 <style>
   .bar {
     position: fixed;
-    /* Under the agent's line, which keeps its place. */
-    top: calc(max(var(--space-2), env(safe-area-inset-top)) + var(--work-agent-space, 0px));
+    top: max(var(--space-2), env(safe-area-inset-top));
     inset-inline: var(--space-2);
     /* Over the panels, so the menu that hangs from it is too. */
     z-index: calc(var(--z-dock) + 1);

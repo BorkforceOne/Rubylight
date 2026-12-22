@@ -101,7 +101,7 @@
     inset-inline-end: 0;
     z-index: var(--z-raised);
     width: min(20rem, 100%);
-    max-height: calc(100dvh - var(--work-bar-space, 0px) - var(--work-agent-space, 0px) - var(--space-5));
+    max-height: calc(100dvh - var(--work-bar-space, 0px) - var(--space-5));
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--space-2);

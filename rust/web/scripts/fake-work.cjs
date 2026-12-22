@@ -9,12 +9,11 @@
 //   people, clipboard, files, files-upload, files-none, display, diagnostics   one open panel
 //   choose (the whole desktop instead of shared apps), share (the same while others watch), restart, end   a question first
 //   lost (reconnecting), blocked (the browser holds picture and sound back), notice
-//   agent, agent-feed, agent-paused, agent-asks, agent-stopped
 //   disconnected, revoked, expired, ended, unconfirmed, check   after the desktop
 
 const STATES = ['signin', 'short-code', 'denied', 'approving', 'connecting', 'live', 'bare', 'viewer', 'menu',
   'choose', 'people', 'clipboard', 'files', 'files-upload', 'files-none', 'display', 'diagnostics', 'share', 'restart',
-  'end', 'lost', 'blocked', 'notice', 'agent', 'agent-feed', 'agent-paused', 'agent-asks', 'agent-stopped',
+  'end', 'lost', 'blocked', 'notice',
   'disconnected', 'revoked', 'expired', 'ended', 'unconfirmed', 'check'];
 
 /** The page address that shows a state. */
@@ -35,15 +34,6 @@ function install({ stress = '' }) {
     : { host: 'Studio PC', me: 'Chrome on Linux', friend: 'Review iPad', apps: 'Shared applications', code: 'Visual Studio Code', desktop: 'Full workstation desktop',
         projects: 'Projects', reports: 'Reports', file: 'Quarterly review.docx' };
   const later = (run, ms = 5) => setTimeout(run, ms);
-  const agentState = state.startsWith('agent') ? state : '';
-  const agent = {
-    active: ['agent', 'agent-feed'].includes(state), paused: state === 'agent-paused', awaiting_approval: state === 'agent-asks',
-    pending_request_id: state === 'agent-asks' ? 'req-1' : null, killed: state === 'agent-stopped', hotkey: 'Ctrl+Alt+Esc',
-    recent_actions: [
-      ['screen_capture', 'Looked at the desktop'], ['mouse_action', 'Clicked “Run tests”'], ['keyboard_type', 'Typed 24 characters'],
-      ['wait_for_visual_change', 'Waited for the results'], ['mouse_action', long ? 'Öffnete das Benachrichtigungseinstellungen-Fenster' : 'Opened report.html'],
-    ].map(([tool, summary], i) => ({ timestamp_ms: new Date(2026, 5, 1, 14, 3, 10 + i * 9).getTime(), tool, summary, outcome: 'ok' })),
-  };
   const viewer = state === 'viewer';
   const audience = [
     { id: 'm1', name: words.me, role: 'controller', path: 'lan' },
@@ -77,8 +67,6 @@ function install({ stress = '' }) {
         ? reply({ code: 'permission-denied', error: long ? 'Dieser Zugangscode wurde bereits verwendet oder ist abgelaufen.' : 'This code was already used or has expired.' }, 403)
         : reply(grant());
     }
-    if (path === '/api/workstations') return agentState ? reply({ agent }) : reply({}, 404);
-    if (path === '/api/csrf-token') return reply({ csrf_token: 'shot' });
     return realFetch(input, init);
   };
 
@@ -273,10 +261,8 @@ function install({ stress = '' }) {
       disconnected: () => press('Disconnect'),
       revoked: () => window.__shotSocket.say({ type: 'revoked' }),
       expired: () => until(() => !document.querySelector('video')),
-      'agent-feed': async () => { await until(() => document.querySelector('.agent-hud')); document.querySelector('.agent-hud [aria-expanded]')?.click(); },
     }[state];
     await act?.();
-    if (agentState) await until(() => document.querySelector('.agent-hud'));
   }
   addEventListener('DOMContentLoaded', () => void run().then(() => { document.documentElement.dataset.shot = 'ready'; }, error => {
     document.documentElement.dataset.shot = String(error.message);
