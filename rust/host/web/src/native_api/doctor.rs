@@ -178,7 +178,8 @@ fn run(
                     .check_undo_display(owner, request.trial_id.as_deref(), &hdr)
                     .map_err(refused)?;
                 card_hdr::change_app(h, &trial.app, |app| {
-                    butterpollo_session::card_hdr::restore(app, &trial.before);
+                    // Without a memory the click changed nothing: it was set so before.
+                    butterpollo_session::card_hdr::undo(app);
                     Ok(())
                 })
                 .map_err(saved)?;
@@ -188,11 +189,12 @@ fn run(
                 let uuid = card_hdr::running(h)
                     .and_then(|app| app.extra.get("uuid")?.as_str().map(str::to_owned))
                     .ok_or_else(|| refused(Refusal::NoDisplay))?;
-                let before = card_hdr::change_app(h, &uuid, |app| {
-                    Ok(butterpollo_session::card_hdr::play_on(app, &screen))
+                card_hdr::change_app(h, &uuid, |app| {
+                    butterpollo_session::card_hdr::play_on(app, &screen);
+                    Ok(())
                 })
                 .map_err(saved)?;
-                trials.applied_display(uuid, screen, before);
+                trials.applied_display(uuid, screen);
             }
             tracing::info!(
                 client = %client.name,

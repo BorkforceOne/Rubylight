@@ -452,8 +452,8 @@ fn the_display_trial_puts_back_only_what_still_stands() {
         ..Default::default()
     };
     let chosen = trials.check_apply_display(true, &hdr).unwrap();
-    let before = crate::card_hdr::play_on(&mut game, &chosen);
-    let id = trials.applied_display("a".into(), chosen, before);
+    crate::card_hdr::play_on(&mut game, &chosen);
+    let id = trials.applied_display("a".into(), chosen);
     // Reading its picture as HDR10 there is a step of its own, and the undo takes it back too.
     crate::card_hdr::read_as_hdr10(&mut game, true);
     hdr.display_stands = crate::card_hdr::stands(&game, &screen());
@@ -474,8 +474,8 @@ fn the_display_trial_puts_back_only_what_still_stands() {
         trials.check_undo_display(false, Some(&id), &hdr),
         Err(Refusal::NotOwner)
     );
-    let trial = trials.check_undo_display(true, Some(&id), &hdr).unwrap();
-    crate::card_hdr::restore(&mut game, &trial.before.clone());
+    trials.check_undo_display(true, Some(&id), &hdr).unwrap();
+    assert!(crate::card_hdr::undo(&mut game));
     trials.undone_display();
     assert_eq!(game.extra.len(), 1, "only the uuid is left");
     assert_eq!(

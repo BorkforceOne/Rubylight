@@ -307,7 +307,7 @@ async fn browse_and_app_icon_routes_return_the_local_library_assets() {
 }
 
 #[tokio::test]
-async fn the_hdr_card_saves_only_the_games_own_settings_and_undo_takes_them_back() {
+async fn the_hdr_card_saves_only_the_games_own_settings_and_undo_puts_back_what_was_there() {
     let f = Fixture::new();
     for app in [
         json!({"name": "ELDEN RING", "uuid": "elden", "steam-id": "1245620",
@@ -344,10 +344,46 @@ async fn the_hdr_card_saves_only_the_games_own_settings_and_undo_takes_them_back
     value(post("elden", "windows").await, StatusCode::OK).await;
     assert!(!saved("elden").contains_key("config-overrides"));
     value(post("elden", "hdr10").await, StatusCode::OK).await;
-    value(post("elden", "undo").await, StatusCode::OK).await;
-    for key in ["config-overrides", "display-output", "virtual-display-mode"] {
-        assert!(!saved("elden").contains_key(key), "{key}");
+    // The display was chosen by hand: no click, nothing to undo, nothing lost.
+    let own = saved("elden");
+    value(post("elden", "undo").await, StatusCode::BAD_REQUEST).await;
+    assert_eq!(saved("elden"), own);
+    // The click for another display, as this PC may have none, and a save in the editor.
+    let screen = butterpollo_media_policy::hdr_picture::Screen {
+        id: "{projector}".into(),
+        name: "Projector".into(),
+        real: true,
+        hdr: true,
+        primary: false,
+    };
+    for app in f.host.apps.write().unwrap().iter_mut() {
+        if app.extra["uuid"] == "elden" {
+            butterpollo_session::card_hdr::play_on(app, &screen);
+        }
     }
+    let before = butterpollo_session::card_hdr::BEFORE;
+    let mut listed = value(
+        request(&f, "GET", "/api/apps", json!({})).await,
+        StatusCode::OK,
+    )
+    .await["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["uuid"] == "elden")
+        .unwrap()
+        .clone();
+    assert!(listed.get(before).is_none(), "the host's own note");
+    listed["name"] = json!("Elden Ring");
+    value(
+        request(&f, "POST", "/api/apps", listed).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(saved("elden")["display-output"], "{projector}");
+    assert!(saved("elden").contains_key(before));
+    value(post("elden", "undo").await, StatusCode::OK).await;
+    assert_eq!(saved("elden"), own);
 }
 
 #[tokio::test]

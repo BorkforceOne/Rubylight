@@ -19,7 +19,11 @@ pub struct Fence {
 #[derive(Default)]
 struct State {
     closed: bool,
+    /// The capture is gone, for the fence as it is closed now.
     parked: bool,
+    /// Captures inside [`Fence::park`]. One that has not woken yet when the fence closes again
+    /// stays there and is still gone.
+    inside: usize,
 }
 
 /// The closed fence. Dropping it opens the fence, on every way out.
@@ -52,13 +56,13 @@ impl Fence {
     fn wait(
         &self,
         deadline: Instant,
-        done: impl Fn(&State) -> bool,
+        mut done: impl FnMut(&mut State) -> bool,
         give_up: impl Fn() -> bool,
     ) -> bool {
         loop {
             let stop = give_up();
-            let state = self.lock();
-            if done(&state) {
+            let mut state = self.lock();
+            if done(&mut state) {
                 return true;
             }
             let now = Instant::now();
@@ -79,7 +83,7 @@ impl Fence {
     pub fn close(&self) -> Closed<'_> {
         let mut state = self.lock();
         state.closed = true;
-        state.parked = false;
+        state.parked = state.inside > 0;
         self.closed.store(true, Ordering::Release);
         drop(state);
         Closed(self)
@@ -99,9 +103,21 @@ impl Fence {
                 return true;
             }
             state.parked = true;
+            state.inside += 1;
         }
         self.changed.notify_all();
-        self.wait(deadline, |state| !state.closed, stop)
+        // Leaves under the lock that saw the fence open, so a closing one never counts it.
+        let leave = |state: &mut State| {
+            if !state.closed {
+                state.inside -= 1;
+            }
+            !state.closed
+        };
+        let opened = self.wait(deadline, leave, stop);
+        if !opened {
+            self.lock().inside -= 1;
+        }
+        opened
     }
 }
 
@@ -147,6 +163,34 @@ mod tests {
         drop(first);
         let second = fence.close();
         assert!(!second.wait_parked(Instant::now(), || false));
+    }
+
+    #[test]
+    fn a_capture_that_never_woke_is_still_gone_when_the_fence_closes_again() {
+        use std::sync::mpsc::channel;
+        let fence = Arc::new(Fence::default());
+        let first = fence.close();
+        // The capture stands between two looks at the fence until it is let on.
+        let (on, wait) = channel::<()>();
+        let capture = {
+            let fence = fence.clone();
+            std::thread::spawn(move || {
+                fence.park(soon(), || {
+                    let _ = wait.recv();
+                    false
+                })
+            })
+        };
+        assert!(first.wait_parked(soon(), || false));
+        drop(first);
+        let second = fence.close();
+        assert!(second.wait_parked(Instant::now(), || false));
+        drop(second);
+        drop(on);
+        assert!(capture.join().unwrap());
+        // It left: a third change waits for it anew.
+        let third = fence.close();
+        assert!(!third.wait_parked(Instant::now(), || false));
     }
 
     #[test]

@@ -141,7 +141,8 @@ SERVICE_INPUTS = ('rust/service/', 'rust/core/src/update_recovery.rs', 'rust/cor
 # Fallback suites from rust/release when discovering against a synthetic test root.
 RELEASE_SUITES = ('test_release.py', 'test_gpu_hang.py', 'test_timing_report.py', 'test_cadence_matrix.py',
                   'test_user_idle.py', 'test_e2e_result.py')
-RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml') + SERVICE_INPUTS
+RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows/rust-windows.yml',
+                  '.github/workflows/driver-update.yml') + SERVICE_INPUTS
 # Edits to shared plumbing run the full unittest suite even in --local mode.
 TOOLS_SHARED_PLUMBING = frozenset({
     'dev.py', 'dev_cargo.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
@@ -1896,6 +1897,9 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                 list_path = pathlib.Path(raw)
                 command = gradle_command(root, check.items, test_list_path=list_path,
                                          temp_dir=normalized, app_build_dir=app_dir)
+            if local:
+                # The unit tests run in three groups: one run shows every group's failures.
+                command = [*command, '--continue']
             if '--no-daemon' not in command and not _ensure_gradle_daemon(root, env, temp_dir=normalized):
                 prefix_len = 3 if sys.platform == 'win32' else 1
                 command = [*command[:prefix_len], '--no-daemon', *command[prefix_len:]]
