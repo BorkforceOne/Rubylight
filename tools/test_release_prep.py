@@ -477,6 +477,43 @@ class ReleasePrepUnitTests(unittest.TestCase):
         self.assertTrue(res_ok["ok"], res_ok["errors"])
         self.assertEqual(res_ok["steps"]["audit"]["contributor_credits"]["credited_above_fold"], [310])
 
+    def test_cherry_picked_contributor_must_be_thanked_in_the_notes_of_the_app_they_changed(self):
+        self._add_commit(
+            "client/protocol/dummy.rs",
+            "//! Dummy\n",
+            "Keep hosts apart\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+            author_name="Bob Example",
+            author_email="42+bob@users.noreply.github.com",
+        )
+        host_note = self.root / "rust/release/notes.d/a.md"
+        client_note = self.root / "client/notes.d/a.md"
+        thanks = "Thanks to **Bob Example** (@bob, https://github.com/RamazanKara/nightjar/pull/7)."
+
+        def audit():
+            return release_prep.run_release_prep(
+                root=self.root,
+                version=self.next_ver,
+                manifest_path=self.manifest,
+                audit_only=True,
+                skip_gates=True,
+                pr_fetcher=lambda *_: (True, [], None),
+            )
+
+        # Thanked for a Nightjar change in the host's notes only.
+        host_note.write_text(f"- Companion Nightjar. {thanks}\n", encoding="utf-8")
+        client_note.write_text("## en\n- Hosts stay apart.\n", encoding="utf-8")
+        res = audit()
+        self.assertFalse(res["ok"])
+        self.assertEqual(
+            [(a["author_name"], a["author_login"], a["product"])
+             for a in res["steps"]["audit"]["uncredited_commit_authors"]],
+            [("Bob Example", "bob", "Nightjar")],
+        )
+
+        client_note.write_text(f"## en\n- Hosts stay apart. {thanks}\n", encoding="utf-8")
+        res = audit()
+        self.assertTrue(res["ok"], res["errors"])
+
     def test_port_credit_leak_audit_catches_leaks_and_passes_clean_repo_notes(self):
         # Real recent sections of rust/RELEASE_NOTES.md must have zero false positives.
         rn = (ROOT / "rust/RELEASE_NOTES.md").read_text(encoding="utf-8")
