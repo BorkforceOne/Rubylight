@@ -766,7 +766,7 @@ impl HostMcpDispatcher {
             let detached = leases.spectator_lease.take();
             self.bump_human_epoch();
             let held = if cur_state == AgentState::Active {
-                guard.deny_session(now_ms)
+                guard.revoke_session(now_ms)
             } else {
                 guard.on_client_disconnect(now_ms)
             };
@@ -1821,6 +1821,7 @@ impl HostMcpDispatcher {
                     ensure_spectator_owner(&leases, conn_id)?;
                     if !guard.config().enabled
                         || matches!(cur_state, AgentState::Killed | AgentState::HumanPaused)
+                        || guard.denial_wait_remaining_ms(now_ms) > 0
                     {
                         let state = guard.request_control(now_ms, reason.as_deref())?;
                         return Ok(McpResult::AgentControl {
