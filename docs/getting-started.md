@@ -39,6 +39,8 @@ The installer sets up the host, the Windows service, Rubylight's virtual display
 | --- | --- |
 | `--quiet` | Installs without the setup window. A quiet install refuses to stop a stream unless you add `--end-streams`, and replaces another host unless you add `--side-by-side`. |
 | `--install-dir <folder>` | The folder for a new installation. |
+| `--side-by-side`, `--replace-host` | Keeps another streaming host, or replaces it. |
+| `--installed-by winget`, `--installed-by chocolatey` | For their packages; see [Install with a package manager](#install-with-a-package-manager). |
 | `--no-gamepad-driver`, `--no-display-driver` | Skips that driver. |
 | `--usbip-driver`, `--no-usbip-driver` | Installs or skips usbip-win2 for USB audio and haptics. |
 | `--wake-on-lan`, `--no-wake-on-lan` | Turns on the wired adapters' wake settings, or leaves them as they are. |
@@ -59,15 +61,25 @@ What can be installed today, with one command where there is one. Rubylight (the
 | macOS 13 and later | `brew install --cask ramazankara/tap/nightjar`, then [allow it once](../client/protocol/desktop/README.md#install) | Nightjar | **Update now** in Nightjar, or `brew upgrade --cask nightjar` |
 | Linux and Steam Deck, Flatpak | `flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref` (needs Flathub for the runtime) | Nightjar | Discover, GNOME Software or `flatpak update` |
 | Arch Linux, CachyOS | [`nightjar-desktop-bin`](https://aur.archlinux.org/packages/nightjar-desktop-bin) in the AUR, for example `yay -S nightjar-desktop-bin` | A volunteer, not Nightjar. It can be some versions behind | Your AUR helper |
-| Debian 12, Ubuntu 22.04 and later | `sudo apt install ./nightjar-desktop-<version>-linux-x86_64.deb` in the download folder | Nightjar | By hand: install the newer file the same way |
-| Fedora 36 and later | `sudo dnf install ./nightjar-desktop-<version>-linux-x86_64.rpm` in the download folder | Nightjar | By hand: install the newer file the same way |
+| Debian 12, Ubuntu 22.04 and later | `sudo apt install ./nightjar-desktop-<version>-linux-x86_64.deb` in the download folder | Nightjar | Nightjar links to the new version; install it the same way |
+| Fedora 36 and later | `sudo dnf install ./nightjar-desktop-<version>-linux-x86_64.rpm` in the download folder | Nightjar | Nightjar links to the new version; install it the same way |
 | Other Linux, AppImage | Make `nightjar-desktop-<version>-x86_64.AppImage` executable and run it | Nightjar | Nightjar offers them with **Update now** |
 | Android, Android TV | [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) | Nightjar | Google Play |
-| Android without Google Play, Fire TV | [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk), or add `https://github.com/RamazanKara/nightjar` in [Obtainium](https://github.com/ImranR98/Obtainium) | Nightjar | Nightjar asks before it installs one; Obtainium finds them too |
+| Android without Google Play, Fire TV | [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk), or add `https://github.com/RamazanKara/nightjar` in [Obtainium](https://github.com/ImranR98/Obtainium) | Nightjar | Nightjar asks before it installs one; installed with Obtainium, Obtainium does |
 | LG TV, webOS 5 and later | Add `https://ramazankara.github.io/nightjar/webos/repo.json` in Homebrew Channel ([guide](../client/docs/webos.md)) | Nightjar | Homebrew Channel |
 | iPhone, iPad | Sideload the `.ipa` ([guide](../client/docs/ios.md)) | Nightjar | By hand |
 
 On ARM Linux, use the files with `aarch64` in place of `x86_64`; the Flatpak and AUR commands pick the right one. Rubylight and Nightjar are not in winget, Scoop, Chocolatey, nixpkgs, Flathub or F-Droid. A package with their name there does not come from us.
+
+### Install with a package manager
+
+Rubylight is not in winget or Chocolatey yet. Its setup is ready for them, and such an installation behaves like this:
+
+- **Another streaming host is never replaced unasked.** With Sunshine, Apollo or Vibepollo on the PC, setup changes nothing and ends with exit code 4 until you say what you want: `--side-by-side` keeps that host and installs Rubylight [alongside it](#keep-another-host-and-install-alongside), `--replace-host` uninstalls it and imports its settings and paired devices. In winget, options go into `--custom "…"`; the Chocolatey package has a parameter for each.
+- **Everything else has the setup window's defaults:** service, firewall rule, virtual display and gamepad driver on; USB audio and Wake-on-LAN off. The options below change them, and updates keep your choices.
+- **A stream is never ended.** While Rubylight streams, setup changes nothing and ends with exit code 5. Exit code 6 means that no graphics card with a video encoder was found.
+- **Both ways of updating work.** Rubylight's own updates change the version Windows lists, which the package managers go by. **Settings → This PC → Updates** names the command.
+- **Uninstalling with the package manager** also removes Rubylight's drivers. Settings and paired devices stay ([Upgrading](#upgrading)); usbip-win2 stays too, as other programs may use it.
 
 ### Coming from another host
 
