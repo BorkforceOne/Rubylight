@@ -1,5 +1,6 @@
 import hashlib
-import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
+import contextlib, http.server, importlib.util, io, json, os, pathlib, plistlib, re, shlex, shutil, subprocess, sys, tempfile
+import threading, tomllib, unittest, zipfile
 from unittest import mock
 
 import yaml
@@ -1671,6 +1672,253 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertFalse(promises('- The plugin is `nightjar-decky.zip`, when the release includes it.'))
         for note in sorted((ci.ROOT / 'client/notes.d').glob('*.md')):
             self.assertEqual(promises(note.read_text(encoding='utf-8')), [], note.name)
+
+    def _release_step(self, job, name):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        run = next(s['run'] for s in release['jobs'][job]['steps'] if s.get('name') == name)
+        return run.split("python3 - <<'PY'\n")[1].split('\nPY\n')[0]
+
+    def test_only_a_dry_run_on_main_can_leave_out_the_apple_packages(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        self.assertIs((release.get('on') or release[True])['workflow_dispatch']['inputs']['without_apple']['default'], False)
+        jobs = release['jobs']
+        guard = next(s for s in jobs['preflight']['steps'] if s.get('name') == 'Refuse without_apple outside a dry run on main')
+        self.assertEqual(guard['if'], "${{ inputs.without_apple && !(inputs.dry_run && github.ref == 'refs/heads/main') }}")
+        self.assertIn('exit 1', guard['run'])
+        left_out = {name for name, job in jobs.items() if '!inputs.without_apple' in str(job.get('if'))}
+        self.assertEqual(left_out, {'desktop-macos', 'desktop-macos-universal', 'ios'})
+        # tvos follows ios, whose package it needs.
+        self.assertIn("needs.ios.outputs.package_id != ''", jobs['tvos']['if'])
+        gate = ' '.join(jobs['release']['if'].split())
+        self.assertIn("((needs.desktop-macos-universal.result == 'success' && needs.ios.result == 'success') || "
+                      "(inputs.without_apple && inputs.dry_run && github.ref == 'refs/heads/main' && "
+                      "needs.desktop-macos-universal.result == 'skipped' && needs.ios.result == 'skipped'))", gate)
+        self.assertIn("-without-apple", release['concurrency']['group'])
+
+        audit = self._release_step('release', 'Check the release packages')
+
+        def check(*missing, **env):
+            env = dict(dict(VERSION='7.9.3', PUBLISH='false', WITHOUT_APPLE='true'), **env)
+            with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()), \
+                 mock.patch.object(pathlib.Path, 'is_file', lambda p: not p.name.endswith(missing)), \
+                 mock.patch.object(pathlib.Path, 'stat', return_value=mock.Mock(st_size=1)):
+                exec(audit, {})
+
+        apple = ('macos-universal.dmg', 'ios-7.9.3-arm64.ipa', 'tvos-7.9.3-arm64.ipa')
+        for publish in ('false', 'true'):
+            check(*apple, PUBLISH=publish)
+            with self.assertRaises(SystemExit):
+                check(*apple, PUBLISH=publish, WITHOUT_APPLE='false')
+            for other in ('windows-x86_64-setup.exe', '7.9.3.apk', '_arm.ipk', 'linux-x86_64.deb'):
+                with self.assertRaises(SystemExit):
+                    check(*apple, other, PUBLISH=publish)
+
+    def test_a_tag_promotes_a_build_without_apple_packages_only_when_it_was_asked_for(self):
+        preflight = self._release_step('preflight', 'Check for a verified dry-run build to promote')
+        packages = {}
+        exec('version = "7.9.3"\n' + preflight[preflight.index('required_files = {'):preflight.index('# Only a dry run started')],
+             packages)
+        required, every = packages['required_files'], packages['all_known_files']
+        apple = {'desktop-macos-universal', 'ios-release', 'tvos-release'}
+        body = {name: name.encode() for files in every.values() for name in files}
+
+        def dry_run(tmp, run_id, artifacts, mark):
+            """The run's artifacts as folders, with a provenance as the release job writes it."""
+            entries = {a: [dict(file=f, sha256=hashlib.sha256(body[f]).hexdigest(), size=len(body[f]))
+                           for f in sorted(every[a])] for a in artifacts}
+            provenance = dict(schema=1, run_id=run_id, event_name='workflow_dispatch', dry_run=True, head_sha='abc',
+                              head_ref='refs/heads/main', workflow_sha='abc', version='7.9.3', version_code='457',
+                              workflow_ref='o/r/.github/workflows/release.yml@refs/heads/main', artifacts=entries,
+                              signing=dict(android_signed=True, android_cert_sha256='cert', windows_signed=True))
+            if mark is not None:
+                provenance['without_apple'] = mark
+            for artifact in artifacts:
+                folder = tmp / str(run_id) / artifact
+                folder.mkdir(parents=True)
+                for name in every[artifact]:
+                    (folder / name).write_bytes(body[name])
+            folder = tmp / str(run_id) / 'release-provenance'
+            folder.mkdir()
+            (folder / 'provenance.json').write_text(json.dumps(provenance))
+
+        def run(script, tmp, **env):
+            def gh(command, **_):
+                if command[1:3] == ['run', 'list']:
+                    return json.dumps([dict(databaseId=int(p.name), conclusion='success', event='workflow_dispatch',
+                                            headBranch='main', headSha='abc')
+                                       for p in sorted(tmp.iterdir(), reverse=True) if p.name.isdigit()])
+                if command[1] == 'api':
+                    folder = tmp / command[-1].split('/runs/')[1].split('/')[0]
+                    return json.dumps([dict(artifacts=[dict(name=p.name, expired=False, expires_at='2999-01-01T00:00:00Z')
+                                                       for p in folder.iterdir()])])
+                shutil.copytree(tmp / command[3] / command[command.index('-n') + 1], command[-1], dirs_exist_ok=True)
+
+            work = tmp / 'work'
+            shutil.rmtree(work, ignore_errors=True)
+            work.mkdir()
+            env = dict(GITHUB_OUTPUT=str(work / 'output'), GH_REPO='o/r', GITHUB_SHA='abc', GITHUB_WORKFLOW_SHA='abc',
+                       VERSION='7.9.3', VERSION_CODE='457', EXPECTED_WINDOWS_SIGNED='true', EXPECTED_CERT_SHA256='cert',
+                       GITHUB_REF_TYPE='tag', WINDOWS_SIGNED='true', TMPDIR=str(work), **env)
+            said, code, before = io.StringIO(), 0, os.getcwd()
+            os.chdir(work)
+            try:
+                with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(said), \
+                     mock.patch.object(subprocess, 'check_output', side_effect=gh), \
+                     mock.patch.object(subprocess, 'run', side_effect=gh):
+                    exec(script, {})
+            except SystemExit as stop:
+                code = stop.code
+            finally:
+                os.chdir(before)
+            output = (work / 'output').read_text() if (work / 'output').exists() else ''
+            return code, dict(line.split('=', 1) for line in output.splitlines()), said.getvalue()
+
+        def chosen(*runs):
+            with tempfile.TemporaryDirectory() as tmp:
+                for run_id, artifacts, mark in runs:
+                    dry_run(pathlib.Path(tmp), run_id, artifacts, mark)
+                _, output, _ = run(preflight, pathlib.Path(tmp))
+                return output['run_id'], output['without_apple']
+
+        rest = set(every) - apple
+        self.assertEqual(chosen((1, every, None)), ('1', 'false'))
+        self.assertEqual(chosen((1, every, False)), ('1', 'false'))
+        self.assertEqual(chosen((1, rest, True)), ('1', 'true'))
+        # Missing by accident, or marked although some are there: never.
+        for artifacts, mark in ((rest, None), (rest, False), (rest, 'true'), (every, True), (rest | {'tvos-release'}, True)):
+            self.assertEqual(chosen((1, artifacts, mark)), ('', 'false'), (sorted(artifacts), mark))
+        # Nothing else may be missing.
+        for artifact in set(required) - apple:
+            self.assertEqual(chosen((1, rest - {artifact}, True)), ('', 'false'), artifact)
+        # A complete run goes first, also when it is the older one.
+        self.assertEqual(chosen((1, every, False), (2, rest, True)), ('1', 'false'))
+
+        release = self._release_step('release', 'Download and verify promoted artifacts')
+        pages = self._release_step('pages-repos', 'Fetch and verify promoted packages')
+        for artifacts, mark, without_apple, release_ok, pages_ok in (
+                (every, False, 'false', True, True), (rest, True, 'true', True, True),
+                (rest, True, 'false', False, True), (rest, False, 'true', False, False),
+                (rest, False, 'false', False, False), (every, True, 'true', False, True),
+                (rest - {'windows-release'}, True, 'true', False, True), (rest - {'webos-release'}, True, 'true', False, False)):
+            with self.subTest(sorted(artifacts), mark=mark, without_apple=without_apple), tempfile.TemporaryDirectory() as tmp:
+                tmp = pathlib.Path(tmp)
+                dry_run(tmp, 1, artifacts, mark)
+                for script, ok in ((release, release_ok), (pages, pages_ok)):
+                    code, _, said = run(script, tmp, PROMOTE_RUN='1', WITHOUT_APPLE=without_apple)
+                    self.assertEqual(code == 0, ok, said)
+
+    def test_apple_files_are_added_to_a_published_release_without_replacing_any(self):
+        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/add-apple-files.yml').read_text(encoding='utf-8'))
+        inputs = (workflow.get('on') or workflow[True])['workflow_dispatch']['inputs']
+        self.assertIs(inputs['dry_run']['default'], True)
+        self.assertEqual(workflow['jobs']['add']['if'], "github.ref == 'refs/heads/main'")
+        path = ci.ROOT / 'client/.github/scripts/add_apple_files.py'
+        spec = importlib.util.spec_from_file_location('add_apple_files', path)
+        tool = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(tool)
+
+        def digest(data):
+            return hashlib.sha256(data).hexdigest()
+
+        dmg, ios, tv = ('nightjar-desktop-9.9.9-macos-universal.dmg', 'nightjar-ios-9.9.9-arm64.ipa',
+                        'nightjar-tvos-9.9.9-arm64.ipa')
+        sums, source = 'SHA256SUMS-9.9.9.txt', 'nightjar-source.json'
+        ipa = io.BytesIO()
+        with zipfile.ZipFile(ipa, 'w') as archive:
+            archive.writestr('Payload/Nightjar.app/Info.plist', plistlib.dumps(dict(
+                CFBundleIdentifier='io.github.ramazankara.nightjar.ios', CFBundleSupportedPlatforms=['iPhoneOS'],
+                CFBundleShortVersionString='9.9.9', CFBundleVersion='457', MinimumOSVersion='16.0',
+                NSLocalNetworkUsageDescription='a', NSMicrophoneUsageDescription='b', NSCameraUsageDescription='c')))
+        built = {'desktop-macos-universal': {dmg: b'dmg'}, 'ios-release': {ios: ipa.getvalue()}, 'tvos-release': {tv: b'tv'}}
+        old = {'nightjar.apk': b'apk'}
+
+        def add(*, release=None, run=None, artifacts=None, publish=True, listed=None, stop_at=None):
+            release = dict(old if release is None else release)
+            listed = [n for n in release if n != sums] if listed is None else listed
+            release.setdefault(sums, ''.join(f'{digest(release[n])}  {n}\n' for n in listed).encode())
+            artifacts = built if artifacts is None else artifacts
+            info = dict(dict(path='.github/workflows/release.yml', event='workflow_dispatch', head_sha='abc', head_branch='v9.9.9',
+                             status='completed', conclusion='success', created_at='2026-12-23T10:00:00Z'), **(run or {}))
+            uploads = []
+
+            def gh(*args):
+                if args[:2] == ('release', 'view'):
+                    return json.dumps(dict(isDraft=False, isPrerelease=False, assets=[
+                        dict(name=n, state='uploaded', digest=f'sha256:{digest(d)}') for n, d in release.items()]))
+                if args[:2] == ('release', 'download'):
+                    name = args[args.index('-p') + 1]
+                    (pathlib.Path(args[-1]) / name).write_bytes(release[name])
+                elif args[:2] == ('release', 'upload'):
+                    file = pathlib.Path(args[3])
+                    if file.name == stop_at:
+                        raise KeyboardInterrupt
+                    self.assertEqual('--clobber' in args, file.name == sums)
+                    self.assertTrue(file.name == sums or file.name not in release)
+                    release[file.name] = file.read_bytes()
+                    uploads.append(file.name)
+                elif args[:2] == ('run', 'download'):
+                    for name, data in artifacts[args[args.index('-n') + 1]].items():
+                        (pathlib.Path(args[-1]) / name).write_bytes(data)
+                elif 'commits/tags/v9.9.9' in args[1]:
+                    return json.dumps(dict(sha='abc'))
+                elif 'artifacts?' in args[1]:
+                    return json.dumps(dict(total_count=len(artifacts), artifacts=[dict(name=n, expired=False) for n in artifacts]))
+                else:
+                    self.assertEqual(args, ('api', 'repos/o/r/actions/runs/7'))
+                    return json.dumps(info)
+                return ''
+
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tool, 'gh', side_effect=gh), \
+                 mock.patch.object(sys, 'argv', ['x', '--repo', 'o/r', '--tag', 'v9.9.9', '--run-id', '7', '--sums-out',
+                                                 f'{tmp}/out/sums', *(['--publish'] if publish else [])]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    tool.main()
+                    error = None
+                except (SystemExit, KeyboardInterrupt) as stop:
+                    error = str(stop) or 'stopped'
+            return error, release, uploads
+
+        def complete(release):
+            lines = dict(reversed(line.split('  ')) for line in release[sums].decode().splitlines())
+            self.assertEqual(lines, {n: digest(d) for n, d in release.items() if n != sums})
+
+        error, full, uploads = add()
+        self.assertIsNone(error)
+        self.assertEqual(uploads, [dmg, ios, tv, source, sums])
+        complete(full)
+        self.assertTrue(full[sums].startswith(f"{digest(b'apk')}  nightjar.apk\n".encode()))
+        self.assertEqual(json.loads(full[source])['apps'][0]['versions'][0]['size'], len(ipa.getvalue()))
+        # A check changes nothing, and neither does a second run.
+        self.assertEqual(add(publish=False)[::2], (None, []))
+        self.assertEqual(add(release=full)[::2], (None, []))
+        # After a stop anywhere, the next run finishes the rest.
+        for stop_at in (dmg, tv, source, sums):
+            error, half, _ = add(stop_at=stop_at)
+            self.assertEqual(error, 'stopped')
+            error, release, _ = add(release=half)
+            self.assertIsNone(error)
+            self.assertEqual(release, full)
+        # Apple TV alone can follow later, from another build: the files that are there stay.
+        no_tv = {k: v for k, v in built.items() if k != 'tvos-release'}
+        error, release, _ = add(artifacts=no_tv)
+        self.assertIsNone(error)
+        self.assertNotIn(tv, release)
+        error, release, uploads = add(release=release, artifacts=dict(built, **{'desktop-macos-universal': {dmg: b'new dmg'}}))
+        self.assertEqual((error, uploads, release), (None, [tv, sums], dict(full, **{sums: release[sums]})))
+        complete(release)
+        # A wrong run, a missing or foreign package, or a list that does not fit: nothing is uploaded.
+        for wrong in (dict(run=dict(head_sha='def')), dict(run=dict(conclusion='failure')), dict(run=dict(event='push')),
+                      dict(run=dict(path='.github/workflows/rc.yml')), dict(run=dict(head_branch='wip/x')),
+                      dict(artifacts={k: v for k, v in built.items() if k != 'ios-release'}),
+                      dict(artifacts=dict(built, **{'tvos-release': {'other.ipa': b'x'}})),
+                      dict(artifacts=dict(built, **{'desktop-macos-universal': {dmg: b''}})),
+                      dict(release={**old, dmg: b'other'}, listed=['nightjar.apk']),
+                      dict(release={**old, sums: b'broken\n'})):
+            error, _, uploads = add(**wrong)
+            self.assertTrue(error and error.startswith('::error::'), wrong)
+            self.assertEqual(uploads, [], wrong)
 
     def test_optional_decky_plugin_is_built_from_the_lockfile_and_survives_promotion(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
