@@ -82,7 +82,7 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
     let join = |device: &str, streams: bool| {
         let mut client = f.client(0);
         client.uuid = device.into();
-        let launch = f.launch(client, Role::Stream);
+        let mut launch = f.launch(client, Role::Stream);
         let mut state = locked(&guests.state);
         let _ = state.follow_game(Some(("game-1", "parity-device")));
         let Admission::Granted { id, .. } = state.admit(
@@ -96,6 +96,7 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
             panic!("expected guest to be admitted");
         };
         drop(state);
+        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
         assert!(guests.joined(id, &launch));
         if !streams {
             locked(&guests.state).left(&launch.id);
