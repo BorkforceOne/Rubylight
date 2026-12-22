@@ -392,6 +392,36 @@ export interface LibraryImportResult {
   error: string | null;
 }
 
+/** An account Steam remembers on the host. Console only: no API token and no device reads these. */
+export interface SteamAccount {
+  /** As `steam_account` stores it: `steam:` and the SteamID64. */
+  id: string;
+  name: string;
+  /** The name used to sign in. */
+  login: string;
+  /** Steam can sign in without asking for the password. */
+  remembered: boolean;
+  signed_in: boolean;
+}
+
+export interface SteamAccounts {
+  status: true;
+  accounts: SteamAccount[];
+  /** Why there are none to choose from. */
+  problem: string | null;
+  left: SteamLeft;
+}
+
+/** What earlier account changes and crashed games left behind. */
+export interface SteamLeft {
+  /** Steam was not put back yet, for whoever is signed in to Windows now. */
+  change: boolean;
+  /** The same for other Windows users of the PC. */
+  other_users: boolean;
+  /** Games Steam marks as running while it names none that runs. */
+  games: number;
+}
+
 export interface SteamStatus {
   status: true;
   enabled: boolean;

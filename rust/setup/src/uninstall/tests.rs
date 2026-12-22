@@ -175,3 +175,11 @@ fn failed_driver_removals_become_notes() {
         (None, false)
     );
 }
+#[test]
+fn a_steam_still_in_a_devices_account_is_told_and_only_then() {
+    let profile = tempfile::tempdir().unwrap();
+    assert_eq!(steam_account_note(profile.path()), None);
+    write(&profile.path().join("steam-account.json"), "{}");
+    let note = steam_account_note(profile.path()).unwrap();
+    assert!(note.contains("Steam"), "{note}");
+}
