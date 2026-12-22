@@ -19,10 +19,13 @@
 //! The 2026-12-17 update scopes display requests to this retained RDP control.
 //! The 2026-12-18 update checks both WTS sign-ins during supervised bursts.
 //! The 2026-12-21 update reports fixed refusal codes for supervised startup.
+//! The 2026-12-22 update names the failing step and its Windows status number.
 //! The child-session API is documented by Microsoft at
 //! <https://learn.microsoft.com/windows/win32/termserv/child-sessions>.
 
+mod events;
 pub(super) mod resize;
+use super::refusal::{Number, at, classify};
 use crate::{
     audio_route::workstation::{PlaybackCandidate, SpeakerBinding},
     process,
@@ -33,7 +36,7 @@ use butterpollo_session::workstation::{
     child::ChildSessions,
     provider::ProviderError,
     retained::{DesktopOwner, RetainedDesktop},
-    supervisor::RefusalReason,
+    supervisor::{RefusalReason, RefusalStep},
 };
 use resize::DisplayPipe;
 use std::{
@@ -121,7 +124,10 @@ impl Reservation {
     fn acquire() -> Result<Self> {
         ensure!(
             !OPEN.swap(true, Ordering::AcqRel),
-            "another desktop is starting or connected"
+            at(
+                RefusalStep::AlreadyOpen,
+                "another desktop is starting or connected"
+            )
         );
         Ok(Self)
     }
@@ -403,6 +409,8 @@ fn set_audio_routes(
 
 /// The RDP client control and its settings interfaces.
 struct Rdp {
+    // Stop listening before the control goes away.
+    events: Option<events::Events>,
     control: IDispatch,
     extended: IMsRdpExtendedSettings,
     options: ClientOptions,
@@ -464,6 +472,8 @@ impl Rdp {
                 .cast()
                 .context("the RDP control cannot enforce prompt policy")?;
             Ok(Self {
+                // Without its events only the reason in the log is missing.
+                events: events::Events::listen(&control).ok(),
                 control,
                 extended,
                 options,
@@ -548,6 +558,28 @@ impl Rdp {
         get(&self.control, "ExtendedDisconnectReason")
             .and_then(|value| value.as_i32())
             .ok()
+    }
+    /// Why the control disconnected, for the log. Its event can arrive a few
+    /// messages after the state change.
+    fn disconnect_status(&self) -> Number {
+        for _ in 0..5 {
+            if self
+                .events
+                .as_ref()
+                .is_none_or(|e| e.disconnected().is_some())
+                || !pump_messages()
+            {
+                break;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        Number(
+            self.events
+                .as_ref()
+                .and_then(events::Events::disconnected)
+                .or_else(|| self.disconnect_reason())
+                .unwrap_or(0),
+        )
     }
     /// Configure the connection without credentials or weakened authentication.
     fn configure(&self, allow_prompt: bool) -> Result<()> {
@@ -680,7 +712,10 @@ impl ControlWindow {
                     && !IsWindowEnabled(self.hwnd).as_bool()
                     && GetForegroundWindow() != self.hwnd
             },
-            "workstation provider window is missing, visible or enabled"
+            at(
+                RefusalStep::ControlWindow,
+                "workstation provider window is missing, visible or enabled"
+            )
         );
         Ok(())
     }
@@ -789,11 +824,16 @@ fn interactive_window_station_and_desktop() -> Result<(String, String)> {
 fn preflight() -> Result<ProbeLogon> {
     let parent = interactive_console()?;
     let snapshot = inventory()?;
-    snapshot.check_child_parent()?;
+    snapshot
+        .check_child_parent()
+        .context(RefusalStep::ChildSlot)?;
     super::rdp::check()?;
     ensure!(
         console_active(&snapshot, parent),
-        "console changed during preflight"
+        at(
+            RefusalStep::ConsoleChanged,
+            "console changed during preflight"
+        )
     );
     Ok(parent)
 }
@@ -801,20 +841,31 @@ fn preflight() -> Result<ProbeLogon> {
 pub(super) fn interactive_console() -> Result<ProbeLogon> {
     ensure!(
         !process::is_system() && !process::elevated()?,
-        "the workstation owner requires a limited interactive user"
+        at(
+            RefusalStep::LimitedUser,
+            "the workstation owner requires a limited interactive user"
+        )
     );
-    let (station, desktop) = interactive_window_station_and_desktop()?;
+    let (station, desktop) =
+        interactive_window_station_and_desktop().context(RefusalStep::InputDesktop)?;
     ensure!(
         station.eq_ignore_ascii_case("WinSta0")
             && desktop.eq_ignore_ascii_case("Default")
             && crate::input::input_desktop_name()
                 .is_some_and(|active| active.eq_ignore_ascii_case(&desktop)),
-        "start Work on the local interactive desktop"
+        at(
+            RefusalStep::InputDesktop,
+            "start Work on the local interactive desktop"
+        )
     );
     let snapshot = inventory()?;
     let parent = ProbeLogon::observe(snapshot.current_session_id)
-        .context("could not identify the active console logon")?;
-    ensure!(console_active(&snapshot, parent), "active console required");
+        .context("could not identify the active console logon")
+        .context(RefusalStep::ConsoleSignIn)?;
+    ensure!(
+        console_active(&snapshot, parent),
+        at(RefusalStep::ConsoleSignIn, "active console required")
+    );
     Ok(parent)
 }
 
@@ -841,10 +892,11 @@ fn check_disconnected_audio(id: String) -> Result<()> {
         .name("workstation-audio-preflight".into())
         .spawn(move || -> Result<()> {
             require_console(parent)?;
-            let _ole = OleGuard::init()?;
-            let window = ControlWindow::create(false, Duration::from_secs(10))?;
-            let rdp = Rdp::create(window.hwnd)?;
-            rdp.configure(false)?;
+            let _ole = OleGuard::init().context(RefusalStep::ControlCreate)?;
+            let window = ControlWindow::create(false, Duration::from_secs(10))
+                .context(RefusalStep::ControlWindow)?;
+            let rdp = Rdp::create(window.hwnd).context(RefusalStep::ControlCreate)?;
+            rdp.configure(false).context(RefusalStep::ControlSettings)?;
             rdp.configure_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
             rdp.check_audio(Some(&id), false)
@@ -855,14 +907,18 @@ fn check_disconnected_audio(id: String) -> Result<()> {
         .join()
         .map_err(|_| anyhow::anyhow!("playback binding unavailable"))?
         .map_err(|error| {
-            anyhow::anyhow!("playback binding unavailable").context(owner_reason(&error))
+            // Keep only the fixed refusal of the other thread's error.
+            anyhow::anyhow!("playback binding unavailable")
+                .context(classify(&error, RefusalReason::OwnerControl))
         })?;
     require_console(parent)
 }
 
 fn require_console(parent: ProbeLogon) -> Result<()> {
     if interactive_console().context(RefusalReason::OwnerConsole)? != parent {
-        return Err(anyhow::anyhow!("console changed").context(RefusalReason::OwnerConsole));
+        return Err(
+            at(RefusalStep::ConsoleChanged, "console changed").context(RefusalReason::OwnerConsole)
+        );
     }
     Ok(())
 }
@@ -925,14 +981,20 @@ fn wait_for_connected(rdp: &Rdp, timeout: Duration, allow_prompt: bool) -> Resul
 
     loop {
         if TIMED_OUT.get() || Instant::now() >= deadline {
-            bail!(
+            return Err(anyhow::anyhow!(
                 "timed out after {}s waiting for the child session (last RDP state {last_state}, extended reason {})",
                 timeout.as_secs(),
                 rdp.disconnect_reason().unwrap_or(0)
-            );
+            )
+            .context(Number(last_state))
+            .context(RefusalStep::ConnectTimeout));
         }
         if !pump_messages() || TIMED_OUT.get() {
-            bail!("the desktop message loop ended before the child session connected");
+            return Err(at(
+                RefusalStep::ConnectTimeout,
+                "the desktop message loop ended before the child session connected",
+            )
+            .context(Number(last_state)));
         }
         let state = rdp.state()?;
         last_state = state;
@@ -946,9 +1008,11 @@ fn wait_for_connected(rdp: &Rdp, timeout: Duration, allow_prompt: bool) -> Resul
                 saw_connecting || (!allow_prompt && started.elapsed() >= Duration::from_secs(3));
             if settled {
                 let reason = rdp.disconnect_reason().unwrap_or(0);
-                bail!(
+                return Err(anyhow::anyhow!(
                     "the RDP client disconnected before the child session connected (extended reason {reason})"
-                );
+                )
+                .context(rdp.disconnect_status())
+                .context(RefusalStep::Disconnected));
             }
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -964,32 +1028,47 @@ fn connected_child(rdp: &Rdp, parent: ProbeLogon, before_connect: u64) -> Result
         let snapshot = inventory()?;
         ensure!(
             console_active(&snapshot, parent),
-            "physical console changed"
+            at(RefusalStep::ConsoleChanged, "physical console changed")
         );
-        ensure!(rdp.state()? == 1, "child connection was lost");
+        if rdp.state()? != 1 {
+            return Err(at(RefusalStep::ConnectionLost, "child connection was lost")
+                .context(rdp.disconnect_status()));
+        }
         if let Some(id) = snapshot.child_session_id {
             ensure!(
                 *candidate.get_or_insert(id) == id,
-                "child session changed during sign-in"
+                at(
+                    RefusalStep::ChildLogon,
+                    "child session changed during sign-in"
+                )
             );
             if child_state(&snapshot, id) == Some(ConnectionStatus::Active)
                 && let Some(logon) = ProbeLogon::observe(id)
             {
                 ensure!(
                     logon.started_during(before_connect, process::now()),
-                    "the child logon was not created by this connection attempt"
+                    at(
+                        RefusalStep::ChildLogon,
+                        "the child logon was not created by this connection attempt"
+                    )
                 );
                 return Ok(logon);
             }
         } else {
             ensure!(
                 candidate.is_none(),
-                "child session disappeared during sign-in"
+                at(
+                    RefusalStep::ChildLogon,
+                    "child session disappeared during sign-in"
+                )
             );
         }
         ensure!(
             Instant::now() < deadline,
-            "no distinct active Windows child session with a verified console account and logon time appeared"
+            at(
+                RefusalStep::ChildMissing,
+                "no distinct active Windows child session with a verified console account and logon time appeared"
+            )
         );
         pump_messages();
         std::thread::sleep(POLL_INTERVAL);
@@ -1002,7 +1081,10 @@ fn check_live_child(parent: ProbeLogon, child: ProbeLogon) -> Result<()> {
         console_active(&snapshot, parent)
             && child.unchanged()
             && child_state(&snapshot, child.session()) == Some(ConnectionStatus::Active),
-        "session identity changed during observation"
+        at(
+            RefusalStep::ChildLogon,
+            "session identity changed during observation"
+        )
     );
     Ok(())
 }
@@ -1309,26 +1391,33 @@ impl Owner {
         let parent = preflight().context(OwnerConsole)?;
         let timeout = self.sign_in.timeout();
         let prompt = matches!(self.sign_in, SignIn::LocalWindowsPrompt);
-        let ole = OleGuard::init()?;
-        let window = ControlWindow::create(prompt, timeout)?;
-        let rdp = Rdp::create(window.hwnd)?;
+        let ole = OleGuard::init().context(RefusalStep::ControlCreate)?;
+        let window = ControlWindow::create(prompt, timeout).context(RefusalStep::ControlWindow)?;
+        let rdp = Rdp::create(window.hwnd).context(RefusalStep::ControlCreate)?;
         if !prompt {
             window.check_background()?;
         }
         if self.microphone() {
-            super::microphone::install().context(OwnerMicrophone)?;
+            super::microphone::install()
+                .context(RefusalStep::MicrophoneHook)
+                .context(OwnerMicrophone)?;
             super::microphone::reset();
         }
-        rdp.configure(prompt)?;
+        rdp.configure(prompt)
+            .context(RefusalStep::ControlSettings)?;
         let keys = self
             .display
             .as_ref()
             .map(|_| super::webauthn::Companion::load())
             .transpose()
+            .context(RefusalStep::CompanionLoad)
             .context(OwnerSecurityKey)?;
         if let Some(keys) = &keys {
-            let advanced = get(&rdp.control, "AdvancedSettings9")?.into_dispatch()?;
-            put(&advanced, "PluginDlls", &Variant::text(keys.path())).context(OwnerSecurityKey)?;
+            get(&rdp.control, "AdvancedSettings9")
+                .and_then(Variant::into_dispatch)
+                .and_then(|advanced| put(&advanced, "PluginDlls", &Variant::text(keys.path())))
+                .context(RefusalStep::CompanionRegister)
+                .context(OwnerSecurityKey)?;
         }
         if let Some(binding) = self.speakers() {
             rdp.configure_audio(
@@ -1343,10 +1432,11 @@ impl Owner {
             rdp.configure_audio(None, true)?;
         }
         if preflight().context(OwnerConsole)? != parent {
-            return Err(
-                anyhow::anyhow!("console changed while configuring the control")
-                    .context(OwnerConsole),
-            );
+            return Err(at(
+                RefusalStep::ConsoleChanged,
+                "console changed while configuring the control",
+            )
+            .context(OwnerConsole));
         }
         // Even a failed Connect may have changed Windows state. Keep the
         // control for rollback, never infer ownership from a later inventory.
@@ -1375,6 +1465,7 @@ impl Owner {
         let attempt = connection
             .rdp
             .connect()
+            .context(RefusalStep::Connect)
             .and_then(|_| wait_for_connected(&connection.rdp, timeout, prompt))
             .context(OwnerSignIn);
         connection.window.stop_timer();
@@ -1398,9 +1489,19 @@ impl Owner {
             .context("missing workstation control")?;
         let child = connection.child.context("child identity missing")?;
         ensure!(
-            pump_messages() && !TIMED_OUT.get() && connection.rdp.state()? == 1,
-            "workstation connection was lost"
+            pump_messages() && !TIMED_OUT.get(),
+            at(
+                RefusalStep::ConnectionLost,
+                "the desktop message loop ended"
+            )
         );
+        if connection.rdp.state()? != 1 {
+            return Err(at(
+                RefusalStep::ConnectionLost,
+                "workstation connection was lost",
+            )
+            .context(connection.rdp.disconnect_status()));
+        }
         connection.window.check_background()?;
         // Only a supervised desktop has a display pipe. Its SYSTEM launcher
         // independently verifies the complete inventory and both tokens
@@ -1422,7 +1523,7 @@ impl Owner {
                 && child.active();
             if !still_live {
                 self.child_identity_uncertain = true;
-                return Err(anyhow::anyhow!("workstation sign-in changed")
+                return Err(at(RefusalStep::ChildLogon, "workstation sign-in changed")
                     .context(RefusalReason::OwnerIdentity));
             }
         }
@@ -1477,17 +1578,8 @@ impl Owner {
     }
 }
 
-// Only typed context crosses the supervised boundary. Never derive a code
-// from Windows messages, identities, file names or COM diagnostics.
-fn owner_reason(error: &anyhow::Error) -> RefusalReason {
-    error
-        .downcast_ref::<RefusalReason>()
-        .copied()
-        .unwrap_or(RefusalReason::OwnerControl)
-}
-
 pub(super) fn owner_refusal(error: &anyhow::Error) -> ProviderError {
-    owner_reason(error).into_error()
+    classify(error, RefusalReason::OwnerControl).into_error()
 }
 
 impl DesktopOwner for Owner {
@@ -1513,22 +1605,30 @@ impl DesktopOwner for Owner {
         // the independently verified child required for rollback.
         if let Some(keys) = self.connection.as_ref().and_then(|c| c.keys.as_ref()) {
             keys.ready()
-                .map_err(|_| RefusalReason::OwnerSecurityKey.into_error())?;
+                .context(RefusalStep::CompanionChannel)
+                .context(RefusalReason::OwnerSecurityKey)
+                .map_err(|error| owner_refusal(&error))?;
         }
         Ok(pair)
     }
 
     fn pump(&mut self) -> Result<(), ProviderError> {
         let connection = self.connection.as_ref().ok_or(ProviderError::Unavailable)?;
-        if !pump_messages() || TIMED_OUT.get() || connection.window.check_background().is_err() {
-            return Err(ProviderError::Unavailable);
+        if !pump_messages() || TIMED_OUT.get() {
+            return Err(RefusalReason::OwnerControl
+                .at(RefusalStep::ConnectionLost)
+                .into_error());
         }
-        if self
+        connection
+            .window
+            .check_background()
+            .map_err(|error| owner_refusal(&error))?;
+        if let Some(Err(error)) = self
             .speakers()
-            .is_some_and(|binding| binding.checked_id().is_err())
+            .map(|binding| binding.checked_id().map(drop))
         {
             self.abort_speaker_test();
-            return Err(ProviderError::Unavailable);
+            return Err(classify(&error, RefusalReason::OwnerPlayback).into_error());
         }
         if let Some(keys) = &connection.keys {
             keys.pump(|| {
@@ -1537,10 +1637,14 @@ impl DesktopOwner for Owner {
                     connection.child.context("missing child")?,
                 )
             })
-            .map_err(|_| ProviderError::Unavailable)?;
+            .map_err(|error| {
+                let mut refusal = classify(&error, RefusalReason::OwnerSecurityKey);
+                refusal.step.get_or_insert(RefusalStep::CompanionChannel);
+                refusal.into_error()
+            })?;
         }
         self.service_display()
-            .map_err(|_| ProviderError::Unavailable)
+            .map_err(|error| owner_refusal(&error))
     }
 
     fn verify(&mut self) -> Result<ChildSessions, ProviderError> {

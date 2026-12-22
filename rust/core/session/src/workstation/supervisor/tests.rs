@@ -885,11 +885,11 @@ fn refusal_reason_propagates_fixed_codes_and_strips_arbitrary_diagnostics() {
             )
             .unwrap();
         assert!(reply.is_refused());
-        assert_eq!(reply.refusal_reason(), Some(reason));
+        assert_eq!(reply.refusal(), Some(reason.into()));
         let wire = serde_json::to_string(&reply).unwrap();
         assert!(wire.contains(&format!("\"{}\"", reason.code())));
         let decoded: Reply = serde_json::from_str(&wire).unwrap();
-        assert_eq!(decoded.refusal_reason(), Some(reason));
+        assert_eq!(decoded.refusal(), Some(reason.into()));
     }
 
     // Arbitrary OS/identity strings must never cross the helper pipe.
@@ -907,7 +907,7 @@ fn refusal_reason_propagates_fixed_codes_and_strips_arbitrary_diagnostics() {
         )
         .unwrap();
     assert!(stripped.is_refused());
-    assert_eq!(stripped.refusal_reason(), None);
+    assert_eq!(stripped.refusal(), None);
     let stripped_wire = serde_json::to_string(&stripped).unwrap();
     assert!(!stripped_wire.contains("secret"));
     assert!(!stripped_wire.contains("reason"));
@@ -935,6 +935,20 @@ fn owner_open_refusal_round_trips_only_fixed_reasons_and_still_allows_cleanup() 
             ["owner", "open", "end", "reap_owner", "closed"]
         );
     }
+    // The step and one number survive the same trip.
+    let refusal = Refusal {
+        status: Some(2055),
+        ..RefusalReason::OwnerSignIn.at(RefusalStep::Disconnected)
+    };
+    let (mut desktop, state) = fixture();
+    state.open_error.set(Some(refusal.into_error()));
+    let error = desktop.connect(4).unwrap_err();
+    assert_eq!(Refusal::from_error(&error), Some(refusal));
+    assert_eq!(
+        RefusalReason::from_error(&error),
+        Some(RefusalReason::OwnerSignIn)
+    );
+    desktop.end(4).unwrap();
     // A non-allowlisted error must produce the same reasonless refusal
     // as an older helper, even if its text begins with a valid code.
     let (mut desktop, state) = fixture();
@@ -943,4 +957,43 @@ fn owner_open_refusal_round_trips_only_fixed_reasons_and_still_allows_cleanup() 
     )));
     assert_eq!(desktop.connect(4), Err(ProviderError::Unavailable));
     desktop.end(4).unwrap();
+}
+
+#[test]
+fn a_refusal_reads_back_only_the_exact_text_it_writes() {
+    let texts = |refusal: Refusal| {
+        assert_eq!(Refusal::from_error(&refusal.into_error()), Some(refusal));
+        refusal.to_string()
+    };
+    for &reason in RefusalReason::ALL {
+        assert_eq!(texts(reason.into()), reason.code());
+        assert_eq!(serde_json::to_value(reason).unwrap(), reason.code());
+    }
+    for &step in RefusalStep::ALL {
+        let refusal = RefusalReason::OwnerControl.at(step);
+        assert_eq!(texts(refusal), format!("owner_control/{}", step.code()));
+        assert_eq!(serde_json::to_value(step).unwrap(), step.code());
+    }
+    let mut refusal = Refusal::from(RefusalReason::OwnerSecurityKey);
+    refusal.status = Some(-2147024891);
+    assert_eq!(texts(refusal), "owner_security_key//-2147024891");
+    for text in [
+        "",
+        "/",
+        "owner_sign_in/",
+        "owner_sign_in//",
+        "owner_sign_in/unknown",
+        "owner_sign_in/disconnected/",
+        "owner_sign_in/disconnected/+2055",
+        "owner_sign_in/disconnected/2055/private",
+        "owner_sign_in/disconnected/99999999999",
+        "owner_sign_in/disconnected private",
+        " owner_sign_in",
+    ] {
+        assert_eq!(
+            Refusal::from_error(&ProviderError::failed(text)),
+            None,
+            "{text}"
+        );
+    }
 }

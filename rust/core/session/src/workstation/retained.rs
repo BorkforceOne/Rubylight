@@ -7,6 +7,7 @@
 use super::{
     child::{ChildDesktop, ChildSessions},
     provider::ProviderError,
+    supervisor::{RefusalReason, RefusalStep},
 };
 use std::{
     sync::{
@@ -174,9 +175,27 @@ impl ChildDesktop for RetainedDesktop {
         });
         opened
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| ProviderError::failed("desktop opening did not complete"))??;
+            .map_err(|_| {
+                RefusalReason::OwnerControl
+                    .at(RefusalStep::OpenTimeout)
+                    .into_error()
+            })??;
         running.fenced = false;
-        self.recheck(generation)
+        self.recheck(generation).map_err(|error| {
+            // The desktop thread can end between opening and this check. Say
+            // why it ended. The same failure still refuses every later call.
+            let Some(running) = self.running.as_mut() else {
+                return error;
+            };
+            running.fenced = true;
+            if error == ProviderError::Unavailable
+                && let Ok(Err(cause)) = running.finished.recv_timeout(DROP_JOIN_TIMEOUT)
+            {
+                running.failed = Some(cause.clone());
+                return cause;
+            }
+            error
+        })
     }
 
     fn recheck(&mut self, generation: u64) -> Result<ChildSessions> {
@@ -297,7 +316,9 @@ mod tests {
             self.on_thread();
             self.seen.pumps.fetch_add(1, SeqCst);
             if self.seen.fail_pump.load(SeqCst) {
-                return Err(ProviderError::Unavailable);
+                return Err(RefusalReason::OwnerControl
+                    .at(RefusalStep::ConnectionLost)
+                    .into_error());
             }
             Ok(())
         }
@@ -367,6 +388,21 @@ mod tests {
         drop(owner);
         dropped.recv_timeout(WAIT).unwrap();
         assert_eq!(seen.ends.load(SeqCst), 1);
+    }
+
+    #[test]
+    fn a_desktop_lost_right_after_opening_reports_why_and_stays_refused() {
+        let (mut owner, seen, dropped) = fixture();
+        seen.fail_pump.store(true, SeqCst);
+        let lost = Err(RefusalReason::OwnerControl
+            .at(RefusalStep::ConnectionLost)
+            .into_error());
+        assert_eq!(owner.connect(1), lost);
+        dropped.recv_timeout(WAIT).unwrap();
+        assert!(owner.recheck(1).is_err());
+        assert_eq!(owner.end(1), lost.map(|_| ()));
+        assert!(owner.connect(2).is_err());
+        assert_eq!(seen.ends.load(SeqCst), 0);
     }
 
     #[test]

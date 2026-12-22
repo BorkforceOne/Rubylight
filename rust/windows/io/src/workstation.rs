@@ -25,6 +25,7 @@ pub mod desktop;
 pub mod identity;
 pub mod microphone;
 pub mod rdp;
+mod refusal;
 pub mod supervisor;
 pub mod webauthn;
 

@@ -18,7 +18,7 @@ use butterpollo_session::workstation::{
     provider::ProviderError,
     supervisor::{
         AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision,
-        RefusalReason, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
+        RefusalStep, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
     },
 };
 use std::time::{Duration, Instant};
@@ -497,9 +497,11 @@ fn private<T>(result: Result<T>) -> ProviderResult<T> {
 }
 
 fn private_stage<T>(stage: &'static str, started: Instant, result: Result<T>) -> ProviderResult<T> {
-    result.map_err(|_| {
+    result.map_err(|error| {
+        // Only the number. The text can hold paths or identities.
         tracing::warn!(
             stage,
+            status = super::refusal::status(&error),
             elapsed_ms = started.elapsed().as_millis() as u64,
             "Workstation supervisor step failed"
         );
@@ -532,8 +534,18 @@ impl Channel for Helper {
     fn exchange(&mut self, request: Request) -> ProviderResult<Reply> {
         let stage = command_stage(&request.command());
         let started = Instant::now();
-        let reply = private_stage(stage, started, self.request(request))?;
+        let reply = self.request(request);
+        if reply.is_err() {
+            // A broken pipe can precede the exit by a moment.
+            tracing::warn!(
+                stage,
+                exit_code = self.process.wait(Duration::from_millis(200)).ok(),
+                "Workstation helper gave no answer"
+            );
+        }
+        let reply = private_stage(stage, started, reply)?;
         if reply.is_refused() {
+            let refusal = reply.refusal();
             tracing::warn!(
                 stage,
                 role = if self.target.is_worker() {
@@ -541,10 +553,9 @@ impl Channel for Helper {
                 } else {
                     "owner"
                 },
-                reason = reply
-                    .refusal_reason()
-                    .map(RefusalReason::code)
-                    .unwrap_or("unspecified"),
+                reason = refusal.map_or("unspecified", |r| r.reason.code()),
+                step = refusal.and_then(|r| r.step).map(RefusalStep::code),
+                status = refusal.and_then(|r| r.status),
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "Workstation helper refused command"
             );

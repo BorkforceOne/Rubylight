@@ -24,7 +24,7 @@ use butterpollo_session::workstation::{
     retained::RetainedDesktop,
     supervisor::{
         Application, Command, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue,
-        LaunchReply, LaunchRequest, Provision, RefusalReason, Request, WorkerHandler,
+        LaunchReply, LaunchRequest, Provision, Refusal, RefusalReason, Request, WorkerHandler,
     },
 };
 pub use playback::PlaybackSource;
@@ -285,7 +285,9 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
     let speakers = (owner && playback)
         .then(PlaybackCandidate::for_feed)
         .transpose()
-        .map_err(|_| RefusalReason::OwnerPlayback);
+        .map_err(|error| {
+            crate::workstation::refusal::classify(&error, RefusalReason::OwnerPlayback)
+        });
     let mut endpoint = Endpoint::new(
         args.role,
         Windows {
@@ -441,7 +443,7 @@ struct Windows {
     control_id: String,
     playback: bool,
     microphone: bool,
-    speakers: Result<Option<PlaybackCandidate>, RefusalReason>,
+    speakers: Result<Option<PlaybackCandidate>, Refusal>,
     peer_checked: Cell<Option<Instant>>,
     playback_invalidator: PlaybackInvalidator,
 }
@@ -451,7 +453,7 @@ impl Windows {
         self.speakers
             .as_ref()
             .map(Option::as_ref)
-            .map_err(|reason| reason.into_error())
+            .map_err(|refusal| refusal.into_error())
     }
 }
 
