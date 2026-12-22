@@ -57,6 +57,47 @@ fn a_launch_that_replaces_the_game_logs_the_stop_and_who_launched() {
     }
 }
 #[test]
+fn a_running_game_is_resumed_after_its_app_was_removed_from_the_library() {
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::{remote::Owner, session::Role};
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    running_app(&f, &client.uuid);
+    let id = f.host.current_app.lock().unwrap().as_ref().unwrap().id;
+    f.host.apps.write().unwrap().clear();
+    let resolve = |resume| {
+        super::resolve_launch_app(
+            &f.host,
+            &super::Args::new(),
+            &client,
+            id,
+            None,
+            Owner::None,
+            resume,
+        )
+    };
+    let (role, app, resumed, coop) = resolve(true).unwrap();
+    assert_eq!((role, resumed), (Role::Stream, id));
+    assert!(app.is_none() && coop.is_none());
+    // Starting it is not possible any more, nor is it another device's to resume unseen.
+    assert_eq!(
+        resolve(false).unwrap_err().to_string(),
+        super::APPLICATION_NOT_FOUND
+    );
+    let mut current = f.host.current_app.lock().unwrap();
+    current.as_mut().unwrap().owner = "another-device".into();
+    drop(current);
+    assert_eq!(
+        resolve(true).unwrap_err().to_string(),
+        super::APPLICATION_NOT_FOUND
+    );
+    f.host.current_app.lock().unwrap().take();
+    assert_eq!(
+        resolve(true).unwrap_err().to_string(),
+        super::NOTHING_TO_RESUME
+    );
+}
+#[test]
 fn a_client_that_sends_the_confirmation_replaces_only_on_that_request() {
     use crate::state::test_support::Fixture;
     use butterpollo_session::{remote::Owner, session::Role};

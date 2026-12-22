@@ -244,7 +244,8 @@ pub fn resolve_launch_app(
         let app_id = coop.id();
         return Ok((role, Some(coop.app.clone()), app_id, Some(coop)));
     }
-    if role == Role::Stream && app.is_none() {
+    // A device resumes its own running game also when the app was removed from the library.
+    if role == Role::Stream && app.is_none() && !(resume && plays_game(h, &client.uuid)) {
         return Err(LaunchFailure(404, APPLICATION_NOT_FOUND).into());
     }
     let app_id = app.as_ref().map_or(app_id, |a| a.id());
