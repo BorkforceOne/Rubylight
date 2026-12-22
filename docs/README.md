@@ -26,7 +26,7 @@ Start with the [everyday use guide](everyday-use.md). **Home** shows live stream
 
 | I want to | Read |
 | --- | --- |
-| Find my way around the console and Blanket defaults | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
+| Find my way around the console and its settings | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
 | Stream isolated Windows apps or manage Work permissions | [Workstation Mode](workstation-mode.md) · [Workstations in the console](everyday-use.md#workstations) |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
 | Sync per-game profiles, library metadata and covers across Nightjar devices | [Games and apps](everyday-use.md#games-and-apps) · [Host Hub Sync](native-api.md#host-hub-sync-hubsync) |
