@@ -27,7 +27,8 @@
     </ol>
   {/if}
   {#if showLead}
-    <p class="lead" role="status">{#key stage}<span>{lead}</span>{/key}</p>
+    <!-- Once paired, the device's own card says it; the sentence stays for screen readers. -->
+    <p class="lead" class:visually-hidden={stage === 'ready'} role="status">{#key stage}<span>{lead}</span>{/key}</p>
   {/if}
   {@render children()}
 </div>
@@ -40,7 +41,8 @@
   }
   .rail {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* As wide as their words need, then sharing what is left. */
+    grid-template-columns: repeat(3, auto);
     gap: var(--space-2);
     max-width: 480px;
     margin: 0;
@@ -68,8 +70,8 @@
   }
   .now .line { background: var(--ink); }
   .done { color: var(--ink-2); }
-  .title { display: inline-flex; align-items: center; gap: var(--space-1); }
-  .title :global(svg) { flex: none; color: var(--ok); }
+  .title { display: inline-flex; align-items: flex-start; gap: var(--space-1); }
+  .title :global(svg) { flex: none; margin-block-start: calc((1lh - 14px) / 2); color: var(--ok); }
   .done .line { background: var(--ok); }
   .lead span { animation: console-fade var(--duration-base) var(--ease-enter); }
   .lead {

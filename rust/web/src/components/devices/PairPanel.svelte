@@ -420,6 +420,10 @@
     letter-spacing: var(--tracking-tight);
     overflow-wrap: anywhere;
     scroll-margin-top: var(--space-5);
+    /* It takes the focus when its step comes: a ring around the words, not across the panel. */
+    justify-self: start;
+    border-radius: var(--radius-xs);
+    outline-offset: 4px;
   }
   .welcome {
     display: flex;
@@ -530,6 +534,9 @@
     }
     .ways.with-pin .qr-way, .ways:not(.with-pin) .pin { display: none; }
     .next-actions { width: 100%; }
+  }
+  @container (max-width: 420px) {
+    .next-actions > :global(.button) { flex: 1 1 auto; }
   }
   @media (prefers-reduced-motion: reduce) {
     .mark, .welcome { animation: none; }
