@@ -192,6 +192,7 @@ pub mod reconfigure;
 pub mod rehearsal;
 pub mod rtsp;
 mod rtt_floor;
+pub mod screen_change;
 pub mod send_gaps;
 pub mod stall_watch;
 pub mod statistical_fec;
