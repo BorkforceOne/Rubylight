@@ -15,6 +15,8 @@ use std::{
 /// Listen at least this long, whatever the revert delay: a game can be silent for a moment.
 const LISTEN: Duration = Duration::from_secs(1);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// How often to look whether the program that played still has its sound open: that can take hours.
+const HOLD_LOOK_EVERY: Duration = Duration::from_secs(2);
 /// A program that opens its sound anew, for another device or a level, has it back by then.
 const CLOSED_FOR: Duration = Duration::from_secs(10);
 
@@ -40,7 +42,13 @@ impl DesktopSound {
     ) -> bool {
         let listening = idle < delay.max(LISTEN);
         if self.next_look.is_none_or(|at| now >= at) {
-            self.next_look = Some(now + LOOK_EVERY);
+            self.next_look = Some(
+                now + if listening {
+                    LOOK_EVERY
+                } else {
+                    HOLD_LOOK_EVERY
+                },
+            );
             // Nothing is known to play on a device that cannot be read, such as one that is gone.
             let players = players().unwrap_or_else(|error| {
                 tracing::debug!(error = %format!("{error:#}"), "could not read what plays on the virtual speakers");
@@ -157,12 +165,35 @@ mod tests {
         // Silent from here on, as a paused game is; and closed for a moment, as at a level load.
         assert!(left.held(3000, &[(7, false), (9, false)]));
         assert!(left.held(3_600_000, &[(9, false)]));
-        assert!(left.held(3_601_000, &[]));
+        assert!(left.held(3_602_000, &[]));
         assert!(left.held(3_605_000, &[(9, false)]));
         // Another program that starts to play now does not count for it.
         assert!(left.held(4_000_000, &[(7, true)]));
         assert!(left.held(4_009_000, &[(7, true)]));
         assert!(!left.held(4_010_000, &[(7, true)]));
+    }
+
+    /// Housekeeping asks ten times a second, and each look at the programs asks Windows.
+    #[test]
+    fn a_program_that_plays_for_hours_is_looked_at_only_now_and_then() {
+        let (mut sound, start) = (DesktopSound::default(), Instant::now());
+        let looks = std::cell::Cell::new(0);
+        let mut looks_until = |from: u64, to: u64| {
+            looks.set(0);
+            for ms in (from..to).step_by(100) {
+                let idle = Duration::from_millis(ms);
+                assert!(sound.holds(start + idle, idle, Duration::from_secs(3), || {
+                    looks.set(looks.get() + 1);
+                    Ok(vec![Player {
+                        pid: 9,
+                        sounding: true,
+                    }])
+                }));
+            }
+            looks.get()
+        };
+        assert_eq!(looks_until(0, 3000), 10);
+        assert_eq!(looks_until(3000, 63_000), 30);
     }
 
     #[test]

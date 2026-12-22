@@ -265,7 +265,7 @@ export class PlayStream extends ConsoleStream {
   }
 
   protected override onControlText(text: string) {
-    rumble(text);
+    rumble(text, () => this.connected);
   }
 
   protected override onDataChannel(channel: RTCDataChannel) {
@@ -275,6 +275,11 @@ export class PlayStream extends ConsoleStream {
   protected override releaseExtra() {
     if (this.control?.readyState !== 'open') return;
     for (const message of this.pads.release()) this.control.send(JSON.stringify(message));
+  }
+
+  /** An earlier pad state has not left the browser yet: another would only wait behind it. */
+  get padsWaiting(): boolean {
+    return (this.pad?.bufferedAmount ?? 0) > 0;
   }
 
   /** Sends what changed on this browser's pads; `idle` sends them as let go, for the menu. */

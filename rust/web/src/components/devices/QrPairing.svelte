@@ -1,8 +1,8 @@
 <script lang="ts">
   // The pairing QR code: a one-time PIN and passphrase that work once for three minutes, with
-  // this PC's certificate fingerprint. It is asked for only while it can be seen. The host
-  // shows the live code again while it has a minute left, so two tabs show the same code,
-  // and it has its own slot: a one-time PIN made for Artemis never replaces it.
+  // this PC's certificate fingerprint. It is asked for only while it can be seen. A code keeps
+  // the access it was made with. The host shows it again for the same access while it has a
+  // minute left, so two tabs show the same code. A one-time PIN made for Artemis never replaces it.
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
@@ -11,10 +11,13 @@
 
   let {
     access,
+    first = false,
     lock,
     lockNote = '',
   }: {
     access?: PairingAccess;
+    /** No device is paired: the host gives the next one Everything, but only by a code made since. */
+    first?: boolean;
     /** Pairing can't happen yet: a sample code shows behind this (the one-click way to allow it), and no code is made. */
     lock?: Snippet;
     /** Why, beside the code. */
@@ -95,11 +98,12 @@
       document.removeEventListener('visibilitychange', page);
     };
   });
-  // On sight, and when the access choice changes while in sight. An expired code waits for
+  // On sight, and when what a code would give changes while in sight. An expired code waits for
   // Show a new code, so a code left open in a tab is not renewed for nobody.
   $effect(() => {
     if (!inView || !pageShown || lock) return;
     void access;
+    void first;
     untrack(() => {
       if (!expired) void create();
     });

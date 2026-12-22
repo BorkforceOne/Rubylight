@@ -286,6 +286,7 @@ test('pads go out only with a controller permission, keys only with keyboard and
     assert.equal(control.sent.length + gamepads.sent.length > 0, pads, permission);
     stream.send({ v: 1, type: 'key', code: 'KeyA', down: true });
     assert.equal(stream.input?.sent.length ?? 0, keys ? 1 : 0, permission);
+    stream.releaseAll();
   }
 });
 

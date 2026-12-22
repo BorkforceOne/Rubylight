@@ -89,6 +89,17 @@ These choices are assumptions, not NVIDIA measurements:
 
 No NVIDIA GPU runs our tests, so NVIDIA code is checked against the vendor's headers and samples and never reported as run on hardware. Check every foreign declaration's parameters and the order of calls, as author and again in review, and give the reviewer the headers' path: NVENC's are vendored (`rust/THIRD_PARTY.md`); the RTX Video SDK is `rtx-video-sdk-1.1.0` in the dependencies folder after `rust\build.ps1 -Nvidia`. The repository does not bundle NVAPI headers. Identify any calls verified only against another host's code.
 
+The vendored header is SDK 13.0's, but a session opens with the newest API the driver has, down to 11.0, and NVIDIA changed structures in between. Compare a new field or structure with the header of every supported API ([FFmpeg/nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) tags `n11.0.10.3`, `n12.0.16.1`, `n12.1.14.0`, `n12.2.72.0` and `n13.0.19.0`):
+
+| Structure | 11.0 | 12.0 | 12.1 | 12.2 and 13.0 |
+| --- | --- | --- | --- | --- |
+| `NV_ENC_INITIALIZE_PARAMS` | 1808 bytes | 1808 | 1808 | 1800 |
+| `NV_ENC_RECONFIGURE_PARAMS`, offset of `resetEncoder` and `forceIDR` | 1824, 1816 | 1824, 1816 | 1824, 1816 | 1816, 1808 |
+| `NV_ENC_LOCK_BITSTREAM` | 1544 | 1544 | 1552 | 1544 |
+| `NV_ENC_PIC_PARAMS`, offset of `qpDeltaMap` | 3344, 1696 | 3360, 1712 | 3360, 1712 | 3360, 1712 |
+
+`Padded` (`nvenc/params.rs`) adds the missing bytes and moves the flags; `nvenc/tests/layouts.rs` has the fake drivers read them at the session's own offsets. Bits that a later API gave a meaning are reserved before it: HEVC's `outputRecoveryPointSEI` and both `singleSliceIntraRefresh` bits need 12.0, `splitEncodeMode` and the block statistics 12.1.
+
 For the host power profile and virtual-display VSync, check the [NVAPI interface IDs](https://github.com/NVIDIA/nvapi/blob/main/nvapi_interface.h), [driver setting IDs and values](https://github.com/NVIDIA/nvapi/blob/main/NvApiDriverSettings.h), [profile structures, buffer sizes and functions](https://github.com/NVIDIA/nvapi/blob/main/nvapi.h) and [status codes](https://github.com/NVIDIA/nvapi/blob/main/nvapi_lite_common.h). The tests in `nvidia_profile.rs` check the V1 layouts and simulate profile changes.
 
 ## Not run on NVIDIA hardware
@@ -101,6 +112,8 @@ The rows above pass the fake-driver tests. These behaviours follow NVIDIA's head
 - Minimum QP by codec, H.264 CAVLC, and HEVC weighted prediction. The fake driver checks that weighted prediction explicitly disables even automatic HEVC splitting on API 12.2 and newer.
 - The stall policy's waits during game loading, including the oldest input fence check before restarting NVENC.
 - The D3D12 session: fence points, READBACK output and completion by fence.
+- Sessions opened with API 11.0 to 12.1 (drivers older than about 551.76): the longer initialize, reconfigure and lock structures, and a reconfigure with and without `resetEncoder` and `forceIDR`.
+- A changed picture size or pixel format on the D3D12 conversion while a game holds the GPU: the drain waits up to 3 s for the pictures in flight.
 - Encoder focus: the delta map's effect per codec, `qpMapMode` switched by a reconfigure, and the block statistics the probe reads.
 - The GPU clocks profile: that the driver takes it for the running host, and NVENC's encode time with it on and off on a lightly loaded GPU.
 - The driver settings: reading and writing each one through NVAPI, and the restore after a session and after a crash.

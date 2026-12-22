@@ -1,0 +1,565 @@
+// What a player notices in a browser stream that the wire alone does not show: keys that stay
+// down, rumble that lasts and input that waits for the next frame.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { WebIdlGamepad } from './test-gamepad.mjs';
+import { createTestServer } from './test-server.mjs';
+
+globalThis.location ??= new URL('http://localhost/');
+const server = await createTestServer();
+const input = await server.ssrLoadModule('/src/lib/webrtc/input.ts');
+const client = await server.ssrLoadModule('/src/lib/webrtc/client.ts');
+const signalling = await server.ssrLoadModule('/src/lib/webrtc/signalling.ts');
+const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
+const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
+const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
+const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts');
+const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
+const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
+
+const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
+const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
+const { render } = await server.ssrLoadModule('svelte/server');
+
+/** A data channel that keeps what was sent. */
+const channel = () => ({ readyState: 'open', bufferedAmount: 0, sent: [], send(data) { this.sent.push(JSON.parse(data)); }, close() {} });
+const key = (code, down) => ({ v: 1, type: 'key', code, down });
+/** Lets mocked time go by in steps, so a timer that sets itself again keeps its pace. */
+const pass = (t, ms, step = 10) => {
+  for (; ms > 0; ms -= step) t.mock.timers.tick(step);
+};
+
+test('a page that holds a key or button says it is there, and stops once it lets go', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const alive = { v: 1, type: 'mouse-move', dx: 0, dy: 0 };
+  // The host lets go of everything after two seconds of silence.
+  assert.ok(input.HOLD_ALIVE_MS * 3 < 2000);
+  const pages = {
+    console: new client.ConsoleStream({ onclose: null, closeReason: '' }),
+    guest: new guest.GuestStream({ send() {}, close() {} }),
+  };
+  for (const [name, stream] of Object.entries(pages)) {
+    const sent = channel();
+    stream.input = sent;
+    pass(t, 5000);
+    assert.deepEqual(sent.sent, [], `${name}: nothing is held`);
+
+    stream.send({ v: 1, type: 'mouse-button', button: 2, down: true });
+    stream.send(key('KeyW', true));
+    pass(t, 2000);
+    assert.deepEqual(sent.sent.slice(2), Array(4).fill(alive), name);
+
+    // One of the two is still held.
+    stream.send(key('KeyW', false));
+    sent.sent.length = 0;
+    pass(t, input.HOLD_ALIVE_MS);
+    assert.deepEqual(sent.sent, [alive], name);
+
+    stream.releaseAll();
+    assert.deepEqual(sent.sent.at(-1), { v: 1, type: 'mouse-button', button: 2, down: false }, name);
+    sent.sent.length = 0;
+    pass(t, 5000);
+    assert.deepEqual(sent.sent, [], `${name}: everything was let go`);
+  }
+});
+
+test('on a Mac, Command lets go of the keys macOS keeps quiet about, and Caps Lock is one press', () => {
+  const typed = (appleKeyboard) => {
+    const sent = [];
+    const controls = createSurfaceInput({
+      isActive: () => true,
+      getSurface: () => undefined,
+      getStream: () => ({ send: (message) => sent.push([message.code, message.down]), releaseAll() {} }),
+      appleKeyboard,
+    });
+    const press = (code, down) => controls.key({ code, preventDefault() {} }, down);
+    return { sent, press, controls };
+  };
+
+  const mac = typed(true);
+  mac.press('ShiftLeft', true);
+  mac.press('KeyA', true);
+  mac.press('KeyA', false);
+  mac.press('MetaLeft', true);
+  mac.press('KeyC', true);
+  mac.press('KeyC', true);
+  // The browser never says that C went up.
+  mac.press('MetaLeft', false);
+  assert.deepEqual(mac.sent.slice(-2), [['MetaLeft', false], ['KeyC', false]]);
+  assert.equal(mac.sent.filter(([code]) => code === 'ShiftLeft').length, 1, 'Shift is still down');
+  assert.equal(mac.sent.filter(([code, down]) => code === 'KeyA' && !down).length, 1, 'A went up once');
+  mac.sent.length = 0;
+  mac.press('MetaLeft', true);
+  mac.press('MetaLeft', false);
+  assert.deepEqual(mac.sent, [['MetaLeft', true], ['MetaLeft', false]]);
+
+  // Caps Lock on, then off.
+  mac.sent.length = 0;
+  mac.press('CapsLock', true);
+  mac.press('CapsLock', false);
+  assert.deepEqual(mac.sent, [['CapsLock', true], ['CapsLock', false], ['CapsLock', true], ['CapsLock', false]]);
+
+  // What the host already let go of when the page lost the focus is not let go of again.
+  mac.press('KeyW', true);
+  mac.controls.resetButtons();
+  mac.sent.length = 0;
+  mac.press('MetaRight', false);
+  assert.deepEqual(mac.sent, [['MetaRight', false]]);
+
+  // Everywhere else the browser reports every key itself.
+  const other = typed(false);
+  other.press('MetaLeft', true);
+  other.press('KeyC', true);
+  other.press('MetaLeft', false);
+  other.press('CapsLock', true);
+  assert.deepEqual(other.sent, [['MetaLeft', true], ['KeyC', true], ['MetaLeft', false], ['CapsLock', true]]);
+});
+
+test('a rumble lasts until the host changes it, the pad goes or the stream ends', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const motors = () => ({ played: [], stopped: 0, async playEffect(_, effect) { this.played.push([effect.strongMagnitude, effect.duration]); }, async reset() { this.stopped++; } });
+  const pads = [{ vibrationActuator: motors() }, { vibrationActuator: motors() }];
+  const [first, second] = pads.map((pad) => pad.vibrationActuator);
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => pads } });
+  t.after(() => Object.defineProperty(globalThis, 'navigator', real));
+  let connected = true;
+  const say = (controllerId, strongMagnitude) => gamepad.rumble(JSON.stringify({ v: 2, type: 'rumble', controllerId, strongMagnitude, weakMagnitude: 0 }), () => connected);
+
+  // The host sends a rumble once; each effect is followed by the next before it ends.
+  say(0, 0.5);
+  pass(t, 4000);
+  assert.ok(first.played.length * first.played[0][1] > 4000, `${first.played.length} effects`);
+  assert.ok(first.played.every(([strong]) => strong === 0.5));
+
+  // A stronger one takes its place, and the other pad rumbles on its own.
+  first.played.length = 0;
+  say(0, 1);
+  say(1, 0.25);
+  pass(t, 2000);
+  assert.ok(first.played.every(([strong]) => strong === 1));
+  say(0, 0);
+  assert.equal(first.stopped, 1);
+  first.played.length = 0;
+  second.played.length = 0;
+  pass(t, 2000);
+  assert.deepEqual(first.played, []);
+  assert.ok(second.played.length >= 2);
+
+  // Nothing can end it while the connection is down.
+  connected = false;
+  second.played.length = 0;
+  pass(t, 2000);
+  assert.deepEqual(second.played, []);
+  connected = true;
+  pass(t, 1000);
+  assert.ok(second.played.length > 0);
+
+  gamepad.stopRumble();
+  assert.equal(second.stopped, 1);
+  second.played.length = 0;
+  pass(t, 2000);
+  assert.deepEqual(second.played, []);
+});
+
+test('the Stream page offers full screen only where the browser has it', () => {
+  // An iPhone's browsers have none, as here: the button did nothing there.
+  assert.doesNotMatch(render(Stream).body, /Full screen/);
+});
+
+test('a guest’s page waits for the host’s stream as long as the link works, and gives up on a lost connection', () => {
+  const none = guest.ending({ type: 'error', code: 'not-streaming', message: 'The host is not streaming right now. This page joins when the stream starts.' });
+  const lost = guest.ending({});
+  const rejoins = new guest.Rejoins();
+  assert.deepEqual([1, 2, 3, 4, 5].map(() => rejoins.next(none)), [5000, 10_000, 20_000, 30_000, 30_000]);
+  // An hour before the host starts.
+  for (let i = 0; i < 120; i++) assert.equal(rejoins.next(none), 30_000);
+  // Then the stream runs, but this guest cannot reach it.
+  for (let i = 0; i < guest.LOST_MAX; i++) assert.equal(rejoins.next(lost), 30_000);
+  assert.equal(rejoins.next(lost), null);
+  // Join again starts over.
+  assert.equal(rejoins.next(lost), 5000);
+  rejoins.reset();
+  assert.equal(rejoins.next(guest.ending({ type: 'ended', reason: 'kicked', message: 'Gone' })), null);
+});
+
+test('a second finger neither moves the pointer nor lets go of a drag', (t) => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const surface = { focus() {}, setPointerCapture() {} };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
+  t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    getTargetSize: () => null,
+    getPointerLocked: () => false,
+    getPointerLockPref: () => false,
+    getStream: () => ({ send: (message) => sent.push(message), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  const touch = (type, finger, clientX, buttons) =>
+    controls.pointer({ type, pointerType: 'touch', pointerId: finger, isPrimary: finger === 1, clientX, clientY: 0, buttons, preventDefault() {} });
+  touch('pointerdown', 1, 100, 1);
+  touch('pointerdown', 2, 900, 1);
+  touch('pointermove', 2, 800, 1);
+  touch('pointerup', 2, 800, 0);
+  touch('pointermove', 1, 200, 1);
+  touch('pointerup', 1, 200, 0);
+  assert.deepEqual(sent.filter((message) => message.type === 'mouse-position').map((message) => message.x), [0.1, 0.2, 0.2]);
+  assert.deepEqual(sent.filter((message) => message.type === 'mouse-button').map((message) => message.down), [true, false]);
+  // Nor does a second finger the browser takes away.
+  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointercancel=\{\(event\) => event\.isPrimary && pressed\(0\)\}/, file);
+  }
+});
+
+test('a game’s controller is read every 4 ms, but only what changed is sent', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  const step = (ms) => {
+    for (; ms > 0; ms -= 1) {
+      now += 1;
+      t.mock.timers.tick(1);
+    }
+  };
+  t.mock.method(performance, 'now', () => now);
+  const stream = Object.assign(Object.create(play.PlayStream.prototype), { control: channel(), pad: channel(), pads: new gamepad.Pads() });
+  const pad = new WebIdlGamepad();
+  let reads = 0;
+  const loop = new PadReads((at) => {
+    reads++;
+    if (!stream.padsWaiting) stream.pollPads([pad], at);
+  }, true);
+  loop.run(true);
+  loop.run(true);
+  step(200);
+  assert.equal(reads, 50);
+  assert.equal(stream.pad.sent.length, 1, 'a held state is not sent again on every read');
+  step(100);
+  assert.equal(stream.pad.sent.length, 2, 'the host still hears from a held pad four times a second');
+
+  pad.axes[0] = 0.5;
+  step(4);
+  assert.equal(stream.pad.sent.at(-1).leftStickX, 0.5, 'a change goes with the next read');
+
+  // A link too slow for this keeps the newest state here instead of a line of old ones.
+  stream.pad.bufferedAmount = 200;
+  pad.axes[0] = 0.75;
+  step(40);
+  pad.axes[0] = 1;
+  step(40);
+  assert.equal(stream.pad.sent.at(-1).leftStickX, 0.5);
+  stream.pad.bufferedAmount = 0;
+  step(4);
+  assert.equal(stream.pad.sent.at(-1).leftStickX, 1);
+
+  loop.run(false);
+  reads = 0;
+  step(100);
+  assert.equal(reads, 0, 'nothing is read once the game no longer has the pads');
+});
+
+test('a failed controller read stops the reads until the next frame, and TVs keep to frames', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const told = t.mock.method(console, 'error', () => {});
+  let reads = 0;
+  const broken = new PadReads(() => {
+    reads++;
+    throw new Error('blocked');
+  }, true);
+  broken.run(true);
+  pass(t, 100, 1);
+  assert.deepEqual([reads, told.mock.callCount()], [1, 1]);
+  broken.run(true);
+  pass(t, 100, 1);
+  assert.equal(reads, 2);
+
+  const tv = new PadReads(() => assert.fail('read between frames'), false);
+  tv.run(true);
+  pass(t, 100, 1);
+  assert.equal(onTv('Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 Chrome/94.0'), true);
+  assert.equal(onTv('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143.0'), false);
+});
+
+test('the player and guest pages read pads between frames only while a game has them', () => {
+  const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const player = source('./src/play/Play.svelte');
+  assert.match(player, /padReads\.run\(phase === 'stream' && !menu && connectedPads > 0\);/);
+  assert.match(player, /new PadReads\(\(now\) => \{\s*if \([^)]*phase !== 'stream' \|\| menu \|\| menuPress \|\|[^)]*stream\.padsWaiting\) return;\s*if \(isPlayGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
+  const page = source('./src/guest/Guest.svelte');
+  assert.match(page, /new PadReads\(\(now\) => \{\s*if \([^{]*stream\.padsWaiting \|\| isGuestGamepadPaused\(document\.hidden, windowFocused\)\) return;/);
+  for (const [name, text] of Object.entries({ player, page })) {
+    assert.match(text, /\}, !onTv\(/, `${name}: a TV’s browser keeps to frames`);
+    assert.ok(text.match(/padReads\.run\(false\);/g).length >= 2, `${name}: the reads stop`);
+  }
+});
+
+/** A surface that has the focus, and what a page on it sends. */
+function focusedSurface(t, pointerLocked) {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const surface = { focus() {}, setPointerCapture() {} };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
+  t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    getTargetSize: () => null,
+    getPointerLocked: () => pointerLocked,
+    getPointerLockPref: () => pointerLocked,
+    getStream: () => ({ send: (message) => sent.push(message), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  return { controls, sent };
+}
+
+test('the mouse is heard between frames, and none of its motion counts twice', (t) => {
+  const { controls, sent } = focusedSurface(t, true);
+  const mouse = (type, movementX, buttons = 0) =>
+    controls.pointer({ type, pointerType: 'mouse', pointerId: 1, isPrimary: true, movementX, movementY: 0, buttons, preventDefault() {} });
+  const moved = () => sent.splice(0).filter((message) => message.type === 'mouse-move').map((message) => message.dx);
+
+  // Firefox before 148: the raw event says nothing of the way, the frame's event does.
+  mouse('pointerrawupdate', 0);
+  mouse('pointermove', 7);
+  assert.deepEqual(moved(), [7]);
+
+  // Everywhere else the frame's event sums up what the raw ones said.
+  mouse('pointerrawupdate', 3);
+  mouse('pointerrawupdate', 4);
+  mouse('pointermove', 7);
+  mouse('pointerrawupdate', 0);
+  mouse('pointermove', 0);
+  assert.deepEqual(moved(), [3, 4]);
+
+  // Buttons stay with the events that are about them.
+  mouse('pointerdown', 0, 1);
+  mouse('pointerrawupdate', 2, 0);
+  mouse('pointermove', 2, 3);
+  mouse('pointerup', 0, 0);
+  assert.deepEqual(sent.map((m) => (m.type === 'mouse-move' ? m.dx : [m.button, m.down])), [[0, true], 2, [2, true], [0, false], [2, false]]);
+});
+
+test('without pointer lock the mouse’s place is told between frames, a finger’s per frame', (t) => {
+  const { controls, sent } = focusedSurface(t, false);
+  const at = (type, pointerType, clientX) =>
+    controls.pointer({ type, pointerType, pointerId: 1, isPrimary: true, clientX, clientY: 0, buttons: 0, preventDefault() {} });
+  at('pointerrawupdate', 'mouse', 100);
+  at('pointerrawupdate', 'touch', 500);
+  at('pointerrawupdate', 'pen', 600);
+  at('pointermove', 'touch', 700);
+  assert.deepEqual(sent.map((message) => message.x), [0.1, 0.7]);
+});
+
+test('motion between frames goes at once, then summed every 4 ms, and waits for a full channel', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const step = (ms) => {
+    for (; ms > 0; ms -= 1) {
+      now += 1;
+      t.mock.timers.tick(1);
+    }
+  };
+  const sent = [];
+  let buffered = 0;
+  const queue = new input.MoveQueue((message) => sent.push(message.dx ?? message.type), () => buffered, input.motionClock(true));
+  const move = (dx) => queue.push({ v: 1, type: 'mouse-move', dx, dy: 0 });
+
+  move(1);
+  assert.deepEqual(sent, [1], 'the first motion does not wait');
+  // A mouse that reports every millisecond.
+  for (let i = 0; i < 40; i++) {
+    step(1);
+    move(1);
+  }
+  step(input.RAW_MOTION_MS);
+  assert.equal(sent.reduce((sum, dx) => sum + dx), 41, 'nothing is lost');
+  assert.ok(sent.length <= 12, `${sent.length} messages`);
+
+  // The last motion before a rest goes by itself, and a button never overtakes motion.
+  sent.length = 0;
+  step(100);
+  move(1);
+  move(5);
+  queue.push({ v: 1, type: 'mouse-button', button: 0, down: true });
+  assert.deepEqual(sent, [1, 5, 'mouse-button']);
+  step(100);
+  assert.equal(sent.length, 3);
+
+  sent.length = 0;
+  buffered = input.MAX_BUFFERED_AMOUNT + 1;
+  move(2);
+  step(50);
+  move(3);
+  assert.deepEqual(sent, []);
+  buffered = 0;
+  step(input.RAW_MOTION_MS);
+  assert.deepEqual(sent, [5]);
+});
+
+test('each page hears the mouse between frames, and each stream sends it so', () => {
+  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointerrawupdate=\{pointer\}/, file);
+  }
+  for (const file of ['./src/lib/webrtc/client.ts', './src/lib/webrtc/guest.ts']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /bufferedAmount \?\? 0,\s*motionClock\(\),/, file);
+  }
+});
+
+test('a start that was stopped cannot fail the one after it', async (t) => {
+  let socket;
+  const globals = {
+    WebSocket: class {
+      sent = [];
+      constructor() { socket = this; }
+      send(data) { this.sent.push(JSON.parse(data)); }
+      close() {}
+    },
+    MediaStream: class {},
+    RTCRtpReceiver: { getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264' }] }) },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const real = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    t.after(() => (real ? Object.defineProperty(globalThis, name, real) : delete globalThis[name]));
+  }
+  const receive = (message) => socket.onmessage({ data: JSON.stringify({ version: 2, ...message }) });
+  const opening = client.ConsoleStream.connect('token', 'wss://pc/api/webrtc/signal');
+  socket.protocol = signalling.PROTOCOL;
+  socket.onopen();
+  receive({ type: 'authenticated' });
+  receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }], extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } } });
+  const stream = await opening;
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
+  const begin = (app) => stream.start(app, choice, { play: async () => {}, srcObject: null }, () => {});
+  const refuse = (message) => receive({ type: 'error', requestType: 'start-session', code: 'internal-error', message });
+
+  // The host still launches the first game when the player stops it and picks another.
+  const first = begin('1');
+  stream.disconnect();
+  await assert.rejects(first, /The stream was stopped/);
+  const second = begin('2');
+  refuse('The first game did not start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(socket.sent.at(-1).type, 'start-session', 'the second start goes on');
+  refuse('The second game did not start');
+  await assert.rejects(second, /The second game did not start/);
+  assert.equal(socket.sent.at(-1).type, 'stop-session');
+});
+
+test('of two reconnect offers only the newest is answered', async () => {
+  const ANSWER = 'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1;sprop-stereo=1\r\n';
+  const peer = (onanswer) => ({
+    localDescription: null,
+    async setRemoteDescription({ sdp }) { this.remote = sdp; },
+    async createAnswer() {
+      onanswer(this.remote);
+      return { type: 'answer', sdp: `${ANSWER}a=x-for:${this.remote.trim()}\r\n` };
+    },
+    async setLocalDescription(description) { this.localDescription = description; },
+    close() {},
+  });
+  const pages = {
+    console: (pc, sent) => {
+      const stream = new client.ConsoleStream({ closed: false, closeReason: '', send: (type, fields) => sent.push({ type, ...fields }) });
+      Object.assign(stream, { pc, sessionId: 7 });
+      return (sdp) => stream.renegotiate(pc, 7, sdp);
+    },
+    guest: (pc, sent) => {
+      const stream = new guest.GuestStream({ send: (data) => sent.push(JSON.parse(data)), close() {} });
+      Object.assign(stream, { pc });
+      return (sdp) => stream.renegotiate(sdp);
+    },
+  };
+  for (const [name, page] of Object.entries(pages)) {
+    const sent = [];
+    let late;
+    // The second offer arrives while the browser works on the first, the last two together.
+    const pc = peer((remote) => remote === 'first' && (late = offer('second')));
+    const offer = page(pc, sent);
+    await offer('first');
+    await late;
+    assert.deepEqual(sent.map((m) => [m.type, /x-for:(\w+)/.exec(m.sdp)[1]]), [['answer', 'second']], name);
+    await Promise.all([offer('third'), offer('fourth')]);
+    assert.deepEqual(sent.map((m) => /x-for:(\w+)/.exec(m.sdp)[1]), ['second', 'fourth'], name);
+  }
+});
+
+test('a pad the PC had no room for is offered again until it has', () => {
+  const pads = new gamepad.Pads();
+  const pad = new WebIdlGamepad({ index: 1 });
+  const announced = [];
+  for (let now = 0; now <= 3 * gamepad.ANNOUNCE_MS; now += 100) {
+    for (const message of pads.poll([pad], now).control) announced.push([now, message]);
+  }
+  assert.deepEqual(announced.map(([now]) => now), [0, 2000, 4000, 6000]);
+  // Word for word the same: the host takes a different announcement for another pad.
+  for (const [, message] of announced) assert.deepEqual(message, gamepad.connectedMessage(pad));
+});
+
+test('two Shift keys held together do not leave one down', () => {
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getStream: () => ({ send: (message) => sent.push([message.code, message.down]), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  const press = (code, down, shiftKey) => {
+    sent.length = 0;
+    controls.key({ code, shiftKey, preventDefault() {} }, down);
+    return [...sent];
+  };
+  press('ShiftLeft', true, true);
+  press('ShiftRight', true, true);
+  // Windows is silent about the first one let go; the browser says no Shift is down any more.
+  assert.deepEqual(press('ShiftRight', false, false), [['ShiftRight', false], ['ShiftLeft', false]]);
+  // Where each key is reported, the other one stays down.
+  press('ShiftLeft', true, true);
+  press('ShiftRight', true, true);
+  assert.deepEqual(press('ShiftRight', false, true), [['ShiftRight', false]]);
+  assert.deepEqual(press('KeyA', true, true), [['KeyA', true]]);
+  assert.deepEqual(press('ShiftLeft', false, false), [['ShiftLeft', false]]);
+});
+
+test('a game goes on by itself after the network failed, and only then', () => {
+  assert.equal(goesOnAfterLoss(true, true, 60_000), true);
+  assert.equal(goesOnAfterLoss(false, true, 60_000), false, 'the host or the player ended it');
+  assert.equal(goesOnAfterLoss(true, false, 60_000), false, 'no game played yet');
+  assert.equal(goesOnAfterLoss(true, true, 100), false, 'it fails again and again');
+
+  // A socket that goes away is the network's doing, unless the host says why it closed it.
+  for (const [closeReason, lost] of [['', true], ['Opened in another tab or browser', false], ['The host stopped the WebRTC server', false]]) {
+    const socket = { closed: true, closeReason: '' };
+    const stream = new client.ConsoleStream(socket);
+    socket.closeReason = closeReason;
+    socket.onclose();
+    assert.equal(stream.lost, lost, closeReason);
+  }
+
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  const ready = page.slice(page.indexOf('async function ready('), page.indexOf('async function library()'));
+  // The PC may have restarted meanwhile: only a game that still runs goes on, nothing is launched.
+  assert.match(ready, /entry\.id === lost\.id && entry\.running[\s\S]*?return start\(app, false, true\);[\s\S]*?await library\(\);/);
+  const connect = page.slice(page.indexOf('async function connect()'), page.indexOf('async function pair()'));
+  assert.match(connect, /performance\.now\(\) < resume\.until[\s\S]*?setTimeout\(connect, RESUME_EVERY_MS\);\s*return;/);
+  assert.match(page.slice(page.indexOf('onDestroy(() => {')), /clearTimeout\(resumeTimer\);/);
+});
+
+test('the press that closes the stream menu is not the game’s', () => {
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  const closeMenu = page.slice(page.indexOf('function closeMenu()'), page.indexOf('function disconnect()'));
+  assert.match(closeMenu, /menuPress = connectedPads > 0;/);
+  const loop = page.slice(page.indexOf('function loop('));
+  // Let go for the game until every button is up, on frames and between them (see above).
+  assert.match(
+    loop,
+    /if \(menuPress\) menuPress = pads\.some\(\(p\) => p\?\.buttons\.some\(\(button\) => button\.pressed\)\);\s*if \(phase === 'stream'\) stream\.pollPads\(pads, now, paused \|\| menuPress\);/,
+  );
+});
