@@ -303,10 +303,18 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
         certificate: Some(identity.der.clone()),
         ..f.connection(true)
     };
+    let moonlight = |path: &'static str| send(&f, true, &friends, "GET", path, None, vec![]);
+    let pair_status = async || {
+        let info = moonlight("/serverinfo").await.text();
+        assert!(info.contains("<PairStatus>"), "{info}");
+        info.contains("<PairStatus>1</PairStatus>")
+    };
     assert_eq!(
         api(&f, &friends, "GET", "/session").await.status,
         StatusCode::OK
     );
+    assert!(moonlight("/applist").await.text().contains("<App>"));
+    assert!(pair_status().await);
 
     // Its time ends: nothing answers it any more, and the sweep removes it.
     {
@@ -326,6 +334,14 @@ async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_the
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
         assert_eq!(refused.json()["error"]["code"], "not_paired", "{path}");
     }
+    for path in ["/applist", "/appasset?appid=1"] {
+        let refused = moonlight(path).await.text();
+        assert!(
+            refused.contains("status_code=\"401\"") && !refused.contains("<App>"),
+            "{path}: {refused}"
+        );
+    }
+    assert!(!pair_status().await);
     butterpollo_stream::invites::sweep(&f.host);
     assert!(saved(&f, "Friend").is_none());
     let saved = butterpollo_session::state::PairedState::load(&f.host.paired_path).unwrap();

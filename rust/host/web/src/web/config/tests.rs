@@ -148,6 +148,36 @@ fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming
 }
 
 #[test]
+fn metadata_does_not_count_the_consoles_own_stream_page_as_a_paired_device() {
+    let fixture = Fixture::new();
+    let paired = || {
+        metadata(
+            &fixture.host,
+            || Ok(hybrid_gpus()),
+            || Ok(integrated_display()),
+        )
+        .unwrap()["paired_devices"]
+            .clone()
+    };
+    let console = butterpollo_session::state::Client::console_over_webrtc(
+        "Console (owner)".into(),
+        "owner",
+        &"0a".repeat(16),
+        &"0b".repeat(32),
+    );
+    let add = |client| fixture.host.paired.write().unwrap().clients.push(client);
+    add(console);
+    // The next device is still the first: it gets everything, so the page offers no choice.
+    assert_eq!(
+        fixture.host.paired.read().unwrap().new_device_permission(),
+        butterpollo_session::state::FIRST_DEVICE_PERMISSION
+    );
+    assert_eq!(paired(), 0);
+    fixture.client(u32::MAX);
+    assert_eq!(paired(), 1);
+}
+
+#[test]
 fn metadata_refreshes_dynamic_fields_without_hardware_enumeration_while_streaming() {
     let fixture = Fixture::new();
     let initial = metadata(

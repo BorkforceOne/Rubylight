@@ -311,6 +311,7 @@ keys = [
   "dvr_quota_gb",
   "dvr_directory",
   "adapter_pnp_id",
+  "capture_gpu_priority",
   "capture_window",
   "capture_window_frame",
   "capture_window_closed",
@@ -2547,7 +2548,7 @@ override_allowed = true
 category = "video"
 group = "Frame pacing"
 label = "Static screen refresh rate"
-description = "An unchanged screen normally repeats at the client's stream rate. With VRR, idle Desktop sessions repeat at up to 48 fps and idle games at up to 20 fps."
+description = "An unchanged screen repeats at the client's stream rate, Desktop at about 30 fps after 5 seconds. With VRR, idle Desktop repeats at up to 48 fps and idle games at up to 20 fps."
 details = "Leave empty or set 0 for automatic refresh. On VRR, Desktop waits a quarter second before increasing the repeat rate from 20 to 48 fps. The stream rate always sets the upper limit. Lower rates save bandwidth. High repeat rates can delay new frames."
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "fps" }
 doc_default = "Automatic"
@@ -2756,6 +2757,19 @@ description = "Windows device ID to pick between two identical GPUs. Leave empty
 part_of = "adapter_name"
 control = { kind = "text", placeholder = "PCI\\VEN_1002&DEV_744C&...", mono = true }
 doc_summary = "Windows device instance ID for picking between identical GPUs; takes precedence over Graphics card name."
+
+[[setting]]
+key = "capture_gpu_priority"
+part = "video_encoders"
+type = "bool"
+default = true
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "High GPU priority for capture"
+description = "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed."
+details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate."
+control = { kind = "toggle" }
 
 [[setting]]
 key = "encoder_focus"
