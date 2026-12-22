@@ -250,7 +250,7 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 332px);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, var(--setting-control, 332px));
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
@@ -258,7 +258,7 @@
   }
   .compact .layout {
     padding-block: var(--space-4);
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, var(--setting-control-compact, 36%));
   }
   /* A switch needs no column of its own, so its words get the room. */
   .switch-row .layout { grid-template-columns: minmax(0, 1fr) auto; }

@@ -10,6 +10,7 @@
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
   import SettingRow from '../components/settings/SettingRow.svelte';
+  import LanguageRow from '../components/settings/LanguageRow.svelte';
   import DisclosureMeta from '../components/settings/DisclosureMeta.svelte';
   import Essentials from '../components/settings/Essentials.svelte';
   import SettingsContentsTrack from '../components/settings/SettingsContentsTrack.svelte';
@@ -509,6 +510,7 @@
 {#snippet row(setting: Setting, inactive: boolean, compact = false)}
   {@const model = page.buildRowModel(setting, defaults, edits, config, changes, invalid, values, { edit, reset, setInvalid })}
   {@const part = model.part}
+  {#if setting.key === 'locale'}<LanguageRow />{/if}
   <SettingRow
     {setting}
     {compact}

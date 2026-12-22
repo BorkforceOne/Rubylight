@@ -22,4 +22,4 @@ Prefer measured defaults, merge related switches and hide irrelevant ones. Expla
 
 ## Both
 
-Preview `python3 tools/i18n.py apply <spec.json> --dry-run`, then apply across all affected locales including TV overrides and desktop JSONL. Run `python3 tools/i18n.py check`, verify generators with `--check` and run the applicable build tiers.
+Preview `python3 tools/i18n.py apply <spec.json> --dry-run`, then apply across all affected locales including TV overrides and desktop JSONL. Run `python3 tools/i18n.py check`, verify generators with `--check` and run the applicable build tiers. The web console finds its English texts by itself; its translations are in [rust/web/i18n/](../../../rust/web/i18n/README.md).

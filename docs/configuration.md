@@ -1214,7 +1214,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | **Name and language: PC name** | `sunshine_name` | empty | Name your devices see. Leave empty to use the Windows computer name. |
-| Name and language: Couch menu language | `locale` | `en` (English) | Language of the couch menu you open during a stream. This console is in English only. |
+| Name and language: Couch menu language | `locale` | `en` (English) | Language of the couch menu you open during a stream. |
 | Updates: Automatic updates | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
 | Updates: Update check frequency | `update_check_interval` | `3600` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |
