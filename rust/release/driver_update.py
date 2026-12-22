@@ -416,7 +416,8 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
-def host_log(profile=PROFILE):
+def host_log(profile=None):
+    profile = profile or PROFILE
     logs = sorted((profile / 'logs').glob('butterpollo.log*'), key=lambda path: path.stat().st_mtime)
     return '\n'.join(path.read_text(encoding='utf-8', errors='replace') for path in logs)
 
