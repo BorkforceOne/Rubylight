@@ -269,8 +269,7 @@
   }
   .reset:hover { color: var(--ink); }
   /* A link's 44 px target already leaves air around it. */
-  .layout:has(> .meta .link) { row-gap: 0; }
-  .layout:has(> .meta .link):not(:has(> .drawing)) { padding-block-end: var(--space-1); }
+  .layout:has(> .meta .link):not(:has(> .drawing)) { padding-block-end: var(--space-2); }
   .layout.has-meta {
     grid-template-rows: auto 1fr;
     grid-template-areas:
@@ -369,6 +368,7 @@
   /* A full target. The line it stands in grows with it: two of them on two lines must not overlap. */
   .link {
     min-height: var(--control-height);
+    margin-block: calc(-1 * var(--space-1-5));
     min-width: var(--control-height);
     border: 0;
     padding: 0;

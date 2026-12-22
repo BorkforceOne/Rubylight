@@ -1147,7 +1147,7 @@
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  @container (min-width: 721px) {
+  @container (min-width: 560px) {
     .full-path-preview:not(.long),
     .full-value-preview:not(.long) {
       display: none;

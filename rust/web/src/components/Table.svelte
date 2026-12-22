@@ -123,6 +123,8 @@
       border: 0;
       text-align: start;
       white-space: normal;
+      /* "2400×1080 · 120 fps" breaks at the dot, not before the unit. */
+      text-wrap: balance;
     }
     .stack .table :global(td:not([data-label])) {
       grid-column: 1 / -1;
