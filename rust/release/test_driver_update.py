@@ -1,4 +1,4 @@
-import json, os, pathlib, re, subprocess, sys, tempfile, types, unittest
+import json, os, pathlib, re, subprocess, sys, tempfile, threading, types, unittest
 from unittest.mock import patch
 import yaml
 import driver_update as du
@@ -53,6 +53,32 @@ class Reading(unittest.TestCase):
         self.assertEqual(du.leftovers(before, after), ['services: ApolloService', 'tasks: t'])
 
 
+    def test_the_older_installer_is_a_pinned_one_and_versions_compare_by_release(self):
+        self.assertEqual(du.old_version('rubylight-setup-8.0.1.exe'), '8.0.1')
+        for name in ('rubylight-setup-8.0.0.exe', 'setup-8.0.1.exe', 'rubylight-setup-8.0.1-rc.39.exe'):
+            with self.assertRaises(ValueError, msg=name):
+                du.old_version(name)
+        for digest in du.OLD.values():
+            self.assertRegex(digest, r'^[0-9a-f]{64}$')
+        self.assertEqual(len(set(du.OLD.values())), len(du.OLD))
+        self.assertTrue(du.newer('8.0.3', '8.0.2'))
+        self.assertTrue(du.newer('8.0.3-rc.4', '8.0.2'))
+        self.assertTrue(du.newer('8.0.10', '8.0.9'))
+        self.assertFalse(du.newer('8.0.2', '8.0.2'))
+
+    def test_half_replaced_files_and_setups_work_folder_are_no_program_files(self):
+        half = r'assets\web\.butterpollo-new-77-1700000000000000000'
+        aside = '.butterpollo-old-77-1700000000000000001-0'
+        files = {'butterpollo.exe': '1', half: '2', aside: '3', r'.staging\transaction-1-2\previous\butterpollo.exe': '4',
+                 r'.staging\.butterpollo-new-1-2': '5', '.butterpollo-new-notes.txt': '6'}
+        self.assertEqual(sorted(du.program_files(files)), ['.butterpollo-new-notes.txt', 'butterpollo.exe'])
+        self.assertEqual(du.half_replaced(files), sorted([aside, half]))
+        # The names are the ones the program gives them.
+        source = (ROOT / 'rust/core/src/update_files.rs').read_text(encoding='utf-8')
+        for name in ('.butterpollo-new-', '.butterpollo-old-'):
+            self.assertIn(f'parent.join(format!("{name}{{id}}"))', source)
+
+
 class Report(unittest.TestCase):
     def test_an_error_fails_its_step_and_only_a_needed_step_stops_the_run(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), patch('builtins.print'), \
@@ -81,16 +107,75 @@ class Report(unittest.TestCase):
             self.assertIn('only a GitHub-hosted Windows runner', done.stderr)
 
 
-class Needed(unittest.TestCase):
-    def jobs(self, update='success', fresh='success'):
-        return [{'name': 'windows', 'conclusion': 'success'}, {'name': 'driver-update / find', 'conclusion': 'success'},
-                {'name': 'driver-update / update', 'conclusion': update}, {'name': 'driver-update / fresh', 'conclusion': fresh}]
+class CutOff(unittest.TestCase):
+    """cut_off() against a setup, a taskkill and a service that only move files about."""
 
-    def test_only_both_parts_passing_count_as_tested(self):
+    def rows(self, restored=True):
+        with tempfile.TemporaryDirectory() as folder, patch('builtins.print'), patch('traceback.print_exc'):
+            root = pathlib.Path(folder)
+            install, profile, killed = root / 'Rubylight', root / 'config', threading.Event()
+            profile.mkdir()
+            old = {f'file{number}.dll': f'old {number}' for number in range(5)}
+            install.mkdir()
+            for name, text in old.items():
+                (install / name).write_text(text)
+            record = lambda phase, **more: (profile / 'update-result.json').write_text(json.dumps({'phase': phase, **more}))
+
+            def as_system(command):
+                (install / '.staging').mkdir()
+                (install / '.staging' / 'file0.dll').write_text('old 0')
+                record('installing', backup='there')
+                for number in range(5):
+                    if killed.wait(.1):
+                        (install / f'.butterpollo-new-7-{number}').write_text('hal')
+                        return 1
+                    (install / 'next').write_text(f'new {number}')
+                    os.replace(install / 'next', install / f'file{number}.dll')
+                killed.wait(5)
+                return 1
+
+            def run(command, **options):
+                self.assertEqual(command[-1], 'setup.exe')
+                killed.set()
+
+            def start_service(script):
+                self.assertIn('Start-Service', script)
+                for name, text in old.items():
+                    if restored or name != 'file0.dll':
+                        (install / name).write_text(text)
+                record('rolled_back', error='it did not finish')
+
+            report = du.Report(root / 'evidence')
+            test = types.SimpleNamespace(check=report.check, logs=set, new_logs=lambda label, before: '',
+                                         setup=root / 'setup.exe')
+            with patch.multiple(du, INSTALL=install, PROFILE=profile, as_system=as_system, run=run, powershell=start_service,
+                                service=lambda: 'Stopped', host_version=lambda: '8.0.1', devices=dict):
+                du.cut_off(test, '8.0.1', {})
+            return {name: passed for name, passed, _ in report.rows}
+
+    def test_it_ends_setup_midway_and_expects_every_old_file_back(self):
+        rows = self.rows()
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(rows.values()), rows)
+        rows = self.rows(restored=False)
+        self.assertEqual([name for name, passed in rows.items() if not passed],
+                         ["Cut off: every program file is 8.0.1's again"])
+
+
+class Needed(unittest.TestCase):
+    def jobs(self, conclusion='success', **parts):
+        ended = {part: parts.get('fresh', conclusion) if part == 'fresh' else conclusion for part in du.PARTS}
+        return [{'name': 'windows', 'conclusion': 'success'}, {'name': 'driver-update / find', 'conclusion': 'success'},
+                *({'name': f'driver-update / {part}', 'conclusion': end} for part, end in sorted(ended.items()))]
+
+    def test_only_every_part_passing_counts_as_tested(self):
         self.assertTrue(du.tested(self.jobs()))
         self.assertFalse(du.tested(self.jobs(fresh='failure')))
-        self.assertFalse(du.tested(self.jobs(update='skipped', fresh='skipped')))
+        self.assertFalse(du.tested(self.jobs('skipped')))
+        self.assertFalse(du.tested(self.jobs()[:-1]), 'one part did not run at all')
         self.assertFalse(du.tested(self.jobs()[:2]))
+        # As runs were before it updated from more than one version.
+        self.assertFalse(du.tested([{'name': f'driver-update / {part}', 'conclusion': 'success'} for part in ('update', 'fresh')]))
 
     def answer(self, runs, jobs, changed, code=0):
         def run(command, **options):
@@ -111,21 +196,62 @@ class Needed(unittest.TestCase):
     def test_a_push_compares_with_the_last_commit_that_passed(self):
         # The newest run skipped the test: changes since the older one that ran it still count.
         runs = [{'id': 2, 'sha': 'ccc'}, {'id': 1, 'sha': 'bbb'}]
-        jobs = {2: self.jobs('skipped', 'skipped'), 1: self.jobs()}
+        jobs = {2: self.jobs('skipped'), 1: self.jobs()}
         self.assertEqual(self.answer(runs, jobs, ['docs/x.md', 'rust/web/src/a.ts']), 'needed=false')
         self.assertEqual(self.answer(runs, jobs, ['docs/x.md', 'rust/setup/src/main.rs']), 'needed=true')
         self.assertEqual(self.answer(runs, jobs, [], code=128), 'needed=true', 'a base git does not have')
         self.assertEqual(self.answer([], {}, []), 'needed=true')
 
+    def gate(self, runs, jobs, changed):
+        def run(command, **options):
+            text = ' '.join(command)
+            if command[:2] == ['git', 'rev-parse']:
+                return types.SimpleNamespace(returncode=0, stdout='aaa\n')
+            if command[0] == 'git':
+                files = changed[command[-2]]
+                return types.SimpleNamespace(returncode=128 if files is None else 0, stdout='\n'.join(files or []))
+            if '/workflows/' in text:
+                rows = [found for found in runs if 'head_sha=aaa' not in text or found['sha'] == 'aaa']
+            else:
+                rows = jobs[int(re.search(r'runs/(\d+)/jobs', text)[1])]
+            return types.SimpleNamespace(returncode=0, stdout='\n'.join(map(json.dumps, rows)))
+
+        with patch.object(du, 'run', run), patch('builtins.print'):
+            return du.passed('aaa')
+
+    def test_a_release_needs_every_part_for_the_same_setup_service_and_drivers(self):
+        this, before = {'id': 2, 'sha': 'aaa'}, {'id': 1, 'sha': 'bbb'}
+        none = {'aaa': [], 'bbb': ['docs/x.md']}
+        self.assertEqual(self.gate([this], {2: self.jobs()}, none), 0)
+        self.assertEqual(self.gate([this], {2: self.jobs('skipped')}, none), 1)
+        self.assertEqual(self.gate([], {}, none), 1)
+        # An earlier commit counts while nothing it covers changed since.
+        both = {2: self.jobs('skipped'), 1: self.jobs()}
+        self.assertEqual(self.gate([this, before], both, none), 0)
+        self.assertEqual(self.gate([this, before], both, {'bbb': ['rust/service/src/main.rs']}), 1)
+        self.assertEqual(self.gate([this, before], both, {'bbb': None}), 1, 'a commit git does not have')
+
     def test_the_watched_files_exist_and_hold_everything_setup_compiles_in(self):
         for path in du.WATCHED:
             self.assertTrue((ROOT / path).exists(), path)
-        main = ROOT / 'rust/setup/src/main.rs'
-        shared = re.findall(r'#\[path = "([^"]+)"\]', main.read_text(encoding='utf-8'))
-        self.assertGreater(len(shared), 5)
+        shared = []
+        for folder in ('rust/setup/src', 'rust/service/src'):
+            for source in (ROOT / folder).rglob('*.rs'):
+                shared += [(source.parent / path).resolve().relative_to(ROOT.resolve()).as_posix() for path in
+                           re.findall(r'#\[path = "([^"]+)"\]', source.read_text(encoding='utf-8'))]
+        self.assertGreater(len(shared), 10)
         for path in shared:
-            path = (main.parent / path).resolve().relative_to(ROOT.resolve()).as_posix()
             self.assertEqual(du.watched([path]), [path])
+
+    def test_a_change_to_a_watched_file_builds_the_package_it_is_tested_with(self):
+        # Without the package Rubylight Windows skips the build, and this test with it.
+        detect = next(step['run'] for step in workflow('.github/workflows/rust-windows.yml')['jobs']['changes']['steps']
+                      if step.get('id') == 'detect')
+        globs = re.findall(r"^    '([^']+)',$", detect.split('PACKAGE_GLOBS = (')[1].split('\n)')[0], re.M)
+        self.assertGreater(len(globs), 10)
+        for path in du.WATCHED:
+            covered = any(path.startswith(glob[:-2]) if glob.endswith('/**') else path == glob for glob in globs)
+            self.assertTrue(covered, path)
 
 
 class Workflows(unittest.TestCase):
@@ -144,14 +270,37 @@ class Workflows(unittest.TestCase):
         self.assertEqual(call['uses'], f'./{WORKFLOW}')
         self.assertNotIn('secrets', call)
 
-    def test_it_updates_the_pinned_release_on_a_windows_the_display_driver_supports(self):
+    def test_it_updates_every_pinned_release_on_a_windows_the_display_driver_supports(self):
         job = workflow(WORKFLOW)['jobs']['test']
         self.assertEqual(job['runs-on'], 'windows-2025')
-        self.assertEqual(job['strategy']['matrix']['part'], ['update', 'fresh'])
+        self.assertFalse(job['strategy']['fail-fast'])
+        parts = {part['part']: part.get('old') for part in job['strategy']['matrix']['include']}
+        self.assertEqual(parts, {'fresh': None, **{f'update from {old}': old for old in du.OLD}})
+        self.assertEqual(parts.keys(), du.PARTS)
         self.assertEqual(job['name'], '${{ matrix.part }}', 'tested() reads these names')
         runs = '\n'.join(step.get('run', '') for step in job['steps'])
-        self.assertIn(f'gh release download v{du.OLD_VERSION} ', runs)
-        self.assertRegex(du.OLD_SHA256, r'^[0-9a-f]{64}$')
+        self.assertIn('gh release download v${{ matrix.old }} ', runs)
+        self.assertIn('--old old/rubylight-setup-${{ matrix.old }}.exe', runs)
+
+    def test_a_run_whose_parts_were_skipped_does_not_end_green(self):
+        job = workflow(WORKFLOW)['jobs']['result']
+        self.assertEqual((job['needs'], job['if']), (['find', 'test'], 'always()'))
+        [step] = job['steps']
+        for find, needed, test, code in (
+                ('success', 'true', 'success', 0),
+                ('success', 'false', 'skipped', 0),
+                ('success', 'true', 'skipped', 1),
+                ('success', 'true', 'cancelled', 1),
+                ('success', 'true', 'failure', 1),
+                ('success', '', 'skipped', 1),
+                ('failure', '', 'skipped', 1),
+                ('cancelled', '', 'skipped', 1)):
+            with self.subTest(find=find, needed=needed, test=test):
+                if os.name == 'nt':
+                    self.skipTest('a shell step for Ubuntu')
+                done = subprocess.run(['bash', '-e', '-c', step['run']], capture_output=True, text=True,
+                                      env={**os.environ, 'FIND': find, 'NEEDED': needed, 'TEST': test})
+                self.assertEqual(done.returncode, code, done.stdout)
 
     def test_the_probe_is_built_for_it_and_never_shipped(self):
         steps = workflow('.github/workflows/rust-windows.yml')['jobs']['windows']['steps']

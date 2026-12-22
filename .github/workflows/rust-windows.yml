@@ -78,6 +78,23 @@ jobs:
               '.github/actions/setup-windows-rust/**',
               '.github/workflows/rust-windows.yml',
               '.github/workflows/driver-update.yml',
+              # What else the driver update test covers (WATCHED in rust/release/driver_update.py).
+              'rust/windows/io/src/input.rs',
+              'rust/windows/io/src/input/**',
+              'rust/windows/io/src/service.rs',
+              'rust/windows/io/src/net_adapter.rs',
+              'rust/windows/io/src/wmi.rs',
+              'rust/windows/pnp/**',
+              'rust/host/stream/src/updater.rs',
+              'rust/host/stream/src/updater/**',
+              'rust/core/src/update_files.rs',
+              'rust/core/src/update_recovery.rs',
+              'rust/core/src/state/file.rs',
+              'rust/core/session/src/acl.rs',
+              'rust/core/session/src/host_service.rs',
+              'rust/core/session/src/version.rs',
+              'rust/core/media-policy/src/encoder_gpu.rs',
+              'rust/probes/src/installed_driver_probe.rs',
               'Cargo.toml',
               'Cargo.lock',
               'rust-toolchain.toml',
@@ -683,7 +700,7 @@ jobs:
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
-  # Updates the published 8.0.1 to this build with both drivers, on machines thrown away afterwards.
+  # Updates published releases to this build with both drivers, on machines thrown away afterwards.
   # On a push it runs when setup, the service or a driver changed since the branch last passed it.
   driver-update:
     needs: windows

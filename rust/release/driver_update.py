@@ -1,24 +1,31 @@
-"""Proves the update from the published 8.0.1 with its drivers, on a GitHub runner.
+"""Proves the update from published releases with their drivers, and the removal, on a GitHub runner.
 
-usage: driver_update.py update --candidate DIR --old rubylight-setup-8.0.1.exe [--signed]
+usage: driver_update.py update --candidate DIR --old rubylight-setup-<version>.exe [--signed]
        driver_update.py fresh --candidate DIR [--signed]
        driver_update.py needed
+       driver_update.py passed COMMIT
 
 It installs drivers, certificates and an account, so it refuses to run anywhere but on a
 GitHub-hosted runner, which is thrown away afterwards. `--candidate` holds what the windows job
 of rust-windows.yml uploads: butterpollo-setup-<version>.exe, butterpollo-rust-release.zip and
 installed_driver_probe.exe. Those drivers are unsigned; setup signs them on the PC, as it does for
 every unsigned build. With `--signed` it holds a release's setup and zip instead: their signatures
-must be valid, the drivers must keep the publisher 8.0.1's have, and nothing is signed on the PC.
+must be valid, the drivers must keep the publisher the older ones have, and nothing is signed on
+the PC.
 
-update: installs 8.0.1 quietly, saves settings, a pairing and a gamepad choice, then runs the
-    candidate's setup as the host does for an update from the console (as SYSTEM, `--quiet
-    --update --install-dir`). Reads input back through the drivers, ends the gamepad driver's
-    process while its devices are in use, removes both devices for `--repair-drivers`, repairs and
-    uninstalls, keeping the settings.
+update: installs one of the published versions in OLD quietly, saves settings, a pairing and a
+    gamepad choice, then runs the candidate's setup as the host does for an update from the console
+    (as SYSTEM, `--quiet --update --install-dir`). The first time it is ended while it replaces
+    files, as by a power cut, and the service must bring the old version back. Reads input back
+    through the drivers, ends the gamepad driver's process while its devices are in use, removes
+    both devices for `--repair-drivers`, repairs, and uninstalls, keeping the settings. Last, it
+    goes back: the old installer refuses while the newer version is there and installs after it.
 fresh: runs the portable package as a standard user and as an administrator, installs the
-    candidate on a PC that never had Rubylight, and uninstalls it with everything it brought.
+    candidate on a PC that never had Rubylight, sets the sign-in with `--creds`, and uninstalls it
+    with everything it brought.
 needed: whether a push has to run this (see WATCHED), for the workflow.
+passed: before a release, on any PC with gh: ends with 0 only if every part passed for this commit,
+    or for an earlier one since which nothing in WATCHED changed.
 
 What a runner cannot show, and this never claims:
 - A graphics card. There is none, so one registry entry stands in for setup's check and nothing
@@ -28,6 +35,9 @@ What a runner cannot show, and this never claims:
 - Windows 10 and 11 themselves. The runner is Windows Server 2025, the same build as Windows 11
   24H2, without Smart App Control.
 - Setup's windows: every run is quiet, so what a person sees and answers is not covered.
+- XInput. The runner's Windows has no driver for it, so the controller is read as raw input.
+- The console's own download of an update: setup is started as the host starts it, not by it.
+- A real power cut. Setup is killed and the service started again; Windows itself does not restart.
 
 INSTALLED_CHECKS run each time an installation should be whole: after installing, updating and
 repairing. A further check of an installed Rubylight is one more function there.
@@ -36,8 +46,15 @@ import argparse, contextlib, ctypes, hashlib, json, os, pathlib, queue, re, secr
 import threading, time, traceback, urllib.request, zipfile
 from datetime import datetime, timedelta, timezone
 
-OLD_VERSION = '8.0.1'
-OLD_SHA256 = '09c4ceee9674f5e9b90dae6b750123176e6fbe7849374fdaa0d28323205e8ae2'
+# The published installers it updates from: the last of the series before, and those of this one.
+# A release joins once it is published; driver-update.yml has one part for each.
+OLD = {
+    '7.9.7': '28c9caa956628375a851762c40f0ed5cde48ef7d144e7b3649814fb6fbae8347',
+    '8.0.1': '09c4ceee9674f5e9b90dae6b750123176e6fbe7849374fdaa0d28323205e8ae2',
+    '8.0.2': '99db38b053fa5397909fd07442f2f6e34cabfffeeec74eb2b3986ed068c6f503',
+}
+# The workflow's jobs. All of them have to pass.
+PARTS = {'fresh', *(f'update from {old}' for old in OLD)}
 PROFILE = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Butterpollo' / 'config'
 INSTALL = pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Rubylight'
 SERVICE = 'ApolloService'
@@ -59,7 +76,9 @@ EXPECTED_SETUP_LOG = (
 WATCHED = (
     'rust/setup/', 'rust/service/', 'rust/service.ps1', 'rust/drivers/', 'rust/windows/io/src/input.rs',
     'rust/windows/io/src/input/', 'rust/windows/pnp/', 'rust/host/stream/src/updater.rs',
-    # Compiled into setup by #[path].
+    'rust/host/stream/src/updater/', 'rust/windows/io/src/service.rs',
+    # Compiled into setup or the service by #[path].
+    'rust/core/src/update_recovery.rs', 'rust/core/src/state/file.rs',
     'rust/core/session/src/acl.rs', 'rust/core/session/src/host_service.rs', 'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs', 'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/windows/io/src/net_adapter.rs', 'rust/windows/io/src/wmi.rs',
@@ -138,9 +157,38 @@ def watched(paths):
 
 
 def tested(jobs):
-    """Whether a run's jobs include this test, passed: every leg of it."""
-    legs = [job for job in jobs if re.search(r'\bdriver-update / (update|fresh)\b', job['name'])]
-    return len(legs) == 2 and all(job['conclusion'] == 'success' for job in legs)
+    """Whether a run's jobs include this test, passed: every part of it."""
+    ended = {job['name'].split('driver-update / ', 1)[1]: job['conclusion'] for job in jobs
+             if 'driver-update / ' in job['name']}
+    return all(ended.get(part) == 'success' for part in PARTS)
+
+
+def old_version(name):
+    """The version of a published installer, from its name; one this test does not know is an error."""
+    found = re.fullmatch(r'rubylight-setup-(\d+\.\d+\.\d+)\.exe', name)
+    if not found or found[1] not in OLD:
+        raise ValueError(f'{name} is none of the installers of {", ".join(OLD)}')
+    return found[1]
+
+
+def newer(version_text, than):
+    """Whether a version is above a published one. A pre-release counts as its release: `than` is never one."""
+    return version(version_text.split('-')[0]) > version(than)
+
+
+# What a replaced package file is called while it is written, and the old one when it could not go at once.
+HALF_REPLACED = re.compile(r'\.butterpollo-(new|old)-[\d-]+$')
+
+
+def program_files(files):
+    """An installation's files, from tree(), without setup's work folder and half replaced ones."""
+    return {name: digest for name, digest in files.items()
+            if not name.replace('\\', '/').startswith('.staging/') and not HALF_REPLACED.search(name)}
+
+
+def half_replaced(files):
+    return sorted(name for name in files if HALF_REPLACED.search(name)
+                  and not name.replace('\\', '/').startswith('.staging/'))
 
 
 # The report.
@@ -355,7 +403,8 @@ def utc():
 
 
 def snapshot():
-    """Everything an installation can leave on a PC, by kind."""
+    """What an installation can leave on a PC, by kind. Of the registry and the disk only the places where
+    installers put a key or a folder of their own: a new one there counts, a change deeper inside one does not."""
     return json.loads(powershell(r'''
         $keys = 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
         $layers = 'HKLM:\SOFTWARE\Khronos\Vulkan\ImplicitLayers', 'HKLM:\SOFTWARE\WOW6432Node\Khronos\Vulkan\ImplicitLayers'
@@ -498,23 +547,30 @@ class Test:
         self.driver_versions = {name: inf_version((self.package / inf).read_bytes()) for name, inf in INFS.items()}
         self.setup_logs = 0
 
-    def run_setup(self, label, start, clean=True, ok=(0,)):
-        """Runs setup through `start`, which returns its exit code, and reads the log it wrote."""
+    def logs(self):
+        """The logs setup keeps, with when each was written."""
         folders = {pathlib.Path(tempfile.gettempdir()), pathlib.Path(r'C:\Windows\Temp'), pathlib.Path(r'C:\Windows\SystemTemp')}
         # A driver repair writes to the profile instead, over its last log.
         repair = PROFILE / 'logs' / 'driver-repair.log'
-        logs = lambda: {(path, path.stat().st_mtime_ns) for path in
-                        [path for folder in folders for path in folder.glob('butterpollo-setup-*.log')]
-                        + [repair] * repair.is_file()}
-        before, started = logs(), time.monotonic()
-        code = start()
-        took = time.monotonic() - started
+        return {(path, path.stat().st_mtime_ns) for path in
+                [path for folder in folders for path in folder.glob('butterpollo-setup-*.log')]
+                + [repair] * repair.is_file()}
+
+    def new_logs(self, label, before):
+        """Keeps the logs written since `before` and returns their text."""
         texts = []
-        for path, _ in sorted(logs() - before):
+        for path, _ in sorted(self.logs() - before):
             self.setup_logs += 1
             texts.append(path.read_text(encoding='utf-8', errors='replace'))
             shutil.copy2(path, self.report.folder / f'setup-{self.setup_logs:02}-{re.sub(r"[^a-z0-9]+", "-", label.lower())}.log')
-        text = '\n'.join(texts)
+        return '\n'.join(texts)
+
+    def run_setup(self, label, start, clean=True, ok=(0,)):
+        """Runs setup through `start`, which returns its exit code, and reads the log it wrote."""
+        before, started = self.logs(), time.monotonic()
+        code = start()
+        took = time.monotonic() - started
+        text = self.new_logs(label, before)
         detail = f'exit code {code}, {took:.0f} s'
         if code == 3010:
             detail += '; a restart is demanded: ' + ' / '.join(restart_reasons(text)[:12])
@@ -536,7 +592,9 @@ class Test:
     def input(self, label, *options):
         """Reads the input of all four virtual devices back, as another program."""
         if not self.probe:
-            print(f'::warning::{label}: NOT TESTED, there is no installed_driver_probe.exe for it')
+            # Never a quiet gap: a run without it has not shown that controllers work.
+            self.check(f'{label}: controller, keyboard, mouse and touchpad arrive', False,
+                       'not tested, there is no installed_driver_probe.exe beside the candidate')
             return
         # Without these two files Windows itself has no XInput for a HID controller.
         xinput = all(map(os.path.isfile, (r'C:\Windows\INF\xinputhid.inf', r'C:\Windows\System32\xinput1_4.dll')))
@@ -591,7 +649,7 @@ def host_answers(test, label):
 
 
 def files_are_the_candidates(test, label):
-    # The version alone would not tell: a candidate keeps 8.0.1 until the release.
+    # The version alone would not tell: a candidate keeps the published one's until the release.
     names = ['butterpollo.exe', 'butterpollo-service.exe', 'butterpollo-setup.exe', *INFS.values()]
     other = [name for name in names if sha256(INSTALL / name) != sha256(test.package / name)]
     test.check(f"{label}: the installed files are the candidate's", not other, other)
@@ -634,49 +692,128 @@ def stand_in_graphics_card():
             raise RuntimeError(f'reg add ended with {code}')
 
 
-def update(test, old):
+class Saved:
+    """What a person saved through the console, and whether it is all still there."""
+
+    def __init__(self, test, old):
+        self.check, self.user, self.password = test.check, 'test', secrets.token_urlsafe(16)
+        # Without a sunshine.conf these versions save in a portable copy's profile; fresh() judges the candidate.
+        said = run([str(INSTALL / 'butterpollo.exe'), '--creds', self.user, self.password], cwd=INSTALL).stdout.strip()
+        # The first account, as a person creates it in the browser.
+        console = Console(self.user, self.password, create=str(PROFILE).lower() not in said.lower())
+        self.device = Device(test.report.folder.parent)
+        console.post('/api/config', SETTINGS)
+        self.device.pair(console, 'Update test phone')
+        [paired] = [c for c in console.devices().values() if c['name'] == 'Update test phone']
+        console.post('/api/clients/update', {'uuid': paired['uuid'], 'perm': 0x071f1f00})
+        self.paired = console.devices()[paired['uuid']]
+        self.check('the paired device reads the app list', self.device.reads_apps())
+        console.post('/api/apps', {'name': 'Update test app', 'cmd': r'C:\Windows\System32\notepad.exe', 'index': -1})
+        self.apps = self.listed(console)
+        self.check('the app of its own is listed', 'Update test app' in dict(self.apps), self.apps)
+        self.identity = tree(PROFILE / 'credentials')
+        config = console.get('/api/config')
+        self.check(f'{old} took the settings', all(str(config.get(k)) == v for k, v in SETTINGS.items()),
+                   {k: config.get(k) for k in SETTINGS})
+
+    @staticmethod
+    def listed(console):
+        return [(app.get('name'), app.get('cmd')) for app in console.get('/api/apps')['apps']]
+
+    def kept(self, label):
+        """Signs in with the same password and compares."""
+        console = Console(self.user, self.password)
+        config = console.get('/api/config')
+        self.check(f'{label}: the settings are kept', all(str(config.get(k)) == v for k, v in SETTINGS.items()),
+                   {k: config.get(k) for k in SETTINGS})
+        kept = console.devices().get(self.paired['uuid'], {})
+        self.check(f'{label}: the pairing and its permissions are kept',
+                   all(kept.get(k) == self.paired[k] for k in ('name', 'perm')), kept or 'gone')
+        self.check(f'{label}: the paired device still reads the app list', self.device.reads_apps())
+        apps = self.listed(console)
+        self.check(f'{label}: the apps are kept', apps == self.apps, f'{self.apps} to {apps}')
+        now = tree(PROFILE / 'credentials')
+        self.check(f"{label}: the host's own certificate and key are kept", {'cacert.pem', 'cakey.pem'} <= self.identity.keys()
+                   and all(now.get(name) == self.identity[name] for name in ('cacert.pem', 'cakey.pem')), sorted(now))
+
+
+def cut_off(test, old, drivers):
+    """Ends setup while it replaces the files, as a power cut would, and starts the service, as Windows does then."""
+    check, record_file = test.check, PROFILE / 'update-result.json'
+    files, logs = program_files(tree(INSTALL)), test.logs()
+    written = lambda: {path: (path.stat().st_mtime_ns, path.stat().st_ino) for path in map(INSTALL.joinpath, files)
+                       if path.is_file()}
+    first, ended = written(), queue.Queue()
+
+    def record():
+        try:
+            return json.loads(record_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+
+    def replacing():
+        if not ended.empty():
+            raise RuntimeError(f'setup ended by itself: {ended.get()}')
+        # Only looked at, not opened: an open record could keep setup from writing it.
+        with contextlib.suppress(OSError):  # A file is being replaced at this moment.
+            return written() != first
+
+    def setup():
+        try:
+            ended.put(f"exit code {as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL])}")
+        except Exception as error:
+            ended.put(error)
+
+    threading.Thread(target=setup, daemon=True).start()
+    wait_until('setup to replace the first file', replacing, 300, .02)
+    run(['taskkill', '/f', '/t', '/im', test.setup.name])
+    print('setup was ended:', ended.get(timeout=60), flush=True)
+    test.new_logs('Cut off', logs)
+    now = tree(INSTALL)
+    changed = differences(files, program_files(now))
+    check('Cut off: it was in the middle', record().get('phase') == 'installing' and changed,
+          f'{record()}, {len(changed)} files of {len(files)} changed, half written: {half_replaced(now)}')
+    check('Cut off: the service was stopped for it', service() == 'Stopped', service())
+    powershell(f'Start-Service {SERVICE}')
+    found = wait_until('an answer from the host', host_version, 120)
+    check(f'Cut off: {old} answers again', found == old, found)
+    now = tree(INSTALL)
+    changed = differences(files, program_files(now))
+    check(f"Cut off: every program file is {old}'s again", not changed, changed)
+    check('Cut off: the record says what happened', record().get('phase') == 'rolled_back' and record().get('error'), record())
+    found = devices()
+    check('Cut off: both devices are as before', found == drivers, f'{drivers} to {found}')
+
+
+def update(test, old_setup):
     check, step = test.check, test.step
-    user, password = 'test', secrets.token_urlsafe(16)
+    old = old_version(old_setup.name)
     with step('Setup and its graphics card check', needed=True):
-        check(f'{OLD_VERSION} setup is the published file', sha256(old) == OLD_SHA256, sha256(old))
+        check(f'{old} setup is the published file', sha256(old_setup) == OLD[old], sha256(old_setup))
         stand_in_graphics_card()
-    with step(f'Install {OLD_VERSION}', needed=True):
+    with step(f'Install {old}', needed=True):
         # A restart it asks for on a fresh PC is no fault of the update.
-        test.run_setup(f'Install {OLD_VERSION}', lambda: run([str(old), '--quiet'], 420, ok=None).returncode,
+        test.run_setup(f'Install {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
                        clean=False, ok=(0, 3010))
-        check(f'{OLD_VERSION} answers', wait_until('8.0.1', host_version, 90) == OLD_VERSION, host_version())
+        check(f'{old} answers', wait_until(old, host_version, 90) == old, host_version())
         before = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
-        check(f'both {OLD_VERSION} devices are started', all(d['status'] == 'OK' for d in before.values()), before.values())
+        check(f'both {old} devices are started', all(d['status'] == 'OK' for d in before.values()), before.values())
         driver_signers(test.report.folder, 'old')
         old_publishers = publishers()
     with step('Settings, a pairing and a gamepad choice', needed=True):
-        # Where --creds saves on an installation without a sunshine.conf: said here, not judged.
-        fresh = not (PROFILE / 'sunshine.conf').is_file()
-        said = run([str(INSTALL / 'butterpollo.exe'), '--creds', user, password], cwd=INSTALL).stdout.strip()
-        print(f'::notice::--creds on {OLD_VERSION}, no sunshine.conf {fresh}: {said}')
-        # The first account, as a person creates it in the browser.
-        console = Console(user, password, create=str(PROFILE).lower() not in said.lower())
-        device = Device(test.report.folder.parent)
-        console.post('/api/config', SETTINGS)
-        device.pair(console, 'Update test phone')
-        [paired] = [c for c in console.devices().values() if c['name'] == 'Update test phone']
-        console.post('/api/clients/update', {'uuid': paired['uuid'], 'perm': 0x071f1f00})
-        paired = console.devices()[paired['uuid']]
-        check('the paired device reads the app list', device.reads_apps())
-        console.post('/api/apps', {'name': 'Update test app', 'cmd': r'C:\Windows\System32\notepad.exe', 'index': -1})
-        apps = [(app.get('name'), app.get('cmd')) for app in console.get('/api/apps')['apps']]
-        check('the app of its own is listed', 'Update test app' in dict(apps), apps)
-        identity = tree(PROFILE / 'credentials')
-        config = console.get('/api/config')
-        check(f'{OLD_VERSION} took the settings', all(str(config.get(k)) == v for k, v in SETTINGS.items()),
-              {k: config.get(k) for k in SETTINGS})
-        old_log = host_log()
+        saved = Saved(test, old)
+    with step('An update cut off in the middle'):
+        cut_off(test, old, before)
+        saved.kept('Cut off')
+    old_log = host_log()
     started = utc()
     with step('Update', needed=True):
         test.run_setup('Update', lambda: as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL]))
         record = json.loads((PROFILE / 'update-result.json').read_text(encoding='utf-8'))
         check('the update is recorded as installed', record.get('phase') == 'installed' and not record.get('error')
               and not record.get('warning'), record)
+        half = half_replaced(tree(INSTALL))
+        check('nothing half written is left of the update that was cut off', not half, half)
     test.installed('Update')
     with step('Both driver versions rose'):
         after = devices()
@@ -684,19 +821,9 @@ def update(test, old):
             old_version, new_version = before[name]['version'], after[name]['version']
             check(f'the {name} driver rose', version(new_version) > version(old_version), f'{old_version} to {new_version}')
         if test.signed:
-            check("both drivers keep 8.0.1's publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
-    with step('What 8.0.1 saved is kept'):
-        console = Console(user, password)
-        config = console.get('/api/config')
-        check('the settings are kept', all(str(config.get(k)) == v for k, v in SETTINGS.items()), {k: config.get(k) for k in SETTINGS})
-        kept = console.devices().get(paired['uuid'], {})
-        check('the pairing and its permissions are kept', all(kept.get(k) == paired[k] for k in ('name', 'perm')), kept or 'gone')
-        check('the paired device still reads the app list', device.reads_apps())
-        names = [(app.get('name'), app.get('cmd')) for app in console.get('/api/apps')['apps']]
-        check('the apps are kept', names == apps, f'{apps} to {names}')
-        now = tree(PROFILE / 'credentials')
-        check("the host's own certificate and key are kept", {'cacert.pem', 'cakey.pem'} <= identity.keys()
-              and all(now.get(name) == identity[name] for name in ('cacert.pem', 'cakey.pem')), sorted(now))
+            check(f"both drivers keep {old}'s publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
+    with step(f'What {old} saved is kept'):
+        saved.kept('Update')
         driver_signers(test.report.folder, 'updated')
     with step('A second run of setup changes nothing'):
         state = lambda: (snapshot(), tree(INSTALL), devices(), config_files())
@@ -721,9 +848,7 @@ def update(test, old):
         check('the second run leaves the program files', first[1] == second[1], differences(first[1], second[1]))
         check('the second run leaves the devices', first[2] == second[2], f'{first[2]} to {second[2]}')
         check('the second run leaves settings, apps and certificates', first[3] == second[3], differences(first[3], second[3]))
-        again = Console(user, password)
-        check('the second run leaves the pairing', again.devices().get(paired['uuid'], {}).get('perm') == paired['perm']
-              and device.reads_apps())
+        saved.kept('Second run')
         driver_signers(test.report.folder, 'second')
     with step('Input arrives'):
         test.input('After the update')
@@ -745,17 +870,40 @@ def update(test, old):
         known = [line.split(' ', 1)[1] for line in host_problems(old_log, expected=())]
         problems = host_problems(host_log(), started, known)
         check('nothing new in the host log since the update', not problems, problems[:12])
+    with step(f"{old}'s installer changes nothing while the newer version is there"):
+        if newer(test.version, old):
+            files = tree(INSTALL)
+            logs, code = test.logs(), run([str(old_setup), '--quiet'], 420, ok=None).returncode
+            text = test.new_logs('Refused', logs)
+            check('the older installer refuses', code not in (0, 3010) and 'is newer than this installer' in text,
+                  f"exit code {code}; {' / '.join(text.splitlines()[-4:])}")
+            check('the older installer leaves the program files', files == tree(INSTALL), differences(files, tree(INSTALL)))
+            check('the newer version still answers', host_version() == test.version, host_version())
+        else:
+            print(f'::notice::the candidate is still called {test.version}, so {old} is not older: its refusal is not tested')
     with step('Uninstall keeps settings and drivers'):
         entry = powershell(r"(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Butterpollo').QuietUninstallString").strip()
         test.run_setup('Uninstall', lambda: run(entry, 420, ok=None).returncode, clean=False)
-        # The running uninstaller cannot delete itself: Windows does at the next start.
-        left = [path.name for path in INSTALL.rglob('*')] if INSTALL.exists() else []
-        check('the program is gone', left in ([], ['uninstall.exe']), left)
+        # The running uninstaller cannot delete itself: a command it leaves behind does, two seconds later.
+        with contextlib.suppress(TimeoutError):
+            wait_until('the program folder to go', lambda: not INSTALL.exists(), 30)
+        left = [str(path.relative_to(INSTALL)) for path in INSTALL.rglob('*')] if INSTALL.exists() else []
+        check('the program folder is gone', not INSTALL.exists(), left[:20])
         check('the service is gone', not service(), service())
         check('no host answers', host_version() is None)
         text = (PROFILE / 'sunshine.conf').read_text(encoding='utf-8')
         check('the settings stay', all(re.search(rf'(?m)^{k}\s*=\s*{v}\s*$', text) for k, v in SETTINGS.items()))
         check('the drivers stay', devices().keys() == DEVICES.keys(), list(devices()))
+    with step(f'Back to {old}'):
+        test.run_setup(f'Back to {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
+                       clean=False, ok=(0, 3010))
+        found = wait_until('an answer from the host', host_version, 90)
+        check(f'Back: {old} answers', found == old, found)
+        found = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
+        for name in DEVICES:
+            check(f"Back: the {name} device runs with {old}'s driver", found[name]['status'] == 'OK'
+                  and found[name]['version'] == before[name]['version'], f"{found[name]}, before {before[name]['version']}")
+        saved.kept('Back')
 
 
 def portable(test, label, profile, start, stop):
@@ -801,6 +949,13 @@ def fresh(test):
     test.installed('Install')
     with step('Input arrives'):
         test.input('After a fresh installation')
+    with step('--creds sets the sign-in'):
+        # Before any setting is saved, as after forgetting what was typed in the browser.
+        password, saved = secrets.token_urlsafe(16), (PROFILE / 'sunshine.conf').is_file()
+        said = run([str(INSTALL / 'butterpollo.exe'), '--creds', 'test', password], cwd=INSTALL).stdout.strip()
+        check("--creds saves in the installed host's profile", str(PROFILE).lower() in said.lower(),
+              f'{said} (a sunshine.conf was there: {saved})')
+        check('the console takes the new sign-in', bool(Console('test', password).get('/api/config')))
     with step('The host log has no errors'):
         problems = host_problems(host_log(), levels=('ERROR',))
         check('no errors in the host log', not problems, problems[:12])
@@ -837,41 +992,69 @@ def collect(folder):
 
 # Which commit needs it.
 
-def needed():
-    """For the workflow: whether anything in WATCHED changed since the last commit of this branch that passed."""
-    repository, branch = os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_REF_NAME']
+def api(path, pick):
+    repository = os.environ.get('GITHUB_REPOSITORY', 'RamazanKara/Rubylight')
+    done = run(['gh', 'api', '-X', 'GET', f'repos/{repository}/{path}', '--jq', pick, '-F', 'per_page=100'])
+    return [json.loads(line) for line in done.stdout.splitlines() if line]
 
-    def api(path, pick):
-        done = run(['gh', 'api', '-X', 'GET', f'repos/{repository}/{path}', '--jq', pick, '-F', 'per_page=100'])
-        return [json.loads(line) for line in done.stdout.splitlines() if line]
 
-    runs = api(f'actions/workflows/rust-windows.yml/runs?branch={branch}&event=push&status=success',
+def changed_since(base, commit):
+    """The files in WATCHED that differ between two commits, None if git cannot say."""
+    changed = run(['git', 'diff', '--name-only', '--no-renames', base, commit], ok=None)
+    return None if changed.returncode else watched(changed.stdout.splitlines())
+
+
+def passing(query):
+    """The commits of Rubylight Windows' newest runs that passed this test."""
+    runs = api(f'actions/workflows/rust-windows.yml/runs?status=success&{query}',
                '.workflow_runs[] | {id, sha: .head_sha} | tojson')
-    base = None
     for found in runs[:20]:
         if tested(api(f"actions/runs/{found['id']}/jobs", '.jobs[] | {name, conclusion} | tojson')):
-            base = found['sha']
-            break
-    changed = base and run(['git', 'diff', '--name-only', '--no-renames', base, 'HEAD'], ok=None)
-    if not base or changed.returncode:
+            yield found['sha']
+
+
+def needed():
+    """For the workflow: whether anything in WATCHED changed since the last commit of this branch that passed."""
+    base = next(passing(f"event=push&branch={os.environ['GITHUB_REF_NAME']}"), None)
+    files = base and changed_since(base, 'HEAD')
+    if files is None:
         answer, why = True, 'no earlier commit of this branch passed it'
     else:
-        files = watched(changed.stdout.splitlines())
         answer, why = bool(files), f"{len(files)} setup, service or driver files changed since {base[:10]}: {', '.join(files[:8])}"
     print(f"::notice::driver update test {'runs' if answer else 'is skipped'}: {why}")
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
         out.write(f'needed={str(answer).lower()}\n')
 
 
+def passed(commit):
+    """Before a release: whether this commit's setup, service and drivers went through every part."""
+    commit = run(['git', 'rev-parse', '--verify', f'{commit}^{{commit}}']).stdout.strip()
+    for base in dict.fromkeys([*passing(f'head_sha={commit}'), *passing('')]):
+        files = changed_since(base, commit)
+        if files == []:
+            print(f'the driver update test passed for {base}' + ('' if base == commit else
+                  f', and no setup, service or driver file differs in {commit}'))
+            return 0
+        print(f"{base} passed, but {'git does not have it' if files is None else f'{len(files)} files differ: ' + ', '.join(files[:8])}")
+    print(f'NOT PASSED: no run has tested the setup, service and drivers of {commit}. '
+          f'Start one: gh workflow run rust-windows.yml --ref <branch at this commit>')
+    return 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('what', choices=['update', 'fresh', 'needed'])
+    parser.add_argument('what', choices=['update', 'fresh', 'needed', 'passed'])
+    parser.add_argument('commit', nargs='?')
     parser.add_argument('--candidate', type=pathlib.Path)
     parser.add_argument('--old', type=pathlib.Path)
     parser.add_argument('--signed', action='store_true')
     args = parser.parse_args()
     # A runner's pipe is not UTF-8, and a driver's or Windows' text must not end the run.
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if (args.what == 'passed') != bool(args.commit):
+        parser.error('passed needs a commit, and nothing else takes one')
+    if args.what == 'passed':
+        return passed(args.commit)
     if args.what == 'needed':
         needed()
         return 0
@@ -884,7 +1067,7 @@ def main():
     # PowerShell 7's module path, which a step's shell passes on, hides Windows PowerShell's own modules from
     # setup's driver scripts. A PC where setup starts from Explorer or the service does not have it.
     os.environ.pop('PSModulePath', None)
-    report = Report(pathlib.Path(os.environ['RUNNER_TEMP']) / f'driver-update-{args.what}' / 'evidence')
+    report = Report(pathlib.Path(os.environ['RUNNER_TEMP']) / 'driver-update' / 'evidence')
     try:
         with report.step('This runner', needed=True):
             print(run(['cmd', '/c', 'ver']).stdout, run(['query', 'session'], ok=None).stdout)

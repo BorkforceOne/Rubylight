@@ -856,8 +856,21 @@ class Signing(unittest.TestCase):
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
         self.assertIn("vars.CERTUM_SIGNING != 'true'", publish.split('LOCAL_SIGNING:')[1].split('\n')[0])
         check = (ROOT / '.github/workflows/signing-check.yml').read_text(encoding='utf-8')
-        self.assertIn('workflow_dispatch', check)
+        # By hand only, and its files are kept only when asked, for a version not released
+        # yet, after the signatures were checked, under a name nobody takes for a release.
+        self.assertIn("on:\n  workflow_dispatch:\n    inputs:\n      keep:\n", check)
+        self.assertIn('type: boolean\n        default: false\n', check)
         self.assertNotIn('gh release', check)
+        self.assertNotIn('contents: write', check)
+        self.assertLess(check.index('is released already'), check.index('- name: Log in to SimplySign'))
+        self.assertEqual(check.count('upload-artifact@'), 1)
+        kept = check.split('- name: Check the signatures')[1].split('upload-artifact@')[1]
+        self.assertIn('        if: inputs.keep\n', kept)
+        self.assertIn('name: not-a-release-signed-test-files\n', kept)
+        self.assertIn('path: ${{ runner.temp }}/certum/out/\n', kept)
+        self.assertIn('retention-days: 1\n', kept)
+        test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
+        self.assertIn('-n not-a-release-signed-test-files ', test)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
         self.assertIn('[ValidateRange(1, 2)][int]$Attempts = 2', login)
         self.assertIn('$attempt -le $Attempts', login)
