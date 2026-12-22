@@ -1,6 +1,11 @@
 <script lang="ts">
-  import Badge from '../components/Badge.svelte';
+  /**
+   * Files between this device and the workstation: what the PC offers, the folders its owner shares,
+   * where a file from here may go, and how each one is doing.
+   */
   import Icon from '../components/Icon.svelte';
+  import WorkButton from './WorkButton.svelte';
+  import WorkPanel from './WorkPanel.svelte';
   import {
     formatTransferBytes,
     resolveWorkUploadDestination,
@@ -68,6 +73,9 @@
   const uid = $props.id();
   let fileInput = $state<HTMLInputElement>();
   let dragActive = $state(false);
+  let allTransfers = $state(false);
+  /** Everything that moves and the latest that did, so the folder under them stays in reach. */
+  const shownTransfers = $derived(allTransfers ? transfers : transfers.filter((item, i) => i < 3 || isActiveState(item.state)));
 
   const activeShare = $derived(
     sharedFolders.find((folder) => folder.id === activeShareId) ?? sharedFolders[0] ?? null,
@@ -102,44 +110,36 @@
     return state === 'offered' || state === 'accepted' || state === 'in_progress' || state === 'verifying';
   }
 
-  function stateTone(state: WorkFileTransferState): 'ok' | 'warn' | 'danger' | 'neutral' | 'accent' {
-    switch (state) {
-      case 'completed':
-        return 'ok';
-      case 'in_progress':
-      case 'verifying':
-      case 'accepted':
-        return 'accent';
-      case 'cancelled':
-        return 'warn';
-      case 'failed':
-      case 'rejected':
-        return 'danger';
-      default:
-        return 'neutral';
-    }
-  }
-
-  function stateLabel(state: WorkFileTransferState): string {
-    switch (state) {
+  /** How a transfer is doing, on one line: what happens, how much of it, how far. */
+  function progress(record: WorkTransferRecord): string {
+    const up = record.direction === 'upload';
+    const size = record.totalBytes > 0 ? formatTransferBytes(record.totalBytes) : '';
+    switch (record.state) {
       case 'offered':
-        return 'Offered';
       case 'accepted':
-        return 'Starting';
+        return ['Starting', size].filter(Boolean).join(' · ');
       case 'in_progress':
-        return 'Transferring';
+        return [
+          up ? 'Uploading' : 'Downloading',
+          size ? `${formatTransferBytes(record.bytesTransferred)} of ${size}` : formatTransferBytes(record.bytesTransferred),
+          size && `${percentFor(record)}%`,
+        ]
+          .filter(Boolean)
+          .join(' · ');
       case 'verifying':
-        return 'Verifying';
+        return ['Checking', size].filter(Boolean).join(' · ');
       case 'completed':
-        return 'Completed';
+        return [up ? 'Saved on the workstation' : 'Downloaded', size].filter(Boolean).join(' · ');
       case 'cancelled':
         return 'Cancelled';
       case 'rejected':
-        return 'Rejected';
+        return 'The PC refused it';
       case 'failed':
         return 'Failed';
     }
   }
+
+  const troubled = (state: WorkFileTransferState) => state === 'failed' || state === 'rejected';
 
   function handlePickedFiles(event: Event & { currentTarget: HTMLInputElement }) {
     const input = event.currentTarget;
@@ -170,161 +170,162 @@
   }
 </script>
 
-<aside class="files-panel" aria-labelledby="{uid}-title">
-  <header class="panel-head">
-    <div class="head-copy">
-      <div class="head-row">
-        <h2 id="{uid}-title">Files &amp; shared folders</h2>
-        {#if capabilities.filesRead && capabilities.filesWrite}
-          <Badge tone="accent">Read &amp; write</Badge>
-        {:else if capabilities.filesRead}
-          <Badge tone="neutral">Download only</Badge>
-        {:else if capabilities.filesWrite}
-          <Badge tone="neutral">Upload only</Badge>
-        {/if}
-      </div>
-      <p class="sub">Browse owner-approved shared folders, download files, or upload with live progress.</p>
-    </div>
-    <button type="button" class="close-btn" aria-label="Close files panel" onclick={onclose}>
-      <Icon name="x" size={16} />
-    </button>
-  </header>
-
-  <!-- Shared folders browser -->
-  <section class="section" aria-labelledby="{uid}-shares">
-    <div class="section-head">
-      <h3 id="{uid}-shares">Shared folders</h3>
-      <button type="button" class="action-btn" onclick={onrefresh}>
-        <Icon name="refresh" size={14} />
-        <span>Refresh</span>
-      </button>
-    </div>
-
-    {#if sharedFolders.length === 0}
-      <p class="empty">
-        No shared folders reported yet. Add shared folders in Rubylight Workstations setup on the PC, then refresh.
-      </p>
-    {:else}
-      <div class="share-tabs" role="tablist" aria-label="Approved shared folders">
-        {#each sharedFolders as folder (folder.id)}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeShare?.id === folder.id}
-            class="share-tab"
-            class:selected={activeShare?.id === folder.id}
-            onclick={() => onselectshare(folder.id)}
-          >
-            <Icon name="folder" size={14} />
-            <span>{folder.name}</span>
-            {#if folder.readOnly}
-              <Badge tone="neutral">Read-only</Badge>
-            {/if}
-          </button>
+<WorkPanel title="Files" closeLabel="Close files" {onclose}>
+  {#if capabilities.filesRead && offers.length > 0}
+    <section aria-labelledby="{uid}-offers">
+      <h3 id="{uid}-offers">Offered by the PC</h3>
+      <ul class="rows">
+        {#each offers as offer (offer.transferId)}
+          <li>
+            <div class="what">
+              <span class="name">
+                {offer.files.length === 1 && offer.files[0] ? offer.files[0].name : `${offer.files.length} files`}
+              </span>
+              <span class="fact num">{formatTransferBytes(offer.totalBytes)}</span>
+            </div>
+            <div class="buttons">
+              <WorkButton
+                icon="download"
+                label={`Download ${offer.files.length === 1 && offer.files[0] ? offer.files[0].name : 'them'}`}
+                onclick={() => onacceptoffer(offer)}
+              />
+              <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={() => ondeclineoffer(offer)} />
+            </div>
+          </li>
         {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if transfers.length > 0}
+    <section aria-labelledby="{uid}-transfers">
+      <h3 id="{uid}-transfers">Transfers</h3>
+      <ul class="rows">
+        {#each shownTransfers as item (item.transferId)}
+          <li>
+            <div class="what">
+              <span class="name">{item.name}</span>
+              <span class="fact num" class:trouble={troubled(item.state)}>{progress(item)}</span>
+              {#if item.message && !isActiveState(item.state) && item.state !== 'cancelled'}<span class="fact">{item.message}</span>{/if}
+            </div>
+            {#if isActiveState(item.state)}
+              <WorkButton variant="ghost" onclick={() => oncanceltransfer(item.transferId)}>Cancel</WorkButton>
+              <div
+                class="track"
+                role="progressbar"
+                aria-label={item.name}
+                aria-valuenow={percentFor(item)}
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                <div style:width={`${percentFor(item)}%`}></div>
+              </div>
+            {:else if item.state === 'completed' && item.downloadUrl}
+              <WorkButton variant="ghost" href={item.downloadUrl} download={item.name}>Save again</WorkButton>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      {#if transfers.length > shownTransfers.length}
+        <div class="buttons"><WorkButton variant="ghost" onclick={() => (allTransfers = true)}>Show all {transfers.length}</WorkButton></div>
+      {/if}
+    </section>
+  {/if}
+
+  <section aria-label="Shared folders">
+    {#if sharedFolders.length === 0}
+      <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Workstations and share one.</p>
+      <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
+    {:else}
+      <div class="shares">
+        <div class="tabs" role="tablist" aria-label="Shared folders">
+          {#each sharedFolders as folder (folder.id)}
+            <button type="button" role="tab" aria-selected={activeShare?.id === folder.id} onclick={() => onselectshare(folder.id)}>
+              {folder.name}
+              {#if folder.readOnly}<span class="fact">Read-only</span>{/if}
+            </button>
+          {/each}
+        </div>
+        <WorkButton variant="ghost" icon="refresh" label="Look again" onclick={onrefresh} />
       </div>
 
-      {#if folderError}
-        <div class="notice danger" role="alert">
-          <Icon name="alert" size={16} />
-          <span>{folderError}</span>
-        </div>
-      {/if}
+      {#if folderError}<p class="notice danger" role="alert">{folderError}</p>{/if}
 
-      {#if activeShare}
-        {#if capabilities.filesRead}
-          <div class="path-bar">
-            <button
-              type="button"
-              class="action-btn"
-              disabled={loadingFolder || parentPath === null}
+      {#if activeShare && capabilities.filesRead}
+        {#if parentPath !== null}
+          <div class="path">
+            <WorkButton
+              variant="ghost"
+              icon="up"
+              label="Up one folder"
+              disabled={loadingFolder}
               onclick={() => parentPath !== null && onbrowse(activeShare.id, parentPath)}
-            >
-              <Icon name="up" size={14} />
-              <span>Up</span>
-            </button>
-            <span class="mono breadcrumb">
-              {activeShare.name}{currentPath ? `/${currentPath}` : ''}
-            </span>
+            />
+            <span>{activeShare.name} / {currentPath.replaceAll('/', ' / ')}</span>
           </div>
-
-          {#if loadingFolder}
-            <p class="empty" role="status">Loading folder contents…</p>
-          {:else if !listing || listing.shareId !== activeShare.id || listing.entries.length === 0}
-            <p class="empty">This folder is empty.</p>
-          {:else}
-            <ul class="entry-list" aria-label="Folder contents">
-              {#each listing.entries as entry (entry.path)}
-                <li class="entry-row">
-                  {#if entry.kind === 'directory'}
-                    <button
-                      type="button"
-                      class="folder-entry"
-                      onclick={() => onbrowse(activeShare.id, entry.path)}
-                    >
-                      <Icon name="folder" size={16} />
-                      <span class="entry-name">{entry.name}</span>
-                      <Icon name="chevron" size={14} />
-                    </button>
-                  {:else}
-                    <div class="file-entry">
-                      <div class="file-meta">
-                        <Icon name="file" size={16} />
-                        <div class="file-copy">
-                          <span class="entry-name">{entry.name}</span>
-                          <span class="entry-size num">{formatTransferBytes(entry.size)}</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        class="action-btn"
-                        onclick={() => ondownload(activeShare.id, entry)}
-                      >
-                        <Icon name="download" size={14} />
-                        <span>Download</span>
-                      </button>
-                    </div>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-
-            {#if listing.nextCursor && onloadmore}
-              <div class="load-more-row">
-                <button
-                  type="button"
-                  class="action-btn"
-                  disabled={loadingMore || loadingFolder}
-                  onclick={() => listing.nextCursor && onloadmore(activeShare.id, listing.path, listing.nextCursor)}
-                >
-                  <Icon name="refresh" size={14} />
-                  <span>{loadingMore ? 'Loading more…' : 'Load more'}</span>
-                </button>
-              </div>
-            {/if}
-          {/if}
-        {:else}
-          <p class="empty">
-            Upload-only permission: select a writable shared folder above to upload files. Folder browsing and downloads are not granted.
-          </p>
         {/if}
+
+        {#if loadingFolder}
+          <p class="quiet" role="status">Loading…</p>
+        {:else if !listing || listing.shareId !== activeShare.id || listing.entries.length === 0}
+          <p class="quiet">This folder is empty.</p>
+        {:else}
+          <ul class="rows" aria-label="In this folder">
+            {#each listing.entries as entry (entry.path)}
+              <li>
+                {#if entry.kind === 'directory'}
+                  <button type="button" class="folder" onclick={() => onbrowse(activeShare.id, entry.path)}>
+                    <Icon name="folder" size={18} />
+                    <span class="name">{entry.name}</span>
+                    <Icon name="chevron" size={16} />
+                  </button>
+                {:else}
+                  <span class="mark"><Icon name="file" size={18} /></span>
+                  <div class="what">
+                    <span class="name">{entry.name}</span>
+                    <span class="fact num">{formatTransferBytes(entry.size)}</span>
+                  </div>
+                  <WorkButton
+                    variant="ghost"
+                    icon="download"
+                    label="Download {entry.name}"
+                    onclick={() => ondownload(activeShare.id, entry)}
+                  />
+                {/if}
+              </li>
+            {/each}
+          </ul>
+
+          {#if listing.nextCursor && onloadmore}
+            <div class="buttons">
+              <WorkButton
+                busy={loadingMore}
+                disabled={loadingFolder}
+                onclick={() => listing.nextCursor && onloadmore(activeShare.id, listing.path, listing.nextCursor)}
+              >
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </WorkButton>
+            </div>
+          {/if}
+        {/if}
+      {:else if activeShare}
+        <p class="quiet">You may only upload here. What is in the folder stays hidden.</p>
       {/if}
     {/if}
   </section>
 
-  <!-- Upload picker + drag-and-drop -->
   {#if capabilities.filesWrite}
-    <section class="section" aria-labelledby="{uid}-upload">
-      <h3 id="{uid}-upload">Upload files</h3>
+    <section aria-labelledby="{uid}-upload">
+      <h3 id="{uid}-upload">Upload</h3>
       {#if !uploadDestination.allowed}
-        <p class="empty" role="status">
+        <p class="quiet" role="status">
           {#if activeShare?.readOnly}
             <strong>{activeShare.name}</strong> is read-only.
             {hasWritableShare
-              ? 'Select a writable shared folder to upload files.'
+              ? 'Choose another folder to upload to.'
               : capabilities.clipboardWrite
-                ? 'No writable shared folder is currently configured.'
-                : 'No writable shared folder is available, and clipboard uploads require Write clipboard permission.'}
+                ? 'The PC shares no folder you may write to.'
+                : 'The PC shares no folder you may write to, and uploads to its clipboard need the Write clipboard permission.'}
           {:else}
             {uploadDestination.reason}
           {/if}
@@ -334,415 +335,151 @@
           class="dropzone"
           class:drag-active={dragActive}
           role="region"
-          aria-label="Drop files to upload to workstation"
+          aria-label="Drop files here to upload them"
           ondragover={handleDragOver}
           ondragleave={handleDragLeave}
           ondrop={handleDrop}
         >
-          <Icon name="upload" size={20} />
-          <p class="drop-copy">
-            {#if uploadDestination.target === 'share'}
-              Drag and drop files here to upload to {uploadDestination.shareName}, or pick from your device.
-            {:else}
-              Drag and drop files here to upload to the workstation clipboard, or pick from your device.
-            {/if}
+          <p class="quiet">
+            {uploadDestination.target === 'share'
+              ? `Drop files here to put them in ${uploadDestination.shareName}.`
+              : 'Drop files here to put them on the workstation’s clipboard.'}
           </p>
-          <button type="button" class="action-btn primary" onclick={() => fileInput?.click()}>
-            <Icon name="upload" size={15} />
-            <span>Choose files…</span>
-          </button>
+          <WorkButton icon="upload" onclick={() => fileInput?.click()}>Choose files…</WorkButton>
           <input
             bind:this={fileInput}
             class="visually-hidden"
             type="file"
             multiple
-            aria-label="Choose files for workstation upload"
+            tabindex="-1"
+            aria-label="Files to upload"
             onchange={handlePickedFiles}
           />
         </div>
       {/if}
     </section>
   {/if}
-
-  <!-- Host file offers -->
-  {#if capabilities.filesRead && offers.length > 0}
-    <section class="section" aria-labelledby="{uid}-offers">
-      <h3 id="{uid}-offers">Offered by host ({offers.length})</h3>
-      <ul class="transfer-list">
-        {#each offers as offer (offer.transferId)}
-          <li class="transfer-card">
-            <div class="transfer-head">
-              <strong>
-                {offer.files.length === 1 && offer.files[0]
-                  ? offer.files[0].name
-                  : `${offer.files.length} files`}
-              </strong>
-              <span class="entry-size num">{formatTransferBytes(offer.totalBytes)}</span>
-            </div>
-            <div class="transfer-actions">
-              <button type="button" class="action-btn primary" onclick={() => onacceptoffer(offer)}>
-                <Icon name="download" size={14} />
-                <span>Download</span>
-              </button>
-              <button type="button" class="action-btn" onclick={() => ondeclineoffer(offer)}>
-                Dismiss
-              </button>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
-
-  <!-- Active & recent transfers -->
-  {#if transfers.length > 0}
-    <section class="section" aria-labelledby="{uid}-transfers">
-      <h3 id="{uid}-transfers">Transfers ({transfers.length})</h3>
-      <ul class="transfer-list">
-        {#each transfers as item (item.transferId)}
-          {@const pct = percentFor(item)}
-          <li class="transfer-card">
-            <div class="transfer-head">
-              <div class="transfer-title">
-                <Badge tone="neutral">{item.direction === 'upload' ? 'Upload' : 'Download'}</Badge>
-                <span class="entry-name">{item.name}</span>
-              </div>
-              <Badge tone={stateTone(item.state)}>{stateLabel(item.state)}</Badge>
-            </div>
-
-            {#if isActiveState(item.state)}
-              <div class="progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100">
-                <div class="progress-fill" style:width={`${pct}%`}></div>
-              </div>
-            {/if}
-
-            <div class="transfer-meta">
-              <span class="entry-size num">
-                {formatTransferBytes(item.bytesTransferred)}
-                {#if item.totalBytes > 0} / {formatTransferBytes(item.totalBytes)} ({pct}%){/if}
-              </span>
-              <div class="transfer-actions">
-                {#if isActiveState(item.state)}
-                  <button
-                    type="button"
-                    class="action-btn danger"
-                    onclick={() => oncanceltransfer(item.transferId)}
-                  >
-                    Cancel
-                  </button>
-                {:else if item.state === 'completed' && item.downloadUrl}
-                  <a class="action-btn primary" href={item.downloadUrl} download={item.name}>
-                    <Icon name="download" size={14} />
-                    <span>Save file</span>
-                  </a>
-                {/if}
-              </div>
-            </div>
-            {#if item.message}
-              <p class="transfer-msg">{item.message}</p>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
-</aside>
+</WorkPanel>
 
 <style>
-  /* Opaque neutral panel with fine divider; strictly no stream-time blur. */
-  .files-panel {
-    display: grid;
-    gap: var(--space-4);
-    align-content: start;
-    width: min(30rem, 100%);
-    max-height: calc(100dvh - var(--bar-height) - var(--space-6));
-    overflow-y: auto;
-    padding: var(--space-4);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    color: var(--ink);
-    box-shadow: var(--edge), var(--shadow-raised);
-  }
-  .panel-head {
+  .shares {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: var(--space-3);
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--line);
+    margin-inline-end: calc(var(--space-3) * -1);
   }
-  .head-copy {
-    display: grid;
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
     gap: var(--space-1);
     min-width: 0;
+    /* The words line up with the heading, not the chosen folder's fill. */
+    margin-inline-start: calc(var(--space-3) * -1);
   }
-  .head-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  h2 {
-    font-size: var(--text-md);
-  }
-  .sub {
-    font-size: var(--text-xs);
-    line-height: var(--leading-snug);
-    color: var(--muted);
-  }
-  .close-btn {
-    display: grid;
-    place-items: center;
-    flex: none;
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-sm);
-    background: var(--panel-raised);
-    color: var(--ink);
-    cursor: pointer;
-  }
-  .close-btn:hover {
-    background: var(--sunken);
-  }
-  .section {
-    display: grid;
-    gap: var(--space-2);
-  }
-  .section + .section {
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--line);
-  }
-  .section-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-  h3 {
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .share-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1-5);
-  }
-  .share-tab {
+  [role='tab'] {
     display: inline-flex;
-    align-items: center;
-    gap: var(--space-1-5);
-    min-height: var(--control-height);
-    padding: var(--space-1-5) var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    cursor: pointer;
-  }
-  .share-tab.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-  .path-bar {
-    display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
-  }
-  .breadcrumb {
-    flex: 1 1 160px;
-    min-width: 0;
-    font-size: var(--text-xs);
-    color: var(--ink-2);
-    overflow-wrap: anywhere;
-  }
-  .entry-list,
-  .transfer-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: var(--space-1-5);
-  }
-  .entry-list {
-    max-height: 220px;
-    overflow-y: auto;
-    border-radius: var(--radius);
-    background: var(--sunken);
-    padding: var(--space-1-5);
-  }
-  .load-more-row {
-    display: flex;
-    justify-content: flex-start;
-  }
-  .folder-entry {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    width: 100%;
-    min-height: var(--control-height);
+    gap: 0 var(--space-2);
+    max-width: 100%;
     padding: var(--space-2) var(--space-3);
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-    color: var(--ink);
-    font-size: var(--text-sm);
-    text-align: left;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--ink-2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+    text-align: start;
     cursor: pointer;
   }
-  .folder-entry:hover {
-    border-color: var(--line-strong);
-    background: var(--panel-raised);
-  }
-  .file-entry {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-  }
-  .file-meta {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    flex: 1 1 160px;
-  }
-  .file-copy {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .entry-name {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-medium);
-    color: var(--ink);
-    overflow-wrap: anywhere;
-    flex: 1;
-  }
-  .entry-size {
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .dropzone {
-    display: grid;
-    justify-items: center;
-    gap: var(--space-2);
-    padding: var(--space-4);
-    border: 1px dashed var(--line-strong);
-    border-radius: var(--radius);
+  [role='tab']:hover {
     background: var(--sunken);
-    text-align: center;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background var(--duration-fast) var(--ease-standard);
+    color: var(--ink);
   }
-  .dropzone.drag-active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+  [role='tab'][aria-selected='true'] {
+    background: var(--control);
+    color: var(--ink);
   }
-  .drop-copy {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+  [role='tab'] .fact {
+    font-weight: var(--weight-regular);
+  }
+  .path {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--muted);
     line-height: var(--leading-snug);
   }
-  .transfer-card {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border-radius: var(--radius);
-    background: var(--sunken);
-  }
-  .transfer-head,
-  .transfer-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-  .transfer-title {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1-5);
-    min-width: 0;
+  .path > span {
     flex: 1;
+    min-width: 0;
   }
-  .transfer-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1-5);
+  .path > :global(.button:first-child) {
+    margin-inline-start: calc(var(--space-3) * -1);
   }
-  .progress-track {
-    width: 100%;
-    height: var(--space-2);
-    border-radius: var(--radius-pill);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-    overflow: hidden;
+  .buttons > :global(.button.bare:last-child),
+  li > :global(.button.bare) {
+    margin-inline-end: calc(var(--space-3) * -1);
   }
-  .progress-fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width var(--duration-fast) var(--ease-standard);
-  }
-  .transfer-msg {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
-  }
-  .action-btn {
-    display: inline-flex;
+  .folder {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: center;
-    gap: var(--space-1-5);
-    min-height: var(--control-height);
-    padding: var(--space-1-5) var(--space-3);
-    border: 1px solid var(--line-strong);
+    gap: var(--space-3);
+    width: 100%;
+    padding: 0;
+    border: 0;
     border-radius: var(--radius-sm);
-    background: var(--panel-raised);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    text-decoration: none;
+    background: none;
+    text-align: start;
     cursor: pointer;
   }
-  .action-btn:hover:not(:disabled) {
-    background: var(--panel);
+  .folder :global(svg),
+  .mark {
+    color: var(--muted);
   }
-  .action-btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
+  .folder:hover .name {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 3px;
   }
-  .action-btn.primary:hover:not(:disabled) {
-    background: var(--accent-strong);
-    border-color: var(--accent-strong);
+  /* The whole row takes a drop; only then does it show an edge. */
+  .dropzone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    border-radius: var(--radius);
   }
-  .action-btn.danger {
-    border-color: var(--danger-line);
+  .dropzone p {
+    flex: 1 1 11rem;
+  }
+  .drag-active {
+    background: var(--sunken);
+    box-shadow: var(--ring-selected);
+  }
+  .trouble {
     color: var(--danger);
   }
-  .action-btn.danger:hover:not(:disabled) {
-    background: var(--danger-soft);
-    border-color: var(--danger);
+  .track {
+    flex-basis: 100%;
+    height: 4px;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--control);
   }
-  .action-btn:disabled {
-    background: var(--sunken);
-    border-color: var(--line);
-    color: var(--muted);
-    cursor: not-allowed;
+  .track > div {
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--ink);
+    transition: width var(--duration-fast) var(--ease-standard);
   }
-  .empty {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    line-height: var(--leading-snug);
+  @media (forced-colors: active) {
+    [role='tab'][aria-selected='true'] {
+      outline: 2px solid Highlight;
+    }
+    .track > div {
+      background: Highlight;
+    }
   }
 </style>
