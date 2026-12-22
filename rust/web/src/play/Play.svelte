@@ -32,10 +32,12 @@
     isEffectivelyMuted,
     loadSavedBitrate,
     loadSavedChoice,
+    loadSavedVolume,
     rateOptionsFor,
     resolveStartAudioState,
     saveBitrate,
     saveChoice,
+    saveVolume,
     showAutoplayMutedBanner,
     sizeId,
     sizeOptionsFor,
@@ -80,8 +82,8 @@
   let typing = $state(false);
   let userMuted = $state(false);
   let autoMuted = $state(false);
-  let volume = $state(1);
-  let lastNonZeroVolume = 1;
+  let volume = $state(loadSavedVolume());
+  let lastNonZeroVolume = loadSavedVolume();
   let host = $state('');
   /** The game that plays, for the dock and live codec switch. */
   let playing = $state('');
@@ -598,6 +600,7 @@
     autoMuted = updated.autoMuted;
     volume = updated.volume;
     lastNonZeroVolume = updated.lastNonZeroVolume;
+    saveVolume(volume);
     syncAudio();
   }
 

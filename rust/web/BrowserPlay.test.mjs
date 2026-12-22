@@ -1017,3 +1017,21 @@ test('the on-screen controls are one more pad on the PC, whatever the real ones 
   const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch', onscreenpad() {} };
   assert.match(render(Dock, { props: dock }).body, />On-screen controls</);
 });
+
+test('the play page keeps the volume, but never comes back silent', () => {
+  const items = new Map();
+  const store = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v) };
+  assert.equal(picture.loadSavedVolume(store), 1);
+  picture.saveVolume(0.35, store);
+  assert.equal(picture.loadSavedVolume(store), 0.35);
+  picture.saveVolume(0, store);
+  assert.equal(picture.loadSavedVolume(store), 0.35, 'zero is a mute');
+  for (const broken of ['0', '-1', 'loud', '']) {
+    items.set(picture.VOLUME_KEY, broken);
+    assert.equal(picture.loadSavedVolume(store), 1, broken);
+  }
+  items.set(picture.VOLUME_KEY, '7');
+  assert.equal(picture.loadSavedVolume(store), 1);
+  assert.equal(picture.loadSavedVolume({ getItem() { throw new Error('blocked'); } }), 1);
+  assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /function setVolume[\s\S]*?saveVolume\(volume\);\s*syncAudio\(\);/);
+});
