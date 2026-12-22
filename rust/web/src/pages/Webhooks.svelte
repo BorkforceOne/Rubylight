@@ -358,6 +358,16 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
+  @media (max-width: 520px) {
+    .info,
+    .actions {
+      width: 100%;
+    }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+  }
   .form {
     display: grid;
     gap: var(--space-4);

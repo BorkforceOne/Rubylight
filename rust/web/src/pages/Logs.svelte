@@ -300,6 +300,9 @@
   }
   @media (max-width: 600px) {
     /* Both downloads on one line, so the log starts higher. The icon says what they do. */
+    .page > :global(.page-header .button) {
+      padding-inline: var(--space-3);
+    }
     .lead {
       position: absolute;
       clip-path: inset(50%);

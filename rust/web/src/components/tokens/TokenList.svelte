@@ -44,7 +44,7 @@
   }
 </script>
 
-<Panel title="Tokens" description={tokens?.length ? `${tokens.length} ${tokens.length === 1 ? 'token' : 'tokens'}` : undefined} flush>
+<Panel title="Tokens" description={tokens && tokens.length > 1 ? `${tokens.length} tokens` : undefined} flush>
   {#if tokens && error}
     <!-- A failed refresh (after a revoke, say) must not pass the old list off as current. -->
     <div class="pad"><LoadState {error} what="the tokens" stale onretry={onchange} /></div>

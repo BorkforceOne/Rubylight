@@ -80,3 +80,45 @@ button.copy:has(+ [role='status']:not(:empty)) {
     transition: none !important;
   }
 }
+
+/* Forced colours drop every fill and shadow, so what only a fill showed gets a line or a system colour. */
+@media (forced-colors: active) {
+  .surface,
+  .disclosure.card,
+  .folds {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .surface .surface,
+  .disclosure.card .surface,
+  .folds .disclosure.card {
+    outline: 0;
+  }
+  [aria-current]:not([aria-current='false']),
+  [aria-pressed='true'],
+  [aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  /* A switch: the knob, and the whole track while it is on. */
+  .track > .thumb {
+    background: ButtonText !important;
+  }
+  input:checked + .track {
+    background: Highlight !important;
+  }
+  input:checked + .track > .thumb {
+    background: HighlightText !important;
+  }
+  /* The dot of a state, and the mark of an unsaved row. */
+  .pill > .dot {
+    background: CanvasText !important;
+  }
+  .offline > .dot {
+    border: 1px solid CanvasText;
+    background: none !important;
+  }
+  .setting.marked::before {
+    background: Highlight !important;
+  }
+}
