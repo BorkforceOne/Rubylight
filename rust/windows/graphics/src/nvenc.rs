@@ -18,6 +18,7 @@ mod drain;
 mod encoder;
 mod focus;
 mod format_444_rtx;
+mod lost;
 mod output;
 mod output_thread;
 mod params;
@@ -305,6 +306,9 @@ struct Session {
     retained: u32,
     invalidation: bool,
     dynamic_bitrate: bool,
+    /// The highest bitrate, in Kbps, the codec allows at the highest level the
+    /// driver reports ([`Session::limit_bitrate`]): none above it is asked for.
+    rate_limit: u32,
     /// The rate control the driver accepted, for bitrate changes.
     rate_control: RateControl,
     /// The frame budget guard's verdict on the configured preset.
@@ -325,6 +329,9 @@ struct Session {
     /// frame would reconfigure (and, without dynamic bitrate, drain and reset)
     /// every tick. Another requested bitrate gets its own attempt.
     bitrate_requested: Option<u32>,
+    /// The bitrate the driver last refused even with a reset: from it on, a
+    /// change refused in place is not tried again with one.
+    reset_refused: Option<u32>,
     /// The next bitrate is above the stream's own for a while
     /// ([`butterpollo_media_policy::stream_policy::BitrateShare`]): refused in
     /// place it is dropped, without a reset or a warning, and ends such rates.
@@ -397,6 +404,9 @@ struct Session {
     /// `slots` and `_runtime` and explicitly joined in `Session::close_with_wait`
     /// before EOS or resource destruction.
     output_thread: Option<output_thread::OutputThread>,
+    /// Whether the session's own D3D11 or D3D12 device is lost
+    /// ([`Session::watch_device`]).
+    probe: Option<lost::Probe>,
     /// Declared last so `nvEncodeAPI64.dll` stays loaded until every session
     /// resource has dropped.
     _runtime: Arc<Runtime>,
@@ -418,6 +428,7 @@ pub struct Encoder {
     luminance: [f32; 2],
     /// The couch menu's panel, drawn into GPU frames by the conversion.
     pub overlay: Option<crate::overlay::Overlay>,
+    limit_notice: reconfigure::LimitNotice,
     /// The session's reporter, shared with the stream.
     pub(crate) warnings: Arc<dyn Warnings>,
     dynamic: Option<Box<crate::amf::dynamic::Dynamic>>,

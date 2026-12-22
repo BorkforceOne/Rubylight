@@ -245,7 +245,7 @@ impl Encoder {
     fn open_session(&self, stream: &Negotiated, tuning: &Tuning) -> Result<Session> {
         let runtime = Runtime::load()?;
         let (device, fence) = directx_device(self.compute.as_deref(), &self.gpu)?;
-        Session::open(
+        let mut session = Session::open(
             runtime,
             device,
             _NV_ENC_DEVICE_TYPE_NV_ENC_DEVICE_TYPE_DIRECTX,
@@ -254,7 +254,9 @@ impl Encoder {
             stream,
             self.config.chroma_packing,
             tuning,
-        )
+        )?;
+        session.watch_device(lost::probe(self.compute.as_deref(), &self.gpu));
+        Ok(session)
     }
     /// [`Self::probe_focus`] once the stream session is closed: the probe
     /// session is left in its place.

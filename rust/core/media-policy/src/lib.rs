@@ -138,6 +138,7 @@ pub mod bandwidth_probe;
 pub mod bitstream;
 pub mod capture_policy;
 pub mod clock_sync;
+pub mod codec_level;
 pub mod codec_support;
 pub mod cold_launch;
 pub mod congestion;

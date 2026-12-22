@@ -246,7 +246,9 @@ pub(super) fn safe_drain_and_demote(
     error: &anyhow::Error,
     warnings: &Arc<dyn Warnings>,
 ) -> bool {
-    if session.d3d12.is_none() || !is_d3d12_demote_error(error) {
+    // A lost device takes the D3D11 path with it: the host rebuilds the whole
+    // stream on a new one, where the D3D12 conversion is as good as before.
+    if session.d3d12.is_none() || !is_d3d12_demote_error(error) || session.device_lost().is_some() {
         return false;
     }
     // Harvest any already-completed frames without unregistering still-pending
