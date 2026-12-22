@@ -3262,6 +3262,22 @@ pub fn is_dev_config_mcp_guard_key(key: &str) -> bool {
     key.trim().to_ascii_lowercase().starts_with("mcp_")
 }
 
+/// Settings that name a command or program the host runs. `dev_config` needs no human
+/// approval, so an agent must not be able to start programs through it.
+fn is_dev_config_program_key(key: &str) -> bool {
+    matches!(
+        key,
+        "global_prep_cmd"
+            | "global_state_cmd"
+            | "server_cmd"
+            | "lossless_scaling_path"
+            | "nucleus_path"
+            | "rtss_install_path"
+            // Its old name, which a patch may still use.
+            | "rtss_path"
+    )
+}
+
 /// Serializes `config` to JSON after stripping secret and webhook keys.
 pub fn sanitize_config_json(config: &Config) -> serde_json::Value {
     let mut sanitized = config.clone();
@@ -3344,6 +3360,12 @@ pub fn dev_config_validate_and_patch(
             return Err(McpIpcError::new(
                 McpErrorCode::Invalid,
                 format!("configuration key {key:?} cannot be modified via dev_config"),
+            ));
+        }
+        if is_dev_config_program_key(key) {
+            return Err(McpIpcError::new(
+                McpErrorCode::Invalid,
+                format!("{key:?} makes the host run a program and can only be set in the console"),
             ));
         }
         if !is_known_config_key(key) {
@@ -5934,6 +5956,23 @@ mod tests {
             .code,
             McpErrorCode::Invalid
         );
+
+        // Settings that run programs stay with the human.
+        for key in [
+            "global_prep_cmd",
+            "global_state_cmd",
+            "server_cmd",
+            "lossless_scaling_path",
+            "nucleus_path",
+            "rtss_install_path",
+            "rtss_path",
+        ] {
+            assert!(is_known_config_key(key), "{key} was renamed");
+            let err =
+                dev_config_validate_and_patch(&patched, Some(&serde_json::json!({ key: "" })))
+                    .unwrap_err();
+            assert!(err.message.contains("run a program"), "{key}");
+        }
 
         // Switch profile between workstation and gaming.
         let (ws_cfg, ws_profile, ws_preset) =

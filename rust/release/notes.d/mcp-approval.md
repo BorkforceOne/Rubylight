@@ -1,0 +1,2 @@
+- **AI agents stop when you say so.** Turning on "Require approval per MCP session" now also ends an agent that is already in control without your approval. A screenshot or clipboard text that was still on its way when you denied, paused or took over is no longer handed to the agent.
+- **A slow answer no longer costs an agent its approval.** When a screenshot could not be taken in time, for example because the Nightjar window was minimized, the agent lost its connection and you had to approve it again. It now gets the reason and keeps its session.

@@ -115,7 +115,7 @@ python3 tools/mcp.py print-config --dev
 
 1. `session_status` — active mode, virtual display dimensions/DPI scale, agent state, human-override cooldown, held keys/buttons.
 2. `screen_capture` — `{ max_width?, format?: "webp"|"jpeg"|"png", crop?: { x, y, width, height } }` → MCP `ImageContent` + geometry/DPI/hash metadata. Local IPC fetches PNG directly (unless the bridge advertises `capture_webp`/`capture_jpeg`) and transcodes to WebP/JPEG inside `rubylight-mcp`, consuming a single bridge rate-limit action.
-3. `wait_for_visual_change` — `{ since_hash?, timeout_ms?, min_diff_pct?, region?, format?, max_width? }` → polls frames (`150 ms` minimum interval, scaled to leave headroom under `max_actions_per_sec`, capped at 30 s) and returns real pixel delta % + updated `ImageContent`.
+3. `wait_for_visual_change` — `{ since_hash?, timeout_ms?, min_diff_pct?, region?, format?, max_width? }` → polls frames (`150 ms` minimum interval, scaled to leave headroom under `max_actions_per_sec`, capped at 30 s) and returns real pixel delta % + updated `ImageContent`. A screen that stays still until the timeout returns `changed: false` without an image.
 4. `mouse_action` — `move`, `click`, `double_click`, `right_click`, `down`, `up`, `drag`, `scroll`. Logical coordinates are validated against `DisplayGeometry::logical_to_stream` before forwarding.
    - Note: `MouseActionReq` carries validated **logical** coordinates (`f64`) so bridges applying `DisplayGeometry::logical_to_stream` do not double-scale on HiDPI displays. The tool response also includes the computed physical stream coordinates (`stream`, `stream_to`).
 5. `keyboard_type` — Unicode text input over the reliable channel.
@@ -150,7 +150,7 @@ Registered only when `--dev` is passed:
 | `dev_telemetry` | Supported (client pipeline snapshot) | Supported (`Stats::mcp_snapshot` lock-free host telemetry) |
 | `dev_logs` | Supported (bounded persistent log tail) | Supported (opt-in host tracing log ring) |
 | `dev_watchdogs` | Supported (held-input and session watchdogs) | Supported (virtual-display, audio-route, and stuck-key watchdogs) |
-| `dev_config` | **`Unsupported` in 8.0** | Supported (`--dev` only): `get` (sanitized config & status), `diff` (against defaults), `patch` (validated, unknown/secret/`mcp_*` guardrail keys rejected, persisted to active `--config-dir`, bumps `config_version`), `switch_profile` (`gaming` \| `workstation`), and `verify_migration` (round-trip & schema check) |
+| `dev_config` | **`Unsupported` in 8.0** | Supported (`--dev` only): `get` (sanitized config & status), `diff` (against defaults), `patch` (validated, unknown/secret/`mcp_*` guardrail keys and settings that run programs rejected, persisted to active `--config-dir`, bumps `config_version`), `switch_profile` (`gaming` \| `workstation`), and `verify_migration` (round-trip & schema check) |
 | `dev_fault_inject` | **`Unsupported` in 8.0** | Supported (`--dev` only): `idr_request`, `bandwidth_cap_kbps` (with optional `duration_ms` auto-expiry and full bitrate/FEC/controller restore without clobbering intervening client changes), and `clear_all` (`packet_loss_pct`, `jitter_ms`, and `disconnect_reconnect` return `Unsupported`) |
 | `dev_process`, `dev_wait_for_state` | Handled inside `rubylight-mcp` (`--dev`, manifest-scoped) | Handled inside `rubylight-mcp` (`--dev`, manifest-scoped) |
 
