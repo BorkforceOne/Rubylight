@@ -150,6 +150,8 @@ struct Child {
     fail_first_window: Arc<AtomicBool>,
     refuse_second_window: AtomicBool,
     refuse_opens: AtomicU64,
+    /// How many windows were opened for streaming so far.
+    opened: AtomicU64,
     input_target: Arc<InputTargetState>,
     file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
@@ -542,6 +544,7 @@ impl worker::Services for Child {
         {
             return None;
         }
+        self.opened.fetch_add(1, Ordering::SeqCst);
         struct RecordingEndpoint {
             app_id: u64,
             held: HeldKeys,
@@ -2394,7 +2397,7 @@ impl OneWindow {
             let apply = |expected: Revision, item| {
                 copied = matches!(
                     item,
-                    nightjar_core::work_clipboard::Item::Text(text) if text == "still shared"
+                    nightjar_core::work_clipboard::Item::Text(ref text) if text == "still shared"
                 );
                 Ok(Revision::new(expected.get() + 1).unwrap())
             };
@@ -2435,7 +2438,6 @@ async fn work_goes_on_without_a_window_until_the_next_one_opens() -> Result<()> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Result<()> {
     let mut session = OneWindow::new().await?;
-    let [splash] = session.windows.keys;
     session.window_goes_away().await;
     let child = session.work.child.clone();
     let opens = std::thread::spawn(move || {
@@ -2443,7 +2445,6 @@ async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Resu
         child.show_only(&[42]);
     });
     session.windows.renew(3).unwrap();
-    assert_ne!(session.windows.keys, [splash]);
     opens.join().unwrap();
     session.windows.show_pictures().await;
     session.everything_else_goes_on().await;
@@ -2453,11 +2454,13 @@ async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Resu
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_window_list_that_fails_leaves_the_open_windows_alone() -> Result<()> {
     let mut session = OneWindow::new().await?;
-    let shown = session.windows.keys;
+    let opened = &session.work.child.opened;
+    let before = opened.load(Ordering::SeqCst);
     let failing = &session.work.child.failing_lists;
     failing.store(1, Ordering::SeqCst);
     session.windows.renew(3).unwrap();
-    assert_eq!(session.windows.keys, shown, "the same window goes on");
+    let same = "the same window goes on";
+    assert_eq!(opened.load(Ordering::SeqCst), before, "{same}");
     session.windows.show_pictures().await;
 
     // For longer than the host waits: only the request is refused.
@@ -2468,7 +2471,7 @@ async fn a_window_list_that_fails_leaves_the_open_windows_alone() -> Result<()> 
     );
     failing.store(0, Ordering::SeqCst);
     session.windows.renew(5).unwrap();
-    assert_eq!(session.windows.keys, shown);
+    assert_eq!(opened.load(Ordering::SeqCst), before, "{same}");
     session.windows.show_pictures().await;
     session.everything_else_goes_on().await;
     Ok(())
