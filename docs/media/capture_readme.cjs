@@ -308,7 +308,6 @@ const streaming = { apps: library, streams: [stream], app: 'Redline', activeWork
 const streamingDetails = { apps: library, streams: [stream], app: 'Redline', curtainMode: 'blank' };
 // Co-op with two devices in, one of them away, and one paired device that may not join yet.
 const coopSession = film.coop.sessions[0];
-const coop = { ...film.coop, sessions: [{ ...coopSession, players: coopSession.players.map((player) => (player.device === 'deck' ? { ...player, name: 'Handheld' } : player)) }] };
 const coopAway = { ...film.coop, sessions: [{ ...coopSession, players: [
   { slot: 0, device: 'tv', name: 'Living room TV', away: false },
   { slot: 1, device: 'deck', name: 'Handheld', away: true, rejoin_in: 84 },
@@ -361,19 +360,6 @@ const stills = {
     act: (page) => press(page, 'Edit access for Laptop') },
   active: { path: '/workstations', scene: { ...idle, activeWork: true },
     act: (page) => unfold(page, 'Workstation telemetry'), to: (page) => page.locator('#workstation-setup') },
-  'mcp-settings': {
-    path: '/settings/advanced?setting=mcp_computer_use_enabled',
-    scene: { ...idle, config: mcpSettingsConfig, agent: mcpAgentReady },
-    // The section's own link, so the bar above says where this is; it covers what comes before.
-    from: (page) => part(page, 'MCP computer use'), margin: 64,
-    // The setup card and the approval below it.
-    to: (page) => page.locator('[data-setting="mcp_require_session_approval"]'), after: 0,
-    act: async (page) => {
-      await page.getByText('Bridge ready').waitFor();
-      await page.getByRole('navigation', { name: 'Advanced sections' }).getByRole('link', { name: 'MCP computer use' }).click();
-      await unfocus(page);
-    },
-  },
   'mcp-active': { path: '/workstations', scene: { ...idle, activeWork: true, agent: mcpAgentActive },
     act: (page) => unfold(page, 'Recent agent actions'),
     to: (page) => part(page, 'Active workstation session') },
@@ -384,8 +370,6 @@ const stills = {
   sessions: { path: '/sessions', scene: idle, to: (page) => part(page, 'History'), min: 860 },
   clips: { path: '/clips', scene: streamingDetails, to: (page) => part(page, 'Saved clips'), min: 940 },
   displays: { path: '/troubleshoot', scene: idle, from: (page) => page.locator('#displays'), to: (page) => page.locator('#displays') },
-  coop: { path: '/', scene: { apps: [...library, coopEntry], streams: coopStreams, app: coopEntry.name, coop },
-    from: (page) => part(page, film.coopGame), to: (page) => page.getByRole('region', { name: 'Games', exact: true }) },
   // The guides' pictures (docs/media/showcase): one part of a page, in the dark theme.
   'guide-devices': { path: '/devices?pair=qr', scene: pairing, guide: [1190, 612], window: 1500, element: (page) => part(page, 'Pair a device'),
     act: (page) => unfocus(page) },
@@ -481,7 +465,7 @@ async function open(browser, base, { width, height, scale, theme }, state) {
 /** Sizes the window so the picture runs from `still.from` (or the page's top) to right after `still.to`. */
 async function frame(page, still) {
   // Panels stand 24 pixels apart: less than that shows nothing of the one before.
-  const margin = still.margin ?? 20;
+  const margin = 20;
   let size = page.viewportSize();
   if (still.to) {
     // The page reflows with the width, so the size settles in a few rounds.

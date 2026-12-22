@@ -44,8 +44,8 @@ def token(name, theme):
 # Console pages the README shows, each in the dark and the light theme.
 CONSOLE_STILLS = [
     'home', 'stream', 'details', 'games', 'game', 'displays', 'settings',
-    'workstations', 'access', 'active', 'mcp-settings', 'mcp-active',
-    'devices', 'clips', 'coop', 'sessions',
+    'workstations', 'access', 'active', 'mcp-active',
+    'devices', 'clips', 'sessions',
 ]
 CONSOLE_BORDERS = {theme: token('--line', theme) for theme in ('dark', 'light')}
 
