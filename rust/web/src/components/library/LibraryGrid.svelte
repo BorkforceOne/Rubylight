@@ -390,7 +390,7 @@
             {:else if notInstalled(app)}
               <Badge>Not installed</Badge>
             {:else if isLatest}
-              <span class="note"><span class="recent-accent">Last played</span>{#if launcher}{' · '}{LAUNCHER_NAMES[launcher]}{/if}</span>
+              <span class="note">Last played{#if launcher}{' · '}{LAUNCHER_NAMES[launcher]}{/if}</span>
             {:else if launcher}
               <span class="note">{LAUNCHER_NAMES[launcher]}</span>
             {/if}
@@ -415,11 +415,13 @@
               {@render title()}
             </a>
             {@const overrides = gameOverrides(app)}
-            <a class="overrides" class:custom={overrides.count > 0}
-              href="/library/{encodeURIComponent(app.uuid)}?edit=overrides" use:link draggable="false"
-              aria-label="{overrides.label} · Edit stream overrides for {app.name}">
-              {overrides.label} <Icon name="chevron" size={15} />
-            </a>
+            <!-- Only a game with settings of its own says so; the rest use the default ones. -->
+            {#if overrides.count}
+              <a class="overrides" href="/library/{encodeURIComponent(app.uuid)}?edit=overrides" use:link draggable="false"
+                aria-label="{overrides.label} · Edit stream overrides for {app.name}">
+                <Icon name="settings" size={15} />{overrides.label}
+              </a>
+            {/if}
           {:else}
             <div class="open" title="Editable once Rubylight restarts.">
               <span class="art"><AppCover name={app.name} style={coverStyle(app)} /></span>
@@ -473,28 +475,27 @@
     min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--space-3);
   }
   .text-action {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
-    min-height: var(--control-height);
     padding: 0 var(--space-1);
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
-    color: var(--accent-text);
-    font-size: var(--text-sm);
+    color: var(--ink-2);
     font-weight: var(--weight-semibold);
+    text-decoration: underline;
+    text-underline-offset: 3px;
     cursor: pointer;
   }
   .text-action:hover {
-    text-decoration: underline;
+    color: var(--ink);
   }
   .toolbar {
     display: flex;
-    gap: var(--space-2) var(--space-4);
+    gap: var(--space-2) var(--space-3);
     flex-wrap: wrap;
     align-items: center;
   }
@@ -505,14 +506,15 @@
   }
   .search-icon {
     position: absolute;
-    inset-inline-start: var(--space-3);
+    inset-inline-start: calc(var(--space-3) + 2px);
     top: 50%;
+    display: grid;
     transform: translateY(-50%);
     color: var(--muted);
     pointer-events: none;
   }
   .search .input {
-    padding-inline-start: calc(var(--space-7) - 10px);
+    padding-inline-start: calc(var(--space-7) - 8px);
   }
   .sort {
     display: flex;
@@ -520,14 +522,13 @@
     gap: var(--space-2);
   }
   .sort label {
-    font-size: var(--text-sm);
     color: var(--muted);
   }
   .sort .select {
     width: auto;
   }
   .filters { display: contents; }
-  .source-filter { flex: 0 1 16rem; }
+  .source-filter { flex: 0 1 15rem; }
   @container (max-width: 800px) {
     .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
     .filters {
@@ -563,9 +564,9 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
-    background: var(--panel);
+    background: var(--panel-raised);
+    box-shadow: var(--edge), var(--shadow-raised);
   }
   @media (max-width: 860px) {
     .selectbar { top: var(--bar-height); }
@@ -577,7 +578,6 @@
     width: auto;
   }
   .picked-count {
-    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     margin-inline-end: var(--space-2);
   }
@@ -588,37 +588,28 @@
     gap: var(--space-2);
     margin-inline-start: auto;
   }
+  /* Two shapes of one list: the choice is filled, like every other switch. */
   .view-switch {
     display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
-    overflow: hidden;
+    gap: 2px;
   }
   .view-btn {
     display: inline-grid;
     place-items: center;
-    min-width: var(--control-height);
-    min-height: var(--control-height);
     padding: 0;
-    border: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
     background: none;
     color: var(--muted);
     cursor: pointer;
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
-  }
-  .view-btn + .view-btn {
-    border-inline-start: 1px solid var(--line);
   }
   .view-btn:hover:not(.active) {
     background: var(--sunken);
     color: var(--ink);
   }
   .view-btn.active {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+    background: var(--control);
+    color: var(--ink);
   }
   .summary-row {
     min-height: var(--control-height);
@@ -632,15 +623,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--space-1-5);
-    font-size: var(--text-xs);
   }
   .count {
     animation: console-fade var(--duration-fast) var(--ease-enter);
-    color: var(--ink-2);
-    font-weight: var(--weight-medium);
-  }
-  .clear-link {
-    font-size: var(--text-xs);
   }
   /* On a phone the hint gets its own line rather than a separator left hanging. */
   @media (max-width: 520px) {
@@ -657,20 +642,17 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-5) 0;
-    border-top: 1px solid var(--line);
   }
   .none {
-    font-size: var(--text-sm);
     color: var(--ink-2);
   }
+  /* The list: one surface, a row per game. */
   .grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     margin: 0;
     padding: 0;
     background: var(--panel);
-    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     box-shadow: var(--edge), var(--shadow);
     list-style: none;
@@ -682,33 +664,31 @@
     align-items: center;
     column-gap: var(--space-5);
     min-width: 0;
-    padding: var(--space-2) var(--space-5);
+    padding: var(--space-2) var(--space-4);
     transition: background-color var(--duration-fast) var(--ease-standard);
     animation: console-fade var(--duration-fast) var(--ease-enter);
   }
   .card + .card { border-top: 1px solid var(--line); }
   .card:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   .card:last-child { border-end-start-radius: var(--radius-lg); border-end-end-radius: var(--radius-lg); }
-  .overrides {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-sm);
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .overrides.custom, .overrides:is(:hover, :focus-visible) { color: var(--accent-text); }
-  .overrides.custom { font-weight: var(--weight-semibold); }
-  .overrides :global(svg) { flex: none; transition: transform var(--duration-fast) var(--ease-standard); }
-  @media (prefers-reduced-motion: no-preference) {
-    .overrides:is(:hover, :focus-visible) :global(svg) { transform: translateX(2px); }
-    .overrides:active, .open:active { translate: 0 1px; }
-  }
   .card:is(:hover, :focus-within) {
     background: var(--sunken);
   }
+  .overrides {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-height: var(--control-height);
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+    text-decoration: none;
+  }
+  .overrides:hover {
+    color: var(--ink);
+  }
+  .overrides :global(svg) { flex: none; color: var(--muted); }
   .card[draggable='true'] {
     cursor: grab;
   }
@@ -727,12 +707,15 @@
     color: inherit;
     text-decoration: none;
   }
-  .open:focus-visible {
+  .grid:not(.covers-grid) .open:focus-visible {
     outline-offset: -3px;
   }
   .art {
     flex: none;
     width: 44px;
+  }
+  .grid:not(.covers-grid) .art {
+    border-radius: var(--radius-sm);
     --radius: var(--radius-sm);
   }
   .title {
@@ -741,39 +724,27 @@
     gap: 2px;
     min-width: 0;
   }
-  a.open:is(:hover, :focus-visible) .name {
-    color: var(--accent-text);
-  }
   .pick {
     grid-column: 1 / -1;
     cursor: pointer;
     padding-inline-end: var(--space-3);
   }
-  .picked {
-    box-shadow: var(--mark-accent);
-    background: var(--accent-soft);
-  }
   .tick {
     flex: none;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     margin: 0;
     margin-inline-start: auto;
     cursor: pointer;
   }
   .name {
     font-weight: var(--weight-semibold);
-    font-size: var(--text);
     line-height: var(--leading-snug);
     overflow-wrap: anywhere;
   }
   .note {
     font-size: var(--text-xs);
     color: var(--muted);
-  }
-  .recent-accent {
-    color: var(--accent-text);
-    font-weight: var(--weight-medium);
   }
   .actions { grid-column: 3; display: flex; }
   .actions:empty { display: none; }
@@ -785,96 +756,70 @@
     }
     .grid:not(.covers-grid) .card:has(.overrides) .open { align-items: end; padding-inline-start: calc(44px + var(--space-3)); }
     .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--space-3); top: 50%; transform: translateY(-50%); }
-    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); font-size: var(--text-xs); justify-self: start; }
+    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); justify-self: start; }
     .grid:not(.covers-grid) .card:has(.overrides) .actions { grid-column: 2; grid-row: 1 / span 2; }
   }
-  /* Cover-lit poster grid: 2:3 game art leads, with crisp console cards and hover Play FAB. */
+  /* The covers, on the page itself: the art is the tile, the words stand under it. */
   .grid.covers-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
-    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 158px), 1fr));
+    gap: var(--space-5) var(--space-4);
     background: none;
-    border: 0;
     border-radius: 0;
     box-shadow: none;
   }
   .covers-grid .card {
-    display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 1fr auto;
-    align-items: stretch;
-    gap: 0;
+    align-content: start;
+    align-items: start;
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    box-shadow: var(--edge), var(--shadow);
-    overflow: hidden;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      box-shadow var(--duration-fast) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard);
-  }
-  .covers-grid .card + .card {
-    border-top: 1px solid var(--line);
-  }
-  .covers-grid .card:first-child,
-  .covers-grid .card:last-child {
-    border-radius: var(--radius-lg);
-  }
-  .covers-grid .card:is(:hover, :focus-within) {
-    background: var(--panel);
-    border-color: var(--line-strong);
-    box-shadow: var(--edge), var(--shadow-raised);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .covers-grid .card:is(:hover, :focus-within) {
-      transform: translateY(-2px);
-    }
+    border: 0;
+    border-radius: 0;
+    background: none;
   }
   .covers-grid .open {
     flex-direction: column;
     align-items: stretch;
-    gap: 0;
-    border-radius: 0;
+    gap: calc(var(--space-2) + 2px);
   }
   .covers-grid .art {
     position: relative;
     width: 100%;
-    --radius: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .covers-grid .title {
-    padding: var(--space-3) var(--space-3) var(--space-2);
+    border-radius: var(--radius);
+    transition: translate var(--duration-base) var(--ease-standard);
   }
   .covers-grid .name {
-    font-size: var(--text-sm);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .covers-grid .overrides {
-    padding: 0 var(--space-3);
-    min-height: var(--control-height);
-    font-size: var(--text-xs);
-    border-top: 1px solid var(--line);
-    justify-content: space-between;
-  }
+  /* The buttons sit in the cover's corner and rise with it. */
   .covers-grid .actions {
     position: absolute;
-    top: var(--space-2);
-    inset-inline-end: var(--space-2);
-    z-index: var(--z-raised);
-    grid-column: auto;
+    inset: 0 0 auto;
+    z-index: var(--z-base);
+    display: grid;
+    place-items: end;
+    aspect-ratio: 2 / 3;
+    padding: var(--space-2);
+    pointer-events: none;
+    transition: translate var(--duration-base) var(--ease-standard);
   }
-  .covers-grid .fab {
-    box-shadow: var(--shadow-raised);
+  .covers-grid .actions:empty {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .covers-grid .card:is(:hover, :focus-within) :is(.art, .actions) {
+      translate: 0 -3px;
+    }
   }
   .covers-grid .pick {
     position: relative;
     padding-inline-end: 0;
+  }
+  .covers-grid .picked .art {
+    box-shadow: var(--ring-selected);
   }
   .covers-grid .tick {
     position: absolute;
@@ -885,7 +830,7 @@
   @container (max-width: 520px) {
     .grid.covers-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--space-3);
+      gap: var(--space-5) var(--space-3);
     }
   }
   .fab {
@@ -894,37 +839,40 @@
     width: var(--control-height);
     height: var(--control-height);
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel);
+    border: 1px solid transparent;
+    border-radius: 50%;
+    background: none;
     color: var(--ink-2);
+    pointer-events: auto;
     cursor: pointer;
     transition: opacity var(--duration-fast), background-color var(--duration-fast),
-      border-color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
+      color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
   }
   .fab:hover:not(:disabled) {
-    border-color: var(--line-strong);
+    background: var(--control);
     color: var(--ink);
+  }
+  .covers-grid .fab {
+    background: var(--media-scrim);
+    color: var(--media-ink);
+  }
+  .covers-grid .fab:hover:not(:disabled) {
+    background: var(--media-panel-raised);
   }
   /* Solid play and stop shapes read better than outlines at this size. */
   .launch :global(path),
   .stop :global(path) {
     fill: currentColor;
   }
-  .fab.launch:hover:not(:disabled),
-  .fab.launch:focus-visible {
+  .grid .fab.launch:hover:not(:disabled),
+  .grid .fab.launch:focus-visible {
     background: var(--accent);
-    border-color: var(--accent);
     color: var(--accent-ink);
   }
   .fab:disabled {
     cursor: not-allowed;
-    color: var(--muted);
   }
   .fab.launch:disabled:not(.busy) :global(svg) { opacity: 0.5; }
-  .fab.busy:disabled {
-    color: var(--ink);
-  }
   /* With a mouse, Launch shows when the card is pointed at or focused; on touch it
      always shows. Hidden, it takes no taps; a touch laptop (any coarse pointer)
      keeps it visible. */

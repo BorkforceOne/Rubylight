@@ -490,7 +490,7 @@
     place-items: center;
     width: 38px;
     height: 38px;
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-sm);
     background: var(--panel);
     color: var(--ink-2);

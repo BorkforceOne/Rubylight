@@ -33,7 +33,7 @@
   import { session } from '../../lib/session.svelte';
   import { guardNavigation, link, query } from '../../lib/router.svelte';
   import { commandFor, coverKey } from '../../lib/paths';
-  import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
+  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName } from './app';
   import { AppDraft, FLAGS, type FlagKey, type NumberKey } from './draft.svelte';
   import { LAUNCHER_NAMES, deleteMessage, launcherOf } from './selection.svelte';
 
@@ -287,6 +287,15 @@
     panel?.querySelector<HTMLElement>('button, input, [href]')?.focus({ preventScroll: true });
   }
 
+  /** A cover chosen in this visit: the stage shows it before it is saved. */
+  let coverPreview = $state<string>();
+  // The stage shows the cover being edited. The saved image is all the host can serve.
+  const stageApp = $derived({
+    ...draft.saved,
+    'image-path': draft.cover() === coverPath(draft.saved) ? draft.saved['image-path'] : '',
+    'cover-style': draft.text('cover-style'),
+  } as App);
+
   async function launch() {
     busy = 'launch';
     await launchApp(draft.saved);
@@ -353,9 +362,8 @@
   {:else}
     <GameStudioHeader
       name={savedName || 'Unnamed app'}
-      uuid={draft.saved.uuid}
-      cover={coverPath(draft.saved)}
-      coverStyle={coverStyle(draft.saved)}
+      app={stageApp}
+      src={coverPreview}
       launcher={launcherName}
       status={isRunning ? (status?.paused ? 'paused' : 'running') : null}
       facts={studioFacts(draft.saved)}
@@ -374,25 +382,10 @@
             title={running ? `Quit ${running} first` : draft.changed ? 'Starts on this PC with the saved settings' : 'Starts on this PC (does not start a stream)'}
             onclick={launch}
           >
-            Start on PC
+            Launch on PC
           </Button>
         {/if}
         <Button icon="image" onclick={editCover}>Edit cover</Button>
-      {/snippet}
-      {#snippet aside()}
-        {#if position}
-          <span class="position num" role="status">{reordering ? 'Saving the library order…' : `${position.index + 1} of ${position.count}`}</span>
-          <Button size="sm" disabled={position.index === 0 || busy === 'move' || reordering} onclick={() => move(-1)}>
-            Move earlier
-          </Button>
-          <Button
-            size="sm"
-            disabled={position.index >= position.count - 1 || busy === 'move' || reordering}
-            onclick={() => move(1)}
-          >
-            Move later
-          </Button>
-        {/if}
       {/snippet}
     </GameStudioHeader>
   {/if}
@@ -453,7 +446,7 @@
       </Panel>
 
       <Panel id="cover" title="Cover">
-        <CoverPicker {draft} />
+        <CoverPicker {draft} shown={!isNew} bind:preview={coverPreview} />
       </Panel>
     </div>
 
@@ -621,22 +614,20 @@
     {#if !isNew}
       <!-- What happens to the game itself sits in the page; the bar below is only for unsaved changes. -->
       <div class="game-actions">
-        {#if isRunning}
-          <Button variant="danger" icon="power" busy={busy === 'close'} onclick={close}>Quit game</Button>
-        {:else}
-          <Button
-            icon="play"
-            busy={busy === 'launch'}
-            disabled={running !== '' || busy !== ''}
-            title={running
-              ? `Quit ${running} first`
-              : draft.changed
-                ? 'Starts it with the saved settings'
-                : undefined}
-            onclick={launch}
-          >
-            Launch on PC
-          </Button>
+        {#if position}
+          <div class="order">
+            <span class="num" role="status">{reordering ? 'Saving the library order…' : `${position.index + 1} of ${position.count} in the library`}</span>
+            <Button size="sm" disabled={position.index === 0 || busy === 'move' || reordering} onclick={() => move(-1)}>
+              Move earlier
+            </Button>
+            <Button
+              size="sm"
+              disabled={position.index >= position.count - 1 || busy === 'move' || reordering}
+              onclick={() => move(1)}
+            >
+              Move later
+            </Button>
+          </div>
         {/if}
         <Button variant="danger" icon="trash" busy={busy === 'delete'} disabled={saving} onclick={remove}>
           Delete
@@ -663,11 +654,13 @@
   .launch-options > :global(.field), .launch-options > :global(.detached) { margin-top: var(--space-4); }
   .editor {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-6);
     min-width: 0;
   }
   .back {
     justify-self: start;
+    /* Close to the stage it belongs to. */
+    margin-block: calc(var(--space-3) * -1) calc(var(--space-5) * -1);
     min-height: var(--control-height);
     display: inline-flex;
     align-items: center;
@@ -678,71 +671,58 @@
   }
   .back:hover {
     color: var(--ink);
-    text-decoration: underline;
   }
   .back-icon {
     display: inline-flex;
     transform: rotate(180deg);
   }
-  .position {
-    color: var(--muted);
-    font-size: var(--text-xs);
-    margin-inline-end: 2px;
-  }
   .sections :global(#game-overrides > summary) { scroll-margin-block-start: calc(var(--bar-height) + var(--space-3)); }
   .sections {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-6);
     min-width: 0;
   }
   .top {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-    gap: var(--space-4);
+    gap: var(--space-6) var(--space-5);
     align-items: start;
   }
-  /* The folded sections sit calmly on the neutral surface with subtle hairline dividers. */
   .more {
     display: grid;
-    gap: var(--space-5);
+    gap: var(--space-6);
     min-width: 0;
-    margin-top: var(--space-2);
   }
   .more-group {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-3);
     min-width: 0;
   }
-  .group-heading {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
-    color: var(--muted);
-    padding-bottom: var(--space-1);
-  }
+  /* The folded sections are the rows of one surface. */
   .group-list {
     display: grid;
-    border-top: 1px solid var(--line);
     min-width: 0;
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
   }
-  .group-list :global(.disclosure.card) {
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--line);
+  .group-list > :global(.disclosure.card) {
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .group-list > :global(.disclosure.card + .disclosure.card) {
+    border-top: 1px solid var(--line);
+  }
+  .group-list > :global(.disclosure.card:not(:first-child, :last-child) > summary) {
     border-radius: 0;
   }
-  .group-list :global(.disclosure.card > summary) {
-    padding-inline: var(--space-2);
-    margin-inline: calc(-1 * var(--space-2));
-    border-radius: var(--radius);
+  .group-list > :global(.disclosure.card:first-child:not(:last-child) > summary),
+  .group-list > :global(.disclosure.card[open]:first-child > summary) {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
-  .group-list :global(.disclosure.card[open] > summary) {
-    border-bottom-color: transparent;
-    border-radius: var(--radius);
-  }
-  .group-list :global(.disclosure.card > .padded) {
-    padding: var(--space-2) 0 var(--space-5);
+  .group-list > :global(.disclosure.card:last-child:not(:first-child, [open]) > summary) {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
   .fields {
     display: grid;
@@ -785,25 +765,31 @@
     justify-content: space-between;
     gap: var(--space-2);
     flex-wrap: wrap;
-    padding-block: var(--space-2);
   }
+  .order {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--muted);
+  }
+  .order span { margin-inline-end: var(--space-2); }
   .bar {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-lg);
     background: var(--panel);
   }
   .bar.dirty {
     position: sticky;
-    bottom: var(--space-3);
+    bottom: calc(var(--dock-space, 0px) + var(--space-3));
     z-index: var(--z-bar);
-    border-color: var(--line-strong);
     background: var(--panel-raised);
-    box-shadow: var(--shadow-pop);
+    box-shadow: var(--edge), var(--shadow-pop);
   }
   .status {
     font-size: var(--text-xs);
@@ -829,12 +815,11 @@
     }
   }
   @media (max-width: 520px) {
-    .bar,
-    .game-actions {
+    .bar {
       padding: var(--space-3);
     }
     .bar.dirty {
-      bottom: var(--space-2);
+      bottom: calc(var(--dock-space, 0px) + var(--space-2));
     }
   }
 </style>

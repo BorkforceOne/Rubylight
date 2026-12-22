@@ -383,7 +383,6 @@
   }
   .filter-chip.active {
     background: var(--accent-soft);
-    border-color: var(--accent-line);
     color: var(--accent-text);
     font-weight: var(--weight-semibold);
   }
@@ -564,8 +563,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-3) var(--space-5);
-    padding: var(--space-4) var(--space-5);
-    border: 1px solid var(--line);
+    padding: var(--space-4) var(--inset);
     border-radius: var(--radius-lg);
     background: var(--panel);
     box-shadow: var(--shadow);
@@ -615,7 +613,6 @@
     justify-items: start;
     margin: var(--space-1) 0 var(--space-2);
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     color: var(--ink);

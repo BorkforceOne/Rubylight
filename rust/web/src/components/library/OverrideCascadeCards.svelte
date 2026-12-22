@@ -248,7 +248,7 @@
     align-content: start;
     gap: var(--space-3);
     padding: var(--space-4);
-    border: 1px solid var(--line);
+    box-shadow: var(--edge), var(--shadow);
     border-radius: var(--radius-lg);
     background: var(--panel);
     min-width: 0;
@@ -395,7 +395,6 @@
   .reset {
     min-height: var(--control-height);
     padding: 0 var(--space-3);
-    border: 1px solid var(--accent-line);
     border-radius: var(--radius-pill);
     background: var(--accent-soft);
     color: var(--accent-text);

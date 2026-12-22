@@ -161,10 +161,7 @@
     />
     {#if layoutSet}
       <div class="layout-preview">
-        <DisplayLayoutPreview
-          value={draft.text('virtual-display-layout').trim()}
-          onchange={(next) => draft.setText('virtual-display-layout', next)}
-        />
+        <DisplayLayoutPreview value={draft.text('virtual-display-layout').trim()} />
       </div>
     {/if}
     <Field

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
-  import Button from '../components/Button.svelte';
+    import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Skeleton from '../components/Skeleton.svelte';
@@ -22,12 +21,8 @@
   let loadError = $state('');
   let status = $state<SessionStatus | null>(null);
   const running = $derived(runningName(status));
-  const hoverToPlay = new MediaQuery('(width > 860px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse))');
-  const guidance = $derived(running
-    ? `Close ${running} before starting another game. You can still edit any title.`
-    : hoverToPlay.current
-      ? 'Open a title to edit it. Hover over a game or focus it to show Play.'
-      : 'Open a title to edit it or tap Play to start it on this PC.');
+  // Only a game that runs changes what can be done here; the covers need no instructions.
+  const guidance = $derived(running ? `Close ${running} before starting another game. You can still edit any title.` : undefined);
   let reordering = $state(false);
   let latestLoad = 0;
 
@@ -180,7 +175,7 @@
           <Button size="sm" onclick={load}>Retry</Button>
         </div>
       {:else}
-        <p class="muted placeholder">Loading the app…</p>
+        <p class="muted">Loading the app…</p>
       {/if}
     {:else}
       <section class="empty-library" aria-label="App not found">
@@ -196,12 +191,10 @@
 {/if}
 
 <style>
-  .placeholder {
-    font-size: var(--text-sm);
-  }
   .empty-library {
-    border-top: 1px solid var(--line);
-    padding-block: var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--edge), var(--shadow);
   }
   .empty-actions {
     display: flex;
@@ -212,28 +205,24 @@
   }
   .loading {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-6);
   }
-  /* Match the list and its 2:3 covers while the library loads. */
+  /* The covers' own grid, so nothing moves when the games arrive. */
   .covers {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 158px), 1fr));
+    gap: var(--space-5) var(--space-4);
     margin: 0;
-    padding: var(--space-3) 0 0;
-    border-top: 1px solid var(--line);
+    padding: 0;
     list-style: none;
   }
   .covers li {
     display: grid;
-    align-items: center;
     gap: var(--space-3);
-    padding: var(--space-2);
-    grid-template-columns: 44px minmax(0, 1fr);
   }
   .covers li > :global(:first-child) {
     aspect-ratio: 2 / 3;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
   }
   .load-error {
     align-items: center;
