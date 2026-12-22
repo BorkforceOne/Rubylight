@@ -1,7 +1,7 @@
 // What a player notices in a browser stream that the wire alone does not show: keys that stay
 // down, rumble that lasts and input that waits for the next frame.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { WebIdlGamepad } from './test-gamepad.mjs';
 import { createTestServer } from './test-server.mjs';
@@ -553,45 +553,138 @@ test('the press that closes the stream menu is not the game’s', () => {
   );
 });
 
-test('a game that is in the way quits only after the player agreed', async (t) => {
+/** The sentences of a Rust source file, to hold the pages to the host's own words. */
+const rustText = (path) => readFileSync(new URL(`../host/${path}`, import.meta.url), 'utf8');
+
+/** Starts game 2 on a made-up host, and answers what the start asks. */
+async function switching(t) {
   const { stream, sent, receive } = await connected(t);
   const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
   const said = [];
-  const begin = (replace) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), replace);
+  const game = (id, title, running = false) => ({ id, title, artworkAvailable: false, running });
+  return {
+    sent, receive, said, game,
+    begin: (quits) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), { quits }),
+    /** The host's list, and what the page asks for once it has read it. */
+    list: async (...apps) => {
+      assert.equal(sent.at(-1).type, 'get-apps');
+      receive({ type: 'apps', apps });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return sent.at(-1);
+    },
+    refuse: (requestType, message) => receive({ type: 'error', requestType, code: 'session-active', message }),
+  };
+}
+/** A start that waits for an answer it never gets fails at once, not after the page's two minutes. */
+const ANSWERED = { timeout: 5000 };
+const failure = (start) => start.then(() => assert.fail('it started'), (error) => error);
 
+test('a game that is in the way quits only after the player agreed', ANSWERED, async (t) => {
+  const { begin, list, refuse, receive, sent, said, game } = await switching(t);
   // The first try never quits anything: a co-op game may start beside the running one.
-  const plain = begin(false);
+  const plain = begin();
   assert.equal(sent.at(-1).type, 'start-session');
-  receive({ type: 'error', requestType: 'start-session', code: 'session-active', message: 'Another app is running' });
-  const refused = await plain.then(() => assert.fail('it started'), (error) => error);
-
-  const running = { id: '1', title: 'Portal 2', artworkAvailable: false, running: true };
-  const wanted = { ...running, id: '2', title: 'Skybound', running: false };
+  refuse('start-session', client.ANOTHER_GAME_RUNS);
+  const refused = await failure(plain);
+  const running = game('1', 'Portal 2', true);
+  const wanted = game('2', 'Skybound');
   assert.equal(client.inTheWay(refused, [wanted, running], wanted), running);
   // Another device streams the wanted game itself, nothing runs any more, or it failed for another reason.
   assert.equal(client.inTheWay(refused, [{ ...wanted, running: true }], wanted), null);
   assert.equal(client.inTheWay(refused, [wanted], wanted), null);
-  assert.equal(client.inTheWay(new signalling.SignallingError('The launch failed', 'internal-error'), [wanted, running], wanted), null);
+  assert.equal(client.inTheWay(new signalling.SignallingError(client.ANOTHER_GAME_RUNS, 'internal-error'), [wanted, running], wanted), null);
 
   // Agreed: the host quits the other game first, and says so when it could not.
-  const replaced = begin(true);
-  assert.deepEqual([sent.at(-1).type, sent.at(-1).appId], ['switch-session', '2']);
+  const replaced = begin('1');
+  const request = await list(running, wanted);
+  assert.deepEqual([request.type, request.appId], ['switch-session', '2']);
   assert.equal(said.at(-1), 'Quitting the running game…');
   receive({ type: 'host-session-status', state: 'switching' });
   receive({ type: 'host-session-status', state: 'starting' });
   assert.equal(said.at(-1), 'Starting the app…');
   receive({ type: 'host-session-status', state: 'failed', message: 'The previous stream did not stop in time' });
   await assert.rejects(replaced, /The previous stream did not stop in time/);
-  // The next start gets its own offer: here it goes on to the connection, which Node does not have.
-  const next = begin(true);
-  receive({ type: 'offer', sessionId: 's', sdp: 'v=0' });
-  await assert.rejects(next, /RTCPeerConnection/);
 
   const body = render(ReplaceCard, { props: { next: 'Skybound', running: 'Portal 2', onkeep() {}, onreplace() {} } }).body;
   assert.match(body, /Quit Portal 2 and start Skybound\?/);
   assert.match(body, /Unsaved progress may be lost/);
   // The focus goes to the first button, which must not be the one that quits a game.
   assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit and start</);
+});
+
+test('after a failed switch the next start gets its own offer', ANSWERED, async (t) => {
+  const { begin, list, receive, game } = await switching(t);
+  for (const quits of [undefined, '1']) {
+    const failed = begin('1');
+    assert.equal((await list(game('1', 'Portal 2', true))).type, 'switch-session');
+    receive({ type: 'host-session-status', state: 'failed', message: 'The host is busy; try again shortly' });
+    await assert.rejects(failed, /The host is busy/);
+    const next = begin(quits);
+    if (quits) await list(game('1', 'Portal 2', true));
+    // The offer reaches this start: it goes on to the connection, which Node does not have.
+    receive({ type: 'offer', sessionId: 's', sdp: 'v=0' });
+    await assert.rejects(next, /RTCPeerConnection/);
+  }
+});
+
+test('the page asks about quitting only where quitting helps, and shows every other refusal', ANSWERED, async (t) => {
+  const { begin, list, refuse, game } = await switching(t);
+  const running = game('1', 'Portal 2', true);
+  const wanted = game('2', 'Skybound');
+  const launch = rustText('stream/src/nvhttp/launch.rs');
+  assert.ok(launch.includes(`"${client.ANOTHER_GAME_RUNS}"`), 'the host still says it in these words');
+  const actor = rustText('webrtc/src/session/actor.rs');
+
+  // The host refuses the switch itself: the same question again would lead nowhere.
+  const others = "Another device's game is running";
+  assert.ok(actor.includes(`"${others}"`));
+  const switched = begin('1');
+  await list(running, wanted);
+  refuse('switch-session', others);
+  const refused = await failure(switched);
+  assert.equal(refused.message, others, 'the player reads why');
+  assert.equal(client.inTheWay(refused, [wanted, running], wanted), null);
+
+  // Quitting the PC's game does not end a co-op session or another device's stream.
+  const device = 'Another device is streaming over WebRTC';
+  assert.ok(launch.includes(`"${device}"`));
+  for (const words of [device, 'The co-op helper is running Racer for a co-op session; it runs one game at a time. End it in the web console first']) {
+    assert.equal(client.inTheWay(new signalling.SignallingError(words, 'session-active'), [wanted, running], wanted), null, words);
+  }
+
+  // Once the pages translate what the host says, the comparison needs the host's English back.
+  if (existsSync(new URL('./src/lib/i18n.ts', import.meta.url))) {
+    assert.match(readFileSync(new URL('./src/lib/webrtc/client.ts', import.meta.url), 'utf8'), /sourceText\(error\.message\) !== ANOTHER_GAME_RUNS/);
+  }
+});
+
+test('yes quits the game the question named, never one that was started since', ANSWERED, async (t) => {
+  const { begin, list, refuse, sent, game } = await switching(t);
+  const portal = game('1', 'Portal 2');
+  const wanted = game('2', 'Skybound');
+  const racer = game('3', 'Racer', true);
+  const start = begin('1');
+  // Portal 2 was quit long ago and Racer runs: nothing quits, and the next question names Racer.
+  assert.equal((await list(portal, wanted, racer)).type, 'start-session');
+  refuse('start-session', client.ANOTHER_GAME_RUNS);
+  assert.equal(client.inTheWay(await failure(start), [portal, wanted, racer], wanted), racer);
+
+  // Nothing runs any more: a plain start.
+  const free = begin('1');
+  assert.equal((await list(portal, wanted)).type, 'start-session');
+  refuse('start-session', 'Another device is streaming over WebRTC');
+  await failure(free);
+
+  // Without a list nothing quits either.
+  const blind = begin('1');
+  const before = sent.length;
+  refuse('get-apps', 'This device may not list applications');
+  await assert.rejects(blind, /may not list/);
+  assert.deepEqual(sent.slice(before).map((message) => message.type), ['stop-session']);
+
+  // Both pages say which game the player agreed to.
+  assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /start\(replacing\.app, true, gesture, replacing\.running\.id\)/);
+  assert.match(readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8'), /if \(agreed && [^)]*\) void start\(app, running\.id\);/);
 });
 
 test('typed and pasted text reaches the PC in order, in parts the host takes', (t) => {

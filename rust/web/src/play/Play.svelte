@@ -484,7 +484,7 @@
     await renegotiate();
   }
 
-  async function start(app: AppEntry, fullscreen = true, gesture = false, replace = false) {
+  async function start(app: AppEntry, fullscreen = true, gesture = false, quits?: string) {
     if (!stream || !choice || !video) return;
     libraryRun++;
     const current = (attempt = {});
@@ -521,7 +521,7 @@
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
     try {
-      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), replace);
+      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), { quits });
     } catch (error) {
       if (gone || attempt !== current || phase !== 'starting') return;
       console.error('The stream did not start:', error);
@@ -1069,7 +1069,7 @@
     {:else if phase === 'pair'}
       <PlayPairCard {pin} {name} error={pairError} onretry={pair} />
     {:else if phase === 'library' && replacing}
-      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, true)} />
+      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, replacing.running.id)} />
     {:else if phase === 'library'}
       <PlayLibrary {apps} {covers} {loading} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
