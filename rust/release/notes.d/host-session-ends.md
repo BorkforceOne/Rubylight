@@ -5,3 +5,4 @@
 - **RTX HDR can be switched during a stream.** Turning **RTX HDR** on or off now changes the streamed display between SDR and HDR right away. Before, nothing happened until the next connection. It also works on a Remote Monitor now.
 - **A stream stuck in a graphics driver no longer blocks every later one.** After a minute the PC gives up waiting for it, instead of answering "still closing" until the host was restarted.
 - **RTSS gets your own frame limit back even if it was busy when the stream ended.** Rubylight asks again until RTSS confirms. Before, games on the PC could keep the stream's limit until the next stream.
+- **A Remote Monitor follows a changed resolution.** Opening it again after changing the resolution, refresh rate or HDR was refused until you disconnected it first.

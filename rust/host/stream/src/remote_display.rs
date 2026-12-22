@@ -184,6 +184,25 @@ fn reserve<'a>(h: &'a Shared, client: &str, mode: (u32, u32, u32, bool)) -> Resu
         }));
     }
 }
+/// Takes the monitor of `client` off when it now asks for one in another `mode`, such as after a
+/// change of its resolution. The launch that asks has ended the earlier stream, and is queued
+/// itself, so this is no [`disconnect`]. `remember` keeps where the monitor was for the next one.
+fn make_way(
+    h: &Shared,
+    client: &str,
+    mode: (u32, u32, u32, bool),
+    remember: impl FnOnce(&[String]),
+) {
+    let shown = h.monitors.lock().unwrap().get(client).map(|m| m.mode);
+    let Some(shown) = shown.filter(|shown| *shown != mode) else {
+        return;
+    };
+    tracing::info!(client, from = ?shown, to = ?mode, "the device's remote monitor is made again in another mode");
+    remember(&[client.to_owned()]);
+    // Dropped outside the lock, which removes it from Windows.
+    let removed = h.monitors.lock().unwrap().remove(client);
+    drop(removed);
+}
 /// The monitor made in `slot` goes in, unless a disconnect cancelled it meanwhile: then it is
 /// dropped, outside the lock, which removes it from Windows.
 fn publish(slot: Slot, lease: Arc<Retained>) -> Result<Arc<Retained>> {
@@ -240,6 +259,7 @@ pub fn activate(
         config.fps_millihz(),
         config.hdr,
     );
+    make_way(h, client, mode, |ids| remember_placements(h, ids));
     let slot = match reserve(h, client, mode)? {
         Reserved::Existing(existing) => {
             // RTX HDR may have been switched since its last stream.
