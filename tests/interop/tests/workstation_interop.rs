@@ -2468,7 +2468,8 @@ async fn keys_typed_right_before_a_window_switch_still_arrive() -> Result<()> {
                 },
             ]
         ),
-        "{delivered:?}"
+        "{} events arrived, not one press and one release",
+        delivered.len()
     );
     Ok(())
 }
