@@ -72,16 +72,9 @@ pub fn streams(activity: Activity, updating: bool, previous_host: bool) -> Optio
     }
 }
 
-/// What to say right before installing about something that began after the first page asked.
-/// With a `previous_host` that page already said that a stream ends, but not that a game or Work
-/// closes.
-pub fn started_meanwhile(
-    before: Activity,
-    now: Activity,
-    previous_host: bool,
-) -> Option<&'static str> {
-    let unsaid = now == Activity::Open || (now == Activity::Streaming && !previous_host);
-    (before == Activity::Idle && unsaid)
+/// What to ask right before installing when something else is open than on the first page.
+pub fn started_meanwhile(before: Activity, now: Activity) -> Option<&'static str> {
+    (now != before)
         .then(|| streams(now, false, false))
         .flatten()
 }
@@ -139,16 +132,18 @@ mod tests {
     #[test]
     fn a_game_opened_while_setup_asks_is_named_before_it_is_closed() {
         use Activity::{Idle, Open, Streaming};
-        // In an update too, where a host is always there.
-        for previous_host in [true, false] {
-            let text = started_meanwhile(Idle, Open, previous_host).unwrap();
+        for before in [Idle, Streaming] {
+            let text = started_meanwhile(before, Open).unwrap();
             assert!(text.contains("save your work first"));
-            assert_eq!(started_meanwhile(Idle, Idle, previous_host), None);
-            // The first page has said it.
-            assert_eq!(started_meanwhile(Open, Open, previous_host), None);
-            assert_eq!(started_meanwhile(Streaming, Streaming, previous_host), None);
         }
-        assert!(started_meanwhile(Idle, Streaming, false).is_some());
-        assert_eq!(started_meanwhile(Idle, Streaming, true), None);
+        for before in [Idle, Open] {
+            let text = started_meanwhile(before, Streaming).unwrap();
+            assert!(text.contains("closes games"));
+        }
+        // The first page has said it, or there is nothing left to end.
+        for before in [Idle, Streaming, Open] {
+            assert_eq!(started_meanwhile(before, before), None);
+            assert_eq!(started_meanwhile(before, Idle), None);
+        }
     }
 }
