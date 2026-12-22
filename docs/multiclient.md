@@ -82,7 +82,7 @@ The PC's own mouse is watched only while a guest with keyboard and mouse is stre
 ## Kick, block and expiry
 
 - **Kick** ends the guest's stream, on both screens in Dual screen mode, with "The player removed you from the game". The device may ask to join again.
-- **Block** ends it with "The player does not let you join this game" and refuses that device's joins until the game ends.
+- **Block** ends it with "The player does not let you join this game" and refuses that device's joins until the game ends. After a restart of Rubylight a block no longer counts.
 - **How long a guest may stay** is chosen when letting it in: until the game ends (default), or 1 hour or 24 hours in the console. The host accepts 5 minutes to 7 days through the API. When the time is up the stream ends with "Your time as a guest in this game ended".
 - When the game ends, or another game starts, every guest's stream ends with "The game you joined ended".
 

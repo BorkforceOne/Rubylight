@@ -598,6 +598,17 @@ impl Guests {
         }
     }
 
+    /// Whether the owner's answers in this game already cover `device`: it has a place, or was
+    /// refused for the game.
+    pub fn knows(&self, device: &str) -> bool {
+        self.revoked.iter().any(|d| d == device) || self.guests.iter().any(|g| g.device == device)
+    }
+
+    /// [`Self::knows`], if the game of `generation` is still the one followed.
+    pub fn knows_in(&self, generation: &str, device: &str) -> bool {
+        self.game.as_deref() == Some(generation) && self.knows(device)
+    }
+
     pub fn get(&self, id: u32) -> Option<&Guest> {
         self.guests.iter().find(|g| g.id == id)
     }

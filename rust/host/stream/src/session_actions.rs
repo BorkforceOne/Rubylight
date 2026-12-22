@@ -117,6 +117,12 @@ impl From<crate::continue_here::Refused> for Failure {
                 ErrorCode::HostInUse,
                 "Guests are watching the other device's stream.",
             ),
+            // The words a join gets. Waiting until the PC is free would not help this device.
+            crate::continue_here::Refused::Blocked => Self::new(
+                ErrorCode::HostInUse,
+                butterpollo_session::multiclient::REVOKED,
+            )
+            .explained("The PC is in use", None),
             crate::continue_here::Refused::Launch(message) => {
                 Self::new(ErrorCode::HostInUse, message)
             }
@@ -265,5 +271,13 @@ mod tests {
         let body = Failure::from(Refusal::Busy).into_api_error();
         assert_eq!(body.retry_after_ms, Some(BUSY_RETRY_MS));
         assert_eq!(body.next_step, None, "the message already says to retry");
+    }
+
+    #[test]
+    fn a_blocked_device_reads_the_words_of_its_block() {
+        let body = Failure::from(crate::continue_here::Refused::Blocked).into_api_error();
+        assert_eq!(body.code, ErrorCode::HostInUse);
+        assert_eq!(body.message, butterpollo_session::multiclient::REVOKED);
+        assert_eq!(body.next_step, None, "waiting does not help");
     }
 }
