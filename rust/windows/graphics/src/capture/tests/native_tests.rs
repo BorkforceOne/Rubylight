@@ -574,3 +574,128 @@ fn wgc_window_capture_follows_resize_and_fails_on_minimise_and_close() -> Result
     assert!(error.starts_with("the game window closed"), "{error}");
     Ok(())
 }
+
+/// The bars of [`windows_takes_unlabelled_hdr10_codes_for_srgb`], ten pixels wide: the first is
+/// the highest code, then ramps that run against each other so the channels tell apart.
+fn hdr10_bar(index: u32) -> [u16; 3] {
+    let code = |step: u32| (step.min(63) * 1023 / 63) as u16;
+    if index == 0 {
+        [1023; 3]
+    } else {
+        [code(index), code(63 - index), code(index * 37 % 64)]
+    }
+}
+
+/// What [`GpuImage::read_as_hdr10`] rests on: Windows takes the HDR10 codes of a 10-bit window
+/// that names no colour space for sRGB, and composes them into FP16 without losing any.
+#[test]
+#[ignore = "shows a small window for about a second and captures it; changes no display setting"]
+fn windows_takes_unlabelled_hdr10_codes_for_srgb() -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow, WS_POPUP};
+    const WIDTH: u32 = 640;
+    const HEIGHT: u32 = 360;
+    enable_dpi_awareness();
+    let _com = ComGuard::new()?;
+    let mut gpu = Device::new("")?;
+    let in_hdr = gpu.display_in_hdr();
+    let white_nits = gpu.sdr_white_nits();
+    // Without the display's colour the capture takes FP16 as asked, on an SDR display too.
+    gpu.forget_color();
+    let window = TestWindow::new(WS_POPUP)?;
+    // SAFETY: The window was created on this thread.
+    unsafe {
+        let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+    }
+    let desc = DXGI_SWAP_CHAIN_DESC1 {
+        Width: WIDTH,
+        Height: HEIGHT,
+        Format: DXGI_FORMAT_R10G10B10A2_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        Scaling: DXGI_SCALING_STRETCH,
+        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+        ..Default::default()
+    };
+    // SAFETY: The device, the window and `desc` are live for the calls, which return owned COM
+    // objects. Like the games in question, nothing calls SetColorSpace1.
+    let swap = unsafe {
+        let adapter = gpu.device.cast::<IDXGIDevice>()?.GetAdapter()?;
+        let factory: IDXGIFactory2 = adapter.GetParent()?;
+        factory.CreateSwapChainForHwnd(&gpu.device, window.0, &desc, None, None)?
+    };
+    let row: Vec<u8> = (0..WIDTH)
+        .flat_map(|x| {
+            let [r, g, b] = hdr10_bar(x / 10).map(u32::from);
+            (r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes()
+        })
+        .collect();
+    let picture = row.repeat(HEIGHT as usize);
+    let present = || -> Result<()> {
+        // SAFETY: Buffer 0 is the one to draw into, and `picture` holds HEIGHT rows of WIDTH
+        // four-byte pixels.
+        unsafe {
+            let buffer: ID3D11Texture2D = swap.GetBuffer(0)?;
+            gpu.context
+                .UpdateSubresource(&buffer, 0, None, picture.as_ptr().cast(), WIDTH * 4, 0);
+            swap.Present(1, DXGI_PRESENT(0)).ok()?;
+        }
+        Ok(())
+    };
+    let window_handle = window.0.0 as usize;
+    let mut capture = Wgc::new_device(gpu.clone(), true, false, Some(window_handle), false, false)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // The capture of a new window can start with empty frames.
+    let image = loop {
+        window.pump();
+        present()?;
+        if let Some(frame) = capture.next_gpu(0)? {
+            let image = frame.readback(&mut None)?;
+            let first = u16::from_le_bytes([image.bytes[40], image.bytes[41]]);
+            if half::f16::from_bits(first).to_f32() > 0. {
+                break image;
+            }
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "no picture of the window within 5 s"
+        );
+    };
+    assert_eq!(image.pixel, Pixel::RgbaF16);
+    assert_eq!((image.width, image.height), (WIDTH, HEIGHT));
+    let light = |bar: u32| -> [f32; 3] {
+        let at = image.stride * (HEIGHT as usize / 2) + (bar as usize * 10 + 5) * 8;
+        std::array::from_fn(|channel| {
+            let at = at + channel * 2;
+            half::f16::from_le_bytes([image.bytes[at], image.bytes[at + 1]]).to_f32()
+        })
+    };
+    let scale = light(0)[0];
+    let mut worst = 0f32;
+    for bar in 0..WIDTH / 10 {
+        for (code, light) in hdr10_bar(bar).into_iter().zip(light(bar)) {
+            let read = crate::color::composed_code(light, scale) * 1023.;
+            worst = worst.max((read - f32::from(code)).abs());
+        }
+    }
+    println!(
+        "display in HDR {in_hdr:?}, SDR brightness {white_nits} nits; highest code at {} nits; \
+         worst difference {worst} of a 10-bit code",
+        scale * 80.
+    );
+    assert!(worst < 0.5, "a code came back {worst} off");
+    let expected = if in_hdr == Some(true) {
+        white_nits / 80.
+    } else {
+        1.
+    };
+    assert!(
+        (scale - expected).abs() <= expected * 0.01,
+        "Windows' white is {scale}, not {expected}"
+    );
+    Ok(())
+}

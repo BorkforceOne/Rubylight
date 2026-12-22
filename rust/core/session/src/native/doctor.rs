@@ -403,11 +403,14 @@ impl Trials {
         }
         // Without a real HDR display there is nothing to click; the problem's text says what to
         // connect.
-        if problems.contains(&HostProblem::HdrNeedsRealDisplay) && hdr.display.is_some() {
-            let answer = self.check_apply_display(owner, hdr);
+        if problems.contains(&HostProblem::HdrNeedsRealDisplay)
+            && let Some(screen) = &hdr.display
+        {
+            // A refused one names it too: the client says who can do this, and where to.
             remedies.push(offer(
                 RemedyId::HdrDisplay,
-                answer.map(|screen| Some(screen.name)),
+                Some(screen.name.clone()),
+                self.check_apply_display(owner, hdr).map(|_| ()),
             ));
         }
         remedies

@@ -223,7 +223,7 @@ pub(crate) fn composed_code(linear: f32, white_scale: f32) -> f32 {
 }
 /// What Windows composes for the code `signal` of a picture it takes for sRGB, the inverse of
 /// [`composed_code`].
-fn compose_code(signal: f32, white_scale: f32) -> f32 {
+pub(crate) fn compose_code(signal: f32, white_scale: f32) -> f32 {
     let signal = signal.clamp(0., 1.);
     let linear = if signal <= 0.04045 {
         signal / 12.92

@@ -386,7 +386,14 @@ fn the_hdr_remedies_come_only_beside_their_problem() {
             },
             ..facts(true, 20_000)
         };
-        offer(&snapshot(facts, &trials), RemedyId::HdrDisplay)
+        let answer = snapshot(facts, &trials);
+        // Refused or not, the display is named: the client says where the game could play.
+        for remedy in &answer.eligible_remedies {
+            if remedy.id == RemedyId::HdrDisplay {
+                assert_eq!(remedy.display.as_deref(), Some("Living room TV"));
+            }
+        }
+        offer(&answer, RemedyId::HdrDisplay)
     };
     assert_eq!(
         grey(Some(screen()), true),
