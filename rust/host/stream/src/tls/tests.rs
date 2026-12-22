@@ -252,16 +252,24 @@ async fn a_connection_over_the_cap_is_closed_at_once() {
     let mut byte = [0; 1];
     let read = tokio::time::timeout(Duration::from_secs(3), over.read(&mut byte)).await;
     assert!(matches!(read, Ok(Ok(0)) | Ok(Err(_))), "{read:?}");
-    // One closing frees its place.
+    // One closing frees its place, once the listener has seen it close: until then a new
+    // connection is closed at once, and one that stays open holds a freed place.
     drop(held);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let mut again = tokio::net::TcpStream::connect(address).await.unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), again.read(&mut byte))
+    let give_up = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let mut again = tokio::net::TcpStream::connect(address).await.unwrap();
+        if tokio::time::timeout(Duration::from_millis(500), again.read(&mut byte))
             .await
-            .is_err(),
-        "a freed place was refused"
-    );
+            .is_err()
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < give_up,
+            "a freed place was refused"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[test]

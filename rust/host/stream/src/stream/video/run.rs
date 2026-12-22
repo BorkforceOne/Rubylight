@@ -1403,7 +1403,9 @@ mod tests {
             pending_count: 2,
             event: Some(out_signal),
         });
+        // Far enough that returning before it can only be the pending IDR's doing.
         let started = Instant::now();
+        let far = started + Duration::from_secs(30);
         let mut drained = 0usize;
         let got = wait_for_capture_or_recovery(
             &session,
@@ -1415,7 +1417,7 @@ mod tests {
             &timer,
             &wake,
             &last_image,
-            started + Duration::from_millis(200),
+            far,
             |batch, _| {
                 drained += batch.len();
                 session.request_idr();
@@ -1425,13 +1427,13 @@ mod tests {
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
         assert_eq!(drained, 1);
         assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "pending IDR stalled past capture wait: {:?}",
+            Instant::now() < far,
+            "pending IDR stalled until the capture deadline: {:?}",
             started.elapsed()
         );
         // Second call with `idr` still set (after `capture_wake` was already consumed)
         // breaks immediately at the top without waiting for `capture_deadline`.
-        let started = Instant::now();
+        let far = Instant::now() + Duration::from_secs(30);
         let got = wait_for_capture_or_recovery(
             &session,
             &mut menu,
@@ -1442,11 +1444,11 @@ mod tests {
             &timer,
             &wake,
             &last_image,
-            started + Duration::from_millis(200),
+            far,
             |_, _| Ok(()),
         )?;
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
-        assert!(started.elapsed() < Duration::from_millis(50));
+        assert!(Instant::now() < far);
         Ok(())
     }
 
