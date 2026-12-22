@@ -51,6 +51,8 @@
   const firstDevice = $derived(session.metadata?.paired_devices === 0);
   // Pairing is approved here, by showing a code or typing a PIN, so the device may play.
   let access = $state<Access>('play');
+  // A choice that isn't offered isn't sent: the first device gets Everything, whatever was chosen.
+  const granted = $derived<Access>(choosing ? access : 'play');
   let allowing = $state(false);
 
   // The pairing moment: a device that wasn't in the list the panel saw before.
@@ -103,10 +105,10 @@
     const current = list;
     if (!current) return;
     const added = newlyPaired(known, current);
-    const emptied = Boolean(known?.size) && !current.length;
+    const gone = [...(known ?? [])].some((uuid) => !current.some((client) => client.uuid === uuid));
     known = knownDevices(current);
-    // The next device is the first again: the choice goes and the code changes with it.
-    if (emptied) refreshMetadata().catch(() => {});
+    // The next device may be the first again: the choice goes and the code changes with it.
+    if (gone) refreshMetadata().catch(() => {});
     if (!added) {
       // The success card must not outlive a removed device or keep an access
       // level that someone has changed in the list below.
@@ -116,10 +118,7 @@
         if (!updated || updated.enabled !== last.enabled || updated.name !== last.name || updated.perm !== last.perm) {
           welcome = updated ?? null;
           onpaired?.(welcome);
-          if (!updated) {
-            checked = false;
-            refreshMetadata().catch(() => {});
-          }
+          if (!updated) checked = false;
         }
       }
       return;
@@ -246,7 +245,7 @@
 {#snippet requests()}
   <ul class="requests" aria-label="Waiting for a PIN">
     {#each session.pending as request (pendingKey(request))}
-      <PendingRequest {request} {access} onresult={pinResult} />
+      <PendingRequest {request} access={granted} onresult={pinResult} />
     {/each}
   </ul>
 {/snippet}
@@ -356,7 +355,7 @@
     {#if !welcome && !pairingOff}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
         <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
-        <QrPairing {access} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
+        <QrPairing access={granted} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
       </section>
     {/if}
   </div>
@@ -371,7 +370,7 @@
         <details class="alternatives">
           <summary>Other ways to pair</summary>
           <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
-          <OtpPairing {access} />
+          <OtpPairing access={granted} first={firstDevice} />
         </details>
       {/if}
     </div>
