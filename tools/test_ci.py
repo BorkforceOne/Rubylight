@@ -881,6 +881,10 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                 check(suffix, publish='true')
             check(suffix, publish='true', override='true')
             check(suffix, version='7.9.3-rc.1', publish='true')
+        # No release goes out without the LG webOS 5+ package; the one for webOS 4.4 is optional.
+        with self.assertRaises(SystemExit):
+            check('_arm.ipk', version='7.9.3-rc.1', publish='true', override='true')
+        check('_arm-webos44.ipk', publish='true')
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
