@@ -18,6 +18,7 @@ use std::{
 
 mod auth;
 mod codec_probe;
+mod desktop_sound;
 mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
@@ -225,6 +226,8 @@ pub struct Host {
             Instant,
         )>,
     >,
+    /// What still plays on an idle `app_audio` route after a disconnect from Desktop.
+    pub(crate) desktop_sound: Mutex<desktop_sound::DesktopSound>,
     /// Each client's game display, kept between its streams while the app runs.
     pub app_display: Mutex<BTreeMap<String, RetainedDisplay>>,
     /// Active primary streams eligible for live monitor switching, keyed by launch ID.

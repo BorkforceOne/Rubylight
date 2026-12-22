@@ -389,26 +389,42 @@ impl Host {
     }
 
     fn reap_idle_audio(&self) {
+        self.reap_idle_audio_at(
+            Instant::now(),
+            butterpollo_win_io::audio_app_route::players_on,
+        );
+    }
+
+    /// `players` reads which programs have their sound open on a device.
+    pub(super) fn reap_idle_audio_at(
+        &self,
+        now: Instant,
+        players: impl FnOnce(&str) -> Result<Vec<butterpollo_win_io::audio_app_route::Player>>,
+    ) {
         // With `hold_sink_while_paused` (on by default, nightjar#7) a game left
         // running keeps the virtual speakers as the default until a device
         // returns, End session or the game stops, avoiding Windows endpoint
         // churn across reconnects and keeping PC speakers silent meanwhile.
         // When not held, wait out `dd_config_revert_delay` before tearing down
         // so a rapid disconnect/reconnect reuses the active route in <1 ms.
-        let (hold_audio, revert_delay) = {
+        // Desktop never stops, so it holds them only for a program that plays
+        // (`desktop_sound`).
+        let (hold, revert_delay) = {
             let config = self.config.read().unwrap();
             (
                 config.boolean("hold_sink_while_paused", true),
                 config.dd_config_revert_delay(),
             )
         };
-        let hold_audio = hold_audio && self.current_app.lock().unwrap().is_some();
-        let now = Instant::now();
-        let audio = {
-            let mut audio = self.app_audio.lock().unwrap();
+        let app = self.current_app.lock().unwrap();
+        let held_for_game = hold && app.as_ref().is_some_and(|app| !app.is_desktop());
+        let on_desktop = hold && app.is_some() && !held_for_game;
+        drop(app);
+        let idle = {
+            let audio = self.app_audio.lock().unwrap();
             let mut idle_since = self.app_audio_idle_since.lock().unwrap();
             match audio.as_ref() {
-                Some(route) if !hold_audio && Arc::strong_count(route) == 1 => {
+                Some(route) if !held_for_game && Arc::strong_count(route) == 1 => {
                     let started = match idle_since.as_ref() {
                         Some((prev, since))
                             if prev.strong_count() > 0
@@ -421,17 +437,38 @@ impl Host {
                             now
                         }
                     };
-                    if now.saturating_duration_since(started) >= revert_delay {
-                        *idle_since = None;
-                        audio.take()
-                    } else {
-                        None
-                    }
+                    let idle = now.saturating_duration_since(started);
+                    Some((Arc::downgrade(route), route.sink.clone(), idle))
                 }
                 _ => {
                     *idle_since = None;
                     None
                 }
+            }
+        };
+        let mut sound = self.desktop_sound.lock().unwrap();
+        let Some((idle_route, sink, idle)) = idle else {
+            *sound = Default::default();
+            return;
+        };
+        // Asks Windows about the speakers: never under the route's lock.
+        let held = on_desktop && sound.holds(now, idle, revert_delay, || players(&sink));
+        if held || idle < revert_delay {
+            return;
+        }
+        *sound = Default::default();
+        drop(sound);
+        let audio = {
+            let mut audio = self.app_audio.lock().unwrap();
+            // A stream may have taken it since.
+            if audio.as_ref().is_some_and(|route| {
+                Arc::strong_count(route) == 1
+                    && std::ptr::eq(idle_route.as_ptr(), Arc::as_ptr(route))
+            }) {
+                *self.app_audio_idle_since.lock().unwrap() = None;
+                audio.take()
+            } else {
+                None
             }
         };
         drop(audio);
@@ -838,6 +875,7 @@ impl Host {
             confirmations: Mutex::new(Default::default()),
             app_audio: Mutex::new(None),
             app_audio_idle_since: Mutex::new(None),
+            desktop_sound: Default::default(),
             app_display: Mutex::new(BTreeMap::new()),
             monitor_targets: Mutex::new(HashMap::new()),
             monitor_overrides: Mutex::new(HashMap::new()),
@@ -1696,14 +1734,13 @@ mod drop_outside_lock_tests {
         assert!(f.host.app_audio.lock().unwrap().is_none());
 
         // With hold_sink_while_paused=true and a running app, reap_paused_display keeps
-        // app_audio while clearing expired displays; with it off, app_audio is cleared too.
+        // app_audio while clearing expired displays; without an app, app_audio is cleared too.
         *f.host.config.write().unwrap() =
             Config::parse("hold_sink_while_paused=true\ndd_config_revert_delay=0").unwrap();
-        let mut running = crate::process::RunningApp::with_environment(
-            &butterpollo_session::state::App::desktop(),
-            Default::default(),
-        )
-        .unwrap();
+        let mut game = butterpollo_session::state::App::desktop();
+        game.cmd = "game.exe".into();
+        let mut running =
+            crate::process::RunningApp::with_environment(&game, Default::default()).unwrap();
         running.owner = "owner".into();
         *f.host.current_app.lock().unwrap() = Some(running);
         *f.host.app_audio.lock().unwrap() = Some(Arc::new(

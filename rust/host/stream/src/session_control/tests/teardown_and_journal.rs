@@ -162,6 +162,16 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
         *setup.host().app_audio.lock().unwrap() = Some(Arc::new(route));
     };
     let held = |setup: &Setup| setup.host().app_audio.lock().unwrap().is_some();
+    // A game, not Desktop, which holds them only for a program that plays (`desktop_sound`).
+    let game = |setup: &Setup| {
+        let mut app = setup.game();
+        app.cmd = "game.exe".into();
+        let mut running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        running.owner = setup.uuid().to_owned();
+        let previous = setup.host().current_app.lock().unwrap().replace(running);
+        drop(previous);
+    };
     const OFF: &str = "hold_sink_while_paused=false";
     const ON: &str = "hold_sink_while_paused=true";
 
@@ -191,6 +201,7 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     ] {
         let setup = Setup::new(cfg);
         let _session = setup.suspended();
+        game(&setup);
         route(&setup);
         setup.host().reap_paused_display();
         setup.host().reap_paused_display();
