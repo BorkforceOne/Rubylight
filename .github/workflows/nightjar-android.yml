@@ -50,6 +50,7 @@ jobs:
           python3 scripts/generate-settings.py --check
           python3 scripts/gen_design_tokens.py --check
           python3 scripts/test_generate_settings.py
+          python3 scripts/test_settings_are_read.py
           python3 scripts/test_gen_design_tokens.py
           python3 scripts/test_play_upload.py
           python3 scripts/test_ci_gradle.py
