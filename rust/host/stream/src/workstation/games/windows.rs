@@ -22,17 +22,20 @@ use butterpollo_session::workstation::{
     IsolationEvidence,
     game::{
         desk::{Reel, Routes, Seen, SessionDesk, Stand},
-        pad::{NoMaker, Seat, State, Witness},
+        pad::{Seat, State, Witness},
         play::{Pads, Pass, Plays, Stage, Want},
     },
     provider::{ProviderError, ProviderSession},
     supervisor::{Launcher, VideoLauncher},
 };
-use butterpollo_win_io::workstation::{
-    identity::ApprovedExecutable,
-    supervisor::{
-        game_launcher,
-        service::{Answer, Operation, WorkerLink},
+use butterpollo_win_io::{
+    input::PrivatePads,
+    workstation::{
+        identity::ApprovedExecutable,
+        supervisor::{
+            game_launcher,
+            service::{Answer, Operation, WorkerLink},
+        },
     },
 };
 use rubylight_native_api::workstation as wire;
@@ -75,7 +78,19 @@ pub(in crate::workstation) fn left_behind(
     if !folder.exists() {
         return Ok(false);
     }
-    let mut journal = RecoveryJournalV2::open(&folder)?;
+    let mut journal = match RecoveryJournalV2::open(&folder) {
+        Ok(journal) => journal,
+        Err(error) => {
+            // It only ever notes the one Windows session, so without one a
+            // damaged journal has nothing left to say.
+            desk.restore_if_owned(&services::desktop(GENERATION))?;
+            tracing::warn!(%error, "the background game's damaged recovery journal is set aside");
+            let aside = folder.with_extension("damaged");
+            let _ = std::fs::remove_dir_all(&aside);
+            std::fs::rename(&folder, aside)?;
+            return Ok(false);
+        }
+    };
     let noted = journal.checkpoint() > 0;
     Ok(noted && journal.unwind(0, desk).is_err())
 }
@@ -255,9 +270,9 @@ impl Witness for Reader {
     }
 }
 
-/// Background games for this host. `None` while this version can't make a
-/// pad that one Windows session keeps to itself: every launch is refused
-/// then, exactly as without the switch.
+/// Background games for this host. `None` while its gamepad driver can't
+/// make a pad that one Windows session keeps to itself: every launch is
+/// refused then, exactly as without the switch.
 pub(in crate::workstation) fn provide(
     h: &Shared,
     proof: &IsolationEvidence,
@@ -281,7 +296,7 @@ pub(in crate::workstation) fn provide(
         routes: desk.routes(),
         worker,
     };
-    let seat = Seat::new(NoMaker, reader);
+    let seat = Seat::new(PrivatePads, reader);
     if let Err(refusal) = seat.available() {
         tracing::info!(%refusal, "background games stay off");
         return None;

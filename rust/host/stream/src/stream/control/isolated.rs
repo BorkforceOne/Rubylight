@@ -7,7 +7,9 @@ use super::haptics::{FEEDBACK_CHANNEL, RUMBLE_DATA, feedback_packets};
 use super::input::reliable_direct_input_notice;
 use super::peer::ControlPeer;
 use super::socket::ControlSocket;
-use butterpollo_input_policy::input::{CONTROLLER_PERMISSION, denied_warning, required_permission};
+use butterpollo_input_policy::input::{
+    CONTROLLER_PERMISSION, Input, denied_warning, required_permission,
+};
 use butterpollo_input_policy::input_policy::Policy;
 use butterpollo_session::{direct_input::ReliableInput, workstation::game::pad::Port};
 
@@ -31,6 +33,10 @@ impl Seat {
                 .is_ok_and(|policy| policy.forward_rumble),
         })
     }
+
+    pub(super) fn pass(&self, launch: &str, event: &Input) {
+        self.port.input(launch, event);
+    }
 }
 
 /// Whether this stream may act on a control message. New ones stay out until
@@ -44,7 +50,8 @@ pub(super) fn admits(s: &Session, kind: u16) -> bool {
             false
         }
         0x0109 | 0x0200 | 0x0206 | 0x0302 | 0x5502 => true,
-        clock_sync::CLOCK_SYNC_MESSAGE_TYPE
+        rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE
+        | clock_sync::CLOCK_SYNC_MESSAGE_TYPE
         | clock_sync::CAPTURE_CLOCK_REQUEST_MESSAGE_TYPE
         | host_timing::HOST_TIMING_MESSAGE_TYPE
         | statistical_fec::FEC_REPORT_MESSAGE_TYPE => true,
@@ -71,21 +78,21 @@ pub(super) fn input(
     }
     .inspect_err(|error| tracing::debug!(%error, "invalid input packet"))
     .ok()?;
-    deliver(h, p, s, &event)
+    deliver(h, p, s, event)
 }
 
 fn deliver(
     h: &Shared,
     p: &mut ControlPeer,
     s: &Arc<Session>,
-    event: &input::Input,
+    event: Input,
 ) -> Option<ReliableInput> {
-    let permission = required_permission(event);
+    let permission = required_permission(&event);
     if permission != CONTROLLER_PERMISSION || !s.launch.client.allows(permission) {
         if p.denied & permission == 0 {
             p.denied |= permission;
             if permission == CONTROLLER_PERMISSION {
-                let (code, message) = denied_warning(event, &s.launch.client.name);
+                let (code, message) = denied_warning(&event, &s.launch.client.name);
                 s.launch.warnings.set(&code, message);
             } else {
                 s.launch
@@ -95,12 +102,30 @@ fn deliver(
         }
         return None;
     }
-    s.note_input(event, p.seen);
+    s.note_input(&event, p.seen);
     if p.isolated.is_none() {
         p.isolated = Seat::of(h, s);
     }
-    p.isolated.as_ref()?.port.input(&s.launch.id, event);
-    reliable_direct_input_notice(event)
+    let seat = p.isolated.as_ref()?;
+    let notice = reliable_direct_input_notice(&event);
+    match &mut p.pad_taps {
+        // A press that came together with its release has to last until the game looks.
+        Some(taps) => taps.push(event, p.seen, |event| seat.pass(&s.launch.id, &event)),
+        None => seat.pass(&s.launch.id, &event),
+    }
+    notice
+}
+
+/// A device that went quiet holds nothing. What it still repeats when it comes back is news.
+fn rest(p: &mut ControlPeer, s: &Session) {
+    if let Some(seat) = &p.isolated
+        && !p.input_released
+        && p.seen.elapsed() >= SILENCE
+    {
+        seat.port.quiet(&s.launch.id);
+        p.let_go();
+        p.input_released = true;
+    }
 }
 
 /// One pass of the control loop for this stream.
@@ -114,11 +139,8 @@ pub(super) fn poll(
     if p.isolated.is_none() {
         p.isolated = Seat::of(h, s);
     }
+    rest(p, s);
     let Some(seat) = &p.isolated else { return };
-    if !p.input_released && p.seen.elapsed() >= SILENCE {
-        seat.port.quiet(&s.launch.id);
-        p.input_released = true;
-    }
     let Some((id, motors)) = seat.port.rumble(&s.launch.id) else {
         return;
     };
@@ -140,7 +162,8 @@ pub(super) fn poll(
 mod tests {
     use super::*;
     use crate::workstation::games::{BackgroundGames, fake::Pad};
-    use input::Input;
+    use butterpollo_input_policy::pad_taps::{PadTaps, TAP_HOLD};
+    use rubylight_protocol::input_repeat::Sender;
 
     /// A device that streams an isolated game, and the pad of that game.
     fn playing(fixture: &crate::state::test_support::Fixture) -> (Arc<Session>, ControlPeer, Pad) {
@@ -149,14 +172,18 @@ mod tests {
         assert!(fixture.host.background_games.set(games).is_ok());
         let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
         launch.isolated = true;
+        launch.options.insert("rlInputRepeat".into(), "1".into());
         let session = Session::new(launch.clone(), Default::default());
-        let peer = ControlPeer::new(
+        let mut peer = ControlPeer::new(
             &fixture.host,
             &launch,
             PeerID(0),
             Some(session.clone()),
             &ControlSeqMemory::default(),
         );
+        // As `register_direct_input` does for every stream.
+        peer.repeat = super::super::input_repeat::PeerRepeat::offered(&session);
+        peer.pad_taps = peer.repeat.is_some().then(PadTaps::default);
         pad.bind(&launch.id);
         (session, peer, pad)
     }
@@ -173,7 +200,7 @@ mod tests {
             right_trigger: 0,
             sticks: [0; 4],
         };
-        assert!(deliver(&fixture.host, &mut peer, &session, &press).is_some());
+        assert!(deliver(&fixture.host, &mut peer, &session, press).is_some());
         assert_eq!(pad.buttons(), 0x1000);
         for other in [
             Input::Relative { x: 5, y: 5 },
@@ -185,7 +212,7 @@ mod tests {
                 down: true,
             },
         ] {
-            assert!(deliver(&fixture.host, &mut peer, &session, &other).is_none());
+            assert!(deliver(&fixture.host, &mut peer, &session, other).is_none());
         }
         let warnings = session.launch.warnings.snapshot();
         assert!(warnings.iter().any(|w| w.code == "background_game_input"));
@@ -216,7 +243,7 @@ mod tests {
             right_trigger: 0,
             sticks: [0; 4],
         };
-        assert!(deliver(&fixture.host, &mut peer, &session, &press).is_none());
+        assert!(deliver(&fixture.host, &mut peer, &session, press).is_none());
         assert_eq!(pad.buttons(), 0);
     }
 
@@ -232,9 +259,98 @@ mod tests {
         ] {
             assert!(!admits(&session, kind), "{kind:#x}");
         }
-        for kind in [0x0109, 0x0200, 0x0206, 0x0302] {
+        for kind in [0x0109, 0x0200, 0x0206, 0x0302, 0x5554] {
             assert!(admits(&session, kind), "{kind:#x}");
         }
+    }
+
+    #[test]
+    fn a_game_apart_is_offered_no_message_that_it_drops() {
+        let fixture = crate::state::test_support::Fixture::new();
+        fixture
+            .host
+            .vdisplay_second_size
+            .store(true, Ordering::Release);
+        let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        for option in [
+            "rlClipboardSync",
+            "rlPartyAudio",
+            "rlMotionCover",
+            "rlLaunchCurtain",
+            "rlInputRepeat",
+            "rlRateChange",
+        ] {
+            launch.options.insert(option.into(), "1".into());
+        }
+        let offered = |launch: &Launch| {
+            let config = effective_config(&fixture.host, launch).unwrap();
+            crate::extensions::stream_offered(&fixture.host, &config, 0, launch).control_ids()
+        };
+        let clipboard = rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE;
+        assert!(offered(&launch).contains(&clipboard));
+        launch.isolated = true;
+        let session = Session::new(launch.clone(), Default::default());
+        let ids = offered(&launch);
+        assert!(ids.contains(&rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE));
+        for id in ids {
+            assert!(admits(&session, id), "{id:#x}");
+        }
+    }
+
+    /// The first controller's packet, as a device sends it.
+    fn controller(buttons: u16, stick: i16) -> [u8; 34] {
+        let mut packet = [0; 34];
+        packet[..5].copy_from_slice(&[0, 0, 0, 30, 12]);
+        packet[12] = 1;
+        packet[16..18].copy_from_slice(&buttons.to_le_bytes());
+        packet[20..22].copy_from_slice(&stick.to_le_bytes());
+        packet
+    }
+
+    #[test]
+    fn a_press_that_came_with_its_release_lasts_until_the_game_looks() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let (session, mut peer, pad) = playing(&fixture);
+        let (mut device, mut body) = (Sender::default(), Vec::new());
+        for buttons in [0x1000, 0] {
+            assert!(device.transition(0x10, &controller(buttons, 0), &mut Vec::new()));
+        }
+        assert!(device.write(1, &mut body));
+        super::super::input_repeat::take_datagram(&fixture.host, 1, &mut peer, &session, 1, &body);
+        assert_eq!(pad.buttons(), 0x1000);
+        peer.pass_due_taps(Instant::now() + TAP_HOLD);
+        assert_eq!(pad.buttons(), 0);
+        assert!(peer.inputs.is_empty());
+    }
+
+    #[test]
+    fn a_held_stick_moves_again_after_a_silence() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let (session, mut peer, pad) = playing(&fixture);
+        let mut device = Sender::default();
+        assert!(device.state(0x10, &controller(0, 16_000), true));
+        let mut repeats = 0;
+        let mut repeat = |peer: &mut ControlPeer| {
+            repeats += 1;
+            let mut body = Vec::new();
+            assert!(device.write(repeats, &mut body));
+            super::super::input_repeat::take_datagram(
+                &fixture.host,
+                1,
+                peer,
+                &session,
+                repeats,
+                &body,
+            );
+            peer.input_released = false;
+        };
+        repeat(&mut peer);
+        assert_eq!(pad.sticks()[0], 16_000);
+        peer.seen = Instant::now().checked_sub(SILENCE).unwrap();
+        rest(&mut peer, &session);
+        assert_eq!(pad.sticks()[0], 0);
+        repeat(&mut peer);
+        assert_eq!(pad.sticks()[0], 16_000);
     }
 
     #[test]

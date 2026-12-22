@@ -190,8 +190,7 @@ pub struct WorkstationProvisioning {
     pub applications: Vec<ApprovedAppConfig>,
     #[serde(default)]
     pub shared_folders: Vec<SharedFolderConfig>,
-    /// Background games in a Windows session of their own. Not offered in the
-    /// console until it has run on real hardware.
+    /// Background games in a Windows session of their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_games: bool,
 }
