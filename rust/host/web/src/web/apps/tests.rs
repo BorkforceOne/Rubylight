@@ -185,6 +185,10 @@ fn an_app_cannot_save_a_preset_the_host_does_not_know() {
         assert_eq!(stored(), good, "{bad}");
     }
     save(json!({"stream_preset": ""})).unwrap();
+    // A setting this host does not know, from another host's library or a later version, stays.
+    let unknown = json!({"stream_preset": "reference", "setting_of_a_later_version": 9});
+    save(unknown.clone()).unwrap();
+    assert_eq!(stored(), Some(unknown));
 }
 
 #[test]

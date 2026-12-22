@@ -1,0 +1,1 @@
+- **Quicker recovery from lost packets with older Sunshine hosts.** Nightjar asks for a replacement picture early when it sees packets missing, and pauses that for five minutes after a wrong guess. With hosts that send no picture timestamps, the pause never ended, so later losses froze the picture a little longer for the rest of the stream.

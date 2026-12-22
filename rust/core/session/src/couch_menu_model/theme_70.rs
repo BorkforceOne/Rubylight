@@ -18,21 +18,21 @@ pub const CARD: Rgb = hex(0x161922);
 /// Subtle 1-px card rim separating row cards from `STAGE`.
 pub const CARD_RIM: Rgb = hex(0x222736);
 /// The container border and the rule under the header (`--media-line`).
-pub const HAIRLINE: Rgb = hex(0x2b3140);
+pub const HAIRLINE: Rgb = hex(0x2c2a32);
 /// Specular top rim along the outer studio shell (`--line-strong`).
-pub const EDGE_TOP: Rgb = hex(0x363e52);
+pub const EDGE_TOP: Rgb = hex(0x76727d);
 /// A slider's rail and an off switch's track.
 pub const TRACK: Rgb = hex(0x2b3140);
 /// Labels, the title and messages (`--ink`).
-pub const INK: Rgb = hex(0xf5f7fa);
+pub const INK: Rgb = hex(0xf6f5f8);
 /// Values (`--ink-2`).
-pub const INK_2: Rgb = hex(0xc8cedb);
+pub const INK_2: Rgb = hex(0xcac7cf);
 /// Section labels, notes, the hint and locked rows (`--muted`).
-pub const MUTED: Rgb = hex(0x9aa3b5);
+pub const MUTED: Rgb = hex(0xa4a1ab);
 /// The focused row's card (`--accent`).
 pub const FOCUS: Rgb = hex(0xce1e49);
 /// Controls on the focused card (`--accent-strong`).
-pub const FOCUS_STRONG: Rgb = hex(0xab153b);
+pub const FOCUS_STRONG: Rgb = hex(0xb1173d);
 /// High-contrast recessed trough for off switches, unfilled slider rails, and choice pills on `FOCUS`.
 pub const FOCUS_TROUGH: Rgb = hex(0x400615);
 /// Crisp luminous rim on the focused card (`>= 3.0:1` vs `STAGE` and `CARD`).
@@ -44,11 +44,11 @@ pub const FOCUS_INK: Rgb = hex(0xffffff);
 /// The header badge (`--brand`).
 pub const BRAND: Rgb = hex(0xc41242);
 /// An on switch (`--ok`).
-pub const OK: Rgb = hex(0x45e0a0);
+pub const OK: Rgb = hex(0x52db9c);
 /// `--warn`, used for confirmation banners and warning accents.
-pub const WARN: Rgb = hex(0xf5b041);
+pub const WARN: Rgb = hex(0xf1bf4e);
 /// A failure message (`--danger`).
-pub const ERROR: Rgb = hex(0xff7070);
+pub const ERROR: Rgb = hex(0xfb8763);
 /// Warm amber-tinted banner surface for confirm prompts.
 pub const BANNER_WARN_BG: Rgb = hex(0x241d12);
 /// Crimson-tinted banner surface for error messages.

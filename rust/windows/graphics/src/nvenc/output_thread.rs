@@ -16,7 +16,7 @@
 //! - On teardown, [`OutputThread::stop`] signals `stop_event` and joins the
 //!   worker before the session thread sends EOS or destroys the encoder.
 
-use super::{COMPLETION_TIMEOUT, MAX_FRAME_BYTES, SUCCESS, check_raw};
+use super::{COMPLETION_TIMEOUT, MAX_FRAME_BYTES, Padded, SUCCESS, check_raw};
 use anyhow::{Result, bail};
 use butterpollo_media_policy::nvenc::ApiVersion;
 use butterpollo_win_abi::nvenc::*;
@@ -295,16 +295,16 @@ fn process_job(
         if shared.stop.load(Ordering::SeqCst) {
             bail!("NVENC output thread stopped");
         }
-        let mut lock = NV_ENC_LOCK_BITSTREAM {
+        let mut lock = Padded::new(NV_ENC_LOCK_BITSTREAM {
             version: session.api.lock(),
             outputBitstream: output,
             sliceOffsets: ptr::null_mut(),
             ..Default::default()
-        };
+        });
         lock.set_doNotWait(1);
         // SAFETY: `raw` is the live session, `output` is this job's bitstream
         // buffer, and `lock` is versioned for `session.api`.
-        let status = unsafe { lock_fn(raw, &mut lock) };
+        let status = unsafe { lock_fn(raw, lock.as_mut_ptr()) };
         if status == _NVENCSTATUS_NV_ENC_ERR_LOCK_BUSY
             || status == _NVENCSTATUS_NV_ENC_ERR_NEED_MORE_INPUT
         {

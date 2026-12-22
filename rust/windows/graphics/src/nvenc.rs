@@ -285,7 +285,7 @@ struct Session {
     /// Block QP grids of measured frames, by frame number.
     qp_grids: VecDeque<(u64, crate::amf::focus::Grid)>,
     config: Box<NV_ENC_CONFIG>,
-    initialize: Box<NV_ENC_INITIALIZE_PARAMS>,
+    initialize: Box<Padded<NV_ENC_INITIALIZE_PARAMS>>,
     stream: Negotiated,
     /// Only AV1 hardware upconversion has a different input bit depth.
     /// Recomputed on session open, including API fallback and focus probes.

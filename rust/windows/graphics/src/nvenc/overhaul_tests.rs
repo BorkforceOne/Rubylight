@@ -6,6 +6,7 @@
 //! enum value, and call order is verified strictly against vendored
 //! `rust/windows/abi/include/nvEncodeAPI.h` (SDK 13.0) and fake driver tables.
 
+use super::tests::layouts;
 use super::*;
 use butterpollo_media_policy::RecordedWarnings;
 use std::cell::RefCell;
@@ -190,7 +191,11 @@ unsafe extern "C" fn initialize(
     params: *mut NV_ENC_INITIALIZE_PARAMS,
 ) -> NVENCSTATUS {
     // SAFETY: Live session handle, initialize params, and boxed `encodeConfig`.
-    let (api, p, cfg) = unsafe { (session_api(raw), *params, *(*params).encodeConfig) };
+    let (api, p, cfg) = unsafe {
+        let api = session_api(raw);
+        let p = layouts::initialize(params, api);
+        (api, p, *p.encodeConfig)
+    };
     assert_eq!(p.version, api.initialize());
     assert_eq!(cfg.version, api.config());
     with_state(|d| d.initialized = Some((p, cfg)));
@@ -300,7 +305,11 @@ unsafe extern "C" fn lock_bitstream(
     params: *mut NV_ENC_LOCK_BITSTREAM,
 ) -> NVENCSTATUS {
     // SAFETY: Live session handle and lock params.
-    let (api, p) = unsafe { (session_api(raw), &mut *params) };
+    let (api, p) = unsafe {
+        let api = session_api(raw);
+        layouts::lock(params, api);
+        (api, &mut *params)
+    };
     assert_eq!(p.version, api.lock());
     assert_eq!(p.doNotWait(), 1);
     with_state(|d| {
@@ -331,11 +340,9 @@ unsafe extern "C" fn reconfigure(
 ) -> NVENCSTATUS {
     // SAFETY: Live session handle, reconfigure params, and boxed `encodeConfig`.
     let (api, p, cfg) = unsafe {
-        (
-            session_api(raw),
-            *params,
-            *(*params).reInitEncodeParams.encodeConfig,
-        )
+        let api = session_api(raw);
+        let p = layouts::reconfigure(params, api);
+        (api, p, *p.reInitEncodeParams.encodeConfig)
     };
     assert_eq!(p.version, api.reconfigure());
     with_state(|d| d.reconfigured = Some((p, cfg)));
@@ -444,6 +451,38 @@ fn sdk_13_0_and_legacy_api_version_macros_and_abi_layouts() {
 }
 
 #[test]
+fn every_api_finds_the_reset_flags_and_reserved_bytes_at_its_own_offsets() -> Result<()> {
+    use std::mem::{offset_of, size_of};
+    // The longest layout of each structure in the headers of API 11.0 to 13.0.
+    assert_eq!(size_of::<Padded<NV_ENC_INITIALIZE_PARAMS>>(), 1808);
+    assert_eq!(size_of::<Padded<NV_ENC_RECONFIGURE_PARAMS>>(), 1824);
+    assert_eq!(offset_of!(Padded<NV_ENC_RECONFIGURE_PARAMS>, tail), 1816);
+    assert_eq!(size_of::<Padded<NV_ENC_LOCK_BITSTREAM>>(), 1552);
+    assert_eq!(size_of::<NV_ENC_PIC_PARAMS>(), 3360);
+    for api in ALL_APIS {
+        for reset in [0, 1] {
+            reset_driver();
+            with_state(|d| d.no_dynamic_bitrate = reset == 1);
+            let mut s = open_session(&Negotiated::default(), api, "", None)?;
+            let slot = add_slot(&mut s, 0x601, false)?;
+            step(&mut s, slot, true)?;
+            assert!(matches!(
+                s.apply_bitrate(35_000, false)?,
+                BitrateOutcome::Applied
+            ));
+            let sent = with_state(|d| d.reconfigured.unwrap().0);
+            assert_eq!(
+                (sent.resetEncoder(), sent.forceIDR()),
+                (reset, reset),
+                "{api:?}"
+            );
+            step(&mut s, slot, false)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn d3d12_async_ring_reuses_slots_and_enforces_bounded_overlap_across_apis() -> Result<()> {
     let stream = Negotiated {
         codec: 1,
@@ -517,6 +556,28 @@ fn d3d12_async_ring_reuses_slots_and_enforces_bounded_overlap_across_apis() -> R
         done.store(3, Ordering::Release);
         assert_eq!(lo.poll()?.len(), 3);
     }
+    Ok(())
+}
+
+#[test]
+fn a_new_picture_size_on_a_busy_gpu_waits_instead_of_leaving_the_compute_queue() -> Result<()> {
+    reset_driver();
+    with_state(|d| d.d3d12 = true);
+    let fence = Rc::new(AtomicFakeFence::new(0));
+    let done = fence.0.clone();
+    let mut s = open_session(&Negotiated::default(), ApiVersion(13, 0), "", Some(fence))?;
+    let slot = add_slot(&mut s, 0x701, true)?;
+    s.submit(slot, d3d12_kept(1), true, Instant::now())?;
+    // The game changes its resolution and holds the GPU for longer than
+    // DRAIN_TIMEOUT (100 ms) with one picture in flight.
+    let waker = std::thread::spawn(move || {
+        std::thread::sleep(DRAIN_TIMEOUT + Duration::from_millis(100));
+        done.store(1, Ordering::Release);
+    });
+    let drained = s.drain_for_new_surface();
+    waker.join().unwrap();
+    drained?;
+    assert_eq!((s.pending.len(), s.ready.len()), (0, 1));
     Ok(())
 }
 
@@ -648,6 +709,26 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
         ..Default::default()
     };
     for api in ALL_APIS {
+        // API 11.0 reserves the bits that API 12.0 gave a meaning.
+        let since_12 = u32::from(api >= ApiVersion(12, 0));
+        reset_driver();
+        let refreshed = Negotiated {
+            intra_refresh: true,
+            ..hevc.clone()
+        };
+        let s = open_session(&refreshed, api, "", None)?;
+        // SAFETY: HEVC union member is active and plain data.
+        let c = unsafe { with_state(|d| d.initialized.unwrap().1.encodeCodecConfig.hevcConfig) };
+        assert_eq!(
+            (
+                c.enableIntraRefresh(),
+                c.singleSliceIntraRefresh(),
+                c.outputRecoveryPointSEI()
+            ),
+            (1, since_12, since_12),
+            "{api:?}"
+        );
+        drop(s);
         reset_driver();
         with_state(|d| d.engines = 2);
         let s = open_session(&h264, api, "nvenc_split_encode = forced\n", None)?;
@@ -656,8 +737,12 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
         // SAFETY: H.264 union member is active and plain data.
         let c = unsafe { cfg.encodeCodecConfig.h264Config };
         assert_eq!(
-            (c.enableIntraRefresh(), c.singleSliceIntraRefresh()),
-            (1, 1)
+            (
+                c.enableIntraRefresh(),
+                c.singleSliceIntraRefresh(),
+                c.outputRecoveryPointSEI()
+            ),
+            (1, since_12, 1)
         );
         assert_eq!(c.intraRefreshPeriod, recovery_tuning::INTRA_REFRESH_PERIOD);
         assert_eq!(c.intraRefreshCnt, recovery_tuning::INTRA_REFRESH_COUNT);

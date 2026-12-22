@@ -239,8 +239,10 @@ pub(super) fn resolve_intra_refresh(session: &Session) -> IntraRefreshPlan {
     let enabled = session.stream.intra_refresh
         && !session.subframe
         && session.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_INTRA_REFRESH);
-    let single_slice =
-        enabled && session.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SINGLE_SLICE_INTRA_REFRESH);
+    // API 11.0 has neither this capability nor the bit it stands for.
+    let single_slice = enabled
+        && session.api >= ApiVersion(12, 0)
+        && session.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SINGLE_SLICE_INTRA_REFRESH);
     if session.stream.intra_refresh && session.subframe {
         tracing::warn!(
             "video_slice_delivery is on: intra refresh is off for this stream and a lost frame is recovered with a keyframe"
@@ -269,14 +271,19 @@ pub(super) fn apply_h264_intra_refresh(codec: &mut NV_ENC_CONFIG_H264, plan: Int
     }
 }
 
-pub(super) fn apply_hevc_intra_refresh(codec: &mut NV_ENC_CONFIG_HEVC, plan: IntraRefreshPlan) {
+pub(super) fn apply_hevc_intra_refresh(
+    api: ApiVersion,
+    codec: &mut NV_ENC_CONFIG_HEVC,
+    plan: IntraRefreshPlan,
+) {
     codec.set_enableIntraRefresh(u32::from(plan.enabled));
     codec.set_singleSliceIntraRefresh(u32::from(plan.single_slice));
     if plan.enabled {
         debug_assert!(plan.count < plan.period);
         codec.intraRefreshPeriod = plan.period;
         codec.intraRefreshCnt = plan.count;
-        codec.set_outputRecoveryPointSEI(1);
+        // Unlike H.264's, a reserved bit in API 11.0.
+        codec.set_outputRecoveryPointSEI(u32::from(api >= ApiVersion(12, 0)));
     }
 }
 

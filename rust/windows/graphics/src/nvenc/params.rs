@@ -8,6 +8,59 @@ use butterpollo_media_policy::{
 };
 use butterpollo_win_abi::nvenc::*;
 
+/// An SDK 13.0 structure followed by eight zero bytes. API 11.0 to 12.1 lay
+/// out `NV_ENC_INITIALIZE_PARAMS` and `NV_ENC_RECONFIGURE_PARAMS` eight bytes
+/// longer than 12.2 and 13.0, and API 12.1 alone `NV_ENC_LOCK_BITSTREAM`. A
+/// driver opened with one of those reads the longer structure, whose last
+/// bytes are reserved and must be zero.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct Padded<T> {
+    value: T,
+    pub(super) tail: [u32; 2],
+}
+
+impl<T> Padded<T> {
+    pub(super) fn new(value: T) -> Self {
+        Self {
+            value,
+            tail: [0; 2],
+        }
+    }
+    /// The structure for a driver call, valid for the zero bytes behind it too.
+    pub(super) fn as_mut_ptr(&mut self) -> *mut T {
+        std::ptr::from_mut(self).cast()
+    }
+}
+
+impl Padded<NV_ENC_RECONFIGURE_PARAMS> {
+    /// Put `resetEncoder` and `forceIDR` where a driver opened with `api`
+    /// reads them. They follow `reInitEncodeParams`, which ends eight bytes
+    /// later up to API 12.1: there the flags belong in the tail, and where
+    /// SDK 13.0 has them lies a reserved pointer that must be NULL.
+    pub(super) fn place_flags(&mut self, api: ApiVersion) {
+        if api.modern_depth() {
+            return;
+        }
+        self.tail[0] = self.value.resetEncoder() | (self.value.forceIDR() << 1);
+        self.value.set_resetEncoder(0);
+        self.value.set_forceIDR(0);
+    }
+}
+
+impl<T> std::ops::Deref for Padded<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> std::ops::DerefMut for Padded<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+
 /// What a stream loses when the driver rejected a newer API and an older one
 /// opened instead, for its session warning: the retry must not drop HDR10
 /// metadata or split encoding silently.

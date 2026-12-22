@@ -1,0 +1,1 @@
+- **Browser play goes back into the game after a network change.** When the connection broke, for example because a phone or laptop changed networks, the play page showed the library or an error and you had to start the game again. It now looks for the PC for up to 30 seconds and goes on with the game if it still runs.
