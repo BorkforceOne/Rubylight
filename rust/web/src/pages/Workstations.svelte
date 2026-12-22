@@ -233,7 +233,7 @@
     if (!count) return suggestAccess
       ? 'Pair a device, then return to Workstations and choose Edit access. Pairing alone gives no Work access.'
       : 'No paired devices. Pairing alone gives no Work access.';
-    if (!devices.some((device) => device.enabled)) return 'Enable a trusted device in Devices before granting it Work access.';
+    if (!devices.some((device) => device.enabled)) return 'All paired devices are switched off. In Devices, turn on Allow this device to connect for one you trust.';
     if (!suggestAccess) return 'Saving permissions won’t enable Work or change game access.';
     if (!grantedDevices.length) return 'Choose Edit access to allow viewing or control. Game permissions are separate.';
     if (count === 1) return 'This device has saved Work access. Game permissions are separate.';

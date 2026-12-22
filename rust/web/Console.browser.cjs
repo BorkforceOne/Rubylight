@@ -243,8 +243,8 @@ test('an unavailable host retries automatically and recovers with a usable navig
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
   // The older address opens the tab under its own.
   await page.waitForURL(base + '/settings/pc');
-  await page.getByLabel('Fallback console language').waitFor();
-  await page.getByText('The main web console is English only.', { exact: false }).waitFor();
+  await page.getByLabel('Couch menu language').waitFor();
+  await page.getByText('This console is in English only.', { exact: false }).waitFor();
 });
 
 test('Install now needs confirmation and disabled update checks disable automatic installation', async t => {
@@ -254,7 +254,7 @@ test('Install now needs confirmation and disabled update checks disable automati
   await page.locator('summary', { hasText: 'Schedule and release notes' }).click();
   await page.getByText('Off — automatic update checks are disabled', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Install now', exact: true }).click();
-  await page.getByText(/Save your game progress before continuing/).waitFor();
+  await page.getByText(/so save your game first/).waitFor();
   await cancel(page);
   assert(!writes.includes('/api/updates/install_now'));
   await page.getByRole('button', { name: 'Install now', exact: true }).click();
@@ -1000,7 +1000,7 @@ test('Workstations keeps disabled pairings read-only and the device route reacha
   });
   await page.goto(base + '/workstations');
   const main = page.getByRole('main');
-  await main.getByText(/Enable a trusted device in Devices/).waitFor();
+  await main.getByText(/All paired devices are switched off/).waitFor();
   assert.equal(await main.getByRole('button', { name: /^Edit access/ }).count(), 0);
   assert.equal(await main.getByRole('button', { name: /^Revoke/ }).count(), 0);
   await main.locator('summary', { hasText: 'PC checks' }).press('Enter');
@@ -1289,7 +1289,7 @@ test('the Devices PIN link guides a late request, rejection, retry and actual co
   clients.push({ uuid: 'confirmed', name: 'Desk phone', enabled: true, connected: false, perm: 0x03000000 });
   await main.getByRole('button', { name: 'Check again' }).tap();
   await main.getByText('Desk phone is paired.', { exact: true }).waitFor();
-  await main.getByText('This device can’t start games. To let it, choose Play games in its settings below.').waitFor();
+  await main.getByText('This device can’t start games. To let it, open its access below and choose Play games.').waitFor();
   assert.deepEqual(submissions.map(body => body.access), ['view', 'view', 'view']);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   clients.pop();
