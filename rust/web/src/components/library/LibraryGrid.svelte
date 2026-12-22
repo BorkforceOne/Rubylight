@@ -642,7 +642,7 @@
     align-items: center;
     column-gap: var(--space-5);
     min-width: 0;
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-2) var(--inset);
     transition: background-color var(--duration-fast) var(--ease-standard);
     animation: console-fade var(--duration-fast) var(--ease-enter);
   }
@@ -724,17 +724,18 @@
     font-size: var(--text-xs);
     color: var(--muted);
   }
-  .actions { grid-column: 3; display: flex; }
+  /* The round button's icon, not its empty edge, ends with the row. */
+  .actions { grid-column: 3; display: flex; margin-inline-end: calc(-1 * var(--space-3)); }
   .actions:empty { display: none; }
   @container (max-width: 610px) {
-    .grid:not(.covers-grid) .card { column-gap: var(--space-2); padding-inline: var(--space-3); }
+    .grid:not(.covers-grid) .card { column-gap: var(--space-2); }
     .grid:not(.covers-grid) .card:has(.overrides) {
       grid-template-columns: minmax(0, 1fr) var(--control-height);
       grid-template-rows: auto auto;
     }
     .grid:not(.covers-grid) .card:has(.overrides) .open { align-items: end; padding-inline-start: calc(44px + var(--space-3)); }
-    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--space-3); top: 50%; transform: translateY(-50%); }
-    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); justify-self: start; }
+    .grid:not(.covers-grid) .card:has(.overrides) .art { position: absolute; inset-inline-start: var(--inset); top: 50%; transform: translateY(-50%); }
+    .grid:not(.covers-grid) .overrides { grid-column: 1; margin-inline-start: calc(44px + var(--space-3)); margin-block: calc(-1 * var(--space-2)); justify-self: start; }
     .grid:not(.covers-grid) .card:has(.overrides) .actions { grid-column: 2; grid-row: 1 / span 2; }
   }
   /* The covers, on the page itself: the art is the tile, the words stand under it. */
@@ -794,6 +795,7 @@
     display: grid;
     place-items: end;
     aspect-ratio: 2 / 3;
+    margin: 0;
     padding: var(--space-2);
     pointer-events: none;
     transition: translate var(--duration-base) var(--ease-standard);

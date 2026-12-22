@@ -307,7 +307,7 @@
   {/if}
   <ThemeSwitch {theme} onchange={setTheme} />
   <button class="foot-button" disabled={signingOut} aria-busy={signingOut} onclick={signOut}>
-    <Icon name="signout" size={18} />
+    <Icon name="signout" size={compact ? 20 : 18} />
     {signingOut ? 'Signing out…' : 'Sign out'}
   </button>
   {#if session.metadata}<p class="version">Version <span class="num">{session.metadata.version}</span></p>{/if}
@@ -868,7 +868,15 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding-inline: var(--space-2);
+    padding-inline: var(--space-3);
+  }
+  /* The sheet has one column of icons and one of words, the links' own. */
+  .pc-sheet .address,
+  .pc-sheet .version {
+    padding-inline-start: calc(var(--space-3) + 20px + var(--space-3));
+  }
+  .pc-sheet .foot-button {
+    padding-inline: var(--space-3);
   }
   .sheet-scrim {
     position: fixed;
