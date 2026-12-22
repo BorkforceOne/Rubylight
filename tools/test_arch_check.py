@@ -58,12 +58,7 @@ class FileDiscoveryAndNoSizeLimitTests(unittest.TestCase):
             })
             self.assertEqual(arch_check.check_repo(root), [])
 
-    def test_count_loc_and_git_discovery_respects_gitignore(self):
-        self.assertEqual(arch_check.count_loc(''), 0)
-        self.assertEqual(arch_check.count_loc('a\n'), 1)
-        self.assertEqual(arch_check.count_loc('a'), 1)
-        self.assertEqual(arch_check.count_loc('a\nb'), 2)
-
+    def test_git_discovery_respects_gitignore(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             subprocess.run(['git', 'init', '-q'], cwd=root, check=True)

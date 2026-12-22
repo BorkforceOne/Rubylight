@@ -16,6 +16,9 @@ on:
     paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**']
   pull_request:
     paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**']
+  # Weekly, so that main's caches stay fresh when its pushes were tested before (gate below).
+  schedule:
+    - cron: '47 2 * * 1'
   workflow_dispatch:
     inputs:
       publish:
@@ -28,7 +31,7 @@ on:
         default: false
 concurrency:
   # A release run is never cancelled by a later push to main.
-  group: butterpollo-rust-${{ github.ref }}-${{ inputs.publish && 'publish' || inputs.notes && 'notes' || 'ci' }}
+  group: butterpollo-rust-${{ github.ref }}-${{ inputs.publish && 'publish' || inputs.notes && 'notes' || github.event_name == 'schedule' && 'weekly' || 'ci' }}
   cancel-in-progress: true
 jobs:
   # Skip the full LTO + WDK + installer package on ordinary PR / wip/** pushes
@@ -182,6 +185,28 @@ jobs:
               else:
                   emit(False, f'{len(files)} non-packaging file(s) changed; skipping full windows package job')
           PY
+  # Whether the tests, clippy and console checks already passed on this very commit, on a wip/** branch.
+  # Then main only builds the package, which every main push needs for its release candidate. Tags,
+  # releases by hand, pull requests and the weekly run never take a result over.
+  gate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+      run: ${{ steps.green.outputs.run }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
+        with:
+          jobs: test lint web-lint
   # A tag must match Cargo.toml and have its release notes. When main's run
   # already built and tested the commit, the release reuses that build.
   tag:
@@ -244,16 +269,19 @@ jobs:
           if [ -n "$run" ]; then
             artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
               --jq '.artifacts[] | select(.name == "butterpollo-rust-windows-x64" and .expired == false) | .id') || artifact=
-            if [ -z "$artifact" ]; then run=; fi
+            # A green run may have skipped a job: only checks says that this commit's tests passed.
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+              --jq '[.jobs[] | select((.name == "checks" or .name == "windows") and .conclusion == "success") | .name] | unique | join(" ")') || passed=
+            if [ -z "$artifact" ] || [ "$passed" != 'checks windows' ]; then run=; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
   # Tests, clippy, web console checks (web-lint) and the release build (windows)
   # run in parallel. A signed release waits for tests and clippy before it asks
-  # SignPath, and publish needs all four.
+  # SignPath, and publish needs all four (checks and windows).
   test:
-    needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -333,8 +361,8 @@ jobs:
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
   # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
-    needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -394,8 +422,8 @@ jobs:
         with: *sdk-save
   # Web console typecheck, build check and unit tests (parallel with Windows lint).
   web-lint:
-    needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -415,10 +443,33 @@ jobs:
           npm run check
           node --test "*.test.mjs"
           npm run build
+  # What a release candidate and a release rest on: this commit's tests, clippy and console checks, each
+  # passed in this run or, on main, in the earlier run gate found. Skipped without one, the run ends red.
+  checks:
+    needs: [tag, gate, test, lint, web-lint]
+    if: ${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every check passed on this commit
+        env:
+          RESULTS: ${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }}
+          GREEN: ${{ needs.gate.outputs.green }}
+          EARLIER: ${{ needs.gate.outputs.run }}
+        run: |
+          if [ "$RESULTS" = 'success success success' ]; then exit 0; fi
+          if [ "$RESULTS" = 'skipped skipped skipped' ] && [ "$GREEN" = true ] && [ -n "$EARLIER" ] &&
+             [ "$GITHUB_EVENT_NAME $GITHUB_REF" = 'push refs/heads/main' ]; then
+            echo "::notice::tests, clippy and console checks of $GITHUB_SHA passed in $EARLIER"
+            exit 0
+          fi
+          echo "::error::test, lint, web-lint: $RESULTS"
+          exit 1
   # The release build and package, and a release's signing.
   windows:
     needs: [tag, changes]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
     runs-on: windows-2022
     # A signed release builds without the cache and waits for a SignPath
     # approver once per request (up to three requests, an hour each). A
@@ -719,7 +770,7 @@ jobs:
   # release; publish never waits on it.
   nvidia:
     needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes }}
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -775,8 +826,8 @@ jobs:
   # together only the newest run's RC is published. RCs stay until the next full
   # release, which removes them. Full releases stay manual (tag and publish).
   rc:
-    needs: [test, lint, web-lint, windows]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.lint.result == 'success' && needs.web-lint.result == 'success' && needs.windows.result == 'success' }}
+    needs: [checks, windows]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -845,8 +896,8 @@ jobs:
   # driver's catalog and the installer in SignPath's order. Only this job sees the
   # secrets; publish never publishes without its signed files.
   certum:
-    needs: [tag, test, lint, web-lint, windows]
-    if: ${{ !cancelled() && vars.CERTUM_SIGNING == 'true' && needs.tag.result == 'success' && needs.tag.outputs.sign != 'true' && (needs.tag.outputs.run || (needs.test.result == 'success' && needs.lint.result == 'success' && needs.web-lint.result == 'success' && needs.windows.result == 'success')) }}
+    needs: [tag, checks, windows]
+    if: ${{ !cancelled() && vars.CERTUM_SIGNING == 'true' && needs.tag.result == 'success' && needs.tag.outputs.sign != 'true' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     environment: release-signing
@@ -890,9 +941,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
-    needs: [tag, test, lint, web-lint, windows, certum]
+    needs: [tag, checks, windows, certum]
     # With CERTUM_SIGNING nothing is published unless certum signed it.
-    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.test.result == 'success' && needs.lint.result == 'success' && needs.web-lint.result == 'success' && needs.windows.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

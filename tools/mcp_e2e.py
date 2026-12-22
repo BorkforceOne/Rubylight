@@ -414,16 +414,6 @@ def write_manifest(manifest: RunManifest, out_path: pathlib.Path) -> pathlib.Pat
     return out_path
 
 
-def is_pid_owned(manifest: dict[str, object], pid: int) -> bool:
-    """Return True only when `pid` is explicitly owned by an isolated manifest."""
-    if manifest.get('isolated') is not True:
-        return False
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
-    owned = {manifest.get('host_pid'), manifest.get('client_pid')}
-    return pid in owned
-
-
 def is_pid_alive(pid: int) -> bool:
     """Best-effort cross-platform check for whether `pid` is currently running."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:

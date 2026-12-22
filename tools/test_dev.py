@@ -532,6 +532,9 @@ class EnvironmentAndNextest(unittest.TestCase):
                 i_env = dev.interop_env(base / 't', fast=False)
                 s_env = dev.service_env(base / 't', fast=False)
                 self.assertEqual(c_env['NIGHTJAR_ALLOW_UNTRANSLATED'], '1')
+                # One panic kind for tests, Clippy and the programs beside them; the service keeps its release's.
+                self.assertEqual(c_env['CARGO_PROFILE_DEV_PANIC'], 'unwind')
+                self.assertNotIn('CARGO_PROFILE_DEV_PANIC', s_env)
                 self.assertNotIn('NIGHTJAR_ALLOW_UNTRANSLATED', i_env)
                 if os.name == 'nt':
                     self.assertEqual(c_env['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'],
@@ -995,6 +998,31 @@ class Execution(unittest.TestCase):
             digest = dev.format_failure_digest([(dev.Check('host', 'host'), noisy_log)])
             self.assertEqual(len(digest), 40)
             self.assertIn('more diagnostic lines', digest[-1])
+
+    def test_a_check_says_which_of_its_steps_took_the_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / 'host.log'
+            with mock.patch.object(dev.time, 'monotonic', side_effect=[0, 120, 200, 500, 500, 504]):
+                self.assertEqual(dev.run([sys.executable, '-c', 'print(1)'], log, directory), 0)
+                dev.run([sys.executable, '-c', "print('     Summary [  45.312s] 9 tests run')"], log, directory)
+                dev.run([sys.executable, '-c', 'pass'], log, directory)
+            python = pathlib.Path(sys.executable).name
+            self.assertEqual(dev.step_times(log.read_text(encoding='utf-8')), f'{python} 120 s, {python} 300 s (tests 45 s)')
+        self.assertEqual(dev.step_times('== took 61 s: cargo nextest run --no-run\n== took 9 s: cargo fmt\n'),
+                         'cargo nextest run --no-run 61 s')
+
+    def test_an_old_node_skips_the_decky_script_test_and_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'client/decky/tests').mkdir(parents=True)
+            (root / 'client/decky/tests/steam.test.mjs').write_text('', encoding='utf-8')
+            log = root / 'decky.log'
+            with mock.patch.object(dev, 'tool_env', return_value={'PATH': ''}), \
+                    mock.patch.object(dev, 'run_unittest_parallel', return_value=True), \
+                    mock.patch.object(dev.shutil, 'which', return_value='node'), \
+                    mock.patch.object(dev.subprocess, 'run', return_value=mock.Mock(stdout='v20.1.0\n')):
+                self.assertTrue(dev.execute(dev.Check('decky', 'decky'), root, log, None))
+            self.assertIn('skipping steam.test.mjs: Node v20.1.0', log.read_text(encoding='utf-8'))
 
     def test_extract_failure_lines_preserves_windows_drive_letter_paths(self):
         host_log = (
@@ -1888,6 +1916,11 @@ class LinuxTier0(unittest.TestCase):
             self.assertIn('tools-py', wf, wf_path)
             self.assertEqual(wf['tools-py'].items, ['test_ci.py'], wf_path)
             self.assertEqual(unchecked, [], wf_path)
+
+        # A workflow's script runs the workflow tests and its own.
+        ws, unchecked = dev.plan(['.github/scripts/trim_caches.py'], ROOT, platform='linux', local=True)
+        self.assertEqual({check.name: check.items for check in ws}['tools-py'], ['test_ci.py', 'test_trim_caches.py'])
+        self.assertEqual(unchecked, [])
 
         # client/scripts and client/decky have their own test lanes.
         for path in (
