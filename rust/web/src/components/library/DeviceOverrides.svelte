@@ -256,6 +256,7 @@
     overflow-wrap: anywhere;
   }
   h4 {
+    margin: 0;
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
     letter-spacing: 0;

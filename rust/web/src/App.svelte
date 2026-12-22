@@ -625,6 +625,9 @@
     position: relative;
   }
   .pc-button {
+    /* Above its menu's shadow. */
+    position: relative;
+    z-index: calc(var(--z-raised) + 1);
     display: flex;
     align-items: center;
     gap: var(--space-3);
