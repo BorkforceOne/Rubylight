@@ -22,7 +22,7 @@ fn sweep_unplugs_guest_pads_outside_state_lock() {
             panic!("expected immediate grant");
         };
         assert!(state.joined(id, "ended-guest-launch"));
-        locked(&guests.pads).insert(id, "guest-pad-key".into());
+        locked(&guests.pads).insert(id, ["guest-pad-key".to_owned()].into());
     }
 
     // Stream is no longer in `h.sessions`, so `sweep` marks it left and unplugs its pad key.
