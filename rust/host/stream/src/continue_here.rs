@@ -48,6 +48,8 @@ pub enum Refused {
     Session(Refusal),
     /// Guests watch the stream it would end.
     GuestsWatching,
+    /// The player does not let the caller join this game.
+    Blocked,
     /// The caller's own launch of this game would be refused, with this reason.
     Launch(String),
 }
@@ -444,6 +446,9 @@ impl Host {
                     )
                 })
                 .ok_or(Refusal::NoSession)?;
+        if self.device_guests.blocked(self, caller) {
+            return Err(Refused::Blocked);
+        }
         // The resume that follows would be refused with the other device's stream already gone.
         crate::nvhttp::check_background_mode(self, caller, app_id)
             .map_err(|error| Refused::Launch(format!("{error:#}")))?;

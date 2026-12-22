@@ -715,6 +715,15 @@ impl DeviceGuests {
         live
     }
 
+    /// Whether the player blocked `client` in the running game. A block ends with its game, and
+    /// the device that plays the game has none.
+    pub(crate) fn blocked(&self, h: &Shared, client: &Client) -> bool {
+        let device = device_uuid(&client.uuid);
+        let _ = self.guest_live(h, 0);
+        running_game(h).is_some_and(|(_, owner)| owner != device)
+            && locked(&self.state).revoked().iter().any(|d| d == device)
+    }
+
     /// Removes and evicts every controller slot recorded for guest `id`.
     pub(crate) fn unplug_guest_pad(&self, h: &Host, id: u32) {
         let keys = locked(&self.pads).remove(&id).unwrap_or_default();

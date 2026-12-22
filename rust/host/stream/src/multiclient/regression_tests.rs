@@ -431,6 +431,82 @@ fn a_guest_removed_without_a_block_is_no_guest_any_more() {
     );
 }
 
+/// What Continue here answers a device named "phone" that was let in as a guest, after `before`,
+/// and whose game and stream it is then.
+fn continue_here_of_a_guest(
+    before: impl Fn(&crate::state::test_support::Fixture, u32),
+) -> (Result<(), crate::continue_here::Refused>, String, bool) {
+    let f = crate::state::test_support::Fixture::new();
+    let mut config = f.host.config.write().unwrap();
+    config
+        .values
+        .insert(policy::JOIN_SETTING.into(), "allow".into());
+    drop(config);
+    let app = serde_json::from_value(serde_json::json!({"name": "Desktop"})).unwrap();
+    let mut running = crate::process::launch(&f.host, &app, &Default::default()).unwrap();
+    let mut owner = f.client(u32::MAX);
+    owner.uuid = "owner".into();
+    running.owner = owner.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let stream = f.session(owner, Role::Stream);
+    let mut phone = f.client(u32::MAX);
+    phone.uuid = "phone".into();
+    let join = Join {
+        client: &phone,
+        joins_game: true,
+        plain: true,
+    };
+    let Ok(Gate::Guest { id, .. }) = f.host.device_guests.gate(&f.host, &join) else {
+        panic!("expected the phone to be let in");
+    };
+    before(&f, id);
+    // Its second screen is the same device.
+    phone.uuid = "phone#screen2".into();
+    let second = f.host.continue_here(&phone);
+    phone.uuid = "phone".into();
+    let first = match &second {
+        Err(_) => f.host.continue_here(&phone),
+        Ok(()) => Ok(()),
+    };
+    assert_eq!(first, second);
+    let owner = running_game(&f.host).unwrap().1;
+    assert_eq!(f.host.claim_live(), first.is_ok());
+    (first, owner, stream.stopping())
+}
+
+#[test]
+fn a_blocked_device_does_not_continue_the_game_it_is_blocked_in() {
+    let refused = continue_here_of_a_guest(|f, id| {
+        f.host.device_guests.revoke(&f.host, id).unwrap();
+    });
+    assert_eq!(
+        refused,
+        (
+            Err(crate::continue_here::Refused::Blocked),
+            "owner".into(),
+            false
+        )
+    );
+}
+
+#[test]
+fn a_guest_that_is_not_blocked_continues_the_game() {
+    assert_eq!(
+        continue_here_of_a_guest(|_, _| {}),
+        (Ok(()), "phone".into(), true)
+    );
+}
+
+#[test]
+fn a_block_from_the_last_game_does_not_stop_continue_here() {
+    let next_game = continue_here_of_a_guest(|f, id| {
+        f.host.device_guests.revoke(&f.host, id).unwrap();
+        let mut game = f.host.current_app.lock().unwrap();
+        game.as_mut().unwrap().generation = "another-game".into();
+    });
+    assert_eq!(next_game, (Ok(()), "phone".into(), true));
+}
+
 #[test]
 fn another_start_ends_the_join_the_device_waits_for() {
     let f = crate::state::test_support::Fixture::new();
