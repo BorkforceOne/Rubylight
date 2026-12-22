@@ -312,8 +312,17 @@ impl<S: WindowSource> Feed<S> {
         let (state, service_time) = if ready {
             (TickState::Picture, pacing.service)
         } else if self.pending.is_some() {
+            // The first poll stays anchored to submission. A pending re-poll
+            // gets a full interval after the worker returns, even if it was
+            // slow. The caller's logical clock may already be further ahead.
+            let retry_from = if polling {
+                now.max(Instant::now())
+            } else {
+                now
+            };
             pacing.poll_due = Some(
-                now.checked_add(Duration::from_millis(1))
+                retry_from
+                    .checked_add(Duration::from_millis(1))
                     .ok_or_else(unavailable)?,
             );
             (TickState::Encoding, None)
