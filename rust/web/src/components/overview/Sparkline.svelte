@@ -122,7 +122,7 @@
 </script>
 
 <!-- Two round caps, not a circle: the drawing is stretched to its box, and only strokes keep their shape. -->
-{#snippet tip([x, y]: [number, number])}
+{#snippet tip([x, y]: readonly [number, number])}
   <path class="tip" d="M{x} {y}h0.01" vector-effect="non-scaling-stroke" />
   <path class="tip hole" d="M{x} {y}h0.01" vector-effect="non-scaling-stroke" />
 {/snippet}
