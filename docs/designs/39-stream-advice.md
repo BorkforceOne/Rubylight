@@ -2,7 +2,7 @@
 
 After a few evenings of play, Nightjar says one thing on Home and offers one button: "On this device, HEVC pictures are shown 3 ms sooner than AV1. [Switch to HEVC] [No thanks] [Why?]". It never changes a setting by itself, never shows anything during a stream and sends nothing anywhere.
 
-The Stream Doctor ([11](11-stream-doctor.md)) explains the stream that runs. This compares many streams, from the same once-a-second measurements.
+The Stream Doctor ([11](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/designs/11-stream-doctor.md)) explains the stream that runs. This compares many streams, from the same once-a-second measurements.
 
 ## Pieces
 
