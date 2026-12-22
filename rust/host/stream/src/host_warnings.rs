@@ -264,8 +264,12 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
     let title = match only.code.as_str() {
         FIREWALL => "Windows Firewall blocks Rubylight",
         crate::updater::UPDATE_FAILED => "the automatic update failed",
-        crate::updater::DISPLAY_DRIVER => "the virtual display driver was not updated",
-        crate::updater::GAMEPAD_DRIVER => "the virtual gamepad driver was not updated",
+        crate::updater::DISPLAY_DRIVER => {
+            "the virtual display driver is not set up for this version"
+        }
+        crate::updater::GAMEPAD_DRIVER => {
+            "the virtual gamepad driver is not set up for this version"
+        }
         "video_encoder" => "the video encoder can't start",
         "webrtc_server" => "browser streaming can't start",
         GUEST_PORT => "guest links don't work",
@@ -524,7 +528,7 @@ mod tests {
         assert_eq!(
             now(),
             Some((
-                "Needs a look: the virtual gamepad driver was not updated".into(),
+                "Needs a look: the virtual gamepad driver is not set up for this version".into(),
                 PAGE_HOME
             ))
         );

@@ -390,7 +390,8 @@ pub(super) fn run_repair_steps(
     let mut repaired = Vec::new();
     let mut skipped = Vec::new();
     let mut turned_off = Vec::new();
-    let mut works = Vec::new();
+    // Set up, or left alone as the user wants: the update record stops naming them.
+    let mut settled = Vec::new();
     // A repair never installs an optional USB/IP driver.
     for driver in due {
         let before = notes.len();
@@ -410,8 +411,8 @@ pub(super) fn run_repair_steps(
         } else {
             failed.extend_from_slice(step_notes(&notes, before, outcome.own_notes));
         }
-        if outcome.executed && outcome.own_notes == 0 {
-            works.push(*driver);
+        if outcome.turned_off || (outcome.executed && outcome.own_notes == 0) {
+            settled.push(*driver);
         }
         restart |= outcome.restart;
     }
@@ -419,7 +420,7 @@ pub(super) fn run_repair_steps(
         write_record(path, &record)?;
     }
     if let Some(profile) = path.parent() {
-        crate::update::drivers_repaired(profile, &works);
+        crate::update::drivers_settled(profile, &settled);
     }
     for note in &notes {
         line(format!("note: {note}"));

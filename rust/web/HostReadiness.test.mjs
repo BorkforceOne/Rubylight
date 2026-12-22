@@ -122,14 +122,16 @@ test('a driver that stayed behind after an update has its own title, and Updates
   const { hostWarnings } = await server.ssrLoadModule('/src/lib/host-readiness.ts');
   const warnings = ['display_driver_not_updated', 'gamepad_driver_not_updated'].map((code) => ({ code, message: 'Run setup again.' }));
   assert.deepEqual(hostWarnings({ warnings }).map((warning) => warning.title), [
-    'The virtual display driver was not updated',
-    'The virtual gamepad driver was not updated',
+    'The virtual display driver is not set up for this version',
+    'The virtual gamepad driver is not set up for this version',
   ]);
   const panel = readFileSync(new URL('./src/components/maintenance/UpdatesPanel.svelte', import.meta.url), 'utf8');
   const behind = panel.indexOf("{#if lastInstall.phase === 'installed' && driversFailed}Rubylight");
   assert.ok(behind > 0 && behind < panel.indexOf('successfully.'));
-  // A repaired record holds an empty list or none.
-  assert.match(panel, /driversFailed = \$derived\(Object\.keys\(lastInstall\?\.drivers_failed \?\? \{\}\)\.length > 0\)/);
+  // Null or gone once every driver is repaired.
+  assert.match(panel, /driversFailed = \$derived\(Boolean\(lastInstall\?\.drivers_failed\)\)/);
+  // Who updates here has only the installer first downloaded, and that one refuses.
+  assert.match(panel, /Run the installer of this version from the release page on this PC\./);
 });
 
 // A PC whose checks all pass, for the tests below to break one thing at a time.

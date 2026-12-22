@@ -737,6 +737,7 @@ fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
                 executed: false,
                 unsupported: false,
                 turned_off: false,
+                still_running: false,
             }
         },
     )
@@ -761,6 +762,7 @@ fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
             executed: true,
             unsupported: false,
             turned_off: false,
+            still_running: false,
         },
     )?;
     assert_eq!(repair.repaired, vec![Driver::Gamepad]);
@@ -780,47 +782,130 @@ fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
 /// What the update record names, and what a repair takes out of it again.
 #[test]
 fn only_a_driver_that_should_have_been_set_up_counts_as_failed() -> Result<()> {
-    let step = |own_notes, unsupported, turned_off| DriverStepOutcome {
-        restart: false,
-        own_notes,
-        executed: true,
-        unsupported,
-        turned_off,
+    // A step whose script ended so.
+    let ran = |result| {
+        let mut notes = Vec::new();
+        let script = script_run(result, &mut notes, "virtual display");
+        script.step(false, notes.len())
     };
-    assert!(step(1, false, false).failed());
-    assert!(!step(0, false, false).failed(), "all went well");
-    assert!(!step(1, true, false).failed(), "this Windows has none");
+    assert!(!ran(Ok((0, String::new()))).failed(), "all went well");
+    assert!(ran(Ok((1, String::new()))).failed());
+    let error = || anyhow::anyhow!("creating the setup task failed (1)");
+    assert!(ran(Err(error())).failed());
+    // Only slow: it goes on in the background, and nobody would correct the record.
+    let slow = ran(Err(system::StillRunning {
+        program: "powershell.exe".into(),
+        seconds: 600,
+    }
+    .into()));
+    assert!(slow.own_notes == 1 && !slow.executed && !slow.failed());
     let off = left_off(Driver::Gamepad, true, &mut Vec::new()).unwrap();
     assert!(!off.failed(), "the user turned it off");
     let old_windows = unsupported_display_step(&mut Vec::new(), Some(19045));
-    assert!(!old_windows.failed());
+    assert!(!old_windows.failed(), "this Windows has none");
 
-    // The gamepad driver's repair fails again, the display driver's succeeds.
     let profile = tempfile::tempdir()?;
     let result = profile.path().join("update-result.json");
-    let named = serde_json::json!({"version":"8.1.0","phase":"installed","drivers_failed":{"display":"older","gamepad":"missing"}});
-    std::fs::write(&result, serde_json::to_vec(&named)?)?;
-    let repair = run_repair_steps(
-        &profile.path().join(REPAIR_RECORD),
-        &Driver::ALL,
-        serde_json::Value::default(),
-        "8.1.0",
-        1_700_000_000,
-        |driver, notes| {
-            let failed = driver == Driver::Gamepad;
-            if failed {
-                notes.push("The virtual gamepad driver could not be set up".into());
-            }
-            step(failed.into(), false, false)
-        },
-    );
-    assert!(repair.is_err());
-    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&result)?)?;
+    let named = |failed: serde_json::Value| -> Result<()> {
+        let record =
+            serde_json::json!({"version":"8.1.0","phase":"installed","drivers_failed":failed});
+        Ok(std::fs::write(&result, serde_json::to_vec(&record)?)?)
+    };
+    let still_named = || -> Result<serde_json::Value> {
+        let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&result)?)?;
+        Ok(record["drivers_failed"].clone())
+    };
+    let repair = |step: &dyn Fn(Driver) -> DriverStepOutcome| {
+        run_repair_steps(
+            &profile.path().join(REPAIR_RECORD),
+            &Driver::ALL,
+            serde_json::Value::default(),
+            "8.1.0",
+            1_700_000_000,
+            |driver, notes| {
+                let outcome = step(driver);
+                notes.extend(vec!["a note".to_owned(); outcome.own_notes]);
+                outcome
+            },
+        )
+    };
+    let both = serde_json::json!({"version":"8.1.0","display":"older","gamepad":"missing"});
+    // The gamepad driver's repair fails again, the display driver's succeeds.
+    named(both.clone())?;
+    let once = |driver| ran(Ok((i32::from(driver == Driver::Gamepad), String::new())));
+    assert!(repair(&once).is_err());
     assert_eq!(
-        record["drivers_failed"],
-        serde_json::json!({"gamepad":"missing"})
+        still_named()?,
+        serde_json::json!({"version":"8.1.0","gamepad":"missing"})
     );
+    // Turned off since then: the user does not want it, so there is nothing to warn of.
+    named(both)?;
+    assert!(repair(&|driver| left_off(driver, true, &mut Vec::new()).unwrap()).is_ok());
+    assert!(still_named()?.is_null());
     Ok(())
+}
+/// "Older" is said only of a driver that is: not of this version's own from an earlier run, and
+/// not of a newer one that stayed when the person went back.
+#[test]
+fn a_driver_is_behind_only_when_it_is_older_than_the_packages() {
+    let left = |works, running, packaged| {
+        FailedDriver::left(Driver::Display, works, running, packaged)
+            .map(|failed| failed.older_works)
+    };
+    let package = Some("8.1.0.8540");
+    for (running, behind) in [
+        ("8.0.2.8537", true),
+        ("8.1.0.8539", true),
+        // The driver kit's version, in 7.9.7 and earlier.
+        ("10.0.28000.2526", true),
+        ("8.1.0.8540", false),
+        ("8.2.0.9000", false),
+        ("8.10.0.9000", false),
+        ("10.0.1.20000", false),
+    ] {
+        let found = left(true, Some(running), package);
+        assert_eq!(found, behind.then_some(true), "{running}");
+        // Whatever it is, it does not work.
+        assert_eq!(left(false, Some(running), package), Some(false));
+    }
+    assert_eq!(left(true, None, package), Some(true));
+    assert_eq!(left(true, Some("8.0.2.8537"), None), Some(true));
+    assert_eq!(left(false, None, None), Some(false));
+}
+#[test]
+fn the_packages_driver_version_is_read_in_either_encoding() {
+    let inf = "; DriverVer = 01/01/2026,1.0.0.0\r\n[Version]\r\nDriverVer   = 12/22/2026, 8.1.0.8540 \r\n";
+    let wide: Vec<u8> = [0xff, 0xfe]
+        .into_iter()
+        .chain(inf.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    assert_eq!(inf_version(inf.as_bytes()).as_deref(), Some("8.1.0.8540"));
+    assert_eq!(inf_version(&wide).as_deref(), Some("8.1.0.8540"));
+    assert_eq!(inf_version(b"[Version]\nDriverVer=\n"), None);
+}
+/// A package without the scripts: the step fails, and setting up the drivers returns it. Only
+/// the gamepad's, as the display's writes to the registry on a Windows too old for it.
+#[test]
+fn a_driver_missing_from_the_package_is_returned_as_failed() {
+    let package = tempfile::tempdir().unwrap();
+    crate::ui::progress("test", "test", true, move |progress| {
+        let mut notes = Vec::new();
+        let none = run_drivers(package.path(), false, false, false, &progress, &mut notes);
+        assert!(none.failed.is_empty() && notes.is_empty());
+        let done = run_drivers(package.path(), false, true, false, &progress, &mut notes);
+        assert!(
+            notes[0].contains("is missing from this package"),
+            "{notes:?}"
+        );
+        let [failed] = done.failed[..] else {
+            panic!("{done:?}");
+        };
+        assert_eq!(failed.driver, Driver::Gamepad);
+    });
+    // Both ways to install without an update in place record it too.
+    let install = include_str!("../../install.rs");
+    assert!(install.contains("record_installed(&profile, &drivers.failed)"));
+    assert!(install.contains("record_installed(profile, &drivers_failed)"));
 }
 #[test]
 fn an_unsupported_display_driver_is_a_reported_skip_not_a_repair() -> Result<()> {
@@ -845,6 +930,7 @@ fn an_unsupported_display_driver_is_a_reported_skip_not_a_repair() -> Result<()>
                 executed: false,
                 unsupported: true,
                 turned_off: false,
+                still_running: false,
             }
         },
     )?;

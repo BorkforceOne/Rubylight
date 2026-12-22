@@ -598,7 +598,7 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
                 .context("installation folder missing")?
                 .to_path_buf();
             // A persistent attempt record also prevents automatic retry loops.
-            check_recovery(&h.directory)?;
+            let before = check_recovery(&h.directory)?;
             let update_lock = open_update_lock(&h.directory)?;
             let download = path.parent().map(Path::to_path_buf);
             let mut command = std::process::Command::new(path);
@@ -619,7 +619,7 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             let setup = (setup_started != 0).then_some((setup_pid, setup_started));
             if let Err(error) = butterpollo_session::state::write_json(
                 &h.directory.join("update-result.json"),
-                &installing_record(&candidate.version, &install, setup),
+                &installing_record(&candidate.version, &install, setup, &before),
             ) {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -671,8 +671,14 @@ fn open_update_lock(profile: &Path) -> Result<std::fs::File> {
 /// The update record a host writes when it starts setup. It names the
 /// installation and the spawned setup process (`setup_pid`, `setup_started`),
 /// so the service leaves a starting setup alone and ends the update as failed
-/// only when setup stopped without taking over (`update_recovery`).
-fn installing_record(version: &str, install: &Path, setup: Option<(u32, u64)>) -> Value {
+/// only when setup stopped without taking over (`update_recovery`). The drivers that the record
+/// `before` it names as not set up still are not.
+fn installing_record(
+    version: &str,
+    install: &Path,
+    setup: Option<(u32, u64)>,
+    before: &Value,
+) -> Value {
     let mut record = json!({
         "version": version,
         "phase": "installing",
@@ -682,6 +688,9 @@ fn installing_record(version: &str, install: &Path, setup: Option<(u32, u64)>) -
     if let Some((pid, started)) = setup {
         record["setup_pid"] = json!(pid);
         record["setup_started"] = json!(started);
+    }
+    if before["drivers_failed"].is_object() {
+        record["drivers_failed"] = before["drivers_failed"].clone();
     }
     record
 }

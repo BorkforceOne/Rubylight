@@ -41,7 +41,7 @@ pub(crate) fn install_drivers(
                     }
                     Driver::Gamepad => gamepad,
                 })
-                .map(FailedDriver::found)
+                .filter_map(|driver| FailedDriver::found(driver, install))
                 .collect(),
         };
     };
@@ -63,16 +63,77 @@ pub(crate) struct FailedDriver {
 }
 impl FailedDriver {
     /// `driver` as Windows has it now, after its script put back what was there before.
-    fn found(driver: Driver) -> Self {
-        let device = match driver {
-            Driver::Display => inspect_device(RUBYLIGHT_DISPLAY_HWID),
-            Driver::Gamepad => inspect_gamepad_device(),
+    fn found(driver: Driver, install: &Path) -> Option<Self> {
+        let (hardware_id, inf) = match driver {
+            Driver::Display => (RUBYLIGHT_DISPLAY_HWID, RUBYLIGHT_DISPLAY_INF),
+            Driver::Gamepad => (RUBYLIGHT_GAMEPAD_HWID, RUBYLIGHT_GAMEPAD_INF),
         };
-        Self {
+        let device = inspect_device(hardware_id).filter(|device| device.started);
+        let running = device
+            .as_ref()
+            .and_then(|device| device.driver_key.as_deref())
+            .and_then(|key| {
+                system::registry_string(
+                    HKEY_LOCAL_MACHINE,
+                    &format!("SYSTEM\\CurrentControlSet\\Control\\Class\\{key}"),
+                    "DriverVersion",
+                )
+            });
+        let packaged = std::fs::read(install.join(inf))
+            .ok()
+            .and_then(|inf| inf_version(&inf));
+        Self::left(
             driver,
-            older_works: device.is_some_and(|device| device.started),
-        }
+            device.is_some(),
+            running.as_deref(),
+            packaged.as_deref(),
+        )
     }
+    /// None when the driver that runs is the package's, set up earlier, or a newer one that
+    /// stayed when the person went back to this version: nothing is behind then. A device that
+    /// starts only after a restart of Windows counts as not working, and a version that cannot be
+    /// read as an older one.
+    pub(super) fn left(
+        driver: Driver,
+        works: bool,
+        running: Option<&str>,
+        packaged: Option<&str>,
+    ) -> Option<Self> {
+        // The display driver of 7.9.7 and earlier bears the driver kit's version (10.0.28000.2526).
+        let kit = |version: &str| {
+            let mut parts = version.split('.').map(|part| part.parse().unwrap_or(0));
+            parts.next() == Some(10) && parts.nth(1).is_some_and(|build: u32| build >= 10_000)
+        };
+        let current = works
+            && running.zip(packaged).is_some_and(|(running, packaged)| {
+                !kit(running) && !crate::version::newer(packaged, running)
+            });
+        (!current).then_some(Self {
+            driver,
+            older_works: works,
+        })
+    }
+}
+/// The version in an INF's `DriverVer = <date>,<version>`, in the encoding stampinf left it in.
+pub(super) fn inf_version(inf: &[u8]) -> Option<String> {
+    let text = match inf.strip_prefix(&[0xff, 0xfe]) {
+        Some(wide) => {
+            let words: Vec<u16> = wide
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect();
+            String::from_utf16_lossy(&words)
+        }
+        None => String::from_utf8_lossy(inf).into_owned(),
+    };
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let version = value.split_once(',')?.1.trim();
+        (key.trim().eq_ignore_ascii_case("DriverVer") && !version.is_empty())
+            .then(|| version.to_owned())
+    })
 }
 pub(super) fn run_drivers(
     install: &Path,
@@ -84,23 +145,18 @@ pub(super) fn run_drivers(
 ) -> DriversSetUp {
     let mut restart_needed = false;
     let mut failed = Vec::new();
-    if display {
-        let outcome = display_step_outcome(install, progress, notes);
+    for (driver, wanted) in [(Driver::Display, display), (Driver::Gamepad, gamepad)] {
+        if !wanted {
+            continue;
+        }
+        let outcome = match driver {
+            Driver::Display => display_step_outcome(install, progress, notes),
+            Driver::Gamepad => gamepad_step_outcome(install, progress, notes),
+        };
         restart_needed |= outcome.restart;
-        failed.extend(
-            outcome
-                .failed()
-                .then(|| FailedDriver::found(Driver::Display)),
-        );
-    }
-    if gamepad {
-        let outcome = gamepad_step_outcome(install, progress, notes);
-        restart_needed |= outcome.restart;
-        failed.extend(
-            outcome
-                .failed()
-                .then(|| FailedDriver::found(Driver::Gamepad)),
-        );
+        if outcome.failed() {
+            failed.extend(FailedDriver::found(driver, install));
+        }
     }
 
     if usbip {
@@ -132,11 +188,14 @@ pub(super) struct DriverStepOutcome {
     /// True when the user turned the device off in Device Manager and setup
     /// left it alone ([`left_off`]): a reported skip too.
     pub(super) turned_off: bool,
+    /// True when the script was still running at the deadline: it goes on in the background
+    /// and may yet succeed, so nothing is known to have failed.
+    pub(super) still_running: bool,
 }
 impl DriverStepOutcome {
-    /// The driver is not the one of this version, and neither Windows' age nor the user is why.
+    /// The driver could not be set up, and neither Windows' age nor the user is why.
     pub(super) fn failed(&self) -> bool {
-        self.own_notes > 0 && !self.unsupported && !self.turned_off
+        self.own_notes > 0 && !self.unsupported && !self.turned_off && !self.still_running
     }
 }
 
@@ -176,6 +235,7 @@ pub(super) fn left_off(
             executed: false,
             unsupported: false,
             turned_off: true,
+            still_running: false,
         }
     })
 }
@@ -248,9 +308,10 @@ pub(super) fn gamepad_step_outcome(
         return outcome;
     }
     forget_told(Driver::Gamepad);
-    let (mut restart_needed, executed) = rubylight_gamepad_driver(install, progress, notes);
+    let script = rubylight_gamepad_driver(install, progress, notes);
+    let mut restart_needed = script.restart;
     let gamepad_notes = notes.len() - before;
-    let settle_outcome = if executed && gamepad_notes == 0 && !restart_needed {
+    let settle_outcome = if script.executed && gamepad_notes == 0 && !restart_needed {
         let outcome = settle_gamepad_device_after_install(before_device.as_ref());
         restart_needed |= outcome == SettleOutcome::RestartRequired;
         outcome
@@ -265,13 +326,7 @@ pub(super) fn gamepad_step_outcome(
     if should_remove_legacy_gamepad(detect::side_by_side(), gamepad_notes > 0, settle_outcome) {
         restart_needed |= remove_libvirtualgamepad(progress, notes);
     }
-    DriverStepOutcome {
-        restart: restart_needed,
-        own_notes: gamepad_notes,
-        executed,
-        unsupported: false,
-        turned_off: false,
-    }
+    script.step(restart_needed, gamepad_notes)
 }
 
 /// Tri-state outcome of settling `Root\RubylightVirtualGamepad` after running its
@@ -650,6 +705,7 @@ fn inspect_device(hardware_id: &str) -> Option<GamepadDeviceSnapshot> {
 
 /// The installer of Rubylight's own virtual gamepad driver in a package.
 pub(crate) const RUBYLIGHT_GAMEPAD_SCRIPT: &str = "drivers\\rubylight-gamepad\\install-local.ps1";
+const RUBYLIGHT_GAMEPAD_INF: &str = "drivers\\rubylight-gamepad\\rubylight_vgamepad.inf";
 /// The earlier gamepad driver's name in notes about removal.
 pub(crate) const LIBVIRTUALGAMEPAD: &str = "earlier virtual gamepad";
 
@@ -657,11 +713,11 @@ pub(super) fn rubylight_gamepad_driver(
     install: &Path,
     progress: &Progress,
     notes: &mut Vec<String>,
-) -> (bool, bool) {
+) -> ScriptRun {
     let script = install.join(RUBYLIGHT_GAMEPAD_SCRIPT);
     if !script.is_file() {
         notes.push("The virtual gamepad driver is missing from this package. Run the complete Rubylight installer to add it.".into());
-        return (false, false);
+        return ScriptRun::default();
     }
     progress.set("Installing the virtual gamepad driver…");
     run_driver_script_outcome(
@@ -716,8 +772,8 @@ pub(super) fn display_step_for_build_outcome(
         return unsupported_display_step(notes, build);
     }
     let before = notes.len();
-    let (mut restart_needed, executed) =
-        rubylight_display_driver_for_build_outcome(install, progress, notes, build);
+    let script = rubylight_display_driver_for_build_outcome(install, progress, notes, build);
+    let mut restart_needed = script.restart;
     let display_notes = notes.len() - before;
     // Rubylight's own driver replaced libvirtualdisplay. The old one goes
     // once the new device runs; where Windows refused the new driver or
@@ -726,13 +782,7 @@ pub(super) fn display_step_for_build_outcome(
     if libvirtualdisplay_replaced(detect::side_by_side(), display_notes > 0, restart_needed) {
         restart_needed |= remove_libvirtualdisplay(progress, notes);
     }
-    DriverStepOutcome {
-        restart: restart_needed,
-        own_notes: display_notes,
-        executed,
-        unsupported: false,
-        turned_off: false,
-    }
+    script.step(restart_needed, display_notes)
 }
 /// The registry key whose `Problem` value the host shows in the console when
 /// the virtual display driver cannot open (`driver.rs` in the display crate).
@@ -784,10 +834,12 @@ pub(super) fn unsupported_display_step(
         executed: false,
         unsupported: true,
         turned_off: false,
+        still_running: false,
     }
 }
 /// The installer of Rubylight's own display driver in a package.
 pub(crate) const RUBYLIGHT_DISPLAY_SCRIPT: &str = "drivers\\rubylight-display\\install-local.ps1";
+const RUBYLIGHT_DISPLAY_INF: &str = "drivers\\rubylight-display\\rubylight_vdisplay.inf";
 /// The driver's name in notes about that removal.
 pub(crate) const LIBVIRTUALDISPLAY: &str = "old libvirtualdisplay";
 /// Set up Rubylight's display driver (again, which also updates it) when `build`
@@ -799,7 +851,7 @@ pub(super) fn rubylight_display_driver_for_build(
     notes: &mut Vec<String>,
     build: Option<u32>,
 ) -> bool {
-    rubylight_display_driver_for_build_outcome(install, progress, notes, build).0
+    rubylight_display_driver_for_build_outcome(install, progress, notes, build).restart
 }
 
 fn rubylight_display_driver_for_build_outcome(
@@ -807,15 +859,15 @@ fn rubylight_display_driver_for_build_outcome(
     progress: &Progress,
     notes: &mut Vec<String>,
     build: Option<u32>,
-) -> (bool, bool) {
+) -> ScriptRun {
     if !system::virtual_display_supported(build) {
         let _ = unsupported_display_step(notes, build);
-        return (false, false);
+        return ScriptRun::default();
     }
     let script = install.join(RUBYLIGHT_DISPLAY_SCRIPT);
     if !script.is_file() {
         notes.push("The virtual display driver is missing from this package. Run the complete Rubylight installer to add it.".into());
-        return (false, false);
+        return ScriptRun::default();
     }
     progress.set("Installing the virtual display driver…");
     run_driver_script_outcome(
@@ -870,7 +922,7 @@ pub(super) fn run_driver_script(
     notes: &mut Vec<String>,
     name: &str,
 ) -> bool {
-    run_driver_script_outcome(install, script, args, notes, name).0
+    run_driver_script_outcome(install, script, args, notes, name).restart
 }
 
 pub(super) fn run_driver_script_outcome(
@@ -879,7 +931,7 @@ pub(super) fn run_driver_script_outcome(
     args: &[&str],
     notes: &mut Vec<String>,
     name: &str,
-) -> (bool, bool) {
+) -> ScriptRun {
     let script = script.display().to_string();
     let mut arguments = vec![
         "-NoLogo",
@@ -900,15 +952,49 @@ pub(super) fn run_driver_script_outcome(
         &arguments,
         Duration::from_secs(600),
     );
-    let (code, output) = match result {
-        Ok(result) => result,
+    script_run(result, notes, name)
+}
+/// What a driver script did.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ScriptRun {
+    restart: bool,
+    /// As in [`DriverStepOutcome`], and so is the next.
+    executed: bool,
+    still_running: bool,
+}
+impl ScriptRun {
+    /// The outcome of the step that ran it.
+    pub(super) fn step(self, restart: bool, own_notes: usize) -> DriverStepOutcome {
+        DriverStepOutcome {
+            restart,
+            own_notes,
+            executed: self.executed,
+            unsupported: false,
+            turned_off: false,
+            still_running: self.still_running,
+        }
+    }
+}
+pub(super) fn script_run(
+    result: anyhow::Result<(i32, String)>,
+    notes: &mut Vec<String>,
+    name: &str,
+) -> ScriptRun {
+    match result {
+        Ok((code, output)) => ScriptRun {
+            restart: driver_result(code, &output, notes, name),
+            executed: true,
+            still_running: false,
+        },
         Err(error) => {
             line(format!("warning: {error:#}"));
             notes.push(driver_error_note(&error, name));
-            return (false, false);
+            ScriptRun {
+                still_running: error.is::<system::StillRunning>(),
+                ..ScriptRun::default()
+            }
         }
-    };
-    (driver_result(code, &output, notes, name), true)
+    }
 }
 /// The note for a driver script that gave no result. One still running at
 /// the deadline goes on in the background and may yet succeed, so it is not
