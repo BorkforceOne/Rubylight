@@ -78,6 +78,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The compiled-dependency caches' name. Fixed, not a hash of client/protocol/Cargo.toml: rust-cache
+  # restores by this prefix, so hashing the file threw every cache away on a branch that touched it
+  # (564 crates compiled instead of 33). Cargo itself rebuilds what a manifest, profile or lock file
+  # change affects. The value is the name main's caches had when it became fixed. Change it to start over.
+  DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
+
 jobs:
   # On pull requests and wip/** pushes, run the 11m+ KosmicKrisp job only when Metal, Vulkan,
   # PyroWave, macOS packaging, or related dependency files change. Main and manual runs always run it.
@@ -170,7 +177,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Share the plain arm64 prefix with KosmicKrisp and the plain Intel prefix
       # with the cross-build. Only the Metal build applies the extra SDL patch.
@@ -317,7 +324,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Restored and saved apart, so a later failing step keeps the 30-minute Mesa build cached.
       - id: vulkan-cache

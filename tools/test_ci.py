@@ -107,6 +107,16 @@ class Filters(unittest.TestCase):
                     self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
                     self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
 
+    def test_nightjar_dependency_caches_survive_manifest_edits(self):
+        for name in ('android', 'ios', 'macos'):
+            workflow = yaml.safe_load((ci.ROOT / f'.github/workflows/nightjar-{name}.yml').read_text(encoding='utf-8'))
+            self.assertRegex(workflow['env']['DEPENDENCY_CACHE'], r'^[0-9a-f]{64}$')
+            for job_name, job in workflow['jobs'].items():
+                for step in job['steps']:
+                    if str(step.get('uses', '')).startswith('Swatinem/rust-cache@'):
+                        self.assertIn('${{ env.DEPENDENCY_CACHE }}', step['with']['key'], f'{name}/{job_name}')
+                        self.assertNotIn('hashFiles', step['with']['key'], f'{name}/{job_name}')
+
     def test_rust_windows_web_lint_job_is_parallel_and_blocks_publish(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
         jobs = rw['jobs']

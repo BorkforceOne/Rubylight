@@ -23,6 +23,11 @@ permissions:
   contents: read
 
 env:
+  # The compiled-dependency caches' name. Fixed, not a hash of client/protocol/Cargo.toml: rust-cache
+  # restores by this prefix, so hashing the file threw every cache away on a branch that touched it
+  # (564 crates compiled instead of 33). Cargo itself rebuilds what a manifest, profile or lock file
+  # change affects. The value is the name main's caches had when it became fixed. Change it to start over.
+  DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
   # Pinned to the host's compiler (rust-toolchain.toml) so a release builds with
   # the toolchain it was tested with, in the mirror too.
   RUSTUP_TOOLCHAIN: '1.98.1'
@@ -69,7 +74,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The runner's Ubuntu mirror has crawled at about 45 kB/s (cmake's 11 MB alone took
       # 4 minutes, and libudev-dev pulls a systemd update), three times past the job timeout.
@@ -193,7 +198,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       - name: Test and rebuild the shipped Rust protocol
@@ -361,7 +366,7 @@ jobs:
         with:
           workspaces: 'client/protocol -> target'
           shared-key: unit-tests
-          key: ${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - name: Run the unit tests
         run: >-
@@ -385,7 +390,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: ${{ hashFiles('client/protocol/Cargo.toml') }}
+          key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The Rust workspace tests already run in parallel in the build job (via nextest).
       - name: Check all native regressions with sanitizers
