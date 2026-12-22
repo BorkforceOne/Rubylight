@@ -158,6 +158,9 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   function pointer(event: PointerEvent) {
     const video = opts.getVideo();
     if (!opts.isActive() || !video) return;
+    // The first finger is the mouse. Each finger reports its own place and press, so a second one
+    // would pull the pointer away from a drag and, lifted, let go of it.
+    if (event.pointerType === 'touch' && !event.isPrimary) return;
     const surface = opts.getSurface();
     const isDown = event.type === 'pointerdown';
     if (isDown) {

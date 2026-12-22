@@ -176,3 +176,36 @@ test('a guest’s page waits for the host’s stream as long as the link works, 
   rejoins.reset();
   assert.equal(rejoins.next(guest.ending({ type: 'ended', reason: 'kicked', message: 'Gone' })), null);
 });
+
+test('a second finger neither moves the pointer nor lets go of a drag', (t) => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const surface = { focus() {}, setPointerCapture() {} };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
+  t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    getTargetSize: () => null,
+    getPointerLocked: () => false,
+    getPointerLockPref: () => false,
+    getStream: () => ({ send: (message) => sent.push(message), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  const touch = (type, finger, clientX, buttons) =>
+    controls.pointer({ type, pointerType: 'touch', pointerId: finger, isPrimary: finger === 1, clientX, clientY: 0, buttons, preventDefault() {} });
+  touch('pointerdown', 1, 100, 1);
+  touch('pointerdown', 2, 900, 1);
+  touch('pointermove', 2, 800, 1);
+  touch('pointerup', 2, 800, 0);
+  touch('pointermove', 1, 200, 1);
+  touch('pointerup', 1, 200, 0);
+  assert.deepEqual(sent.filter((message) => message.type === 'mouse-position').map((message) => message.x), [0.1, 0.2, 0.2]);
+  assert.deepEqual(sent.filter((message) => message.type === 'mouse-button').map((message) => message.down), [true, false]);
+  // Nor does a second finger the browser takes away.
+  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointercancel=\{\(event\) => event\.isPrimary && pressed\(0\)\}/, file);
+  }
+});

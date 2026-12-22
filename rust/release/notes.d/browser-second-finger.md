@@ -1,0 +1,1 @@
+- **A second finger no longer breaks a drag in browser play.** On a phone or tablet, another finger or your palm on the picture pulled the pointer there and let go of what you were dragging. Only the first finger moves the pointer now.

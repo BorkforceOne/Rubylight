@@ -539,7 +539,7 @@
       onpointermove={pointer}
       onpointerdown={pointer}
       onpointerup={pointer}
-      onpointercancel={() => pressed(0)}
+      onpointercancel={(event) => event.isPrimary && pressed(0)}
       onwheel={wheel}
       oncontextmenu={(event) => event.preventDefault()}
       onblur={blurred}
