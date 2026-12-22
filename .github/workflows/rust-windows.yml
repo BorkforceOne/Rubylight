@@ -13,9 +13,9 @@ on:
     # commit builds it in the windows job. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
   pull_request:
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
   # Weekly, so that main's caches stay fresh when its pushes were tested before (gate below).
   schedule:
     - cron: '47 2 * * 1'
@@ -277,12 +277,47 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
+  # Whether the Windows code compiles and Clippy is quiet, on Linux in a few minutes (tools/wincheck.py).
+  # The Windows runners below start only after it: a third of the failed jobs were code that didn't
+  # compile, found by each of them after 10 to 20 minutes.
+  wincheck:
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      RUBYLIGHT_CARGO_JOBS: 4
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Compute Rust cache key
+        id: rust-cache-key
+        run: python3 .github/actions/setup-windows-rust/cache_keys.py rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: '. -> ../../_temp/pool/wincheck'
+          key: profile-${{ steps.rust-cache-key.outputs.key }}
+          cache-directories: ~/.cache/rubylight-build/sdk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # bindgen reads the encoders' headers with it. The runner's image usually has it with Clang.
+      - name: Find libclang
+        run: |
+          if ! ls /usr/lib/llvm-*/lib/libclang*.so* > /dev/null 2>&1; then
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libclang-dev
+          fi
+      - name: Check the Windows code
+        env:
+          RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
+        run: python3 tools/dev.py wincheck
   # Tests, clippy, web console checks (web-lint) and the release build (windows)
   # run in parallel. A signed release waits for tests and clippy before it asks
   # SignPath, and publish needs all four (checks and windows).
   test:
-    needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
+    needs: [tag, gate, wincheck]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && needs.wincheck.result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -362,8 +397,8 @@ jobs:
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
   # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
-    needs: [tag, gate]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
+    needs: [tag, gate, wincheck]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && needs.wincheck.result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -469,8 +504,9 @@ jobs:
           exit 1
   # The release build and package, and a release's signing.
   windows:
-    needs: [tag, changes]
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
+    # wincheck is skipped, not red, when main takes a branch's green run over.
+    needs: [tag, changes, wincheck]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && contains(fromJSON('["success", "skipped"]'), needs.wincheck.result) && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
     runs-on: windows-2022
     # A signed release builds without the cache and waits for a SignPath
     # approver once per request (up to three requests, an hour each). A
@@ -770,8 +806,8 @@ jobs:
   # (docs/code-signing-policy.md). nvidia-assets attaches it to the published
   # release; publish never waits on it.
   nvidia:
-    needs: tag
-    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' }}
+    needs: [tag, wincheck]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && contains(fromJSON('["success", "skipped"]'), needs.wincheck.result) && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:

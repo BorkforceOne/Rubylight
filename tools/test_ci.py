@@ -204,8 +204,8 @@ chmod +x "$2"/configure"""
         web_job = jobs['web-lint']
         self.assertEqual(lint_job['runs-on'], 'windows-2022')
         self.assertEqual(web_job['runs-on'], 'ubuntu-24.04')
-        self.assertEqual(web_job['needs'], lint_job['needs'])
-        self.assertEqual(web_job['if'], lint_job['if'])
+        self.assertEqual([*web_job['needs'], 'wincheck'], lint_job['needs'])
+        self.assertEqual(web_job['if'].replace(' }}', " && needs.wincheck.result == 'success' }}"), lint_job['if'])
 
         # Windows-only release tests remain in lint; web console checks moved to web-lint.
         lint_runs = '\n'.join(s.get('run', '') for s in lint_job['steps'])
@@ -240,13 +240,31 @@ chmod +x "$2"/configure"""
         look = next(s for s in jobs['gate']['steps'] if s.get('id') == 'green')
         self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint'])
         self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
-                         {'test', 'lint', 'web-lint'})
+                         {'wincheck', 'test', 'lint', 'web-lint'})
         # main's own package is always built here: a branch's is for validation only.
         self.assertNotIn('gate', jobs['windows']['needs'])
         checks = jobs['checks']
         self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}')
         for job in ('test', 'lint', 'web-lint'):
             self.assertNotIn('continue-on-error', jobs[job])
+
+    def test_no_windows_runner_starts_before_the_windows_code_compiles(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        check = jobs['wincheck']
+        self.assertEqual(check['runs-on'], 'ubuntu-24.04')
+        self.assertNotIn('continue-on-error', check)
+        self.assertIn('python3 tools/dev.py wincheck', [step.get('run') for step in check['steps']])
+        # Where the tests run, the check must be green. main's package and the NVIDIA component also start
+        # when it was skipped, as main takes a branch's green run over.
+        for name in ('test', 'lint'):
+            self.assertIn('wincheck', jobs[name]['needs'], name)
+            self.assertIn("needs.wincheck.result == 'success'", jobs[name]['if'], name)
+        for name in ('windows', 'nvidia'):
+            self.assertIn('wincheck', jobs[name]['needs'], name)
+            self.assertIn("""contains(fromJSON('["success", "skipped"]'), needs.wincheck.result)""", jobs[name]['if'], name)
+        first = {name for name, job in jobs.items() if str(job.get('runs-on', '')).startswith('windows')
+                 and not {'checks', 'windows', 'wincheck'} & set(job['needs'])}
+        self.assertEqual(first, set())
 
     # On Windows, bash may be the WSL starter without a Linux behind it.
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with bash')
@@ -286,13 +304,14 @@ chmod +x "$2"/configure"""
         self.assertIn("!inputs.notes", changes['if'])
         self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
 
-        # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
-        for fast_job in ('test', 'lint', 'web-lint'):
-            self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
+        # test, lint, and web-lint keep exact names and start without waiting on changes.
+        self.assertEqual(jobs['web-lint']['needs'], ['tag', 'gate'])
+        for fast_job in ('test', 'lint'):
+            self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate', 'wincheck'], fast_job)
 
         # windows runs on main, tags, workflow_dispatch, failed changes, or when package == 'true'.
         windows = jobs['windows']
-        self.assertEqual(windows['needs'], ['tag', 'changes'])
+        self.assertEqual(windows['needs'], ['tag', 'changes', 'wincheck'])
         for clause in (
             '!cancelled()',
             "needs.tag.result != 'failure'",
