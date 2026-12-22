@@ -135,6 +135,11 @@ pub(crate) struct Setup {
     revision: AtomicU64,
     /// Counts the checks, so that waiting for the end of an earlier one stops.
     checks: AtomicU64,
+    /// A check began once more by itself, and none has succeeded since.
+    repeated: AtomicBool,
+    /// Windows' answer in a test: whether the check's child session is gone.
+    #[cfg(test)]
+    gone: OnceLock<fn(&Shared) -> bool>,
     /// The PC a test stands on instead of this one.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
@@ -352,9 +357,17 @@ pub fn configure(
         .spawn(move || {
             let retry = matches!(repair, Some(RetryCleanup));
             let result = install(&host, bind, browser.clone(), retry);
-            end_check(&host, guard, check, result, settle_pause, || {
-                confirm_child_gone(&host, &browser)
-            });
+            end_check(
+                &host,
+                guard,
+                check,
+                result,
+                settle_pause,
+                || confirm_child_gone(&host, &browser),
+                || {
+                    let _ = configure(&host, None, None, None);
+                },
+            );
         })
         .map_err(|_| {
             report(&h.directory, "The Work startup check could not start.");
@@ -363,15 +376,16 @@ pub fn configure(
     Ok(())
 }
 
-/// Why a check ended, and what is left to say once Windows confirms that its child session is gone.
+/// Why a check ended, and what is left to say once Windows confirms that its child session is
+/// gone. `None`: only that session was in the way, so the check is worth repeating.
 #[derive(Debug, PartialEq, Eq)]
 struct Stopped {
     now: &'static str,
-    after: &'static str,
+    after: Option<&'static str>,
 }
 impl From<&'static str> for Stopped {
     fn from(now: &'static str) -> Self {
-        let after = if now == RECOVER { MEASURE } else { now };
+        let after = (now != RECOVER).then_some(now);
         Self { now, after }
     }
 }
@@ -385,8 +399,10 @@ fn end_check(
     result: std::result::Result<(), Stopped>,
     pause: impl Fn(u32) -> Duration,
     gone: impl Fn() -> bool,
+    again: impl FnOnce(),
 ) {
     let Err(stopped) = result else {
+        h.work_setup.repeated.store(false, Ordering::Release);
         let whole = h
             .work_runtime
             .get()
@@ -397,7 +413,7 @@ fn end_check(
     report(&h.directory, stopped.now);
     drop(guard);
     if cleanup_pending_at(&h.directory) {
-        settle(h, check, &stopped, pause, gone);
+        settle(h, check, &stopped, pause, gone, again);
     }
 }
 
@@ -410,30 +426,44 @@ fn settle(
     stopped: &Stopped,
     pause: impl Fn(u32) -> Duration,
     gone: impl Fn() -> bool,
+    again: impl FnOnce(),
 ) {
-    let current = || live(h) && h.work_setup.checks.load(Ordering::Acquire) == check;
+    let current = || {
+        !h.stop.load(Ordering::Acquire)
+            && !h.restart.load(Ordering::Acquire)
+            && h.work_setup.checks.load(Ordering::Acquire) == check
+    };
     for round in 0.. {
         let until = Instant::now() + pause(round);
         while Instant::now() < until && current() {
-            std::thread::sleep(pause(round).min(Duration::from_millis(250)));
+            std::thread::sleep((pause(round) / 8).min(Duration::from_secs(1)));
         }
         if !current() {
             return;
         }
         // Somebody saves the setup or an update is being installed: look again later.
-        let Ok(_guard) = claim_setup(h, None) else {
+        let Ok(guard) = claim_setup(h, None) else {
             continue;
         };
         if current() && gone() {
             // The setup may have something newer to say, such as signing out first.
-            if readiness(&h.directory) == stopped.now {
-                report(&h.directory, stopped.after);
+            let unchanged = readiness(&h.directory) == stopped.now;
+            if unchanged {
+                report(&h.directory, stopped.after.unwrap_or(MEASURE));
             }
             tracing::info!(
                 round,
                 reason = stopped.after,
                 "Windows confirmed the end of the Work check's child session"
             );
+            drop(guard);
+            // Once only, or a PC that always closes late would open sessions for ever.
+            if unchanged
+                && stopped.after.is_none()
+                && !h.work_setup.repeated.swap(true, Ordering::AcqRel)
+            {
+                again();
+            }
             h.maintain_wake().notify_one();
             return;
         }
@@ -451,6 +481,10 @@ fn settle_pause(round: u32) -> Duration {
 
 /// Only looks. A child session that is still there is never adopted or ended from here.
 fn confirm_child_gone(h: &Shared, browser: &Arc<dyn BrowserPeers>) -> bool {
+    #[cfg(test)]
+    if let Some(gone) = h.work_setup.gone.get() {
+        return gone(h);
+    }
     let Ok(_dir) = windows::pin_policy(&h.directory, true) else {
         return false;
     };
@@ -460,10 +494,16 @@ fn confirm_child_gone(h: &Shared, browser: &Arc<dyn BrowserPeers>) -> bool {
 }
 
 /// An empty note says nothing about a close that was not confirmed, so Windows is asked in any case.
+/// All it can name belongs to the child session. Without one, a damaged or unknown note has nothing
+/// left to say and must not keep the host busy for ever.
 fn clear_note(profile: &Path, desk: &impl Recovery) -> anyhow::Result<()> {
-    let mut journal = RecoveryJournalV2::open(profile)?;
     desk.restore_if_owned(&desktop(1))?;
-    journal.unwind(0, desk)
+    RecoveryJournalV2::open(profile)
+        .and_then(|mut journal| journal.unwind(0, desk))
+        .or_else(|error| {
+            tracing::warn!(%error, "the damaged Work recovery journal is set aside");
+            RecoveryJournalV2::set_aside(profile)
+        })
 }
 
 fn next_revision(setup: &Setup) -> std::result::Result<u64, &'static str> {
@@ -572,9 +612,7 @@ fn install(
             Approved::new(),
             browser.clone(),
         );
-        RecoveryJournalV2::open(&h.directory)
-            .and_then(|mut j| j.unwind(0, &services))
-            .map_err(|_| RECOVER)?;
+        clear_note(&h.directory, &services).map_err(|_| RECOVER)?;
     }
     if !policy.enabled {
         return Err(DISABLED.into());
@@ -639,8 +677,10 @@ fn install(
             .store(services.desktop_id, Ordering::Release);
     }
     let services = Arc::new(services);
+    if cleanup_pending_at(&h.directory) {
+        clear_note(&h.directory, &*services).map_err(|_| RECOVER)?;
+    }
     let mut journal = RecoveryJournalV2::open(&h.directory).map_err(|_| RECOVER)?;
-    journal.unwind(0, &*services).map_err(|_| RECOVER)?;
     let mut check = provisioned_desktop(
         SignIn::Automatic,
         images.clone(),
@@ -736,9 +776,7 @@ fn measurement_result<T>(
         };
         tracing::warn!(stage, reason = RECOVER, "Work startup recovery incomplete");
         return Err(unclosed(
-            proof
-                .err()
-                .map_or(MEASURE, |error| measurement_reason(&error)),
+            proof.err().map(|error| measurement_reason(&error)),
         ));
     }
     let proof = proof.map_err(|err| {
@@ -756,7 +794,7 @@ fn measurement_result<T>(
             reason = RECOVER,
             "Work startup close unconfirmed"
         );
-        return Err(unclosed(MEASURE));
+        return Err(unclosed(None));
     }
     Ok(proof)
 }
@@ -873,7 +911,10 @@ mod tests {
             );
             assert_eq!(
                 measurement_result::<()>(Err(Unavailable), closed, false),
-                Err(RECOVER.into())
+                Err(Stopped {
+                    now: RECOVER,
+                    after: Some(MEASURE)
+                })
             );
         }
         assert_eq!(measurement_result(Ok(()), false, true), Err(RECOVER.into()));
@@ -904,7 +945,7 @@ mod tests {
                 measurement_result(proof, true, false),
                 Err(Stopped {
                     now: RECOVER,
-                    after: message
+                    after: Some(message)
                 }),
                 "the check's own reason comes back once the end is confirmed"
             );
@@ -1144,11 +1185,11 @@ mod tests {
             after,
         };
         for (note, result, says) in [
-            (true, unclosed(OWNER_PLAYBACK), OWNER_PLAYBACK),
+            (true, unclosed(Some(OWNER_PLAYBACK)), OWNER_PLAYBACK),
             // Work was turned off with the note of an earlier check still there.
             (true, DISABLED.into(), DISABLED),
             // Only the close was unconfirmed: no note, and still busy.
-            (false, unclosed(MEASURE), MEASURE),
+            (false, unclosed(Some(MEASURE)), MEASURE),
         ] {
             let fixture = crate::state::test_support::Fixture::new();
             let host = &fixture.host;
@@ -1167,6 +1208,7 @@ mod tests {
                     assert!(host.workstation_busy(), "busy until Windows confirms");
                     clear_note(&host.directory, &pc).is_ok()
                 },
+                || panic!("{says}: the check's own finding would not change"),
             );
             assert!(pc.asked.load(Ordering::Acquire) >= 4);
             assert!(!host.workstation_busy(), "{says}");
@@ -1190,6 +1232,7 @@ mod tests {
                 |_| Duration::ZERO,
                 || {
                     let gone = clear_note(&host.directory, &pc).is_ok();
+                    assert!(pc.asked.load(Ordering::Acquire) <= 5, "asked for ever");
                     if pc.asked.load(Ordering::Acquire) == 5 {
                         if end == 0 {
                             host.work_setup.checks.fetch_add(1, Ordering::AcqRel);
@@ -1199,6 +1242,7 @@ mod tests {
                     }
                     gone
                 },
+                || panic!("another check began or the host ends"),
             );
             assert_eq!(pc.asked.load(Ordering::Acquire), 5);
             assert!(host.workstation_busy());
@@ -1222,9 +1266,92 @@ mod tests {
                 report(&host.directory, SIGN_OUT);
                 clear_note(&host.directory, &slow_pc(1)).is_ok()
             },
+            || panic!("the setup waits for the sign-out"),
         );
         assert!(!host.workstation_busy());
         assert_eq!(readiness(&host.directory), SIGN_OUT);
+    }
+
+    #[test]
+    fn a_check_stopped_only_by_a_late_close_is_repeated_once() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let repeats = std::cell::Cell::new(0);
+        let check = |result| {
+            let (guard, check) = begin_check(host);
+            end_check(
+                host,
+                guard,
+                check,
+                result,
+                |_| Duration::ZERO,
+                || clear_note(&host.directory, &slow_pc(1)).is_ok(),
+                || {
+                    assert!(!host.workstation_busy(), "the next check can begin");
+                    repeats.set(repeats.get() + 1);
+                },
+            );
+        };
+        for _ in 0..3 {
+            leave_note(host);
+            check(measurement_result(Ok(()), false, false));
+            assert_eq!(repeats.get(), 1);
+            assert_eq!(readiness(&host.directory), MEASURE);
+        }
+        // A check that succeeded in between gives the next late close its own repeat.
+        check(Ok(()));
+        check(measurement_result(Ok(()), false, true));
+        assert_eq!(repeats.get(), 2);
+    }
+
+    #[test]
+    fn a_damaged_or_unknown_note_goes_once_windows_has_no_child_session() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let dir = &fixture.host.directory;
+        let file = dir.join("workstation-recovery-v2.json");
+        leave_note(&fixture.host);
+        let known = std::fs::read_to_string(&file).unwrap();
+        let other_owner = known.replace(&desktop(1).owner, "somebody else");
+        let newer = known.replace("\"version\": 2", "\"version\": 3");
+        assert!(other_owner != known && newer != known);
+        struct Pc(bool);
+        impl Recovery for Pc {
+            fn restore_if_owned(&self, m: &Mutation) -> anyhow::Result<Outcome> {
+                ensure!(*m == desktop(1), "unknown Work ownership");
+                ensure!(!self.0, "a child session is still there");
+                Ok(Outcome::AlreadyReleased)
+            }
+        }
+        for note in ["{", &other_owner, &newer] {
+            std::fs::write(&file, note).unwrap();
+            assert!(clear_note(dir, &Pc(true)).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), note);
+            assert!(fixture.host.workstation_busy());
+            clear_note(dir, &Pc(false)).unwrap();
+            assert!(!fixture.host.workstation_busy());
+            let aside = std::fs::read_to_string(file.with_extension("damaged")).unwrap();
+            assert_eq!(aside, note);
+        }
+    }
+
+    #[test]
+    fn the_host_asks_after_an_old_note_as_soon_as_it_starts() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        leave_note(host);
+        let answer: fn(&Shared) -> bool = |host| clear_note(&host.directory, &slow_pc(1)).is_ok();
+        assert!(host.work_setup.gone.set(answer).is_ok());
+        start(host, IpAddr::from([127, 0, 0, 1]), Arc::new(NoBrowser));
+        assert!(host.workstation_busy());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while host.workstation_busy() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !host.workstation_busy(),
+            "Work is off, and the note is gone"
+        );
+        assert_eq!(readiness(&host.directory), DISABLED);
     }
 
     #[test]

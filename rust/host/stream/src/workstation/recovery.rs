@@ -56,9 +56,17 @@ pub struct RecoveryJournalV2 {
     records: Records,
 }
 
+const FILE: &str = "workstation-recovery-v2.json";
+
 impl RecoveryJournalV2 {
+    /// Moves a journal that says nothing usable out of the way. It stays beside the next one.
+    pub fn set_aside(profile: &Path) -> Result<()> {
+        let path = profile.join(FILE);
+        Ok(std::fs::rename(&path, path.with_extension("damaged"))?)
+    }
+
     pub fn open(profile: &Path) -> Result<Self> {
-        let path = profile.join("workstation-recovery-v2.json");
+        let path = profile.join(FILE);
         let records: Records = match std::fs::read(&path) {
             Ok(bytes) => {
                 ensure!(
