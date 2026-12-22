@@ -686,5 +686,38 @@ class AbScriptsCleanup(unittest.TestCase):
             motion.wait.assert_called_once_with(timeout=5)
 
 
+class InputLossReport(unittest.TestCase):
+    """tools/hw/input_loss_report.py names what a bad network swallowed, whatever the two clocks say."""
+
+    def setUp(self):
+        import input_loss_report
+        self.module = input_loss_report
+        self.played = []
+        for n in range(80):
+            for down in (True, False):
+                self.played.append(dict(t=1_000_000 + n * 331_000 + (0 if down else 47_000), kind='key', code=0x7c + n % 8, down=down))
+
+    def watched(self, lose=(), late=(), keep_down=()):
+        out = []
+        for i, row in enumerate(self.played):
+            n = i // 2
+            if n in lose or (n in keep_down and not row['down']):
+                continue
+            out.append(dict(row, t=row['t'] + 3_600_000_000 + (30_000 if n in late else 2_000)))
+        return out
+
+    def test_a_clean_line_loses_nothing(self):
+        key = self.module.report(self.played, self.watched())['kinds']['key']
+        self.assertEqual((key['played'], key['arrived'], key['lost'], key['extra'], key['stuck'], key['delay_p99_ms']), (80, 80, 0, 0, 0, 0))
+
+    def test_lost_late_and_stuck_keys_are_told_apart(self):
+        key = self.module.report(self.played, self.watched(lose=(5, 40), late=(20,), keep_down=(79,)))['kinds']['key']
+        self.assertEqual((key['arrived'], key['lost'], key['stuck'], key['stuck_codes'], key['delay_max_ms']), (78, 2, 1, [0x7c + 79 % 8], 28))
+
+    def test_an_outage_excuses_only_what_was_pressed_in_it(self):
+        key = self.module.report(self.played, self.watched(lose=(30, 31, 60)), outage=(9, 11))['kinds']['key']
+        self.assertEqual((key['lost'], key['lost_in_outage']), (1, 2))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -76,7 +76,7 @@ impl MetaKey {
     ) -> Self {
         Self {
             source: (image.width, image.height, image.pixel),
-            display_in_hdr: image.gpu.display_in_hdr(),
+            display_in_hdr: image.in_hdr(),
             hdr_max_nits,
             origin: image.origin,
             ready: image

@@ -660,7 +660,7 @@ impl Encoder {
             bail!("GPU frame and encoder must use the same D3D11 device");
         }
         let source = (image.width, image.height, image.pixel);
-        let display_in_hdr = image.gpu.display_in_hdr();
+        let display_in_hdr = image.in_hdr();
         let hdr_max_nits =
             crate::gpu_color::source_max_nits(self.config.sdr_tone_map && !self.config.hdr, image);
         let repeat_key = RepeatKey {

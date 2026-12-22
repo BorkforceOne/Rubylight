@@ -14,7 +14,8 @@ use rubylight_native_api::doctor::{
 };
 use rubylight_native_api::error::ErrorCode;
 
-use crate::session::Warning;
+use crate::{card_hdr::Before, session::Warning};
+use butterpollo_media_policy::hdr_picture::Screen;
 
 /// The session warnings a player on the couch notices, with the problem each one is. Only
 /// warnings the host clears once their cause is gone, or that last until the device reconnects,
@@ -42,6 +43,8 @@ const PROBLEMS: &[(&str, HostProblem)] = &[
     ("input_permission_touch", HostProblem::InputNotAllowed),
     ("display_primary", HostProblem::GamesOnMonitor),
     ("input_xinput_full", HostProblem::XboxControllersFull),
+    ("hdr_picture_unlabelled", HostProblem::HdrPictureUnlabelled),
+    ("hdr_needs_real_display", HostProblem::HdrNeedsRealDisplay),
 ];
 
 /// What the stream's own warnings mean to its player, each problem once, the most disruptive
@@ -118,6 +121,11 @@ pub enum Refusal {
     Moved,
     /// Wi-Fi keep-awake is already active on this stream.
     AlreadyActive,
+    /// The remedy changes a game's saved settings, which takes the Host control permission.
+    HostControl,
+    /// The PC has no real HDR display, or the game's settings changed since the click.
+    NoDisplay,
+    Changed,
 }
 
 impl Refusal {
@@ -136,6 +144,9 @@ impl Refusal {
             Refusal::Capped => "capped",
             Refusal::Moved => "bitrate_changed",
             Refusal::AlreadyActive => "already_active",
+            Refusal::HostControl => "host_control_required",
+            Refusal::NoDisplay => "no_hdr_display",
+            Refusal::Changed => "settings_changed",
         }
     }
 
@@ -158,7 +169,14 @@ impl Refusal {
                 "The PC's bitrate limit is now below the bitrate from before the trial, so it cannot go back."
             }
             Refusal::Moved => "The bitrate changed just now. Look again and retry.",
-            Refusal::AlreadyActive => "Keep Wi-Fi awake is already active on this stream.",
+            Refusal::AlreadyActive => "This is already active on this stream.",
+            Refusal::HostControl => {
+                "This changes the game's settings on the PC, which this device may not do. Allow it Host control in the console."
+            }
+            Refusal::NoDisplay => "No real HDR display is connected to this PC's graphics card.",
+            Refusal::Changed => {
+                "The game's settings changed since, so undo was cancelled to keep that change."
+            }
         }
     }
 
@@ -167,6 +185,7 @@ impl Refusal {
             Refusal::NoSession => ErrorCode::NoSession,
             Refusal::NotOwner => ErrorCode::NotSessionOwner,
             Refusal::NoPermission => ErrorCode::PermissionRequired,
+            Refusal::HostControl => ErrorCode::HostControlRequired,
             Refusal::UnknownRemedy | Refusal::NoTrial => ErrorCode::InvalidValue,
             Refusal::AtMinimum
             | Refusal::TrialActive
@@ -174,7 +193,9 @@ impl Refusal {
             | Refusal::Replaced
             | Refusal::Capped
             | Refusal::Moved
-            | Refusal::AlreadyActive => ErrorCode::NotWritable,
+            | Refusal::AlreadyActive
+            | Refusal::NoDisplay
+            | Refusal::Changed => ErrorCode::NotWritable,
         }
     }
 }
@@ -200,15 +221,202 @@ struct KeepAwakeTrial {
     applied_ms: u16,
 }
 
+/// A game set to play on a real HDR display ([`crate::card_hdr`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayTrial {
+    pub id: String,
+    /// The game's `uuid`, and the display it plays on.
+    pub app: String,
+    pub screen: Screen,
+    pub before: Before,
+}
+
 /// A stream's trials. It lives in the session, so they end with the stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Trials {
     issued: u32,
     bitrate: Option<BitrateTrial>,
     wifi_keepawake: Option<KeepAwakeTrial>,
+    /// The ID of the trial that has the picture read as HDR10.
+    hdr10: Option<String>,
+    display: Option<DisplayTrial>,
+}
+
+/// What the host knows about the two HDR remedies.
+#[derive(Clone, Debug, Default)]
+pub struct HdrFacts {
+    /// The stream reads the game's picture as HDR10 now.
+    pub reads_hdr10: bool,
+    /// The caller may change the PC's settings.
+    pub host_control: bool,
+    /// The real HDR display the running game could play on.
+    pub display: Option<Screen>,
+    /// The settings a [`DisplayTrial`] wrote still stand.
+    pub display_stands: bool,
 }
 
 impl Trials {
+    fn next_id(&mut self) -> String {
+        self.issued += 1;
+        format!("t-{}", self.issued)
+    }
+
+    /// Whether the picture can be read as HDR10 for the caller now.
+    pub fn check_apply_hdr10(&self, owner: bool, reads_hdr10: bool) -> Result<(), Refusal> {
+        if !owner {
+            Err(Refusal::NotOwner)
+        } else if reads_hdr10 {
+            Err(Refusal::AlreadyActive)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn applied_hdr10(&mut self) -> String {
+        let id = self.next_id();
+        self.hdr10 = Some(id.clone());
+        id
+    }
+
+    /// Ends the HDR10 trial; refused when the picture is read another way since.
+    pub fn undo_hdr10(
+        &mut self,
+        owner: bool,
+        trial_id: Option<&str>,
+        reads_hdr10: bool,
+    ) -> Result<(), Refusal> {
+        if !owner {
+            return Err(Refusal::NotOwner);
+        }
+        self.hdr10
+            .take_if(|id| trial_id.is_none_or(|asked| asked == id.as_str()))
+            .ok_or(Refusal::NoTrial)?;
+        reads_hdr10.then_some(()).ok_or(Refusal::Replaced)
+    }
+
+    /// The display the running game can be set to play on for the caller now.
+    pub fn check_apply_display(&self, owner: bool, hdr: &HdrFacts) -> Result<Screen, Refusal> {
+        if !owner {
+            Err(Refusal::NotOwner)
+        } else if !hdr.host_control {
+            Err(Refusal::HostControl)
+        } else if self.display.is_some() && hdr.display_stands {
+            Err(Refusal::AlreadyActive)
+        } else {
+            hdr.display.clone().ok_or(Refusal::NoDisplay)
+        }
+    }
+
+    pub fn applied_display(&mut self, app: String, screen: Screen, before: Before) -> String {
+        let id = self.next_id();
+        self.display = Some(DisplayTrial {
+            id: id.clone(),
+            app,
+            screen,
+            before,
+        });
+        id
+    }
+
+    /// The display trial in force, whose settings the host puts back before [`Self::undone_display`].
+    pub fn display_trial(&self) -> Option<&DisplayTrial> {
+        self.display.as_ref()
+    }
+
+    pub fn check_undo_display(
+        &self,
+        owner: bool,
+        trial_id: Option<&str>,
+        hdr: &HdrFacts,
+    ) -> Result<&DisplayTrial, Refusal> {
+        if !owner {
+            return Err(Refusal::NotOwner);
+        }
+        if !hdr.host_control {
+            return Err(Refusal::HostControl);
+        }
+        let trial = self
+            .display
+            .as_ref()
+            .filter(|trial| trial_id.is_none_or(|id| id == trial.id))
+            .ok_or(Refusal::NoTrial)?;
+        if hdr.display_stands {
+            Ok(trial)
+        } else {
+            Err(Refusal::Changed)
+        }
+    }
+
+    pub fn undone_display(&mut self) {
+        self.display = None;
+    }
+
+    fn active_hdr(&self, hdr: &HdrFacts) -> Vec<ActiveTrial> {
+        let trial = |id: &str, remedy, can_undo| ActiveTrial {
+            trial_id: id.into(),
+            remedy,
+            applied_value: 1,
+            previous_value: 0,
+            can_undo,
+        };
+        let picture = self
+            .hdr10
+            .as_deref()
+            .map(|id| trial(id, RemedyId::Hdr10Picture, hdr.reads_hdr10));
+        let display = self.display.as_ref().map(|display| {
+            trial(
+                &display.id,
+                RemedyId::HdrDisplay,
+                hdr.display_stands && hdr.host_control,
+            )
+        });
+        picture.into_iter().chain(display).collect()
+    }
+
+    /// The HDR remedies on offer, each only beside the problem it answers.
+    fn eligible_hdr(
+        &self,
+        may_change: bool,
+        owner: bool,
+        problems: &[HostProblem],
+        hdr: &HdrFacts,
+    ) -> Vec<EligibleRemedy> {
+        let offer = |id, display, answer: Result<(), Refusal>| {
+            let answer = if may_change {
+                answer
+            } else {
+                Err(Refusal::NoPermission)
+            };
+            let refusal = answer.err();
+            EligibleRemedy {
+                id,
+                configurable: refusal.is_none(),
+                target_kbps: None,
+                display,
+                reason: refusal.map(|refusal| refusal.reason().into()),
+                message: refusal.map(|refusal| refusal.message().into()),
+            }
+        };
+        let mut remedies = Vec::new();
+        if problems.contains(&HostProblem::HdrPictureUnlabelled) {
+            let answer = self.check_apply_hdr10(owner, hdr.reads_hdr10);
+            remedies.push(offer(RemedyId::Hdr10Picture, None, answer));
+        }
+        // Without a real HDR display there is nothing to click; the problem's text says what to
+        // connect.
+        if problems.contains(&HostProblem::HdrNeedsRealDisplay)
+            && let Some(screen) = &hdr.display
+        {
+            // A refused one names it too: the client says who can do this, and where to.
+            remedies.push(offer(
+                RemedyId::HdrDisplay,
+                Some(screen.name.clone()),
+                self.check_apply_display(owner, hdr).map(|_| ()),
+            ));
+        }
+        remedies
+    }
+
     /// The trial while its bitrate is still the one in force.
     fn live_trial(&self, live_kbps: u32) -> Option<&BitrateTrial> {
         self.bitrate
@@ -309,6 +517,7 @@ impl Trials {
                 id: RemedyId::BitrateStepdown,
                 configurable: true,
                 target_kbps: Some(target),
+                display: None,
                 reason: None,
                 message: None,
             },
@@ -316,6 +525,7 @@ impl Trials {
                 id: RemedyId::BitrateStepdown,
                 configurable: false,
                 target_kbps: None,
+                display: None,
                 reason: Some(refusal.reason().into()),
                 message: Some(refusal.message().into()),
             },
@@ -330,6 +540,7 @@ impl Trials {
                 id: RemedyId::WifiKeepAwake,
                 configurable: true,
                 target_kbps: None,
+                display: None,
                 reason: None,
                 message: None,
             },
@@ -337,6 +548,7 @@ impl Trials {
                 id: RemedyId::WifiKeepAwake,
                 configurable: false,
                 target_kbps: None,
+                display: None,
                 reason: Some(refusal.reason().into()),
                 message: Some(refusal.message().into()),
             },
@@ -456,6 +668,7 @@ pub struct Facts {
     pub stages: Option<HostStages>,
     /// [`problems`] of the stream's warnings.
     pub problems: Vec<HostProblem>,
+    pub hdr: HdrFacts,
 }
 
 /// `GET /stream/doctor`'s answer.
@@ -473,18 +686,27 @@ pub fn snapshot(facts: Facts, trials: &Trials) -> DoctorSnapshot {
         encoder: facts.encoder,
         host_stages: facts.stages,
         active_trials: if streaming {
-            trials.active(live, facts.live_keepawake_ms)
+            let mut active = trials.active(live, facts.live_keepawake_ms);
+            active.extend(trials.active_hdr(&facts.hdr));
+            active
         } else {
             Vec::new()
         },
         eligible_remedies: if streaming {
-            trials.eligible(
+            let mut remedies = trials.eligible(
                 facts.may_change,
                 facts.owner,
                 live,
                 facts.ceiling_kbps,
                 facts.live_keepawake_ms,
-            )
+            );
+            remedies.extend(trials.eligible_hdr(
+                facts.may_change,
+                facts.owner,
+                &facts.problems,
+                &facts.hdr,
+            ));
+            remedies
         } else {
             Vec::new()
         },

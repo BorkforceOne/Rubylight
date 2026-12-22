@@ -52,7 +52,6 @@ class Reading(unittest.TestCase):
         after = {'services': ['b', 'ApolloService'], 'files': ['x'], 'tasks': ['t']}
         self.assertEqual(du.leftovers(before, after), ['services: ApolloService', 'tasks: t'])
 
-
     def test_the_older_installer_is_a_pinned_one_and_versions_compare_by_release(self):
         self.assertEqual(du.old_version('rubylight-setup-8.0.1.exe'), '8.0.1')
         for name in ('rubylight-setup-8.0.0.exe', 'setup-8.0.1.exe', 'rubylight-setup-8.0.1-rc.39.exe'):
@@ -98,6 +97,29 @@ class Report(unittest.TestCase):
             self.assertEqual(report.finish(), 1)
             self.assertIn(r'a \| b', (report.folder / 'result.md').read_text(encoding='utf-8'))
 
+    def test_a_windows_without_xinput_fails_unless_a_run_by_hand_leaves_it_out(self):
+        name = 'Update: XInput shows the controller to games'
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), patch('builtins.print') as said:
+            os.environ.pop('GITHUB_STEP_SUMMARY', None)
+            there, missing = pathlib.Path(folder) / 'xinputhid.inf', pathlib.Path(folder) / 'xinput1_4.dll'
+            there.touch()
+            for without, files, can, rows, code in (
+                    (False, (there, there), True, [], 0),
+                    (False, (there, missing), False, [(name, False)], 1),
+                    (True, (there, missing), False, [(name, None)], 0)):
+                report = du.Report(pathlib.Path(folder) / 'evidence')
+                test = types.SimpleNamespace(report=report, check=report.check, without_xinput=without)
+                with patch.object(du, 'XINPUT_FILES', tuple(map(str, files))):
+                    self.assertEqual(du.Test.xinput(test, 'Update'), can)
+                self.assertEqual([row[:2] for row in report.rows], rows)
+                self.assertTrue(all(str(missing) in row[2] and str(there) not in row[2] for row in report.rows))
+                if rows == [(name, None)]:
+                    self.assertEqual(report.finish(), 1, 'a run that only left something out')
+                    self.assertIn('| ⚠️ |', (report.folder / 'result.md').read_text(encoding='utf-8'))
+                    self.assertTrue(any('::warning::NOT TESTED' in str(call) for call in said.call_args_list))
+                report.check('something else', True)
+                self.assertEqual(report.finish(), code)
+
     def test_it_refuses_every_pc_but_a_github_runner(self):
         env = {k: v for k, v in os.environ.items() if k not in ('GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT')}
         for extra in ({}, {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'self-hosted'}):
@@ -110,7 +132,7 @@ class Report(unittest.TestCase):
 class CutOff(unittest.TestCase):
     """cut_off() against a setup, a taskkill and a service that only move files about."""
 
-    def rows(self, restored=True):
+    def rows(self, restored=True, setup_fails=False):
         with tempfile.TemporaryDirectory() as folder, patch('builtins.print'), patch('traceback.print_exc'):
             root = pathlib.Path(folder)
             install, profile, killed = root / 'Rubylight', root / 'config', threading.Event()
@@ -122,6 +144,8 @@ class CutOff(unittest.TestCase):
             record = lambda phase, **more: (profile / 'update-result.json').write_text(json.dumps({'phase': phase, **more}))
 
             def as_system(command):
+                if setup_fails:
+                    return 1
                 (install / '.staging').mkdir()
                 (install / '.staging' / 'file0.dll').write_text('old 0')
                 record('installing', backup='there')
@@ -161,6 +185,10 @@ class CutOff(unittest.TestCase):
         self.assertEqual([name for name, passed in rows.items() if not passed],
                          ["Cut off: every program file is 8.0.1's again"])
 
+    def test_a_setup_that_ends_before_it_was_cut_off_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, 'setup ended by itself: exit code 1'):
+            self.rows(setup_fails=True)
+
 
 class Needed(unittest.TestCase):
     def jobs(self, conclusion='success', **parts):
@@ -174,6 +202,9 @@ class Needed(unittest.TestCase):
         self.assertFalse(du.tested(self.jobs('skipped')))
         self.assertFalse(du.tested(self.jobs()[:-1]), 'one part did not run at all')
         self.assertFalse(du.tested(self.jobs()[:2]))
+        # A matrix GitHub skips is one job, under the name it has in the workflow.
+        self.assertFalse(du.tested([*self.jobs()[:2], {'name': 'driver-update / ${{ matrix.part }}', 'conclusion': 'skipped'}]))
+        self.assertFalse(du.tested([{'name': 'driver-update', 'conclusion': 'skipped'}]))
         # As runs were before it updated from more than one version.
         self.assertFalse(du.tested([{'name': f'driver-update / {part}', 'conclusion': 'success'} for part in ('update', 'fresh')]))
 
@@ -183,6 +214,8 @@ class Needed(unittest.TestCase):
             if command[0] == 'git':
                 self.assertIn('bbb', command)
                 return types.SimpleNamespace(returncode=code, stdout='\n'.join(changed))
+            if '/workflows/' in text:
+                self.assertIn('select(.event == "push" or .event == "workflow_dispatch")', text)
             rows = runs if '/workflows/' in text else jobs[int(re.search(r'runs/(\d+)/jobs', text)[1])]
             return types.SimpleNamespace(returncode=0, stdout='\n'.join(map(json.dumps, rows)))
 
@@ -281,6 +314,18 @@ class Workflows(unittest.TestCase):
         runs = '\n'.join(step.get('run', '') for step in job['steps'])
         self.assertIn('gh release download v${{ matrix.old }} ', runs)
         self.assertIn('--old old/rubylight-setup-${{ matrix.old }}.exe', runs)
+
+    def test_only_a_run_by_hand_can_leave_xinput_out(self):
+        flow = workflow(WORKFLOW)
+        inputs = flow[True]  # YAML reads the key `on` as true.
+        self.assertIs(inputs['workflow_dispatch']['inputs']['without_xinput']['default'], False)
+        self.assertNotIn('without_xinput', inputs['workflow_call']['inputs'])
+        call = workflow('.github/workflows/rust-windows.yml')['jobs']['driver-update']
+        self.assertEqual(list(call['with']), ['run'])
+        steps = [step['run'] for step in flow['jobs']['test']['steps'] if 'driver_update.py' in step.get('run', '')]
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            self.assertIn("${{ inputs.without_xinput && '--without-xinput' || '' }}", step)
 
     def test_a_run_whose_parts_were_skipped_does_not_end_green(self):
         job = workflow(WORKFLOW)['jobs']['result']

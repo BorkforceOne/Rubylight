@@ -252,6 +252,16 @@ def render_rust_catalog(cat, _existing):
     lines.extend([
         '];',
         '',
+        '/// What the host starts with when one of [`RESTART_KEYS`] is not set, as `sunshine.conf` would spell it.',
+        'pub(super) const RESTART_DEFAULTS: &[(&str, &str)] = &[',
+    ])
+    for key in rust['restart_order']:
+        default = by_key[key]['default']
+        default = str(default).lower() if isinstance(default, bool) else str(default)
+        lines.append(f'    ({rs_str(key)}, {rs_str(default)}),')
+    lines.extend([
+        '];',
+        '',
         '/// Every 3.0 setting with its default, as `sunshine.conf` would spell it.',
         'pub const SETTINGS_30: &[(&str, &str)] = &[',
     ])

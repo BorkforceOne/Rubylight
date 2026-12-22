@@ -1,1 +1,2 @@
 - **A Workstation window that stops comes back by itself.** When an app changed its window size or a window's encoder failed, Nightjar kept showing the last picture. Rubylight now tells Nightjar, which asks for the window again and says so if it keeps failing.
+- **Closing the last window no longer ends Work.** Nightjar stays connected, says "No window open in Work" and shows the next window as soon as one opens. File transfers, sound and the clipboard go on.

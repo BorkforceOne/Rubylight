@@ -163,6 +163,8 @@ pub struct Ready {
     /// What the device or its app chose for the time after the stream
     /// (`stream::after_stream_overrides`), over the host's settings.
     after_stream: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Whether its device's connection was lost, which keeps it longer.
+    pub(crate) loss: crate::state::lost_connection::Loss,
     /// The identity of the virtual display it streams, and whether that is a
     /// running game's it joined ([`super::record_game_display`]).
     pub(super) identity: Option<String>,
@@ -303,6 +305,7 @@ impl Ready {
             virtual_layout,
             exclusive_layout,
             after_stream: Mutex::default(),
+            loss: Default::default(),
             identity,
             joined,
             game_window: false,
@@ -401,6 +404,7 @@ impl Ready {
             virtual_layout: None,
             exclusive_layout: false,
             after_stream: Mutex::default(),
+            loss: Default::default(),
             identity: None,
             joined: false,
             game_window: true,
@@ -712,23 +716,36 @@ impl Ready {
     /// How long this display is kept without a stream (None: until its app closes), with the
     /// device's or app's own choice over `host`. `suspended` is a game Quick Suspend paused.
     pub(crate) fn kept_for(&self, host: &Config, suspended: bool) -> Option<Duration> {
-        let chosen = self.after_stream.lock().unwrap();
-        let config = if chosen.is_empty() {
-            std::borrow::Cow::Borrowed(host)
-        } else {
-            let mut config = host.clone();
-            config.values.extend(
-                chosen
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
-            std::borrow::Cow::Owned(config)
-        };
+        let config = self.config_after_stream(host);
         if suspended {
             crate::quick_suspend::paused_display_timeout(&config)
+        } else if self.loss.waits() {
+            config.display_lost_delay(self.exclusive_layout)
         } else {
             config.display_disconnect_delay(self.exclusive_layout)
         }
+    }
+
+    /// Whether a lost connection keeps this display longer than a device that leaves.
+    pub(crate) fn waits_longer_after_loss(&self, host: &Config) -> bool {
+        let config = self.config_after_stream(host);
+        config.display_lost_delay(self.exclusive_layout)
+            != config.display_disconnect_delay(self.exclusive_layout)
+    }
+
+    /// `host` with what the device or its app chose for the time after the stream on top.
+    fn config_after_stream<'a>(&self, host: &'a Config) -> std::borrow::Cow<'a, Config> {
+        let chosen = self.after_stream.lock().unwrap();
+        if chosen.is_empty() {
+            return std::borrow::Cow::Borrowed(host);
+        }
+        let mut config = host.clone();
+        config.values.extend(
+            chosen
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        std::borrow::Cow::Owned(config)
     }
 
     pub fn capture_target(&self) -> (String, u64) {

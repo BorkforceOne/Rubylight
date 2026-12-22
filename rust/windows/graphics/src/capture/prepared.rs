@@ -4,7 +4,8 @@
 //!
 //! They are made after the stream's display is in place, never before: Windows hands out a stale
 //! adapter while the process holds a device older than a display that arrived, and Desktop
-//! Duplication then loses access at once. The first capture that opens on the same GPU takes the
+//! Duplication then loses access at once. A later launch's display waits until they are gone
+//! ([`super::ahead`]). The first capture that opens on the same GPU takes the
 //! D3D11 device; the compute queue is the one every capture and encoder on a GPU shares, held here
 //! until then. What nobody takes is let go when the stream's encoder exists or after [`EXPIRY`].
 
@@ -38,6 +39,8 @@ pub(super) struct Devices {
     pub(super) queue: Option<Arc<crate::compute::Compute>>,
     /// What the conversion made ahead left on the device ([`warm_conversion`]).
     pub(super) shaders: Arc<crate::gpu_color::Shaders>,
+    /// Last, so that it goes after them. A capture that takes the devices lets it go.
+    _early: super::ahead::Early,
 }
 // SAFETY: D3D11 devices are free-threaded. The immediate context is used by one thread at a time:
 // the one that made it until it is stored, then the one that takes it out of the slot.
@@ -173,17 +176,22 @@ static SHELF: Shelf<Devices> = Shelf::new();
 /// Lets a launch wait until the devices it started making are ready, or were not made after all.
 pub struct Preparing(std::sync::mpsc::Receiver<()>);
 impl Preparing {
-    /// Waits up to `limit`, or until `stop` says that nobody needs them any more.
-    pub fn wait(&self, limit: Duration, stop: &dyn Fn() -> bool) {
+    /// Waits up to `limit`, or until `stop` says that nobody needs them any more. `false` when
+    /// they are still being made after `limit`.
+    pub fn wait(&self, limit: Duration, stop: &dyn Fn() -> bool) -> bool {
         let deadline = Instant::now() + limit;
-        while Instant::now() < deadline && !stop() {
+        while Instant::now() < deadline {
+            if stop() {
+                return true;
+            }
             // The other end is dropped when the devices are ready.
             if self.0.recv_timeout(Duration::from_millis(50))
                 == Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
             {
-                return;
+                return true;
             }
         }
+        false
     }
 }
 
@@ -290,6 +298,7 @@ fn warm_conversion(
 }
 
 fn make(luid: Luid, config: &butterpollo_config::config::Config, ten_bit: bool) -> Result<Devices> {
+    let early = super::ahead::early();
     // SAFETY: the factory is a live COM object and the adapter it returns is owned.
     let adapter: IDXGIAdapter1 = unsafe {
         CreateDXGIFactory1::<IDXGIFactory4>()?.EnumAdapterByLuid(LUID {
@@ -315,6 +324,7 @@ fn make(luid: Luid, config: &butterpollo_config::config::Config, ten_bit: bool) 
         context,
         queue,
         shaders,
+        _early: early,
     })
 }
 
@@ -402,14 +412,14 @@ mod tests {
         let preparing = Preparing(ready);
         // Stopped by the client: no need to wait for a driver.
         let began = Instant::now();
-        preparing.wait(STUCK, &|| true);
+        assert!(preparing.wait(STUCK, &|| true));
         // Too slow: the launch answers all the same.
-        preparing.wait(Duration::from_millis(60), &|| false);
+        assert!(!preparing.wait(Duration::from_millis(60), &|| false));
         assert!(began.elapsed() >= Duration::from_millis(60));
         let (waiting, waits) = std::sync::mpsc::channel();
         let launch = std::thread::spawn(move || {
             // Asked once at the start, so the wait has begun.
-            preparing.wait(STUCK, &|| waiting.send(()).is_err());
+            assert!(preparing.wait(STUCK, &|| waiting.send(()).is_err()));
             preparing
         });
         waits.recv().expect("the launch waits");
@@ -417,8 +427,30 @@ mod tests {
         drop(making);
         let preparing = launch.join().expect("the launch went on");
         // Ready, or never made: at once from then on.
-        preparing.wait(STUCK, &|| false);
+        assert!(preparing.wait(STUCK, &|| false));
         assert!(began.elapsed() < STUCK);
+    }
+
+    #[test]
+    fn devices_made_ahead_count_as_older_until_they_are_gone() -> Result<()> {
+        // SAFETY: the factory is a live COM object; WARP's adapter and its description are owned.
+        let luid = unsafe {
+            CreateDXGIFactory1::<IDXGIFactory4>()?
+                .EnumWarpAdapter::<IDXGIAdapter1>()?
+                .GetDesc1()?
+                .AdapterLuid
+        };
+        let gone = || super::super::ahead::wait_gone(Duration::ZERO, &|| false);
+        let made = make(
+            (luid.LowPart, luid.HighPart),
+            &butterpollo_config::config::Config::default(),
+            false,
+        )?;
+        assert!(gone().gave_up, "a new display waits for them");
+        drop(made);
+        assert_eq!(gone().took, Duration::ZERO);
+        assert!(!gone().gave_up);
+        Ok(())
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub(super) fn all() -> Vec<Scenario> {
         wifi_good(),
         wifi_airtime_stalls(),
         wifi_good_congestion(),
+        wifi_loss_bursts(),
         wifi_blip(),
         wan_wg_12(),
         lte_variable(),
@@ -25,6 +26,7 @@ pub(super) fn all() -> Vec<Scenario> {
         deep_buffer(),
         cross_traffic_congestion(),
         static_then_motion(),
+        shallow_port(),
     ]
 }
 
@@ -136,6 +138,24 @@ fn wifi_good_congestion() -> Scenario {
     sc.name = "wifi_good_congestion";
     sc.seed = 0x52_5702;
     sc.stream.congestion = true;
+    sc
+}
+
+/// Dense bursts of loss on Wi-Fi that carries the stream: about one every 15 s, 100 ms long, a
+/// third of the packets gone. One player's 3.6 hours held 309 of them (22 December 2026: 80 ms,
+/// a fifth of the packets in the median, 250 ms and 44 % at the 90th percentile).
+fn wifi_loss_bursts() -> Scenario {
+    let mut sc = wifi_good();
+    sc.name = "wifi_loss_bursts";
+    sc.seed = 0x52_5704;
+    sc.duration_ms = 180_000;
+    sc.link.stall_every_ms = 0;
+    sc.link.stall_ms = 0;
+    sc.link.burst_in_ppm = 6;
+    sc.link.burst_out_ppm = 900;
+    sc.link.burst_loss_ppm = 330_000;
+    sc.stream.requested_kbps = 80_000;
+    sc.achievable_kbps = 80_000;
     sc
 }
 
@@ -312,5 +332,30 @@ fn static_then_motion() -> Scenario {
         },
         achievable_kbps: 20_000,
         recover_from_ms: 20_000,
+    }
+}
+
+/// A 100 Mbps port behind a switch with 64 KiB of queue, and a client that says nothing about it:
+/// pictures leave at 800 Mbps, and every half second a large one does not fit. The guard on the
+/// send pace has to see that loss to end it.
+pub(super) fn shallow_port() -> Scenario {
+    Scenario {
+        name: "shallow_port",
+        seed: 0x52_5806,
+        duration_ms: 120_000,
+        link: LinkCfg {
+            capacity: vec![(0, 100_000)],
+            buffer_ms: 5,
+            base_delay_ms: 1,
+            ..LinkCfg::default()
+        },
+        stream: StreamCfg {
+            requested_kbps: 20_000,
+            large: Some((30, 200)),
+            pace_guard: true,
+            ..StreamCfg::default()
+        },
+        achievable_kbps: 20_000,
+        recover_from_ms: 0,
     }
 }

@@ -371,7 +371,8 @@ impl Backend {
             return client.unplug(slot);
         }
         if let Self::Xinput(client) = self {
-            return client.unplug(slot);
+            client.unplug(slot);
+            return Ok(());
         }
         self.call_empty(0x802, &header_with_slot(12, slot))
     }

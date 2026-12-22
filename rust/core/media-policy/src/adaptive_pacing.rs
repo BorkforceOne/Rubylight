@@ -12,8 +12,11 @@ use crate::performance::Block;
 use crate::rtt_floor::RttFloor;
 mod post_loss;
 mod rtt_watch;
+mod wifi;
 use post_loss::{PostLoss, PostLossConfig};
 use rtt_watch::{QUEUE_DELAY_MARGIN, QueueWatch, RTT_FLOOR_BUCKETS, RTT_FLOOR_WINDOW};
+pub use wifi::CarriedPace;
+use wifi::WifiPace;
 
 #[derive(Clone, Copy, Default)]
 pub struct Traffic {
@@ -163,8 +166,8 @@ pub struct AdaptivePacing {
     /// control loop supplies the new sent-frame fence before sampling again.
     awaiting_fence: bool,
     recovery_hold: Duration,
-    /// Previously confirmed wireless pace before an isolated loss cut.
-    recover_to: u64,
+    /// Unknown-link Wi-Fi: the pace to return to and what the link carried.
+    wifi: WifiPace,
     /// Wired post-loss refinement (`None` for Wi-Fi/`Always`/`Off`).
     post_loss: Option<PostLoss>,
 }
@@ -208,8 +211,8 @@ impl AdaptivePacing {
             probe: None,
             retracted_wired_probe: None,
             awaiting_fence: false,
-            recovery_hold: Duration::from_secs(8),
-            recover_to: 0,
+            recovery_hold: wifi::SHORTEST_HOLD,
+            wifi: WifiPace::default(),
             post_loss: None,
         }
     }
@@ -219,6 +222,55 @@ impl AdaptivePacing {
     /// trigger an immediate cut.
     pub fn new_after_loss(after_frame: Option<u32>, failed_bps: Option<u64>) -> Self {
         Self::new_after_loss_with(after_frame, failed_bps, PostLossConfig::DEFAULT)
+    }
+
+    /// Tell a stream that has not started the pace an earlier one's link carried
+    /// ([`Self::carried`]). Start-up takes the same steps, but watches each only for the
+    /// feedback delay up to that pace, so it gets there in under a second. A packet lost on the
+    /// way or within the half second after it returns to the ordinary start.
+    pub fn start_towards(&mut self, carried_bps: u64) {
+        if !self.initialized {
+            self.wifi.known = carried_bps;
+        }
+    }
+
+    /// What this stream's Wi-Fi link carried; `None` for a route this does not describe.
+    pub fn carried(&self) -> Option<CarriedPace> {
+        (self.enabled && self.wifi_pacing()).then_some(self.wifi.carried)
+    }
+
+    /// Whether the route is a wireless one of unknown speed, outside wired post-loss pacing.
+    fn wifi_pacing(&self) -> bool {
+        self.wireless_unknown_link && self.post_loss.is_none()
+    }
+
+    /// Whether start-up is still at a pace an earlier stream's link carried.
+    fn known_pace(&self) -> bool {
+        self.startup && self.wifi_pacing() && self.current() <= self.wifi.known
+    }
+
+    /// How long start-up watches the present pace: only for the feedback delay while its next
+    /// step stays within the pace an earlier stream's link carried.
+    fn startup_wait(&self, rtt: Duration) -> Duration {
+        let next = self.current().saturating_add(self.current() / 8);
+        if self.known_pace() && next.min(self.ceiling) <= self.wifi.known {
+            feedback_delay(rtt)
+        } else {
+            startup_feedback_wait(rtt)
+        }
+    }
+
+    /// Packets were lost while start-up hurried. None of its steps was watched for long, and a
+    /// late report can be about any of them, so all are taken back.
+    fn hurry_failed(&mut self, at: Option<Instant>, encoder_kbps: u32) {
+        let seed = self.seed_rate(encoder_kbps);
+        self.wifi.known_pace_failed();
+        self.wifi.step_failed(at);
+        self.reject_probe(seed, false);
+        self.probe = None;
+        self.limit = Some(seed);
+        self.clean_since = None;
+        self.awaiting_fence = true;
     }
 
     /// A remembered route starts probing without a failure on this path yet.
@@ -345,8 +397,8 @@ impl AdaptivePacing {
             || self.floor != previous_floor
         {
             let route_changed = self.route_ceiling != previous_route_ceiling;
-            self.recover_to = 0;
             if route_changed {
+                self.wifi.forget();
                 // Route activity and RTT from before a changed route ceiling do
                 // not validate probing the replacement route.
                 self.last_ping = None;
@@ -364,6 +416,9 @@ impl AdaptivePacing {
             // A tentative faster rate has not earned promotion. Retain its
             // preceding rate, adjusted for the new demand, and gather fresh
             // evidence instead of confirming across a changed wire budget.
+            if self.any_loss && self.wifi.hurried.is_some() {
+                self.hurry_failed(self.last_sample.map(|(at, _)| at), encoder_kbps);
+            }
             let retracted_probe = if let Some(probe) = self.probe.take() {
                 self.limit = Some(probe.stable);
                 if self.post_loss.is_some() {
@@ -375,6 +430,7 @@ impl AdaptivePacing {
                     // The same report may raise FEC before the control loop
                     // samples it. A changed wire floor must not erase this
                     // failed probe or restart fast startup probing.
+                    self.wifi.step_failed(self.last_sample.map(|(at, _)| at));
                     self.reject_probe(probe.stable, self.single_repair());
                     if self.post_loss.is_some() {
                         self.refresh_bounds(needed, encoder_kbps);
@@ -599,11 +655,29 @@ impl AdaptivePacing {
             self.last_sample = Some((now, traffic));
             return None;
         };
+        if let Some(hurried) = self.wifi.hurried {
+            if self.any_loss {
+                let old = self.current();
+                self.hurry_failed(Some(now), encoder_kbps);
+                return self.changed(old, PacingReason::ProbeLoss);
+            }
+            if now.saturating_duration_since(hurried) >= startup_feedback_wait(rtt) {
+                self.wifi.hurried = None;
+            }
+        }
         let elapsed = now.saturating_duration_since(previous);
         // A validated loss during a tentative increase need not wait for a
         // full sampling window before restoring the preceding rate.
         let probe_loss = self.probe.is_some() && self.any_loss;
-        if elapsed < Duration::from_millis(500) && !probe_loss {
+        let known_pace = self.known_pace();
+        let startup_wait = self.startup_wait(rtt);
+        // Two failed pictures count together however soon start-up looks again.
+        let window = if self.any_loss {
+            STARTUP_WINDOW
+        } else {
+            startup_wait.min(STARTUP_WINDOW)
+        };
+        if elapsed < window && !probe_loss {
             return None;
         }
         self.last_sample = Some((now, traffic));
@@ -634,15 +708,22 @@ impl AdaptivePacing {
             !rtt.is_zero() && rtt > floor.saturating_add((floor / 2).max(Duration::from_millis(8)))
         });
         let mut reason = None;
+        let wifi_pacing = self.wifi_pacing();
         if (substantial || (self.probe.is_some() && loss)) && recent && (frames > 0 || probe_loss) {
             self.unhealthy_since = None;
             self.queue_watch = None;
-            if self.probe.is_some() {
-                self.recover_to = 0;
-            } else if self.wireless_unknown_link && self.limit.is_none() && !queued {
-                self.recover_to = old;
+            if known_pace {
+                self.wifi.known_pace_failed();
+            }
+            if wifi_pacing && self.probe.is_none() {
+                // At the slowest pace a loss says nothing against a faster one.
+                self.wifi.lost(now, old, self.ceiling, old > self.floor);
+                if queued {
+                    self.wifi.forget();
+                }
             }
             let next = if let Some(probe) = self.probe.take() {
+                self.wifi.step_failed(Some(now));
                 self.reject_probe(probe.stable, single_repair);
                 reason = Some(PacingReason::ProbeLoss);
                 probe.stable
@@ -679,7 +760,12 @@ impl AdaptivePacing {
                 });
             if loss || !ping || !busy || rtt.is_zero() || queued {
                 self.clean_since = None;
-                self.recover_to = 0;
+                if loss && wifi_pacing {
+                    if known_pace {
+                        self.wifi.known_pace_failed();
+                    }
+                    self.wifi.lost_little(now, old, self.ceiling);
+                }
                 if self.wireless_unknown_link {
                     let clear_reason = if loss {
                         Some(PacingReason::MinorLoss)
@@ -750,6 +836,9 @@ impl AdaptivePacing {
                                 ) {
                                     self.startup = false;
                                 }
+                                if clear_reason == PacingReason::QueueDelay {
+                                    self.wifi.forget();
+                                }
                                 reason = Some(clear_reason);
                             }
                         }
@@ -770,7 +859,7 @@ impl AdaptivePacing {
                             .get_or_insert(if self.startup { previous } else { now });
                     if self.probe.as_ref().is_some_and(|probe| {
                         let settle = if self.startup || probe.settle < Duration::from_secs(2) {
-                            probe.settle.max(startup_feedback_wait(rtt))
+                            probe.settle.max(startup_wait)
                         } else {
                             probe.settle
                         };
@@ -782,10 +871,15 @@ impl AdaptivePacing {
                             self.startup = false;
                         }
                     }
+                    let back_to = (wifi_pacing && !self.startup)
+                        .then(|| self.wifi.target(old, self.ceiling))
+                        .flatten();
                     let hold = if self.startup {
-                        startup_feedback_wait(rtt)
+                        startup_wait
+                    } else if back_to.is_some() {
+                        wifi::RETURN_HOLD
                     } else {
-                        self.recovery_hold
+                        self.recovery_hold.max(self.wifi.hold)
                     };
                     if self.probe.is_none() && now.saturating_duration_since(clean) >= hold {
                         if !self.post_loss.as_ref().is_none_or(PostLoss::probe_allowed) {
@@ -796,6 +890,9 @@ impl AdaptivePacing {
                                 // repair losses while feedback returns. This is
                                 // headroom, not a guarantee of loss-free probing.
                                 (old / 8).max(1)
+                            } else if let Some(target) = back_to {
+                                // The link carried this pace until a loss that came alone.
+                                (old / 8).max(1_000_000).min(target - old)
                             } else {
                                 (old / 20).max(1_000_000)
                             };
@@ -809,25 +906,32 @@ impl AdaptivePacing {
                                 stable: old,
                                 started: now,
                                 settle: if self.startup {
-                                    hold
-                                } else if self.wireless_unknown_link
-                                    && self.post_loss.is_none()
-                                    && old < self.recover_to
-                                    && now.saturating_duration_since(clean)
-                                        >= hold + Duration::from_secs(4)
-                                    && rtt_floor.is_some_and(|floor| {
-                                        rtt <= floor + Duration::from_millis(2)
-                                    })
+                                    // By now the new pace decides.
+                                    self.startup_wait(rtt)
+                                } else if back_to.is_some()
+                                    || wifi_pacing
+                                        && self.wifi.below_target(old, self.ceiling)
+                                        && now.saturating_duration_since(clean)
+                                            >= hold + Duration::from_secs(4)
+                                        && rtt_floor.is_some_and(|floor| {
+                                            rtt <= floor + Duration::from_millis(2)
+                                        })
                                 {
-                                    // After two ordinary confirmations, revisit known
-                                    // headroom in the same 5% steps. Allow at least
-                                    // one second and two round trips for each step.
-                                    Duration::from_secs(1).max(startup_feedback_wait(rtt))
+                                    // A lone loss, or known headroom after two ordinary
+                                    // confirmations: at least one second and two round
+                                    // trips for each step.
+                                    wifi::RETURN_SETTLE.max(startup_feedback_wait(rtt))
                                 } else {
                                     Duration::from_secs(2)
                                 },
                             });
-                            self.after_frame = last_sent;
+                            // A report about any step of a hurried start-up counts.
+                            if self.wifi.hurried.is_none() {
+                                self.after_frame = last_sent;
+                            }
+                            if self.known_pace() {
+                                self.wifi.hurried = Some(now);
+                            }
                         } else if let Some(post_loss) = &mut self.post_loss
                             && now.saturating_duration_since(clean) >= Duration::from_secs(60)
                         {
@@ -840,13 +944,25 @@ impl AdaptivePacing {
                         }
                     }
                 }
+                if wifi_pacing {
+                    let clean = *self.clean_since.get_or_insert(now);
+                    let confirmed = self
+                        .probe
+                        .as_ref()
+                        .map_or_else(|| self.current(), |probe| probe.stable);
+                    self.wifi.held(now, clean, confirmed, self.ceiling);
+                }
             }
         }
+        self.changed(old, reason.unwrap_or(PacingReason::RecoveryProbe))
+    }
+
+    /// The step from `old` to the present pace, if there was one.
+    fn changed(&mut self, old: u64, reason: PacingReason) -> Option<PacingStep> {
         let next = self.current();
         if next == old {
             return None;
         }
-        let reason = reason.unwrap_or(PacingReason::RecoveryProbe);
         let reason_changed = self.last_logged_reason != Some(reason);
         self.last_logged_reason = Some(reason);
         Some(PacingStep {
@@ -867,16 +983,22 @@ impl AdaptivePacing {
             "current_kbps": self.current() / 1000,
             "ceiling_kbps": self.ceiling / 1000,
             "wire_floor_kbps": self.floor / 1000,
-            "recovery_hold_seconds": self.recovery_hold.as_secs(),
+            "recovery_hold_seconds": self.recovery_hold.max(self.wifi.hold).as_secs(),
         })
     }
 }
 
+/// The least time between two looks at the counters, and the least a start-up step is watched.
+const STARTUP_WINDOW: Duration = Duration::from_millis(500);
+
+/// How long a report of a lost packet can take: a client may notice only with the next picture.
+fn feedback_delay(rtt: Duration) -> Duration {
+    rtt.saturating_mul(2)
+        .saturating_add(Duration::from_millis(100))
+}
+
 fn startup_feedback_wait(rtt: Duration) -> Duration {
-    Duration::from_millis(500).max(
-        rtt.saturating_mul(2)
-            .saturating_add(Duration::from_millis(100)),
-    )
+    STARTUP_WINDOW.max(feedback_delay(rtt))
 }
 
 #[cfg(test)]

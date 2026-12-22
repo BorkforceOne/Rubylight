@@ -7,9 +7,10 @@ usage: python tools/code_map.py find WORDS... [--in PATH] [--top N]
        python tools/code_map.py check [MAP ...]
 
 find   where to start reading: the files whose path, comments and names of
-       functions and types fit the words best, e.g. `find wake a sleeping PC`.
-       It takes four seconds and keeps no index. Given the titles of 60 past
-       changes, it named a file they changed among its first 8 for 42 of them.
+       functions and types fit the words best, e.g. `find wake a sleeping PC`,
+       and the two rows of the hand-written maps that fit best. It takes four
+       seconds and keeps no index. Given the titles of 400 past changes, it
+       named a file they changed for 272. --in PATH searches one folder only.
        `git grep` finds an exact name.
 index  one line per source file under PATH: lines, tests, and the
        first sentence of its header comment (`//!` in Rust, the class Javadoc,
@@ -23,8 +24,9 @@ hot    the files with the most `fix` commits, as fixes/commits: where bugs
 
 check  what the hand-written maps (docs/code-map.md, client/docs/code-map.md,
        docs/status.md) name that is gone: a file, or a `name` in a link's text
-       that its file no longer contains (the rules are on stale()). Exits 1 if
-       anything is.
+       that its file no longer contains (the rules are on stale()). A table row
+       of a code map may not grow past 750 characters. Exits 1 if anything is
+       wrong.
 
 `with` and `hot` read `git log` since --since (default: 6 months ago). The
 translations of one text count as one file. The maps hold what this tool
@@ -56,7 +58,12 @@ COMMENT = re.compile(r'(?m)^\s*(?://+!?|#|/?\*+)(.*)$')
 TEST_FILE = re.compile(r'(^|/)tests?(/|\.)|_tests?\.|Test\.(java|kt)$|(^|/)test_\w+\.py$')
 FILLERS = frozenset('a an and as at be by do does for from how in into is it its not of on or that the this to '
                     'what when where which with'.split())
-MAPS = ('docs/code-map.md', 'client/docs/code-map.md', 'docs/status.md')
+CODE_MAPS = ('docs/code-map.md', 'client/docs/code-map.md')
+MAPS = (*CODE_MAPS, 'docs/status.md')
+# A table row or list item of a map, and how long a table row may be: find prints whole rows, and what a file does
+# belongs into its own header, where find reads it.
+MAP_ROW = re.compile(r'\|(?!\s*:?-+)|\s*(?:-|\d+\.) ')
+LONGEST_ROW = 750
 AGENT_DOCS = ('AGENTS.md', 'client/AGENTS.md')
 SKILLS_DIR = '.agents/skills'
 # Files that are not indexed, and whose names a map may still cite.
@@ -260,15 +267,20 @@ def terms(path, text):
     return weights
 
 
-def find(query, paths=(), root=ROOT):
-    """(score, path) of our sources, best first: BM25 over terms(), with tests behind what they test."""
+def corpus(paths=(), root=ROOT):
+    """{path: terms()} of our sources under paths: what rank() searches."""
     files = {}
     for path in git('ls-files', '--cached', '--others', '--exclude-standard', '--', *paths, root=root).splitlines():
         if ours(path) and (root / path).is_file():
             files[path] = terms(path, (root / path).read_text(encoding='utf-8', errors='replace'))
-    spread = collections.Counter(word for weights in files.values() for word in weights)
-    asked = set(words(query)) & set(spread)
-    average = sum(map(sum, (w.values() for w in files.values()))) / max(len(files), 1)
+    return files
+
+
+def rank(query, files):
+    """(score, path) of a corpus, best first: BM25 over terms(), with tests behind what they test."""
+    asked = set(words(query))
+    spread = {word: sum(word in weights for weights in files.values()) for word in asked}
+    average = sum(sum(weights.values()) for weights in files.values()) / max(len(files), 1)
     ranked = []
     for path, weights in files.items():
         length = 0.4 + 0.6 * sum(weights.values()) / average
@@ -277,6 +289,21 @@ def find(query, paths=(), root=ROOT):
         if score:
             ranked.append((score * (0.6 if TEST_FILE.search(path) else 1), path))
     return sorted(ranked, key=lambda row: (-row[0], row[1]))
+
+
+def find(query, paths=(), root=ROOT):
+    """rank() of a question over our sources under paths."""
+    return rank(query, corpus(paths, root))
+
+
+def map_rows(query, root=ROOT):
+    """(place, row) of the maps' table rows and list items, the best answer to the question first."""
+    rows = {f'{name}:{number}': line.strip()
+            for name in CODE_MAPS if (root / name).is_file()
+            for number, line in enumerate((root / name).read_text(encoding='utf-8').splitlines(), 1)
+            if MAP_ROW.match(line)}
+    ranked = rank(query, {place: collections.Counter(words(row)) for place, row in rows.items()})
+    return [(place, rows[place]) for _, place in ranked]
 
 
 def folders(rows):
@@ -444,7 +471,11 @@ def check_doc(name, root=ROOT):
         return stale(text, root / 'client', root=root / 'client', extra_roots=(root,))
     if name.startswith(SKILLS_DIR + '/') and name.endswith('/SKILL.md'):
         return stale(text, path.parent, root=root)
-    return stale(text, path.parent)
+    long = [(number, line.split('|')[1].strip(), f'a row of {len(line)} characters, {LONGEST_ROW} at most: name where to '
+             'start and say the rest in the header of the files')
+            for number, line in enumerate(text.splitlines(), 1)
+            if name in CODE_MAPS and line.startswith('|') and len(line) > LONGEST_ROW]
+    return stale(text, path.parent) + long
 
 
 def log(since, paths, full=False, root=ROOT):
@@ -481,13 +512,13 @@ def main(argv=None):
     parser.add_argument('--dirs', action='store_true', help='index: one line per folder')
     parser.add_argument('--in', dest='inside', action='append', default=[], metavar='PATH', help='find: only under this path')
     parser.add_argument('--since', default='6 months ago', help='with, hot: how far back to read git log')
-    parser.add_argument('--top', type=int, help='find, with, hot: how many lines to print (8, else 30)')
+    parser.add_argument('--top', type=int, help='find, with, hot: how many lines to print (10, else 30)')
     parser.add_argument('--all', action='store_true', dest='include_deleted',
                         help='hot: include deleted or moved paths that no longer exist on disk')
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    top = args.top or (8 if args.command == 'find' else 30)
+    top = args.top or (10 if args.command == 'find' else 30)
     if args.command == 'find':
         if not words(' '.join(args.paths)):
             parser.error('find needs words that say what the code does')
@@ -495,6 +526,8 @@ def main(argv=None):
         rows = {row[0]: row for row in index(best)} if best else {}
         for path, lines, tests, text in (rows[path] for path in best):
             print(f'{path} ({lines} lines' + (f', {tests} tests' if tests else '') + ')' + (f'  -- {text}' if text else ''))
+        for place, row in [] if args.inside else map_rows(' '.join(args.paths))[:2]:
+            print(f'{place}: {row}')
         return 0 if best else 1
     paths = [relative(path) for path in args.paths]
     if args.command == 'check':

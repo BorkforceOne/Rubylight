@@ -29,7 +29,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::IsWindowEnabled,
             WindowsAndMessaging::{
-                GA_ROOTOWNER, GetAncestor, GetWindowThreadProcessId, IsWindowVisible,
+                GA_ROOTOWNER, GetAncestor, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
             },
         },
     },
@@ -53,6 +53,7 @@ struct WindowProbe {
     visible: bool,
     root_owner: usize,
     enabled: bool,
+    minimized: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,7 +102,11 @@ impl ApplicationScan {
             Ok(WindowDecision::Skip) => true,
             Ok(WindowDecision::Candidate) => {
                 if let Some(handles) = &mut self.collect {
-                    handles.push(window.handle);
+                    // There is nothing to show of a minimized window until it is restored,
+                    // and it must not hide the other ones.
+                    if !window.minimized {
+                        handles.push(window.handle);
+                    }
                     return true;
                 }
                 if self.candidate.is_some() {
@@ -132,7 +137,7 @@ impl ApplicationScan {
 }
 
 impl WorkerIdentity {
-    /// Pin each independently visible root of the exact approved process.
+    /// Pin each independently visible root of the exact approved process that isn't minimized.
     /// Two complete enumerations must agree, even if Z-order changed.
     pub fn application_windows(&self, process: &BoundProcess) -> Result<Vec<BoundWindow>> {
         self.require_supervised_child()?;
@@ -386,7 +391,7 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
         // Only query visibility and owner metadata for the chosen process.
         // SAFETY: IsWindowVisible takes a window handle by value.
         let visible = pid == scan.expected_pid && unsafe { IsWindowVisible(window) }.as_bool();
-        let (root, enabled) = if visible {
+        let (root, enabled, minimized) = if visible {
             // An owned dialog may be the only visible window. GA_ROOT alone
             // would treat it as a main window if its owner were hidden.
             // SAFETY: GetAncestor reads the owner chain without sending messages.
@@ -394,14 +399,16 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
             // SAFETY: IsWindowEnabled takes a window handle by value and only
             // reads its enabled state.
             let enabled = unsafe { IsWindowEnabled(window) }.as_bool();
+            // SAFETY: IsIconic takes a window handle by value and only reads its state.
+            let minimized = unsafe { IsIconic(window) }.as_bool();
             let root = if root.is_invalid() {
                 0
             } else {
                 root.0 as usize
             };
-            (root, enabled)
+            (root, enabled, minimized)
         } else {
-            (handle, true)
+            (handle, true, false)
         };
         scan.visit(WindowProbe {
             handle,
@@ -410,6 +417,7 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
             visible,
             root_owner: root,
             enabled,
+            minimized,
         })
     }));
     match outcome {
@@ -494,6 +502,7 @@ mod tests {
             visible: true,
             root_owner: handle,
             enabled: true,
+            minimized: false,
         }
     }
 
@@ -690,6 +699,21 @@ mod tests {
         for pid in [0, u32::MAX] {
             assert!(select(&[valid_probe(0x1000)], pid).is_err());
         }
+    }
+
+    #[test]
+    fn a_minimized_window_is_left_out_and_does_not_hide_the_others() {
+        let minimized = WindowProbe {
+            minimized: true,
+            ..valid_probe(0x1000)
+        };
+        let mut scan = ApplicationScan::new(PID);
+        scan.collect = Some(vec![]);
+        assert!(scan.visit(minimized));
+        assert!(scan.visit(valid_probe(0x1100)));
+        assert_eq!(scan.collect, Some(vec![0x1100]));
+        // Where exactly one window is asked for, it still counts as one.
+        assert!(select(&[minimized, valid_probe(0x1100)], PID).is_err());
     }
 
     #[test]

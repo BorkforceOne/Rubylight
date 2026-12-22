@@ -148,7 +148,7 @@ export const settings: Setting[] = [
     key: 'dd_config_revert_delay',
     label: 'Display restore delay',
     description: 'Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker.',
-    details: 'Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay. The longest is 30 days.',
+    details: "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back; using the PC's keyboard or mouse ends that. Custom values are in milliseconds and apply to both. Under Exclusive layout, physical monitors stay off meanwhile. The longest is 30 days.",
     category: 'display',
     group: 'After a stream',
     control: { kind: 'number', min: 0, step: 100, unit: 'ms', presets: [{ value: 0, label: 'Right away' }, { value: 1000, label: '1 second' }, { value: 3000, label: '3 seconds' }, { value: 10000, label: '10 seconds' }, { value: 30000, label: '30 seconds' }] },

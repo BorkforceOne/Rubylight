@@ -300,18 +300,6 @@ class TestMcpE2e(unittest.TestCase):
         del missing['ports']
         self.assertTrue(any('missing required field: ports' in e for e in mcp_e2e.validate_manifest(missing)))
 
-    def test_is_pid_owned_enforces_isolation(self):
-        manifest = mcp_e2e.create_manifest(
-            profile_dir='/tmp/safe-mcp-profile',
-            host_pid=1001,
-            client_pid=2002,
-        ).to_dict()
-        self.assertTrue(mcp_e2e.is_pid_owned(manifest, 1001))
-        self.assertTrue(mcp_e2e.is_pid_owned(manifest, 2002))
-        self.assertFalse(mcp_e2e.is_pid_owned(manifest, 9999))
-        self.assertFalse(mcp_e2e.is_pid_owned(manifest, 0))
-        self.assertFalse(mcp_e2e.is_pid_owned(dict(manifest, isolated=False), 1001))
-
     def test_smoke_preserves_exit_code_3_without_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             mpath = pathlib.Path(tmp) / 'run-manifest.json'

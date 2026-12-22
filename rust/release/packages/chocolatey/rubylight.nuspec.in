@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>rubylight</id>
+    <version>@VERSION@</version>
+    <packageSourceUrl>https://github.com/RamazanKara/Rubylight/tree/main/rust/release/packages/chocolatey</packageSourceUrl>
+    <owners>RamazanKara</owners>
+    <title>Rubylight</title>
+    <authors>RamazanKara</authors>
+    <projectUrl>https://github.com/RamazanKara/Rubylight</projectUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/RamazanKara/Rubylight@v@VERSION@/site/favicon.svg</iconUrl>
+    <copyright>2026 RamazanKara</copyright>
+    <licenseUrl>https://github.com/RamazanKara/Rubylight/blob/v@VERSION@/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/RamazanKara/Rubylight</projectSourceUrl>
+    <docsUrl>@DOCS@</docsUrl>
+    <bugTrackerUrl>https://github.com/RamazanKara/Rubylight/issues</bugTrackerUrl>
+    <tags>rubylight @TAGS@</tags>
+    <summary>@SUMMARY@</summary>
+    <description>@DESCRIPTION@
+
+#### Package parameters
+
+* `/SideBySide` keeps another streaming host (Sunshine, Apollo, Vibepollo) and installs alongside it.
+* `/ReplaceHost` uninstalls that host and imports its settings and paired devices. With such a host on the PC, the package installs nothing until one of these two is given.
+* `/NoGamepadDriver`, `/NoDisplayDriver` leave out that driver.
+* `/UsbAudio` installs usbip-win2 for USB audio and haptics.
+* `/WakeOnLan` turns on the wake settings of the wired network adapters.
+* `/InstallDir:C:\Folder` chooses the folder of a new installation.
+
+Example: `choco install rubylight --params "'/SideBySide /WakeOnLan'"`. Upgrades keep these choices.
+
+Uninstalling removes the service, the firewall rule and Rubylight's drivers and keeps the settings; `choco uninstall rubylight --params "'/FactoryReset'"` deletes them too. usbip-win2 stays, as other programs may use it.
+
+Rubylight can also update itself; `choco upgrade rubylight` then leaves the newer version alone.</description>
+    <releaseNotes>https://github.com/RamazanKara/Rubylight/releases/tag/v@VERSION@</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
