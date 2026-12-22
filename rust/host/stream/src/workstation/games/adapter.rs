@@ -18,7 +18,7 @@ use butterpollo_session::{
         desk::Reel,
         fit::Entry,
         pad::Port,
-        play::{Desk, Gate, Pads, Pass, Plays, Sound, Stage, Status, Want},
+        play::{Desk, Gate, Pads, Pass, Plays, Since, Sound, Stage, Status, Want},
         refusal::End,
     },
 };
@@ -37,6 +37,8 @@ const LOOK: Duration = Duration::from_millis(500);
 const PING: Duration = Duration::from_secs(10);
 /// The loop's longest nap. Sound is due every 5 ms.
 const NAP: Duration = Duration::from_millis(1);
+/// How long a question waits while the game is being looked after.
+const ANSWER: Duration = Duration::from_secs(1);
 
 /// What the desk needs of a launch beyond its device and app. All of it is
 /// the host's own knowledge.
@@ -70,6 +72,35 @@ pub struct Adapter<D, S, P> {
     port: Port,
     vet: Vet,
     kept: AtomicBool,
+    /// The start under way. Never held across a wait.
+    starting: Mutex<Option<Starting>>,
+    /// The device of the last start. Nobody else can have a game here.
+    player: Mutex<String>,
+}
+
+struct Starting {
+    /// The client, not only its device: a second screen counts for itself.
+    client: String,
+    /// Its device quit meanwhile, so nothing of the game may stay.
+    quit: bool,
+}
+
+/// Names the start under way until it is over.
+struct Named<'a, D: Screen + 'static, S: Sound + Send + 'static, P: Pads + Send + 'static>(
+    &'a Adapter<D, S, P>,
+);
+
+impl<D: Screen + 'static, S: Sound + Send + 'static, P: Pads + Send + 'static> Drop
+    for Named<'_, D, S, P>
+{
+    fn drop(&mut self) {
+        let start = self.0.starting().take();
+        if let Some(start) = start
+            && start.quit
+        {
+            self.0.plays().quit(device_uuid(&start.client));
+        }
+    }
 }
 
 /// Still paired as it was when it launched, and allowed to start apps.
@@ -130,7 +161,32 @@ where
             port,
             vet,
             kept: AtomicBool::new(false),
+            starting: Mutex::default(),
+            player: Mutex::default(),
         })
+    }
+
+    fn starting(&self) -> MutexGuard<'_, Option<Starting>> {
+        self.starting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn player(&self) -> MutexGuard<'_, String> {
+        self.player.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// For a question that must not wait for a start or an end.
+    fn answer(&self) -> Result<MutexGuard<'_, Plays<D, S, P>>, Refusal> {
+        let until = Instant::now() + ANSWER;
+        loop {
+            match self.plays.try_lock() {
+                Ok(plays) => return Ok(plays),
+                Err(TryLockError::Poisoned(plays)) => return Ok(plays.into_inner()),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(TryLockError::WouldBlock) => return Err(Refusal::Closing),
+            }
+        }
     }
 
     fn plays(&self) -> MutexGuard<'_, Plays<D, S, P>> {
@@ -270,7 +326,14 @@ where
     S: Sound + Send + 'static,
     P: Pads + Send + 'static,
 {
+    fn since(&self) -> Since {
+        self.gate.since()
+    }
+
     fn busy(&self) -> bool {
+        if self.starting().is_some() {
+            return true;
+        }
         match self.plays.try_lock() {
             Ok(plays) => plays.busy(),
             // A start or an end is under way.
@@ -281,8 +344,16 @@ where
 
     fn check(&self, h: &Shared, client: &Client, game: &Game) -> Result<(), Refusal> {
         entry(&Self::app(h, game.id())?)?;
-        self.plays().check(&Want {
-            device: device_uuid(&client.uuid).to_owned(),
+        let device = device_uuid(&client.uuid);
+        if let Some(start) = &*self.starting() {
+            return Err(if device_uuid(&start.client) == device {
+                Refusal::Closing
+            } else {
+                Refusal::OtherPlayer
+            });
+        }
+        self.answer()?.check(&Want {
+            device: device.to_owned(),
             app: game.id(),
         })
     }
@@ -293,7 +364,8 @@ where
         mut launch: Launch,
         game: Game,
         size: (u32, u32),
-        _resume: bool,
+        since: Since,
+        begun: &mut dyn FnMut(),
     ) -> Result<Launch> {
         // Nightjar alone sends parameters of ours. Moonlight takes neither
         // whole frames nor encrypted sound, and would only find out after
@@ -311,6 +383,27 @@ where
             app: game.id(),
         };
         launch.isolated = true;
+        {
+            let mut starting = self.starting();
+            if starting.is_some() {
+                bail!(Refusal::Closing);
+            }
+            *starting = Some(Starting {
+                client: launch.client.uuid.clone(),
+                quit: false,
+            });
+        }
+        let named = Named(self);
+        // Another launch names itself to `stop_launch` once this one lets go.
+        let stopped = h.launch_cancellation();
+        begun();
+        let client = launch.client.clone();
+        let stands = || {
+            since.holds()
+                && !stopped.as_ref().is_some_and(|stop| stop.requested())
+                && !h.stop.load(Ordering::Acquire)
+                && !h.work_access.disconnect_pending()
+        };
         let config = crate::stream::effective_config(h, &launch)?;
         let returning = {
             let plays = self.plays();
@@ -324,6 +417,11 @@ where
         // its worker can open the window again.
         let (canceled, ending) = {
             let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            // Under this lock: a newer launch of this device stops this one
+            // before it queues itself, and must not be replaced.
+            if !stands() {
+                bail!(Refusal::Cancelled);
+            }
             let canceled = sessions.supersede(&launch.client.uuid, launch.role);
             let ending: Vec<String> = sessions
                 .active
@@ -339,22 +437,40 @@ where
         }
         {
             let mut plays = self.plays();
+            plays.tick();
+            if returning && !plays.busy() {
+                // The game exited meanwhile, so this is a start like any other.
+                (self.vet)(&app, &exe)?;
+            }
+            if !plays.busy() {
+                (*self.player()).clone_from(&want.device);
+            }
             plays.desk().order(Order { exe, size, config });
-            plays.launch(want, &launch.id, &|| {
-                !h.launch_stopped() && permitted(h, &launch.client)
-            })?;
-            if !self.keep() {
+            let started = plays.begin(want, &launch.id, &|| stands() && permitted(h, &client));
+            // Also after a failure: somebody has to ask again until Windows
+            // confirms the sign-out.
+            if plays.busy() && !self.keep() {
                 plays.stop(End::HostStopping);
                 bail!(Refusal::Session);
             }
+            started.map_err(|refusal| {
+                if refusal == Refusal::NotAllowed && permitted(h, &client) {
+                    Refusal::Cancelled
+                } else {
+                    refusal
+                }
+            })?;
         }
         // Its client connects from now on.
         launch.created = Instant::now();
-        let queued = h
-            .sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .queue(launch.clone());
+        let queued = {
+            let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            if stands() {
+                sessions.queue(launch.clone())
+            } else {
+                Err(Refusal::Cancelled.into())
+            }
+        };
         match queued {
             Ok(canceled) => drop(canceled),
             Err(error) => {
@@ -362,6 +478,7 @@ where
                 return Err(error);
             }
         }
+        drop(named);
         tracing::info!(client = %launch.client.name, app = %app.name, returning, "background game ready in its own Windows session");
         Ok(launch)
     }
@@ -387,12 +504,31 @@ where
     }
 
     fn quit(&self, client: &str) -> bool {
-        self.plays().quit(device_uuid(client))
+        // A start can take long, so its own thread cleans up behind it.
+        if let Some(start) = &mut *self.starting() {
+            let mine = device_uuid(&start.client) == device_uuid(client);
+            if mine {
+                start.quit = true;
+                self.gate.stop();
+            }
+            return mine;
+        }
+        // Without waiting for somebody else's game to close.
+        let mine = *self.player() == device_uuid(client);
+        mine && self.plays().quit(device_uuid(client))
+    }
+
+    fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool {
+        let stopped = self.starting().as_ref().is_some_and(|s| may(&s.client));
+        if stopped {
+            self.gate.stop();
+        }
+        stopped
     }
 
     fn stop(&self, why: End) {
         // Delivery ends now, even if a start still holds the lock.
-        self.gate.shut();
+        self.gate.stop();
         self.plays().stop(why);
     }
 
@@ -401,7 +537,7 @@ where
     }
 
     fn interrupt(&self) {
-        self.gate.shut();
+        self.gate.stop();
     }
 }
 

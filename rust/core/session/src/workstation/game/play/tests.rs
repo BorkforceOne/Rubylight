@@ -49,6 +49,8 @@ struct Pc {
     allowed: bool,
     forge: Option<fn(Stage) -> Stage>,
     skip_seat: bool,
+    /// This many looks at the game fail, though its session is fine.
+    blind: u32,
 }
 
 type World = Rc<RefCell<Pc>>;
@@ -131,7 +133,11 @@ impl Desk for FakeDesk {
         pc.step(Did::Start)
     }
     fn game(&mut self, at: Stage) -> Game {
-        let pc = self.0.borrow();
+        let mut pc = self.0.borrow_mut();
+        if pc.blind > 0 {
+            pc.blind -= 1;
+            return Game::Lost;
+        }
         if !pc.worker_up || !pc.at(at) {
             Game::Lost
         } else if pc.game != Some(at.play) {
@@ -231,6 +237,7 @@ impl Test {
             allowed: true,
             forge: None,
             skip_seat: false,
+            blind: 0,
         }));
         let now = Arc::new(Mutex::new(Instant::now()));
         let clock = now.clone();
@@ -328,7 +335,7 @@ fn a_loss_or_a_cancelled_start_during_any_step_never_reaches_the_game() {
             &[Did::Look, Did::Sound, Did::Pad],
         ),
         (
-            |pc| pc.gate.as_ref().unwrap().shut(),
+            |pc| pc.gate.as_ref().unwrap().stop(),
             &[
                 Did::Open,
                 Did::Plug,
@@ -367,7 +374,7 @@ fn a_loss_while_the_game_starts_closes_it_again() {
         |pc| pc.worker += 1,
         |pc| pc.speakers += 1,
         |pc| pc.controllers += 1,
-        |pc| pc.gate.as_ref().unwrap().shut(),
+        |pc| pc.gate.as_ref().unwrap().stop(),
         |pc| pc.allowed = false,
     ];
     for loss in losses {
@@ -537,14 +544,51 @@ fn lost_sound_or_worker_closes_the_game_whether_or_not_somebody_plays() {
         test.plays.detach("one");
         loss(&mut test.pc.borrow_mut());
         test.plays.tick();
+        // Nobody watches: a lost worker gets one second look.
+        test.plays.tick();
         test.nothing_left();
     }
 }
 
 #[test]
+fn one_failed_look_does_not_close_the_game() {
+    let (mut test, pass) = Test::playing("one");
+    for _ in 0..3 {
+        test.pc.borrow_mut().blind = 1;
+        test.plays.tick();
+        assert_eq!(test.step(), Some(Step::Playing));
+        test.plays.tick();
+        assert!(pass.holds() && test.pc.borrow().game == Some(1));
+    }
+    test.pc.borrow_mut().blind = 2;
+    test.plays.tick();
+    test.plays.tick();
+    assert_eq!(test.plays.detach("one"), End::SessionLost);
+    test.nothing_left();
+}
+
+#[test]
+fn a_stop_before_the_start_counts_as_one_during_it() {
+    let mut test = Test::new();
+    let since = test.plays.gate().since();
+    // The device's old stream ends, which stops nothing.
+    test.plays.gate().shut();
+    assert!(since.holds());
+    test.plays.gate().stop();
+    let held = since.clone();
+    let start = test
+        .plays
+        .launch(want(TABLET, GAME), "one", &move || held.holds());
+    assert_eq!(start, Err(Refusal::NotAllowed));
+    assert!(!since.holds() && test.plays.gate().since().holds());
+    assert_eq!(test.pc.borrow().starts, []);
+    test.nothing_left();
+}
+
+#[test]
 fn an_emergency_stop_ends_delivery_at_once_and_keeps_the_game() {
     let (mut test, pass) = Test::playing("one");
-    test.plays.gate().shut();
+    test.plays.gate().stop();
     assert!(!pass.holds(), "without waiting for the state machine");
     assert_eq!(test.plays.detach("one"), End::Interrupted);
     assert_eq!(test.step(), Some(Step::Paused));
@@ -622,7 +666,7 @@ fn every_order_of_events_keeps_the_game_private() {
         ("sound changes", |t, _| t.pc.borrow_mut().speakers += 1),
         ("worker dies", |t, _| t.pc.borrow_mut().worker_up = false),
         ("game exits", |t, _| t.pc.borrow_mut().game = None),
-        ("emergency stop", |t, _| t.plays.gate().shut()),
+        ("emergency stop", |t, _| t.plays.gate().stop()),
         ("time passes", |t, _| t.pass_time(PAUSE)),
         ("sign-out hangs", |t, _| t.pc.borrow_mut().closes = false),
         ("sign-out works", |t, _| t.pc.borrow_mut().closes = true),

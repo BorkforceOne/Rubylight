@@ -37,6 +37,8 @@ pub struct Pc {
     pub open: Option<Refusal>,
     /// Runs once while the game starts, as another thread would.
     pub during: Option<Box<dyn FnOnce() + Send>>,
+    /// This many times Windows does not confirm the sign-out.
+    pub stuck: u32,
 }
 
 #[derive(Clone, Default)]
@@ -101,6 +103,10 @@ impl Desk for World {
     fn close(&mut self, _: u64) -> bool {
         let mut pc = self.pc();
         pc.running = false;
+        if pc.stuck > 0 {
+            pc.stuck -= 1;
+            return false;
+        }
         pc.closed += 1;
         true
     }
@@ -239,7 +245,7 @@ impl BackgroundGames for Pad {
         _: Launch,
         _: Game,
         _: (u32, u32),
-        _: bool,
+        _: &mut dyn FnMut(),
     ) -> anyhow::Result<Launch> {
         anyhow::bail!(mode::UNAVAILABLE)
     }

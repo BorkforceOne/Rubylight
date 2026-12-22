@@ -179,7 +179,7 @@ fn nothing_is_pressed_after_the_stream_ends() {
     let ends: [fn(&Gate, &mut Seat<World, World>); 3] = [
         |_, seat| seat.release(),
         |gate, seat| {
-            gate.shut();
+            gate.stop();
             seat.release();
         },
         |_, seat| seat.unplug(),
@@ -211,7 +211,7 @@ fn rumble_goes_only_to_the_stream_that_plays() {
     world.pc().rumble = Some(motors);
     assert_eq!(port.rumble("one"), Some((2, motors)));
     world.pc().rumble = Some(motors);
-    gate.shut();
+    gate.stop();
     assert_eq!(port.rumble("one"), None);
 }
 

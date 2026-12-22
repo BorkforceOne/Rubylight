@@ -18,7 +18,7 @@ use butterpollo_session::{
     workstation::game::{
         Game,
         pad::Port,
-        play::Status,
+        play::{Since, Status},
         refusal::{End, Refusal},
     },
 };
@@ -28,6 +28,8 @@ use std::sync::Arc;
 /// including for Continue here. Start owns its transport and cleanup and
 /// must recheck the paired device, approved game and private routes before
 /// publishing. The ordinary monitor, audio and input paths are never used.
+/// It calls `begun` once `quit`, `stop_start` and Work know about the start:
+/// a Windows session takes long to open, and other launches go on meanwhile.
 pub trait BackgroundGames: Send + Sync {
     fn check(&self, client: &Client, game: &Game) -> Result<(), &'static str>;
     fn start(
@@ -36,7 +38,7 @@ pub trait BackgroundGames: Send + Sync {
         launch: Launch,
         game: Game,
         size: (u32, u32),
-        resume: bool,
+        begun: &mut dyn FnMut(),
     ) -> anyhow::Result<Launch>;
     /// Carry the whole stream of a launch that `start` marked isolated.
     /// Returns once it is over. The host has no other way to serve it.
@@ -47,8 +49,14 @@ pub trait BackgroundGames: Send + Sync {
     fn port(&self) -> Option<Port> {
         None
     }
-    /// End `client`'s game. False if it has none here.
+    /// End `client`'s game. False if it has none here. May wait for Windows,
+    /// so never ask while holding a lock others need.
     fn quit(&self, _client: &str) -> bool {
+        false
+    }
+    /// Give up the start under way if `may` allows it for its client. Never
+    /// waits. False when no such start runs.
+    fn stop_start(&self, _may: &dyn Fn(&str) -> bool) -> bool {
         false
     }
     /// The PC's owner or the stopping host ends whatever runs. `why` is what
@@ -68,6 +76,9 @@ pub trait BackgroundGames: Send + Sync {
 pub trait PrivateGames: Send + Sync {
     /// Never waits: Work asks this while it holds its own locks.
     fn busy(&self) -> bool;
+    /// Taken before the checks of a start, which ends with the first stop
+    /// after it.
+    fn since(&self) -> Since;
     /// Whether this game could start now. Opens and changes nothing.
     fn check(&self, host: &Shared, client: &Client, game: &Game) -> Result<(), Refusal>;
     fn open(
@@ -76,11 +87,13 @@ pub trait PrivateGames: Send + Sync {
         launch: Launch,
         game: Game,
         size: (u32, u32),
-        resume: bool,
+        since: Since,
+        begun: &mut dyn FnMut(),
     ) -> anyhow::Result<Launch>;
     fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()>;
     fn port(&self) -> Port;
     fn quit(&self, client: &str) -> bool;
+    fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool;
     fn stop(&self, why: End);
     fn status(&self) -> Option<Status>;
     /// Stop delivery at once, from any thread and without waiting.
@@ -158,18 +171,27 @@ impl BackgroundGames for Registered {
         launch: Launch,
         game: Game,
         size: (u32, u32),
-        resume: bool,
+        begun: &mut dyn FnMut(),
     ) -> anyhow::Result<Launch> {
         use butterpollo_session::session::{Role, Transport};
         let runtime = h
             .work_runtime
             .get()
             .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?;
+        let games = runtime
+            .resources
+            .services
+            .games()
+            .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?;
+        let since = games.since();
         // Held for the whole start: Work and updates wait until it is done.
-        let _admission = runtime
-            .admission
-            .try_lock()
-            .map_err(|_| Refusal::WorkOpen)?;
+        let _admission = runtime.admission.try_lock().map_err(|_| {
+            if games.busy() {
+                Refusal::Closing
+            } else {
+                Refusal::WorkOpen
+            }
+        })?;
         let (_, fresh) = checked(h, &launch).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             fresh.id() == game.id()
@@ -184,12 +206,7 @@ impl BackgroundGames for Registered {
                 && size.1 > 0,
             mode::UNAVAILABLE
         );
-        runtime
-            .resources
-            .services
-            .games()
-            .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?
-            .open(h, launch, fresh, size, resume)
+        games.open(h, launch, fresh, size, since, begun)
     }
     fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()> {
         self.with(|_, games| games.stream(media, session))
@@ -200,6 +217,9 @@ impl BackgroundGames for Registered {
     }
     fn quit(&self, client: &str) -> bool {
         self.with(|_, games| games.quit(client)).unwrap_or(false)
+    }
+    fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool {
+        self.with(|_, games| games.stop_start(may)).unwrap_or(false)
     }
     fn stop(&self, why: End) {
         self.with(|_, games| games.stop(why));

@@ -138,10 +138,10 @@ pub fn quit_nucleus_stream(
     client: &str,
     disconnect: bool,
 ) -> Result<bool, butterpollo_session::session_state::Refusal> {
-    let _transition = h.transition()?;
     if quit_isolated_game(h, client, disconnect) {
         return Ok(true);
     }
+    let _transition = h.transition()?;
     let Some(ids) = quit_nucleus_player(h, client, disconnect, true) else {
         return Ok(false);
     };
@@ -162,7 +162,7 @@ pub enum StopStreams {
 /// The quit of a device whose game runs in a Windows session of its own, also after its stream
 /// ended: that game closes, or only its stream with `disconnect`, and nothing on the PC's desktop
 /// does. False when the device has no such game or means another stream or app of its own. The
-/// caller holds `launch_transition`.
+/// caller doesn't hold `launch_transition`: closing the session takes long, and others go on.
 fn quit_isolated_game(h: &Shared, client: &str, disconnect: bool) -> bool {
     let Some(games) = h.background_games.get() else {
         return false;
@@ -296,10 +296,10 @@ fn cancel_app(h: Shared, connection: Connection) -> Response {
     }
     // A Quit during the device's own launch stops that launch instead of waiting for it.
     h.stop_launch(|device| same_device(device, &client.uuid));
-    let _transition = h.launch_transition.lock().unwrap();
     if quit_isolated_game(&h, &client.uuid, false) {
         return xml(200, &[("cancel", "1".into())], None);
     }
+    let _transition = h.launch_transition.lock().unwrap();
     if quit_nucleus_player(&h, &client.uuid, false, true).is_some() {
         return xml(200, &[("cancel", "1".into())], None);
     }

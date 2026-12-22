@@ -127,32 +127,69 @@ pub trait Pads {
 
 /// Shuts delivery from any thread, without waiting for the state below.
 #[derive(Clone, Default)]
-pub struct Gate(Arc<AtomicU64>);
+pub struct Gate(Arc<Counts>);
+
+#[derive(Default)]
+struct Counts {
+    /// The number of the only valid pass.
+    pass: AtomicU64,
+    /// How often somebody outside ended what runs or starts.
+    stops: AtomicU64,
+}
 
 impl Gate {
     /// The only valid pass from now on. Every earlier one ends.
     pub(super) fn begin(&self) -> Pass {
         Pass {
             gate: self.0.clone(),
-            number: self.0.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
+            number: self.0.pass.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
         }
     }
 
-    pub fn shut(&self) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+    pub(super) fn shut(&self) {
+        self.0.pass.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// End what plays, and every start that already looked at [`Self::since`].
+    pub fn stop(&self) {
+        // First, so whoever begins a pass after this one ends sees the stop.
+        self.0.stops.fetch_add(1, Ordering::AcqRel);
+        self.shut();
+    }
+
+    /// Taken before a start checks anything. A pass alone says nothing about
+    /// a stop that came before it was made.
+    pub fn since(&self) -> Since {
+        Since {
+            gate: self.0.clone(),
+            stops: self.0.stops.load(Ordering::Acquire),
+        }
+    }
+}
+
+/// Holds until somebody stops the background games.
+#[derive(Clone)]
+pub struct Since {
+    gate: Arc<Counts>,
+    stops: u64,
+}
+
+impl Since {
+    pub fn holds(&self) -> bool {
+        self.gate.stops.load(Ordering::Acquire) == self.stops
     }
 }
 
 /// Permission to deliver one stream's picture, sound and input.
 #[derive(Clone)]
 pub struct Pass {
-    gate: Arc<AtomicU64>,
+    gate: Arc<Counts>,
     number: u64,
 }
 
 impl Pass {
     pub fn holds(&self) -> bool {
-        self.gate.load(Ordering::Acquire) == self.number
+        self.gate.pass.load(Ordering::Acquire) == self.number
     }
 }
 
@@ -188,6 +225,8 @@ struct Play {
     proof: Option<Proof>,
     /// Watched while nobody plays too: the game keeps making sound.
     sound: Lease,
+    /// The last look at the game failed.
+    unsure: bool,
 }
 
 enum State {
@@ -315,6 +354,17 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
         allowed: &dyn Fn() -> bool,
     ) -> Result<(), Refusal> {
         self.tick();
+        self.begin(want, launch, allowed)
+    }
+
+    /// [`Self::launch`] for a caller that just looked after the game itself,
+    /// and holds the same lock since.
+    pub fn begin(
+        &mut self,
+        want: Want,
+        launch: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<(), Refusal> {
         self.check(&want)?;
         if self.busy() {
             return self.go_on(launch, allowed);
@@ -331,6 +381,7 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
                     pass,
                     sound: proof.sound,
                     proof: Some(proof),
+                    unsure: false,
                 });
                 Ok(())
             }
@@ -514,10 +565,17 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
 
     /// What is broken, worst first.
     fn examine(&mut self, at: Stage, sound: Lease, proof: Option<Proof>) -> Option<End> {
-        match self.desk.game(at) {
-            Game::Exited => return Some(End::GameClosed),
-            Game::Lost => return Some(End::SessionLost),
-            Game::Running => {}
+        let game = self.desk.game(at);
+        if game == Game::Exited {
+            return Some(End::GameClosed);
+        }
+        // Closing the game loses what it has not saved, so one failed look
+        // is not enough. The proofs below still end it at once.
+        if let State::Open(play) = &mut self.state
+            && std::mem::replace(&mut play.unsure, game == Game::Lost)
+            && play.unsure
+        {
+            return Some(End::SessionLost);
         }
         if proof.is_some_and(|proof| !self.desk.current(proof.picture)) {
             return Some(End::SessionLost);

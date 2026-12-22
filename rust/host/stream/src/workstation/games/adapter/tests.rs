@@ -56,10 +56,21 @@ impl Test {
     }
 
     fn open(&self, launch: Launch) -> Result<Launch, Refusal> {
-        let game = Game::select(Mode::Workstation, &launch.client.uuid, launch.app_id).unwrap();
-        self.games
-            .open(&self.fixture.host, launch, game, (1280, 720), false)
-            .map_err(|error| *error.downcast_ref::<Refusal>().expect("a refusal"))
+        self.open_after(launch, || {})
+    }
+
+    /// `begun` runs once the start is known, before it does anything slow.
+    fn open_after(&self, launch: Launch, begun: impl FnOnce()) -> Result<Launch, Refusal> {
+        start(&self.games, &self.fixture.host, launch, begun)
+    }
+
+    /// Wait for the thread that looks after the game.
+    fn idle(&self) -> bool {
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.games.busy() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !self.games.busy()
     }
 
     fn pending(&self) -> usize {
@@ -96,6 +107,23 @@ impl Test {
             audio,
         }
     }
+}
+
+fn start(
+    games: &Games,
+    host: &Shared,
+    launch: Launch,
+    begun: impl FnOnce(),
+) -> Result<Launch, Refusal> {
+    let game = Game::select(Mode::Workstation, &launch.client.uuid, launch.app_id).unwrap();
+    let mut begun = Some(begun);
+    games
+        .open(host, launch, game, (1280, 720), games.since(), &mut || {
+            if let Some(begun) = begun.take() {
+                begun();
+            }
+        })
+        .map_err(|error| *error.downcast_ref::<Refusal>().expect("a refusal"))
 }
 
 struct Stream {
@@ -285,6 +313,136 @@ fn whatever_is_withdrawn_during_the_start_ends_it() {
     }));
     assert_eq!(test.open(test.launch()).err(), Some(Refusal::NotAllowed));
     assert_eq!((test.world.pc().started, test.pending()), (0, 0));
+    assert!(!test.games.busy());
+}
+
+#[test]
+fn a_disconnect_between_the_checks_and_the_start_is_not_lost() {
+    // A first start, and one of a device that returns to its paused game.
+    for returning in [false, true] {
+        let test = Test::new();
+        if returning {
+            let first = test.open(test.launch()).unwrap();
+            let stream = test.connect(&first);
+            stream.plays();
+            stream.session.stop();
+            stream.over(&test.fixture.host).unwrap();
+        }
+        let started = test.world.pc().started;
+        // The keys at the PC, pressed and dealt with before the slow part.
+        let refused = test.open_after(test.launch(), || test.games.interrupt());
+        assert_eq!(refused.err(), Some(Refusal::Cancelled));
+        assert_eq!((test.world.pc().started, test.pending()), (started, 0));
+        assert_eq!(test.games.busy(), returning, "a paused game stays");
+        test.open(test.launch()).unwrap();
+        test.games.stop(End::HostStopping);
+    }
+}
+
+#[test]
+fn an_unconfirmed_sign_out_is_asked_again_without_anybodys_help() {
+    let test = Test::new();
+    {
+        let mut pc = test.world.pc();
+        pc.open = Some(Refusal::Session);
+        pc.stuck = 2;
+    }
+    assert_eq!(test.open(test.launch()).err(), Some(Refusal::Session));
+    assert_eq!(test.games.status().map(|now| now.step), Some(Step::Closing));
+    assert_eq!(test.world.pc().closed, 0);
+    assert!(test.idle(), "nobody asked Windows again");
+    test.world.pc().open = None;
+    test.open(test.launch()).unwrap();
+    test.games.stop(End::HostStopping);
+}
+
+#[test]
+fn a_game_that_exits_while_its_device_returns_is_checked_like_a_new_one() {
+    let test = Test::new();
+    let first = test.open(test.launch()).unwrap();
+    let stream = test.connect(&first);
+    stream.plays();
+    // The old stream takes its time, and the game exits meanwhile. By then
+    // the library entry can't start any more.
+    let (host, world, session) = (
+        test.fixture.host.clone(),
+        test.world.clone(),
+        stream.session.clone(),
+    );
+    let leaving = std::thread::spawn(move || {
+        while !session.stopping() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        {
+            let mut pc = world.pc();
+            pc.running = false;
+            pc.vet = Some(Refusal::AlreadyOpen);
+        }
+        stream.over(&host)
+    });
+    assert_eq!(test.open(test.launch()).err(), Some(Refusal::AlreadyOpen));
+    leaving.join().unwrap().unwrap();
+    let pc = test.world.pc();
+    assert_eq!((pc.vetted, pc.opened, pc.started), (2, 1, 1));
+}
+
+#[test]
+fn a_start_is_ended_by_its_own_device_and_never_waited_for() {
+    type Ask = fn(&Games, &str) -> bool;
+    let quit: Ask = |games, client| games.quit(client);
+    let newer: Ask = |games, client| games.stop_start(&|starting| starting == client);
+    for ask in [quit, newer] {
+        let test = Test::new();
+        let games = Arc::downgrade(&test.games);
+        let client = test.client.uuid.clone();
+        test.world.pc().during = Some(Box::new(move || {
+            // Runs on the thread of the start, so any wait would hang here.
+            let games = games.upgrade().unwrap();
+            assert!(!ask(&games, "phone"));
+            assert!(ask(&games, &client));
+        }));
+        assert_eq!(test.open(test.launch()).err(), Some(Refusal::Cancelled));
+        assert_eq!((test.world.pc().started, test.pending()), (0, 0));
+        assert!(!test.games.busy() && !test.games.quit("phone"));
+    }
+    // A quit while its device comes back ends the paused game too.
+    let test = Test::new();
+    let first = test.open(test.launch()).unwrap();
+    let stream = test.connect(&first);
+    stream.plays();
+    stream.session.stop();
+    stream.over(&test.fixture.host).unwrap();
+    let refused = test.open_after(test.launch(), || {
+        assert!(test.games.quit(&test.client.uuid));
+    });
+    assert_eq!(refused.err(), Some(Refusal::Cancelled));
+    assert!(!test.games.busy() && !test.world.pc().running);
+}
+
+#[test]
+fn a_host_that_stops_during_a_start_leaves_nothing_open() {
+    let test = Test::new();
+    let (opening, opened) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    test.world.pc().during = Some(Box::new(move || {
+        opening.send(()).unwrap();
+        wait.recv().unwrap();
+    }));
+    let (games, host, launch) = (test.games.clone(), test.fixture.host.clone(), test.launch());
+    let starting = std::thread::spawn(move || start(&games, &host, launch, || {}));
+    opened.recv().unwrap();
+    test.fixture.host.stop.store(true, Ordering::Release);
+    let games = test.games.clone();
+    let stopping = std::thread::spawn(move || games.stop(End::HostStopping));
+    go.send(()).unwrap();
+    assert_eq!(starting.join().unwrap().err(), Some(Refusal::Cancelled));
+    stopping.join().unwrap();
+    let pc = test.world.pc();
+    assert_eq!((pc.started, pc.running, pc.pad), (0, false, None));
+    drop(pc);
+    assert!(!test.games.busy() && test.pending() == 0);
+    // Nor does one that comes later.
+    assert_eq!(test.open(test.launch()).err(), Some(Refusal::Cancelled));
     assert!(!test.games.busy());
 }
 

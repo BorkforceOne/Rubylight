@@ -1234,7 +1234,7 @@ mod tests {
                 _: Launch,
                 _: butterpollo_session::workstation::game::Game,
                 _: (u32, u32),
-                _: bool,
+                _: &mut dyn FnMut(),
             ) -> anyhow::Result<Launch> {
                 anyhow::bail!("not in this test")
             }

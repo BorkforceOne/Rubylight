@@ -27,7 +27,7 @@ use std::sync::{Arc, PoisonError, Weak, atomic::Ordering};
 /// and revocations take effect immediately.
 fn monitor_switch_allowed(s: &Session, client: &Client, config: &Config) -> bool {
     s.launch.role == Role::Stream
-        && s.launch.nucleus.is_none()
+        && !s.launch.runs_apart()
         && s.launch.guest().is_none()
         && s.monitor_switch_eligible.load(Ordering::Acquire)
         && client.allows(KEYBOARD_PERMISSION)
