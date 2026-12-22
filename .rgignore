@@ -4,6 +4,7 @@
 # Append-only performance logs and release history
 /rust/PERFORMANCE.md
 /rust/PERFORMANCE_WORK.md
+/rust/performance/
 /rust/RELEASE_NOTES.md
 
 # Generated config & schema sources

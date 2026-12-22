@@ -53,6 +53,7 @@ PAGES = sorted(
     + [
         "rust/PERFORMANCE.md",
         "rust/PERFORMANCE_WORK.md",
+        "rust/performance/2026-10.md",
         "rust/README.md",
         "rust/RELEASE_NOTES.md",
         "rust/THIRD_PARTY.md",

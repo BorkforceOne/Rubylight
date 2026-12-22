@@ -155,7 +155,7 @@ Every client receives the HDR state once per stream ([#11](https://github.com/Ra
 
 `AMF output range mismatch` or `AMF full-range output cannot be established` stops the encoder instead of letting it produce the wrong range. Reconnect with limited range or update the AMD driver. Optional input-range properties that older drivers reject are not fatal.
 
-For a report, include the log from stream startup, especially `stream configured`, `source_pixel`, `hdr`, `full_range` and any AMF range or HDR-metadata warnings; a timing-only excerpt cannot establish the negotiated colour path. Rubylight's HEVC and AV1 HDR path is checked down to reference pixels; see the [native HDR record](../rust/PERFORMANCE.md#final-native-virtual-hdr-pixels-excluding-physical-panel-calibration).
+For a report, include the log from stream startup, especially `stream configured`, `source_pixel`, `hdr`, `full_range` and any AMF range or HDR-metadata warnings; a timing-only excerpt cannot establish the negotiated colour path. Rubylight's HEVC and AV1 HDR path is checked down to reference pixels; see the [native HDR record](../rust/performance/2026-10.md#final-native-virtual-hdr-pixels-excluding-physical-panel-calibration).
 
 ## Rainbow bands or wrong colours on the virtual display with a Radeon GPU
 
@@ -262,7 +262,7 @@ Audio and video share the network path. On Wi-Fi, a video burst can fill the ada
    When keyframes themselves are lost on such a path, the picture freezes on every recovery. The host then paces the rest of the stream at twice the encoder bitrate and the stream card says so (**Slow down after video loss**, on by default). A fixed limit avoids the first frozen moments too. Clients that report a Wi-Fi or cellular route, such as Nightjar, are paced adaptively from the first frame (**Packet pacing** on Automatic).
 3. **Packet pacing** set to `always` is an alternative when the suitable rate is unknown. Choose Always instead of a fixed rate. It starts conservatively, then probes faster rates while video is active and control feedback is healthy; a confirmed loss during a probe restores the previous rate. Startup is slower, and probing can still lose packets. Automatic does not use it on a wired route, and a fixed rate replaces it. If loss continues, lower the client's bitrate too; pacing cannot create network capacity.
 
-Compare Moonlight's loss statistics and the host log before and after. `reference_invalidations` counts reference-loss feedback separately from `idr_requests`; neither counts lost packets. PyroWave has no inter-frame references, so its recovery feedback does not force another encode or increase FEC. A steadily rising request counter alone does not establish Wi-Fi loss. [Capture and video](configuration.md#capture-and-video) has the pacing details, and the [transport record](../rust/PERFORMANCE.md#october-7-pyrowave-recovery-feedback) the limits of the local tests.
+Compare Moonlight's loss statistics and the host log before and after. `reference_invalidations` counts reference-loss feedback separately from `idr_requests`; neither counts lost packets. PyroWave has no inter-frame references, so its recovery feedback does not force another encode or increase FEC. A steadily rising request counter alone does not establish Wi-Fi loss. [Capture and video](configuration.md#capture-and-video) has the pacing details, and the [transport record](../rust/performance/2026-10.md#october-7-pyrowave-recovery-feedback) the limits of the local tests.
 
 ## A controller or other input does nothing
 
