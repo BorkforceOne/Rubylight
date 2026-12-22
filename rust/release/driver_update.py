@@ -1,14 +1,15 @@
 """Proves the update from the published 8.0.1 with its drivers, on a GitHub runner.
 
-usage: driver_update.py update --candidate DIR --old rubylight-setup-8.0.1.exe
-       driver_update.py fresh --candidate DIR
+usage: driver_update.py update --candidate DIR --old rubylight-setup-8.0.1.exe [--signed]
+       driver_update.py fresh --candidate DIR [--signed]
        driver_update.py needed
 
 It installs drivers, certificates and an account, so it refuses to run anywhere but on a
 GitHub-hosted runner, which is thrown away afterwards. `--candidate` holds what the windows job
 of rust-windows.yml uploads: butterpollo-setup-<version>.exe, butterpollo-rust-release.zip and
-installed_driver_probe.exe. The candidate's drivers are unsigned; setup signs them on the PC, as
-it does for every unsigned build.
+installed_driver_probe.exe. Those drivers are unsigned; setup signs them on the PC, as it does for
+every unsigned build. With `--signed` it holds a release's setup and zip instead: their signatures
+must be valid, the drivers must keep the publisher 8.0.1's have, and nothing is signed on the PC.
 
 update: installs 8.0.1 quietly, saves settings, a pairing and a gamepad choice, then runs the
     candidate's setup as the host does for an update from the console (as SYSTEM, `--quiet
@@ -50,7 +51,10 @@ SETTINGS = {'gamepad': 'vhf_xbox', 'fec_percentage': '33', 'mouse_mode': 'virtua
 EXPECTED_HOST_LOG = (
     r'no graphics adapter yet',
 )
-EXPECTED_SETUP_LOG = ()
+EXPECTED_SETUP_LOG = (
+    # taskkill's own answer about a program that does not run.
+    r'^ERROR: The process "[^"]+" not found\.$',
+)
 # A push runs this when one of these changed since the last push that passed it.
 WATCHED = (
     'rust/setup/', 'rust/service/', 'rust/service.ps1', 'rust/drivers/', 'rust/windows/io/src/input.rs',
@@ -76,6 +80,21 @@ def inf_version(data):
     """The version in an INF's DriverVer line, whatever encoding stampinf left it in."""
     text = data.decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig', errors='replace')
     return re.search(r'(?im)^\s*DriverVer\s*=\s*[\d/]+\s*,\s*([\d.]+)', text).group(1)
+
+
+def locked_version(text):
+    """The version the host was built as, from the package's Cargo.lock."""
+    return re.search(r'(?m)^name = "butterpollo"\r?\nversion = "([^"]+)"', text).group(1)
+
+
+def driver_publishers(text):
+    """Who signed each installed Rubylight driver package, from `pnputil /enum-drivers`."""
+    found = {}
+    for block in re.split(r'\n\s*\n', text):
+        name = re.search(r'Original Name:\s*rubylight_v(gamepad|display)\.inf', block)
+        if name:
+            found.setdefault(name[1], set()).add(re.search(r'Signer Name:[ \t]*(.*)', block)[1].strip())
+    return found
 
 
 def setup_problems(text, expected=EXPECTED_SETUP_LOG):
@@ -144,8 +163,9 @@ class Report:
     @contextlib.contextmanager
     def step(self, name, needed=False):
         """Everything in it is one part of the run: an error there is one failed check, and the rest goes on
-        unless the step is `needed`."""
-        started, failed = time.monotonic(), sum(not row[1] for row in self.rows)
+        unless the step is `needed`; a warning in a log never stops the run."""
+        failures = lambda: sum(not passed and not name.endswith('log is clean') for name, passed, _ in self.rows)
+        started, failed = time.monotonic(), failures()
         print(f'::group::{name}', flush=True)
         try:
             yield
@@ -156,7 +176,7 @@ class Report:
             self.check(name, False, f'{type(error).__name__}: {error}'[:1500])
         finally:
             print(f'::endgroup::\n{name}: {time.monotonic() - started:.0f} s', flush=True)
-        if needed and sum(not row[1] for row in self.rows) > failed:
+        if needed and failures() > failed:
             raise Stop(name)
 
     def finish(self):
@@ -176,8 +196,12 @@ class Report:
 # Windows.
 
 def run(command, timeout=300, ok=(0,), **options):
-    done = subprocess.run(command, timeout=timeout, capture_output=True, text=True, encoding='utf-8',
-                          errors='replace', stdin=subprocess.DEVNULL, **options)
+    # Files, not pipes: a program left running, such as the host, keeps a pipe open and the caller waiting.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        done = subprocess.run(command, timeout=timeout, stdout=out, stderr=err, stdin=subprocess.DEVNULL, **options)
+        for name, file in (('stdout', out), ('stderr', err)):
+            file.seek(0)
+            setattr(done, name, file.read().decode('utf-8', 'replace').replace('\r\n', '\n'))
     if ok is not None and done.returncode not in ok:
         raise RuntimeError(f'{command} ended with {done.returncode}: {(done.stderr or done.stdout).strip()[-800:]}')
     return done
@@ -196,8 +220,11 @@ def as_system(command, timeout=600):
     folder = pathlib.Path(tempfile.mkdtemp(prefix='rubylight-system-', dir=r'C:\Windows\Temp'))
     code, script, task = folder / 'code.txt', folder / 'run.cmd', f'rubylight-test-{secrets.token_hex(4)}'
     # start /wait also waits for a program without a console, such as setup, and passes its exit code on.
-    script.write_text(f'@echo off\r\nstart "" /b /wait {subprocess.list2cmdline(map(str, command))}\r\n'
-                      f'echo %errorlevel%> "{code}.tmp"\r\nmove /y "{code}.tmp" "{code}" >nul\r\n', encoding='ascii')
+    # Every word is quoted: list2cmdline leaves an & bare, where cmd starts a new command.
+    line = ' '.join(f'"{word}"' for word in map(str, command))
+    script.write_text(f'@echo off\r\nstart "" /b /wait {line}\r\n'
+                      # The redirection comes first: "echo 0> file" would redirect handle 0 and write nothing.
+                      f'> "{code}.tmp" echo %errorlevel%\r\nmove /y "{code}.tmp" "{code}" >nul\r\n', encoding='ascii')
     run(['schtasks', '/create', '/f', '/tn', task, '/ru', 'SYSTEM', '/rl', 'HIGHEST', '/sc', 'once', '/st', '00:00',
          '/tr', f'cmd.exe /d /c "{script}"'])
     try:
@@ -249,6 +276,45 @@ def devices():
             raise RuntimeError(f'two {name} devices: {found}')
         result[name] = device
     return result
+
+
+def driver_signers(folder, label):
+    """Keeps who signed the drivers in use, and what setup's driver scripts recorded about it."""
+    text = powershell(r'''
+        foreach ($name in 'VirtualGamepad', 'VirtualDisplay') {
+            "== $name"
+            Get-ItemProperty "HKLM:\SOFTWARE\Rubylight\$name" -ErrorAction SilentlyContinue |
+                Format-List Installed, LocalSigner, PublisherAdded, Problem | Out-String }
+        Get-ChildItem Cert:\LocalMachine\TrustedPublisher, Cert:\LocalMachine\Root |
+            Where-Object { $_.Subject -match 'Rubylight|Kara' } | Format-List PSParentPath, Subject, Issuer, Thumbprint | Out-String''')
+    # pnputil, not Win32_PnPSignedDriver, which still names the old version after an update.
+    text += '\n\n'.join(block for block in run(['pnputil', '/enum-drivers']).stdout.split('\n\n') if 'rubylight_' in block)
+    (folder / f'signers-{label}.txt').write_text(text, encoding='utf-8')
+    print(re.sub(r'\n\s*\n+', '\n', text), flush=True)
+
+
+def publishers():
+    return driver_publishers(run(['pnputil', '/enum-drivers']).stdout)
+
+
+def signature_problems(files):
+    """The files Windows finds no valid signature on."""
+    listed = ', '.join(f"'{path}'" for path in files)
+    found = json.loads(powershell(f'''
+        ConvertTo-Json -Compress -InputObject @(foreach ($file in {listed}) {{
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            "$(Split-Path -Leaf $file): $($signature.Status) $($signature.SignerCertificate.Subject)" }})'''))
+    print('\n'.join(found), flush=True)
+    return [line for line in found if ': Valid ' not in line]
+
+
+def tree(folder):
+    """The files under a folder, with their SHA-256."""
+    return {str(path.relative_to(folder)): sha256(path) for path in folder.rglob('*') if path.is_file()}
+
+
+def differences(before, after):
+    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
 
 
 def host_version(port=HTTP):
@@ -314,12 +380,14 @@ def snapshot():
 
 class Console:
     """Signed in to the web console, as protocol.py does."""
-    def __init__(self, user, password):
+    def __init__(self, user, password, create=False):
         import requests, urllib3
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         self.session = requests.Session()
         self.session.verify, self.session.trust_env = False, False
         self.session.headers['X-CSRF-Token'] = self.get('/api/csrf-token')['csrf_token']
+        if create:
+            self.post('/api/password', {'newUsername': user, 'newPassword': password, 'confirmNewPassword': password})
         login = self.post('/api/auth/login', {'username': user, 'password': password})
         self.session.headers['X-CSRF-Token'] = login['csrf_token']
 
@@ -413,28 +481,36 @@ class Device:
 # What an installation must be.
 
 class Test:
-    def __init__(self, report, candidate):
-        self.report, self.check, self.step = report, report.check, report.step
-        [self.setup] = candidate.glob('butterpollo-setup-*.exe')
-        self.version = self.setup.stem.removeprefix('butterpollo-setup-')
-        with zipfile.ZipFile(candidate / 'butterpollo-rust-release.zip') as archive:
+    def __init__(self, report, candidate, signed=False):
+        self.report, self.check, self.step, self.signed = report, report.check, report.step, signed
+        [self.setup], [package] = candidate.glob('*setup-*.exe'), candidate.glob('*.zip')
+        with zipfile.ZipFile(package) as archive:
             archive.extractall(report.folder.parent / 'package')
         [self.package] = (report.folder.parent / 'package').iterdir()
+        # Not from the file's name: a pre-release's says -rc.N, its programs may not.
+        self.version = locked_version((self.package / 'licenses' / 'Cargo.lock').read_text(encoding='utf-8'))
         # Beside the package's DLLs, which it needs as the host does.
         self.probe = self.package / 'installed_driver_probe.exe'
-        shutil.copy2(candidate / 'installed_driver_probe.exe', self.probe)
+        if (candidate / self.probe.name).is_file():
+            shutil.copy2(candidate / self.probe.name, self.probe)
+        else:
+            self.probe = None
         self.driver_versions = {name: inf_version((self.package / inf).read_bytes()) for name, inf in INFS.items()}
         self.setup_logs = 0
 
     def run_setup(self, label, start, clean=True, ok=(0,)):
         """Runs setup through `start`, which returns its exit code, and reads the log it wrote."""
         folders = {pathlib.Path(tempfile.gettempdir()), pathlib.Path(r'C:\Windows\Temp'), pathlib.Path(r'C:\Windows\SystemTemp')}
-        logs = lambda: {path for folder in folders for path in folder.glob('butterpollo-setup-*.log')}
+        # A driver repair writes to the profile instead, over its last log.
+        repair = PROFILE / 'logs' / 'driver-repair.log'
+        logs = lambda: {(path, path.stat().st_mtime_ns) for path in
+                        [path for folder in folders for path in folder.glob('butterpollo-setup-*.log')]
+                        + [repair] * repair.is_file()}
         before, started = logs(), time.monotonic()
         code = start()
         took = time.monotonic() - started
         texts = []
-        for path in sorted(logs() - before):
+        for path, _ in sorted(logs() - before):
             self.setup_logs += 1
             texts.append(path.read_text(encoding='utf-8', errors='replace'))
             shutil.copy2(path, self.report.folder / f'setup-{self.setup_logs:02}-{re.sub(r"[^a-z0-9]+", "-", label.lower())}.log')
@@ -459,6 +535,9 @@ class Test:
 
     def input(self, label, *options):
         """Reads the input of all four virtual devices back, as another program."""
+        if not self.probe:
+            print(f'::warning::{label}: NOT TESTED, there is no installed_driver_probe.exe for it')
+            return
         # Without these two files Windows itself has no XInput for a HID controller.
         xinput = all(map(os.path.isfile, (r'C:\Windows\INF\xinputhid.inf', r'C:\Windows\System32\xinput1_4.dll')))
         if not xinput:
@@ -568,16 +647,26 @@ def update(test, old):
         check(f'{OLD_VERSION} answers', wait_until('8.0.1', host_version, 90) == OLD_VERSION, host_version())
         before = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
         check(f'both {OLD_VERSION} devices are started', all(d['status'] == 'OK' for d in before.values()), before.values())
+        driver_signers(test.report.folder, 'old')
+        old_publishers = publishers()
     with step('Settings, a pairing and a gamepad choice', needed=True):
-        run([str(INSTALL / 'butterpollo.exe'), '--creds', user, password], cwd=INSTALL)
-        console, device = Console(user, password), Device(test.report.folder.parent)
+        # Where --creds saves on an installation without a sunshine.conf: said here, not judged.
+        fresh = not (PROFILE / 'sunshine.conf').is_file()
+        said = run([str(INSTALL / 'butterpollo.exe'), '--creds', user, password], cwd=INSTALL).stdout.strip()
+        print(f'::notice::--creds on {OLD_VERSION}, no sunshine.conf {fresh}: {said}')
+        # The first account, as a person creates it in the browser.
+        console = Console(user, password, create=str(PROFILE).lower() not in said.lower())
+        device = Device(test.report.folder.parent)
         console.post('/api/config', SETTINGS)
         device.pair(console, 'Update test phone')
         [paired] = [c for c in console.devices().values() if c['name'] == 'Update test phone']
         console.post('/api/clients/update', {'uuid': paired['uuid'], 'perm': 0x071f1f00})
         paired = console.devices()[paired['uuid']]
         check('the paired device reads the app list', device.reads_apps())
-        apps = [app.get('name') for app in console.get('/api/apps')['apps']]
+        console.post('/api/apps', {'name': 'Update test app', 'cmd': r'C:\Windows\System32\notepad.exe', 'index': -1})
+        apps = [(app.get('name'), app.get('cmd')) for app in console.get('/api/apps')['apps']]
+        check('the app of its own is listed', 'Update test app' in dict(apps), apps)
+        identity = tree(PROFILE / 'credentials')
         config = console.get('/api/config')
         check(f'{OLD_VERSION} took the settings', all(str(config.get(k)) == v for k, v in SETTINGS.items()),
               {k: config.get(k) for k in SETTINGS})
@@ -594,6 +683,8 @@ def update(test, old):
         for name in DEVICES:
             old_version, new_version = before[name]['version'], after[name]['version']
             check(f'the {name} driver rose', version(new_version) > version(old_version), f'{old_version} to {new_version}')
+        if test.signed:
+            check("both drivers keep 8.0.1's publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
     with step('What 8.0.1 saved is kept'):
         console = Console(user, password)
         config = console.get('/api/config')
@@ -601,8 +692,39 @@ def update(test, old):
         kept = console.devices().get(paired['uuid'], {})
         check('the pairing and its permissions are kept', all(kept.get(k) == paired[k] for k in ('name', 'perm')), kept or 'gone')
         check('the paired device still reads the app list', device.reads_apps())
-        names = [app.get('name') for app in console.get('/api/apps')['apps']]
+        names = [(app.get('name'), app.get('cmd')) for app in console.get('/api/apps')['apps']]
         check('the apps are kept', names == apps, f'{apps} to {names}')
+        now = tree(PROFILE / 'credentials')
+        check("the host's own certificate and key are kept", {'cacert.pem', 'cakey.pem'} <= identity.keys()
+              and all(now.get(name) == identity[name] for name in ('cacert.pem', 'cakey.pem')), sorted(now))
+        driver_signers(test.report.folder, 'updated')
+    with step('A second run of setup changes nothing'):
+        state = lambda: (snapshot(), tree(INSTALL), devices(), config_files())
+        # What a person or the host saved. The rest of the profile is logs, caches and records of the run itself.
+        config_files = lambda: {name: digest for name, digest in tree(PROFILE).items()
+                                if name in ('sunshine.conf', 'apps.json') or name.startswith('credentials')}
+        first = state()
+        test.run_setup('Second run', lambda: as_system([test.setup, '--quiet', '--update', '--install-dir', INSTALL]))
+        host_answers(test, 'Second run')
+        both_devices_run(test, 'Second run')
+        second = state()
+        # An unsigned package is signed on the PC with a new certificate at each run, so for these builds the
+        # certificates and the package's own number may change. A release's drivers are signed already.
+        resigned = () if test.signed else ('certificates', 'packages')
+        kinds = {kind: [f'-{item}' for item in sorted(set(first[0][kind]) - set(second[0][kind]))]
+                 + [f'+{item}' for item in sorted(set(second[0][kind]) - set(first[0][kind]))] for kind in first[0]}
+        for kind in resigned:
+            print(f'::notice::second run, {kind}: {kinds[kind] or "unchanged"}')
+            check(f'the second run leaves as many {kind}', len(first[0][kind]) == len(second[0][kind]), kinds[kind])
+        other = {kind: items for kind, items in kinds.items() if items and kind not in resigned}
+        check('the second run changes nothing else on the PC', not other, other)
+        check('the second run leaves the program files', first[1] == second[1], differences(first[1], second[1]))
+        check('the second run leaves the devices', first[2] == second[2], f'{first[2]} to {second[2]}')
+        check('the second run leaves settings, apps and certificates', first[3] == second[3], differences(first[3], second[3]))
+        again = Console(user, password)
+        check('the second run leaves the pairing', again.devices().get(paired['uuid'], {}).get('perm') == paired['perm']
+              and device.reads_apps())
+        driver_signers(test.report.folder, 'second')
     with step('Input arrives'):
         test.input('After the update')
     with step('The gamepad device restarts while in use'):
@@ -688,6 +810,8 @@ def fresh(test):
             [str(test.setup), '--uninstall', '--quiet', '--factory-reset', '--remove-drivers'], 420, ok=None).returncode)
         wait_until('the program folder to go', lambda: not INSTALL.exists(), 60)
         left = leftovers(before, snapshot())
+        for key in (item.split(': ', 1)[1] for item in left if item.startswith('registry: ')):
+            print(f'what {key} holds:', run(['reg', 'query', key, '/s'], ok=None).stdout.split() or 'nothing, it is empty')
         check('nothing is left of the installation', not left, left)
 
 
@@ -744,6 +868,7 @@ def main():
     parser.add_argument('what', choices=['update', 'fresh', 'needed'])
     parser.add_argument('--candidate', type=pathlib.Path)
     parser.add_argument('--old', type=pathlib.Path)
+    parser.add_argument('--signed', action='store_true')
     args = parser.parse_args()
     # A runner's pipe is not UTF-8, and a driver's or Windows' text must not end the run.
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -763,8 +888,12 @@ def main():
     try:
         with report.step('This runner', needed=True):
             print(run(['cmd', '/c', 'ver']).stdout, run(['query', 'session'], ok=None).stdout)
-            test = Test(report, args.candidate.resolve())
-            print(f'candidate {test.version}, drivers {test.driver_versions}')
+            test = Test(report, args.candidate.resolve(), args.signed)
+            print(f'candidate {test.version} in {test.setup.name}, drivers {test.driver_versions}')
+            if args.signed:
+                catalogs = [(test.package / inf).with_suffix('.cat') for inf in INFS.values()]
+                unsigned = signature_problems([test.setup, *catalogs])
+                report.check('setup and both drivers of this release are signed', not unsigned, unsigned)
         update(test, args.old.resolve()) if args.what == 'update' else fresh(test)
     except Stop as stopped:
         report.check(f'the rest of the run after "{stopped}"', False, 'not run')
