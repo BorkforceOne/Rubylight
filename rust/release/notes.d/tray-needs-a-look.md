@@ -1,0 +1,1 @@
+- **The tray says when something needs a look.** With a blocked firewall, a failed automatic update or another problem the console warns about, its icon and first menu line no longer say "Ready": they name the problem, and one click opens the page that helps. Dismissing the warning in the console clears it here too.
