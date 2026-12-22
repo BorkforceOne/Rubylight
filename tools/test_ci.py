@@ -6,6 +6,19 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ci  # noqa: E402
 
+CACHE_KEYS = '.github/actions/setup-windows-rust/cache_keys.py'
+
+
+def cache_key(kind, cwd, env):
+    """The step output a workflow gets from cache_keys.py, run in cwd."""
+    with tempfile.TemporaryDirectory() as td:
+        output = pathlib.Path(td) / 'output'
+        subprocess.run([sys.executable, str(ci.ROOT / CACHE_KEYS), kind], cwd=cwd,
+                       env={**env, 'GITHUB_OUTPUT': str(output)}, capture_output=True, text=True, check=True)
+        match = re.fullmatch(r'key=([0-9a-f]{16})\n', output.read_text(encoding='utf-8'))
+    assert match, f'{kind}: no 16-digit key'
+    return match[1]
+
 
 class Filters(unittest.TestCase):
     def test_glob_syntax_matches_githubs(self):
@@ -44,7 +57,6 @@ class Filters(unittest.TestCase):
 
     def test_rust_windows_and_macos_cache_keys_stay_aligned(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        key_exprs = []
         for job_name in ('test', 'lint', 'windows'):
             job = rw['jobs'][job_name]
             self.assertIn('-fuse-ld=lld', job['env']['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'], job_name)
@@ -56,9 +68,7 @@ class Filters(unittest.TestCase):
             self.assertNotIn('restore-keys', rc_with, job_name)
             self.assertNotIn("hashFiles('Cargo.toml')", rc_with['key'], job_name)
             self.assertIn('steps.rust-cache-key.outputs.key', rc_with['key'], job_name)
-            m = re.search(r'python -c "([^"]+)"', key_step['run'])
-            self.assertIsNotNone(m, f'{job_name}: missing python -c snippet in rust-cache-key')
-            key_exprs.append(m.group(1))
+            self.assertEqual(key_step['run'], f'python {CACHE_KEYS} rust', job_name)
             sh_key_idx, sh_key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
             sh_idx, sh_restore = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
             self.assertLess(sh_key_idx, sh_idx, job_name)
@@ -69,9 +79,6 @@ class Filters(unittest.TestCase):
                 self.assertIn("SIGNPATH_ENABLED != 'true'", rc_step['if'])
                 self.assertIn("SIGNPATH_ENABLED != 'true'", sh_key_step['if'])
                 self.assertIn("SIGNPATH_ENABLED != 'true'", sh_restore['if'])
-        # All three jobs compute the exact same normalized digest.
-        self.assertEqual(len(set(key_exprs)), 1)
-        expr = key_exprs[0]
         with tempfile.TemporaryDirectory() as td:
             tmp = pathlib.Path(td)
             cargo_text = (ci.ROOT / 'Cargo.toml').read_text(encoding='utf-8')
@@ -80,10 +87,7 @@ class Filters(unittest.TestCase):
             (tmp / 'rust-toolchain.toml').write_text(toolchain_text, encoding='utf-8')
 
             def run_key():
-                out = subprocess.run([sys.executable, '-c', expr], cwd=tmp, capture_output=True, text=True, check=True)
-                digest = out.stdout.strip()
-                self.assertRegex(digest, r'^[0-9a-f]{16}$')
-                return digest
+                return cache_key('rust', tmp, os.environ)
 
             base = run_key()
             # Version bumps (bump.py) must not invalidate the Swatinem/rust-cache restore prefix.
@@ -337,23 +341,16 @@ class Filters(unittest.TestCase):
 
     def test_rust_windows_shader_cache_key_tracks_d3dcompiler_metadata(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        exprs = []
         for job_name in ('test', 'lint', 'windows'):
             steps = rw['jobs'][job_name]['steps']
             key_idx, key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
             restore_idx, restore_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
             self.assertLess(key_idx, restore_idx, job_name)
             self.assertEqual(restore_step['with']['key'], 'rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}', job_name)
-            m = re.search(r'python -c "([^"]+)"', key_step['run'])
-            self.assertIsNotNone(m, f'{job_name}: missing python -c snippet in shader-cache-key')
-            exprs.append(m.group(1))
+            self.assertEqual(key_step['run'], f'python {CACHE_KEYS} shaders', job_name)
             if job_name == 'windows':
                 self.assertEqual(key_step['if'], "env.SIGNPATH_ENABLED != 'true'")
                 self.assertEqual(restore_step['if'], "env.SIGNPATH_ENABLED != 'true'")
-        self.assertEqual(len(set(exprs)), 1)
-        expr = exprs[0]
-        self.assertIn(r'C:\Windows', expr)
-        self.assertIn('d3dcompiler_47.dll', expr)
         with tempfile.TemporaryDirectory() as td:
             tmp = pathlib.Path(td)
             files = (
@@ -376,11 +373,7 @@ class Filters(unittest.TestCase):
                 env = {k: v for k, v in os.environ.items() if k.lower() != 'systemroot'}
                 if system_root is not None:
                     env['SystemRoot'] = str(system_root)
-                out = subprocess.run([sys.executable, '-c', expr], cwd=tmp, env=env,
-                                     capture_output=True, text=True, check=True)
-                digest = out.stdout.strip()
-                self.assertRegex(digest, r'^[0-9a-f]{16}$')
-                return digest
+                return cache_key('shaders', tmp, env)
 
             base = run_key(sysroot)
             for rel in files:
