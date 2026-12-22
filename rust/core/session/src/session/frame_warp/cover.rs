@@ -14,13 +14,15 @@ use super::{FrameWarpState, lock};
 /// Messages kept for the control loop; older ones go (each repeats the moves before it).
 const OUTBOX: usize = 8;
 
+/// The stream's picture, and where the capture sits in it.
+type Picture = ((u16, u16), (u16, u16, u16, u16));
+
 #[derive(Default)]
 pub(super) struct Cover {
     /// Mirrors the last request.
     on: AtomicBool,
     host: Mutex<CoverHost>,
-    /// The stream's picture, and where the capture sits in it.
-    picture: Mutex<((u16, u16), (u16, u16, u16, u16))>,
+    picture: Mutex<Picture>,
     outbox: Mutex<VecDeque<Vec<u8>>>,
 }
 
