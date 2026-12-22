@@ -417,7 +417,7 @@ itself, HDR decode inside a browser), it is hardened and fake-tested.
   - The existing suites pass with no edits to their expectations.
   - With the setting off, a test asserts that no WebRTC socket is open.
   - `git diff main -- rust/host/src/video_send* rust/core/src/packet*` stays empty.
-- **Harness** (`rust/tests/webrtc_e2e.cjs`, Playwright like `console_browser.cjs`, our own code):
+- **Harness** (`rust/tests/webrtc_e2e.cjs`, Playwright, our own code):
   - Setup:
     - Fetch the browser client at its pin into `rust/tests/fixtures/webrtc-web`.
     - Serve it with its own `npm start`.

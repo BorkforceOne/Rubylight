@@ -1,4 +1,4 @@
-// Uses the same optional Playwright runtime as tests/console_browser.cjs, with no host process.
+// Uses the optional Playwright runtime (PLAYWRIGHT_MODULE), with no host process.
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
 const { startViteServer, warmUp } = require('./browser-warmup.cjs');
