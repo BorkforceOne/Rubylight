@@ -594,19 +594,18 @@ impl Device {
 /// The controller as XInput sees it: pressed and released again on one index.
 fn check_xinput(probe: &mut Probe) -> Result<()> {
     let xinput = XInput::open().context("xinput1_4.dll")?;
-    let mut waiting = |down: bool| -> Result<()> {
+    let mut waiting = |down: bool, on: Option<u32>| -> Result<u32> {
         let buttons = if down { BUTTON_A } else { 0 };
         probe.send(&pad(buttons))?;
         let end = Instant::now() + PLUG;
         loop {
             probe.injector.refresh()?;
             let seen = xinput.buttons()?;
-            if seen
-                .iter()
-                .any(|(_, now)| u32::from(*now) & BUTTON_A == buttons)
-            {
+            if let Some((index, _)) = seen.iter().find(|(index, now)| {
+                on.is_none_or(|on| on == *index) && u32::from(*now) & BUTTON_A == buttons
+            }) {
                 println!("XInput: button down {down}, controllers {seen:?}");
-                return Ok(());
+                return Ok(*index);
             }
             ensure!(
                 Instant::now() < end,
@@ -615,8 +614,10 @@ fn check_xinput(probe: &mut Probe) -> Result<()> {
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    waiting(true)?;
-    waiting(false)
+    // Released on the index it was pressed on: another controller's button is up all the time.
+    let index = waiting(true, None)?;
+    waiting(false, Some(index))?;
+    Ok(())
 }
 
 /// The driver's process ends while all four devices are in use.
@@ -666,6 +667,9 @@ fn check_restart(probe: &mut Probe, before: Source) -> Result<()> {
                     }
                     back.entry(name).or_insert(at);
                 }
+                // A device that went while its event was read has no name any more. That is no
+                // fallback to injected input, and nothing was lost.
+                Some(Source::Other) => {}
                 Some(_) => {
                     if injected.insert(name) {
                         println!("{name}: injected {at} ms after the driver's process ended");
