@@ -69,7 +69,7 @@ code and socket settings. It adds no native dependency and builds on both toolch
 What str0m needs from us:
 
 - Clear the default codecs and set fixed payload types.
-- Offer NACK with RTX for video; disable transport-cc and REMB in the offer.
+- Offer NACK with RTX for video; disable REMB in the offer. (Transport-cc was off at first too; it is on since bitrate adaptation uses it, `rust/host/webrtc/src/bwe.rs`.)
 - Add the playout-delay extension `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` to the
   extension map.
 - Set the H.265 fmtp ourselves. str0m defaults to `profile-id=1;level-id=180`.
@@ -392,7 +392,7 @@ itself, HDR decode inside a browser), it is hardened and fake-tested.
     scaling, and the held-input tracker releases everything on close.
 - **Unit (host, str0m).**
   - The offer has one codec at a fixed PT and exactly one correct `imageattr`.
-  - The offer has the playout-delay extension and RTX for video, and no transport-cc or REMB.
+  - The offer has the playout-delay extension and RTX for video, and no REMB. Transport-cc came later, for bitrate adaptation.
   - The H.265 fmtp level matches the mode, for Main and Main10.
   - The AV1 fmtp matches the mode, and HDR offers carry the colour-space extension, which is never
     sent.

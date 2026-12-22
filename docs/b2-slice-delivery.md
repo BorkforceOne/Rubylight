@@ -96,7 +96,7 @@ for the rest of the session. Loud, never a silently broken stream. Unit test it 
   `recovery_progress` in `transport.rs` are untouched. A started frame cannot be skipped by `skip_pending`; if the
   stream abandons it (shutdown, encoder reset), later units of that frame are dropped and its frame index stays
   consumed, as `abandoning_conventional_blocks_keeps_frame_and_nonce_progress` already requires.
-- LTR: references are per frame, unchanged. The hardware runs check that `h264_reference_recovery` still sees one picture.
+- LTR: references are per frame, unchanged. That `h264_reference_recovery` still sees one picture was to be checked on hardware; no such check is recorded.
 - Intra refresh: off in v1 when slice delivery is on (refresh stripes and slices interact); revisit with data.
 - A8 (`rust/core/src/performance.rs`, `docs/timing-record.md`): `Claim::sent(encoded, packetized, first_sent,
   last_sent)` gets `encoded` = poll time of the last unit, `first_sent` = first packet of block 0, so `first_sent`
@@ -150,8 +150,8 @@ Tests (every one fails on today's code or guards a fallback):
   boundaries match; carry across blocks keeps every non-EOF packet full size; per-block `dataShards`/`pct` and fixed
   block count on every packet; hold-back with a tiny frame; cap rule at a 500 Mbps-sized cap; FEC recovery per block
   using the existing gf helpers; overflow returns an error and keeps frame/nonce progress.
-- Decode check: a test reassembles streamed packets with the same rules as `RtpVideoQueue.c` and compares bytes;
-  The hardware runs use the real C receiver and stock Moonlight.
+- Decode check: a test reassembles streamed packets with the same rules as `RtpVideoQueue.c` and compares bytes.
+  The October 23 hardware runs used the real C receiver, not stock Moonlight on a phone.
 - `amf.rs`: unit sequencing with a fake output (slice, slice, last), concatenation for ineligible frames.
 - `stream_policy.rs`: incremental `SendLoss` matches whole-frame `SendLoss` on the same layout.
 - `video_send.rs`: a streamed frame is not skipped by a newer pending frame.
