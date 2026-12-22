@@ -54,8 +54,8 @@
       return { text: `Some games could not be read${mine.length ? `; ${added} of ${mine.length} in your library` : ''}`, tone: 'warn' };
     }
     if (mine.length === 0) return { text: 'No games installed', tone: 'muted' };
-    const word = mine.length === 1 ? 'game' : 'games';
-    return { text: added === mine.length ? `${mine.length} ${word}, all in your library` : `${added} of ${mine.length} ${word} in your library`, tone: 'ok' };
+    const all = `${mine.length} ${mine.length === 1 ? 'game' : 'games'}, all in your library`;
+    return { text: added === mine.length ? all : `${added} of ${mine.length} ${mine.length === 1 ? 'game' : 'games'} in your library`, tone: 'ok' };
   }
 </script>
 
@@ -481,6 +481,16 @@
     gap: 2px;
     min-width: 0;
     line-height: var(--leading-snug);
+  }
+  /* Longer languages: the button goes under the words instead of squeezing them. */
+  :global(:root:not(:lang(en))) .source:has(> :global(.button)) {
+    flex-wrap: wrap;
+  }
+  :global(:root:not(:lang(en))) .source:has(> :global(.button)) .text {
+    flex-basis: 9rem;
+  }
+  :global(:root:not(:lang(en))) .source > :global(.button) {
+    margin-inline-start: auto;
   }
   .text strong {
     font-weight: var(--weight-semibold);

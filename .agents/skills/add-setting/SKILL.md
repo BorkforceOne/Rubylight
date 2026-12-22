@@ -7,6 +7,8 @@ description: Add, change, migrate or retire host or Nightjar settings.
 
 Prefer measured defaults, merge related switches and hide irrelevant ones. Explain benefit, cost and when to change in two short sentences, stream-breaking warnings first. No “Experimental”. Edit catalogs and regenerate outputs. Migrate or clear stored values and never reuse retired keys.
 
+Give a setting people know by another name `search = ["…"]`: at most six plain lower-case words, none on more than four settings. The questions every app answers are in `client/protocol/policy/search-questions.json`.
+
 ## Host
 
 1. `python3 tools/scaffold.py setting <key> --type bool --default true --group "…" --label "…" --description "…" --dry-run` prints a template. Set `--extension`, `--settings-30`, `--override-allowed` or `--restart` as applicable.
@@ -22,4 +24,4 @@ Prefer measured defaults, merge related switches and hide irrelevant ones. Expla
 
 ## Both
 
-Preview `python3 tools/i18n.py apply <spec.json> --dry-run`, then apply across all affected locales including TV overrides and desktop JSONL. Run `python3 tools/i18n.py check`, verify generators with `--check` and run the applicable build tiers.
+Preview `python3 tools/i18n.py apply <spec.json> --dry-run`, then apply across all affected locales including TV overrides and desktop JSONL. Run `python3 tools/i18n.py check`, verify generators with `--check` and run the applicable build tiers. The web console finds its English texts by itself; its translations are in [rust/web/i18n/](../../../rust/web/i18n/README.md).

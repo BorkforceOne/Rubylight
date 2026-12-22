@@ -28,7 +28,7 @@ use butterpollo_session::{
     catalog,
     webrtc::{
         auth::PAIRING_LIFETIME,
-        capabilities::{EncoderProbe, FrameRateOffer, HostCapabilities},
+        capabilities::{Access, EncoderProbe, FrameRateOffer, HostCapabilities},
         protocol::{AppEntry, ServerMessage},
     },
 };
@@ -587,12 +587,16 @@ pub(super) fn frame_rate_offer(config: &butterpollo_config::config::Config) -> F
     }
 }
 
-/// The `capabilities` message, and the probe and offer it was built from.
-fn capabilities(h: &Host) -> (ServerMessage, (EncoderProbe, FrameRateOffer)) {
+/// What a `capabilities` message is built from.
+type Offered = (EncoderProbe, FrameRateOffer, Option<Access>);
+
+/// The `capabilities` message for a device that may do `access`, and what it was built from.
+fn capabilities(h: &Host, access: Option<Access>) -> (ServerMessage, Offered) {
     let probe = host_probe(h);
     let offer = frame_rate_offer(&h.config.read().unwrap());
-    let body = HostCapabilities::new(probe, offer.clone()).capabilities();
-    (ServerMessage::Capabilities(body), (probe, offer))
+    let mut body = HostCapabilities::new(probe, offer.clone()).capabilities();
+    body.extensions.access = access;
+    (ServerMessage::Capabilities(body), (probe, offer, access))
 }
 
 /// The configured apps, `id` being the GameStream application ID.

@@ -1,12 +1,13 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { texts } from './i18n/plugin.mjs';
 
 // `npm run dev` proxies the API to a running host. The host only accepts
 // writes from its own origin, so the proxy presents that origin.
 const host = process.env.BUTTERPOLLO_HOST ?? 'https://localhost:47990';
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [texts(), svelte()],
   build: {
     outDir: 'dist',
     assetsDir: 'assets',

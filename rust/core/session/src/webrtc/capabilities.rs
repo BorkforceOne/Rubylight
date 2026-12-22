@@ -292,6 +292,16 @@ pub struct InputExtension {
     pub mouse: bool,
 }
 
+/// What the device may do on this host, for its page to say and to leave out controls that would do
+/// nothing. It grants nothing: the host checks every request and every input itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Access {
+    pub launch: bool,
+    pub keyboard: bool,
+    pub mouse: bool,
+    pub controllers: bool,
+}
+
 /// The rates one codec takes at one mode. `videoModes` lists only the rates every codec
 /// of a mode takes; this lists each codec's own, which `validate` accepts as well.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +320,9 @@ pub struct Extensions {
     pub audio_channels: Vec<u32>,
     pub input: InputExtension,
     pub codec_frame_rates: Vec<CodecFrameRates>,
+    /// The device's own, which only its connection knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
 }
 
 impl Extensions {
@@ -323,6 +336,7 @@ impl Extensions {
                 mouse: true,
             },
             codec_frame_rates,
+            access: None,
         }
     }
 }

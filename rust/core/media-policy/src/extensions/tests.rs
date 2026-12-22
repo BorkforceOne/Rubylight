@@ -45,6 +45,8 @@ const ALL_ON: Offered = Offered {
     hdr_calibration: true,
     gamepad_override: true,
     wifi_keepawake: true,
+    screen_change: true,
+    screen_change_stream: true,
 };
 
 #[test]
@@ -101,6 +103,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("HdrCalibrationVersion", "1"),
             ("GamepadOverrideVersion", "1"),
             ("WifiKeepAwakeVersion", "1"),
+            ("ScreenChangeVersion", "1"),
         ]
     );
     assert_eq!(
@@ -119,13 +122,13 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
              a=x-rl-audio.pcmFormats:176400,24\r\n\
              a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5508,0x5539,0x553a,0x553b,0x553c,0x553d,0x553e,0x5540,0x5542,0x5543,\
-             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5559\r\n"
+             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5559,0x555e\r\n"
     );
     assert_eq!(
         ALL_ON.control_ids(),
         [
             0x5508, 0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5542, 0x5543, 0x5544,
-            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5559
+            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5559, 0x555E
         ]
     );
 }
@@ -231,6 +234,25 @@ fn numbered_input_is_a_serverinfo_element_and_a_describe_id_per_launch() {
         ..host
     };
     assert_eq!(stream.describe_lines(), "a=x-rl-control:0x5554\r\n");
+}
+
+#[test]
+fn screen_changes_are_a_serverinfo_element_and_a_describe_id_per_launch() {
+    let host = Offered {
+        screen_change: true,
+        ..Offered::NONE
+    };
+    assert_eq!(
+        host.serverinfo_fields(),
+        [("ScreenChangeVersion", "1".to_string())]
+    );
+    assert_eq!(host.describe_lines(), "");
+    let stream = Offered {
+        screen_change_stream: true,
+        ..Offered::NONE
+    };
+    assert!(stream.serverinfo_fields().is_empty());
+    assert_eq!(stream.describe_lines(), "a=x-rl-control:0x555e\r\n");
 }
 
 #[test]

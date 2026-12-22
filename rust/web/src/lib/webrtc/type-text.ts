@@ -35,6 +35,24 @@ export function textMessages(text: string): InputMessage[] {
   return out;
 }
 
+/**
+ * What a key does in the panel for text: close it, send the field, or press Enter on the PC; null
+ * leaves it to the browser. Holding Enter or a remote's OK counts once: its repeats would press
+ * Enter on the PC again and again, and confirm what nobody has read.
+ */
+export function panelKey(
+  event: Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing' | 'repeat' | 'shiftKey'>,
+  inField: boolean,
+  text: string,
+): 'close' | 'send' | 'enter' | 'nothing' | null {
+  // Safari ends a composition before the Enter that confirms it, and says so with this key code only.
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.key === 'Escape') return 'close';
+  if (event.key !== 'Enter' || (inField && event.shiftKey)) return null;
+  if (event.repeat) return 'nothing';
+  return inField ? (text ? 'send' : 'enter') : null;
+}
+
 /** Sends typed text and keys in order, a long text in small parts. */
 export class TextQueue {
   private waiting: InputMessage[] = [];

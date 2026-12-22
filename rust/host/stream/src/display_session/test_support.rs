@@ -135,6 +135,7 @@ pub(crate) fn test_prepared(host: &Shared) -> Prepared {
         resolution_owner: None,
         scale_baseline: None,
         follow: None,
+        screens: None,
         identity: None,
         joined: false,
         #[cfg(any(test, feature = "test-support"))]

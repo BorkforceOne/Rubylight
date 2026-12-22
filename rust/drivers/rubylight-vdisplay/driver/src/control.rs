@@ -8,10 +8,11 @@
 //! is scoped to the calling process, and every IOCTL counts as that process's heartbeat.
 
 use rubylight_vdisplay_proto::control::{
-    self, AddReply, AddRequest, CAP_D3D12_SWAP_CHAIN, CAP_FENCE_RING, CAP_FRAME_RING,
-    CAP_HARDWARE_CURSOR, CAP_HDR, CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest,
-    ClearHardwareCursorRequest, INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest,
-    SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
+    self, AddPairRequest, AddReply, AddRequest, CAP_ADD_PAIR, CAP_D3D12_SWAP_CHAIN, CAP_FENCE_RING,
+    CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR, CAP_SCOPED_CLEAR, CAP_UPDATE_MODES,
+    ClearFrameRingRequest, ClearHardwareCursorRequest, INFO_MAGIC, InfoReply, RenderAdapterRequest,
+    SessionRequest, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
+    UpdateModesRequest,
 };
 use rubylight_vdisplay_proto::{PROTOCOL_VERSION, modes, ring};
 use wdk_sys::{NTSTATUS, WDFREQUEST};
@@ -47,7 +48,8 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                 | CAP_UPDATE_MODES
                 | CAP_SCOPED_CLEAR
                 | CAP_FENCE_RING
-                | CAP_HARDWARE_CURSOR;
+                | CAP_HARDWARE_CURSOR
+                | CAP_ADD_PAIR;
             // Advertise keyed-mutex D3D11 rings unless every monitor is forced onto D3D12,
             // and advertise opt-in IddCx 1.11 D3D12 swap chains when the OS supports them.
             if !crate::entry::force_d3d12() {
@@ -67,7 +69,16 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
             };
             reply_with(request, &reply.encode());
         }
-        control::IOCTL_ADD => add(owner, request),
+        control::IOCTL_ADD => match read(&request, AddRequest::SIZE, AddRequest::decode) {
+            Ok(r) => add(owner, request, &r, None),
+            Err(st) => request.complete(st),
+        },
+        control::IOCTL_ADD_PAIR => {
+            match read(&request, AddPairRequest::SIZE, AddPairRequest::decode) {
+                Ok(r) => add(owner, request, &r.add, Some(r.other())),
+                Err(st) => request.complete(st),
+            }
+        }
         control::IOCTL_REMOVE => with_session(request, |s| {
             if crate::monitor::remove_monitor(owner, s) {
                 STATUS_SUCCESS
@@ -254,15 +265,9 @@ fn reply_with(request: Request, bytes: &[u8]) {
     request.complete(st);
 }
 
-/// `IOCTL_ADD`: create the caller's monitor and reply with where it landed.
-fn add(owner: u32, request: Request) {
-    let req = match read(&request, AddRequest::SIZE, AddRequest::decode) {
-        Ok(r) => r,
-        Err(st) => {
-            request.complete(st);
-            return;
-        }
-    };
+/// `IOCTL_ADD` and `IOCTL_ADD_PAIR` (with the `other` size): create the caller's monitor and
+/// reply with where it landed.
+fn add(owner: u32, request: Request, req: &AddRequest, other: Option<(u32, u32)>) {
     // Reject an undersized reply buffer before creating and arriving a live OS monitor.
     if request.output_buffer_len() < AddReply::SIZE {
         request.complete(STATUS_BUFFER_TOO_SMALL);
@@ -273,7 +278,7 @@ fn add(owner: u32, request: Request) {
     if crate::adapter::adapter().is_none() {
         crate::adapter::retry_init();
     }
-    match crate::monitor::create_monitor(owner, &req) {
+    match crate::monitor::create_monitor(owner, req, other) {
         Ok((monitor_id, target_id, luid_low, luid_high)) => {
             let reply = AddReply {
                 adapter_luid_low: luid_low,

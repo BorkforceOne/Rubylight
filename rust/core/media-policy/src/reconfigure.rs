@@ -154,6 +154,10 @@ impl Reconfiguration {
     pub fn requested(&self) -> Mode {
         self.pending.map_or(self.current, |pending| pending.mode)
     }
+    /// The stream runs at the last mode its client asked for.
+    pub fn settled(&self) -> bool {
+        self.pending.is_none()
+    }
     /// Records a 0x5532 payload.
     pub fn on_payload(&mut self, now: Instant, payload: &[u8]) -> Outcome {
         match Request::decode(payload) {

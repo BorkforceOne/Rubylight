@@ -220,7 +220,8 @@ class Filters(unittest.TestCase):
         for job in ('test', 'lint', 'web-lint'):
             self.assertNotIn('continue-on-error', jobs[job])
 
-    @unittest.skipUnless(shutil.which('bash'), 'runs the step with bash')
+    # On Windows, bash may be the WSL starter without a Linux behind it.
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with bash')
     def test_a_host_run_with_skipped_tests_ends_red(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
         step = jobs['checks']['steps'][0]

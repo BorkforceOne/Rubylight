@@ -10,6 +10,7 @@
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
   import SettingRow from '../components/settings/SettingRow.svelte';
+  import LanguageRow from '../components/settings/LanguageRow.svelte';
   import DisclosureMeta from '../components/settings/DisclosureMeta.svelte';
   import Essentials from '../components/settings/Essentials.svelte';
   import SettingsContentsTrack from '../components/settings/SettingsContentsTrack.svelte';
@@ -28,7 +29,7 @@
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
   import { reason } from '../components/maintenance/util';
   import { essentialSettings } from '../components/settings/essentials';
-  import { matchesWords, searchWords } from '../components/settings/search';
+  import { foundAs, matchesWords, searchWords } from '../components/settings/search';
   import * as page from '../components/settings/settings-page';
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
@@ -40,7 +41,7 @@
   import { match, navigate, query as queryParam, route } from '../lib/router.svelte';
   import { refreshMetadata, session } from '../lib/session.svelte';
   import {
-    GAME_SOURCES, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
+    GAME_SOURCES, categoriesOf, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
     tabLayout, tabOf, topicGroup, type LayoutGroup, type SettingsTab,
   } from '../lib/settings-schema';
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
@@ -509,6 +510,7 @@
 {#snippet row(setting: Setting, inactive: boolean, compact = false)}
   {@const model = page.buildRowModel(setting, defaults, edits, config, changes, invalid, values, { edit, reset, setInvalid })}
   {@const part = model.part}
+  {#if setting.key === 'locale'}<LanguageRow />{/if}
   <SettingRow
     {setting}
     {compact}
@@ -524,6 +526,7 @@
     daily={model.daily}
     {hasCoverApiKey}
     place={browsingResults ? placeOf(setting).group : ''}
+    also={searching ? foundAs(setting, categoriesOf(setting), words) : undefined}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
     awaitsRestart={awaiting.includes(setting.key)}

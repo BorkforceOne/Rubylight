@@ -385,16 +385,27 @@ impl SessionThread<'_> {
             // conversion scales its picture to the new size, unless the
             // stream turned and the device's display follows it
             // (dd_rotation_option = auto): the heartbeat reshapes or
-            // turns it then, off this loop.
-            apply_pending_reconfigure(
-                self,
-                &runtime_config,
-                &prepared,
-                &mut stream,
-                resolution_cap,
-                &mut switching,
-                &mut rebuild_encoder,
-            );
+            // turns it then, off this loop. While a foldable's display changes
+            // to its other screen, the picture stays as it is.
+            if !s.screen_changes.holds_picture() {
+                apply_pending_reconfigure(
+                    self,
+                    &runtime_config,
+                    &prepared,
+                    &mut stream,
+                    resolution_cap,
+                    &mut switching,
+                    &mut rebuild_encoder,
+                );
+            }
+            if s.screen_changes.asks_picture() {
+                let settled = switching.is_none()
+                    && !rebuild_encoder
+                    && encoder.is_some()
+                    && s.reconfigure.lock().unwrap().settled();
+                s.screen_changes
+                    .picture((stream.width, stream.height), settled);
+            }
             // Pacing follows the stream's rate: a new rate starts a new
             // cadence, and a phase lock locks again at it.
             if stream.fps_millihz() != paced_rate {
@@ -906,6 +917,10 @@ impl SessionThread<'_> {
             if submitted {
                 submitted_origin = raw_image.origin;
                 s.stats.pipeline.submitted(picture != Picture::New);
+                if fresh && desktop_updated && s.screen_changes.awaits_keyframe() {
+                    s.screen_changes
+                        .submitted((raw_image.width, raw_image.height));
+                }
             }
             if fresh && submitted {
                 claims

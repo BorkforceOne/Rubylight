@@ -420,17 +420,36 @@ impl Pad {
     }
 }
 
-/// Tells a start that nobody waits for it any more.
-struct CancelOnDrop(Arc<AtomicBool>);
+/// What a start and the client that waits for it share.
+#[derive(Default)]
+struct Handover {
+    cancelled: AtomicBool,
+    ended: Mutex<Option<Result<Pad>>>,
+}
+impl Handover {
+    /// The start's thread hands its pad over, or unplugs it when nobody wants it any more. The
+    /// lock leaves no moment in between, so no pad stays plugged in without a controller.
+    fn finish(&self, ended: Result<Pad>) {
+        let mut place = self.ended.lock().unwrap();
+        if !self.cancelled.load(Ordering::Acquire) {
+            *place = Some(ended);
+        }
+    }
+}
+
+/// Tells a start that nobody waits for it any more, and unplugs a pad it has handed over.
+struct CancelOnDrop(Arc<Handover>);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.cancelled.store(true, Ordering::Release);
+        let unwanted = self.0.ended.lock().unwrap().take();
+        drop(unwanted);
     }
 }
 
 /// A pad whose device Windows still starts, on a thread of its own.
 struct Starting {
-    thread: JoinHandle<Result<Pad>>,
+    thread: JoinHandle<()>,
     cancel: CancelOnDrop,
     /// What the controller holds meanwhile. The pad begins with it.
     wanted: Submit,
@@ -448,7 +467,7 @@ type Plug = dyn Fn(u8, Option<u32>, &AtomicBool) -> Result<Box<dyn Device>> + Se
 pub(super) struct Client {
     pads: BTreeMap<u32, Place>,
     /// Starts whose controller left. Each may hold its player number for a moment longer.
-    leaving: Vec<JoinHandle<Result<Pad>>>,
+    leaving: Vec<JoinHandle<()>>,
     /// The only Windows session whose games may read these pads; `None` lets all of them.
     session: Option<u32>,
     /// When a pad last would not start, and why.
@@ -473,8 +492,9 @@ impl Client {
             && starting.thread.is_finished()
             && let Some(Place::Starting(starting)) = self.pads.remove(&slot)
         {
-            let ended = starting.thread.join();
-            match ended.unwrap_or_else(|_| Err(anyhow!("starting the controller panicked"))) {
+            let _ = starting.thread.join();
+            let ended = starting.cancel.0.ended.lock().unwrap().take();
+            match ended.unwrap_or_else(|| Err(anyhow!("starting the controller panicked"))) {
                 Ok(mut pad) => {
                     self.failed = None;
                     let sent = pad.submit(starting.wanted);
@@ -499,8 +519,16 @@ impl Client {
     }
     /// Why no pad may start now: one failed a moment ago.
     fn resting(&self) -> Option<&str> {
+        self.failure().map(|(_, why)| why)
+    }
+    /// The last failed start and its reason, until pads may start again.
+    pub(super) fn failure(&self) -> Option<(Instant, &str)> {
         let (when, why) = self.failed.as_ref()?;
-        (when.elapsed() < RETRY_AFTER).then_some(why.as_str())
+        (when.elapsed() < RETRY_AFTER).then_some((*when, why.as_str()))
+    }
+    /// Whether games can see the slot's pad.
+    pub(super) fn started(&self, slot: u32) -> bool {
+        matches!(self.pads.get(&slot), Some(Place::Ready(_)))
     }
     fn remove(&mut self, slot: u32) {
         self.leaving.retain(|thread| !thread.is_finished());
@@ -521,7 +549,8 @@ impl Client {
             Player::reserve()
         })
     }
-    /// Starts a pad and returns at once; [`Self::submit`] and [`Self::feedback`] take it in.
+    /// Starts a pad and returns at once; [`Self::submit`] and [`Self::feedback`] take it in,
+    /// and [`Self::started`] says when.
     pub(super) fn plug(&mut self, slot: u32) -> Result<()> {
         // The old pad gives its player number back first.
         self.remove(slot);
@@ -530,23 +559,25 @@ impl Client {
             bail!("{why}");
         }
         let cancel = CancelOnDrop(Arc::default());
-        let (plug, session, cancelled) = (self.plug.clone(), self.session, cancel.0.clone());
+        let (plug, session, handover) = (self.plug.clone(), self.session, cancel.0.clone());
         let thread = std::thread::Builder::new()
             .name("xinput-pad-start".into())
             .spawn(move || {
                 let asked = Instant::now();
-                let device = plug(player.0, session, &cancelled)?;
-                tracing::info!(
-                    player = player.0,
-                    started_ms = asked.elapsed().as_millis() as u64,
-                    "an XInput pad started"
-                );
-                Ok(Pad {
-                    device,
-                    _player: player,
-                    last: Submit::default(),
-                    rumble: 0,
-                })
+                let started = plug(player.0, session, &handover.cancelled).map(|device| {
+                    tracing::info!(
+                        player = player.0,
+                        started_ms = asked.elapsed().as_millis() as u64,
+                        "an XInput pad started"
+                    );
+                    Pad {
+                        device,
+                        _player: player,
+                        last: Submit::default(),
+                        rumble: 0,
+                    }
+                });
+                handover.finish(started);
             })
             .context("no thread to start the controller on")?;
         let starting = Starting {

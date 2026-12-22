@@ -6,8 +6,8 @@
 
 use super::*;
 use rubylight_vdisplay_proto::control::{
-    self as proto, ADD_FLAG_D3D12, ADD_FLAG_EXACT_ID, AddReply, AddRequest, ClearFrameRingRequest,
-    InfoReply, RenderAdapterRequest, SessionRequest, UpdateModesRequest,
+    self as proto, ADD_FLAG_D3D12, ADD_FLAG_EXACT_ID, AddPairRequest, AddReply, AddRequest,
+    ClearFrameRingRequest, InfoReply, RenderAdapterRequest, SessionRequest, UpdateModesRequest,
 };
 pub use rubylight_vdisplay_proto::control::{
     CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetFenceRingRequest,
@@ -295,9 +295,16 @@ impl Control {
         Ok(output)
     }
 
-    /// Create and plug in a monitor; the reply's raw bytes, for [`decode_add`].
-    pub fn add_bytes(&self, request: &AddRequest) -> Result<Vec<u8>> {
-        self.ioctl(proto::IOCTL_ADD, &request.encode(), AddReply::SIZE)
+    /// Create and plug in a monitor that also lists the size `other`, when the driver can
+    /// ([`create_request`]); the reply's raw bytes, for [`decode_add`].
+    pub fn add_bytes(&self, request: &AddRequest, other: Option<(u32, u32)>) -> Result<Vec<u8>> {
+        let (code, input) = create_request(self.info.caps, request, other);
+        self.ioctl(code, &input, AddReply::SIZE)
+    }
+
+    /// Whether a monitor can list a second size from the start (`CAP_ADD_PAIR`).
+    pub fn supports_second_size(&self) -> bool {
+        self.info.caps & proto::CAP_ADD_PAIR != 0
     }
 
     pub fn remove(&self, session_id: u64) -> Result<()> {
@@ -444,6 +451,20 @@ impl Control {
     }
 }
 
+/// The verb and bytes that create a monitor on a driver with `caps`. Without a second size, or
+/// on a driver that cannot list one, it is the plain request every driver takes.
+fn create_request(caps: u32, add: &AddRequest, other: Option<(u32, u32)>) -> (u32, Vec<u8>) {
+    let pair = other.map(|(other_width, other_height)| AddPairRequest {
+        add: *add,
+        other_width,
+        other_height,
+    });
+    match pair.filter(|pair| caps & proto::CAP_ADD_PAIR != 0 && pair.validate().is_ok()) {
+        Some(pair) => (proto::IOCTL_ADD_PAIR, pair.encode().to_vec()),
+        None => (proto::IOCTL_ADD, add.encode().to_vec()),
+    }
+}
+
 impl Drop for Control {
     fn drop(&mut self) {
         // SAFETY: this value owns the device handle and closes it exactly once.
@@ -456,6 +477,11 @@ impl Drop for Control {
 /// Whether the installed Rubylight virtual display driver advertises `CAP_HARDWARE_CURSOR`.
 pub fn hardware_cursor_supported() -> bool {
     Control::open().is_ok_and(|control| control.supports_hardware_cursor())
+}
+
+/// Whether the installed driver creates displays with a second size (`CAP_ADD_PAIR`).
+pub fn second_size_supported() -> bool {
+    Control::open().is_ok_and(|control| control.supports_second_size())
 }
 
 /// The ADD request for the display `id` (the host's per-client 64-bit display id) at `mode`
@@ -727,6 +753,25 @@ mod tests {
         let d3d12 = add_request_with_options(11, (3840, 2160, 120_000), 1000, None, true);
         assert_eq!(d3d12.flags, ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12);
         assert_eq!(AddRequest::decode(&d3d12.encode()), Ok(d3d12));
+    }
+
+    #[test]
+    fn only_a_capable_driver_is_asked_for_a_second_size() {
+        let add = add_request(0x6000_0000_0000_002A, (1972, 1248, 480_000), 1000);
+        let plain = (proto::IOCTL_ADD, add.encode().to_vec());
+        let older = proto::CAP_HDR | proto::CAP_UPDATE_MODES | proto::CAP_FENCE_RING;
+        let newer = older | proto::CAP_ADD_PAIR;
+        let inner = Some((2448, 1848));
+        // Without a foldable, or on an older driver, nothing changes on the wire.
+        assert_eq!(create_request(older, &add, None), plain);
+        assert_eq!(create_request(newer, &add, None), plain);
+        assert_eq!(create_request(older, &add, inner), plain);
+        // A size the driver would refuse must not cost the stream its display.
+        assert_eq!(create_request(newer, &add, Some((1972, 1248))), plain);
+        assert_eq!(create_request(newer, &add, Some((0, 1848))), plain);
+        let (code, input) = create_request(newer, &add, inner);
+        assert_eq!((code, input.len()), (proto::IOCTL_ADD_PAIR, 56));
+        assert_eq!(input[..48], plain.1);
     }
 
     #[test]

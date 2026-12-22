@@ -8,6 +8,7 @@ use super::policy::{
     frame_policy, joined_report, profile_choice, resumed_profile, stream_mode, take_profile,
 };
 use super::scale::holds_layout_while_paused;
+use super::screen_change::{DisplayWorker, ScreenSlot};
 use crate::state::{Launch, Shared};
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
@@ -16,6 +17,7 @@ use butterpollo_media_policy::{
     display_session_machine::{display_serves, display_shows_game, mode_resumes},
     framegen::{Policy, Rate},
     rtsp::Negotiated,
+    screen_change::ScreenChanges,
 };
 use butterpollo_session::session::{Preparation, Warnings};
 use butterpollo_win_display::{
@@ -35,6 +37,8 @@ use std::{
 /// display must not keep a global frame cap active after transport disconnects.
 pub struct StreamPreparation {
     pub display: Arc<Ready>,
+    /// The device's requests to change the display between its screens, while it may.
+    screen_changes: Option<Arc<ScreenChanges>>,
     _limiter: limiter::Lease,
 }
 
@@ -48,6 +52,19 @@ impl Preparation<StreamPreparation> for StreamPreparation {
 }
 
 impl StreamPreparation {
+    /// The device can move the display between its two `screens` from now on, the one it shows
+    /// first, by the requests `changes` takes.
+    pub fn follow_screens(&mut self, changes: &Arc<ScreenChanges>, screens: [(u32, u32); 2]) {
+        let Some(worker) = &self.display.worker else {
+            return;
+        };
+        let worker = worker.thread().clone();
+        // Attached first: a request that comes at once then finds the worker looking at it.
+        self.display.screens.attach(changes.clone());
+        changes.open(screens, Arc::new(move || worker.unpark()));
+        self.screen_changes = Some(changes.clone());
+    }
+
     /// The stream shows Rubylight's virtual display, its own or a running game's.
     pub fn on_virtual_display(&self) -> bool {
         let prepared = self.display._state.lock().unwrap();
@@ -74,11 +91,15 @@ impl StreamPreparation {
 
 impl Drop for StreamPreparation {
     fn drop(&mut self) {
+        // A screen change still under way goes back first: it is no choice to keep.
+        if let Some(changes) = self.screen_changes.take() {
+            self.display.screens.detach(&changes);
+        }
         {
             // Capture the choice at the last transport's disconnect, before
             // a paused lease can observe unrelated local Win+P changes. The
             // state lock also serializes this boundary with resume's reapply.
-            let mut prepared = self.display._state.lock().unwrap();
+            let mut prepared = self.display.settled_state();
             let prev_active = self.display.active.fetch_sub(1, Ordering::AcqRel);
             let detach = prepared.machine.detach_stream();
             debug_assert_eq!(prev_active == 1, detach.capture_chosen_preferences);
@@ -159,6 +180,7 @@ pub struct Ready {
     mode_report: ModeReport,
     /// The size a stream turned to, for the heartbeat to give its display.
     turned: Arc<Mutex<Option<(u32, u32)>>>,
+    screens: Arc<ScreenSlot>,
     stop: Arc<AtomicBool>,
     pub(super) active: Arc<AtomicUsize>,
     retained: Option<Arc<Retained>>,
@@ -183,6 +205,8 @@ impl Ready {
         let retained = prepared._retained.clone();
         let identity = prepared.identity.clone();
         let joined = prepared.joined;
+        let screens = Arc::new(ScreenSlot::new(prepared.screens));
+        let host = prepared.host.clone();
         let state = Arc::new(Mutex::new(prepared));
         let stop = Arc::new(AtomicBool::new(false));
         let worker_state = state.clone();
@@ -192,12 +216,21 @@ impl Ready {
         let worker_turned = turned.clone();
         let active = Arc::new(AtomicUsize::new(1));
         let worker_active = active.clone();
+        let screen_changes = DisplayWorker {
+            state: state.clone(),
+            slot: screens.clone(),
+            target: target.clone(),
+            active: active.clone(),
+            stop: stop.clone(),
+            host,
+        };
         let worker = std::thread::Builder::new()
             .name("game-display-lease".into())
             .spawn(move || {
                 let mut heartbeat =
                     butterpollo_media_policy::display_policy::HeartbeatThrottle::default();
                 while !worker_stop.load(Ordering::Acquire) {
+                    let look_again = screen_changes.run_changes();
                     let taken = worker_turned.lock().unwrap().take();
                     let active = worker_active.load(Ordering::Acquire) != 0;
                     let needs_work = {
@@ -240,7 +273,10 @@ impl Ready {
                             }
                         }
                     }
-                    let tick = heartbeat.next_tick(base_tick, Duration::from_secs(1));
+                    let mut tick = heartbeat.next_tick(base_tick, Duration::from_secs(1));
+                    if let Some(at) = look_again {
+                        tick = tick.min(at.saturating_duration_since(std::time::Instant::now()));
+                    }
                     std::thread::park_timeout(tick);
                 }
             })?;
@@ -277,6 +313,7 @@ impl Ready {
             framegen: Mutex::new(framegen),
             mode_report,
             turned,
+            screens,
             stop,
             active,
             retained,
@@ -284,6 +321,7 @@ impl Ready {
         });
         Ok(StreamPreparation {
             display,
+            screen_changes: None,
             _limiter: limiter,
         })
     }
@@ -374,6 +412,7 @@ impl Ready {
             framegen: Mutex::new(framegen),
             mode_report,
             turned: Arc::new(Mutex::new(None)),
+            screens: Arc::new(ScreenSlot::new(None)),
             stop,
             active: Arc::new(AtomicUsize::new(1)),
             retained: None,
@@ -381,6 +420,7 @@ impl Ready {
         });
         Ok(StreamPreparation {
             display,
+            screen_changes: None,
             _limiter: limiter,
         })
     }
@@ -393,9 +433,10 @@ impl Ready {
     ) -> Result<StreamPreparation> {
         let framegen = self.framegen.lock().unwrap().clone();
         let limiter = limiter::Lease::acquire(directory, config, &framegen)?;
+        self.screens.release();
         retry_refused_layout(|| {
             butterpollo_win_io::input::on_input_desktop(|| -> Result<()> {
-                let mut prepared = self._state.lock().unwrap();
+                let mut prepared = self.settled_state();
                 let has_arrangement = prepared._arrangement.is_some();
                 let warm = prepared.try_warm_resume();
                 resume_or_fallback(
@@ -442,6 +483,7 @@ impl Ready {
         }
         Ok(StreamPreparation {
             display: self,
+            screen_changes: None,
             _limiter: limiter,
         })
     }
@@ -567,10 +609,58 @@ impl Ready {
             )
     }
 
+    /// The mode the display was prepared for, at the size a screen change left it.
+    fn held_mode(&self) -> (u32, u32, u32, bool, bool) {
+        let (width, height) = self.screens.size().unwrap_or((self.mode.0, self.mode.1));
+        (width, height, self.mode.2, self.mode.3, self.mode.4)
+    }
+
+    /// The display's state between two screen changes. None starts while it is held.
+    fn settled_state(&self) -> std::sync::MutexGuard<'_, Prepared> {
+        loop {
+            self.screens.wait_idle();
+            let prepared = self._state.lock().unwrap();
+            if self.screens.is_idle() {
+                return prepared;
+            }
+        }
+    }
+
+    pub(crate) fn screens(&self) -> &Arc<ScreenSlot> {
+        &self.screens
+    }
+
+    /// Ends the display's own thread, so that a test can carry out a change in its place.
+    #[cfg(test)]
+    pub(super) fn end_worker(&self) {
+        let worker = self.worker.as_ref().unwrap();
+        self.stop.store(true, Ordering::Release);
+        while !worker.is_finished() {
+            worker.thread().unpark();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The two screens `launch` names, when this display can change between them and shows the
+    /// first one now.
+    pub(super) fn screens_for(&self, launch: &Launch) -> Option<[(u32, u32); 2]> {
+        let listed = self.screens.screens()?;
+        let (width, height, ..) = self.held_mode();
+        let named = butterpollo_media_policy::screen_change::launch_screens(
+            &launch.options,
+            (width, height),
+        )?;
+        named
+            .iter()
+            .all(|screen| listed.contains(screen))
+            .then_some(named)
+    }
+
     pub fn matches(&self, stream: &Negotiated, config: &Config) -> bool {
+        let held = self.held_mode();
         let mode = (
-            self.mode.0,
-            self.mode.1,
+            held.0,
+            held.1,
             self.effective_rate.load(Ordering::Acquire),
             self.mode.3,
             self.mode.4,
@@ -581,7 +671,8 @@ impl Ready {
     }
 
     pub fn resumes(&self, stream: &Negotiated, config: &Config) -> bool {
-        mode_resumes(self.mode, stream_mode(stream)) && self.matches_display_hdr(stream, config)
+        mode_resumes(self.held_mode(), stream_mode(stream))
+            && self.matches_display_hdr(stream, config)
     }
 
     pub fn serves(&self, requested: Option<HostDisplay>, layout: &str) -> bool {
@@ -917,7 +1008,7 @@ impl Ready {
         if self.has_monitor_override() || self.active.load(Ordering::Acquire) > 1 {
             return None;
         }
-        let prepared = self._state.lock().unwrap();
+        let prepared = self.settled_state();
         if prepared.joined || !prepared.virtual_mode {
             return None;
         }
@@ -973,7 +1064,8 @@ impl Ready {
         generation: u64,
         requested: Option<bool>,
     ) -> Result<Option<bool>> {
-        let mut prepared = self._state.lock().unwrap();
+        // A screen change checks that only the size changed, and would go back over this.
+        let mut prepared = self.settled_state();
         if self.live_hdr_gen.load(Ordering::Acquire) != generation {
             return Ok(None);
         }
@@ -1336,6 +1428,10 @@ impl CaptureTarget {
     pub(super) fn has_monitor_override(&self) -> bool {
         self.override_state().is_set()
     }
+    /// Another display or a window is shown in place of the stream's own display.
+    pub(super) fn redirected(&self) -> bool {
+        self.has_monitor_override() || self.window.lock().unwrap().is_some()
+    }
     pub(super) fn revision(&self) -> u64 {
         self.revision
             .load(Ordering::Acquire)
@@ -1606,6 +1702,7 @@ pub fn retime(
     match limiter::Lease::acquire(&h.directory, config, &framegen) {
         Ok(limiter) => Ok(Ok(StreamPreparation {
             display,
+            screen_changes: None,
             _limiter: limiter,
         })),
         Err(error) => {

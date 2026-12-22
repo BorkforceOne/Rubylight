@@ -19,6 +19,7 @@
     arrangementChanged,
     boxesFromDisplays,
     describe,
+    hdrText,
     normalizeOrigin,
     NUDGE_COARSE_PX,
     NUDGE_STEP_PX,
@@ -101,7 +102,7 @@
   const compactMode = (tile: Tile) => (tile.pxWidth > 0 && tile.pxHeight > 0 ? `${tile.pxWidth}×${tile.pxHeight}` : '');
   /** "3840 × 2160 · 144 Hz · 150% · HDR on · Left of Studio Display"; what Windows did not report is left out. */
   const facts = (tile: Tile) =>
-    [tile.mode, tile.scale, tile.hdr && `HDR ${tile.hdr}`, tile.primary ? '' : tile.place].filter(Boolean).join(' · ');
+    [tile.mode, tile.scale, hdrText(tile), tile.primary ? '' : tile.place].filter(Boolean).join(' · ');
 
   function ensureDraft(): LayoutBox[] | null {
     if (!activeBoxes) return null;

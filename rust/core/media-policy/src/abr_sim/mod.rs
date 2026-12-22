@@ -413,7 +413,7 @@ fn simulate(sc: &Scenario) -> Trace {
             } else {
                 sc.stream
                     .large
-                    .filter(|(every, _)| index % every == 0)
+                    .filter(|(every, _)| index.is_multiple_of(*every))
                     .map_or(0, |(_, percent)| percent)
             };
             if big_pct > 0 {
