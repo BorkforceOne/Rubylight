@@ -203,6 +203,8 @@ export class ConsoleStream {
   private pc: RTCPeerConnection | null = null;
   private sessionId: unknown = null;
   private renegotiating: Promise<void> = Promise.resolve();
+  /** The newest restart offer: the host waits for the answer to that one only. */
+  private newestOffer = '';
   private input: RTCDataChannel | null = null;
   protected control: RTCDataChannel | null = null;
   private cursorRequested: { enabled: boolean; wantPosition: boolean } | null = null;
@@ -532,13 +534,14 @@ export class ConsoleStream {
 
   /** Answers a host-initiated ICE-restart offer on the live peer connection without tearing down the stream. */
   private renegotiate(pc: RTCPeerConnection, sessionId: unknown, sdp: string): Promise<void> {
+    this.newestOffer = sdp;
     const next = this.renegotiating.then(async () => {
-      if (this.pc !== pc || this.sig.closed) return;
+      if (this.pc !== pc || this.sig.closed || this.newestOffer !== sdp) return;
       try {
         await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
         const answer = await pc.createAnswer();
         await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
-        if (this.pc === pc && !this.sig.closed) {
+        if (this.pc === pc && !this.sig.closed && this.newestOffer === sdp) {
           this.sig.send('answer', { sessionId, sdp: pc.localDescription?.sdp });
         }
       } catch (error) {

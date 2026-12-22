@@ -166,6 +166,8 @@ export class GuestStream {
   oncursor: ((data: ArrayBuffer) => void) | null = null;
   private pc: RTCPeerConnection | null = null;
   private renegotiating: Promise<void> = Promise.resolve();
+  /** The newest restart offer: the host waits for the answer to that one only. */
+  private newestOffer = '';
   private input: RTCDataChannel | null = null;
   private control: RTCDataChannel | null = null;
   private pad: RTCDataChannel | null = null;
@@ -414,13 +416,14 @@ export class GuestStream {
   private renegotiate(sdp: string): Promise<void> {
     const pc = this.pc;
     if (!pc || this.over || !sdp) return Promise.resolve();
+    this.newestOffer = sdp;
     const next = this.renegotiating.then(async () => {
-      if (this.pc !== pc || this.over) return;
+      if (this.pc !== pc || this.over || this.newestOffer !== sdp) return;
       try {
         await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
         const answer = await pc.createAnswer();
         await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
-        if (this.pc === pc && !this.over) {
+        if (this.pc === pc && !this.over && this.newestOffer === sdp) {
           this.ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription?.sdp }));
         }
       } catch (error) {

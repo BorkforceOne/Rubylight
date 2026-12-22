@@ -452,3 +452,41 @@ test('a start that was stopped cannot fail the one after it', async (t) => {
   await assert.rejects(second, /The second game did not start/);
   assert.equal(socket.sent.at(-1).type, 'stop-session');
 });
+
+test('of two reconnect offers only the newest is answered', async () => {
+  const ANSWER = 'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1;sprop-stereo=1\r\n';
+  const peer = (onanswer) => ({
+    localDescription: null,
+    async setRemoteDescription({ sdp }) { this.remote = sdp; },
+    async createAnswer() {
+      onanswer(this.remote);
+      return { type: 'answer', sdp: `${ANSWER}a=x-for:${this.remote.trim()}\r\n` };
+    },
+    async setLocalDescription(description) { this.localDescription = description; },
+    close() {},
+  });
+  const pages = {
+    console: (pc, sent) => {
+      const stream = new client.ConsoleStream({ closed: false, closeReason: '', send: (type, fields) => sent.push({ type, ...fields }) });
+      Object.assign(stream, { pc, sessionId: 7 });
+      return (sdp) => stream.renegotiate(pc, 7, sdp);
+    },
+    guest: (pc, sent) => {
+      const stream = new guest.GuestStream({ send: (data) => sent.push(JSON.parse(data)), close() {} });
+      Object.assign(stream, { pc });
+      return (sdp) => stream.renegotiate(sdp);
+    },
+  };
+  for (const [name, page] of Object.entries(pages)) {
+    const sent = [];
+    let late;
+    // The second offer arrives while the browser works on the first, the last two together.
+    const pc = peer((remote) => remote === 'first' && (late = offer('second')));
+    const offer = page(pc, sent);
+    await offer('first');
+    await late;
+    assert.deepEqual(sent.map((m) => [m.type, /x-for:(\w+)/.exec(m.sdp)[1]]), [['answer', 'second']], name);
+    await Promise.all([offer('third'), offer('fourth')]);
+    assert.deepEqual(sent.map((m) => /x-for:(\w+)/.exec(m.sdp)[1]), ['second', 'fourth'], name);
+  }
+});
