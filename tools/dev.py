@@ -1899,7 +1899,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                                          temp_dir=normalized, app_build_dir=app_dir)
             if local:
                 # The unit tests run in three groups: one run shows every group's failures.
-                command = [*command, '--continue']
+                command = [*command, '--continue', '-PunitTestGroupsApart']
             if '--no-daemon' not in command and not _ensure_gradle_daemon(root, env, temp_dir=normalized):
                 prefix_len = 3 if sys.platform == 'win32' else 1
                 command = [*command[:prefix_len], '--no-daemon', *command[prefix_len:]]
@@ -2072,6 +2072,8 @@ def main(argv=None):
     parser.add_argument('--target-dir', type=pathlib.Path)
     parser.add_argument('--paths', nargs='*', help='check these files or directories relative to the repository root')
     parser.add_argument('--keep-going', action='store_true', help='run remaining independent checks after a failure')
+    parser.add_argument('--elsewhere', nargs='+', default=[], metavar='CHECK',
+                        help='checks another run of the same commit makes, such as host; listed as SKIP')
     parser.add_argument('--fresh-dependencies', action='store_true', help='force npm ci for web checks')
     parser.add_argument('--lock-directory', type=pathlib.Path, help='shared machine lock directory')
     parser.add_argument('--lock-timeout', type=float, default=1800, help='maximum build wait in seconds')
@@ -2099,6 +2101,14 @@ def main(argv=None):
     else:
         paths = explicit_paths(args.paths, root)
     checks, unchecked = plan(paths, root, fast=args.fast, local=args.local)
+    unknown = set(args.elsewhere) - {check.name for check in checks}
+    if unknown:
+        parser.error(f'--elsewhere: not planned here: {", ".join(sorted(unknown))}')
+    for check in checks:
+        if check.name in args.elsewhere:
+            check.skip = check.skip or 'made by another run of this commit'
+    if args.elsewhere and all(check.skip for check in checks):
+        parser.error('--elsewhere: nothing is left to run here')
     slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
     where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
@@ -2221,8 +2231,10 @@ def main(argv=None):
             for line in digest:
                 print(line)
     print(f'Logs: {log_dir}')
+    if args.elsewhere:
+        print(f'Not run here, another run of this commit has to show it: {", ".join(sorted(set(args.elsewhere)))}')
     summary = dict(head=git('rev-parse', 'HEAD', root=root).strip(), worktree=str(root), paths=paths,
-                   targets=targets, passed=not failed, checks=[dict(name=n, result=r, time=t, wait=w, detail=d)
+                   targets=targets, passed=not failed, elsewhere=sorted(set(args.elsewhere)), checks=[dict(name=n, result=r, time=t, wait=w, detail=d)
                    for n, r, t, w, d in rows])
     (log_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
     return 1 if failed else 0

@@ -1048,7 +1048,7 @@ mod tests {
             let error = parse(&[other, "--side-by-side"]).err().unwrap();
             assert!(error.contains("--side-by-side only applies"), "{error}");
         }
-        assert!(USAGE.contains("[--side-by-side]"));
+        assert!(USAGE.contains("[--side-by-side | --replace-host]"));
         assert!(USAGE.contains("RubylightService"));
         assert!(USAGE.contains("uninstalls Vibepollo"));
     }
