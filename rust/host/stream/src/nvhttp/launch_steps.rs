@@ -117,6 +117,15 @@ pub const NOTHING_TO_RESUME: &str = "no application or remote monitor to resume"
 /// a few seconds later usually works. Nightjar's automatic recovery reads these words to try
 /// again: `nightjar_policy::recovery::host_still_closing`.
 pub const STILL_CLOSING: &str = "The previous stream is still closing. Try again in a few seconds.";
+/// How long a refused launch may take to come again: a client's own retry, or a user who reads the
+/// words first.
+const RETRY_WITHIN: Duration = Duration::from_secs(15);
+/// The [`STILL_CLOSING`] refusal. Its device is still on its way to the game, which Close on
+/// disconnect must not close meanwhile (`runtime::application_finished`).
+pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
+    *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
+    LaunchFailure(503, STILL_CLOSING).into()
+}
 /// Whether `device` started or took over the running game, also a background one.
 pub(super) fn plays_game(h: &Shared, device: &str) -> bool {
     h.current_app
@@ -411,7 +420,7 @@ pub(super) fn replace_launch_app(
         );
         h.device_guests.wake_sweeper();
         if !wait_for_teardown(&h.sessions, &stopped, Duration::from_secs(10)) {
-            return Err(LaunchFailure(503, STILL_CLOSING).into());
+            return Err(still_closing(h));
         }
         current = h.current_app.lock().unwrap();
     }

@@ -448,6 +448,31 @@ fn close_on_disconnect_waits_for_a_device_that_reconnects() {
     assert_eq!(application_finished(host), Some(AppStop::Paused));
 }
 
+/// The old stream can take longer to close than a launch waits. The device is told to try again in
+/// a few seconds, and has not left until it had the time to.
+#[test]
+fn close_on_disconnect_waits_for_a_launch_that_was_told_to_try_again() {
+    let fixture = Fixture::new();
+    let host = &fixture.host;
+    host.config
+        .write()
+        .unwrap()
+        .values
+        .insert("terminate_on_pause".into(), "true".into());
+    let app = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    *host.current_app.lock().unwrap() =
+        Some(crate::process::launch(host, &app, &Default::default()).unwrap());
+    let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+    assert!(application_finished(host).is_none());
+    session.stop();
+    let refusal = crate::nvhttp::still_closing(host);
+    assert_eq!(refusal.to_string(), crate::nvhttp::STILL_CLOSING);
+    assert!(application_finished(host).is_none());
+    // It never came back.
+    *host.retry_until.lock().unwrap() = Some(Instant::now());
+    assert_eq!(application_finished(host), Some(AppStop::Paused));
+}
+
 #[test]
 fn terminate_on_pause_does_not_close_a_quick_suspended_game_on_disconnect() {
     let fixture = Fixture::new();

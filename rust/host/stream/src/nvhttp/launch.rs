@@ -171,7 +171,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             gate_attempts += 1;
             if gate_attempts >= 3 {
                 return launch_response(
-                    Err(LaunchFailure(503, STILL_CLOSING).into()),
+                    Err(still_closing(&h)),
                     requested,
                     if resume { "resume" } else { "gamesession" },
                     resume,
@@ -491,7 +491,7 @@ fn launch_back_half(
         if !timed("previous streams' teardown", || {
             wait_for_teardown(&h.sessions, &stopping, Duration::from_secs(5))
         }) {
-            return Err(LaunchFailure(503, STILL_CLOSING).into());
+            return Err(still_closing(h));
         }
     }
     if h.launch_stopped() {

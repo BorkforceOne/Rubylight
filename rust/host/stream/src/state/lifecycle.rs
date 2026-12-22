@@ -876,6 +876,7 @@ impl Host {
             app_audio: Mutex::new(None),
             app_audio_idle_since: Mutex::new(None),
             desktop_sound: Default::default(),
+            retry_until: Mutex::new(None),
             app_display: Mutex::new(BTreeMap::new()),
             monitor_targets: Mutex::new(HashMap::new()),
             monitor_overrides: Mutex::new(HashMap::new()),
