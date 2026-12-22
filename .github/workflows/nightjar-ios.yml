@@ -34,8 +34,11 @@ on:
   workflow_dispatch:
 
 # A newer run on the same branch supersedes one in flight, so that rapid pushes do not starve the Mac runners.
+# The commit that sets a release's version keeps its run: the Apple packages wait for exactly that one.
 concurrency:
-  group: nightjar-ios-${{ github.ref }}
+  group: >-
+    nightjar-ios-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' ||
+    startsWith(github.event.head_commit.message, 'release(') && github.sha || '' }}
   cancel-in-progress: true
 
 permissions:

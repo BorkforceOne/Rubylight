@@ -45,7 +45,7 @@ on:
 
 # A newer push to the same branch supersedes any in-flight run.
 concurrency:
-  group: nightjar-windows-${{ github.ref }}
+  group: nightjar-windows-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: true
 
 permissions:

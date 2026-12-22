@@ -75,8 +75,11 @@ on:
         default: false
 
 # A newer run on the same branch supersedes one in flight, so that rapid pushes do not starve the Mac runners.
+# The commit that sets a release's version keeps its run: the Apple packages wait for exactly that one.
 concurrency:
-  group: nightjar-macos-${{ github.ref }}
+  group: >-
+    nightjar-macos-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' ||
+    startsWith(github.event.head_commit.message, 'release(') && github.sha || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -130,30 +133,20 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            # Everything since the last run on main that passed: a newer push cancels a running one.
-            BEFORE_SHA="$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightjar-macos.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
-          fi
+          # Everything since the last run on main that passed, on branches too: main takes a branch's result
+          # over, so it has to cover what main itself did not finish.
+          passed="$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightjar-macos.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
           diff_ok=0
           changed=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             changed="$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")"
             diff_ok=1
-          elif [ "$GITHUB_REF" != refs/heads/main ] && git rev-parse --verify origin/main >/dev/null 2>&1; then
-            # On a working branch, diff the whole branch against origin/main so cancel-in-progress
-            # can never skip KosmicKrisp for an earlier change on the branch.
-            mb="$(git merge-base origin/main "$HEAD_SHA" || true)"
-            if [ -n "$mb" ]; then
-              changed="$(git diff --no-renames --name-only "$mb" "$HEAD_SHA")"
-              diff_ok=1
-            fi
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            changed="$(git diff --no-renames --name-only "$BEFORE_SHA" "$HEAD_SHA")"
+          elif [ -n "$passed" ] && git cat-file -e "${passed}^{commit}" 2>/dev/null; then
+            changed="$(git diff --no-renames --name-only "$passed" "$HEAD_SHA")"
             diff_ok=1
           fi
           if [ "$diff_ok" -ne 1 ]; then

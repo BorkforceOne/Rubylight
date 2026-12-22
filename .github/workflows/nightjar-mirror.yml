@@ -6,16 +6,15 @@ name: Nightjar mirror
 # the version Rubylight's RC of the same commit gets (rc.mjs plan). A push that changes only
 # files CI skips (docs, notes, client/.github) is mirrored too; rc.yml builds no RC for it.
 # Each run mirrors main as it is when the run starts, once the CI runs of its newest client
-# changes passed, so an older run that waited adds nothing. Nothing here waits for a Mac: when the Mac
-# tests pass, the apple job tells nightjar's release-apple.yml, which adds the Mac, iPhone and Apple TV
-# packages to a release that still lacks them.
+# changes passed, so an older run that waited adds nothing. Nothing here waits for a Mac:
+# nightjar-apple.yml reports the Mac runs to nightjar.
 # The push and the dispatch use the rubylight-pretriage-bot app, which needs Contents and
 # Workflows write on nightjar and bypasses nightjar main's owner-only ruleset.
 # tools/mirror-nightjar.ps1 stays the manual way.
 
 on:
   workflow_run:
-    workflows: [Nightjar Android, Nightjar macOS, Nightjar iOS, Nightjar webOS, Nightjar Windows]
+    workflows: [Nightjar Android, Nightjar webOS, Nightjar Windows]
     types: [completed]
     branches: [main]
   push:
@@ -33,8 +32,7 @@ jobs:
   mirror:
     if: >-
       github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.name != 'Nightjar macOS' && github.event.workflow_run.name != 'Nightjar iOS')
+        github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -148,24 +146,3 @@ jobs:
           gh api repos/RamazanKara/nightjar/dispatches -f event_type=rc -F "client_payload[release]=$release" \
             -f "client_payload[version]=$VERSION" -f "client_payload[sha]=$NIGHTJAR" > /dev/null
           echo "::notice::nightjar rc.yml builds $NIGHTJAR (v$VERSION, release build: $release)"
-
-  apple:
-    if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      (github.event.workflow_run.name == 'Nightjar macOS' || github.event.workflow_run.name == 'Nightjar iOS')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
-        with:
-          client-id: ${{ vars.PRETRIAGE_CLIENT_ID }}
-          private-key: ${{ secrets.PRETRIAGE_APP_KEY }}
-          owner: RamazanKara
-          repositories: nightjar
-          permission-contents: write
-      - name: Let the latest release get its Apple packages
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: gh api repos/RamazanKara/nightjar/dispatches -f event_type=apple

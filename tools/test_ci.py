@@ -1339,13 +1339,16 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         # A workflow the gate waits for must also start the mirror when it ends.
         waited = {f'.github/workflows/{name}' for name in re.findall(r'check (nightjar-\w+\.yml)', gate)}
         names = {yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))['name'] for path in waited}
-        # The Mac runs start only the job that asks for the Apple packages: nothing else waits for a Mac.
-        apple = {'Nightjar macOS', 'Nightjar iOS'}
-        self.assertEqual(names & apple, set())
-        self.assertEqual(set(mirror[True]['workflow_run']['workflows']), names | apple)
-        for name in apple:
-            self.assertIn(f"github.event.workflow_run.name != '{name}'", mirror['jobs']['mirror']['if'])
-            self.assertIn(f"github.event.workflow_run.name == '{name}'", mirror['jobs']['apple']['if'])
+        # Nothing here waits for a Mac. Mac runs report to nightjar from a workflow of their own: in this one's
+        # concurrency group a run that has nothing to mirror could replace the waiting one that does.
+        apple = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-apple.yml').read_text(encoding='utf-8'))
+        macs = {'Nightjar macOS', 'Nightjar iOS'}
+        self.assertEqual(names & macs, set())
+        self.assertEqual(set(mirror[True]['workflow_run']['workflows']), names)
+        self.assertEqual(set(apple[True]['workflow_run']['workflows']), macs)
+        self.assertNotIn('concurrency', apple)
+        # A failure is reported as well, so that a release doesn't wait for packages in silence.
+        self.assertNotIn('conclusion', apple['jobs']['report']['if'])
         self.assertIn('.config/nextest.toml', android)
         body = gate[gate.index('check()'):gate.index('check nightjar-android.yml')]
         self.assertNotIn('exit 0', body)
@@ -1595,6 +1598,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertEqual(jobs['tvos']['env'][key], ci_tv['env'][key])
         # One failed package doesn't hold back the others; the iPhone gets the scarce runner first.
         self.assertEqual(jobs['tvos']['needs'], ['plan', 'ios'])
+        self.assertIn("(needs.ios.result == 'success' || needs.ios.result == 'skipped')", jobs['tvos']['if'])
+        self.assertIn("needs.plan.outputs.repair == 'true'", jobs['publish']['if'])
         self.assertEqual(jobs['publish']['needs'], ['plan', 'mac', 'ios', 'tvos'])
         for name in macs:
             self.assertIn(f"needs.{name}.result == 'success'", jobs['publish']['if'])
@@ -1618,6 +1623,9 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         for name in ('android', 'ios', 'macos', 'webos', 'windows'):
             workflow = yaml.safe_load((ci.ROOT / f'.github/workflows/nightjar-{name}.yml').read_text(encoding='utf-8'))
             self.assertIn('schedule', workflow[True], name)
+            # The weekly run never cancels a push's, nor does a newer push the Mac tests of a release.
+            self.assertIn("github.event_name == 'schedule' && '-weekly'", workflow['concurrency']['group'], name)
+            self.assertEqual("'release(') && github.sha" in workflow['concurrency']['group'], name in ('macos', 'ios'), name)
             for job_name, job in workflow['jobs'].items():
                 if job_name in ('gate', 'trim-cache'):
                     continue
@@ -1626,9 +1634,13 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         # The release's commit is built once, by the dry run that its tag publishes.
         mirror = (ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8')
         self.assertIn('client_payload[release]=$release', mirror)
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         rc = yaml.safe_load((ci.ROOT / 'client/.github/workflows/rc.yml').read_text(encoding='utf-8'))
         newest = next(s['run'] for s in rc['jobs']['rc']['steps'] if s.get('id') == 'newest')
         self.assertIn('--commit "$sha"', newest)
+        self.assertIn('.displayTitle == "Release dry run"', newest)
+        self.assertIn("inputs.dry_run && 'Release dry run'", release['run-name'])
+        self.assertNotIn('merge-base origin/main', (ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
         self.assertIn('release.yml -R "$GITHUB_REPOSITORY" --ref main -f dry_run=true', newest)
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('jq'), 'runs the action with bash and jq')

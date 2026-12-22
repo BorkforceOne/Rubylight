@@ -19,7 +19,7 @@ on:
 
 # A newer push to the same branch (including main and wip/**) supersedes any in-flight run.
 concurrency:
-  group: nightjar-android-${{ github.ref }}
+  group: nightjar-android-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: true
 
 permissions:
