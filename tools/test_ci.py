@@ -1888,7 +1888,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertIsNone(error)
         self.assertEqual(uploads, [dmg, ios, tv, source, sums])
         complete(full)
-        self.assertTrue(full[sums].startswith(f"{digest(b'apk')}  nightjar.apk\n".encode()))
+        self.assertEqual(full[sums].decode().splitlines()[0], f"{digest(b'apk')}  nightjar.apk")
         self.assertEqual(json.loads(full[source])['apps'][0]['versions'][0]['size'], len(ipa.getvalue()))
         # A check changes nothing, and neither does a second run.
         self.assertEqual(add(publish=False)[::2], (None, []))
