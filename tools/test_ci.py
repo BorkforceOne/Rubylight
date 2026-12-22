@@ -1,5 +1,5 @@
 import hashlib
-import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
+import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest, zipfile
 from unittest import mock
 
 import yaml
@@ -1163,6 +1163,33 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                     check(required, version)
             for optional in ('_arm-webos44.ipk', 'nightjar-decky.zip', 'linux-aarch64.deb'):
                 check(optional, version)
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with a stand-in for gh')
+    def test_an_android_prerelease_ships_the_pictures_of_its_smoke_test(self):
+        client = ci.ROOT / 'client'
+        workflow = yaml.safe_load((client / '.github/workflows/android.yml').read_text(encoding='utf-8'))
+        step = next(s for s in workflow['jobs']['build']['steps'] if s.get('name') == 'Publish pre-release')
+        smoke = (client / 'scripts/emulator-smoke.py').read_text(encoding='utf-8')
+        shots = re.search(r'(?m)^SHOTS = ROOT / "([^"]+)"', smoke)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            # Both builds are tested, and their pictures carry the same names.
+            for name in ('home.png', 'release/home.png'):
+                (work / shots / name).parent.mkdir(parents=True, exist_ok=True)
+                (work / shots / name).write_text(name, encoding='utf-8')
+            (work / 'bin').mkdir()
+            gh = work / 'bin/gh'
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > gh.txt\n', encoding='utf-8')
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}", TAG='v9.9.9-test.1',
+                       NOTES='', GITHUB_REPOSITORY='example/nightjar', GITHUB_SHA='0' * 40)
+            run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], cwd=work, env=env,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn('smoke-screenshots.zip', (work / 'gh.txt').read_text(encoding='utf-8').splitlines())
+            with zipfile.ZipFile(work / 'smoke-screenshots.zip') as pictures:
+                packed = sorted(pictures.read(name).decode() for name in pictures.namelist() if name.endswith('.png'))
+        self.assertEqual(packed, ['home.png', 'release/home.png'])
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
