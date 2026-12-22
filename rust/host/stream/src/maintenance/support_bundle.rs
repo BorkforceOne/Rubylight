@@ -62,13 +62,12 @@ fn redactor(h: &Host) -> Redactor {
     }
     let config = h.config.read().unwrap().clone();
     redactor.pc(&crate::network::host_name(&config));
-    // The console's own address behind a proxy, and the receivers the webhook lines name.
-    let hooks = butterpollo_session::webhook::parse_webhooks_allow_empty_secrets(
-        config.get("webhooks", "[]"),
-    )
-    .unwrap_or_default();
+    // The console's own address behind a proxy, and the receivers the webhook lines name, also
+    // those of a list the host refuses: that line names one too.
+    let hooks: Vec<Value> = serde_json::from_str(config.get("webhooks", "[]")).unwrap_or_default();
+    let receivers = hooks.iter().filter_map(|hook| hook["url"].as_str());
     let addresses = config.list("csrf_allowed_origins");
-    for address in addresses.iter().chain(hooks.iter().map(|hook| &hook.url)) {
+    for address in addresses.iter().map(String::as_str).chain(receivers) {
         if let Ok(address) = url::Url::parse(address)
             && let Some(url::Host::Domain(name)) = address.host()
             && name != "localhost"
@@ -368,6 +367,28 @@ mod tests {
         assert_eq!(
             diagnostics["config"]["csrf_allowed_origins"],
             "[\"https://[host]\",\"https://localhost:8443\"]"
+        );
+    }
+
+    #[test]
+    fn the_receivers_of_a_refused_webhook_list_leave_the_bundle_too() {
+        let (f, _) = fixture();
+        std::fs::write(
+            f.host.directory.join("logs/butterpollo.log"),
+            "2026-11-26T10:00:00Z  WARN butterpollo_stream::webhooks: webhook https://home.alice.example names an unknown event \"app.opened\"\n",
+        )
+        .unwrap();
+        let config =
+            "webhooks=[{\"url\":\"https://home.alice.example/hook\",\"events\":[\"app.opened\"]}]";
+        *f.host.config.write().unwrap() =
+            butterpollo_config::config::Config::parse(config).unwrap();
+        let entries = entries(&bundle(&f.host, false).unwrap());
+        let everything: String = entries.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(!everything.to_lowercase().contains("alice"), "{everything}");
+        assert!(
+            entries[0]
+                .1
+                .contains("webhook https://[host] names an unknown event")
         );
     }
 
