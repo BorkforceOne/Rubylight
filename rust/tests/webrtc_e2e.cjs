@@ -348,7 +348,7 @@ async function consoleSession(host) {
       if (screenshot) await page.screenshot({path: screenshot});
       const result = streamResult({first, last, g2g, host, offset, extra: {startMs, pageErrors}});
       const stopped = Date.now();
-      await page.click('button:has-text("Quit app")');
+      await page.click('button:has-text("Quit game")');
       const stop = result.stop = {};
       for (let i = 0; i < 50 && !stop.status; i++) { if (idle(await serverinfo(host))) stop.status = 'passed'; else await wait(200); }
       stop.status ||= 'failed'; stop.ms = Date.now() - stopped;
@@ -367,7 +367,7 @@ async function consoleSession(host) {
       ctx.notes.push(...compared.notes);
       const errors = [
         !keyArrived && `the host's input summary does not show F24 alone injected: ${JSON.stringify(input)}`,
-        quitError && `Quit app showed an error: ${quitError}`,
+        quitError && `Quit game showed an error: ${quitError}`,
         pageErrors.length && `page errors: ${pageErrors.slice(0, 5).join(' | ')}`,
         ...compared.problems,
       ].filter(Boolean);
