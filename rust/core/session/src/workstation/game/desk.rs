@@ -17,7 +17,7 @@ use crate::{
         presentation::{bridge::AccessUnit, feed::WindowSource},
         provider::{
             AttachRequest, Coordinator, CoordinatorError, CoordinatorPhase, DeviceSession,
-            ProviderError, ProviderSession, StartRequest,
+            ProviderError, ProviderSession, StartRequest, WorkstationProvider,
         },
         supervisor::{
             AccountKey, Launcher, Provision, RefusalReason, SupervisedDesktop, VideoLauncher,
@@ -260,6 +260,21 @@ fn refused(error: &CoordinatorError) -> Refusal {
     }
 }
 
+/// End the session behind `host`. True once nothing of it is left. A pending
+/// clean-up can be about a lost stream alone, and leave the session open.
+fn signed_out<P: WorkstationProvider>(host: &mut Coordinator<P>) -> bool {
+    if host.has_pending_cleanup() && host.retry_cleanup().is_err() {
+        return false;
+    }
+    match host.phase() {
+        CoordinatorPhase::Idle | CoordinatorPhase::Ended => true,
+        _ => host
+            .workstation()
+            .map(|session| session.generation())
+            .is_some_and(|generation| host.end_locally(generation).is_ok()),
+    }
+}
+
 impl<S: Stand> SessionDesk<S> {
     pub fn new(stand: S) -> Self {
         Self {
@@ -492,20 +507,7 @@ impl<S: Stand> Desk for SessionDesk<S> {
     fn close(&mut self, play: u64) -> bool {
         self.routes.end();
         if let Some(open) = &self.open {
-            let mut host = locked(&open.host);
-            let ended = if host.has_pending_cleanup() {
-                host.retry_cleanup().is_ok()
-            } else {
-                match host.phase() {
-                    CoordinatorPhase::Idle | CoordinatorPhase::Ended => true,
-                    _ => host
-                        .workstation()
-                        .map(|session| session.generation())
-                        .is_some_and(|generation| host.end_locally(generation).is_ok()),
-                }
-            };
-            drop(host);
-            if !ended {
+            if !signed_out(&mut locked(&open.host)) {
                 return false;
             }
             self.open = None;
@@ -554,3 +556,6 @@ impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, 
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
