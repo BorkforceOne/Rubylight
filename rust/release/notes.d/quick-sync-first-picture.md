@@ -1,0 +1,2 @@
+- **Intel Quick Sync: streams no longer give up on older graphics chips before the first picture.** The Intel driver could take over ten seconds to get the colour conversion ready, longer than a device waits for a picture. The PC now does this while the game still starts.
+- **The note about missing codecs says when an Intel graphics chip has no AV1 encoder** instead of asking for a driver update.

@@ -506,6 +506,8 @@ Each is absent until the host offers it.
 | `DESCRIBE` | `a=x-rl-max-packet-size:{bytes}` | the largest video packet this stream's path carries: the interface MTU Windows routes to the client through (only when the client is on-link, with no gateway), less the 64 bytes of RTP, UDP and IPv6 headers, rounded down to 16. It is a client's packet size including its 32-byte encryption header, so an encrypted client announces 32 less. 0 or absent on a path of 1500 bytes or less; only a path above 1500 offers a jumbo size |
 | `ANNOUNCE` | `x-nv-video[0].packetSize:{bytes}` | Moonlight's video packet size. Above 1400 it must be a multiple of 16, and the host accepts it only up to what that stream offered, refusing anything larger with 400 naming the attribute; the packetizer, its FEC, and the host's PyroWave UDP probe (`packetsize`, up to 8192) carry it |
 | serverinfo | `AudioCodecs` | audio codecs as bits: 1 Opus (always set), 2 PCM, 4 AC-3, 8 E-AC-3 |
+| serverinfo over HTTPS | `Keep-Alive: timeout={seconds}` header | the host keeps an idle HTTPS connection open this long, so a client may send the requests of a launch over one connection. A client that asks for `Connection: close`, as Moonlight does, gets it |
+| `DESCRIBE` | `a=x-rl-rtsp-parallel:1` | the host takes a launch's `SETUP` requests together, each on its own connection and answered in any order. `ANNOUNCE` follows all of them. A client that ignores the line sends them one after the other, as Moonlight does |
 | `DESCRIBE` | `a=x-rl-audio.codecs:{bits}` | the codecs of this stream |
 | `ANNOUNCE` | `x-rl-audio.codec:{bit}` | one codec; 0, 1 or absent is Opus |
 | serverinfo | `AudioLayouts` | 15 (stereo, 5.1, 7.1 and 7.1.4), sent only with 7.1.4 |

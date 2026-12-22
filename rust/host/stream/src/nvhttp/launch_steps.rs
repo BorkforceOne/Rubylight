@@ -321,6 +321,7 @@ pub fn build_launch(
             .is_some_and(|v| v.parse::<u32>().unwrap_or(0) >= 1),
         rtsp_counter: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1)),
         rtsp_received: Default::default(),
+        timeline: Default::default(),
         preparation: Default::default(),
         limiter_policy: Default::default(),
         vrr_requested: args.get("vrr").is_some_and(|s| s == "1")
