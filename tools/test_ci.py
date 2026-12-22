@@ -917,11 +917,12 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(replay(mac, release='success'), [])
         # Optional packages: a broken build of one doesn't cost the Mac jobs their retry.
         jobs = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']
-        self.assertIs(jobs['tvos']['continue-on-error'], True)
-        self.assertIs(jobs['webos44']['continue-on-error'], True)
+        optional = [name for name, job in jobs.items() if job.get('continue-on-error') is True
+                    and f'needs.{name}.result' not in jobs['release']['if'] and name in jobs['release']['needs']]
+        self.assertLessEqual({'tvos', 'webos44', 'decky'}, set(optional))
         self.assertEqual(jobs['desktop-linux']['continue-on-error'], "${{ matrix.arch == 'aarch64' }}")
         self.assertEqual(next(iter(jobs['desktop-linux']['strategy']['matrix']['include'][0])), 'arch')
-        for name in ('tvos', 'webos44', 'desktop-linux (aarch64, ubuntu-22.04-arm, arm64)'):
+        for name in (*optional, 'desktop-linux (aarch64, ubuntu-22.04-arm, arm64)'):
             broken = dict(mac, name=name, conclusion='failure', runner_name='runner', steps=[{}])
             self.assertEqual(replay(mac, broken), retry, name)
             self.assertEqual(replay(broken), [], name)
