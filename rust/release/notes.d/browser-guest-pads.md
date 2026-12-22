@@ -1,0 +1,1 @@
+- **A guest who switches tabs no longer interrupts the others.** With several guests playing by controller, one of them leaving the browser tab for two seconds briefly released every guest's buttons and sticks. Now only that guest's controller is released.

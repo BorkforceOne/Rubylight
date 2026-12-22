@@ -872,9 +872,8 @@ impl Core {
     /// message resumes them) through the gamepad machine's own release. A stationary mouse
     /// hold generates no `input` events, so one channel's silence alone never releases while
     /// the page's gamepad keepalives (250 ms) prove it alive; a page wedged on every channel
-    /// still has its holds released, slightly later. The shared pad release momentarily
-    /// neutralizes the other side's pads too; their next keepalive (250 ms) restores them,
-    /// while a key left held forever is the worse failure.
+    /// still has its holds released, slightly later. Only the silent page's pads are
+    /// neutralized: a guest who switches tabs must not let go of what everyone else holds.
     fn stale_watchdog(&mut self, now: Instant) {
         fn stale(at: Option<Instant>, now: Instant) -> bool {
             at.is_some_and(|at| now.saturating_duration_since(at) >= STALE_AFTER)
@@ -893,7 +892,8 @@ impl Core {
             self.last_owner_input = None;
             self.release_held(now);
         }
-        let mut neutralize_pads = false;
+        let mut owner_silent = false;
+        let mut silent_guests = Vec::new();
         if self.owner_has_pads()
             && stale(self.last_owner_gamepad, now)
             && overall_stale(self.last_owner_gamepad, self.last_owner_input, now)
@@ -902,7 +902,7 @@ impl Core {
                 "WebRTC input: no gamepad or input message for over two seconds; neutralizing held pads"
             );
             self.last_owner_gamepad = None;
-            neutralize_pads = true;
+            owner_silent = true;
         }
         let guest_ids: Vec<u64> = self.guests.keys().copied().collect();
         for id in guest_ids {
@@ -936,11 +936,14 @@ impl Core {
                 if let Some(guest) = self.guests.get_mut(&id) {
                     guest.last_gamepad_at = None;
                 }
-                neutralize_pads = true;
+                silent_guests.push(tag);
             }
         }
-        if neutralize_pads {
-            let actions = self.pads.release_all();
+        if owner_silent || !silent_guests.is_empty() {
+            let actions = self.pads.release(|id| match guest_of(id) {
+                Some((tag, _)) => silent_guests.contains(&tag),
+                None => owner_silent,
+            });
             self.actions(actions, now, false);
         }
     }
