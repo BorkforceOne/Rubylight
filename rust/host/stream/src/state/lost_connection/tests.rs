@@ -212,6 +212,40 @@ fn another_devices_stream_takes_over_and_a_guests_does_not() {
     assert_eq!(setup.kept(), ["tablet"]);
 }
 
+/// Both screens of a device drop out together, and either may be back first.
+#[test]
+fn a_devices_two_screens_wait_for_each_other() {
+    let second = butterpollo_session::state::second_screen_uuid("phone");
+    for (first_back, waits) in [(second.as_str(), "phone"), ("phone", second.as_str())] {
+        let setup = Setup::new("");
+        setup.lost("phone");
+        setup.lost(&second);
+        let launch = setup.launch(first_back);
+        let display = locked(&setup.fixture.host.app_display)[first_back]
+            .0
+            .clone();
+        setup.fixture.host.stream_took_display(&launch, &display);
+        assert!(setup.with_display(waits, |display| display.loss.waits()));
+        assert_eq!(setup.kept().len(), 2, "{first_back} is back first");
+    }
+}
+
+/// The session's end takes the display itself, and nothing may be left that reads the mouse.
+#[test]
+fn a_display_that_went_with_its_session_leaves_no_watch_behind() {
+    let setup = Setup::new("");
+    setup.lost("phone");
+    assert_eq!(setup.kept(), ["phone"]);
+    let host = &setup.fixture.host;
+    let gone = std::mem::take(&mut *locked(&host.app_display));
+    drop(gone);
+    assert!(setup.pc.watching());
+    assert!(crate::runtime::keeps_house(host) && !crate::runtime::idle(host));
+    assert!(setup.kept().is_empty());
+    assert!(!setup.pc.watching());
+    assert!(!crate::runtime::keeps_house(host) && crate::runtime::idle(host));
+}
+
 #[test]
 fn the_device_that_came_back_leaves_as_ever() {
     let setup = Setup::new("");
