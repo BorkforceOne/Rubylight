@@ -882,7 +882,40 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             check(suffix, publish='true', override='true')
             check(suffix, version='7.9.3-rc.1', publish='true')
 
-    def test_promoted_releases_reach_the_feeds_and_play_despite_skipped_builds(self):
+    def test_stable_tag_without_release_notes_fails_preflight(self):
+        client = ci.ROOT / 'client'
+        workflow = yaml.safe_load((client / '.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = workflow['jobs']['preflight']['steps']
+        sparse = steps[0]['with']['sparse-checkout'].split()
+        self.assertIn('RELEASE_NOTES.md', sparse)
+        self.assertIn('scripts/extract_release_notes.py', sparse)
+        step = next(s for s in steps if s.get('name') == 'Check the stable release notes')
+        self.assertEqual(step['if'], "${{ !contains(steps.version.outputs.version, '-') }}")
+        self.assertEqual(step['env']['PUBLISH'], "${{ github.ref_type == 'tag' && !inputs.dry_run }}")
+        script = step['run'].split("python3 - <<'PY'\n")[1].split('\nPY\n')[0]
+
+        def check(notes, publish='true'):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = pathlib.Path(tmp)
+                (work / 'scripts').mkdir()
+                shutil.copy(client / 'scripts/extract_release_notes.py', work / 'scripts')
+                if notes is not None:
+                    (work / 'RELEASE_NOTES.md').write_text(notes, encoding='utf-8')
+                env = dict(os.environ, VERSION='7.9.3', PUBLISH=publish)
+                return subprocess.run([sys.executable, '-c', script], cwd=work, env=env,
+                                      capture_output=True, text=True, timeout=30)
+
+        for heading in ('## New in 7.9.3', '## 7.9.3'):
+            self.assertEqual(check(f'# Notes\n\n{heading}\n\n- A fix.\n').returncode, 0, heading)
+        for notes in (None, '## New in 7.9.2\n\n- A fix.\n', '## New in 7.9.3\n\n-\n',
+                      '## New in 7.9.3-rc.1\n\n- A fix.\n'):
+            tag = check(notes)
+            self.assertEqual(tag.returncode, 1, notes)
+            self.assertIn('::error::RELEASE_NOTES.md has no text for 7.9.3', tag.stdout)
+            dry = check(notes, publish='false')
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn('::warning::', dry.stdout)
+
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         jobs = release['jobs']
         for job in ('play', 'pages-repos'):
