@@ -381,7 +381,7 @@ fn still_expired(h: &Shared, pc: &mut impl Pc, account: u64) -> bool {
         }
     }
     let now = beside(h, pc, account);
-    let mut inner = h.steam_account.locked();
+    let inner = h.steam_account.locked();
     let same = |old: &Expired| {
         now.as_ref()
             .is_some_and(|(user, last)| old.user == *user && old.last == *last)
