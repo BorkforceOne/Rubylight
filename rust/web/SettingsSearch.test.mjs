@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
-const server = await createTestServer({ configFile: false });
+const server = await createTestServer();
 const { schema, categoriesOf, settingGroups } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
 const { buildSearchResults } = await server.ssrLoadModule('/src/components/settings/settings-page.ts');
 const { foundAs, searchSettings, searchWords, settingRank } = await server.ssrLoadModule('/src/components/settings/search.ts');
