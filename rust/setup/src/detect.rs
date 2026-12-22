@@ -249,7 +249,7 @@ fn check_version(installed: &str, incoming: &str) -> anyhow::Result<()> {
     }
     if crate::version::newer(installed, incoming) {
         anyhow::bail!(
-            "Rubylight {installed} is newer than this installer ({incoming}). Downgrades are not supported; your settings have not been changed."
+            "Rubylight {installed} is newer than this installer ({incoming}), so nothing has been changed. To go back to {incoming}, first remove Rubylight in Windows Settings under Apps, without the factory reset: settings and paired devices stay. Then run this installer again."
         );
     }
     Ok(())
