@@ -129,7 +129,7 @@ async fn default_background_checks_the_paired_device_again_before_start() -> Res
         );
         let response = launch_app(&h, 0, game).await?;
         let reason = if disable {
-            "device is disabled"
+            "This device is switched off on the PC"
         } else {
             "isolated game audio unavailable"
         };

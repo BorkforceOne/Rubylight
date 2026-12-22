@@ -480,7 +480,7 @@ fn streaming_session_rejects_disconnected_rdp_and_session_transitions() {
     ] {
         let error = validate_streaming_session(state, false).unwrap_err();
         assert!(error.to_string().contains("disconnected or changing"));
-        assert!(error.to_string().contains("RDP"));
+        assert!(error.to_string().contains("Remote Desktop"));
     }
     for state in [WTSConnectQuery, WTSReset, WTSDown, WTSInit] {
         assert!(validate_streaming_session(state, true).is_err());
