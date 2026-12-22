@@ -90,6 +90,8 @@ pub fn prepare_stream(
     config: &Config,
 ) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
+    // No GPU device may be older than the display this makes, not even an earlier launch's.
+    butterpollo_win_graphics::capture::prepared::release();
     if let Some(target) = configured_window(config)? {
         configured_window_open(&target)?;
         tracing::info!(target = %target, "streaming the configured window");

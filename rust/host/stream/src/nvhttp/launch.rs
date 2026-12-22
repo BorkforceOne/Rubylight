@@ -384,6 +384,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     })();
     if result.is_ok() {
         attempt.succeeded();
+    } else {
+        // No stream follows that would take them.
+        butterpollo_win_graphics::capture::prepared::release();
     }
     timing.0.mark("reply");
     tracing::info!(
@@ -628,6 +631,10 @@ fn launch_back_half(
                 }
             }
         }
+    }
+    // The rest of the launch and the client's handshake need no GPU: open it meanwhile.
+    if role != Role::InputOnly && launch.nucleus.is_none() {
+        crate::stream::first_picture::prepare_gpu(h, &launch);
     }
     // A co-op player's controller drives its slot's pad, never one of its own; a view-only
     // guest has none on the PC.
@@ -992,6 +999,8 @@ pub fn launch_webrtc(
     })();
     if outcome.is_ok() {
         attempt.succeeded();
+    } else {
+        butterpollo_win_graphics::capture::prepared::release();
     }
     outcome.map_err(|error| match error.downcast_ref::<LaunchFailure>() {
         Some(LaunchFailure(404, _)) => WebRtcLaunchError::InvalidApplication,

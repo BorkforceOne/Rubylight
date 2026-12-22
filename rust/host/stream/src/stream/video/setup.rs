@@ -309,6 +309,7 @@ impl SessionThread<'_> {
         mut encoder: &mut Option<Encoder>,
     ) -> Result<Option<Captured<'a>>> {
         let SessionThread { m, h, s } = *self;
+        let _prepared_gpu = crate::stream::first_picture::ReleaseGpu;
         let first_wait = Instant::now();
         let (latest, capture_wake) = m.open_session_capture(&h, &s, &c, &prepared, latest)?;
         s.launch.timeline.took("capture", first_wait, first_wait.elapsed());
