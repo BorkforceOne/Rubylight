@@ -50,6 +50,7 @@ These change without you choosing them.
 
 ##### Connection and picture
 - **The first opening of the menu over your game could stop the picture for seconds with some Intel graphics drivers:** What draws it is now ready about a second after the stream starts.
+- **30 fps games moved less evenly than with 7.9.7 when Nightjar used Balanced or Smoothest video:** 8.0.2 sent each of their pictures only once. The PC now sends the pictures of a steady 30 fps game twice again, without holding new ones back. In return, they show about [N] ms later. <!-- CHECK 30 FPS: only if the PC repeats (t3/81-host-smooth), with the N of client/RELEASE_NOTES.md; otherwise delete this line -->
 - **One short Wi-Fi dropout slowed the next half minute:** After a single loss, the PC now returns to its packet speed much sooner.
 - **A frame limiter (RTSS) that doesn't answer** holds a stream up for less time.
 
