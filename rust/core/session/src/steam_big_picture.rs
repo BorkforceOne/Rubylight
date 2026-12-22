@@ -6,7 +6,7 @@
 //! Resumable disconnects leave Big Picture open, and teardown never cold-starts Steam if
 //! `steam.exe` is no longer running.
 
-use crate::state::atomic_write;
+use crate::state::{atomic_write, remove_if_there};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -58,11 +58,7 @@ impl Journal {
     }
 
     pub fn clear(profile_dir: &Path) -> std::io::Result<()> {
-        match std::fs::remove_file(Self::path(profile_dir)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        }
+        remove_if_there(&Self::path(profile_dir))
     }
 }
 

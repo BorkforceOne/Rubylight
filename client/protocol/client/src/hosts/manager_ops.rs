@@ -10,7 +10,7 @@ use nightjar_policy::hosts::{
     is_tunnel_address, is_wan_candidate, path_plan, poll::is_wan_address, probe_plan_with_extras,
 };
 
-use crate::http::{ServerInfo, certificate_sha256_der, pem_decode_certificate};
+use crate::http::{ServerInfo, certificate_sha256_der};
 use crate::internet;
 
 use super::manager::{HostManager, HostSnapshot, LinkAddOutcome, ManagedTuple};
@@ -576,15 +576,6 @@ impl HostManager {
             self.inner.store.replace_entry(saved)?;
         }
         Ok(())
-    }
-
-    /// Updates a host's pinned PEM certificate in both memory and `hosts.json`.
-    pub fn set_server_certificate_pem(&self, uuid: &str, pem: Option<&str>) -> io::Result<()> {
-        let der = pem
-            .map(pem_decode_certificate)
-            .transpose()
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-        self.update_certificate(uuid, der.as_deref(), None)
     }
 
     /// A PIN exchange can outlive a route, pin or registry change. Check the selection

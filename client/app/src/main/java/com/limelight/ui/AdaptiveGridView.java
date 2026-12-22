@@ -30,7 +30,7 @@ public class AdaptiveGridView extends GridView {
 
     /** Room kept around the selected card for its focus scale and outline, in dp. */
     private static final int FOCUS_MARGIN_DP = 8;
-    /** A TV poster's focus scale when it is focused (tv_poster_focus, tv_poster_focus_small). Its glow is inside its own padding. */
+    /** Room kept on a TV for a poster that grows by this much: posters only get a ring now, the room stays. */
     private static final float POSTER_SCALE = 1.08f;
     private static final float POSTER_SCALE_SMALL = 1.10f;
 
@@ -151,11 +151,6 @@ public class AdaptiveGridView extends GridView {
         // The list may already have scrolled inside the key, or does so in the layout that follows.
         if (revealPending) noteScroll();
         return handled;
-    }
-
-    /** True while a key is held or presses follow each other quickly: screens skip their tweens then. */
-    public boolean isFastTravel() {
-        return travel.isActive(SystemClock.uptimeMillis());
     }
 
     /** Where the first row's top is in the whole list, so two readings differ by exactly what the list scrolled. */

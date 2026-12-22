@@ -122,21 +122,12 @@ struct DisplaySample {
 }
 
 impl DisplaySample {
-    fn missing() -> Self {
+    /// A sample that says the same of everything.
+    fn all(coverage: Coverage) -> Self {
         Self {
-            targets: Coverage::Missing,
-            gdi_names: Coverage::Missing,
-            gdi_adapters: Coverage::Missing,
-            target_contradictory: false,
-            gdi_contradictory: false,
-        }
-    }
-
-    fn unknown() -> Self {
-        Self {
-            targets: Coverage::Unknown,
-            gdi_names: Coverage::Unknown,
-            gdi_adapters: Coverage::Unknown,
+            targets: coverage.clone(),
+            gdi_names: coverage.clone(),
+            gdi_adapters: coverage,
             target_contradictory: false,
             gdi_contradictory: false,
         }
@@ -144,8 +135,8 @@ impl DisplaySample {
 
     fn parse(value: &Value) -> Self {
         match source(value) {
-            Source::Missing => Self::missing(),
-            Source::Malformed => Self::unknown(),
+            Source::Missing => Self::all(Coverage::Missing),
+            Source::Malformed => Self::all(Coverage::Unknown),
             Source::Present(sample) => {
                 let (targets, target_contradictory) = parse_targets(sample.get("displays"));
                 let (gdi_names, gdi_adapters, gdi_contradictory) =
@@ -252,69 +243,61 @@ fn parse_session_displays(value: Option<&Value>) -> (Coverage, Coverage, bool) {
     }
 }
 
-fn pair_sets(a: &Coverage, b: &Coverage, contradictory: bool) -> &'static str {
+/// What `judge` says of two complete sets. A sample that was not taken is "missing"; one that is
+/// incomplete or contradicts itself decides nothing.
+fn judge_sets(
+    a: &Coverage,
+    b: &Coverage,
+    contradictory: bool,
+    judge: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>) -> &'static str,
+) -> &'static str {
     if a.missing() || b.missing() {
         return "missing";
     }
-    if contradictory {
-        return "unknown";
-    }
     match (a.complete(), b.complete()) {
-        (Some(a), Some(b)) => {
-            if a.is_empty() || b.is_empty() {
-                "no_devices"
-            } else if a.is_disjoint(b) {
-                "disjoint"
-            } else {
-                "shared"
-            }
-        }
+        (Some(a), Some(b)) if !contradictory => judge(a, b),
         _ => "unknown",
     }
 }
 
-fn temporal_sets(a: &Coverage, b: &Coverage, contradictory: bool) -> &'static str {
-    if a.missing() || b.missing() {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    match (a.complete(), b.complete()) {
-        (Some(a), Some(b)) => {
-            if a.is_empty() && b.is_empty() {
-                "no_devices"
-            } else if a == b {
-                "stable"
-            } else {
-                "changed"
-            }
+fn pair_sets(a: &Coverage, b: &Coverage, contradictory: bool) -> &'static str {
+    judge_sets(a, b, contradictory, |a, b| {
+        if a.is_empty() || b.is_empty() {
+            "no_devices"
+        } else if a.is_disjoint(b) {
+            "disjoint"
+        } else {
+            "shared"
         }
-        _ => "unknown",
-    }
+    })
+}
+
+fn temporal_sets(early: &Coverage, late: &Coverage, contradictory: bool) -> &'static str {
+    judge_sets(early, late, contradictory, |early, late| {
+        if early != late {
+            "changed"
+        } else if early.is_empty() {
+            "no_devices"
+        } else {
+            "stable"
+        }
+    })
 }
 
 fn loss_sets(late: &Coverage, disconnected: &Coverage, contradictory: bool) -> &'static str {
-    if late.missing() || disconnected.missing() {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    let (Some(late), Some(disconnected)) = (late.complete(), disconnected.complete()) else {
-        return "unknown";
-    };
-    if late.is_empty() && disconnected.is_empty() {
-        "no_devices"
-    } else if late.is_empty() {
-        "changed"
-    } else if disconnected.is_empty() || late.is_disjoint(disconnected) {
-        "lost"
-    } else if late == disconnected {
-        "retained"
-    } else {
-        "changed"
-    }
+    judge_sets(late, disconnected, contradictory, |late, disconnected| {
+        if late.is_empty() && disconnected.is_empty() {
+            "no_devices"
+        } else if late.is_empty() {
+            "changed"
+        } else if disconnected.is_empty() || late.is_disjoint(disconnected) {
+            "lost"
+        } else if late == disconnected {
+            "retained"
+        } else {
+            "changed"
+        }
+    })
 }
 
 fn name_collision(parent: &DisplaySample, child: &DisplaySample) -> &'static str {
@@ -343,72 +326,55 @@ fn name_collision(parent: &DisplaySample, child: &DisplaySample) -> &'static str
     }
 }
 
-fn display_summary(sample: &DisplaySample) -> Value {
+/// One value for each of the four samples: parent, early, late and disconnected.
+fn by_stage<T>(samples: [T; 4], value: impl Fn(T) -> Value) -> Value {
+    let [parent, early, late, disconnected] = samples.map(value);
     json!({
-        "physical_targets": {
-            "status": sample.targets.display_status(sample.target_contradictory),
-            "count": sample.targets.count(),
-        },
-        "session_gdi_names": {
-            "status": sample.gdi_names.display_status(sample.gdi_contradictory),
-            "count": sample.gdi_names.count(),
-        },
-        "session_gdi_adapters": {
-            "status": sample.gdi_adapters.display_status(sample.gdi_contradictory),
-            "count": sample.gdi_adapters.count(),
-        },
+        "parent": parent,
+        "early": early,
+        "late": late,
+        "disconnected": disconnected,
+    })
+}
+
+fn display_summary(sample: &DisplaySample) -> Value {
+    let summary = |coverage: &Coverage, contradictory| {
+        json!({
+            "status": coverage.display_status(contradictory),
+            "count": coverage.count(),
+        })
+    };
+    json!({
+        "physical_targets": summary(&sample.targets, sample.target_contradictory),
+        "session_gdi_names": summary(&sample.gdi_names, sample.gdi_contradictory),
+        "session_gdi_adapters": summary(&sample.gdi_adapters, sample.gdi_contradictory),
         "contradictory": sample.target_contradictory || sample.gdi_contradictory,
     })
 }
 
-fn displays_report(
-    parent: &DisplaySample,
-    early: &DisplaySample,
-    late: &DisplaySample,
-    disconnected: &DisplaySample,
-) -> Value {
-    let target_bad =
-        |a: &DisplaySample, b: &DisplaySample| a.target_contradictory || b.target_contradictory;
-    let gdi_bad = |a: &DisplaySample, b: &DisplaySample| a.gdi_contradictory || b.gdi_contradictory;
+/// Compares one set of the four samples. Each comes with whether it contradicts itself.
+fn compare_displays([parent, early, late, disconnected]: [(&Coverage, bool); 4]) -> Value {
     json!({
-        "parent": display_summary(parent),
-        "early": display_summary(early),
-        "late": display_summary(late),
-        "disconnected": display_summary(disconnected),
-        "physical_targets": {
-            "early_vs_parent": pair_sets(&parent.targets, &early.targets, target_bad(parent, early)),
-            "late_vs_parent": pair_sets(&parent.targets, &late.targets, target_bad(parent, late)),
-            "early_vs_late": temporal_sets(&early.targets, &late.targets, target_bad(early, late)),
-            "disconnected_vs_late": loss_sets(
-                &late.targets,
-                &disconnected.targets,
-                target_bad(late, disconnected),
-            ),
-        },
-        "session_relative_gdi_names": {
-            "early_vs_parent": pair_sets(&parent.gdi_names, &early.gdi_names, gdi_bad(parent, early)),
-            "late_vs_parent": pair_sets(&parent.gdi_names, &late.gdi_names, gdi_bad(parent, late)),
-            "early_vs_late": temporal_sets(&early.gdi_names, &late.gdi_names, gdi_bad(early, late)),
-            "disconnected_vs_late": loss_sets(
-                &late.gdi_names,
-                &disconnected.gdi_names,
-                gdi_bad(late, disconnected),
-            ),
-            "name_collision_early": name_collision(parent, early),
-            "name_collision_late": name_collision(parent, late),
-        },
-        "session_relative_gdi_adapters": {
-            "early_vs_parent": pair_sets(&parent.gdi_adapters, &early.gdi_adapters, gdi_bad(parent, early)),
-            "late_vs_parent": pair_sets(&parent.gdi_adapters, &late.gdi_adapters, gdi_bad(parent, late)),
-            "early_vs_late": temporal_sets(&early.gdi_adapters, &late.gdi_adapters, gdi_bad(early, late)),
-            "disconnected_vs_late": loss_sets(
-                &late.gdi_adapters,
-                &disconnected.gdi_adapters,
-                gdi_bad(late, disconnected),
-            ),
-        },
-        "gdi_identity_scope": "session_relative_not_physical_target_identity",
+        "early_vs_parent": pair_sets(parent.0, early.0, parent.1 || early.1),
+        "late_vs_parent": pair_sets(parent.0, late.0, parent.1 || late.1),
+        "early_vs_late": temporal_sets(early.0, late.0, early.1 || late.1),
+        "disconnected_vs_late": loss_sets(late.0, disconnected.0, late.1 || disconnected.1),
     })
+}
+
+fn displays_report(samples: [&DisplaySample; 4]) -> Value {
+    let [parent, early, late, _] = samples;
+    let mut report = by_stage(samples, display_summary);
+    report["physical_targets"] =
+        compare_displays(samples.map(|s| (&s.targets, s.target_contradictory)));
+    let mut names = compare_displays(samples.map(|s| (&s.gdi_names, s.gdi_contradictory)));
+    names["name_collision_early"] = name_collision(parent, early).into();
+    names["name_collision_late"] = name_collision(parent, late).into();
+    report["session_relative_gdi_names"] = names;
+    report["session_relative_gdi_adapters"] =
+        compare_displays(samples.map(|s| (&s.gdi_adapters, s.gdi_contradictory)));
+    report["gdi_identity_scope"] = "session_relative_not_physical_target_identity".into();
+    report
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,56 +446,55 @@ fn readiness_label(readiness: Readiness) -> &'static str {
     }
 }
 
-fn readiness_vs_parent(parent: Readiness, child: Readiness) -> &'static str {
-    match (parent, child) {
+/// The label `judge` gives two known states, by whether each was ready.
+fn judge_readiness(
+    a: Readiness,
+    b: Readiness,
+    judge: fn(bool, bool) -> &'static str,
+) -> &'static str {
+    match (a, b) {
         (Readiness::Missing, _) | (_, Readiness::Missing) => "missing",
         (Readiness::Unknown, _) | (_, Readiness::Unknown) => "unknown",
-        (Readiness::Ready, Readiness::Ready) => "ready",
-        (Readiness::Ready, Readiness::NotReady) | (Readiness::NotReady, Readiness::NotReady) => {
-            "not_ready"
-        }
-        (Readiness::NotReady, Readiness::Ready) => "changed",
+        (a, b) => judge(a == Readiness::Ready, b == Readiness::Ready),
     }
+}
+
+fn readiness_vs_parent(parent: Readiness, child: Readiness) -> &'static str {
+    judge_readiness(parent, child, |parent, child| match (parent, child) {
+        (true, true) => "ready",
+        (_, false) => "not_ready",
+        (false, true) => "changed",
+    })
 }
 
 fn readiness_temporal(early: Readiness, late: Readiness) -> &'static str {
-    match (early, late) {
-        (Readiness::Missing, _) | (_, Readiness::Missing) => "missing",
-        (Readiness::Unknown, _) | (_, Readiness::Unknown) => "unknown",
-        (Readiness::Ready, Readiness::Ready) => "stable_ready",
-        (Readiness::NotReady, Readiness::Ready) => "became_ready",
-        (Readiness::Ready, Readiness::NotReady) => "lost_ready",
-        (Readiness::NotReady, Readiness::NotReady) => "stable_not_ready",
-    }
+    judge_readiness(early, late, |early, late| match (early, late) {
+        (true, true) => "stable_ready",
+        (false, true) => "became_ready",
+        (true, false) => "lost_ready",
+        (false, false) => "stable_not_ready",
+    })
 }
 
 fn readiness_loss(late: Readiness, disconnected: Readiness) -> &'static str {
-    match (late, disconnected) {
-        (Readiness::Missing, _) | (_, Readiness::Missing) => "missing",
-        (Readiness::Unknown, _) | (_, Readiness::Unknown) => "unknown",
-        (Readiness::Ready, Readiness::Ready) => "retained",
-        (Readiness::Ready, Readiness::NotReady) => "lost",
-        (Readiness::NotReady, Readiness::Ready) => "changed",
-        (Readiness::NotReady, Readiness::NotReady) => "unchanged",
-    }
+    judge_readiness(late, disconnected, |late, disconnected| {
+        match (late, disconnected) {
+            (true, true) => "retained",
+            (true, false) => "lost",
+            (false, true) => "changed",
+            (false, false) => "unchanged",
+        }
+    })
 }
 
-fn desktop_report(
-    parent: Readiness,
-    early: Readiness,
-    late: Readiness,
-    disconnected: Readiness,
-) -> Value {
-    json!({
-        "parent": readiness_label(parent),
-        "early": readiness_label(early),
-        "late": readiness_label(late),
-        "disconnected": readiness_label(disconnected),
-        "early_vs_parent": readiness_vs_parent(parent, early),
-        "late_vs_parent": readiness_vs_parent(parent, late),
-        "early_vs_late": readiness_temporal(early, late),
-        "disconnected_vs_late": readiness_loss(late, disconnected),
-    })
+fn desktop_report(samples: [Readiness; 4]) -> Value {
+    let [parent, early, late, disconnected] = samples;
+    let mut report = by_stage(samples, |sample| readiness_label(sample).into());
+    report["early_vs_parent"] = readiness_vs_parent(parent, early).into();
+    report["late_vs_parent"] = readiness_vs_parent(parent, late).into();
+    report["early_vs_late"] = readiness_temporal(early, late).into();
+    report["disconnected_vs_late"] = readiness_loss(late, disconnected).into();
+    report
 }
 
 #[derive(Clone, Debug)]
@@ -548,23 +513,28 @@ struct Flow {
     contradictory: bool,
 }
 
+impl RoleState {
+    fn device(&self) -> Option<&str> {
+        match self {
+            Self::Present(digest) => Some(digest),
+            _ => None,
+        }
+    }
+}
+
 impl Flow {
-    fn missing() -> Self {
+    /// A direction whose roles and devices are all in one state.
+    fn all(role: RoleState, active: Coverage) -> Self {
         Self {
-            console: RoleState::Missing,
-            communications: RoleState::Missing,
-            active: Coverage::Missing,
+            console: role.clone(),
+            communications: role,
+            active,
             contradictory: false,
         }
     }
 
     fn unknown() -> Self {
-        Self {
-            console: RoleState::Unknown,
-            communications: RoleState::Unknown,
-            active: Coverage::Unknown,
-            contradictory: false,
-        }
+        Self::all(RoleState::Unknown, Coverage::Unknown)
     }
 }
 
@@ -574,30 +544,23 @@ struct AudioSample {
 }
 
 impl AudioSample {
-    fn missing() -> Self {
+    fn both(flow: Flow) -> Self {
         Self {
-            render: Flow::missing(),
-            capture: Flow::missing(),
-        }
-    }
-
-    fn unknown() -> Self {
-        Self {
-            render: Flow::unknown(),
-            capture: Flow::unknown(),
+            render: flow.clone(),
+            capture: flow,
         }
     }
 
     fn parse(value: &Value) -> Self {
         match source(value) {
-            Source::Missing => Self::missing(),
-            Source::Malformed => Self::unknown(),
+            Source::Missing => Self::both(Flow::all(RoleState::Missing, Coverage::Missing)),
+            Source::Malformed => Self::both(Flow::unknown()),
             Source::Present(sample) => match sample.get("default_endpoints") {
                 Some(Value::Object(endpoints)) => Self {
                     render: parse_flow(endpoints.get("render")),
                     capture: parse_flow(endpoints.get("capture")),
                 },
-                _ => Self::unknown(),
+                _ => Self::both(Flow::unknown()),
             },
         }
     }
@@ -678,96 +641,63 @@ fn role_label(role: &RoleState) -> &'static str {
     }
 }
 
-fn role_vs_parent(parent: &RoleState, child: &RoleState, contradictory: bool) -> &'static str {
-    if matches!(parent, RoleState::Missing) || matches!(child, RoleState::Missing) {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    match (parent, child) {
+/// What `judge` says of two known roles, `None` for a role without a device. A sample that was
+/// not taken is "missing"; one that is unreadable or contradicts itself decides nothing.
+fn judge_roles(
+    a: &RoleState,
+    b: &RoleState,
+    contradictory: bool,
+    judge: fn(Option<&str>, Option<&str>) -> &'static str,
+) -> &'static str {
+    match (a, b) {
+        (RoleState::Missing, _) | (_, RoleState::Missing) => "missing",
         (RoleState::Unknown, _) | (_, RoleState::Unknown) => "unknown",
-        (RoleState::Present(a), RoleState::Present(b)) if a == b => "shared",
-        (RoleState::Present(_), RoleState::Present(_)) => "disjoint",
-        (_, RoleState::Absent) => "absent_default",
-        (RoleState::Absent, _) => "absent_parent",
-        _ => "unknown",
+        _ if contradictory => "unknown",
+        (a, b) => judge(a.device(), b.device()),
     }
+}
+
+fn role_vs_parent(parent: &RoleState, child: &RoleState, contradictory: bool) -> &'static str {
+    judge_roles(parent, child, contradictory, |parent, child| {
+        match (parent, child) {
+            (_, None) => "absent_default",
+            (None, _) => "absent_parent",
+            (parent, child) if parent == child => "shared",
+            _ => "disjoint",
+        }
+    })
 }
 
 fn role_temporal(early: &RoleState, late: &RoleState, contradictory: bool) -> &'static str {
-    if matches!(early, RoleState::Missing) || matches!(late, RoleState::Missing) {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    match (early, late) {
-        (RoleState::Unknown, _) | (_, RoleState::Unknown) => "unknown",
-        (RoleState::Present(a), RoleState::Present(b)) if a == b => "stable",
-        (RoleState::Absent, RoleState::Absent) => "stable",
-        _ => "changed",
-    }
+    judge_roles(early, late, contradictory, |early, late| {
+        if early == late { "stable" } else { "changed" }
+    })
 }
 
 fn role_loss(late: &RoleState, disconnected: &RoleState, contradictory: bool) -> &'static str {
-    if matches!(late, RoleState::Missing) || matches!(disconnected, RoleState::Missing) {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    match (late, disconnected) {
-        (RoleState::Unknown, _) | (_, RoleState::Unknown) => "unknown",
-        (RoleState::Present(_), RoleState::Absent) => "lost",
-        (RoleState::Present(a), RoleState::Present(b)) if a == b => "retained",
-        (RoleState::Present(_), RoleState::Present(_)) => "changed",
-        (RoleState::Absent, RoleState::Absent) => "unchanged",
-        (RoleState::Absent, RoleState::Present(_)) => "changed",
-        _ => "unknown",
-    }
+    judge_roles(
+        late,
+        disconnected,
+        contradictory,
+        |late, disconnected| match (late, disconnected) {
+            (Some(_), None) => "lost",
+            (None, None) => "unchanged",
+            (late, disconnected) if late == disconnected => "retained",
+            _ => "changed",
+        },
+    )
 }
 
 fn active_vs_parent(parent: &Coverage, child: &Coverage, contradictory: bool) -> &'static str {
-    if parent.missing() || child.missing() {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    match (parent.complete(), child.complete()) {
-        (Some(parent), Some(child)) => {
-            if child.is_empty() {
-                "no_devices"
-            } else if parent.is_empty() || parent.is_disjoint(child) {
-                "disjoint"
-            } else {
-                "shared"
-            }
+    judge_sets(parent, child, contradictory, |parent, child| {
+        if child.is_empty() {
+            "no_devices"
+        } else if parent.is_disjoint(child) {
+            "disjoint"
+        } else {
+            "shared"
         }
-        _ => "unknown",
-    }
-}
-
-fn active_temporal(early: &Coverage, late: &Coverage, contradictory: bool) -> &'static str {
-    if early.missing() || late.missing() {
-        return "missing";
-    }
-    if contradictory {
-        return "unknown";
-    }
-    match (early.complete(), late.complete()) {
-        (Some(early), Some(late)) => {
-            if early != late {
-                "changed"
-            } else if early.is_empty() {
-                "no_devices"
-            } else {
-                "stable"
-            }
-        }
-        _ => "unknown",
-    }
+    })
 }
 
 fn flow_summary(flow: &Flow) -> Value {
@@ -794,7 +724,7 @@ fn flow_temporal(early: &Flow, late: &Flow) -> Value {
     json!({
         "console": role_temporal(&early.console, &late.console, bad),
         "communications": role_temporal(&early.communications, &late.communications, bad),
-        "active": active_temporal(&early.active, &late.active, bad),
+        "active": temporal_sets(&early.active, &late.active, bad),
     })
 }
 
@@ -807,37 +737,28 @@ fn flow_loss(late: &Flow, disconnected: &Flow) -> Value {
     })
 }
 
-fn audio_report(
-    parent: &AudioSample,
-    early: &AudioSample,
-    late: &AudioSample,
-    disconnected: &AudioSample,
-) -> Value {
-    let sample = |sample: &AudioSample| {
+fn compare_flows([parent, early, late, disconnected]: [&Flow; 4]) -> Value {
+    json!({
+        "early_vs_parent": flow_vs_parent(parent, early),
+        "late_vs_parent": flow_vs_parent(parent, late),
+        "disconnected_vs_parent": flow_vs_parent(parent, disconnected),
+        "early_vs_late": flow_temporal(early, late),
+        "disconnected_vs_late": flow_loss(late, disconnected),
+    })
+}
+
+fn audio_report(samples: [&AudioSample; 4]) -> Value {
+    let mut report = by_stage(samples, |sample| {
         json!({
             "render": flow_summary(&sample.render),
             "capture": flow_summary(&sample.capture),
         })
-    };
-    let flow = |parent: &Flow, early: &Flow, late: &Flow, disconnected: &Flow| {
-        json!({
-            "early_vs_parent": flow_vs_parent(parent, early),
-            "late_vs_parent": flow_vs_parent(parent, late),
-            "disconnected_vs_parent": flow_vs_parent(parent, disconnected),
-            "early_vs_late": flow_temporal(early, late),
-            "disconnected_vs_late": flow_loss(late, disconnected),
-        })
-    };
-    json!({
-        "parent": sample(parent),
-        "early": sample(early),
-        "late": sample(late),
-        "disconnected": sample(disconnected),
-        "comparisons": {
-            "render": flow(&parent.render, &early.render, &late.render, &disconnected.render),
-            "capture": flow(&parent.capture, &early.capture, &late.capture, &disconnected.capture),
-        },
-    })
+    });
+    report["comparisons"] = json!({
+        "render": compare_flows(samples.map(|sample| &sample.render)),
+        "capture": compare_flows(samples.map(|sample| &sample.capture)),
+    });
+    report
 }
 
 // The standalone report reader also runs without the Windows session crate.
@@ -854,39 +775,15 @@ fn controllers(sample: &Value) -> &str {
 
 /// Compare four endpoint observations without emitting their raw identities.
 pub(super) fn compare(parent: &Value, early: &Value, late: &Value, disconnected: &Value) -> Value {
+    let samples = [parent, early, late, disconnected];
     json!({
         "diagnostic_only": true,
         "isolation_verified": false,
-        "game_controllers": {
-            "parent": controllers(parent),
-            "early": controllers(early),
-            "late": controllers(late),
-            "disconnected": controllers(disconnected),
-        },
-        "samples": {
-            "parent": sample_state(parent),
-            "early": sample_state(early),
-            "late": sample_state(late),
-            "disconnected": sample_state(disconnected),
-        },
-        "desktop": desktop_report(
-            parse_desktop(parent),
-            parse_desktop(early),
-            parse_desktop(late),
-            parse_desktop(disconnected),
-        ),
-        "displays": displays_report(
-            &DisplaySample::parse(parent),
-            &DisplaySample::parse(early),
-            &DisplaySample::parse(late),
-            &DisplaySample::parse(disconnected),
-        ),
-        "audio": audio_report(
-            &AudioSample::parse(parent),
-            &AudioSample::parse(early),
-            &AudioSample::parse(late),
-            &AudioSample::parse(disconnected),
-        ),
+        "game_controllers": by_stage(samples, |sample| controllers(sample).into()),
+        "samples": by_stage(samples, |sample| sample_state(sample).into()),
+        "desktop": desktop_report(samples.map(parse_desktop)),
+        "displays": displays_report(samples.map(DisplaySample::parse).each_ref()),
+        "audio": audio_report(samples.map(AudioSample::parse).each_ref()),
     })
 }
 
@@ -936,6 +833,13 @@ mod tests {
                 assert_eq!(report["game_controllers"][stage], "unknown");
             }
             assert_eq!(report["isolation_verified"], false);
+        }
+    }
+
+    /// Checks the label at each of these places of a report.
+    fn labels(report: &Value, expected: &Value) {
+        for (place, label) in expected.as_object().unwrap() {
+            assert_eq!(report.pointer(place), Some(label), "{place}");
         }
     }
 
@@ -1085,33 +989,17 @@ mod tests {
         let report = compare(&parent, &child, &child, &Value::Null);
         assert_eq!(report["diagnostic_only"], true);
         assert_eq!(report["isolation_verified"], false);
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["console"],
-            "shared"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["communications"],
-            "shared"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["active"],
-            "shared"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["capture"]["late_vs_parent"]["active"],
-            "shared"
-        );
-        assert_eq!(
-            report["displays"]["physical_targets"]["early_vs_parent"],
-            "disjoint"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["disconnected_vs_late"]["active"],
-            "missing"
-        );
-        assert_eq!(
-            report["displays"]["physical_targets"]["disconnected_vs_late"],
-            "missing"
+        labels(
+            &report,
+            &json!({
+                "/audio/comparisons/render/early_vs_parent/console": "shared",
+                "/audio/comparisons/render/early_vs_parent/communications": "shared",
+                "/audio/comparisons/render/early_vs_parent/active": "shared",
+                "/audio/comparisons/capture/late_vs_parent/active": "shared",
+                "/displays/physical_targets/early_vs_parent": "disjoint",
+                "/audio/comparisons/render/disconnected_vs_late/active": "missing",
+                "/displays/physical_targets/disconnected_vs_late": "missing",
+            }),
         );
         let text = report.to_string();
         assert!(!text.contains("sha256"));
@@ -1131,15 +1019,14 @@ mod tests {
             (None, None, Some(vec![])),
         );
         let report = compare(&parent, &no_devices, &no_devices, &Value::Null);
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["console"],
-            "absent_default"
+        labels(
+            &report,
+            &json!({
+                "/audio/comparisons/render/early_vs_parent/console": "absent_default",
+                "/audio/comparisons/render/early_vs_parent/active": "no_devices",
+                "/audio/parent/render/active": "present",
+            }),
         );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["active"],
-            "no_devices"
-        );
-        assert_eq!(report["audio"]["parent"]["render"]["active"], "present");
 
         let common = sample(
             2,
@@ -1150,34 +1037,26 @@ mod tests {
             (None, None, Some(vec![20])),
         );
         let report = compare(&parent, &common, &common, &Value::Null);
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["console"],
-            "absent_default"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["active"],
-            "shared"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["capture"]["early_vs_parent"]["active"],
-            "shared"
+        labels(
+            &report,
+            &json!({
+                "/audio/comparisons/render/early_vs_parent/console": "absent_default",
+                "/audio/comparisons/render/early_vs_parent/active": "shared",
+                "/audio/comparisons/capture/early_vs_parent/active": "shared",
+            }),
         );
 
         let mut partial = no_devices.clone();
         partial["default_endpoints"]["render"]["active_digests"] = Value::Null;
         partial["displays"]["items"][0]["target_digest"] = Value::Null;
         let report = compare(&parent, &partial, &partial, &Value::Null);
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["active"],
-            "unknown"
-        );
-        assert_eq!(
-            report["displays"]["early"]["physical_targets"]["status"],
-            "partial"
-        );
-        assert_eq!(
-            report["displays"]["physical_targets"]["early_vs_parent"],
-            "unknown"
+        labels(
+            &report,
+            &json!({
+                "/audio/comparisons/render/early_vs_parent/active": "unknown",
+                "/displays/early/physical_targets/status": "partial",
+                "/displays/physical_targets/early_vs_parent": "unknown",
+            }),
         );
 
         let report = compare(
@@ -1186,10 +1065,12 @@ mod tests {
             &partial,
             &Value::String("truncated".into()),
         );
-        assert_eq!(report["samples"]["disconnected"], "malformed");
-        assert_eq!(
-            report["displays"]["physical_targets"]["disconnected_vs_late"],
-            "unknown"
+        labels(
+            &report,
+            &json!({
+                "/samples/disconnected": "malformed",
+                "/displays/physical_targets/disconnected_vs_late": "unknown",
+            }),
         );
     }
 
@@ -1209,28 +1090,21 @@ mod tests {
         disconnected["displays"] = json!({"status": "ok", "items": []});
         disconnected["session_displays"] = json!([]);
         let report = compare(&parent, &early, &late, &disconnected);
-        assert_eq!(report["desktop"]["parent"], "ready");
-        assert_eq!(report["desktop"]["early"], "not_ready");
-        assert_eq!(report["desktop"]["late"], "ready");
-        assert_eq!(report["desktop"]["early_vs_parent"], "not_ready");
-        assert_eq!(report["desktop"]["late_vs_parent"], "ready");
-        assert_eq!(report["desktop"]["early_vs_late"], "became_ready");
-        assert_eq!(report["desktop"]["disconnected_vs_late"], "lost");
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["disconnected_vs_late"]["console"],
-            "lost"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["disconnected_vs_late"]["active"],
-            "lost"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["capture"]["disconnected_vs_late"]["active"],
-            "lost"
-        );
-        assert_eq!(
-            report["displays"]["physical_targets"]["disconnected_vs_late"],
-            "lost"
+        labels(
+            &report,
+            &json!({
+                "/desktop/parent": "ready",
+                "/desktop/early": "not_ready",
+                "/desktop/late": "ready",
+                "/desktop/early_vs_parent": "not_ready",
+                "/desktop/late_vs_parent": "ready",
+                "/desktop/early_vs_late": "became_ready",
+                "/desktop/disconnected_vs_late": "lost",
+                "/audio/comparisons/render/disconnected_vs_late/console": "lost",
+                "/audio/comparisons/render/disconnected_vs_late/active": "lost",
+                "/audio/comparisons/capture/disconnected_vs_late/active": "lost",
+                "/displays/physical_targets/disconnected_vs_late": "lost",
+            }),
         );
     }
 
@@ -1248,8 +1122,13 @@ mod tests {
         disconnected["session_displays"] = json!([]);
         let report = compare(&parent, &early, &late, &disconnected);
 
-        assert_eq!(report["desktop"]["early_vs_late"], "became_ready");
-        assert_eq!(report["desktop"]["disconnected_vs_late"], "retained");
+        labels(
+            &report,
+            &json!({
+                "/desktop/early_vs_late": "became_ready",
+                "/desktop/disconnected_vs_late": "retained",
+            }),
+        );
         for kind in [
             "physical_targets",
             "session_relative_gdi_names",
@@ -1279,17 +1158,13 @@ mod tests {
         ]);
         let report = compare(&parent, &child, &child, &Value::Null);
         assert_eq!(report["displays"]["early"]["contradictory"], true);
-        assert_eq!(
-            report["displays"]["early"]["physical_targets"]["status"],
-            "contradictory"
-        );
-        assert_eq!(
-            report["displays"]["physical_targets"]["early_vs_parent"],
-            "unknown"
-        );
-        assert_eq!(
-            report["displays"]["physical_targets"]["early_vs_late"],
-            "unknown"
+        labels(
+            &report,
+            &json!({
+                "/displays/early/physical_targets/status": "contradictory",
+                "/displays/physical_targets/early_vs_parent": "unknown",
+                "/displays/physical_targets/early_vs_late": "unknown",
+            }),
         );
 
         let child_audio = sample(
@@ -1303,21 +1178,14 @@ mod tests {
         let report = compare(&parent, &child_audio, &child_audio, &Value::Null);
         assert_eq!(report["audio"]["early"]["render"]["contradictory"], true);
         assert_eq!(report["audio"]["early"]["capture"]["contradictory"], true);
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["console"],
-            "unknown"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_parent"]["active"],
-            "unknown"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["render"]["early_vs_late"]["active"],
-            "unknown"
-        );
-        assert_eq!(
-            report["audio"]["comparisons"]["capture"]["early_vs_parent"]["active"],
-            "unknown"
+        labels(
+            &report,
+            &json!({
+                "/audio/comparisons/render/early_vs_parent/console": "unknown",
+                "/audio/comparisons/render/early_vs_parent/active": "unknown",
+                "/audio/comparisons/render/early_vs_late/active": "unknown",
+                "/audio/comparisons/capture/early_vs_parent/active": "unknown",
+            }),
         );
 
         let mut child_gdi = sample(2, 2, 2, true, ordinary(30), ordinary(40));
@@ -1325,13 +1193,12 @@ mod tests {
             json!([gdi_item(Some(2), Some(2)), gdi_item(Some(2), Some(3)),]);
         let report = compare(&parent, &child_gdi, &child_gdi, &Value::Null);
         assert_eq!(report["displays"]["early"]["contradictory"], true);
-        assert_eq!(
-            report["displays"]["session_relative_gdi_names"]["early_vs_parent"],
-            "unknown"
-        );
-        assert_eq!(
-            report["displays"]["session_relative_gdi_names"]["name_collision_early"],
-            "unknown"
+        labels(
+            &report,
+            &json!({
+                "/displays/session_relative_gdi_names/early_vs_parent": "unknown",
+                "/displays/session_relative_gdi_names/name_collision_early": "unknown",
+            }),
         );
     }
 
@@ -1340,25 +1207,15 @@ mod tests {
         let parent = sample(1, 1, 1, true, ordinary(10), ordinary(20));
         let child = sample(2, 1, 2, true, ordinary(30), ordinary(40));
         let report = compare(&parent, &child, &child, &Value::Null);
-        assert_eq!(
-            report["displays"]["physical_targets"]["early_vs_parent"],
-            "disjoint"
-        );
-        assert_eq!(
-            report["displays"]["session_relative_gdi_names"]["early_vs_parent"],
-            "shared"
-        );
-        assert_eq!(
-            report["displays"]["session_relative_gdi_names"]["name_collision_early"],
-            "detected"
-        );
-        assert_eq!(
-            report["displays"]["session_relative_gdi_adapters"]["early_vs_parent"],
-            "disjoint"
-        );
-        assert_eq!(
-            report["displays"]["gdi_identity_scope"],
-            "session_relative_not_physical_target_identity"
+        labels(
+            &report,
+            &json!({
+                "/displays/physical_targets/early_vs_parent": "disjoint",
+                "/displays/session_relative_gdi_names/early_vs_parent": "shared",
+                "/displays/session_relative_gdi_names/name_collision_early": "detected",
+                "/displays/session_relative_gdi_adapters/early_vs_parent": "disjoint",
+                "/displays/gdi_identity_scope": "session_relative_not_physical_target_identity",
+            }),
         );
     }
 }

@@ -2,6 +2,32 @@
 
 use super::*;
 
+/// The driver calls a stand-in has nothing to do for.
+macro_rules! idle {
+    (@refresh) => {
+        fn refresh(&mut self) -> Result<()> {
+            Ok(())
+        }
+    };
+    (@feedback) => {
+        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
+            Vec::new()
+        }
+    };
+    (@motion_supported) => {
+        fn motion_supported(&self, _id: u16) -> bool {
+            false
+        }
+    };
+    (@release_all) => {
+        fn release_all(&mut self) -> Result<()> {
+            Ok(())
+        }
+    };
+    ($($call:ident)+) => { $(idle!(@$call);)+ };
+}
+pub(super) use idle;
+
 mod async_attach_tests;
 mod audio_lifecycle;
 mod refusal_tests;
@@ -40,6 +66,15 @@ fn drained_batches_reuse_both_buffers_and_discard_interrupted_input() {
     }
 }
 
+/// A controller connecting with no buttons named.
+pub(super) const fn arrival(id: u8, kind: u8, capabilities: u16) -> Event {
+    Event::Arrival {
+        id,
+        kind,
+        capabilities,
+        buttons: 0,
+    }
+}
 fn state(id: u16, active: u16, buttons: u32, stick: i16) -> Event {
     Event::Controller {
         id,
@@ -184,12 +219,7 @@ impl Pads for SteamFake {
         self.plugged = true;
         Ok(())
     }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        vec![]
-    }
+    idle!(refresh feedback motion_supported release_all);
     fn steam_haptics(&mut self) -> Vec<SteamHaptic> {
         std::mem::take(&mut self.reports.lock().unwrap())
     }
@@ -197,14 +227,8 @@ impl Pads for SteamFake {
     fn steam_pads(&self) -> u16 {
         u16::from(self.plugged)
     }
-    fn motion_supported(&self, _: u16) -> bool {
-        false
-    }
     fn plugged(&self) -> bool {
         self.plugged
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
     }
 }
 fn steam_fake() -> (GamepadThread, Arc<Mutex<Vec<SteamHaptic>>>) {
@@ -428,9 +452,7 @@ impl Pads for Signalled {
         self.plugged = true;
         Ok(())
     }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
+    idle!(refresh motion_supported release_all);
     fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
         // Taking the report re-arms the request.
         if self.ready.swap(false, Ordering::SeqCst) {
@@ -445,14 +467,8 @@ impl Pads for Signalled {
     fn feedback_ready(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
     }
-    fn motion_supported(&self, _: u16) -> bool {
-        false
-    }
     fn plugged(&self) -> bool {
         self.plugged
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
     }
 }
 
@@ -566,20 +582,9 @@ fn guide_override_opens_driver_on_demand_and_releases_cleanly() {
         fn apply(&mut self, _: &Event) -> Result<()> {
             Ok(())
         }
-        fn refresh(&mut self) -> Result<()> {
-            Ok(())
-        }
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            Vec::new()
-        }
-        fn motion_supported(&self, _: u16) -> bool {
-            false
-        }
+        idle!(refresh feedback motion_supported release_all);
         fn plugged(&self) -> bool {
             false
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
         fn set_guide_override(&mut self, pressed: bool) -> Result<()> {
             self.calls.lock().unwrap().push(pressed);
@@ -657,9 +662,7 @@ fn slow_feedback_poll_anchors_next_deadline_after_completion() {
             self.plugged = true;
             Ok(())
         }
-        fn refresh(&mut self) -> Result<()> {
-            Ok(())
-        }
+        idle!(refresh motion_supported release_all);
         fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
             let mut starts = self.poll_starts.lock().unwrap();
             let first = starts.is_empty();
@@ -670,14 +673,8 @@ fn slow_feedback_poll_anchors_next_deadline_after_completion() {
             }
             Vec::new()
         }
-        fn motion_supported(&self, _: u16) -> bool {
-            false
-        }
         fn plugged(&self) -> bool {
             self.plugged
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
     }
 
@@ -733,20 +730,9 @@ fn warnings_updates_propagate_to_open_pads_when_version_advances() {
             self.plugged = true;
             Ok(())
         }
-        fn refresh(&mut self) -> Result<()> {
-            Ok(())
-        }
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            Vec::new()
-        }
-        fn motion_supported(&self, _: u16) -> bool {
-            false
-        }
+        idle!(refresh feedback motion_supported release_all);
         fn plugged(&self) -> bool {
             self.plugged
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
     }
 

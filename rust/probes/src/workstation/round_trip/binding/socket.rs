@@ -593,124 +593,127 @@ fn split_application_frames_stay_nonblocking_and_complete_once_in_both_direction
     assert!(server.matches("work", 11));
 }
 
+/// Three frames cut in the length, in the RWCB header and in the payload, each finished by a
+/// blocking receive after polls saw the first part; the last while the receive already waits.
+fn resume_partial_frames<B>(
+    peer: &mut (impl std::io::Write + Send),
+    transport: &mut Transport<B>,
+    (sender, receiver): (
+        &mut rubylight_wire::work_clipboard::Channel,
+        &mut rubylight_wire::work_clipboard::Channel,
+    ),
+) {
+    use rubylight_wire::work_clipboard::Item;
+    let id = transport.connection_id();
+    for (index, cut) in [2usize, 4 + 28, 4 + 44 + 29].into_iter().enumerate() {
+        let primer_item = Item::Text(format!("primer-{index}"));
+        let primer = sender.seal(&primer_item).unwrap();
+        let item = Item::Text(format!("resumed-{index}-{}", "payload".repeat(16)));
+        let wire = wire_frame(&sender.seal(&item).unwrap());
+        stage_partial_frame(peer, transport, &primer, &wire[..cut]);
+        let tail = &wire[cut..];
+        let received = if index == 2 {
+            std::thread::scope(|scope| {
+                let late = scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(10));
+                    write_tls_record(peer, tail);
+                });
+                let got = transport.receive().unwrap();
+                late.join().unwrap();
+                got
+            })
+        } else {
+            write_tls_record(peer, tail);
+            transport.receive().unwrap()
+        };
+        assert_eq!(receiver.open(&primer).unwrap(), primer_item);
+        assert_eq!(receiver.open(&received).unwrap(), item);
+        assert_eq!(transport.receive_if_ready(), Ok(None));
+        assert!(id.upgrade().is_some());
+    }
+}
+
 #[test]
 fn blocking_receive_resumes_partial_nonblocking_polls_in_both_directions() {
-    use rubylight_wire::{
-        work_audio::{Block, Direction},
-        work_clipboard::Item,
-    };
+    use rubylight_wire::work_audio::{Block, Direction};
 
     // Host -> Client across partial length, partial RWCB header, and partial payload.
     let mut sockets = Sockets::new();
     let mut client =
         ClientTransport::new(sockets.client, &sockets.server_der, "work", 12, TIMEOUT).unwrap();
-    let id = client.connection_id();
     let (mut host_play, mut client_play) = audio_channels(Direction::Playback, 12, 5);
     let (mut host_cb, mut client_cb) = clipboard_channels(12, 6);
-
-    for (index, cut) in [2usize, 4 + 28, 4 + 44 + 29].into_iter().enumerate() {
-        let primer = host_cb
-            .seal(&Item::Text(format!("host-primer-{index}")))
-            .unwrap();
-        let item = Item::Text(format!("host-resumed-{index}-{}", "payload".repeat(16)));
-        let target = host_cb.seal(&item).unwrap();
-        let wire = wire_frame(&target);
-        stage_partial_frame(&mut sockets.server, &mut client, &primer, &wire[..cut]);
-        let received = if index == 2 {
-            std::thread::scope(|scope| {
-                let peer = &mut sockets.server;
-                let tail = &wire[cut..];
-                let sender = scope.spawn(move || {
-                    std::thread::sleep(Duration::from_millis(10));
-                    write_tls_record(peer, tail);
-                });
-                let got = client.receive().unwrap();
-                sender.join().unwrap();
-                got
-            })
-        } else {
-            write_tls_record(&mut sockets.server, &wire[cut..]);
-            client.receive().unwrap()
-        };
-        assert_eq!(
-            client_cb.open(&primer).unwrap(),
-            Item::Text(format!("host-primer-{index}"))
-        );
-        assert_eq!(client_cb.open(&received).unwrap(), item);
-        assert_eq!(client.receive_if_ready(), Ok(None));
-        assert!(id.upgrade().is_some());
-    }
+    resume_partial_frames(
+        &mut sockets.server,
+        &mut client,
+        (&mut host_cb, &mut client_cb),
+    );
     let follow_up = host_play
         .seal(&Block::new(Direction::Playback, &[77; 480]).unwrap())
         .unwrap();
     write_tls_record(&mut sockets.server, &wire_frame(&follow_up));
-    assert_eq!(
-        client_play
-            .open(&poll_ready(&mut client).unwrap())
-            .unwrap()
-            .samples(),
-        &[77; 480]
-    );
+    let received = poll_ready(&mut client).unwrap();
+    assert_eq!(client_play.open(&received).unwrap().samples(), &[77; 480]);
     assert_eq!(client.receive_if_ready(), Ok(None));
 
     // Client -> Host across partial length, partial RWCB header, and partial payload.
     let mut sockets = Sockets::new();
     let mut server =
         ServerTransport::new(sockets.server, &sockets.client_der, "work", 13, TIMEOUT).unwrap();
-    let id = server.connection_id();
     let (mut host_mic, mut client_mic) = audio_channels(Direction::Microphone, 13, 7);
     let (mut host_cb, mut client_cb) = clipboard_channels(13, 8);
-
-    for (index, cut) in [2usize, 4 + 28, 4 + 44 + 29].into_iter().enumerate() {
-        let primer = client_cb
-            .seal(&Item::Text(format!("client-primer-{index}")))
-            .unwrap();
-        let item = Item::Text(format!("client-resumed-{index}-{}", "payload".repeat(16)));
-        let target = client_cb.seal(&item).unwrap();
-        let wire = wire_frame(&target);
-        stage_partial_frame(&mut sockets.client, &mut server, &primer, &wire[..cut]);
-        let received = if index == 2 {
-            std::thread::scope(|scope| {
-                let peer = &mut sockets.client;
-                let tail = &wire[cut..];
-                let sender = scope.spawn(move || {
-                    std::thread::sleep(Duration::from_millis(10));
-                    write_tls_record(peer, tail);
-                });
-                let got = server.receive().unwrap();
-                sender.join().unwrap();
-                got
-            })
-        } else {
-            write_tls_record(&mut sockets.client, &wire[cut..]);
-            server.receive().unwrap()
-        };
-        assert_eq!(
-            host_cb.open(&primer).unwrap(),
-            Item::Text(format!("client-primer-{index}"))
-        );
-        assert_eq!(host_cb.open(&received).unwrap(), item);
-        assert_eq!(server.receive_if_ready(), Ok(None));
-        assert!(id.upgrade().is_some());
-    }
+    resume_partial_frames(
+        &mut sockets.client,
+        &mut server,
+        (&mut client_cb, &mut host_cb),
+    );
     let follow_up = client_mic
         .seal(&Block::new(Direction::Microphone, &[-88; 240]).unwrap())
         .unwrap();
     write_tls_record(&mut sockets.client, &wire_frame(&follow_up));
-    assert_eq!(
-        host_mic
-            .open(&poll_ready(&mut server).unwrap())
-            .unwrap()
-            .samples(),
-        &[-88; 240]
-    );
+    let received = poll_ready(&mut server).unwrap();
+    assert_eq!(host_mic.open(&received).unwrap().samples(), &[-88; 240]);
     assert_eq!(server.receive_if_ready(), Ok(None));
+}
+
+/// The peer goes away `cut` bytes into a frame.
+fn end_mid_frame<B, C, S>(
+    mut peer: rustls::StreamOwned<C, std::net::TcpStream>,
+    transport: &mut Transport<B>,
+    sender: &mut rubylight_wire::work_clipboard::Channel,
+    (cut, graceful, resume_blocking): (usize, bool, bool),
+) where
+    C: std::ops::DerefMut + std::ops::Deref<Target = rustls::ConnectionCommon<S>>,
+    S: rustls::SideData,
+{
+    use rubylight_wire::work_clipboard::Item;
+    let id = transport.connection_id();
+    let primer = sender.seal(&Item::Text("eof-primer".into())).unwrap();
+    let partial = sender
+        .seal(&Item::Text("eof-partial-payload-body".into()))
+        .unwrap();
+    let wire = wire_frame(&partial);
+    stage_partial_frame(&mut peer, transport, &primer, &wire[..cut]);
+    // A graceful end keeps the socket open until the transport has seen it.
+    let open = if graceful {
+        send_tls_close_notify(&mut peer);
+        Some(peer)
+    } else {
+        drop(peer);
+        None
+    };
+    let ended = if resume_blocking {
+        transport.receive()
+    } else {
+        poll_ready(transport)
+    };
+    assert_eq!(ended, Err(Error::Unavailable));
+    drop(open);
+    assert_retired(transport, &id);
 }
 
 #[test]
 fn nonblocking_eof_during_partial_or_idle_frame_retires_connection_in_both_directions() {
-    use rubylight_wire::work_clipboard::Item;
-
     // Idle EOF on ServerTransport via both TLS close_notify and abrupt TCP drop.
     for graceful in [true, false] {
         let mut sockets = Sockets::new();
@@ -730,75 +733,25 @@ fn nonblocking_eof_during_partial_or_idle_frame_retires_connection_in_both_direc
     }
 
     // Mid-frame EOF in both directions across length, prefix, and payload cuts.
-    for (cut, graceful, resume_blocking) in [
+    for case in [
         (2usize, true, false),
         (4 + 10, false, false),
         (4 + 44 + 16, true, false),
         (4 + 44 + 16, false, true),
     ] {
         // Host -> Client
-        let mut sockets = Sockets::new();
+        let sockets = Sockets::new();
         let mut client =
             ClientTransport::new(sockets.client, &sockets.server_der, "work", 15, TIMEOUT).unwrap();
-        let id = client.connection_id();
         let (mut host_cb, _) = clipboard_channels(15, 9);
-        let primer = host_cb.seal(&Item::Text("eof-primer".into())).unwrap();
-        let partial = host_cb
-            .seal(&Item::Text("eof-partial-payload-body".into()))
-            .unwrap();
-        let wire = wire_frame(&partial);
-        stage_partial_frame(&mut sockets.server, &mut client, &primer, &wire[..cut]);
-        if graceful {
-            send_tls_close_notify(&mut sockets.server);
-            let res = if resume_blocking {
-                client.receive()
-            } else {
-                poll_ready(&mut client)
-            };
-            assert_eq!(res, Err(Error::Unavailable));
-            drop(sockets.server);
-        } else {
-            drop(sockets.server);
-            let res = if resume_blocking {
-                client.receive()
-            } else {
-                poll_ready(&mut client)
-            };
-            assert_eq!(res, Err(Error::Unavailable));
-        }
-        assert_retired(&mut client, &id);
+        end_mid_frame(sockets.server, &mut client, &mut host_cb, case);
 
         // Client -> Host
-        let mut sockets = Sockets::new();
+        let sockets = Sockets::new();
         let mut server =
             ServerTransport::new(sockets.server, &sockets.client_der, "work", 16, TIMEOUT).unwrap();
-        let id = server.connection_id();
         let (_, mut client_cb) = clipboard_channels(16, 10);
-        let primer = client_cb.seal(&Item::Text("eof-primer".into())).unwrap();
-        let partial = client_cb
-            .seal(&Item::Text("eof-partial-payload-body".into()))
-            .unwrap();
-        let wire = wire_frame(&partial);
-        stage_partial_frame(&mut sockets.client, &mut server, &primer, &wire[..cut]);
-        if graceful {
-            send_tls_close_notify(&mut sockets.client);
-            let res = if resume_blocking {
-                server.receive()
-            } else {
-                poll_ready(&mut server)
-            };
-            assert_eq!(res, Err(Error::Unavailable));
-            drop(sockets.client);
-        } else {
-            drop(sockets.client);
-            let res = if resume_blocking {
-                server.receive()
-            } else {
-                poll_ready(&mut server)
-            };
-            assert_eq!(res, Err(Error::Unavailable));
-        }
-        assert_retired(&mut server, &id);
+        end_mid_frame(sockets.client, &mut server, &mut client_cb, case);
     }
 }
 

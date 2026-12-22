@@ -426,4 +426,6 @@ pub use planar::Planes;
 #[cfg(test)]
 mod ayuv_tests;
 #[cfg(test)]
+pub(crate) mod readback;
+#[cfg(test)]
 mod tests;

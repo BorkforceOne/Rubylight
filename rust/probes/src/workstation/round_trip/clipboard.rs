@@ -6,8 +6,8 @@ pub(super) mod files_transport;
 
 use super::binding::Paired;
 use super::{
-    AttachRequest, Calls, CoordinatorPhase, DeviceSession, ProviderError, ProviderSession, SCOPE,
-    STAMP, TestHost, Worker, accept, client, connected, host,
+    AttachRequest, Calls, CoordinatorPhase, ProviderError, ProviderSession, SCOPE, STAMP, TestHost,
+    Worker, accept, client, connected, host, over_lan,
 };
 use host::provider::clipboard::{ClipboardWorker, Destination, Link};
 use host::transfer::{DestinationId, FileVersion, ShareId, TransferDirection};
@@ -657,12 +657,7 @@ fn access_loss_and_regrant_require_new_consent_and_invalidate_old_callbacks() {
 #[test]
 fn viewer_and_handoff_cannot_inherit_the_previous_controllers_clipboard() {
     let mut p = pair(ALL, ALL);
-    let target = AttachRequest {
-        device: DeviceSession::new("other", true, true),
-        role: host::Role::Viewer,
-        path: host::AccessPath::Lan,
-        presentation: p.owner.presentation,
-    };
+    let target = over_lan("other", host::Role::Viewer, p.owner.presentation);
     let mut permissions = p
         .host
         .workstation()

@@ -1,6 +1,39 @@
 use super::*;
 use crate::capture::{Device, GpuImage, Image, Pixel};
 
+/// An empty eight-bit plane a conversion can write to.
+pub(super) fn uav_plane(device: &ID3D12Device, width: u32, height: u32) -> Result<ID3D12Resource> {
+    let mut resource = None;
+    // SAFETY: The description is a valid small UAV texture on the caller's live device.
+    unsafe {
+        device.CreateCommittedResource(
+            &D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_DEFAULT,
+                ..Default::default()
+            },
+            D3D12_HEAP_FLAG_NONE,
+            &D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: width.into(),
+                Height: height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                ..Default::default()
+            },
+            D3D12_RESOURCE_STATE_COMMON,
+            None,
+            &mut resource,
+        )?;
+    }
+    resource.context("no test plane")
+}
+
 #[test]
 #[ignore = "requires native D3D11/D3D12 planar conversion"]
 fn completed_planar_slots_retain_resources_until_their_views_are_replaced() -> Result<()> {
@@ -541,38 +574,8 @@ fn retired_queue_rejects_conversion_upload_and_capture_before_mutating_resources
         .wait()?;
     converter.release_completed();
 
-    let plane = || -> Result<ID3D12Resource> {
-        let mut resource = None;
-        // SAFETY: The description is a valid small UAV texture on this test's
-        // device. Even a missing retirement guard must receive valid planes.
-        unsafe {
-            compute.device.CreateCommittedResource(
-                &D3D12_HEAP_PROPERTIES {
-                    Type: D3D12_HEAP_TYPE_DEFAULT,
-                    ..Default::default()
-                },
-                D3D12_HEAP_FLAG_NONE,
-                &D3D12_RESOURCE_DESC {
-                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                    Width: 4,
-                    Height: 4,
-                    DepthOrArraySize: 1,
-                    MipLevels: 1,
-                    Format: DXGI_FORMAT_R8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                    ..Default::default()
-                },
-                D3D12_RESOURCE_STATE_COMMON,
-                None,
-                &mut resource,
-            )?;
-        }
-        resource.context("no test plane")
-    };
+    // Even a missing retirement guard must receive valid planes.
+    let plane = || uav_plane(&compute.device, 4, 4);
     let planes = Planes {
         planes: [plane()?, plane()?, plane()?],
         format: DXGI_FORMAT_R8_UNORM,

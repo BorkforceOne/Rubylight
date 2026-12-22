@@ -59,9 +59,8 @@ pub(super) fn read(file: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Write `bytes` over `file` in one step: a temporary file beside it, then a swap that keeps
-/// the file's permissions and attributes. A read-only file is not overwritten.
-pub(crate) fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Write `bytes` to a new temporary file beside `file`, removed again when that fails.
+pub(crate) fn write_beside(file: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let (Some(parent), Some(name)) = (file.parent(), file.file_name()) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -73,25 +72,34 @@ pub(crate) fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
         name.to_string_lossy(),
         uuid::Uuid::new_v4()
     ));
-    let result = (|| {
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
-        drop(out);
-        #[cfg(test)]
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut out| {
+            out.write_all(bytes)?;
+            out.sync_all()
+        });
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(temporary)
+}
+
+/// Write `bytes` over `file` in one step: a temporary file beside it, then a swap that keeps
+/// the file's permissions and attributes. A read-only file is not overwritten.
+pub(crate) fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = write_beside(file, bytes)?;
+    #[cfg(test)]
+    let swap = |file: &Path, temporary: &Path| {
         if super::tests::HALFWAY.get() {
             std::fs::remove_file(file)?;
             return Err(std::io::Error::from_raw_os_error(1176));
         }
-        swap(file, &temporary)
-    })();
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => recover(file, &temporary, error),
-    }
+        swap(file, temporary)
+    };
+    swap(file, &temporary).or_else(|error| recover(file, &temporary, error))
 }
 
 /// After a failed [`replace`]: a swap that failed halfway (ERROR_UNABLE_TO_MOVE_REPLACEMENT,

@@ -792,6 +792,7 @@ unsafe fn sid_text(sid: PSID) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::refuses_each;
     use windows::Win32::Storage::FileSystem::FILE_CREATE_PIPE_INSTANCE;
 
     const SAMPLE_USER_SID: &str = "S-1-5-21-1000-2000-3000-1001";
@@ -945,64 +946,36 @@ mod tests {
 
     #[test]
     fn rejects_non_system_or_non_console_server_host() {
-        assert!(validate_server_host(&valid_system_host()).is_ok());
-
-        let mut not_system = valid_system_host();
-
-        not_system.token.account_sid = SAMPLE_USER_SID.to_owned();
-        assert!(validate_server_host(&not_system).is_err());
-
-        let mut wrong_sid = valid_system_host();
-        wrong_sid.token.account_sid = "S-1-5-19".to_owned();
-        assert!(validate_server_host(&wrong_sid).is_err());
-
-        let mut impersonated = valid_system_host();
-        impersonated.token.primary = false;
-        assert!(validate_server_host(&impersonated).is_err());
-
-        let mut session_zero = valid_system_host();
-        session_zero.current_session = 0;
-        session_zero.console_session = 0;
-        session_zero.token.session_id = 0;
-        assert!(validate_server_host(&session_zero).is_err());
-
-        let mut missing_console = valid_system_host();
-        missing_console.console_session = u32::MAX;
-        assert!(validate_server_host(&missing_console).is_err());
-
-        let mut session_mismatch = valid_system_host();
-        session_mismatch.current_session = 2;
-        assert!(validate_server_host(&session_mismatch).is_err());
-
-        let mut token_session_mismatch = valid_system_host();
-        token_session_mismatch.token.session_id = 0;
-        assert!(validate_server_host(&token_session_mismatch).is_err());
-
-        let mut rdp_protocol = valid_system_host();
-        rdp_protocol.console_protocol = 2;
-        assert!(validate_server_host(&rdp_protocol).is_err());
-
-        let mut inactive_console = valid_system_host();
-        inactive_console.console_state = windows::Win32::System::RemoteDesktop::WTSDisconnected.0;
-        assert!(validate_server_host(&inactive_console).is_err());
+        refuses_each!(valid_system_host(), validate_server_host, |value| [
+            value.token.account_sid = SAMPLE_USER_SID.to_owned(),
+            value.token.account_sid = "S-1-5-19".to_owned(),
+            value.token.primary = false,
+            {
+                value.current_session = 0;
+                value.console_session = 0;
+                value.token.session_id = 0
+            },
+            value.console_session = u32::MAX,
+            value.current_session = 2,
+            value.token.session_id = 0,
+            value.console_protocol = 2,
+            value.console_state = windows::Win32::System::RemoteDesktop::WTSDisconnected.0,
+        ]);
     }
 
     #[test]
     fn rejects_elevated_service_or_malformed_user_tokens() {
-        assert!(validate_limited_user_token(&valid_limited_user(1), 1).is_ok());
         assert!(validate_limited_user_token(&valid_limited_user(4), 4).is_ok());
 
-        let mut elevated = valid_limited_user(1);
-        elevated.elevated = true;
-        assert!(validate_limited_user_token(&elevated, 1).is_err());
-
-        let mut non_primary = valid_limited_user(1);
-        non_primary.primary = false;
-        assert!(validate_limited_user_token(&non_primary, 1).is_err());
-
-        let mut zero_luid = valid_limited_user(1);
-        zero_luid.authentication_id = 0;
-        assert!(validate_limited_user_token(&zero_luid, 1).is_err());
+        refuses_each!(
+            valid_limited_user(1),
+            |checked: &TokenEvidence| validate_limited_user_token(checked, 1),
+            |value| [
+                value.elevated = true,
+                value.primary = false,
+                value.authentication_id = 0,
+            ]
+        );
 
         let mut wrong_session = valid_limited_user(2);
         assert!(validate_limited_user_token(&wrong_session, 1).is_err());
@@ -1049,53 +1022,38 @@ mod tests {
 
     #[test]
     fn rejects_non_system_owner_and_permissive_pipe_dacls() {
-        assert!(validate_pipe_security_evidence(&valid_pipe_security(), SAMPLE_USER_SID).is_ok());
-
-        let mut user_owned = valid_pipe_security();
-        user_owned.owner_sid = SAMPLE_USER_SID.to_owned();
-        user_owned.owner_is_local_system = false;
-        assert!(validate_pipe_security_evidence(&user_owned, SAMPLE_USER_SID).is_err());
-
-        let mut admin_owned = valid_pipe_security();
-        admin_owned.owner_sid = "S-1-5-32-544".to_owned();
-        admin_owned.owner_is_local_system = false;
-        assert!(validate_pipe_security_evidence(&admin_owned, SAMPLE_USER_SID).is_err());
-
-        let mut null_dacl = valid_pipe_security();
-        null_dacl.dacl = None;
-        assert!(validate_pipe_security_evidence(&null_dacl, SAMPLE_USER_SID).is_err());
-
-        let mut empty_dacl = valid_pipe_security();
-        empty_dacl.dacl = Some(Vec::new());
-        assert!(validate_pipe_security_evidence(&empty_dacl, SAMPLE_USER_SID).is_err());
-
-        let mut everyone_ace = valid_pipe_security();
-        everyone_ace.dacl.as_mut().unwrap().push(PipeAceEvidence {
-            ace_type: ACCESS_ALLOWED_ACE_TYPE,
-            ace_flags: 0,
-            mask: WORKSTATION_CLIENT_ACCESS,
-            sid: "S-1-1-0".to_owned(),
-            is_local_system: false,
-        });
-        assert!(validate_pipe_security_evidence(&everyone_ace, SAMPLE_USER_SID).is_err());
-
-        let mut wrong_user_ace = valid_pipe_security();
-        wrong_user_ace.dacl.as_mut().unwrap()[1].sid = OTHER_USER_SID.to_owned();
-        assert!(validate_pipe_security_evidence(&wrong_user_ace, SAMPLE_USER_SID).is_err());
-
-        let mut extra_pipe_instance_right = valid_pipe_security();
-        extra_pipe_instance_right.dacl.as_mut().unwrap()[1].mask |= FILE_CREATE_PIPE_INSTANCE.0;
-        assert!(
-            validate_pipe_security_evidence(&extra_pipe_instance_right, SAMPLE_USER_SID).is_err()
+        refuses_each!(
+            valid_pipe_security(),
+            |checked: &PipeSecurityEvidence| validate_pipe_security_evidence(
+                checked,
+                SAMPLE_USER_SID
+            ),
+            |value| [
+                {
+                    value.owner_sid = SAMPLE_USER_SID.to_owned();
+                    value.owner_is_local_system = false
+                },
+                {
+                    value.owner_sid = "S-1-5-32-544".to_owned();
+                    value.owner_is_local_system = false
+                },
+                value.dacl = None,
+                value.dacl = Some(Vec::new()),
+                value.dacl.as_mut().unwrap().push(PipeAceEvidence {
+                    ace_type: ACCESS_ALLOWED_ACE_TYPE,
+                    ace_flags: 0,
+                    mask: WORKSTATION_CLIENT_ACCESS,
+                    sid: "S-1-1-0".to_owned(),
+                    is_local_system: false,
+                }),
+                value.dacl.as_mut().unwrap()[1].sid = OTHER_USER_SID.to_owned(),
+                value.dacl.as_mut().unwrap()[1].mask |= FILE_CREATE_PIPE_INSTANCE.0,
+                // INHERITED_ACE
+                value.dacl.as_mut().unwrap()[1].ace_flags = 0x10,
+                // FILE_WRITE_EA
+                value.dacl.as_mut().unwrap()[1].mask |= 0x10,
+            ]
         );
-
-        let mut inherited_ace = valid_pipe_security();
-        inherited_ace.dacl.as_mut().unwrap()[1].ace_flags = 0x10; // INHERITED_ACE
-        assert!(validate_pipe_security_evidence(&inherited_ace, SAMPLE_USER_SID).is_err());
-
-        let mut unexpected_access = valid_pipe_security();
-        unexpected_access.dacl.as_mut().unwrap()[1].mask |= 0x10; // FILE_WRITE_EA
-        assert!(validate_pipe_security_evidence(&unexpected_access, SAMPLE_USER_SID).is_err());
 
         let mut duplicate = valid_pipe_security();
         let same = duplicate.dacl.as_ref().unwrap()[1].clone();
@@ -1119,41 +1077,26 @@ mod tests {
 
     #[test]
     fn rejects_invalid_connected_server_evidence() {
-        assert!(validate_connected_server_evidence(&valid_connected_server()).is_ok());
-
-        let mut self_parent = valid_connected_server();
-        self_parent.expected_parent = self_parent.own_pid;
-        self_parent.server_pid = self_parent.own_pid;
-        assert!(validate_connected_server_evidence(&self_parent).is_err());
-
-        let mut zero_parent = valid_connected_server();
-        zero_parent.expected_parent = 0;
-        zero_parent.server_pid = 0;
-        assert!(validate_connected_server_evidence(&zero_parent).is_err());
-
-        let mut pid_mismatch = valid_connected_server();
-        pid_mismatch.server_pid = 9999;
-        assert!(validate_connected_server_evidence(&pid_mismatch).is_err());
-
-        let mut non_console_server = valid_connected_server();
-        non_console_server.server_session = 0;
-        assert!(validate_connected_server_evidence(&non_console_server).is_err());
-
-        let mut console_switched = valid_connected_server();
-        console_switched.console_after = 2;
-        assert!(validate_connected_server_evidence(&console_switched).is_err());
-
-        let mut not_a_pipe = valid_connected_server();
-        not_a_pipe.file_type = windows::Win32::Storage::FileSystem::FILE_TYPE_DISK.0;
-        assert!(validate_connected_server_evidence(&not_a_pipe).is_err());
-
-        let mut byte_mode = valid_connected_server();
-        byte_mode.pipe_flags = 0;
-        assert!(validate_connected_server_evidence(&byte_mode).is_err());
-
-        let mut server_end = valid_connected_server();
-        server_end.pipe_flags = PIPE_TYPE_MESSAGE.0 | PIPE_SERVER_END.0;
-        assert!(validate_connected_server_evidence(&server_end).is_err());
+        refuses_each!(
+            valid_connected_server(),
+            validate_connected_server_evidence,
+            |value| [
+                {
+                    value.expected_parent = value.own_pid;
+                    value.server_pid = value.own_pid
+                },
+                {
+                    value.expected_parent = 0;
+                    value.server_pid = 0
+                },
+                value.server_pid = 9999,
+                value.server_session = 0,
+                value.console_after = 2,
+                value.file_type = windows::Win32::Storage::FileSystem::FILE_TYPE_DISK.0,
+                value.pipe_flags = 0,
+                value.pipe_flags = PIPE_TYPE_MESSAGE.0 | PIPE_SERVER_END.0,
+            ]
+        );
     }
 
     #[test]

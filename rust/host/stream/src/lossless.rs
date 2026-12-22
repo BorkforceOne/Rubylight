@@ -876,11 +876,8 @@ fn remove_journal(settings: &Path) -> Result<()> {
     as_user(|| {
         let _hold = hold_parent(&journal)?;
         refuse_reparse_points(&journal)?;
-        match std::fs::remove_file(&journal) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error).with_context(|| format!("removing {}", journal.display())),
-        }
+        butterpollo_session::state::remove_if_there(&journal)
+            .with_context(|| format!("removing {}", journal.display()))
     })
 }
 

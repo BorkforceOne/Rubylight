@@ -94,11 +94,8 @@ pub fn load(profile: &Path) -> Result<Option<Journal>> {
 
 /// Remove the journal from `profile`; one that is already gone is fine.
 pub fn remove(profile: &Path) -> Result<()> {
-    match std::fs::remove_file(path(profile)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("removing {}", path(profile).display())),
-    }
+    let path = path(profile);
+    crate::state::remove_if_there(&path).with_context(|| format!("removing {}", path.display()))
 }
 
 /// Keep an unreadable journal for a look by hand, out of the way of the next

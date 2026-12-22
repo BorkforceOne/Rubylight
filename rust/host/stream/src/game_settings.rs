@@ -34,11 +34,12 @@
 //! The devices' copies stay in the host's config folder when a device is unpaired or the app
 //! is removed; pairing the device again, or adding the app back with the same uuid, finds them.
 use crate::{
+    game_files::ACCESS,
     process::RunningApp,
+    session_control::locked,
     state::{Host, Shared},
 };
 use butterpollo_session::{
-    game_files,
     game_settings::{self, Report, Store, Watched},
     state::App,
 };
@@ -46,7 +47,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Condvar, Mutex, PoisonError, Weak},
     time::Duration,
 };
 
@@ -58,24 +59,6 @@ const LAUNCH_WARNING: &str = "game_settings_launch";
 pub const UNWATCHED_WARNING: &str = "game_settings_unwatched";
 /// How often what is left is tried again.
 const RETRY: Duration = Duration::from_secs(30);
-
-/// How the files are reached: as the signed-in Windows user; the tests reach theirs as the
-/// test process.
-const ACCESS: game_files::Access = if cfg!(test) {
-    game_files::as_host
-} else {
-    as_user
-};
-
-#[cfg_attr(test, allow(dead_code))]
-fn as_user(work: &mut dyn FnMut()) -> std::io::Result<()> {
-    butterpollo_win_io::user_folder::as_user(work)
-        .map_err(|error| std::io::Error::other(error.to_string()))
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The swaps of apps running in this run: the retries leave them alone.
 static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());

@@ -884,17 +884,88 @@ mod tests {
         }
     }
 
+    /// `id` as the default for every role.
+    fn defaults(id: &str) -> [DefaultQuery; 3] {
+        std::array::from_fn(|_| DefaultQuery::Present(id.into()))
+    }
+
     fn valid_snapshot() -> ChildSnapshot {
         ChildSnapshot {
             render: ChildDirectionSnapshot {
                 endpoints: vec![device_record("child-render-1", Some("container-child-1"))],
-                defaults: std::array::from_fn(|_| DefaultQuery::Present("child-render-1".into())),
+                defaults: defaults("child-render-1"),
             },
             capture: ChildDirectionSnapshot {
                 endpoints: Vec::new(),
                 defaults: std::array::from_fn(|_| DefaultQuery::Absent),
             },
         }
+    }
+
+    fn off_snapshot() -> ChildSnapshot {
+        let mut off = valid_snapshot();
+        off.render = off.capture.clone();
+        off
+    }
+
+    fn this_and_another_thread() -> (ThreadId, ThreadId) {
+        let other = std::thread::spawn(|| std::thread::current().id());
+        (std::thread::current().id(), other.join().unwrap())
+    }
+
+    fn valid(_: usize, _: &AtomicU64) -> Result<()> {
+        Ok(())
+    }
+
+    fn unchanged(_: usize, _: &AtomicU64) -> Result<ChildSnapshot> {
+        Ok(valid_snapshot())
+    }
+
+    /// Acquires a pin, or rechecks a new one on the thread `recheck`: whether it was refused, and
+    /// how often it checked the worker and read the devices. `worker` and `read` get the number
+    /// of their call, from 1, and the notifications, `notified` of which came before. Afterwards
+    /// a good pin must pass a recheck with nothing wrong, and a refused one stay refused.
+    fn pin_refused(
+        recheck: Option<ThreadId>,
+        notified: u64,
+        worker: impl Fn(usize, &AtomicU64) -> Result<()>,
+        read: impl Fn(usize, &AtomicU64) -> Result<ChildSnapshot>,
+    ) -> (bool, usize, usize) {
+        let events = AtomicU64::new(notified);
+        let (mut checks, mut reads) = (0, 0);
+        let worker = || {
+            checks += 1;
+            worker(checks, &events)
+        };
+        let read = || {
+            reads += 1;
+            read(reads, &events)
+        };
+        let owner = std::thread::current().id();
+        let (mut core, refused) = match recheck {
+            None => match run_acquire(Mode::Render, &events, worker, read) {
+                Ok(core) => (core, false),
+                Err(_) => return (true, checks, reads),
+            },
+            Some(thread) => {
+                let mut core = ChildPinCore::new(Mode::Render, valid_snapshot(), 0).unwrap();
+                let result = run_recheck(owner, thread, &mut core, &events, worker, read);
+                (core, result.is_err())
+            }
+        };
+        assert_eq!(core.is_invalid(), refused);
+        let (clean, base) = (AtomicU64::new(0), valid_snapshot());
+        let again = run_recheck(
+            owner,
+            owner,
+            &mut core,
+            &clean,
+            || Ok(()),
+            || Ok(base.clone()),
+        );
+        assert_eq!(again.is_err(), refused);
+        assert_eq!(core.verify(&base, 0).is_err(), refused);
+        (refused, checks, reads)
     }
 
     #[test]
@@ -912,8 +983,7 @@ mod tests {
 
     #[test]
     fn retired_render_requires_two_refusals_and_stable_absence_independent_of_notifications() {
-        let mut off = valid_snapshot();
-        off.render = off.capture.clone();
+        let off = off_snapshot();
         let events = AtomicU64::new(0);
         let refused = || anyhow::bail!("unavailable");
         assert!(!observe_retirement(&events, refused, || Ok(off.clone())).unwrap());
@@ -965,8 +1035,7 @@ mod tests {
 
     #[test]
     fn disabled_audio_rejects_all_devices_and_uncertain_defaults_without_switching_modes() {
-        let mut off = valid_snapshot();
-        off.render = off.capture.clone();
+        let off = off_snapshot();
         let events = AtomicU64::new(0);
         let mut pin = run_acquire(Mode::Off, &events, || Ok(()), || Ok(off.clone())).unwrap();
         assert!(pin.verify(&off, 0).is_ok());
@@ -1033,45 +1102,9 @@ mod tests {
         no_container.render.endpoints[0].container_id = None;
         assert!(resolve(&no_container).is_ok());
 
-        let events = AtomicU64::new(0);
-        let mut worker_checks = 0;
-        let mut reads = 0;
-        let mut pin = run_acquire(
-            Mode::Render,
-            &events,
-            || {
-                worker_checks += 1;
-                Ok(())
-            },
-            || {
-                reads += 1;
-                Ok(base.clone())
-            },
-        )
-        .unwrap();
-        assert_eq!(worker_checks, 2);
-        assert_eq!(reads, 2);
-
-        let owner = std::thread::current().id();
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || {
-                    worker_checks += 1;
-                    Ok(())
-                },
-                || {
-                    reads += 1;
-                    Ok(base.clone())
-                },
-            )
-            .is_ok()
-        );
-        assert_eq!(worker_checks, 4);
-        assert_eq!(reads, 4);
+        for recheck in [None, Some(std::thread::current().id())] {
+            assert_eq!(pin_refused(recheck, 0, valid, unchanged), (false, 2, 2));
+        }
     }
 
     #[test]
@@ -1117,8 +1150,7 @@ mod tests {
         for bad_id in ["", "   "] {
             let mut empty_id = base.clone();
             empty_id.render.endpoints[0].endpoint_id = bad_id.into();
-            empty_id.render.defaults =
-                std::array::from_fn(|_| DefaultQuery::Present(bad_id.into()));
+            empty_id.render.defaults = defaults(bad_id);
             assert!(resolve(&empty_id).is_err());
 
             let mut empty_container = base.clone();
@@ -1169,8 +1201,7 @@ mod tests {
         // A valid replacement endpoint must never be silently re-selected.
         let mut replaced = base.clone();
         replaced.render.endpoints[0].endpoint_id = "child-render-2".into();
-        replaced.render.defaults =
-            std::array::from_fn(|_| DefaultQuery::Present("child-render-2".into()));
+        replaced.render.defaults = defaults("child-render-2");
         assert!(resolve(&replaced).is_ok());
         let mut pin = ChildPinCore::new(Mode::Render, base.clone(), 0).unwrap();
         assert!(pin.verify(&replaced, 0).is_err());
@@ -1220,219 +1251,65 @@ mod tests {
         assert!(pin.verify(&base, 5).is_err());
         assert!(pin.verify(&base, 4).is_err());
 
-        // Event arriving between the two bracketing reads rejects the snapshot.
-        let events = AtomicU64::new(0);
-        let mut reads = 0;
-        let between_reads = stable_snapshot(&events, 0, || {
-            reads += 1;
-            if reads == 1 {
-                events.fetch_add(1, Ordering::SeqCst);
+        let owner = std::thread::current().id();
+        for recheck in [None, Some(owner)] {
+            // One that came before is seen before the devices are read, by a recheck before it
+            // checks the worker too.
+            let checks = usize::from(recheck.is_none());
+            assert_eq!(pin_refused(recheck, 1, valid, unchanged), (true, checks, 0));
+            for at in [1, 2] {
+                let read = |call: usize, events: &AtomicU64| {
+                    events.fetch_add(u64::from(call == at), Ordering::SeqCst);
+                    unchanged(call, events)
+                };
+                assert_eq!(pin_refused(recheck, 0, valid, read), (true, 1, at));
             }
-            Ok(base.clone())
-        });
-        assert!(between_reads.is_err());
-        assert_eq!(reads, 1);
-
-        // Event arriving during the second read rejects the snapshot.
-        let events = AtomicU64::new(0);
-        let mut reads = 0;
-        let during_second = stable_snapshot(&events, 0, || {
-            reads += 1;
-            if reads == 2 {
-                events.fetch_add(1, Ordering::SeqCst);
+            for (at, reads) in [(1, 0), (2, 2)] {
+                let worker = |call: usize, events: &AtomicU64| {
+                    events.fetch_add(u64::from(call == at), Ordering::SeqCst);
+                    Ok(())
+                };
+                assert_eq!(
+                    pin_refused(recheck, 0, worker, unchanged),
+                    (true, at, reads)
+                );
             }
-            Ok(base.clone())
-        });
-        assert!(during_second.is_err());
-
-        // Mismatch between first and second read rejects the snapshot.
-        let events = AtomicU64::new(0);
-        let mut reads = 0;
-        let transient_flip = stable_snapshot(&events, 0, || {
-            reads += 1;
-            let mut snapshot = base.clone();
-            if reads == 2 {
-                snapshot.capture.defaults[2] = DefaultQuery::Present("transient-mic".into());
-            }
-            Ok(snapshot)
-        });
-        assert!(transient_flip.is_err());
-
-        // Event arriving during the post-read worker recheck fails acquire.
-        let events = AtomicU64::new(0);
-        let mut worker_calls = 0;
-        let late_event = run_acquire(
-            Mode::Render,
-            &events,
-            || {
-                worker_calls += 1;
-                if worker_calls == 2 {
-                    events.fetch_add(1, Ordering::SeqCst);
+            // Mismatch between first and second read rejects the snapshot.
+            let read = |call: usize, _: &AtomicU64| {
+                let mut snapshot = valid_snapshot();
+                if call == 2 {
+                    snapshot.capture.defaults[2] = DefaultQuery::Present("transient-mic".into());
                 }
-                Ok(())
-            },
-            || Ok(base.clone()),
-        );
-        assert!(late_event.is_err());
+                Ok(snapshot)
+            };
+            assert_eq!(pin_refused(recheck, 0, valid, read), (true, 1, 2));
+        }
     }
 
     #[test]
     fn worker_failure_read_error_or_wrong_thread_permanently_invalidates() {
-        let base = valid_snapshot();
-        let owner = std::thread::current().id();
-        let other = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
-        let events = AtomicU64::new(0);
-
-        // Pre-read and post-read worker failures both fail acquire.
-        assert!(
-            run_acquire(
-                Mode::Render,
-                &events,
-                || bail!("worker lost"),
-                || Ok(base.clone())
-            )
-            .is_err()
-        );
-        let mut calls = 0;
-        assert!(
-            run_acquire(
-                Mode::Render,
-                &events,
-                || {
-                    calls += 1;
-                    if calls == 2 {
-                        bail!("worker disconnected");
-                    }
+        let (owner, other) = this_and_another_thread();
+        for recheck in [None, Some(owner)] {
+            for (at, reads) in [(1, 0), (2, 2)] {
+                let worker = |call: usize, _: &AtomicU64| {
+                    ensure!(call != at, "worker lost");
                     Ok(())
-                },
-                || Ok(base.clone()),
-            )
-            .is_err()
-        );
-
-        // Pre-read worker failure during recheck is sticky.
-        let mut pin = ChildPinCore::new(Mode::Render, base.clone(), 0).unwrap();
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || bail!("worker desktop lost"),
-                || Ok(base.clone()),
-            )
-            .is_err()
-        );
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || Ok(()),
-                || Ok(base.clone())
-            )
-            .is_err()
-        );
-
-        // Post-read worker failure during recheck is sticky.
-        let mut pin = ChildPinCore::new(Mode::Render, base.clone(), 0).unwrap();
-        let mut calls = 0;
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || {
-                    calls += 1;
-                    if calls == 2 {
-                        bail!("worker session lost");
-                    }
-                    Ok(())
-                },
-                || Ok(base.clone()),
-            )
-            .is_err()
-        );
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || Ok(()),
-                || Ok(base.clone())
-            )
-            .is_err()
-        );
-
-        // Read uncertainty during recheck is sticky.
-        let mut pin = ChildPinCore::new(Mode::Render, base.clone(), 0).unwrap();
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || Ok(()),
-                || bail!("audio query failed"),
-            )
-            .is_err()
-        );
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || Ok(()),
-                || Ok(base.clone())
-            )
-            .is_err()
-        );
-
-        // Wrong-thread recheck permanently invalidates even back on the owner thread.
-        let mut pin = ChildPinCore::new(Mode::Render, base.clone(), 0).unwrap();
-        assert!(
-            run_recheck(
-                owner,
-                other,
-                &mut pin,
-                &events,
-                || Ok(()),
-                || Ok(base.clone())
-            )
-            .is_err()
-        );
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut pin,
-                &events,
-                || Ok(()),
-                || Ok(base.clone())
-            )
-            .is_err()
-        );
-    }
-
-    fn off_snapshot() -> ChildSnapshot {
-        let mut off = valid_snapshot();
-        off.render = off.capture.clone();
-        off
+                };
+                assert_eq!(
+                    pin_refused(recheck, 0, worker, unchanged),
+                    (true, at, reads)
+                );
+            }
+            let read = |_: usize, _: &AtomicU64| bail!("audio query failed");
+            assert_eq!(pin_refused(recheck, 0, valid, read), (true, 1, 1));
+        }
+        assert_eq!(pin_refused(Some(other), 0, valid, unchanged), (true, 0, 0));
     }
 
     #[test]
     fn only_a_quiet_diagnostic_audio_off_pin_can_guard_an_exercise() {
         use WatchRole::{Diagnostic, VerifiedFeed};
-        let owner = std::thread::current().id();
-        let other = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
+        let (owner, other) = this_and_another_thread();
         let events = AtomicU64::new(0);
         for (mode, sample, off) in [
             (Mode::Off, off_snapshot(), true),
@@ -1486,7 +1363,7 @@ mod tests {
             },
             capture: ChildDirectionSnapshot {
                 endpoints: vec![device_record("child-capture-1", Some("container-cap-1"))],
-                defaults: std::array::from_fn(|_| DefaultQuery::Present("child-capture-1".into())),
+                defaults: defaults("child-capture-1"),
             },
         }
     }
@@ -1523,35 +1400,20 @@ mod tests {
         // prefix (render `{0.0.0.00000000}.`, capture `{0.0.1.00000000}.`).
         let render_mmdev_id = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
         let capture_mmdev_id = "{0.0.1.00000000}.{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}";
-        let mut structured_ok = duplex.clone();
-        structured_ok.render.endpoints[0].endpoint_id = render_mmdev_id.into();
-        structured_ok.render.defaults =
-            std::array::from_fn(|_| DefaultQuery::Present(render_mmdev_id.into()));
-        structured_ok.capture.endpoints[0].endpoint_id = capture_mmdev_id.into();
-        structured_ok.capture.defaults =
-            std::array::from_fn(|_| DefaultQuery::Present(capture_mmdev_id.into()));
-        assert!(ChildPinCore::new(Mode::Duplex, structured_ok.clone(), 0).is_ok());
-
-        // Reject render MMDevice ID in capture slot.
-        let mut wrong_capture_flow = structured_ok.clone();
-        wrong_capture_flow.capture.endpoints[0].endpoint_id = render_mmdev_id.into();
-        wrong_capture_flow.capture.defaults =
-            std::array::from_fn(|_| DefaultQuery::Present(render_mmdev_id.into()));
-        assert!(ChildPinCore::new(Mode::Duplex, wrong_capture_flow, 0).is_err());
-
-        // Reject capture MMDevice ID in render slot.
-        let mut wrong_render_flow = structured_ok.clone();
-        wrong_render_flow.render.endpoints[0].endpoint_id = capture_mmdev_id.into();
-        wrong_render_flow.render.defaults =
-            std::array::from_fn(|_| DefaultQuery::Present(capture_mmdev_id.into()));
-        assert!(ChildPinCore::new(Mode::Duplex, wrong_render_flow, 0).is_err());
-
+        let pins = |render: &str, capture: &str| {
+            let mut snapshot = duplex.clone();
+            snapshot.render.endpoints[0].endpoint_id = render.into();
+            snapshot.render.defaults = defaults(render);
+            snapshot.capture.endpoints[0].endpoint_id = capture.into();
+            snapshot.capture.defaults = defaults(capture);
+            ChildPinCore::new(Mode::Duplex, snapshot, 0).is_ok()
+        };
+        assert!(pins(render_mmdev_id, capture_mmdev_id));
+        // Reject render MMDevice ID in capture slot, and the reverse.
+        assert!(!pins(render_mmdev_id, render_mmdev_id));
+        assert!(!pins(capture_mmdev_id, capture_mmdev_id));
         // Reject empty GUID suffix on structured capture ID.
-        let mut empty_suffix = duplex.clone();
-        empty_suffix.capture.endpoints[0].endpoint_id = CAPTURE_ENDPOINT_PREFIX.into();
-        empty_suffix.capture.defaults =
-            std::array::from_fn(|_| DefaultQuery::Present(CAPTURE_ENDPOINT_PREFIX.into()));
-        assert!(ChildPinCore::new(Mode::Duplex, empty_suffix, 0).is_err());
+        assert!(!pins("child-render-1", CAPTURE_ENDPOINT_PREFIX));
 
         // Reject multiple capture endpoints.
         let mut extra = duplex.clone();

@@ -393,14 +393,9 @@ fn forget(root: &Path) -> Result<()> {
     let _hold =
         Hold::new([root, data_root]).with_context(|| format!("cannot open {}", root.display()))?;
     trusted(root, data_root, elevated())?;
-    match std::fs::remove_file(root.join(RECORD)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("cannot delete {}", root.join(RECORD).display()));
-        }
-    }
+    let record = root.join(RECORD);
+    butterpollo_session::state::remove_if_there(&record)
+        .with_context(|| format!("cannot delete {}", record.display()))?;
     clean_trusted(root, None)
 }
 

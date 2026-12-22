@@ -7,7 +7,10 @@
 //! The media need nothing of their own: a guest's launch joins the game's display as Stream here
 //! too always did (`display_session::joined_display`), so its capture is the owner's
 //! (`stream::CaptureKey`) and its encoder its own, at the codec, size and bitrate it negotiated.
-use crate::state::{Host, Launch, Session, Shared};
+use crate::{
+    session_control::locked,
+    state::{Host, Launch, Session, Shared},
+};
 use butterpollo_session::{
     multiclient::{
         self as policy, APPROVAL_WAIT, Admission, Ended, Guests, JoinPolicy, Kbm, Permission,
@@ -18,7 +21,7 @@ use butterpollo_session::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Condvar, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -31,10 +34,6 @@ fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What held input a session must release on its next control pass.

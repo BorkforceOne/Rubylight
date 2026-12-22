@@ -64,6 +64,37 @@ fn output_within(command: &mut std::process::Command) -> Result<std::process::Ou
     output_within_for(command, TOOL_TIMEOUT)
 }
 
+/// Decodes `stream` with the FFmpeg `command`, given up to its input, in `limit` at most: how
+/// FFmpeg ended, an MD5 for each frame, and its error text. FFmpeg's two outputs stay beside the
+/// stream, with the extensions `kept`.
+pub(super) fn frame_md5s(
+    command: &mut std::process::Command,
+    stream: &std::path::Path,
+    limit: Duration,
+    kept: [&str; 2],
+) -> Result<(std::process::ExitStatus, Vec<String>, String)> {
+    use std::os::windows::process::CommandExt;
+    let command = command
+        .arg(stream)
+        .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
+        .args(["-f", "framemd5", "-"])
+        .creation_flags(0x08000000);
+    let hashes = stream.with_extension(kept[0]);
+    let output = output_within_for(command, limit)
+        .with_context(|| format!("decoding to {}", hashes.display()))?;
+    std::fs::write(hashes, &output.stdout)?;
+    std::fs::write(stream.with_extension(kept[1]), &output.stderr)?;
+    let md5s = String::from_utf8(output.stdout)?
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let md5 = line.rsplit(',').next().unwrap_or_default();
+            md5.trim().to_string()
+        })
+        .collect();
+    Ok((output.status, md5s, String::from_utf8(output.stderr)?))
+}
+
 #[test]
 fn a_tool_that_hangs_fails_the_test_instead_of_holding_it() {
     let started = Instant::now();

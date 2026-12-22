@@ -14,10 +14,7 @@
 //! settings are put back first, so its restore cannot run after the new write and undo it, and
 //! the journal takes the PC's own values as the originals. Changing profiles on one device puts
 //! back only the settings the earlier profile wrote, not the device's own panel writes.
-use crate::{
-    radeon_session::{READ_WAIT, locked},
-    state::Shared,
-};
+use crate::{radeon_session::READ_WAIT, session_control::locked, state::Shared};
 use butterpollo_media_policy::radeon_profile::{self, Item, Selected};
 use butterpollo_session::state::App;
 use butterpollo_win_graphics::radeon::{Change, model::Value};

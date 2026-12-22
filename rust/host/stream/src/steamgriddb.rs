@@ -221,10 +221,7 @@ pub fn store_key(h: &Shared, key: Option<&str>) -> Result<()> {
             }
             butterpollo_session::state::atomic_write(&file, key.as_bytes())?;
         }
-        None => match std::fs::remove_file(&file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        },
+        None => butterpollo_session::state::remove_if_there(&file)?,
     }
     with_pace(h, |pace| pace.no_key_version = None);
     Ok(())

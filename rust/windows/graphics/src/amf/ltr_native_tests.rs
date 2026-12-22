@@ -2,13 +2,7 @@
 //! against the keyframe a client without it gets.
 use super::intra_refresh_native_tests::scrolled;
 use super::*;
-use std::{
-    fs,
-    io::Write,
-    os::windows::process::CommandExt,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Command};
 
 const WIDTH: usize = 2560;
 const HEIGHT: usize = 1440;
@@ -67,8 +61,6 @@ fn decode(
     decoder: &str,
 ) -> Result<(Vec<String>, String)> {
     let label = decoder.replace(['/', '\\'], "_");
-    let hashes = stream.with_extension(format!("{label}.md5"));
-    let errors = stream.with_extension(format!("{label}.err"));
     let mut command = Command::new(ffmpeg);
     command.args([
         "-hide_banner",
@@ -87,47 +79,12 @@ fn decode(
             command.args(["-hwaccel", hwaccel]);
         }
     }
-    let mut child = command
-        .args(["-f", format, "-i"])
-        .arg(stream)
-        .args([
-            "-map",
-            "0:v:0",
-            "-fps_mode",
-            "passthrough",
-            "-f",
-            "framemd5",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .creation_flags(0x08000000)
-        .stdout(fs::File::create(&hashes)?)
-        .stderr(fs::File::create(&errors)?)
-        .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("{decoder} decoder timed out: {}", stream.display());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let stderr = fs::read_to_string(errors)?;
-    let md5s = fs::read_to_string(hashes)?
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            line.rsplit(',')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        })
-        .collect();
+    let (status, md5s, stderr) = super::tests::frame_md5s(
+        command.args(["-f", format, "-i"]),
+        stream,
+        Duration::from_secs(120),
+        [&format!("{label}.md5"), &format!("{label}.err")],
+    )?;
     anyhow::ensure!(
         status.success() || !stderr.is_empty(),
         "{decoder} decoder failed silently on {}",

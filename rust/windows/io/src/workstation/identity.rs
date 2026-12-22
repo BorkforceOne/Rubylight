@@ -1031,6 +1031,7 @@ pub(crate) fn read_token(token: &OwnedHandle) -> Result<TokenEvidence> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::refuses_each;
     use crate::workstation::{ConnectionStatus, Inventory, SessionInfo, SessionProtocol};
 
     fn session(id: u32, console: bool) -> SessionInfo {
@@ -1161,7 +1162,6 @@ mod tests {
     #[test]
     fn limited_worker_token_must_be_ordinary_primary_and_in_child_session() {
         let valid = valid_worker();
-        validate_worker_token(&valid.token, valid.child).unwrap();
         for (index, sid) in [
             "",
             "S-1-5-18",
@@ -1185,24 +1185,20 @@ mod tests {
                 "bad account case {index}"
             );
         }
-        let mut token = valid.token.clone();
-        token.elevated = true;
-        assert!(validate_worker_token(&token, valid.child).is_err());
-        let mut token = valid.token.clone();
-        token.primary = false;
-        assert!(validate_worker_token(&token, valid.child).is_err());
-        let mut token = valid.token.clone();
-        token.authentication_id = 0;
-        assert!(validate_worker_token(&token, valid.child).is_err());
-        let mut token = valid.token.clone();
-        token.session_id = valid.parent;
-        assert!(validate_worker_token(&token, valid.child).is_err());
+        refuses_each!(
+            valid.token.clone(),
+            |checked: &TokenEvidence| validate_worker_token(checked, valid.child),
+            |token| [
+                token.elevated = true,
+                token.primary = false,
+                token.authentication_id = 0,
+                token.session_id = valid.parent,
+            ]
+        );
     }
 
     #[test]
     fn worker_session_must_be_active_rdp_child_of_active_console_parent() {
-        check_snapshot(&valid_snapshot()).unwrap();
-
         for (parent, child) in [(0, 2), (u32::MAX, 2), (1, 0), (1, u32::MAX), (2, 2)] {
             assert!(
                 validate_session_inventory(
@@ -1240,38 +1236,21 @@ mod tests {
             );
         }
 
-        let mut snapshot = valid_snapshot();
-        snapshot.console_session_id = None;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.console_session_id = Some(2);
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.current_session_id = 1;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.child_sessions_enabled = Some(false);
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.child_sessions_enabled = None;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.child_session_id = Some(3);
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.child_session_id = Some(2);
-        snapshot.child_sessions_enabled = None;
-        assert!(check_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_snapshot();
-        snapshot.child_session_id_known = false;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.child_session_id = None;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions.push(session(1, true));
-        assert!(check_snapshot(&snapshot).is_err());
+        refuses_each!(valid_snapshot(), check_snapshot, |snapshot| [
+            snapshot.console_session_id = None,
+            snapshot.console_session_id = Some(2),
+            snapshot.current_session_id = 1,
+            snapshot.child_sessions_enabled = Some(false),
+            snapshot.child_sessions_enabled = None,
+            snapshot.child_session_id = Some(3),
+            {
+                snapshot.child_session_id = Some(2);
+                snapshot.child_sessions_enabled = None
+            },
+            snapshot.child_session_id_known = false,
+            snapshot.child_session_id = None,
+            snapshot.sessions.push(session(1, true)),
+        ]);
         let mut fresh = valid_worker();
         fresh.parent_logon.time += 1;
         assert!(validate_worker_recheck(&valid_worker(), &fresh).is_err());
@@ -1283,54 +1262,26 @@ mod tests {
         snapshot.sessions[1].belongs_to_console_account = Some(true);
         check_snapshot(&snapshot).unwrap();
 
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[0].is_console_session = false;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[0].connection_status = ConnectionStatus::Connected;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[0].protocol = SessionProtocol::RemoteDesktop;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[0].protocol_type = Some(PROTOCOL_RDP);
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[0].protocol = SessionProtocol::Unknown;
-        snapshot.sessions[0].protocol_type = None;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions.remove(0);
-        assert!(check_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions.push(session(4, true));
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions.pop();
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions.push(session(2, false));
-        assert!(check_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[1].is_console_session = true;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[1].connection_status = ConnectionStatus::Disconnected;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[1].connection_status = ConnectionStatus::Unknown;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[1].protocol = SessionProtocol::Console;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[1].protocol = SessionProtocol::Other;
-        assert!(check_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_snapshot();
-        snapshot.sessions[1].protocol = SessionProtocol::Unknown;
-        assert!(check_snapshot(&snapshot).is_err());
+        refuses_each!(valid_snapshot(), check_snapshot, |snapshot| [
+            snapshot.sessions[0].is_console_session = false,
+            snapshot.sessions[0].connection_status = ConnectionStatus::Connected,
+            snapshot.sessions[0].protocol = SessionProtocol::RemoteDesktop,
+            snapshot.sessions[0].protocol_type = Some(PROTOCOL_RDP),
+            {
+                snapshot.sessions[0].protocol = SessionProtocol::Unknown;
+                snapshot.sessions[0].protocol_type = None
+            },
+            snapshot.sessions.remove(0),
+            snapshot.sessions.push(session(4, true)),
+            snapshot.sessions.pop(),
+            snapshot.sessions.push(session(2, false)),
+            snapshot.sessions[1].is_console_session = true,
+            snapshot.sessions[1].connection_status = ConnectionStatus::Disconnected,
+            snapshot.sessions[1].connection_status = ConnectionStatus::Unknown,
+            snapshot.sessions[1].protocol = SessionProtocol::Console,
+            snapshot.sessions[1].protocol = SessionProtocol::Other,
+            snapshot.sessions[1].protocol = SessionProtocol::Unknown,
+        ]);
         for protocol in [None, Some(PROTOCOL_CONSOLE), Some(1), Some(3)] {
             let mut snapshot = valid_snapshot();
             snapshot.sessions[1].protocol_type = protocol;
@@ -1341,101 +1292,25 @@ mod tests {
     #[test]
     fn worker_requires_account_logon_process_and_live_default_desktop_proofs() {
         let worker = valid_worker();
-        validate_worker_evidence(&worker).unwrap();
+        refuses_each!(worker.clone(), validate_worker_evidence, |evidence| [
+            evidence.process.pid = 0,
+            evidence.process.pid = u32::MAX,
+            evidence.process.created = 0,
+            evidence.process.session_id = 1,
+            evidence.logon.session_id = 1,
+            evidence.logon.time = 0,
+            evidence.logon.time = -1,
+            evidence.desktop.window_station = None,
+            evidence.desktop.window_station = Some("Service-0x0-3e7$".into()),
+            evidence.desktop.window_station_visible = false,
+            evidence.desktop.thread_desktop = None,
+            evidence.desktop.thread_desktop = Some("Winlogon".into()),
+            evidence.desktop.thread_receives_input = false,
+            evidence.desktop.input_desktop = None,
+            evidence.desktop.input_desktop = Some("Winlogon".into()),
+            evidence.desktop.input_desktop = Some("Default2".into()),
+        ]);
 
-        let mut evidence = worker.clone();
-        evidence.process.pid = 0;
-        assert!(validate_worker_evidence(&evidence).is_err());
-        let mut evidence = worker.clone();
-        evidence.process.pid = u32::MAX;
-        assert!(validate_worker_evidence(&evidence).is_err());
-        let mut evidence = worker.clone();
-        evidence.process.created = 0;
-        assert!(validate_worker_evidence(&evidence).is_err());
-        let mut evidence = worker.clone();
-        evidence.process.session_id = 1;
-        assert!(validate_worker_evidence(&evidence).is_err());
-
-        let mut evidence = worker.clone();
-        evidence.logon.session_id = 1;
-        assert!(validate_worker_evidence(&evidence).is_err());
-        let mut evidence = worker.clone();
-        evidence.logon.time = 0;
-        assert!(validate_worker_evidence(&evidence).is_err());
-        let mut evidence = worker.clone();
-        evidence.logon.time = -1;
-        assert!(validate_worker_evidence(&evidence).is_err());
-
-        let desktop_cases: Vec<(&str, DesktopEvidence)> = vec![
-            (
-                "missing station",
-                DesktopEvidence {
-                    window_station: None,
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "wrong station",
-                DesktopEvidence {
-                    window_station: Some("Service-0x0-3e7$".into()),
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "hidden station",
-                DesktopEvidence {
-                    window_station_visible: false,
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "missing thread",
-                DesktopEvidence {
-                    thread_desktop: None,
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "wrong thread",
-                DesktopEvidence {
-                    thread_desktop: Some("Winlogon".into()),
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "no input flag",
-                DesktopEvidence {
-                    thread_receives_input: false,
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "missing input",
-                DesktopEvidence {
-                    input_desktop: None,
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "secure input",
-                DesktopEvidence {
-                    input_desktop: Some("Winlogon".into()),
-                    ..worker.desktop.clone()
-                },
-            ),
-            (
-                "other input",
-                DesktopEvidence {
-                    input_desktop: Some("Default2".into()),
-                    ..worker.desktop.clone()
-                },
-            ),
-        ];
-        for (label, desktop) in desktop_cases {
-            let mut evidence = worker.clone();
-            evidence.desktop = desktop;
-            assert!(validate_worker_evidence(&evidence).is_err(), "{label}");
-        }
         let mut evidence = worker.clone();
         evidence.desktop.window_station = Some("winsta0".into());
         evidence.desktop.thread_desktop = Some("default".into());
@@ -1446,90 +1321,44 @@ mod tests {
     #[test]
     fn recheck_rejects_every_single_identity_difference() {
         let expected = valid_worker();
-        validate_worker_recheck(&expected, &expected.clone()).unwrap();
-
-        let mut cases: Vec<(&str, WorkerEvidence)> = Vec::new();
-        let mut evidence = expected.clone();
-        evidence.parent = 4;
-        cases.push(("parent session", evidence));
-        let mut evidence = expected.clone();
-        evidence.process.pid = 4343;
-        cases.push(("worker pid", evidence));
-        let mut evidence = expected.clone();
-        evidence.process.created = 0x1234_5679;
-        cases.push(("worker creation", evidence));
-        let mut evidence = expected.clone();
-        evidence.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into();
-        cases.push(("account", evidence));
-        let mut evidence = expected.clone();
-        evidence.token.authentication_id = 0x1122_3345;
-        cases.push(("logon id", evidence));
-        let mut evidence = expected.clone();
-        evidence.logon.time = 0x9876_5433;
-        cases.push(("logon time", evidence));
-        let mut evidence = expected.clone();
-        evidence.desktop.window_station = Some("winsta0".into());
-        cases.push(("desktop evidence", evidence));
-        let mut evidence = expected.clone();
-        evidence.token.elevated = true;
-        cases.push(("fresh elevated", evidence));
-        for (label, fresh) in cases {
-            assert!(
-                validate_worker_recheck(&expected, &fresh).is_err(),
-                "{label}"
-            );
-        }
+        refuses_each!(
+            expected.clone(),
+            |checked: &WorkerEvidence| validate_worker_recheck(&expected, checked),
+            |evidence| [
+                evidence.parent = 4,
+                evidence.process.pid = 4343,
+                evidence.process.created = 0x1234_5679,
+                evidence.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into(),
+                evidence.token.authentication_id = 0x1122_3345,
+                evidence.logon.time = 0x9876_5433,
+                evidence.desktop.window_station = Some("winsta0".into()),
+                evidence.token.elevated = true,
+            ]
+        );
     }
 
     #[test]
     fn bound_process_requires_same_identity_and_rejects_worker_and_pid_reuse() {
         let worker = valid_worker();
         let valid = valid_bound(&worker);
-        validate_bound_process_evidence(&valid, &worker).unwrap();
-
-        let mut cases: Vec<(&str, BoundEvidence)> = Vec::new();
-        let mut target = valid.clone();
-        target.process.pid = 0;
-        cases.push(("zero pid", target));
-        let mut target = valid.clone();
-        target.process.pid = u32::MAX;
-        cases.push(("sentinel pid", target));
-        let mut target = valid.clone();
-        target.process.pid = worker.process.pid;
-        cases.push(("worker itself", target));
-        let mut target = valid.clone();
-        target.process.created = 0;
-        cases.push(("missing creation", target));
-        let mut target = valid.clone();
-        target.process.session_id = worker.parent;
-        cases.push(("process session", target));
-        let mut target = valid.clone();
-        target.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into();
-        cases.push(("account", target));
-        let mut target = valid.clone();
-        target.token.authentication_id = 0x1122_3345;
-        cases.push(("logon", target));
-        let mut target = valid.clone();
-        target.token.session_id = worker.parent;
-        cases.push(("token session", target));
-        let mut target = valid.clone();
-        target.token.elevated = true;
-        cases.push(("elevated", target));
-        let mut target = valid.clone();
-        target.token.primary = false;
-        cases.push(("impersonation token", target));
-        let mut target = valid.clone();
-        target.token.account_sid = SYSTEM_SID.into();
-        cases.push(("system", target));
-        let mut target = valid.clone();
-        target.token.authentication_id = 0;
-        cases.push(("missing logon id", target));
-        for (label, target) in cases {
-            assert!(
-                validate_bound_process_evidence(&target, &worker).is_err(),
-                "{label}"
-            );
-        }
+        refuses_each!(
+            valid.clone(),
+            |checked: &BoundEvidence| validate_bound_process_evidence(checked, &worker),
+            |target| [
+                target.process.pid = 0,
+                target.process.pid = u32::MAX,
+                target.process.pid = worker.process.pid,
+                target.process.created = 0,
+                target.process.session_id = worker.parent,
+                target.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into(),
+                target.token.authentication_id = 0x1122_3345,
+                target.token.session_id = worker.parent,
+                target.token.elevated = true,
+                target.token.primary = false,
+                target.token.account_sid = SYSTEM_SID.into(),
+                target.token.authentication_id = 0,
+            ]
+        );
 
         let mut other_worker = worker.clone();
         other_worker.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into();
@@ -1543,39 +1372,20 @@ mod tests {
     fn process_recheck_rejects_pid_reuse_or_any_fresh_identity_difference() {
         let worker = valid_worker();
         let expected = valid_bound(&worker);
-        validate_bound_process_recheck(&expected, &expected.clone(), &worker).unwrap();
-
-        let mut cases: Vec<(&str, BoundEvidence)> = Vec::new();
-        let mut fresh = expected.clone();
-        fresh.process.created = 0x8765_4322;
-        cases.push(("same pid new creation time", fresh));
-        let mut fresh = expected.clone();
-        fresh.process.pid = 5051;
-        cases.push(("new pid same creation time", fresh));
-        let mut fresh = expected.clone();
-        fresh.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into();
-        cases.push(("account", fresh));
-        let mut fresh = expected.clone();
-        fresh.token.authentication_id = 0x5566;
-        cases.push(("logon", fresh));
-        let mut fresh = expected.clone();
-        fresh.token.elevated = true;
-        cases.push(("elevated", fresh));
-        let mut fresh = expected.clone();
-        fresh.token.primary = false;
-        cases.push(("impersonation token", fresh));
-        let mut fresh = expected.clone();
-        fresh.process.session_id = worker.parent;
-        cases.push(("session", fresh));
-        let mut fresh = expected.clone();
-        fresh.token.session_id = worker.parent;
-        cases.push(("token session", fresh));
-        for (label, fresh) in cases {
-            assert!(
-                validate_bound_process_recheck(&expected, &fresh, &worker).is_err(),
-                "{label}"
-            );
-        }
+        refuses_each!(
+            expected.clone(),
+            |checked: &BoundEvidence| validate_bound_process_recheck(&expected, checked, &worker),
+            |fresh| [
+                fresh.process.created = 0x8765_4322,
+                fresh.process.pid = 5051,
+                fresh.token.account_sid = "S-1-5-21-1000-2000-3000-1002".into(),
+                fresh.token.authentication_id = 0x5566,
+                fresh.token.elevated = true,
+                fresh.token.primary = false,
+                fresh.process.session_id = worker.parent,
+                fresh.token.session_id = worker.parent,
+            ]
+        );
     }
 
     #[test]

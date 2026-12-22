@@ -216,56 +216,16 @@ fn picture(device: &Device, hdr: bool, phase: usize) -> Result<GpuImage> {
 }
 
 fn decode(ffmpeg: &std::ffi::OsStr, stream: &Path) -> Result<serde_json::Value> {
-    let hashes = stream.with_extension("framemd5");
-    let errors = stream.with_extension("decode.log");
-    let mut child = Command::new(ffmpeg)
-        .args([
-            "-v",
-            "error",
-            "-xerror",
-            "-err_detect",
-            "explode",
-            "-threads",
-            "4",
-            "-f",
-            "hevc",
-            "-i",
-        ])
-        .arg(stream)
-        .args([
-            "-map",
-            "0:v:0",
-            "-fps_mode",
-            "passthrough",
-            "-f",
-            "framemd5",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .creation_flags(0x08000000)
-        .stdout(fs::File::create(&hashes)?)
-        .stderr(fs::File::create(&errors)?)
-        .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("independent decoder timed out: {}", stream.display());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let decoded = fs::read_to_string(hashes)?
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .count();
-    let stderr = fs::read_to_string(errors)?;
-    Ok(
-        serde_json::json!({"frames":decoded,"success":status.success() && stderr.is_empty(),"stderr":stderr}),
-    )
+    let (status, md5s, stderr) = super::tests::frame_md5s(
+        Command::new(ffmpeg)
+            .args(["-v", "error", "-xerror", "-err_detect", "explode"])
+            .args(["-threads", "4", "-f", "hevc", "-i"]),
+        stream,
+        Duration::from_secs(90),
+        ["framemd5", "decode.log"],
+    )?;
+    let success = status.success() && stderr.is_empty();
+    Ok(serde_json::json!({"frames": md5s.len(), "success": success, "stderr": stderr}))
 }
 
 #[test]

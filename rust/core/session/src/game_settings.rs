@@ -43,7 +43,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -852,40 +852,21 @@ impl Store {
             if std::fs::symlink_metadata(path).is_ok() {
                 game_files::replace(path, bytes)
             } else {
-                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "the file has no folder",
-                    ));
-                };
-                let temporary = parent.join(format!(
-                    ".{}.{}.tmp",
-                    name.to_string_lossy(),
-                    uuid::Uuid::new_v4()
-                ));
-                let result = (|| {
-                    let mut out = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&temporary)?;
-                    out.write_all(bytes)?;
-                    out.sync_all()?;
-                    drop(out);
-                    match std::fs::hard_link(&temporary, path) {
-                        Ok(()) => Ok(()),
-                        Err(error)
-                            if std::fs::symlink_metadata(path).is_err()
-                                && (matches!(
-                                    error.kind(),
-                                    std::io::ErrorKind::Unsupported
-                                        | std::io::ErrorKind::PermissionDenied
-                                ) || matches!(error.raw_os_error(), Some(1 | 50))) =>
-                        {
-                            std::fs::rename(&temporary, path)
-                        }
-                        Err(error) => Err(error),
+                let temporary = game_files::write_beside(path, bytes)?;
+                let result = match std::fs::hard_link(&temporary, path) {
+                    Ok(()) => Ok(()),
+                    Err(error)
+                        if std::fs::symlink_metadata(path).is_err()
+                            && (matches!(
+                                error.kind(),
+                                std::io::ErrorKind::Unsupported
+                                    | std::io::ErrorKind::PermissionDenied
+                            ) || matches!(error.raw_os_error(), Some(1 | 50))) =>
+                    {
+                        std::fs::rename(&temporary, path)
                     }
-                })();
+                    Err(error) => Err(error),
+                };
                 let _ = std::fs::remove_file(&temporary);
                 result
             }

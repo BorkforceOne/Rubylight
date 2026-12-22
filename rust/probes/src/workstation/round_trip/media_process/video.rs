@@ -14,7 +14,9 @@ use super::super::{
     TestHost,
     binding::{Connection, Paired, TcpPair},
 };
-use super::{AttachRequest, DeviceSession, FRAME_LEN, RunDue, connected, host, input};
+use super::{
+    AttachRequest, DeviceSession, FRAME_LEN, RunDue, admit_guest, connected, host, input, over_lan,
+};
 use host::presentation::{
     bridge::AccessUnit,
     feed::{
@@ -341,22 +343,7 @@ fn viewer_key_and_revocation_are_separate_from_controller_and_resume() {
     ));
     let (mut owner_send, mut video) =
         subscribe(&mut host, &owner, &mut [&mut feed], &mut client, stamp, 1);
-    host.grant(
-        "guest",
-        host::Permissions {
-            viewer: Some(presentation),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let guest = host
-        .admit(AttachRequest {
-            device: DeviceSession::new("guest", true, true),
-            role: host::Role::Viewer,
-            path: host::AccessPath::Lan,
-            presentation,
-        })
-        .unwrap();
+    let guest = admit_guest(&mut host, presentation);
     let (mut viewer, view_stamp) = attach(&guest);
     let viewer_request = Pending::new(&mut viewer, view_stamp, 1).unwrap();
     assert!(matches!(
@@ -985,12 +972,7 @@ fn tls_viewer_cannot_request_layout_or_input_and_loss_only_detaches_that_viewer(
     let mut previous = None;
     for (index, delayed) in [false, true].into_iter().enumerate() {
         let guest = host
-            .admit(AttachRequest {
-                device: DeviceSession::new("guest", true, true),
-                role: host::Role::Viewer,
-                path: host::AccessPath::Lan,
-                presentation,
-            })
+            .admit(over_lan("guest", host::Role::Viewer, presentation))
             .unwrap();
         let mut viewing = TcpPair::new(&guest);
         let (mut viewer, selection) = attach(&guest);

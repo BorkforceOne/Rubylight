@@ -26,6 +26,7 @@ impl Pads for Refusing {
         }
         Ok(())
     }
+    idle!(motion_supported release_all);
     fn refresh(&mut self) -> Result<()> {
         assert!(!self.lost, "no refresh after the refusal");
         Ok(())
@@ -34,14 +35,8 @@ impl Pads for Refusing {
         assert!(!self.lost, "no feedback poll after the refusal");
         Vec::new()
     }
-    fn motion_supported(&self, _: u16) -> bool {
-        false
-    }
     fn plugged(&self) -> bool {
         true
-    }
-    fn release_all(&mut self) -> Result<()> {
-        Ok(())
     }
     fn lost(&self) -> bool {
         self.lost
@@ -127,12 +122,7 @@ fn opens(log: &Mutex<Vec<String>>) -> usize {
         .filter(|logged| logged.ends_with(" opened"))
         .count()
 }
-const DUALSENSE_ARRIVAL: Event = Event::Arrival {
-    id: 0,
-    kind: 2,
-    capabilities: 0xfb,
-    buttons: 0,
-};
+const DUALSENSE_ARRIVAL: Event = arrival(0, 2, 0xfb);
 
 /// #138: the driver refuses the pads' handle. The pads are closed at once, no
 /// request follows on that handle, and after the first backoff step the next
@@ -256,12 +246,7 @@ fn pads_the_driver_refused_open_again_without_input_with_every_arrival() {
     pads.send(state(0, 1, 1, 0));
     gate.wait_until(|| logged_line(&log, "1 closed"));
     refuse.store(false, Ordering::SeqCst);
-    let second = Event::Arrival {
-        id: 1,
-        kind: 1,
-        capabilities: 0,
-        buttons: 0,
-    };
+    let second = arrival(1, 1, 0);
     pads.send(second.clone());
     assert!(pads.wait_ready(0b11, Duration::from_secs(5)));
     assert_eq!(
@@ -657,15 +642,7 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
     assert_eq!(mem.batteries, [(1, (2, 50))].into());
 
     // Slot 1 sends a fresh Arrival during recovery: its stale carried Steam answer clears.
-    prune_recovery_memory(
-        &mut losses,
-        &Event::Arrival {
-            id: 1,
-            kind: 4,
-            capabilities: 0x7f7b,
-            buttons: 0,
-        },
-    );
+    prune_recovery_memory(&mut losses, &arrival(1, 4, 0x7f7b));
     let mem = losses.memory.as_ref().unwrap();
     assert!(mem.steam_at_arrival.is_empty() && mem.batteries.is_empty());
 }

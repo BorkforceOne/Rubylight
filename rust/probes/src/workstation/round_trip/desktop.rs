@@ -351,6 +351,27 @@ fn platform() -> (Arc<Calls>, TestHost) {
     (calls, Coordinator::new(ChildProvider::new(desktop, worker)))
 }
 
+/// A request of `device` over the LAN.
+fn over_lan(device: &str, role: host::Role, presentation: host::PresentationId) -> AttachRequest {
+    AttachRequest {
+        device: DeviceSession::new(device, true, true),
+        role,
+        path: host::AccessPath::Lan,
+        presentation,
+    }
+}
+
+/// Allows "guest" to watch `presentation` and lets it in.
+fn admit_guest(host: &mut TestHost, presentation: host::PresentationId) -> host::Attachment {
+    let viewer = host::Permissions {
+        viewer: Some(presentation),
+        ..Default::default()
+    };
+    host.grant("guest", viewer).unwrap();
+    host.admit(over_lan("guest", host::Role::Viewer, presentation))
+        .unwrap()
+}
+
 fn connected() -> (
     Arc<Calls>,
     TestHost,
@@ -466,22 +487,7 @@ fn window_viewer_joins_during_encoding_and_keeps_only_the_shared_presentation() 
     let mut sender = feed.subscribe(&mut host, &owner).unwrap();
     assert!(!feed.advance(&mut host, 6000).unwrap()); // discard pre-join pixels
     assert!(!feed.advance(&mut host, 6000).unwrap()); // submitted before invite
-    host.grant(
-        "guest",
-        host::Permissions {
-            viewer: Some(presentation),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let member = host
-        .admit(AttachRequest {
-            device: DeviceSession::new("guest", true, true),
-            role: host::Role::Viewer,
-            path: host::AccessPath::Lan,
-            presentation,
-        })
-        .unwrap();
+    let member = admit_guest(&mut host, presentation);
     let mut viewer = feed.subscribe(&mut host, &member).unwrap();
     assert!(feed.advance(&mut host, 6000).unwrap());
     assert!(
