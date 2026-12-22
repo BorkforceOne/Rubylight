@@ -57,7 +57,7 @@ The Rubylight service runs as SYSTEM from the install folder, so setup only upda
 
 Under **Settings → Wake & updates**, read the current phase and any error; the panel names the stream an update waits for, and **Install now** installs without waiting. Installation needs the installed Windows service and one minute without streams, pending connections, remote monitors or host apps. Quit a retained desktop or game session as well as disconnecting its video. A new connection defers the update.
 
-**Install automatically** under **Updates** (**Settings → Wake & updates**) is opt-in. **Include pre-releases** (**All settings → This PC → Updates**) controls whether release candidates are offered, and an update-check interval of `0` disables automatic checks and installation. Manual checks remain available. Portable builds update through the release page.
+**Automatic updates** (**Settings → Wake & updates**) is on **Notify only** by default; **Install automatically** is opt-in. **Include pre-releases** (**All settings → This PC → Updates**) controls whether release candidates are offered, and an update-check interval of `0` disables automatic checks and installation. Manual checks remain available. Portable builds update through the release page.
 
 ## A driver is missing or out of date
 
