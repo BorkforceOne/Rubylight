@@ -25,7 +25,7 @@ export const settings: Setting[] = [
   {
     key: 'touch_sensitivity',
     label: 'Touch sensitivity',
-    description: 'Pointer and two-finger scroll speed percentage in Trackpad touch mode.',
+    description: 'How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.',
     category: 'input',
     group: 'Mouse, pen and touch',
     control: { kind: 'number', min: 25, max: 400, step: 1, unit: '%' },

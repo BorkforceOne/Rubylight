@@ -240,7 +240,7 @@ export const settings: Setting[] = [
     key: 'port',
     label: 'Base port',
     description: "Starting network port used by Moonlight and Rubylight services. Change only if another program conflicts; moves this console's port too.",
-    details: 'Uses base-5 and base for Moonlight HTTP/HTTPS, base+1 for this web console, and base+9, +10, +11, and +21 for stream traffic.',
+    details: 'Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams.',
     category: 'network',
     group: 'Ports and addresses',
     control: { kind: 'number', min: 1029, max: 65514, step: 1 },

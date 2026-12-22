@@ -982,7 +982,7 @@ category = "network"
 group = "Ports and addresses"
 label = "Base port"
 description = "Starting network port used by Moonlight and Rubylight services. Change only if another program conflicts; moves this console's port too."
-details = "Uses base-5 and base for Moonlight HTTP/HTTPS, base+1 for this web console, and base+9, +10, +11, and +21 for stream traffic."
+details = "Uses base-5 and base for Moonlight HTTPS and HTTP, base+1 for this web console, base+2 for browser guests, base+9, +10 and +11 for video, control and audio, base+13 for the microphone, and base+21 to set up streams."
 control = { kind = "number", min = 1029, max = 65514, step = 1 }
 validate = { kind = "int_range", min = 1029, max = 65514, error = "port must be between 1029 and 65514" }
 
@@ -2429,7 +2429,7 @@ category = "video"
 group = "Codecs"
 label = "HEVC (H.265) codec"
 description = "Allow clients to stream with HEVC (H.265) and HDR over HEVC when your GPU supports them."
-details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables HEVC completely. Turning it off for one device or game applies from its next stream, without a restart."
 control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
 aliases = { spellings = { "2" = "0", "3" = "0" } }
 validate = { kind = "int_range", min = 0, max = 3, error = "hevc_mode must be between 0 and 3" }
@@ -2445,7 +2445,7 @@ category = "video"
 group = "Codecs"
 label = "AV1 codec"
 description = "Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them."
-details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely."
+details = "Profiles that fail the startup GPU probe are never advertised. Off disables AV1 completely. Turning it off for one device or game applies from its next stream, without a restart."
 control = { kind = "select", options = [{ value = "0", label = "Enabled" }, { value = "1", label = "Off" }] }
 aliases = { spellings = { "2" = "0", "3" = "0" } }
 validate = { kind = "int_range", min = 0, max = 3, error = "av1_mode must be between 0 and 3" }
@@ -2735,7 +2735,7 @@ label = "Clips storage limit"
 description = "Maximum disk space for saved clips. When full, the oldest replay clips are deleted while manual recordings are kept."
 inactive_hint = "Enable Instant replay & clips to use this setting."
 validate = { kind = "int_range", min = 5, max = 500, error = "dvr_quota_gb must be between 5 and 500" }
-control = { kind = "number", min = 5, max = 500, step = 1, unit = "GB" }
+control = { kind = "number", min = 5, max = 500, step = 1, unit = "GiB" }
 visible_when = { on = "dvr_enabled", default = false }
 rust_accessor = { kind = "ranged_int", method = "dvr_quota_gb", ret = "u32", min = 5, max = 500, doc = "The clips quota in GiB (`dvr_quota_gb`, 5 to 500, 20 by default)." }
 
@@ -3515,7 +3515,7 @@ category = "display"
 group = "Streamed display"
 label = "Virtual display scaling"
 description = "Windows text and app scaling for virtual displays. Client display scaling requests take priority (set Nightjar to \"PC's own\" to use this)."
-details = "Keep uses Windows' remembered scale. Recommended picks a scale for the resolution (e.g., 125% at 1080p). Client display scaling requests take priority. Choosing a scale Windows does not support at that resolution prevents streams from starting. Does not affect physical monitors."
+details = "Keep uses Windows' remembered scale. Recommended picks a scale for the resolution (e.g., 125% at 1080p). Client display scaling requests take priority. Choosing a scale Windows does not support at that resolution prevents streams from starting. A physical monitor keeps its own scale unless you set one for a single device."
 validate = { kind = "select" }
 control = { kind = "select", options_ref = "scales" }
 visible_when = { ref = "virtualDisplayOs" }
@@ -3660,7 +3660,7 @@ category = "display"
 group = "After a stream"
 label = "Display restore delay"
 description = "Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker."
-details = "Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay."
+details = "Custom values are in milliseconds. Under Exclusive layout, physical monitors stay off during this delay. The longest is 30 days."
 validate = { kind = "host" }
 control = { kind = "number", min = 0, step = 100, unit = "ms", presets = [{ value = 0, label = "Right away" }, { value = 1000, label = "1 second" }, { value = 3000, label = "3 seconds" }, { value = 10000, label = "10 seconds" }, { value = 30000, label = "30 seconds" }] }
 
@@ -4055,7 +4055,7 @@ category = "library"
 group = "App behavior"
 label = "App shutdown timeout"
 description = "Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately."
-details = "Range 0 to 300 seconds. Applies to manual quits for apps without a custom shutdown timeout; see Game exit grace delay for games exiting on their own."
+details = "Range 0 to 300 seconds. Takes effect on the next app launch. Applies to manual quits for apps without a custom shutdown timeout; see Game exit grace delay for games exiting on their own."
 control = { kind = "number", min = 0, max = 300, step = 1, unit = "s" }
 caution_when = { when = { str_trim_eq = "exit_timeout", default = "", value = "0" }, message = "Apps will be force-closed immediately without time to save or shut down." }
 validate = { kind = "int_range", min = 0, max = 300, error = "exit_timeout must be between 0 and 300" }
@@ -4070,7 +4070,7 @@ category = "library"
 group = "App behavior"
 label = "Game exit grace delay"
 description = "Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately."
-details = "Range 0 to 60 seconds. Keeps the stream open if a launcher hands off to a game or a game restarts itself; raise it if streams end while a game restarts."
+details = "Range 0 to 60 seconds. Takes effect on the next app launch. Keeps the stream open if a launcher hands off to a game or a game restarts itself; raise it if streams end while a game restarts."
 control = { kind = "number", min = 0, max = 60, step = 1, unit = "s" }
 rust_accessor = { kind = "clamped_int", method = "game_exit_grace_secs", ret = "u64", min = 0, max = 60, doc = "Seconds to wait after a tracked game exits on its own before ending the stream (clamped to 0..=60, 5 by default)." }
 validate = { kind = "int_range", min = 0, max = 60, error = "game_exit_grace_secs must be between 0 and 60" }
@@ -4655,7 +4655,7 @@ settings_30_default = "100"
 category = "input"
 group = "Mouse, pen and touch"
 label = "Touch sensitivity"
-description = "Pointer and two-finger scroll speed percentage in Trackpad touch mode."
+description = "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode."
 inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
 control = { kind = "number", min = 25, max = 400, step = 1, unit = "%" }
 validate = { kind = "int_range", min = 25, max = 400, error = "touch_sensitivity must be between 25 and 400" }
