@@ -77,8 +77,7 @@
           title={copied ? 'Copied diagnostics' : 'Copy diagnostics'}
           onclick={handleCopy}
         >
-          <Icon name={copied ? 'check' : 'copy'} size={14} />
-          <span>{copied ? 'Copied' : 'Copy diagnostics'}</span>
+          <Icon name={copied ? 'check' : 'copy'} size={16} />
         </button>
       </dd>
     </div>
@@ -95,16 +94,17 @@
     inset-inline-start: var(--space-3);
     z-index: var(--z-raised);
     display: flex;
-    align-items: stretch;
+    align-items: center;
+    gap: 1.1em;
+    min-height: 2.6em;
     margin: 0;
-    border: 1px solid var(--media-line);
+    padding-inline: 1em;
     border-radius: var(--radius);
     background: var(--media-panel);
-    box-shadow: var(--media-shadow);
+    box-shadow: var(--media-edge), var(--media-shadow);
     color: var(--media-ink);
     font-size: 0.7em;
     font-variant-numeric: tabular-nums;
-    line-height: var(--leading-tight);
     pointer-events: none;
   }
   @media (max-width: 600px) {
@@ -113,19 +113,12 @@
     }
   }
   .capsule > div {
-    display: grid;
-    gap: 0.15em;
-    justify-items: start;
-    min-width: 3.4em;
-    padding: 0.45em 0.8em;
-  }
-  .capsule > div + div {
-    border-inline-start: 1px solid var(--media-line);
+    display: flex;
+    align-items: baseline;
+    gap: 0.4em;
   }
   dt {
     color: var(--media-idle);
-    font-size: 0.75em;
-    font-weight: var(--weight-semibold);
   }
   dd {
     margin: 0;
@@ -135,45 +128,29 @@
   .unit {
     margin-inline-start: 0.2em;
     color: var(--media-idle);
-    font-weight: var(--weight-medium);
-  }
-  .picture {
-    align-content: center;
+    font-weight: var(--weight-regular);
   }
   .picture dd {
     color: var(--media-ink-2);
-    font-weight: var(--weight-semibold);
+    font-weight: var(--weight-medium);
   }
-  .capsule > .copy-slot {
-    min-width: 0;
-    padding: 0;
-    align-content: stretch;
-  }
-  .copy-slot dd {
-    display: flex;
-    height: 100%;
+  .copy-slot {
+    margin-inline-end: -1em;
   }
   .copy-btn {
-    pointer-events: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45em;
-    min-height: max(44px, 2.2em);
-    padding: 0.35em 0.8em;
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
     border: 0;
-    border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0;
-    background: transparent;
+    border-radius: var(--radius);
+    background: none;
     color: var(--media-ink-2);
-    font: inherit;
-    font-weight: var(--weight-semibold);
-    white-space: nowrap;
+    pointer-events: auto;
     cursor: pointer;
-    transition:
-      background-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
   }
   .copy-btn:hover {
-    background: var(--media-panel-raised);
     color: var(--media-ink);
   }
   .copy-btn:focus-visible {

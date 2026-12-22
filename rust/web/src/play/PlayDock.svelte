@@ -101,7 +101,8 @@
   const showCodecs = $derived(codecs.length > 1 && Boolean(oncodec));
   const showSizes = $derived(sizes.length > 1 && Boolean(onsize));
   const showRates = $derived(rates.length > 1 && Boolean(onrate));
-  const showRecommended = $derived(Boolean(onrecommended) && (showCodecs || showSizes || showRates || !recommended));
+  /** Offered only while the picture is another one: there is nothing to go back to otherwise. */
+  const showRecommended = $derived(Boolean(onrecommended) && !recommended);
   const showPictureRow = $derived(showCodecs || showSizes || showRates || showRecommended);
   const shownVolume = $derived(muted ? 0 : Math.max(0, Math.min(1, volume)));
   const volumePercent = $derived(Math.round(shownVolume * 100));
@@ -166,12 +167,23 @@
   }
 </script>
 
-{#snippet control(icon: IconName, label: string, detail: string, action: () => void, pressed: boolean | undefined = undefined)}
-  <button class="control" data-nav aria-pressed={pressed} onclick={action}>
+{#snippet toggle(icon: IconName, label: string, on: boolean, action: () => void)}
+  <button class="control" data-nav aria-pressed={on} onclick={action}>
     <Icon name={icon} />
     <span class="label">{label}</span>
-    {#if detail}<span class="detail">{detail}</span>{/if}
+    <span class="switch" aria-hidden="true"></span>
   </button>
+{/snippet}
+
+{#snippet options(name: string, label: string, items: readonly { id: string | number; label: string }[], active: string | number, choose: (id: string | number) => void)}
+  <div class="line" role="group" aria-label={name}>
+    <span class="line-label">{label}</span>
+    <div class="options">
+      {#each items as item (item.id)}
+        <button type="button" class="option" data-nav aria-pressed={item.id === active} onclick={() => item.id !== active && choose(item.id)}>{item.label}</button>
+      {/each}
+    </div>
+  </div>
 {/snippet}
 
 <dialog class="scrim" class:fallback bind:this={element} aria-label="Stream menu" aria-modal={fallback ? undefined : true} oncancel={cancel} onkeydown={escape}>
@@ -180,140 +192,57 @@
   <div class="dock">
     <header>
       <div class="what">
-        <p class="eyebrow">Playing</p>
         <h2>{title || 'Game'}</h2>
+        {#if picture}<p class="picture">{picture}</p>{/if}
       </div>
-      {#if picture || oncopydiagnostics}
-        <div class="header-meta">
-          {#if picture}<p class="picture">{picture}</p>{/if}
-          {#if oncopydiagnostics}
-            <button
-              type="button"
-              class="codec-pill copy-diag-btn"
-              data-nav
-              aria-label={diagCopied ? 'Copied diagnostics' : 'Copy diagnostics'}
-              onclick={handleCopyDiagnostics}
-            >
-              <Icon name={diagCopied ? 'check' : 'copy'} size={15} />
-              <span>{diagCopied ? 'Copied' : 'Copy diagnostics'}</span>
-            </button>
-            <span class="visually-hidden" role="status">{diagCopied ? 'Copied stream diagnostics.' : ''}</span>
-          {/if}
-        </div>
-      {/if}
+      <!-- First in the page's order, so opening the menu and pressing OK is a safe way back. -->
+      <button class="control primary" data-nav onclick={() => { confirmQuit = false; onresume(); }}>
+        <Icon name="play" />
+        <span class="label">Back to game</span>
+      </button>
     </header>
-    {#if showPictureRow}
-      <div class="picture-rows">
-        {#if showCodecs && oncodec}
-          <div class="codecs" role="group" aria-label="Video codec">
-            <span class="codecs-label">Codec</span>
-            <div class="codec-pills">
-              {#each codecs as item (item.id)}
-                <button
-                  type="button"
-                  class="codec-pill"
-                  class:active={item.id === codec}
-                  data-nav
-                  aria-pressed={item.id === codec}
-                  onclick={() => item.id !== codec && oncodec(item.id)}
-                >
-                  {item.name}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-        {#if showSizes && onsize}
-          <div class="codecs" role="group" aria-label="Resolution">
-            <span class="codecs-label">Resolution</span>
-            <div class="codec-pills">
-              {#each sizes as item (item.id)}
-                <button
-                  type="button"
-                  class="codec-pill"
-                  class:active={item.id === size}
-                  data-nav
-                  aria-pressed={item.id === size}
-                  onclick={() => item.id !== size && onsize(item.id)}
-                >
-                  {item.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-        {#if showRates && onrate}
-          <div class="codecs" role="group" aria-label="Frame rate">
-            <span class="codecs-label">Frame rate</span>
-            <div class="codec-pills">
-              {#each rates as item (item.fps)}
-                <button
-                  type="button"
-                  class="codec-pill"
-                  class:active={item.fps === rate}
-                  data-nav
-                  aria-pressed={item.fps === rate}
-                  onclick={() => item.fps !== rate && onrate(item.fps)}
-                >
-                  {item.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
-        {#if showRecommended && onrecommended}
-          <div class="codecs" role="group" aria-label="Picture quality reset">
-            <span class="codecs-label">Quality</span>
-            <div class="codec-pills">
-              <button
-                type="button"
-                class="codec-pill"
-                class:active={recommended}
+    <div class="controls">
+      {#if canFullscreen}{@render toggle('fullscreen', 'Full screen', fullscreen, onfullscreen)}{/if}
+      {#if canPointerLock && source !== 'touch' && onpointerlock}{@render toggle('lock', 'Lock mouse', pointerLock, onpointerlock)}{/if}
+      {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
+      {@render toggle('stats', 'Stats', stats, onstats)}
+    </div>
+    {#if showPictureRow || onvolume}
+      <div class="lines">
+        {#if onvolume}
+          <div class="line" role="group" aria-label="Stream volume">
+            <span class="line-label">Volume</span>
+            <div class="volume">
+              <input
+                type="range"
                 data-nav
-                aria-pressed={recommended}
-                aria-label={recommendedPicture ? `Recommended (${recommendedPicture})` : 'Recommended'}
-                title={recommendedPicture ? `Reset to ${recommendedPicture}` : 'Reset to recommended quality'}
-                onclick={() => onrecommended()}
-              >
-                Recommended
+                aria-label="Stream volume"
+                aria-valuetext="{volumePercent}%"
+                min="0"
+                max="1"
+                step="0.05"
+                value={shownVolume}
+                oninput={(event) => onvolume(Number(event.currentTarget.value))}
+              />
+              <span class="volume-value num" aria-hidden="true">{volumePercent}%</span>
+            </div>
+          </div>
+        {/if}
+        {#if showSizes && onsize}{@render options('Resolution', 'Resolution', sizes, size, (id) => onsize(String(id)))}{/if}
+        {#if showRates && onrate}{@render options('Frame rate', 'Frame rate', rates.map((item) => ({ id: item.fps, label: item.label })), rate, (id) => onrate(Number(id)))}{/if}
+        {#if showCodecs && oncodec}{@render options('Video codec', 'Codec', codecs.map((item) => ({ id: item.id, label: item.name })), codec, (id) => oncodec(String(id)))}{/if}
+        {#if showRecommended && onrecommended}
+          <div class="line" role="group" aria-label="Picture quality reset">
+            <span class="line-label"></span>
+            <div class="options">
+              <button type="button" class="option" data-nav onclick={() => onrecommended()}>
+                Use Recommended{recommendedPicture ? ` (${recommendedPicture})` : ''}
               </button>
             </div>
           </div>
         {/if}
       </div>
     {/if}
-    {#if onvolume}
-      <div class="volume-row" role="group" aria-label="Stream volume">
-        <span class="codecs-label">Volume</span>
-        <input
-          type="range"
-          class="volume-slider"
-          data-nav
-          aria-label="Stream volume"
-          aria-valuetext="{volumePercent}%"
-          min="0"
-          max="1"
-          step="0.05"
-          value={shownVolume}
-          oninput={(event) => onvolume(Number(event.currentTarget.value))}
-        />
-        <span class="volume-value" aria-hidden="true">{volumePercent}%</span>
-      </div>
-    {/if}
-    <div class="controls">
-      <button class="control primary" data-nav onclick={() => { confirmQuit = false; onresume(); }}>
-        <Icon name="play" />
-        <span class="label">Back to game</span>
-      </button>
-      {#if canFullscreen}
-        {@render control('fullscreen', 'Full screen', fullscreen ? 'On' : 'Off', onfullscreen, fullscreen)}
-      {/if}
-      {#if canPointerLock && source !== 'touch' && onpointerlock}
-        {@render control('lock', 'Lock mouse', pointerLock ? 'On' : 'Off', onpointerlock, pointerLock)}
-      {/if}
-      {@render control(muted ? 'mute' : 'sound', 'Sound', muted ? 'Off' : 'On', onmute, !muted)}
-      {@render control('stats', 'Stats', stats ? 'On' : 'Off', onstats, stats)}
-    </div>
     <div class="controls leave">
       <button class="control" data-nav onclick={() => { confirmQuit = false; ondisconnect(); }}>
         <Icon name="signout" />
@@ -326,7 +255,16 @@
         <span class="detail">{confirmQuit ? 'Press again to close on PC' : 'Closes it on the PC'}</span>
       </button>
     </div>
-    <PlayGlyphBar {source} context="dock" />
+    <footer>
+      <PlayGlyphBar {source} context="dock" />
+      {#if oncopydiagnostics}
+        <button type="button" class="diagnostics" data-nav onclick={handleCopyDiagnostics}>
+          <Icon name={diagCopied ? 'check' : 'copy'} size={15} />
+          <span>{diagCopied ? 'Copied' : 'Copy diagnostics'}</span>
+        </button>
+        <span class="visually-hidden" role="status">{diagCopied ? 'Copied stream diagnostics.' : ''}</span>
+      {/if}
+    </footer>
   </div>
 </dialog>
 
@@ -368,18 +306,13 @@
   .dock {
     position: relative;
     display: grid;
-    gap: 1em;
-    width: min(58em, 100%);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.2em;
     box-sizing: border-box;
-    padding: 1.25em;
-    border: 1px solid var(--media-line-strong);
+    width: min(50em, 100%);
+    padding: 1.5em;
     border-radius: var(--radius-xl);
     background: var(--media-panel);
-    background-image: radial-gradient(
-      110% 95% at 0% 0%,
-      color-mix(in srgb, var(--media-accent) 12%, transparent),
-      transparent 55%
-    );
     box-shadow: var(--media-edge), var(--media-shadow);
     color: var(--media-ink);
     animation: rise var(--duration-base) var(--ease-standard);
@@ -390,285 +323,232 @@
       transform: translateY(1em);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .dock {
-      animation: none;
-    }
-  }
   header {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
+    align-items: center;
     justify-content: space-between;
-    gap: 0.4em 1em;
+    gap: 0.8em 1.5em;
     min-width: 0;
   }
   .what {
     min-width: 0;
   }
-  .eyebrow {
+  h2,
+  p {
     margin: 0;
-    color: var(--media-accent-text);
-    font-size: 0.65em;
-    font-weight: var(--weight-semibold);
   }
   h2 {
-    margin: 0;
     overflow: hidden;
-    font-family: var(--font-display);
-    font-size: 1.4em;
-    font-weight: var(--weight-bold);
+    font-size: 1.5em;
     letter-spacing: var(--tracking-display);
     line-height: var(--leading-tight);
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .header-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5em;
-  }
-  .copy-diag-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45em;
   }
   .picture {
-    margin: 0;
-    padding: 0.25em 0.7em;
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel-raised);
-    color: var(--media-ink-2);
-    font-size: 0.7em;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .picture-rows {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.55em;
-  }
-  .codecs {
-    flex: 1 1 auto;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5em 0.8em;
-    padding: 0.45em 0.75em;
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-lg);
-    background: var(--media-bg);
-  }
-  .volume-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.75em;
-    padding: 0.35em 0.75em;
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-lg);
-    background: var(--media-bg);
-  }
-  .volume-slider {
-    width: 100%;
-    min-height: max(44px, 2.3em);
-    margin: 0;
-    accent-color: var(--media-accent);
-    cursor: pointer;
-    background: transparent;
-  }
-  .volume-slider:focus-visible,
-  .volume-slider:focus {
-    outline: 4px solid var(--media-focus);
-    outline-offset: 2px;
-    border-radius: var(--radius-sm);
-  }
-  .volume-value {
-    min-width: 3.2em;
-    text-align: end;
-    color: var(--media-ink-2);
-    font-size: 0.75em;
-    font-weight: var(--weight-semibold);
-    font-variant-numeric: tabular-nums;
-  }
-  .codecs-label {
     color: var(--media-idle);
-    font-size: 0.7em;
-    font-weight: var(--weight-semibold);
+    font-size: 0.8em;
+    font-variant-numeric: tabular-nums;
   }
-  .codec-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4em;
-  }
-  .codec-pill {
-    min-height: max(44px, 2.3em);
-    padding: 0.25em 0.9em;
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel);
-    color: var(--media-ink-2);
-    font: inherit;
-    font-size: 0.75em;
-    font-weight: var(--weight-semibold);
-    cursor: pointer;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      color var(--duration-fast) var(--ease-standard);
-  }
-  .codec-pill:hover:not(.active) {
-    border-color: var(--media-line-strong);
-    color: var(--media-ink);
-  }
-  .codec-pill.active {
-    border-color: var(--media-accent);
-    background: var(--media-accent);
-    color: var(--media-accent-ink);
-  }
-  .codec-pill:focus-visible,
-  .codec-pill:focus {
-    outline: 4px solid var(--media-focus);
-    outline-offset: 2px;
-  }
-  /* Generous single-row deck on desktop so English, German and CJK labels never clip;
-     on tablet and phone, Back to game spans full width over balanced toggle tiles. */
   .controls {
     display: grid;
-    grid-template-columns: minmax(max-content, 1.15fr) repeat(auto-fit, minmax(9.5em, 1fr));
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(9.5em, 1fr);
-    gap: 0.65em;
-  }
-  .controls.leave {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-flow: row;
-  }
-  @media (max-width: 1120px) {
-    .controls {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-auto-flow: row;
-      grid-auto-columns: auto;
-    }
-    .controls:not(.leave) > .primary {
-      grid-column: 1 / -1;
-    }
-    .controls:not(.leave) > :last-child:nth-child(even) {
-      grid-column: span 2;
-    }
-  }
-  @media (max-width: 520px) {
-    .scrim {
-      padding: var(--space-3);
-    }
-    .dock {
-      padding: 0.95em;
-      gap: 0.75em;
-      border-radius: var(--radius-lg);
-    }
-    .controls,
-    .controls.leave {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0.5em;
-    }
-    .controls:not(.leave) > .primary,
-    .controls:not(.leave) > :last-child:nth-child(even) {
-      grid-column: auto;
-    }
-  }
-  .leave {
-    padding-top: 1em;
-    border-top: 1px solid var(--media-line);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.6em), 1fr));
+    gap: 0.6em;
   }
   .control {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0 0.6em;
-    min-height: max(44px, 3.2em);
-    padding: 0.5em 0.9em;
-    border: 2px solid var(--media-line);
+    gap: 0 0.65em;
+    min-height: max(44px, 3.4em);
+    padding: 0.5em 0.95em;
+    border: 0;
     border-radius: var(--radius);
     background: var(--media-panel-raised);
-    box-shadow: var(--media-edge);
     color: var(--media-ink);
     font: inherit;
     font-size: 0.85em;
     font-weight: var(--weight-semibold);
     text-align: start;
     cursor: pointer;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard);
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
   .control :global(svg) {
-    grid-row: span 2;
-    width: 1.25em;
-    height: 1.25em;
+    width: 1.3em;
+    height: 1.3em;
   }
   .label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .label:last-child {
-    grid-row: span 2;
+    overflow-wrap: break-word;
   }
   .detail {
     grid-column: 2;
     color: var(--media-idle);
-    font-size: 0.78em;
-    font-weight: var(--weight-medium);
+    font-size: 0.85em;
+    font-weight: var(--weight-regular);
   }
-  .control[aria-pressed='true'] {
-    border-color: color-mix(in srgb, var(--media-ok) 45%, var(--media-line));
+  .leave .control :global(svg) {
+    grid-row: span 2;
   }
-  .control[aria-pressed='true'] .detail {
-    color: var(--media-ok);
+  .control:hover,
+  .option:hover {
+    background: var(--media-control);
   }
-  .control:hover {
-    border-color: var(--media-line-strong);
-    background: color-mix(in srgb, var(--media-panel-raised) 88%, var(--media-ink) 12%);
-  }
-  .control:focus-visible,
-  .control:focus {
-    outline: 4px solid var(--media-focus);
-    outline-offset: 3px;
-    border-color: var(--media-focus);
-    transform: scale(1.02);
-  }
-  .primary {
-    border-color: var(--media-accent);
+  .primary,
+  .primary:hover {
+    grid-template-columns: auto auto;
+    padding-inline: 1.3em;
     background: var(--media-accent);
     color: var(--media-accent-ink);
   }
   .primary:hover {
-    border-color: var(--media-accent-strong);
     background: var(--media-accent-strong);
   }
-  .danger {
-    border-color: color-mix(in srgb, var(--media-danger) 40%, var(--media-panel));
-    background: color-mix(in srgb, var(--media-danger) 14%, var(--media-panel));
+  .danger .label {
     color: var(--media-danger);
   }
   .danger.confirming {
-    border-color: var(--media-danger);
-    background: color-mix(in srgb, var(--media-danger) 28%, var(--media-panel));
-    color: var(--media-ink);
+    background: color-mix(in srgb, var(--media-danger) 24%, var(--media-panel));
   }
-  .danger .detail {
+  .danger.confirming .detail {
     color: var(--media-ink-2);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .control {
-      transition: none;
+  /* The same switch as everywhere: ruby while it is on. */
+  .switch {
+    position: relative;
+    width: 2.5em;
+    height: 1.45em;
+    border-radius: var(--radius-pill);
+    background: var(--media-control);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+  .switch::before {
+    content: '';
+    position: absolute;
+    inset-block: 0.2em;
+    inset-inline-start: 0.2em;
+    width: 1.05em;
+    border-radius: 50%;
+    background: var(--media-ink-2);
+    transition: transform var(--duration-fast) var(--ease-spring);
+  }
+  .control[aria-pressed='true'] .switch {
+    background: var(--media-accent);
+  }
+  .control[aria-pressed='true'] .switch::before {
+    background: var(--media-ink);
+    transform: translateX(1.05em);
+  }
+  .lines {
+    display: grid;
+    gap: 0.25em;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: 6.5em minmax(0, 1fr);
+    align-items: center;
+    gap: 0 1em;
+    min-height: max(44px, 2.6em);
+  }
+  .line-label {
+    color: var(--media-idle);
+    font-size: 0.85em;
+  }
+  .options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3em;
+  }
+  .option {
+    min-height: max(44px, 2.6em);
+    padding: 0.3em 0.95em;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--media-ink-2);
+    font: inherit;
+    font-size: 0.85em;
+    font-weight: var(--weight-medium);
+    cursor: pointer;
+  }
+  .option[aria-pressed='true'] {
+    background: var(--media-control-hover);
+    color: var(--media-ink);
+    font-weight: var(--weight-semibold);
+  }
+  .volume {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 3em;
+    align-items: center;
+    gap: 0.8em;
+  }
+  .volume input {
+    width: 100%;
+    min-height: max(44px, 2.3em);
+    margin: 0;
+    background: none;
+    accent-color: var(--media-accent);
+    cursor: pointer;
+  }
+  .volume-value {
+    color: var(--media-ink-2);
+    font-size: 0.85em;
+    text-align: end;
+  }
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4em 1em;
+  }
+  .diagnostics {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    min-height: 44px;
+    margin-inline-start: auto;
+    padding: 0.2em 0.8em;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--media-idle);
+    font: inherit;
+    font-size: 0.75em;
+    cursor: pointer;
+  }
+  .diagnostics:hover {
+    color: var(--media-ink);
+  }
+  .control:focus,
+  .option:focus,
+  .diagnostics:focus,
+  .volume input:focus {
+    outline: 3px solid var(--media-focus);
+    outline-offset: 3px;
+  }
+  @media (max-width: 520px) {
+    .scrim {
+      padding: var(--space-2);
     }
-    .control:focus {
-      transform: none;
+    .dock {
+      gap: 1em;
+      padding: 1em;
+    }
+    header .primary {
+      width: 100%;
+      justify-content: center;
+    }
+    .controls {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .line {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dock {
+      animation: none;
     }
   }
 </style>

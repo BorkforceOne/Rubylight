@@ -105,6 +105,14 @@
   .danger:hover:not(:disabled) {
     background: var(--danger-soft);
   }
+  /* A switch in button form: ink while it is on, so the page's one ruby stays the action's. */
+  .button[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--bg);
+  }
+  .button[aria-pressed='true']:hover:not(:disabled) {
+    background: var(--ink-2);
+  }
   .ghost {
     background: transparent;
     color: var(--ink-2);
