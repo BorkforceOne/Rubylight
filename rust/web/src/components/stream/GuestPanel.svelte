@@ -3,6 +3,7 @@
   // revoke. A link's token is shown once, right after it is made: the host keeps only its hash.
   import { onDestroy, onMount } from 'svelte';
   import Badge from '../Badge.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Dialog from '../Dialog.svelte';
@@ -10,6 +11,7 @@
   import Input from '../Input.svelte';
   import InternetReach from './InternetReach.svelte';
   import Panel from '../Panel.svelte';
+  import StatusPill from '../StatusPill.svelte';
   import Select from '../Select.svelte';
   import {
     api,
@@ -410,7 +412,7 @@
     {:else if canOpenRoom}
       <Button variant="secondary" size="sm" icon="monitor" onclick={openRoomDialog}>Open to guests</Button>
     {/if}
-    <Button variant="primary" size="sm" icon="link" onclick={invite}>Invite</Button>
+    <Button variant={activeRoom ? 'primary' : 'secondary'} size="sm" icon="link" onclick={invite}>Invite</Button>
   {/snippet}
   {#if activeRoom}
     {@const monitor = roomMonitorLabel(activeRoom.output)}
@@ -427,22 +429,24 @@
   {:else if !guests.length && !invites.length}
     <p class="muted row">{activeRoom ? 'No guests watching yet. Share an invite link to let them join.' : 'No guests'}</p>
   {:else}
-    <ul class="list" aria-label="Guests and links">
+    <ul class="list" aria-label="Guests and links" {@attach keepRowFocus}>
       {#each guests as guest (guest.id)}
         <li>
-          <span class="name">{guest.name}</span>
-          <Badge tone="live">Watching</Badge>
-          <Badge>{permissionLabel(guest.permission)}</Badge>
+          <div class="who">
+            <span class="name">{guest.name}</span>
+            <span class="muted when">{permissionLabel(guest.permission)}</span>
+          </div>
+          <StatusPill status="streaming" label="Watching" />
           <Button size="sm" variant="secondary" onclick={() => kick(guest)}>Kick<span class="visually-hidden"> {guest.name}</span></Button>
         </li>
       {/each}
       {#each invites as invite (invite.id)}
         {@const joined = joinedWith(invite)}
         <li>
-          <span class="name">Link</span>
-          {#if invite.internet}<Badge tone="accent">Internet</Badge>{/if}
-          <Badge>{permissionLabel(invite.permission)}</Badge>
-          <span class="muted when">{invite.expires <= now ? 'Expired' : `Expires ${expiresIn(invite.expires, now)}`}{joined ? ` · ${joined} watching` : ''}</span>
+          <div class="who">
+            <span class="name">Link</span>
+            <span class="muted when">{permissionLabel(invite.permission)}{invite.internet ? ' · Internet' : ''} · {invite.expires <= now ? 'Expired' : `Expires ${expiresIn(invite.expires, now)}`}{joined ? ` · ${joined} watching` : ''}</span>
+          </div>
           <Button size="sm" variant="danger" onclick={() => revoke(invite)}>Revoke</Button>
         </li>
       {/each}
@@ -556,7 +560,7 @@
   .room-banner {
     display: grid;
     gap: var(--space-1);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
   }
   .room-summary {
@@ -570,7 +574,7 @@
   }
   .row {
     margin: 0;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--inset);
   }
   .list {
     list-style: none;
@@ -582,14 +586,19 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--inset);
     border-top: 1px solid var(--line);
   }
   .list li:first-child {
     border-top: 0;
   }
-  .name {
+  .who {
+    display: grid;
     flex: 1;
+    gap: 2px;
+    min-width: 0;
+  }
+  .name {
     min-width: 0;
     font-weight: var(--weight-semibold);
     overflow-wrap: anywhere;

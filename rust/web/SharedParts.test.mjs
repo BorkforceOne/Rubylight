@@ -156,3 +156,11 @@ test('“yesterday” is the calendar’s, not twenty-four hours', async () => {
     Date.now = real;
   }
 });
+
+test('a wide character takes the room of two letters', async () => {
+  const { textWidth } = await server.ssrLoadModule('/src/lib/format.ts');
+  assert.equal(textWidth(' Blender '), 7);
+  assert.equal(textWidth('設計ツール 2'), 12);
+  assert.equal(textWidth('한글'), 4);
+  assert.equal(textWidth('🎮'), 2);
+});

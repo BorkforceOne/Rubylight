@@ -268,9 +268,9 @@
   <AuthLayout>
     <header>
       <h1>Cannot connect to Rubylight</h1>
-      <p>Check that it is running on the PC. This page keeps trying.</p>
+      <p role={session.unanswered ? 'alert' : undefined}>Check that it is running on the PC. This page keeps trying.</p>
     </header>
-    <p class="notice danger" role="alert">{session.error}</p>
+    {#if !session.unanswered}<p class="notice danger" role="alert">{session.error}</p>{/if}
     <Button variant="primary" onclick={checkSession}>Retry now</Button>
   </AuthLayout>
 {/snippet}
@@ -331,6 +331,7 @@
       </header>
     {/if}
     <!-- The rail. On a phone it is the sheet the tab bar's Menu opens, and takes focus as it does. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <aside class:open={menuOpen} tabindex={compact ? -1 : undefined} bind:this={rail}>
       <div class="side">
         {#if !compact}

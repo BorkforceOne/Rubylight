@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { returnFocus } from '../../lib/design/keys';
+  import { returnFocus } from '../../lib/design/focus';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
   import Switch from '../settings/Switch.svelte';
@@ -145,6 +145,10 @@
     justify-content: space-between;
     gap: var(--space-3) var(--space-5);
     font-size: var(--text-sm);
+  }
+  /* The switch stays beside its text on a phone. */
+  .row:has(> .lock-copy) {
+    flex-wrap: nowrap;
   }
   .row > label {
     font-weight: var(--weight-semibold);

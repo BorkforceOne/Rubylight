@@ -403,26 +403,40 @@
     border-top: 1px solid var(--line);
   }
   .telemetry summary {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-1) var(--space-3);
+    min-height: var(--bar-height);
     padding-block: var(--space-3);
   }
+  .telemetry summary::after {
+    margin-inline-end: var(--space-2);
+  }
+  @container (max-width: 560px) {
+    .telemetry summary {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .summary-meta {
+      grid-column: 1;
+    }
+    .telemetry summary::after {
+      grid-area: 1 / 2 / span 2;
+    }
+  }
   .summary-label {
-    font-size: var(--text-sm);
+    font-size: var(--text);
     font-weight: var(--weight-semibold);
     color: var(--ink);
   }
   .summary-meta {
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     color: var(--muted);
   }
   .telemetry-body {
     display: grid;
     gap: var(--space-3);
-    padding-bottom: var(--space-2);
+    padding-bottom: var(--space-4);
   }
   .throttle-note {
     font-size: var(--text-sm);
@@ -431,11 +445,17 @@
   .metric-grid {
     margin: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
     gap: var(--space-4) var(--space-5);
   }
   .metric {
     min-width: 0;
+  }
+  /* On a phone two stand side by side; the odd last one, with the longest value, takes the line. */
+  @container (max-width: 560px) {
+    .metric:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
   }
   .metric dt {
     font-size: var(--text-xs);
@@ -462,6 +482,9 @@
     gap: var(--space-2);
     padding-top: var(--space-4);
     border-top: 1px solid var(--line);
+  }
+  .telemetry + .session-actions {
+    margin-top: calc(var(--space-4) * -1);
   }
   .dialog-body {
     display: grid;

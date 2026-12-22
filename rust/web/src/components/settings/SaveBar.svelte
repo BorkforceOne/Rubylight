@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../Button.svelte';
+  import { returnFocus } from '../../lib/design/focus';
 
   let {
     pending,
@@ -8,6 +9,7 @@
     saved,
     restarting,
     saveError = '',
+    content,
     onreview,
     ondiscard,
     onsave,
@@ -23,12 +25,26 @@
     restarting: boolean;
     /** Keep a refusal alongside the draft until the user can retry. */
     saveError?: string;
+    /** The settings, which take the focus of a button that goes away. */
+    content?: HTMLElement;
     onreview: () => void;
     ondiscard: () => void;
     onsave: () => void;
     onrestart: () => void;
     ondismiss: () => void;
   } = $props();
+
+  /** Every button here can go away with what it did; the keyboard goes on in the settings, where they are scrolled to. */
+  const toSettings = () => {
+    content?.focus({ preventScroll: true });
+    return null;
+  };
+  /** The button was off while it saved, which dropped the focus: a refused save gives it back for the retry. */
+  let actions = $state<HTMLElement>();
+  $effect(() => {
+    if (saving || !saveError || document.activeElement !== document.body) return;
+    actions?.querySelector<HTMLElement>('.primary')?.focus();
+  });
 
   // The browser can tab to a field that is in the viewport but covered
   // by a sticky bar. Check after its own focus scroll, and when adding
@@ -87,13 +103,13 @@
         </span>
         <span class="review-label">{review}</span>
       </button>
-      <div class="actions">
+      <div class="actions" bind:this={actions} use:returnFocus={toSettings}>
         <Button variant="ghost" disabled={saving} onclick={ondiscard}>Discard</Button>
         <Button variant="primary" busy={saving} disabled={invalid > 0} onclick={onsave}>{saveError ? 'Retry save' : 'Save changes'}</Button>
       </div>
     {:else}
       <p class="status" role="status">Saved. Some changes apply after Rubylight restarts.</p>
-      <div class="actions">
+      <div class="actions" use:returnFocus={toSettings}>
         <Button icon="refresh" busy={restarting} onclick={onrestart}>Restart now</Button>
         <Button variant="ghost" icon="x" title="Dismiss" onclick={ondismiss}>
           <span class="visually-hidden">Dismiss</span>
@@ -106,17 +122,17 @@
 <style>
   .save-bar {
     position: sticky;
-    bottom: var(--dock-space, 0px);
+    bottom: calc(var(--dock-space, 0px) + var(--space-3));
     z-index: var(--z-bar);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2) var(--space-4);
-    padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--inset);
+    border-radius: var(--radius-lg);
     background: var(--panel-raised);
-    box-shadow: var(--shadow-raised);
+    box-shadow: var(--edge), var(--shadow-raised);
   }
   .review {
     display: flex;
@@ -163,7 +179,8 @@
   }
   @container settings-page (max-width: 700px) {
     .save-bar {
-      padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom));
+      bottom: calc(var(--dock-space, 0px) + var(--space-2));
+      padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
       gap: var(--space-1);
     }
     .save-bar :global(.button) { padding-inline: var(--space-2); }

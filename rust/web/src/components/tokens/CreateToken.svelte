@@ -371,4 +371,10 @@
   .count {
     font-size: var(--text-sm);
   }
+  /* The bar covers the lower edge of its surface, so it draws that edge itself. */
+  @media (forced-colors: active) {
+    .bar {
+      border: 1px solid CanvasText;
+    }
+  }
 </style>

@@ -143,7 +143,7 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--ink);
   }
   @container (max-width: 820px) {
     .side {
@@ -176,6 +176,6 @@
     .side {
       grid-template-columns: minmax(0, 1fr);
     }
-    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 0 var(--space-4); }
+    .filters { justify-content: space-between; gap: 0 var(--space-4); }
   }
 </style>

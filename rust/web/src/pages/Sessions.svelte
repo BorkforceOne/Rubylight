@@ -17,6 +17,7 @@
   import { confirm, failed } from '../lib/feedback.svelte';
   import { ago, duration, marked, poll, when } from '../lib/format';
   import { isSuspended } from '../lib/quick-suspend';
+  import { link } from '../lib/router.svelte';
   import { fetchSessionStatus } from '../lib/session.svelte';
   import {
     aStreamEnded,
@@ -369,6 +370,15 @@
     color: var(--ink-2);
     font-size: var(--text-xs);
     line-height: var(--leading-snug);
+  }
+  details p::first-letter {
+    text-transform: uppercase;
+  }
+  /* In a stacked row an open reason takes the whole line. */
+  @container (max-width: 860px) {
+    .ended:has(details[open]) {
+      grid-column: 1 / -1;
+    }
   }
   .more {
     display: flex;

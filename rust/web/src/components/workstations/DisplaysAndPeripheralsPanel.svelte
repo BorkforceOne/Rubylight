@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
   import WorkSection from './WorkSection.svelte';
@@ -70,16 +69,14 @@
         <ul class="items">
           {#each displays as display (display.id)}
             <li class="display-item">
-              <div class="head">
-                <strong>{display.label}</strong>
-                {#if display.primary}<Badge>Primary</Badge>{/if}
-                {#if display.virtual}<Badge>Virtual</Badge>{/if}
-              </div>
+              <strong class="name">{display.label}</strong>
               <p class="meta num">
                 {display.width} × {display.height}
                 {#if display.refresh_hz} · {Math.round(display.refresh_hz)} Hz{/if}
                 {#if display.scale_percent} · {Math.round(display.scale_percent)}% scale{/if}
                 {#if display.orientation} · {orientationLabel(display.orientation)}{/if}
+                {#if display.primary} · Primary{/if}
+                {#if display.virtual} · Virtual{/if}
               </p>
             </li>
           {/each}
@@ -99,22 +96,18 @@
           {#each peripherals as item (item.id)}
             <li class="peripheral-item">
               <div class="peripheral-info">
-                <div class="head">
-                  <strong>{item.label}</strong>
-                  <Badge>{PERIPHERAL_CLASS_LABELS[item.kind]}</Badge>
-                  {#if item.active}
-                    <Badge tone="warn">
-                      {item.kind === 'microphone' || item.kind === 'webcam' ? 'Recording / live' : 'Active'}
-                    </Badge>
-                  {/if}
-                </div>
+                <strong class="name">{item.label}</strong>
                 <p class="meta">
                   {#if item.device_name}
                     From <bdi>{item.device_name}</bdi>
                   {:else}
                     Attached to active controller
                   {/if}
+                  · {PERIPHERAL_CLASS_LABELS[item.kind]}
                   {#if item.direction} · {item.direction}{/if}
+                  {#if item.active}
+                    <span class="live">·&nbsp;{item.kind === 'microphone' || item.kind === 'webcam' ? 'Recording / live' : 'Active'}</span>
+                  {/if}
                 </p>
               </div>
               <div class="peripheral-actions">
@@ -204,12 +197,11 @@
     display: grid;
     gap: 2px;
   }
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
+  .name {
     font-size: var(--text-sm);
+  }
+  .live {
+    color: var(--warn);
   }
   .meta {
     font-size: var(--text-sm);
@@ -224,7 +216,7 @@
   }
   .peripheral-info {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
   }
   .peripheral-actions {

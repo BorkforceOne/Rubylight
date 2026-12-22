@@ -5,6 +5,7 @@
   import Switch from './Switch.svelte';
   import type { ConfigValue, PrepCommand } from '../../lib/api';
   import type { Setting } from '../../lib/settings-types';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { toCommands, toList, toServerCommands, type ServerCommand } from './values';
 
   let {
@@ -51,7 +52,7 @@
 </script>
 
 {#if control.kind === 'list'}
-  <div class="rows" {id} bind:this={rowsElement}>
+  <div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
     {#each items as item, index}
       <div class="item" data-row>
         <input
@@ -79,7 +80,7 @@
     <div><Button size="sm" icon="plus" onclick={() => addRow([...items, ''])}>Add</Button></div>
   </div>
 {:else if control.kind === 'commands'}
-  <div class="rows" {id} bind:this={rowsElement}>
+  <div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
     {#each commands as row, index}
       <div class="command" data-row>
         <label class="cell">
@@ -132,7 +133,7 @@
     </div>
   </div>
 {:else if control.kind === 'server-commands'}
-  <div class="rows" {id} bind:this={rowsElement}>
+  <div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
     {#each serverCommands as row, index}
       <div class="command" data-row>
         <label class="cell">
@@ -227,15 +228,14 @@
   }
   .command {
     display: grid;
-    gap: var(--space-1-5);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    gap: var(--space-2);
+    padding-block: var(--space-3) var(--space-1);
+    border-top: 1px solid var(--line);
     min-width: 0;
   }
   .cell {
     display: grid;
-    grid-template-columns: 76px minmax(0, 1fr);
+    grid-template-columns: 100px minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2);
   }
@@ -260,7 +260,6 @@
   }
   .check input {
     margin: 0;
-    accent-color: var(--ink-2);
   }
   .remove {
     display: grid;

@@ -218,6 +218,7 @@
     align-items: center;
     gap: var(--space-1) var(--space-3);
     min-height: var(--bar-height);
+    padding-block: var(--space-4);
   }
   .label { font-weight: var(--weight-semibold); }
   .counts { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }

@@ -110,7 +110,7 @@
   let reviewKeys = $state<string[]>([]);
   // Only the settings changed from their defaults, saved or not.
   let customizedOnly = $state(false);
-  let contentElement: HTMLDivElement;
+  let contentElement = $state<HTMLElement>();
   let saving = $state(false);
   let saveError = $state('');
   let saved = $state(false);
@@ -343,7 +343,7 @@
   }
 
   const results = $derived.by(() =>
-    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed) : [],
+    browsingResults ? page.buildSearchResults(tabs, described, unknownKeys, words, inReview, listed, visible) : [],
   );
   const resultCount = $derived(page.countSearchResults(results));
 
@@ -510,6 +510,7 @@
     pnp={model.pnp}
     daily={model.daily}
     {hasCoverApiKey}
+    place={browsingResults ? placeOf(setting).group : ''}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}
     unavailable={inactive ? setting.hostGated?.(values) : undefined}
@@ -579,7 +580,7 @@
       </div>
     </Disclosure>
   {:else if item.name === CUSTOM_KEYS}
-    <Disclosure id={anchor} title={name} meta="{unknownKeys.length} stored" level={3} flush open={customShown} ontoggle={(open) => (customOpen = open)}>
+    <Disclosure id={anchor} title={name} meta={unknownKeys.length ? `${unknownKeys.length} stored` : undefined} level={3} flush open={customShown} ontoggle={(open) => (customOpen = open)}>
       {@render otherKeys(unknownKeys, true)}
     </Disclosure>
   {:else if TRAILING_GROUPS.has(item.name) || FOLDED_GROUPS.has(item.name)}
@@ -655,7 +656,7 @@
       {/if}
 
       {#if stored === null}
-        {#if !loadError}<p class="placeholder muted">Loading settings…</p>{/if}
+        {#if !loadError}<Panel><p class="placeholder muted" role="status">Loading settings…</p></Panel>{/if}
       {:else if browsingResults}
         <SettingsResults
           {review}
@@ -687,10 +688,8 @@
 
         {#if active.id === 'advanced'}
           <section class="security" id={groupAnchor(SECURITY)} aria-label={SECURITY}>
-            <div class="pair">
-              <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
-              <PasswordPanel {username} />
-            </div>
+            <SessionsPanel {sessions} error={sessionsError} onchange={loadSessions} />
+            <PasswordPanel {username} />
             <Panel title="Other apps" level={3} flush>
               <PlaceList
                 places={[
@@ -727,6 +726,7 @@
     invalid={invalidCount}
     {saving}
     {saveError}
+    content={contentElement}
     {saved}
     {restarting}
     onreview={() => reviewChanges(invalidCount ? 'invalid' : 'changed')}
@@ -764,8 +764,6 @@
     z-index: var(--z-sticky);
     /* The row scrolls inside; it never widens the page. */
     min-width: 0;
-    margin-inline: calc(-1 * var(--space-2));
-    padding: 0 var(--space-2);
     background: var(--bg);
     border-bottom: 1px solid var(--line);
   }
@@ -796,7 +794,6 @@
     border-end-start-radius: var(--radius-lg);
     border-end-end-radius: var(--radius-lg);
   }
-  .folds > :global(.disclosure.card > summary .title) { font-weight: var(--weight-semibold); }
   .security {
     display: grid;
     gap: var(--space-5);
@@ -804,18 +801,8 @@
     scroll-margin-top: var(--sticky-offset, var(--space-4));
     container-type: inline-size;
   }
-  /* Two panels side by side on wide screens, each as tall as its content. */
-  .pair {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-    align-items: start;
-  }
-  @container (min-width: 900px) {
-    .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
   .load-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .placeholder { padding: var(--space-5) 0; font-size: var(--text-sm); }
+  .placeholder { font-size: var(--text-sm); }
   .rows { display: grid; }
   .rows > :global(.setting + .setting),
   .rows > :global([data-mcp-setup] + .setting) { border-top: 1px solid var(--line); }
@@ -835,7 +822,6 @@
     .layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   }
   @container settings-page (max-width: 500px) {
-    .contents { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }
     .show-keys { font-size: var(--text-xs); gap: var(--space-2); }
   }
 </style>

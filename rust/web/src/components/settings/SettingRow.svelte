@@ -4,6 +4,7 @@
   import SettingControl from './SettingControl.svelte';
   import type { ConfigValue } from '../../lib/api';
   import type { Setting } from '../../lib/settings-types';
+  import { returnFocus } from '../../lib/design/focus';
   import { describeDefault } from './values';
 
   let {
@@ -15,6 +16,7 @@
     resetting,
     differs,
     compact = false,
+    place = '',
     showKey = false,
     inactive = false,
     unavailable,
@@ -46,6 +48,8 @@
     differs: boolean;
     /** Host defaults show the reset action beside the label and details only while editing. */
     compact?: boolean;
+    /** In a list of results: the section it is in, which tells apart settings of the same name. */
+    place?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
@@ -81,6 +85,7 @@
 
   const uid = $props.id();
   const id = `${uid}-control`;
+  let row = $state<HTMLElement>();
   const kind = $derived(setting.control.kind);
   const description = $derived(kind === 'rom-profiles'
     ? 'Each profile scans one folder and opens its ROMs with the chosen emulator. Games keep this PC’s stream defaults unless overridden.'
@@ -105,6 +110,8 @@
   const fallback = $derived(describeDefault(setting));
   /** Reset only when it does something Undo does not. */
   const canReset = $derived(differs && !resetting && (stored || !marked));
+  /** Undo and Reset go away with what they did: the focus moves to the value they changed. */
+  const toControl = () => row?.querySelector<HTMLElement>('.control :is(input, select, textarea, button):not(:disabled)');
   const hasMeta = $derived(showKey || marked || resetting || (!compact && differs));
 </script>
 
@@ -116,6 +123,7 @@
   class:full
   class:switch-row={kind === 'toggle'}
   data-setting={setting.key}
+  bind:this={row}
 >
   <div class="layout" class:has-meta={hasMeta}>
     <div class="text">
@@ -128,11 +136,12 @@
             <label class="label" for={id}>{setting.label}</label>
           {/if}{#if setting.details}<InfoTip label={setting.label} text={setting.details} />{/if}
         </span>
+        {#if place && place !== setting.label}<span class="tag">{place}</span>{/if}
         {#if unavailable}<span class="tag" data-unavailable>{unavailable}</span>{/if}
         {#if setting.restart && (!compact || marked)}<span class="tag">Applies after a restart</span>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
-            aria-label="Reset to default for {setting.label}" onclick={onreset}>Reset</button>
+            aria-label="Reset to default for {setting.label}" onclick={onreset} use:returnFocus={toControl}>Reset</button>
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
@@ -201,7 +210,7 @@
           <span class="previous">Saved <bdi>{previous}</bdi></span>
         {/if}
         {#if marked || resetting}
-          <button type="button" class="link" onclick={onundo}>
+          <button type="button" class="link" onclick={onundo} use:returnFocus={toControl}>
             Undo<span class="visually-hidden">{` ${setting.label}`}</span>
           </button>
         {/if}
@@ -209,7 +218,7 @@
           <span>Default: <span class="default" class:mono={fallback.literal}>{fallback.text}</span></span>
         {/if}
         {#if !compact && canReset}
-          <button type="button" class="link" onclick={onreset}>
+          <button type="button" class="link" onclick={onreset} use:returnFocus={toControl}>
             Reset to default<span class="visually-hidden">{` for ${setting.label}`}</span>
           </button>
         {/if}
@@ -233,7 +242,7 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 352px;
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 332px);
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
@@ -243,6 +252,8 @@
     padding-block: var(--space-4);
     grid-template-columns: minmax(0, 1fr) minmax(250px, 36%);
   }
+  /* A switch needs no column of its own, so its words get the room. */
+  .switch-row .layout { grid-template-columns: minmax(0, 1fr) auto; }
   .compact .layout:not(.has-meta) { align-items: center; }
   .reset {
     min-width: var(--control-height);
@@ -257,7 +268,9 @@
     cursor: pointer;
   }
   .reset:hover { color: var(--ink); }
-  .has-meta {
+  /* A link's 44 px target already leaves air around it. */
+  .layout:has(> .meta .link):not(:has(> .drawing)) { padding-block-end: var(--space-2); }
+  .layout.has-meta {
     grid-template-rows: auto 1fr;
     grid-template-areas:
       'text control'
@@ -270,7 +283,7 @@
     inset-inline-start: 0;
     inline-size: 3px;
     border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
-    background: var(--accent);
+    background: var(--ink);
     content: '';
   }
   .previous bdi { color: var(--ink); font-weight: var(--weight-medium); }
@@ -299,6 +312,13 @@
   }
   label.label {
     cursor: pointer;
+  }
+  /* The label keeps room for its (i) after the last word and the (i) stands in it, so it never wraps alone. */
+  .label:has(+ :global(.info)) {
+    padding-inline-end: var(--space-6);
+  }
+  .label + :global(.info) {
+    margin-inline-start: calc((24px - var(--control-height)) / 2 - 24px);
   }
   .tag {
     max-width: 100%;
@@ -335,7 +355,7 @@
     overflow-wrap: anywhere;
   }
   .state {
-    color: var(--accent-text);
+    color: var(--ink);
     font-weight: var(--weight-semibold);
   }
   .invalid .state {
@@ -348,10 +368,12 @@
   /* A full target. The line it stands in grows with it: two of them on two lines must not overlap. */
   .link {
     min-height: var(--control-height);
+    margin-block: calc(-1 * var(--space-1-5));
     min-width: var(--control-height);
     border: 0;
     padding: 0;
     background: none;
+    text-align: start;
     color: var(--ink-2);
     font-weight: var(--weight-medium);
     font-size: var(--text-sm);
@@ -388,14 +410,13 @@
       'control';
     row-gap: var(--space-2);
   }
-  .full .has-meta {
+  .full .layout.has-meta {
+    grid-template-rows: none;
+    row-gap: var(--space-2);
     grid-template-areas:
       'text'
       'control'
       'meta';
-  }
-  .full .control {
-    max-width: 760px;
   }
   @container setting (max-width: 620px) {
     .layout, .compact .layout {
@@ -407,10 +428,12 @@
       gap: var(--space-2);
     }
     .layout.has-meta {
+      grid-template-rows: none;
       grid-template-areas:
         'text'
         'control'
         'meta';
+      row-gap: var(--space-2);
     }
     /* A switch stays beside its label, as on a phone's own settings. */
     .switch-row .layout, .compact.switch-row .layout:not(.has-meta) {

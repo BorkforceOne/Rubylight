@@ -60,8 +60,18 @@
     background: var(--sunken);
     box-shadow: var(--edge);
     color: var(--ink);
-    font-size: var(--text);
+    font-size: var(--text-sm);
     transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+  input::placeholder {
+    opacity: 1;
+    color: var(--muted);
+  }
+  /* iOS zooms the page into a field smaller than 16 px. */
+  @media (pointer: coarse) {
+    input {
+      font-size: var(--text);
+    }
   }
   input:hover {
     background: var(--control);

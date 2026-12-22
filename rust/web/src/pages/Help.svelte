@@ -5,7 +5,6 @@
   import ConnectionHelp from '../components/help/ConnectionHelp.svelte';
   import SupportBundlePanel from '../components/help/SupportBundlePanel.svelte';
   import LogAnalysisPanel from '../components/maintenance/LogAnalysisPanel.svelte';
-  import Section from '../components/maintenance/Section.svelte';
   import { session } from '../lib/session.svelte';
 </script>
 
@@ -15,15 +14,9 @@
   <PageHeader title="Help" subtitle="Connection, log findings and the support bundle.">
     {#snippet actions()}<Button href="/troubleshoot" icon="maintenance">Troubleshoot</Button>{/snippet}
   </PageHeader>
-  <Section title="Connect a device" anchor="connect">
-    <ConnectionHelp metadata={session.metadata} />
-  </Section>
-  <Section title="Log analysis" anchor="log-analysis">
-    <LogAnalysisPanel />
-  </Section>
-  <Section title="Support bundle" anchor="support">
-    <SupportBundlePanel />
-  </Section>
+  <ConnectionHelp metadata={session.metadata} />
+  <LogAnalysisPanel />
+  <SupportBundlePanel />
   <footer class="about-footer">
     <span>Rubylight{#if session.metadata?.version}{' '}<span class="num">{session.metadata.version}</span>{/if} · GPL-3.0</span>
     <span class="about-links">

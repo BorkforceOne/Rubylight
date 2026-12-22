@@ -183,6 +183,7 @@ button {
    summary styles win; a summary with its own icon (an <svg>) gets no chevron. */
 :where(summary) {
   cursor: pointer;
+  min-width: var(--control-height);
   min-height: var(--control-height);
   padding-block: calc(var(--space-3) - 2px);
   border-radius: var(--radius-sm);

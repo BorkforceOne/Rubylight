@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { returnFocus } from '../../lib/design/keys';
+  import { returnFocus } from '../../lib/design/focus';
   import WorkSection from './WorkSection.svelte';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';

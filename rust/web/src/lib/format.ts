@@ -101,3 +101,11 @@ export function poll(task: () => Promise<unknown> | void, interval: number, onEr
     }
   };
 }
+
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/gu;
+
+/** About how much room a text takes, in Latin letters: a Chinese, Japanese or Korean character counts as two. */
+export function textWidth(text: string): number {
+  const whole = text.trim();
+  return [...whole].length + (whole.match(WIDE)?.length ?? 0);
+}

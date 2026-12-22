@@ -260,7 +260,6 @@
     color: var(--ink-2);
   }
   .word {
-    margin-left: var(--space-1);
     white-space: nowrap;
     font-weight: var(--weight-semibold);
   }

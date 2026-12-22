@@ -8,7 +8,7 @@ const server = await createTestServer();
 const load = async (path) => (await server.ssrLoadModule(path)).default;
 const { render } = await server.ssrLoadModule('svelte/server');
 const { createRawSnippet } = await server.ssrLoadModule('svelte');
-const { returnFocus } = await server.ssrLoadModule('/src/lib/design/keys.ts');
+const { returnFocus } = await server.ssrLoadModule('/src/lib/design/focus.ts');
 const html = (text) => createRawSnippet(() => ({ render: () => `<span>${text}</span>` }));
 const body = async (name, props) => render(await load(`/src/components/${name}.svelte`), { props }).body;
 

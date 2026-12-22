@@ -74,12 +74,15 @@
   header > div {
     min-width: 0;
   }
-  /* One quiet button stays on the title's line; the words beside it wrap instead. */
-  header:has(> .actions > :global(.button.ghost:only-child)) {
+  /* A state or one quiet button stays on the title's line; the words beside it wrap instead. */
+  header:has(> .actions > :global(:is(.pill, .button.ghost):only-child)) {
     flex-wrap: nowrap;
   }
   header > .actions:has(> :global(.button.ghost:only-child)) {
     flex: none;
+  }
+  header:has(> .actions > :global(.pill:only-child)) {
+    align-items: flex-start;
   }
   .title {
     font-size: var(--text-lg);

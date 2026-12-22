@@ -37,9 +37,10 @@
     min-height: var(--control-height);
     cursor: pointer;
   }
-  /* Beside an explanation the switch belongs to the first line, so switches in a row stay level. */
+  /* With a sentence under the label the switch stays on the label's line, so switches in a row are level. */
   .toggle:has(.hint) {
-    align-items: start;
+    align-items: flex-start;
+    padding-block: var(--space-2);
   }
   .toggle:has(.hint) .track {
     inset-block-start: calc((1lh - 26px) / 2);

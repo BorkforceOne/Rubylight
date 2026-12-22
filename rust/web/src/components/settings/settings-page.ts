@@ -209,7 +209,13 @@ export function buildSearchResults(
   words: string[],
   inReview: (key: string) => boolean,
   listed: (setting: Setting) => Setting,
+  /** Whether the setting does something with the current choices and hardware. */
+  applies: (setting: Setting) => boolean = () => true,
 ): TabSearchResult[] {
+  // What was asked for by name comes first, what does nothing on this PC last.
+  const rank = (setting: Setting) =>
+    !words.length ? 0 : !applies(setting) ? 2 : matchesWords(`${setting.label}\n${setting.key}`, words) ? 0 : 1;
+  const best = (result: TabSearchResult) => Math.min(...result.settings.map(rank), ...(result.unknown.length ? [0] : []));
   return tabs
     .map((tab) => ({
       tab,
@@ -224,10 +230,11 @@ export function buildSearchResults(
             )
             .map(listed),
         ),
-      ],
+      ].sort((a, b) => rank(a) - rank(b)),
       unknown: tab.id === 'advanced' ? unknownKeys.filter((key) => inReview(key) && matchesWords(key, words)) : [],
     }))
-    .filter((result) => result.settings.length > 0 || result.unknown.length > 0);
+    .filter((result) => result.settings.length > 0 || result.unknown.length > 0)
+    .sort((a, b) => best(a) - best(b));
 }
 
 export function countSearchResults(results: TabSearchResult[]): number {

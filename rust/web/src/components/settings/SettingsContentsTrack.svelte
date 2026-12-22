@@ -111,6 +111,8 @@
       grid-template-columns: auto minmax(0, 1fr);
       gap: var(--space-3);
       align-items: center;
+      /* Clear of the line under it. */
+      padding-block-end: var(--space-3);
       color: var(--ink-2);
       font-weight: var(--weight-medium);
     }
@@ -124,7 +126,10 @@
     scroll-padding-inline: var(--space-6);
     gap: 2px var(--space-1);
     min-width: 0;
+    /* The first name lines up with the headings under it. */
+    margin-inline-start: calc(-1 * var(--space-3));
   }
+  .back + .track { margin-inline-start: 0; }
   .track::-webkit-scrollbar {
     display: none;
   }

@@ -129,6 +129,12 @@
   .side span {
     color: var(--muted);
   }
+  /* Without its own colours the screen needs an edge. */
+  @media (forced-colors: active) {
+    .screen {
+      border: 1px solid CanvasText;
+    }
+  }
   /* The gap the mouse crosses, or the wall that stops it. */
   .between {
     display: grid;

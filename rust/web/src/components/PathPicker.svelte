@@ -210,9 +210,7 @@
     padding: 0;
     max-height: 280px;
     overflow: auto;
-    box-shadow: var(--edge), var(--shadow);
-    border-radius: var(--radius);
-    background: var(--panel);
+    border-top: 1px solid var(--line);
   }
   .entries li + li {
     border-top: 1px solid var(--line);
@@ -224,6 +222,7 @@
     width: 100%;
     padding: calc(var(--space-2) - 1px) var(--space-3);
     border: 0;
+    border-radius: var(--radius-sm);
     background: none;
     color: var(--ink);
     font: inherit;
@@ -232,7 +231,7 @@
     cursor: pointer;
   }
   .entry:hover:not(:disabled) {
-    background: var(--sunken);
+    background: var(--control);
   }
   .entry:focus-visible {
     outline: var(--focus-width) solid var(--focus);
@@ -243,7 +242,7 @@
     color: var(--muted);
   }
   .kind {
-    color: var(--accent-text);
+    color: var(--ink-2);
   }
   .kind.file {
     color: var(--muted);

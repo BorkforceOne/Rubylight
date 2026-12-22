@@ -191,7 +191,7 @@
   <PageHeader title="Logs" subtitle="Messages from Rubylight, updated every second. The latest {MAX_LINES} lines are kept.">
     {#snippet actions()}
       <Button href={api.logs.downloadUrl} icon="download">Download log</Button>
-      <Button href={api.logs.supportBundleUrl} icon="download">Download support bundle</Button>
+      <Button href={api.logs.supportBundleUrl} icon="download"><span class="lead">Download&nbsp;</span><span class="what">support bundle</span></Button>
     {/snippet}
   </PageHeader>
 
@@ -222,7 +222,7 @@
   </div>
 
   {#if error}
-    <p class="notice danger" role="alert">Could not read the log: {error}. {paused ? 'Resume updates to try again.' : 'Trying again every second.'}</p>
+    <p class="notice danger" role="alert">Could not read the log: {error.replace(/\.+$/, '')}. {paused ? 'Resume updates to try again.' : 'Trying again every second.'}</p>
   {/if}
 
   <LogView lines={visible} {pattern} {matched} {current} {placeholder} {empty} bind:follow />
@@ -294,7 +294,25 @@
   .down {
     transform: rotate(90deg);
   }
+  .what {
+    display: inline-block;
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
   @media (max-width: 600px) {
+    /* Both downloads on one line, so the log starts higher. The icon says what they do. */
+    .page > :global(.page-header .button) {
+      padding-inline: var(--space-3);
+    }
+    .lead {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+    .what {
+      margin-inline-start: 0;
+    }
+    .what::first-letter {
+      text-transform: uppercase;
+    }
     .search {
       flex-basis: 100%;
     }

@@ -1646,7 +1646,7 @@ test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom hos
   const { readFileSync } = await import('node:fs');
   const setupSource = readFileSync(new URL('./src/components/workstations/SetupPanel.svelte', import.meta.url), 'utf8');
   const snippet = (name) => setupSource.match(new RegExp(`\\{#snippet ${name}\\([\\s\\S]*?\\{/snippet\\}`))[0];
-  assert.match(snippet('value'), /\{#if text\.trim\(\)\.length > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
+  assert.match(snippet('value'), /\{#if textWidth\(text\) > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
   assert.match(snippet('path'), /\{#if text\.trim\(\)\}\s*<p class="full-path-preview"[\s\S]*?><code>\{text\}<\/code>/);
   assert.match(setupSource, /render value\('new-app-name', 'Display name', newAppName,/);
   assert.match(setupSource, /'new-app', 'Executable path \(\.exe\)', 'executable', newAppPath,/);
@@ -2346,7 +2346,7 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
   assert.match(readinessHtml, /Turn off clipboard history and sync/);
   assert.match(readinessHtml, /Review repair/);
 
-  // Ready with no unsaved edits: Save changes stays disabled.
+  // Ready with no unsaved edits: nothing to save, so no button for it.
   const readyHtml = render(SetupPanel, {
     props: {
       saved,
@@ -2359,9 +2359,6 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
       onreset: () => {},
     },
   }).body;
-  assert.match(
-    readyHtml,
-    /<button[^>]*disabled[^>]*>(?:(?!<\/button>)[\s\S])*?Save changes/,
-  );
-  assert.doesNotMatch(readyHtml, /Retry verification/);
+  assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
+  assert.match(readyHtml, /Turn off Workstation Mode/);
 });

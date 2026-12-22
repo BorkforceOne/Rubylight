@@ -8,7 +8,7 @@
   import SearchField from '../components/SearchField.svelte';
   import AppCover from '../components/library/AppCover.svelte';
   import { api, type DiscoveredGame, type LibraryDiscovery, type LibraryImportResult } from '../lib/api';
-  import { returnFocus } from '../lib/design/keys';
+  import { returnFocus } from '../lib/design/focus';
   import { link } from '../lib/router.svelte';
 
   let catalog = $state<LibraryDiscovery | null>(null);

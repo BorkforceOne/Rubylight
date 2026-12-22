@@ -8,7 +8,7 @@
   import AppCover from './AppCover.svelte';
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
-  import { returnFocus } from '../../lib/design/keys';
+  import { returnFocus } from '../../lib/design/focus';
   import { link } from '../../lib/router.svelte';
   import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import {

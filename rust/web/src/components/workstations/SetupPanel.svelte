@@ -1,7 +1,9 @@
 <script lang="ts">
   import { api, type App } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
+  import { textWidth } from '../../lib/format';
   import Badge from '../Badge.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
@@ -536,8 +538,8 @@
       {placeholder}
       oninput={(event) => enter(event.currentTarget.value)}
     />
-    {#if text.trim().length > 18}
-      <p class="full-value-preview" class:long={text.trim().length > 28}>{text}</p>
+    {#if textWidth(text) > 18}
+      <p class="full-value-preview" class:long={textWidth(text) > 28}>{text}</p>
     {/if}
     {#if error}<p id="{uid}-{id}-err" class="field-error" role="alert">{error}</p>{/if}
   </div>
@@ -560,7 +562,7 @@
       />
     </PathPicker>
     {#if text.trim()}
-      <p class="full-path-preview" class:long={text.trim().length > 42}><code>{text}</code></p>
+      <p class="full-path-preview" class:long={textWidth(text) > 38}><code>{text}</code></p>
     {/if}
     {#if error}<p id="{uid}-{id}-err" class="field-error" role="alert">{error}</p>{/if}
   </div>
@@ -634,7 +636,7 @@
           {/if}
 
           {#if draft.applications.length > 0}
-            <ol class="item-list rows" aria-label="Approved workstation applications">
+            <ol class="item-list rows" aria-label="Approved workstation applications" {@attach keepRowFocus}>
               {#each draft.applications as app, index (app.id)}
                 {@const err = appErrorFor(app.id)}
                 <li class="item">
@@ -674,7 +676,7 @@
             </div>
           </div>
 
-          <div>
+          <div class="import">
             <Button size="sm" variant="ghost" icon="library" expanded={libraryOpen} controls="{uid}-library-import" disabled={locked} onclick={() => void toggleLibraryImport()}>
               {libraryOpen ? 'Close Games' : 'Import from Games'}
             </Button>
@@ -728,7 +730,7 @@
           {/if}
 
           {#if draft.shared_folders.length > 0}
-            <ul class="item-list rows" aria-label="Approved workstation shared folders">
+            <ul class="item-list rows" aria-label="Approved workstation shared folders" {@attach keepRowFocus}>
               {#each draft.shared_folders as folder (folder.id)}
                 {@const err = folderErrorFor(folder.id)}
                 <li class="item">
@@ -880,7 +882,7 @@
 
         <div class="cta-row">
           <div class="cta-primary">
-            {#if saved.enabled}
+            {#if saved.enabled && (hasAnyEdits || canRetryBlockedVerification || saving)}
               <Button
                 variant="primary"
                 icon={canRetryBlockedVerification ? 'refresh' : undefined}
@@ -890,8 +892,9 @@
               >
                 {canRetryBlockedVerification ? 'Retry verification' : 'Save changes'}
               </Button>
-            {:else}
-              <Button variant="primary" disabled={!canEnableOrSave} busy={saving} onclick={handleEnableOrSave}>
+            {:else if !saved.enabled}
+              <!-- A repair comes first: it is the page's one ruby until then. -->
+              <Button variant={repairFirst ? 'secondary' : 'primary'} disabled={!canEnableOrSave} busy={saving} onclick={handleEnableOrSave}>
                 Enable &amp; verify Workstation Mode
               </Button>
               {#if dirty}
@@ -984,6 +987,7 @@
     line-height: var(--leading-snug);
   }
   .head-summary {
+    text-wrap: pretty;
     font-size: var(--text-sm);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
@@ -1143,7 +1147,7 @@
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  @container (min-width: 721px) {
+  @container (min-width: 560px) {
     .full-path-preview:not(.long),
     .full-value-preview:not(.long) {
       display: none;
@@ -1161,6 +1165,10 @@
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius);
     background: var(--sunken);
+  }
+  /* Its icon lines up with the fields above it. */
+  .import {
+    margin-inline-start: calc(-1 * var(--space-3) - 2px);
   }
   .import-head {
     display: flex;

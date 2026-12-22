@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { returnFocus } from '../../lib/design/keys';
+  import { returnFocus } from '../../lib/design/focus';
   import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';

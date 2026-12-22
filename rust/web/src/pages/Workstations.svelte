@@ -1329,6 +1329,10 @@
     font-variant-numeric: tabular-nums;
     font-size: var(--text-xs);
   }
+  /* Under the title the button starts the line. */
+  @media (max-width: 600px) {
+    .checked { order: 1; }
+  }
   .home {
     display: inline-flex;
     align-items: center;

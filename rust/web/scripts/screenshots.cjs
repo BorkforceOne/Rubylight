@@ -4,7 +4,8 @@
 // SHOT_PAGES=/,/devices picks pages (/design.html is the component gallery);
 // SHOT_FULL=1 captures the full page on desktop too (phones always are).
 // SHOT_CLICK=Select,"Select all" clicks those buttons, in order, before each shot.
-// SHOT_OPEN="Per device" then opens the folds whose summary holds that text.
+// SHOT_OPEN="Per device" then opens the folds whose summary holds that text; SHOT_OPEN=all opens every fold.
+// SHOT_CHECK=1 also prints, per picture, sideways scrolling, cut text, targets under 44 px and controls without a name.
 // SHOT_KEYS=Control+k presses those keys, in order, after the clicks; SHOT_TYPE=text then types it
 // (Control+k and SHOT_TYPE=po show the quick switcher with results).
 // SHOT_AUTH=signed-out shows the sign-in page, SHOT_AUTH=setup first-run setup
@@ -28,6 +29,12 @@
 // (a session with a controller, a viewer and measurements).
 // SHOT_DOCTOR=late (with SHOT_HOME=streaming) gives the live stage a Stream Doctor finding; SHOT_RELAY=on or off fills
 // the away wake relay panel (SHOT_PAGES=/settings/network).
+// SHOT_SET="PC name=Den;Stream audio=off" edits labelled controls first (text, a menu's words, on or off), before SHOT_CLICK.
+// SHOT_FAIL=/api/tokens,/api/config answers those with an error, SHOT_HANG=... never answers them, and
+// SHOT_DOWN=1 stops the host once the page is up (reconnecting), SHOT_DOWN=start before it (cannot connect).
+// SHOT_LOGS=1 fills the log and its findings, SHOT_TOKENS=1 or many the API tokens, SHOT_UPDATE=1 offers a release,
+// SHOT_BROWSERS=many signs in more browsers, SHOT_NVIDIA=missing, download, ready or failed is an NVIDIA PC,
+// SHOT_MEDIA=contrast, forced or still emulates more contrast, forced colours or reduced motion.
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -401,6 +408,45 @@ replies['/api/session-guests/invites'] = {
   max_links: 8,
   default_seconds: 86400,
 };
+// States of the Settings, Logs and API tokens pages.
+{
+  const now = Math.floor(Date.now() / 1000);
+  const browser = (id, device_label, remote_address, seen, current = false) => ({ id, current, username: 'alex', created_at: now - 9 * 86400,
+    expires_at: now + 7200, refresh_expires_at: now + 6 * 86400, last_seen: now - seen, remember_me: true, user_agent: '', remote_address, device_label });
+  replies['/api/auth/sessions'] = { sessions: [browser('s1', 'Chrome on Windows', '192.168.1.20', 5, true), browser('s2', 'Safari on iPhone', '192.168.1.31', 7200),
+    ...(process.env.SHOT_BROWSERS === 'many' ? Array.from({ length: 7 }, (_, i) => browser(`m${i}`, `Firefox on ${['Linux', 'Android', 'macOS'][i % 3]}`, `2001:db8:85a3::8a2e:370:73${i}4`, 86400 * (i + 1))) : [])] };
+  replies['/api/internet-play'] = { enabled: true, portMapping: true, mapping: { enabled: true, method: 'UPnP', externalIpv4: '203.0.113.24',
+    mapped: [{ protocol: 'UDP', port: 47998 }, { protocol: 'TCP', port: 47984 }], failed: [{ protocol: 'UDP', port: 48010, reason: 'The router gave this port to another device.' }],
+    error: null, ipv6Method: null, ipv6Pinholes: 0, ipv6Error: null }, externalIp: '203.0.113.24',
+    rendezvous: { public: [], nat: 'cone', stunError: null, devices: 2, published: 2, dhtError: null, paths: [{ device: 'Pixel 9', peer: '198.51.100.7:40112', connected: true }], pathErrors: [] },
+    notes: [] };
+  const scope = (path, ...methods) => ({ path, methods });
+  const tokens = [['Home automation', 40, [scope('/api/session/status', 'GET')]], ['Backup script', 12, [scope('/api/apps', 'GET', 'POST'), scope('/api/clients/list', 'GET'), scope('/api/logs/tail', 'GET')]]];
+  replies['/api/tokens'] = { tokens: !process.env.SHOT_TOKENS ? [] : Array.from({ length: process.env.SHOT_TOKENS === 'many' ? 14 : 1 }, (_, i) => ({
+    hash: (i * 7919 + 4096).toString(16).padStart(6, '0').repeat(10).slice(0, 64), username: 'alex', created_at: now - (i + 1) * 5 * 86400, scopes: tokens[(i + 1) % 2][2] })) };
+  if (process.env.SHOT_LOGS) {
+    const said = [['INFO', 'butterpollo::rtsp: SETUP video port=47998 client=pixel-9'], ['INFO', 'butterpollo::video: encoder=av1_amf 2400x1080@120 bitrate=50000 kbps'],
+      ['DEBUG', 'butterpollo::capture: frame age 0.8 ms, 120 fps'], ['WARN', 'butterpollo::audio: default output changed to "Speakers (Realtek Audio)", reopening the capture stream for this session'],
+      ['INFO', 'butterpollo::input: gamepad 0 connected type=xbox'], ['ERROR', 'butterpollo::video::amf: SubmitInput failed: AMF_INPUT_FULL (12) after 3 tries; the frame was dropped']];
+    const log = Array.from({ length: 220 }, (_, i) => `${new Date(Date.now() - (220 - i) * 1700).toISOString()} ${said[i % 13 === 7 ? 3 : i % 41 === 30 ? 5 : [0, 1, 2, 4][i % 4]].map((word, at) => at ? word : word.padStart(5)).join(' ')}`).join('\n') + '\n';
+    replies['/api/logs/tail'] = { status: true, offset: Buffer.byteLength(log), size: Buffer.byteLength(log), text: log, reset: false };
+    replies['/api/logs/analysis'].findings = [{ id: 'amf-full', category: 'encoder', level: 'error', title: 'The encoder fell behind', explanation: 'The graphics card could not encode every frame in time, so some were dropped.',
+      fix: 'Lower the resolution or frame rate, or choose the Speed quality preset.', link: 'https://github.com/RamazanKara/Rubylight', setting: 'amd_quality', count: 5,
+      first_seen: new Date(Date.now() - 340_000).toISOString(), last_seen: new Date(Date.now() - 52_000).toISOString(), sample: said[5][1] }];
+  }
+  if (process.env.SHOT_UPDATE) Object.assign(replies['/api/updates'], { checked_at: now - 900, next_check_at: now + 2700, update_available: true, latest_version: '3.0.0',
+    update_check_interval: 3600, releases: [{ tag_name: 'v3.0.0', name: 'Rubylight 3.0', body: 'A new console.', html_url: 'https://github.com/RamazanKara/Rubylight/releases', prerelease: false, published_at: '2026-10-28T10:00:00Z' }] });
+  const nvidia = process.env.SHOT_NVIDIA;
+  if (nvidia) {
+    metadata.gpus = [{ name: 'NVIDIA GeForce RTX 5080', vendor: 0x10de, dedicated_memory: 16 << 30, luid: [1, 0], pnp_id: null }];
+    replies['/api/nvidia-component'] = { state: nvidia, done: 88e6, total: 21e7, error: nvidia === 'failed' ? 'The download stopped: the connection was closed.' : null, installed: nvidia === 'ready', outdated: false, nvidia_gpu: true };
+    metadata.nvidia_enhancements = { component: replies['/api/nvidia-component'], rtx_hdr: nvidia === 'ready', rtx_video: false, errors: { rtx_video: 'The driver is too old for it.' } };
+  }
+}
+/** Whether the fake host answers. */
+let down = false;
+const listed = (name, pathname) => (process.env[name] || '').split(',').includes(pathname);
+
 /** Answers that change while a page is open. */
 // Home polls the co-op sessions alone.
 replies['/api/coop/sessions'] = { sessions: replies['/api/coop'].sessions };
@@ -502,6 +548,38 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
   if (stream.uuid === phone.uuid) stream.device_name = phone.name;
 }
 
+/** SHOT_CHECK: what a picture hides. Runs in the page; one line per fault. */
+function layoutFaults() {
+  const found = [];
+  const named = el => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${[...el.classList].filter(c => !c.startsWith('svelte-')).join('.')} "${(el.getAttribute('aria-label') || el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 50)}"`;
+  const wide = document.documentElement.scrollWidth - innerWidth;
+  if (wide > 0) found.push(`page scrolls sideways by ${wide}px`);
+  const shown = el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest('.visually-hidden, [inert]');
+  for (const el of document.querySelectorAll('body *')) {
+    if (el instanceof SVGElement || !shown(el)) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) continue;
+    const style = getComputedStyle(el);
+    const scroller = el.parentElement?.closest('*') && (() => {
+      for (let up = el.parentElement; up; up = up.parentElement) if (/auto|scroll|hidden|clip/.test(getComputedStyle(up).overflowX)) return up;
+      return null;
+    })();
+    if (!scroller && (box.right > innerWidth + 1 || box.left < -1)) found.push(`off the page: ${named(el)}`);
+    const text = [...el.childNodes].some(node => node.nodeType === 3 && node.data.trim());
+    if (text && el.scrollWidth > el.clientWidth + 1 && /hidden|clip/.test(style.overflowX)) found.push(`cut text: ${named(el)}`);
+    if (el.matches('a[href], button, input, select, textarea, summary, [role=button], [role=tab], [role=switch]')) {
+      const label = el.matches('input') ? el.closest('label') : null;
+      const hit = label ? label.getBoundingClientRect() : box;
+      const inline = el.matches('a') && style.display === 'inline';
+      const spread = getComputedStyle(el, '::after');
+      const grown = spread.position === 'absolute' ? { height: parseFloat(spread.height) || 0, width: parseFloat(spread.width) || 0 } : { height: 0, width: 0 };
+      if (!inline && (Math.max(hit.height, grown.height) < 43.5 || Math.max(hit.width, grown.width) < 43.5)) found.push(`small target ${Math.round(hit.width)}x${Math.round(hit.height)}: ${named(el)}`);
+      if (!(el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.innerText?.trim() || el.labels?.length || el.title || el.getAttribute('placeholder'))) found.push(`no name: ${named(el)}`);
+    }
+  }
+  return [...new Set(found)];
+}
+
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const { createServer } = await import('vite');
@@ -515,11 +593,16 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
   try {
     for (const [form, viewport] of Object.entries(forms)) {
       for (const theme of themes) {
-        const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}) });
+        const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}),
+          ...({ contrast: { contrast: 'more' }, forced: { forcedColors: 'active' }, still: { reducedMotion: 'reduce' } }[process.env.SHOT_MEDIA] || {}) });
+        page.setDefaultTimeout(8000);
         await page.route('**/*', async route => {
           const url = new URL(route.request().url());
           if (url.origin !== base) return route.abort();
           if (!url.pathname.startsWith('/api/')) return route.continue();
+          if (down) return route.abort();
+          if (listed('SHOT_HANG', url.pathname)) return undefined;
+          if (listed('SHOT_FAIL', url.pathname)) return route.fulfill({ status: 500, json: { status: false, error: 'The host could not read its state file.' } });
           if (route.request().method() === 'POST' && url.pathname === '/api/pairing/qr') {
             return route.fulfill({ json: { status: true, codes: [{ address: metadata.pc_address, svg: sampleQr(), uri: 'rubylight://pair?fixture' }],
               name: metadata.host_name, expires_in_seconds: 180 } });
@@ -535,14 +618,34 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
         if (process.env.SHOT_STREAM) await page.addInitScript(fakeStream.install, { state: process.env.SHOT_STREAM, pad: process.env.SHOT_PAD || '', stress });
         for (const where of pages) {
           clientLists = 0;
+          down = process.env.SHOT_DOWN === 'start';
           await page.goto(base + where);
-          await page.waitForLoadState('networkidle');
+          if (process.env.SHOT_HANG) await page.waitForTimeout(1500);
+          else await page.waitForLoadState('networkidle');
           await page.waitForTimeout(Number(process.env.SHOT_WAIT || 300));
+          for (const edit of (process.env.SHOT_SET || '').split(';').filter(Boolean)) {
+            const [, control, to] = edit.match(/^([^=]*)=(.*)$/s);
+            const field = page.locator('main').getByLabel(control, { exact: true }).first();
+            const kind = await field.evaluate(el => el.tagName === 'SELECT' ? 'menu' : el.type === 'checkbox' || el.getAttribute('role') === 'switch' ? 'switch' : 'text');
+            if (kind === 'menu') await field.selectOption({ label: to });
+            else if (kind === 'switch') await field.setChecked(to === 'on', { force: true });
+            else await field.fill(to);
+          }
+          if (process.env.SHOT_DOWN && !down) {
+            down = true;
+            await page.locator('.reconnecting').waitFor({ timeout: 20_000 });
+            await page.waitForTimeout(300);
+          }
           for (const button of (process.env.SHOT_CLICK || '').split(',').filter(Boolean)) {
             await page.getByRole('button', { name: button, exact: true }).first().click();
             await page.waitForTimeout(300);
           }
-          for (const fold of (process.env.SHOT_OPEN || '').split(',').filter(Boolean)) {
+          // Folds inside folds open on the next round.
+          for (let round = 0; process.env.SHOT_OPEN === 'all' && round < 3; round++) {
+            await page.evaluate(() => document.querySelectorAll('main details:not([open]) > summary').forEach(summary => summary.click()));
+            await page.waitForTimeout(300);
+          }
+          for (const fold of (process.env.SHOT_OPEN === 'all' ? '' : process.env.SHOT_OPEN || '').split(',').filter(Boolean)) {
             await page.locator('summary', { hasText: fold }).first().click();
             await page.waitForTimeout(300);
           }
@@ -563,7 +666,7 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
           // SHOT_SCROLL=<selector> brings that element to the top of a desktop shot.
           if (process.env.SHOT_SCROLL) await page.locator(process.env.SHOT_SCROLL).first().evaluate(el => el.scrollIntoView({ block: "start" }));
           if (process.env.SHOT_SETTLE) await page.waitForTimeout(Number(process.env.SHOT_SETTLE));
-          const name = where === '/' ? 'home' : where.slice(1).replace(/[?#].*$/, '').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
+          const name = where === '/' ? 'home' : where.slice(1).replace(/#.*$/, '').replace(/[?=&%]+/g, '-').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
           const file = path.join(out, `${label}-${name}-${theme}-${form}.png`);
           const full = viewport.width < 900 || !!process.env.SHOT_FULL;
           // A window as tall as the page, so what sticks to its bottom edge (the tab bar, a save bar) lands there.
@@ -573,6 +676,7 @@ for (const stream of replies['/api/rtsp/sessions'].sessions) {
             await page.waitForTimeout(150);
           }
           await page.screenshot({ path: file });
+          if (process.env.SHOT_CHECK) for (const line of await page.evaluate(layoutFaults)) console.log(`  ${name} ${theme} ${form}: ${line}`);
           if (full) await page.setViewportSize(viewport);
           console.log(file);
         }
