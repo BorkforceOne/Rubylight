@@ -481,7 +481,7 @@ fn failed_sync_retries_on_the_next_watch_tick() {
     assert_eq!(calls, 1);
     assert_eq!(watch.synced, Some(at + Duration::from_secs(30)));
     // Ten minutes to the next sync, one while covers wait.
-    let after = |seconds| at + Duration::from_secs(30 + seconds);
+    let after = |seconds: u64| at + Duration::from_secs(30 + seconds);
     assert!(!watch.due(1, "settings", after(599)) && watch.due(1, "settings", after(600)));
     watch.covers_waiting = true;
     assert!(!watch.due(1, "settings", after(59)) && watch.due(1, "settings", after(60)));

@@ -274,17 +274,20 @@ fn a_cover_the_user_or_a_launcher_set_is_never_replaced() {
 
     // A cover set while the lookup ran wins over the one it brings.
     add(&f, json!({"name": "Late", "uuid": "late"}));
+    let looked_up = Wanted {
+        uuid: "late".into(),
+        name: "Late".into(),
+        steam: None,
+    };
     crate::steam::update_apps(&f.host, |apps| {
         let app = apps.iter_mut().find(|app| app["uuid"] == "late").unwrap();
         app["image-path"] = json!("D:/covers/late.png");
         true
     })
     .unwrap();
-    assert!(!assign(
-        &f.host,
-        "late",
-        &f.host.directory.join("covers").join("sgdb_late.png"),
-    ));
+    assert!(!assign(&f.host, &[looked_up], |_| {
+        f.host.directory.join("covers").join("sgdb_late.png")
+    }));
     assert_eq!(image(&f, "late"), "D:/covers/late.png");
 }
 
