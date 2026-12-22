@@ -70,6 +70,7 @@
   }
   .side {
     display: grid;
+    flex: 0 1 120px;
     justify-items: center;
     gap: var(--space-4);
     min-width: 0;
@@ -78,7 +79,7 @@
   .screen {
     position: relative;
     display: grid;
-    inline-size: 120px;
+    inline-size: 100%;
     aspect-ratio: 16 / 10;
     padding: 3px;
     border-radius: var(--radius-sm);

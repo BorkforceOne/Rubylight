@@ -23,6 +23,7 @@
   let secret = $state<string | null>(null);
   /** The issued-token box, focused and scrolled to as soon as the token exists. */
   let secretBox = $state<HTMLElement>();
+  let searchBox = $state<HTMLElement>();
   const chosen = new SvelteSet<string>();
 
   const key = (method: string, path: string) => `${method} ${path}`;
@@ -100,6 +101,12 @@
     }
   }
 
+  /** The button goes with the last permission; the focus moves to the search instead of nowhere. */
+  function clearSelection() {
+    chosen.clear();
+    searchBox?.querySelector('input')?.focus();
+  }
+
   async function create() {
     if (!scopes.length || busy) return;
     if (dangerCount > 0) {
@@ -140,7 +147,7 @@
 
 <Panel title="Create a token" description="Pick only what the script needs. It can do nothing else." flush>
   {#if secret}
-    <div class="issued" bind:this={secretBox} tabindex="-1" aria-label="New token">
+    <div class="issued" bind:this={secretBox} tabindex="-1" role="group" aria-label="New token">
       <p class="notice warn" role="status">
         <Icon name="alert" />
         <span>Copy this token now. It is not shown again. If you lose it, revoke it and create another.</span>
@@ -158,7 +165,7 @@
     </EmptyState>
   {:else if routes}
     <div class="toolbar">
-      <div class="search"><SearchField label="Search what a token can do" placeholder="Search permissions" bind:value={query} /></div>
+      <div class="search" bind:this={searchBox}><SearchField label="Search what a token can do" placeholder="Search permissions" bind:value={query} /></div>
       <Button size="sm" disabled={busy || shownKeys.length === 0 || shownChosen === shownKeys.length} onclick={selectShown}>
         {query.trim() ? 'Select all shown' : 'Select all'}
       </Button>
@@ -213,7 +220,7 @@
         {/if}
       </span>
       <div class="row">
-        {#if chosen.size}<Button variant="ghost" disabled={busy} onclick={() => chosen.clear()}>Clear selection</Button>{/if}
+        {#if chosen.size}<Button variant="ghost" disabled={busy} onclick={clearSelection}>Clear selection</Button>{/if}
         <!-- The ruby fill arrives with the first permission: a faded one reads as broken. -->
         <Button variant={scopes.length ? 'primary' : 'secondary'} icon="key" {busy} disabled={!scopes.length} onclick={create}>Create token</Button>
       </div>

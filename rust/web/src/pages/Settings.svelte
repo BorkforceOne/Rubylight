@@ -404,6 +404,16 @@
   }
 
   /** A category by its id, or the essentials for an empty one. */
+  const FIRST_CONTROL = '.setting :is(input, select, textarea, button):not(:disabled)';
+
+  /** Its Close button goes with the results: the focus returns to what opened them. */
+  async function closeResults() {
+    const opener = review === 'all' ? '.side input[type="search"]' : 'button.review';
+    open(start ? '' : active.id);
+    await tick();
+    (document.querySelector<HTMLElement>(opener) ?? document.querySelector<HTMLElement>('.side input[type="search"]'))?.focus();
+  }
+
   function open(id: string, event?: MouseEvent) {
     if (event) {
       if (!page.isPlainClick(event)) return;
@@ -596,6 +606,7 @@
       {changedIn}
       onopen={open}
       onsearchinput={() => (review = 'all')}
+      onresults={() => contentElement?.querySelector<HTMLElement>(FIRST_CONTROL)?.focus()}
     >
       {#snippet filters()}
         <label class="show-keys">
@@ -638,7 +649,7 @@
           emptyMessage={review === 'invalid' ? 'You can save your changes now.' : review === 'changed' ? 'Your settings are up to date.' : listingCustomized ? 'Settings you change from their defaults appear here.' : 'Search looks at names, config keys, descriptions, topics and menu choices.'}
           {results}
           isVisible={visible}
-          onclose={() => open(start ? '' : active.id)}
+          onclose={closeResults}
           onopentab={(id) => open(id)}
           {row}
           {otherKeys}

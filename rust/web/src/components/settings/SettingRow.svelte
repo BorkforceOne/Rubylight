@@ -345,11 +345,10 @@
     color: var(--ink-2);
     overflow-wrap: anywhere;
   }
-  /* A full target that leaves its line its height. */
+  /* A full target. The line it stands in grows with it: two of them on two lines must not overlap. */
   .link {
     min-height: var(--control-height);
     min-width: var(--control-height);
-    margin-block: calc((20px - var(--control-height)) / 2);
     border: 0;
     padding: 0;
     background: none;
