@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 use windows::Win32::System::Registry::{
-    KEY_ALL_ACCESS, REG_OPTION_VOLATILE, RegCreateKeyExW, RegDeleteTreeW,
+    KEY_ALL_ACCESS, REG_OPTION_VOLATILE, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW,
 };
 
 const MIA: u64 = 76_561_197_960_266_729;
@@ -41,6 +41,8 @@ struct Steam {
     _temp: tempfile::TempDir,
     root: PathBuf,
     key: String,
+    /// Where the choice is written instead, for a write that fails half-way.
+    key_to_write: Option<String>,
     start: Start,
     running: bool,
     up_at: Option<Duration>,
@@ -109,6 +111,7 @@ impl Steam {
             _temp: temp,
             root,
             key,
+            key_to_write: None,
             start: Start::SignsIn,
             running: true,
             up_at: None,
@@ -126,7 +129,14 @@ impl Steam {
             .set("AutoLoginUser", REG_SZ, &login)
             .unwrap();
         steam.says(STEAM, account_number(DAD));
+        steam.plays(0);
         steam
+    }
+    /// The running Steam says which game runs, 0 for none.
+    fn plays(&self, app: u32) {
+        create(&self.key)
+            .set("RunningAppID", REG_DWORD, &app.to_le_bytes())
+            .unwrap();
     }
     /// What the running Steam writes about itself.
     fn says(&self, pid: u32, user: u32) {
@@ -180,6 +190,15 @@ impl Steam {
     fn is_as_it_was(&self) -> bool {
         self.file() == LIST && automatic_in(&self.key) == "dad_login" && self.note.is_none()
     }
+    /// Dad is signed in again, and with that seen nothing is left to do.
+    fn dad_is_back(&mut self) {
+        self.follow();
+        assert_eq!(self.client(), signed_in(DAD));
+        if let Some(note) = self.note.clone() {
+            assert_eq!(put_back(self, &note), Ok(Returned::Dropped));
+        }
+        assert!(self.is_as_it_was());
+    }
     fn launch(&mut self, wanted: u64) -> Result<Launch, Blocked> {
         let waits = self.note.clone();
         for_launch(self, Some(wanted), waits)
@@ -187,6 +206,9 @@ impl Steam {
 }
 
 impl Pc for Steam {
+    fn user(&mut self) -> Option<String> {
+        user()
+    }
     fn look(&mut self) -> Look {
         self.follow();
         Look {
@@ -207,7 +229,8 @@ impl Pc for Steam {
     fn set(&mut self, choice: &Choice, list: &str) -> bool {
         assert!(!self.running, "only with Steam closed");
         self.did.push("set");
-        choose_in(&self.key, &self.root, &choice.login, list).is_ok()
+        let key = self.key_to_write.as_ref().unwrap_or(&self.key);
+        choose_in(key, &self.root, &choice.login, list).is_ok()
     }
     fn close(&mut self) -> bool {
         self.did.push("close");
@@ -258,11 +281,9 @@ fn mia_plays_with_her_account_and_dad_finds_every_byte_as_he_left_it() {
     );
 
     let note = steam.note.clone().unwrap();
-    assert_eq!(put_back(&mut steam, &note), Ok(Returned::Done));
+    assert_eq!(put_back(&mut steam, &note), Ok(Returned::Started));
     steam.now += Duration::from_secs(60);
-    steam.follow();
-    assert_eq!(steam.client(), signed_in(DAD));
-    assert!(steam.is_as_it_was());
+    steam.dad_is_back();
 }
 
 #[test]
@@ -274,7 +295,41 @@ fn a_steam_that_asks_which_account_to_use_goes_back_and_the_game_may_start() {
         steam.did,
         ["close", "set", "start", "close", "set", "start"]
     );
-    assert!(steam.running && steam.is_as_it_was());
+    // Dad's Steam asks too in this test, so nobody has seen him signed in yet.
+    assert!(steam.running && steam.note.take().is_some());
+    assert!(steam.is_as_it_was());
+}
+
+#[test]
+fn an_account_that_could_not_come_back_by_itself_is_not_signed_out() {
+    let mut steam = Steam::new();
+    let (mia, dad) = LIST.split_once("// kept").unwrap();
+    let dad = dad.replace(
+        "\"RememberPassword\"\t\t\"1\"",
+        "\"RememberPassword\"\t\t\"0\"",
+    );
+    let list = format!("{mia}// kept{dad}");
+    assert_ne!(list, LIST);
+    std::fs::write(list_path(&steam.root), &list).unwrap();
+    assert_eq!(steam.launch(MIA), Ok(Launch::Kept(Refusal::NotRemembered)));
+    assert!(steam.did.is_empty() && steam.note.is_none() && steam.file() == list);
+    assert_eq!(steam.client(), signed_in(DAD));
+}
+
+#[test]
+fn a_choice_written_by_half_goes_back_whole() {
+    let mut steam = Steam::new();
+    // The list can be written, Steam's key can't be opened.
+    steam.key_to_write = Some(format!(r"{}\missing", steam.key));
+    let refused = steam.launch(MIA).map_err(|blocked| blocked.why);
+    assert_eq!(refused, Err(Refusal::NotWritten));
+    assert_ne!(steam.file(), LIST);
+    let note = steam.note.clone().unwrap();
+    assert!(note.failed && !steam.running);
+    steam.key_to_write = None;
+    assert_eq!(put_back(&mut steam, &note), Ok(Returned::Started));
+    steam.now += Duration::from_secs(60);
+    steam.dad_is_back();
 }
 
 #[test]
@@ -319,10 +374,22 @@ fn a_list_that_is_damaged_missing_or_behind_a_link_leaves_steam_alone() {
 #[test]
 fn a_running_game_keeps_steam_and_the_values_of_a_crashed_one_do_not_count() {
     let mut steam = Steam::new();
-    create(&steam.key)
-        .set("RunningAppID", REG_DWORD, &730u32.to_le_bytes())
-        .unwrap();
+    steam.plays(730);
     assert_eq!(steam.launch(MIA), Ok(Launch::Kept(Refusal::GameRuns)));
+    // The game's own mark counts as well.
+    steam.plays(0);
+    let game = create(&format!(r"{}\Apps\730", steam.key));
+    game.set("Running", REG_DWORD, &1u32.to_le_bytes()).unwrap();
+    assert_eq!(game_runs_in(&steam.key), Some(true));
+    game.set("Running", REG_DWORD, &0u32.to_le_bytes()).unwrap();
+    assert_eq!(game_runs_in(&steam.key), Some(false));
+    // A Steam that says nothing about it stays as it is.
+    // SAFETY: the key is open and the name NUL-terminated.
+    unsafe { RegDeleteValueW(create(&steam.key).0, PCWSTR(wide("RunningAppID").as_ptr())) }
+        .ok()
+        .unwrap();
+    assert_eq!(game_runs_in(&steam.key), None);
+    assert_eq!(steam.launch(MIA), Ok(Launch::Kept(Refusal::GameUnknown)));
     assert!(steam.did.is_empty() && steam.is_as_it_was());
     // Steam crashed and runs again: what it said about its account before is not true now.
     steam.says(STEAM - 1, account_number(MIA));
@@ -341,9 +408,7 @@ fn a_host_that_stopped_half_way_puts_dad_back_from_its_note() {
     steam.now += Duration::from_secs(60);
     // As the next host reads it.
     let read: Note = serde_json::from_slice(&serde_json::to_vec(&note).unwrap()).unwrap();
-    assert_eq!(put_back(&mut steam, &read), Ok(Returned::Done));
+    assert_eq!(put_back(&mut steam, &read), Ok(Returned::Started));
     steam.now += Duration::from_secs(60);
-    steam.follow();
-    assert_eq!(steam.client(), signed_in(DAD));
-    assert!(steam.is_as_it_was());
+    steam.dad_is_back();
 }

@@ -67,8 +67,9 @@ static BEARER: LazyLock<Regex> =
 /// (`S-1-5-18`, `S-1-5-32-544`) say nothing about anyone and stay.
 static ACCOUNT_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-(?:5-21|12-1)(?:-[0-9]+)+").unwrap());
-/// The SteamID64 of a person's Steam account.
-static STEAM_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b7656119[0-9]{10}\b").unwrap());
+/// The SteamID64 of a person's Steam account. The newest ones start with 76561200 to 76561202.
+static STEAM_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b76561(?:19[0-9]|20[0-2])[0-9]{9}\b").unwrap());
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}").unwrap()
 });
@@ -548,6 +549,20 @@ mod tests {
             redactor().line("steam_account = steam:76561197960266729 steam-id=1086940"),
             "steam_account = steam:[steam-id] steam-id=1086940"
         );
+        // The newest and the last there can be.
+        for id in ["76561200000000001", "76561202255233023"] {
+            assert_eq!(
+                redactor().line(&format!("before={id}")),
+                "before=[steam-id]"
+            );
+        }
+        // No account's, and no part of a longer number.
+        for other in ["76561203000000000", "176561197960266729"] {
+            assert_eq!(
+                redactor().line(&format!("frame={other}")),
+                format!("frame={other}")
+            );
+        }
     }
 
     #[test]

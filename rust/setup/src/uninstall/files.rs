@@ -28,6 +28,14 @@ pub(super) fn profile_note(root: &Path, left: &[PathBuf]) -> Option<String> {
         paths.join(", ")
     ))
 }
+/// What the owner is told when Steam is still in the account of a device: nothing brings the one
+/// from before back once the host is gone.
+pub(super) fn steam_account_note(profile: &Path) -> Option<String> {
+    let note = profile.join(butterpollo_session::steam::accounts::switch::NOTE_FILE);
+    note.is_file().then(|| {
+        "Steam on this PC may still use the account of a device that played last. Choose your own account in Steam.".to_owned()
+    })
+}
 /// Whether `name` names a copy setup moved aside from `root_name` itself:
 /// `Butterpollo.untrusted-<seconds>` beside `Butterpollo`.
 pub(super) fn is_untrusted_sibling(root_name: &str, name: &str) -> bool {

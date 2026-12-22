@@ -43,14 +43,17 @@ const AFTER_FAILURE: Duration = Duration::from_secs(5);
 const STREAM_ENDS: Duration = Duration::from_secs(5);
 /// How long an answer about downloads holds: it reads every manifest.
 const DOWNLOADS: Duration = Duration::from_secs(5);
+/// How long a launch may take to come to Steam. Later, who is at the PC is asked anew: a game that
+/// waited for someone to sign in to Windows starts long after its launch.
+const LAUNCHING: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 struct Inner {
     note: Option<Note>,
     /// When a client last streamed or was about to.
     streamed: Option<Instant>,
-    /// The PC as the latest launch found it.
-    launch: Option<Quiet>,
+    /// The PC as the latest launch found it, and when.
+    launch: Option<(Instant, Quiet)>,
     /// Why the latest launch's game starts without its account, for its device.
     kept: Option<String>,
     tried: Option<Instant>,
@@ -108,8 +111,13 @@ impl Keeper {
     pub fn launching(&self) {
         let quiet = self.quiet();
         let mut inner = self.locked();
-        inner.launch = Some(quiet);
+        inner.launch = Some((Instant::now(), quiet));
         inner.kept = None;
+    }
+    /// Who was at the PC as the launch that is here `now` began. Good for that one alone.
+    fn found(&self, now: Instant) -> Option<Quiet> {
+        let (at, quiet) = self.locked().launch.take()?;
+        (now.saturating_duration_since(at) < LAUNCHING).then_some(quiet)
     }
     /// What the device of this launch is told, once.
     pub fn kept(&self) -> Option<String> {
@@ -118,10 +126,7 @@ impl Keeper {
     /// When the account from before is due to come back; none while nothing is to be put back.
     pub fn due(&self, returns: bool) -> Option<Instant> {
         let inner = self.locked();
-        let note = inner.note.as_ref()?;
-        if !note.failed && !returns {
-            return None;
-        }
+        let note = inner.note.as_ref().filter(|note| note.due(returns))?;
         let wait = if note.failed {
             AFTER_FAILURE
         } else {
@@ -195,20 +200,6 @@ impl<'a> Host<'a> {
         self.downloads = Some((Instant::now(), downloading));
         downloading
     }
-    /// Whether another device streams or is about to: whoever plays there may play through Steam
-    /// without its saying so, in a co-op or background game.
-    fn others_stream(&self) -> bool {
-        let other = |launch: &butterpollo_session::session::Launch| {
-            launch.role == butterpollo_session::session::Role::Stream
-                && Some(launch.client.uuid.as_str()) != self.device
-        };
-        let sessions = self.h.sessions.lock().unwrap();
-        sessions.pending.values().any(|p| p.live() && other(p))
-            || sessions
-                .active
-                .values()
-                .any(|s| !s.stopping() && other(&s.launch))
-    }
     fn person(&self, processes: &[steam::Process]) -> bool {
         let window = butterpollo_win_io::window_list::visible()
             .iter()
@@ -219,18 +210,55 @@ impl<'a> Host<'a> {
                         process.pid == window.pid && launcher_of(&process.name) == Some("steam")
                     })
             });
-        self.others_stream()
+        others_stream(self.h, self.device)
             || switch::person_uses_steam(window, self.quiet.input, self.quiet.stream)
     }
 }
 
+/// Whether another device than this one streams or is about to: whoever plays there may play
+/// through Steam without its saying so, in a co-op or background game.
+fn others_stream(h: &Shared, device: Option<&str>) -> bool {
+    let other = |launch: &butterpollo_session::session::Launch| {
+        launch.role == butterpollo_session::session::Role::Stream
+            && Some(launch.client.uuid.as_str()) != device
+    };
+    let sessions = h.sessions.lock().unwrap();
+    sessions.pending.values().any(|p| p.live() && other(p))
+        || sessions
+            .active
+            .values()
+            .any(|s| !s.stopping() && other(&s.launch))
+}
+
+/// Writes the note to disk, or removes it there. The host goes by it even when that failed.
+fn keep_note(h: &Shared, note: Option<&Note>) -> bool {
+    let path = h.directory.join(NOTE_FILE);
+    let written = match note {
+        Some(note) => serde_json::to_vec(note)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| butterpollo_session::state::atomic_write(&path, &bytes)),
+        None => match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        },
+    };
+    if let Err(error) = &written {
+        tracing::warn!(%error, "the note about the Steam account could not be saved");
+    }
+    h.steam_account.locked().note = note.cloned();
+    written.is_ok()
+}
+
 impl Pc for Host<'_> {
+    fn user(&mut self) -> Option<String> {
+        account::user()
+    }
     fn look(&mut self) -> Look {
         let Ok(processes) = crate::process::session_processes() else {
             // Not knowing is no reason to close anything.
             return Look {
                 client: Client::Starting,
-                game: false,
+                game: None,
                 download: false,
                 person: false,
             };
@@ -239,7 +267,7 @@ impl Pc for Host<'_> {
         let up = matches!(client, Client::SignedIn(_) | Client::SignedOut);
         Look {
             client,
-            game: up && account::game_runs(),
+            game: if up { account::game_runs() } else { None },
             download: up && self.downloading(),
             person: up && self.person(&processes),
         }
@@ -270,21 +298,7 @@ impl Pc for Host<'_> {
         self.steam("-silent")
     }
     fn note(&mut self, note: Option<&Note>) -> bool {
-        let path = self.h.directory.join(NOTE_FILE);
-        let written = match note {
-            Some(note) => serde_json::to_vec(note)
-                .map_err(anyhow::Error::from)
-                .and_then(|bytes| butterpollo_session::state::atomic_write(&path, &bytes)),
-            None => match std::fs::remove_file(&path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-                _ => Ok(()),
-            },
-        };
-        if let Err(error) = &written {
-            tracing::warn!(%error, "the note about the Steam account could not be saved");
-        }
-        self.h.steam_account.locked().note = note.cloned();
-        written.is_ok()
+        keep_note(self.h, note)
     }
     fn wait(&mut self) -> bool {
         std::thread::sleep(STEP);
@@ -296,11 +310,21 @@ impl Pc for Host<'_> {
     }
 }
 
-/// The account of a launch: the host's own argument, or the console's settings for one without.
-fn wanted(args: &HashMap<String, String>, config: &Config) -> Option<u64> {
+/// The account of a launch: the host's own argument, or for a start in the console the game's
+/// setting and then the host's.
+fn wanted(app: &App, args: &HashMap<String, String>, config: &Config) -> Option<u64> {
+    let of_app = || {
+        app.extra
+            .get("config-overrides")
+            .and_then(|overrides| overrides.get("steam_account"))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
     accounts::parse_setting(
         args.get(ARG)
-            .map_or_else(|| config.get("steam_account", ""), String::as_str),
+            .map(String::as_str)
+            .or_else(of_app)
+            .unwrap_or_else(|| config.get("steam_account", "")),
     )
 }
 
@@ -315,23 +339,37 @@ pub fn before_launch(
     config: &Config,
     background: bool,
 ) -> Result<()> {
-    let wanted = wanted(args, config);
-    let returns = config.steam_account_return();
-    let note = h.steam_account.locked().note.clone();
-    let waits = note.filter(|note| note.failed || returns);
+    let device = args.get("clientUuid").map(String::as_str);
+    let cancel = h.launch_cancellation();
+    before_launch_on(h, app, args, config, background, |quiet| {
+        Host::new(h, quiet, device, cancel.as_deref())
+    })
+}
+
+/// [`before_launch`] on the PC that `pc` makes, none without Steam. It is asked for only when
+/// Steam matters to this launch.
+fn before_launch_on<P: Pc>(
+    h: &Shared,
+    app: &App,
+    args: &HashMap<String, String>,
+    config: &Config,
+    background: bool,
+    pc: impl FnOnce(Quiet) -> Option<P>,
+) -> Result<()> {
+    // Used up by this launch even when Steam does not matter to it: never by a later one.
+    let quiet = h.steam_account.found(Instant::now());
+    let wanted = wanted(app, args, config);
+    // Also with the return turned off: it says whose account Steam is in.
+    let stands = h.steam_account.locked().note.clone();
     if background
-        || (wanted.is_none() && waits.is_none())
+        || (wanted.is_none() && stands.is_none())
         || !steam::launched_through_steam(&serde_json::to_value(app)?)
     {
         return Ok(());
     }
-    let device = args.get("clientUuid").map(String::as_str);
-    let cancel = h.launch_cancellation();
-    // An app that waited for someone to sign in to Windows starts without a launch of its own.
-    let quiet = h.steam_account.locked().launch.take();
     let quiet = quiet.unwrap_or_else(|| h.steam_account.quiet());
     let keep = |why: Refusal| h.steam_account.locked().kept = Some(why.kept());
-    let Some(mut pc) = Host::new(h, quiet, device, cancel.as_deref()) else {
+    let Some(mut pc) = pc(quiet) else {
         if wanted.is_some() {
             keep(Refusal::NotInstalled);
         }
@@ -346,7 +384,7 @@ pub fn before_launch(
     }
     let _said = Said(h);
     let began = Instant::now();
-    let outcome = switch::for_launch(&mut pc, wanted, waits);
+    let outcome = switch::for_launch(&mut pc, wanted, stands);
     let ms = began.elapsed().as_millis() as u64;
     let unfinished = h
         .steam_account
@@ -364,10 +402,6 @@ pub fn before_launch(
     }
     match outcome {
         Ok(Launch::Ready(ready)) => {
-            if wanted.is_some() && !returns {
-                // Without a return there is nothing to remember.
-                pc.note(None);
-            }
             let changed = ready == Ready::Changed;
             tracing::info!(changed, ms, "Steam account checked before the launch");
         }
@@ -396,6 +430,10 @@ pub fn due(h: &Shared) -> Option<Instant> {
 
 /// Puts the account from before back when that is due. From the maintenance loop, off its thread.
 pub fn tick(h: &Shared) {
+    tick_on(h, |quiet| Host::new(h, quiet, None, None));
+}
+
+fn tick_on<P: Pc>(h: &Shared, pc: impl FnOnce(Quiet) -> Option<P>) {
     if !due(h).is_some_and(|at| at <= Instant::now()) {
         return;
     }
@@ -411,7 +449,7 @@ pub fn tick(h: &Shared) {
         return;
     };
     h.steam_account.locked().tried = Some(Instant::now());
-    let Some(mut pc) = Host::new(h, h.steam_account.quiet(), None, None) else {
+    let Some(mut pc) = pc(h.steam_account.quiet()) else {
         return;
     };
     match switch::put_back(&mut pc, &note) {
@@ -457,15 +495,25 @@ pub fn list() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
 
     const MIA: &str = "steam:76561197960266729";
+    const DAD: &str = "steam:76561197960266730";
+    /// Not in Steam's list.
+    const TOM: &str = "steam:76561197960266731";
+    const USER: &str = "S-1-5-21-1-2-3-1001";
+    const LIST: &str = "\"users\"\n{\n\t\"76561197960266729\"\n\t{\n\t\t\"AccountName\"\t\t\"mia\"\n\t\t\"PersonaName\"\t\t\"Mia\"\n\t\t\"RememberPassword\"\t\t\"1\"\n\t}\n\t\"76561197960266730\"\n\t{\n\t\t\"AccountName\"\t\t\"dad\"\n\t\t\"PersonaName\"\t\t\"Dad\"\n\t\t\"RememberPassword\"\t\t\"1\"\n\t}\n}\n";
 
     fn note(failed: bool) -> Note {
         Note {
+            user: USER.into(),
             before: None,
             to: accounts::parse_setting(MIA).unwrap(),
             ran: true,
             failed,
+            closing: 0,
+            returned: 0,
         }
     }
 
@@ -475,12 +523,19 @@ mod tests {
         let none = Config::default();
         let id = accounts::parse_setting(MIA);
         assert!(id.is_some());
-        assert_eq!(wanted(&HashMap::new(), &none), None);
-        assert_eq!(wanted(&HashMap::new(), &host), id);
+        let game = steam_game();
+        assert_eq!(wanted(&game, &HashMap::new(), &none), None);
+        assert_eq!(wanted(&game, &HashMap::new(), &host), id);
+        // Started in the console: the game's own account.
+        let mut dads = steam_game();
+        let own = json!({"steam_account": DAD});
+        dads.extra.insert("config-overrides".into(), own);
+        let dad = accounts::parse_setting(DAD);
+        assert_eq!(wanted(&dads, &HashMap::new(), &host), dad);
         let args = |value: &str| HashMap::from([(ARG.to_owned(), value.to_owned())]);
-        assert_eq!(wanted(&args(MIA), &none), id);
+        assert_eq!(wanted(&dads, &args(MIA), &none), id);
         assert_eq!(
-            wanted(&args(accounts::NONE), &host),
+            wanted(&game, &args(accounts::NONE), &host),
             None,
             "none for this device"
         );
@@ -508,8 +563,12 @@ mod tests {
         let keeper = Keeper::default();
         keeper.launching();
         keeper.streaming();
-        assert_eq!(keeper.locked().launch.unwrap().stream, None);
+        assert_eq!(keeper.found(Instant::now()).unwrap().stream, None);
         assert_eq!(keeper.quiet().stream, Some(Duration::ZERO));
+        assert_eq!(keeper.found(Instant::now()), None, "for one launch only");
+        // A game that waited hours for someone to sign in to Windows asks anew.
+        keeper.launching();
+        assert_eq!(keeper.found(Instant::now() + LAUNCHING), None);
     }
 
     #[test]
@@ -534,5 +593,202 @@ mod tests {
         assert!(Keeper::load(folder.path()).due(false).is_some());
         std::fs::write(&path, b"{").unwrap();
         assert!(Keeper::load(folder.path()).locked().note.is_none());
+    }
+
+    /// A Steam that does at once what it is asked to, across several launches.
+    struct Fake {
+        client: Client,
+        login: String,
+        list: String,
+        game: bool,
+        now: Duration,
+        did: Vec<&'static str>,
+    }
+    impl Fake {
+        fn is(&self, account: &str) -> bool {
+            self.client == signed_in(account)
+        }
+    }
+    fn signed_in(account: &str) -> Client {
+        Client::SignedIn(number(accounts::parse_setting(account).unwrap()))
+    }
+    /// Dad's Steam, with nobody there.
+    fn dads() -> Fake {
+        Fake {
+            client: signed_in(DAD),
+            login: "dad".into(),
+            list: LIST.into(),
+            game: false,
+            now: Duration::ZERO,
+            did: vec![],
+        }
+    }
+    /// It, with the note where the host keeps it.
+    struct On<'a>(&'a Shared, &'a mut Fake);
+    impl Pc for On<'_> {
+        fn user(&mut self) -> Option<String> {
+            Some(USER.into())
+        }
+        fn look(&mut self) -> Look {
+            Look {
+                client: self.1.client,
+                game: Some(self.1.game),
+                download: false,
+                person: false,
+            }
+        }
+        fn list(&mut self) -> Option<String> {
+            Some(self.1.list.clone())
+        }
+        fn choice(&mut self) -> Choice {
+            Choice {
+                login: self.1.login.clone(),
+            }
+        }
+        fn set(&mut self, choice: &Choice, list: &str) -> bool {
+            self.1.login = choice.login.clone();
+            self.1.list = list.into();
+            true
+        }
+        fn close(&mut self) -> bool {
+            self.1.did.push("close");
+            self.1.client = Client::Closed;
+            true
+        }
+        fn start(&mut self) -> bool {
+            self.1.did.push("start");
+            let known = accounts::accounts(&self.1.list).unwrap();
+            self.1.client = known
+                .iter()
+                .find(|account| account.login == self.1.login)
+                .map_or(Client::SignedOut, |account| {
+                    Client::SignedIn(number(account.id))
+                });
+            true
+        }
+        fn note(&mut self, note: Option<&Note>) -> bool {
+            keep_note(self.0, note)
+        }
+        fn wait(&mut self) -> bool {
+            self.1.now += STEP;
+            true
+        }
+        fn clock(&self) -> Duration {
+            self.1.now
+        }
+    }
+
+    fn steam_game() -> App {
+        serde_json::from_value(json!({"name": "Game", "cmd": "steam://rungameid/570"})).unwrap()
+    }
+    fn config(returns: bool) -> Config {
+        Config::parse(&format!("steam_account_return = {returns}\n")).unwrap()
+    }
+    /// A device with this account, empty for none, starts a Steam game.
+    fn launch(h: &Shared, steam: &mut Fake, account: &str, returns: bool) -> Result<()> {
+        let args = HashMap::from([
+            (ARG.to_owned(), account.to_owned()),
+            ("clientUuid".to_owned(), "device".to_owned()),
+        ]);
+        h.steam_account.launching();
+        before_launch_on(h, &steam_game(), &args, &config(returns), false, |_| {
+            Some(On(h, steam))
+        })
+    }
+    fn no_steam(_: Quiet) -> Option<On<'static>> {
+        panic!("Steam is not looked for")
+    }
+
+    #[test]
+    fn off_or_not_through_steam_nothing_is_looked_at_and_the_picture_is_used_up() {
+        let f = Fixture::new();
+        let h = &f.host;
+        let other: App =
+            serde_json::from_value(json!({"name": "Game", "cmd": "game.exe"})).unwrap();
+        for (app, account, background) in [
+            (steam_game(), "", false),
+            (other, MIA, false),
+            (steam_game(), MIA, true),
+        ] {
+            let args = HashMap::from([(ARG.to_owned(), account.to_owned())]);
+            h.steam_account.launching();
+            before_launch_on(h, &app, &args, &config(true), background, no_steam).unwrap();
+            assert_eq!(h.steam_account.found(Instant::now()), None);
+            assert_eq!(h.steam_account.kept(), None);
+        }
+        assert_eq!(due(h), None);
+        tick_on(h, no_steam);
+    }
+
+    #[test]
+    fn with_the_return_off_the_host_still_knows_whose_account_steam_is_in() {
+        let f = Fixture::new();
+        let h = &f.host;
+        h.config
+            .write()
+            .unwrap()
+            .values
+            .insert("steam_account_return".into(), "false".into());
+        // A device without an account, and one whose account Steam does not know.
+        for account in ["", TOM] {
+            let mut steam = dads();
+            launch(h, &mut steam, MIA, false).unwrap();
+            assert!(steam.is(MIA));
+            assert_eq!(due(h), None, "it does not go back by itself");
+            tick_on(h, no_steam);
+            assert!(Keeper::load(&h.directory).locked().note.is_some());
+
+            // While her game runs, nobody else starts one with her saves.
+            steam.game = true;
+            let refused = launch(h, &mut steam, account, false).unwrap_err();
+            assert!(refused.to_string().contains("goes first"), "{refused}");
+            assert!(steam.is(MIA));
+
+            steam.game = false;
+            launch(h, &mut steam, account, false).unwrap();
+            assert!(steam.is(DAD));
+            assert_eq!(h.steam_account.kept().is_some(), account == TOM);
+            assert!(h.steam_account.locked().note.is_none());
+            assert!(!h.directory.join(NOTE_FILE).exists());
+        }
+    }
+
+    #[test]
+    fn dad_comes_back_by_himself_once_nobody_streams() {
+        let f = Fixture::new();
+        let h = &f.host;
+        let mut steam = dads();
+        launch(h, &mut steam, MIA, true).unwrap();
+        assert!(due(h).is_some());
+
+        let session = f.session(f.client(0), Role::Stream);
+        tick_on(h, no_steam);
+        h.sessions.lock().unwrap().active.remove(&session.launch.id);
+        // Two minutes after that stream.
+        assert!(due(h).unwrap() > Instant::now() + RETURN_AFTER / 2);
+        tick_on(h, no_steam);
+
+        h.steam_account.locked().streamed = None;
+        tick_on(h, |_| Some(On(h, &mut steam)));
+        assert!(steam.is(DAD));
+        assert_eq!(steam.did, ["close", "start", "close", "start"]);
+        // A minute later he is seen, and that was it.
+        assert!(due(h).unwrap() > Instant::now() + RETRY / 2);
+        h.steam_account.locked().tried = None;
+        tick_on(h, |_| Some(On(h, &mut steam)));
+        assert_eq!(due(h), None);
+        assert_eq!(steam.did.len(), 4);
+    }
+
+    #[test]
+    fn only_another_devices_stream_counts_as_someone_playing() {
+        let f = Fixture::new();
+        let h = &f.host;
+        assert!(!others_stream(h, None));
+        let session = f.session(f.client(0), Role::Stream);
+        let own = session.launch.client.uuid.as_str();
+        assert!(!others_stream(h, Some(own)));
+        assert!(others_stream(h, Some("another device")));
+        assert!(others_stream(h, None));
     }
 }

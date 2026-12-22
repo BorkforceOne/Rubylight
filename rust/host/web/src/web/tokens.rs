@@ -174,3 +174,18 @@ pub(super) fn revoke(h: &Shared, hash: &str) -> anyhow::Result<Value> {
     bump_generation();
     Ok(json!({"status":true}))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// They are names of people: for the signed-in console alone.
+    #[test]
+    fn no_api_token_reaches_the_steam_accounts() {
+        // One that may do everything a token can.
+        let (secret, token) = auth::issue("owner".into(), catalog(), &catalog()).unwrap();
+        let may = |path| auth::permits(std::slice::from_ref(&token), &secret, "owner", path, "GET");
+        assert!(may("/api/steam/games"));
+        assert!(!may("/api/steam/accounts"));
+    }
+}

@@ -69,6 +69,8 @@ pub struct Account {
     pub name: String,
     /// Whether Steam can sign in without asking for the password.
     pub remembered: bool,
+    /// Whether the list marks it as the one Steam signs in with next.
+    pub chosen: bool,
 }
 
 impl std::fmt::Debug for Account {
@@ -108,6 +110,7 @@ pub fn accounts(text: &str) -> Result<Vec<Account>, Damaged> {
                 },
                 login,
                 remembered: row.value("RememberPassword") == Some("1"),
+                chosen: CHOSEN.iter().any(|flag| row.value(flag) == Some("1")),
             })
         })
         .collect())

@@ -46,9 +46,14 @@ pub fn list(root: &Path) -> Option<String> {
     })?
 }
 
+/// The Windows user whose Steam this is.
+pub fn user() -> Option<String> {
+    crate::process::user_sid()
+}
+
 /// Steam's key in the signed-in user's hive.
 fn key() -> Result<String> {
-    let sid = crate::process::user_sid().context("nobody is signed in to Windows")?;
+    let sid = user().context("nobody is signed in to Windows")?;
     Ok(format!(r"{sid}\Software\Valve\Steam"))
 }
 
@@ -120,14 +125,23 @@ fn client_in(key: Option<&str>, processes: &[Process]) -> Client {
     }
 }
 
-/// Whether the running Steam says a game runs.
-pub fn game_runs() -> bool {
-    key().is_ok_and(|key| game_runs_in(&key))
+/// Whether the running Steam says a game runs; none when it does not say.
+pub fn game_runs() -> Option<bool> {
+    game_runs_in(&key().ok()?)
 }
-fn game_runs_in(key: &str) -> bool {
-    as_session_user_strict(|| number(key, "RunningAppID"))
-        .flatten()
-        .is_some_and(|app| app != 0)
+fn game_runs_in(key: &str) -> Option<bool> {
+    as_session_user_strict(|| {
+        let running = number(key, "RunningAppID")? != 0;
+        let apps = format!(r"{key}\Apps");
+        // It also marks each game that runs. A mark a crash left behind keeps Steam as it is.
+        Some(
+            running
+                || crate::library::registry::subkeys(HKEY_USERS, &apps)
+                    .ok()?
+                    .iter()
+                    .any(|app| number(&format!(r"{apps}\{app}"), "Running").unwrap_or(0) != 0),
+        )
+    })?
 }
 
 /// An open registry key, closed on drop.
