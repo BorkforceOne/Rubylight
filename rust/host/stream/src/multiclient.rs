@@ -66,6 +66,13 @@ struct OwnerRelease {
     seen: std::collections::HashMap<String, u64>,
 }
 
+/// What a guest must let go of, and which of its streams still have to: each holds its own keys
+/// and buttons, and a device in Dual screen mode has two.
+struct GuestRelease {
+    kind: ReleaseKind,
+    streams: BTreeSet<String>,
+}
+
 /// Epoch-based condvar waker for the background `guests` sweeper thread so it parks with zero
 /// wakeups when idle and cannot lose a wakeup racing between state inspection and parking.
 #[derive(Default)]
@@ -119,7 +126,7 @@ pub struct DeviceGuests {
     streaming: AtomicBool,
     /// Holders that lost pointer ownership or keyboard-and-mouse permission and still hold
     /// buttons or keys on the PC.
-    release: Mutex<BTreeMap<u32, ReleaseKind>>,
+    release: Mutex<BTreeMap<u32, GuestRelease>>,
     owner_release: Mutex<OwnerRelease>,
     releasing: AtomicBool,
     /// The PC's own keyboard and mouse, watched while a guest may hold them.
@@ -265,7 +272,7 @@ pub(crate) fn sweep(h: &Shared) {
             .collect();
         (live, live_owners, live_streams)
     };
-    let (game_ended, expired, keyboard_mouse, live_guests, streaming, unplug_pads) = {
+    let (game_ended, expired, keyboard_mouse, guest_streams, streaming, unplug_pads) = {
         let mut state = locked(&guests.state);
         let game_ended = state.follow_game(
             game.as_ref()
@@ -318,11 +325,10 @@ pub(crate) fn sweep(h: &Shared) {
         if streaming {
             guests.streaming.store(true, Ordering::Release);
         }
-        let live_guests: BTreeSet<u32> = state
+        let guest_streams: BTreeSet<String> = state
             .guests()
             .iter()
-            .filter(|g| !g.launches.is_empty())
-            .map(|g| g.id)
+            .flat_map(|g| g.launches.iter().cloned())
             .collect();
         let keyboard_mouse: BTreeSet<u32> = state
             .guests()
@@ -334,12 +340,12 @@ pub(crate) fn sweep(h: &Shared) {
             game_ended,
             expired,
             keyboard_mouse,
-            live_guests,
+            guest_streams,
             streaming,
             unplug_pads,
         )
     };
-    guests.reconcile_releases(&live_guests, &live_owners, streaming, owner_gen_before);
+    guests.reconcile_releases(&guest_streams, &live_owners, streaming, owner_gen_before);
     if !game_ended.is_empty() {
         guests.answered.notify_all();
     }
@@ -827,11 +833,17 @@ impl DeviceGuests {
     fn release_later(&self, source: Source, kind: ReleaseKind) {
         match source {
             Source::Guest(id) => {
-                let mut release = locked(&self.release);
-                release
+                let streams: BTreeSet<String> = locked(&self.state)
+                    .get(id)
+                    .map(|guest| guest.launches.iter().cloned().collect())
+                    .unwrap_or_default();
+                locked(&self.release)
                     .entry(id)
-                    .and_modify(|existing| *existing = existing.merge(kind))
-                    .or_insert(kind);
+                    .and_modify(|existing| {
+                        existing.kind = existing.kind.merge(kind);
+                        existing.streams.extend(streams.iter().cloned());
+                    })
+                    .or_insert(GuestRelease { kind, streams });
                 self.releasing.store(true, Ordering::Release);
             }
             Source::Owner => {
@@ -855,13 +867,16 @@ impl DeviceGuests {
     /// every active owner session has received the release or no guests are streaming.
     fn reconcile_releases(
         &self,
-        live_guests: &BTreeSet<u32>,
+        guest_streams: &BTreeSet<String>,
         live_owners: &BTreeSet<String>,
         streaming: bool,
         owner_gen_before: u64,
     ) {
         let mut release = locked(&self.release);
-        release.retain(|id, _| live_guests.contains(id));
+        release.retain(|_, wanted| {
+            wanted.streams.retain(|id| guest_streams.contains(id));
+            !wanted.streams.is_empty()
+        });
         let mut owner = locked(&self.owner_release);
         owner.seen.retain(|id, _| live_owners.contains(id));
         if owner.pending
@@ -890,7 +905,10 @@ impl DeviceGuests {
         match s.launch.guest() {
             Some(id) => {
                 let mut release = locked(&self.release);
-                let taken = release.remove(&id);
+                let taken = release
+                    .get_mut(&id)
+                    .and_then(|wanted| wanted.streams.remove(&s.launch.id).then_some(wanted.kind));
+                release.retain(|_, wanted| !wanted.streams.is_empty());
                 let owner = locked(&self.owner_release);
                 if release.is_empty() && !owner.pending {
                     self.releasing.store(false, Ordering::Release);
@@ -1172,7 +1190,10 @@ mod wake_tests {
         let _ = locked(&guests.kbm).give(Source::Guest(7), Instant::now());
         guests.local_input();
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
-        assert_eq!(locked(&guests.release).get(&7), Some(&ReleaseKind::Mouse));
+        assert_eq!(
+            locked(&guests.release).get(&7).map(|wanted| wanted.kind),
+            Some(ReleaseKind::Mouse)
+        );
 
         // Clearing the waker stops further notifications.
         guests.set_control_wake(None);

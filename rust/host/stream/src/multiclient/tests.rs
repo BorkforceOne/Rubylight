@@ -347,6 +347,68 @@ fn kbm_transfer_away_from_owner_notifies_every_owner_session() {
     assert_eq!(guests.take_release(&owner_input), None);
 }
 
+/// Dual screen mode: each of the guest's two streams holds keys and buttons of its own.
+#[test]
+fn a_guest_lets_go_on_both_screens() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let mut client = f.client(0);
+    client.uuid = "guest-device".into();
+    let Admission::Granted { id, .. } = ({
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        state.admit(
+            "guest-device",
+            "Guest",
+            JoinPolicy::Allow,
+            Permission::ControllerKeyboardMouse,
+            unix_now(),
+            Instant::now(),
+        )
+    }) else {
+        panic!("expected guest to be admitted");
+    };
+    let [first, second] = [client.clone(), client.second_screen()].map(|client| {
+        let mut launch = f.launch(client, Role::Stream);
+        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        assert!(guests.joined(id, &launch));
+        Session::new(launch, Default::default())
+    });
+
+    // The mouse passes back to the PC.
+    guests.give_keyboard_mouse(Some(id)).unwrap();
+    guests.local_input();
+    for screen in [&second, &first] {
+        assert_eq!(guests.take_release(screen), Some(ReleaseKind::Mouse));
+        assert_eq!(guests.take_release(screen), None, "once each");
+    }
+    assert!(locked(&guests.release).is_empty());
+
+    // It loses keyboard and mouse while one screen has not let go of the mouse yet.
+    guests.give_keyboard_mouse(Some(id)).unwrap();
+    guests.local_input();
+    assert_eq!(guests.take_release(&first), Some(ReleaseKind::Mouse));
+    guests
+        .set_permission(&f.host, id, Permission::Controller)
+        .unwrap();
+    for screen in [&first, &second] {
+        assert_eq!(
+            guests.take_release(screen),
+            Some(ReleaseKind::KeyboardMouse)
+        );
+    }
+
+    // A screen that closed first keeps nobody waiting.
+    guests.release_later(Source::Guest(id), ReleaseKind::KeyboardMouse);
+    let still_open: BTreeSet<String> = [first.launch.id.clone()].into();
+    assert_eq!(
+        guests.take_release(&first),
+        Some(ReleaseKind::KeyboardMouse)
+    );
+    guests.reconcile_releases(&still_open, &BTreeSet::new(), true, 0);
+    assert!(locked(&guests.release).is_empty());
+}
+
 #[test]
 fn shared_keyboard_allows_concurrent_input_while_mouse_handoff_and_revoke_distinguish_releases() {
     let f = Fixture::new();

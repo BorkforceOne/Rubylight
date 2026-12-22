@@ -74,11 +74,11 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
     assert_eq!(guests.take_release(&owner2), Some(ReleaseKind::Mouse));
     // Simulate a second concurrent KBM handoff bumping generation past `gen_before`.
     guests.release_later(Source::Owner, ReleaseKind::Mouse);
-    let live_guests: BTreeSet<u32> = [1].into_iter().collect();
+    let guest_streams: BTreeSet<String> = ["guest-launch".to_owned()].into();
     let live_owners: BTreeSet<String> = [owner1.launch.id.clone(), owner2.launch.id.clone()]
         .into_iter()
         .collect();
-    guests.reconcile_releases(&live_guests, &live_owners, true, gen_before);
+    guests.reconcile_releases(&guest_streams, &live_owners, true, gen_before);
     assert!(guests.releasing.load(Ordering::Acquire));
     assert!(locked(&guests.owner_release).pending);
     assert_eq!(guests.take_release(&owner1), Some(ReleaseKind::Mouse));
@@ -86,7 +86,7 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
 
     // Once reconciled at the latest generation with all live owners accounted for, fast path returns.
     let gen_latest = locked(&guests.owner_release).generation;
-    guests.reconcile_releases(&live_guests, &live_owners, true, gen_latest);
+    guests.reconcile_releases(&guest_streams, &live_owners, true, gen_latest);
     assert!(!guests.releasing.load(Ordering::Acquire));
     assert!(locked(&guests.owner_release).seen.is_empty());
 }
