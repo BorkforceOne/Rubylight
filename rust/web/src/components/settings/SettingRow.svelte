@@ -17,6 +17,7 @@
     differs,
     compact = false,
     place = '',
+    also,
     showKey = false,
     inactive = false,
     unavailable,
@@ -50,6 +51,8 @@
     compact?: boolean;
     /** In a list of results: the section it is in, which tells apart settings of the same name. */
     place?: string;
+    /** The words people use that found it, where its own texts lack them. */
+    also?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
     /** Normally hidden by the current choices, but shown in search or while edited. */
@@ -145,6 +148,7 @@
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
+      {#if also}<p class="also">Also: {also}</p>{/if}
       {#if inactive}
         <p class="dependency">{reason ?? setting.inactiveHint ?? 'This has no effect with the current settings on this PC.'}</p>
       {/if}
@@ -333,6 +337,7 @@
     max-width: 68ch;
     text-wrap: pretty;
   }
+  .also,
   .dependency {
     margin-top: 2px;
     max-width: 68ch;

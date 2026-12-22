@@ -14,7 +14,7 @@ import {
   type TabId,
 } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
-import { matchesSetting, matchesWords } from './search';
+import { matchesWords, settingRank } from './search';
 import { differsFromDefault, effective, has, normalise, NOT_SETTINGS, toText, type Edits } from './values';
 
 // Configuration keys are for people editing the settings file or following
@@ -212,9 +212,11 @@ export function buildSearchResults(
   /** Whether the setting did something with this PC's choices and hardware when the search was typed. */
   applies: (setting: Setting) => boolean = () => true,
 ): TabSearchResult[] {
+  const found = new Map(
+    described.map((setting) => [setting.key, words.length ? settingRank(setting, categoriesOf(setting), words) : 0]),
+  );
   // What was asked for by name comes first, what does nothing on this PC last.
-  const rank = (setting: Setting) =>
-    !words.length ? 0 : !applies(setting) ? 2 : matchesWords(`${setting.label}\n${setting.key}`, words) ? 0 : 1;
+  const rank = (setting: Setting) => (words.length && !applies(setting) ? 4 : found.get(setting.key) ?? 3);
   const best = (result: TabSearchResult) => Math.min(...result.settings.map(rank), ...(result.unknown.length ? [0] : []));
   return tabs
     .map((tab) => ({
@@ -222,12 +224,7 @@ export function buildSearchResults(
       settings: [
         ...new Set(
           described
-            .filter(
-              (setting) =>
-                placeOf(setting).tab === tab.id &&
-                inReview(setting.key) &&
-                categoriesOf(setting).some((shownUnder) => matchesSetting(setting, shownUnder, words)),
-            )
+            .filter((setting) => placeOf(setting).tab === tab.id && inReview(setting.key) && found.get(setting.key) !== undefined)
             .map(listed),
         ),
       ].sort((a, b) => rank(a) - rank(b)),
