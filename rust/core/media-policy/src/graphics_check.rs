@@ -113,7 +113,7 @@ impl Measured {
     }
 
     /// The rate in kbit/s before and after the bitrate was halved.
-    fn rates(&self, fps: u32) -> Option<(u64, u64)> {
+    pub fn rates(&self, fps: u32) -> Option<(u64, u64)> {
         let rate = |sizes: &[u32]| {
             let bytes: u64 = sizes.iter().map(|size| u64::from(*size)).sum();
             bytes * 8 * u64::from(fps) / 1000 / sizes.len().max(1) as u64

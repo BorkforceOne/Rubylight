@@ -217,19 +217,16 @@ fn pictures(gpu: &Device, width: u32, height: u32) -> Result<Vec<GpuImage>> {
     Ok(pictures)
 }
 
-/// A soft gradient that moves by eight pixels a scene, with a band of fine detail in it: work for
-/// the motion search and for the rate control, and nobody's screen.
+/// A soft gradient that moves by eight pixels a scene, for the motion search, with a band of
+/// grain in it, and nobody's screen. Each scene has a grain of its own, which no picture before it
+/// foretells: only that uses up the bitrate, and shows whether the encoder follows a lower one.
 fn scene_pixels(scene: usize, width: usize, height: usize) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(width * height * 4);
     for y in 0..height {
         let detailed = y >= height * 2 / 5 && y < height * 3 / 5;
         for x in 0..width {
+            let grain = if detailed { grain(scene, x, y) } else { 0 };
             let x = x + scene * 8;
-            let grain = if detailed {
-                (x.wrapping_mul(0x9E37) ^ y.wrapping_mul(0x79B9)) >> 5 & 0x3f
-            } else {
-                0
-            };
             let blue = (x / 8 + grain) as u8;
             let green = (y / 6 + grain) as u8;
             let red = ((x + y) / 16 + grain) as u8;
@@ -237,6 +234,14 @@ fn scene_pixels(scene: usize, width: usize, height: usize) -> Vec<u8> {
         }
     }
     pixels
+}
+
+/// 0 to 63, without a pattern an encoder could find.
+fn grain(scene: usize, x: usize, y: usize) -> usize {
+    let at = ((scene << 28) ^ (y << 14) ^ x) as u32;
+    let mixed = (at ^ (at >> 16)).wrapping_mul(0x9E37_79B1);
+    let mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x85EB_CA77);
+    (mixed >> 26) as usize
 }
 
 #[cfg(test)]
@@ -282,7 +287,7 @@ mod tests {
 
     /// Every stream the check tries, on this PC's real driver.
     #[test]
-    #[ignore = "needs a hardware encoder and takes one to two minutes"]
+    #[ignore = "needs a hardware encoder and takes about a minute"]
     fn hardware_graphics_check() {
         use butterpollo_media_policy::graphics_check::{Outcome, Report, cases};
         let _com = crate::capture::ComGuard::new().unwrap();
@@ -314,6 +319,15 @@ mod tests {
         let text = report.text(&str::to_owned);
         println!("{text}");
         assert!(report.tries.last().unwrap().1.goes_on(), "{text}");
+        for (case, outcome) in &report.tries {
+            let Outcome::Measured(found) = outcome else {
+                continue;
+            };
+            let (full, half) = found.rates(case.fps).expect("rates of a whole try");
+            let asked = u64::from(case.bitrate_kbps);
+            assert!(full * 10 >= asked * 6, "the pictures are too easy\n{text}");
+            assert!(half * 10 <= full * 7, "the lower bitrate counts\n{text}");
+        }
         let h264 = &report.tries[0].1;
         assert!(matches!(h264, Outcome::Measured(_)), "{text}");
     }
@@ -322,6 +336,13 @@ mod tests {
     fn scenes_differ_and_fill_the_picture() {
         let first = scene_pixels(0, 64, 40);
         assert_eq!(first.len(), 64 * 40 * 4);
-        assert_ne!(first, scene_pixels(1, 64, 40));
+        let second = scene_pixels(1, 64, 40);
+        assert_ne!(first, second);
+        // The gradient moves on by eight pixels; the grain in rows 16 to 23 does not come along.
+        let moved = |row: usize| {
+            let (from, to) = (row * 64 * 4, (row + 1) * 64 * 4);
+            first[from + 8 * 4..to] == second[from..to - 8 * 4]
+        };
+        assert!(moved(4) && !moved(18));
     }
 }
