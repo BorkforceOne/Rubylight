@@ -13,7 +13,8 @@ fn a_stream_being_prepared_stops_the_watch_before_anything_else() {
         .values
         .insert("output_name".into(), "window:nonsense".into());
     WAKE_WATCH_HOLDS.with(|holds| holds.set(0));
-    assert!(prepare_stream(&f.host, &launch, &Negotiated::default(), &config).is_err());
+    let stream = Negotiated::default();
+    assert!(prepare_stream(&f.host, &launch, &stream, &config, &|| false).is_err());
     assert_eq!(WAKE_WATCH_HOLDS.with(Cell::get), 1);
 }
 

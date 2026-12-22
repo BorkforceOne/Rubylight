@@ -657,7 +657,7 @@ pub(super) fn prepare_launch_display(
             Err(released) => drop(released),
         }
     }
-    crate::display_session::prepare_stream(h, launch, &stream, &config)
+    crate::display_session::prepare_stream(h, launch, &stream, &config, &|| h.launch_stopped())
 }
 pub(super) fn prepare_launch_app(
     h: &Shared,
