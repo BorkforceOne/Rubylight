@@ -2517,6 +2517,15 @@ fn serve_loop_inner<
             }
             pending_input_bind = false;
         }
+        // The host can stop input on its own, for example when the child loses
+        // focus. Records still queued for that window can't be delivered to
+        // another one and must not hold back every capture.
+        if member
+            .as_ref()
+            .is_some_and(|member| member.input_window().is_none())
+        {
+            deferred_input.clear();
+        }
         // Start background advance on ready workers without blocking the loop.
         // Only pause `start_advance` while an unsubscribed viewer is due for a
         // subscribe poll; a silent viewer backs off instead of freezing video.
