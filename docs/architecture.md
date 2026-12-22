@@ -132,3 +132,26 @@ A GPU device loss triggers a broader rebuild: capture consumers first release th
 Display recovery journals host-owned changes. Disconnecting restores displays after three seconds by default, and exclusive layouts always release after the configured restore delay. An arrangement that disabled an original display restores the original layout even after a competing Win+P change; other arrangements preserve later user changes. Failed arrangement restores remain journaled, and a new stream adopts that original baseline. Virtual-display startup uses a short guard for unexpectedly reactivated displays, ending after startup or an observed competing layout change.
 
 Updates are offered before they install. The installed service verifies the official installer, waits for an idle host (or, on **Install now**, ends the stream) and upgrades with package recovery for copying or startup failures. See [configuration](configuration.md) for the update controls and [getting started](getting-started.md) for installation and migration.
+
+## Standing decisions
+
+These hold until the maintainer changes them. They come from the 3.0 plan and the October 2026 audits.
+
+- **New paths are added beside the old ones.** Windows 10, physical displays, WGC, Desktop Duplication, the D3D11 frame path, the keyed-mutex ring and older GPU generations stay. A replacement was tried and taken back on October 22, 2026: a D3D12-only host with virtual displays only and a Windows 26200 floor dropped PCs people use, and its colour conversion measured 3 to 7 % slower. A newer path is chosen per GPU and Windows build, and only where it measures no worse.
+- **Stock Moonlight keeps working.** `PROTOCOL_VERSION` does not change and Moonlight gets no new features. Rubylight's own features use versioned additions to what exists: 0x55xx control messages, launch parameters and paired HTTPS endpoints.
+- **One client engine.** A client feature is written once in Rust and used by every Nightjar app. The apps share names, order and actions, not UI code.
+- **Disconnect, End session and Close game are different actions.** A disconnect never closes the game.
+- **Driver controls show real state:** changeable, read-only, needs setup elsewhere, unsupported or unavailable right now.
+- **A feature counts as tested only when it ran on hardware we have.** Until then the [status table](status.md) says so.
+
+## Accepted limits
+
+Each is a trade-off that a review found and we kept.
+
+- **Connections:** each listener serves 512 connections, 64 per address. A peer with many addresses on the local network can fill them, which costs sockets and no data.
+- **One-time pairing PIN:** five wrong answers refuse one address, and 32 wrong answers from all addresses together spend the PIN. That is 0.32 % of the four-digit PINs.
+- **Clipboard image uploads:** a body that stalls for 60 s fails, one that keeps sending has no time limit, because a deadline would fail large images on slow links. `clipboard_image_max_mb` limits the size.
+- **Removing a PC in Nightjar:** a status check that is already running can show it again for a moment.
+- **Sharing files from Android:** if Android ends the whole app during a transfer, the share is sent again.
+- **Audio driver installation:** it holds the audio route while it waits for the device, so that no stream saves or restores the wrong output. That happens at most once in two minutes.
+- **Blocked driver calls:** a call into the display driver or AMF can block longer than the host's recovery deadline. A new launch then waits, because freeing GPU memory the driver still uses would be unsafe.

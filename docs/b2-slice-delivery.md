@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Engineering notes](README.md#engineering-notes)
 
-Design for the host half of B2 step 2 in [rubylight-3.0-plan.md](rubylight-3.0-plan.md). Status: 2a (core) is implemented; the host half (2b to 2f) is not. Section 10 lists where the code differs from this design.
+The design of slice delivery, built and on by default for 4K-size H.264 and HEVC pictures since November 1 ([status](status.md)). Section 10 lists where the code differs from it, by step: 2a core, 2b AMF, 2c sending inline, 2d the sender thread, 2e timing.
 Step 1 passed (`rust/release/fixtures/amf-unit-probe-7900xt.json`): at 4K60 on the RX 7900 XT, AMF returns 4 or 8
 HEVC or H.264 slices per frame, the first 3.6 to 4.5 ms before the whole frame would arrive in frame mode.
 
@@ -191,21 +191,6 @@ Stop and revert to `off`-only (remove the code) if any of these hold after 2f:
 - decoder errors or corruption on stock Moonlight or Nightjar;
 - any frame exceeds the cap in a gate run;
 - any AMD encoder hang (exit code 3 from `e2e.py`): stop, investigate, never retry.
-
-## 9. Briefs (in order, one implementer each, ~100 turns)
-
-- **2a core** (`rust/core/src/packet.rs`, `packet/tests.rs`, `stream_policy.rs`): `fill_block` refactor with
-  byte-identical output (existing fingerprint tests must pass unchanged), `StreamedFrame`, streamed `block_layout`,
-  incremental `SendLoss`, `BUTTERPOLLO_TEST_SEND_LOSS`. Check: `cargo test -p butterpollo-core`.
-- **2b AMF** (`rust/windows/src/amf.rs`, `encoder.rs`, `encoder_policy.rs`, config): slice output mode when on,
-  `Unit`, concatenation for ineligible frames, intra refresh off. Check: unit tests plus `amf_unit_probe` unchanged.
-- **2c inline send** (`rust/host/src/stream.rs`): streamed frames on the inline path, overflow handling and counter.
-  Check: host tests, loopback `e2e.py` with `video_slice_delivery = 4`.
-- **2d threaded send** (`video_send.rs`, `video_send/transport.rs`): units through the packetizer thread, streaming
-  state in `State`. Check: video_send tests, paced loopback run.
-- **2e timing** (`performance.rs`, `docs/timing-record.md`, `timing_report.py` and its tests): `first_unit_us`,
-  `early_blocks`, `overlap` stage.
-- **2f measurement** (runner, no code): section 6 runs and SSIM; result into `rust/PERFORMANCE.md` and the plan table.
 
 ## 10. Where the code differs from this design
 

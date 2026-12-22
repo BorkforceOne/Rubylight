@@ -313,5 +313,5 @@ above forced it with `NIGHTJAR_PYROWAVE_LINK_MBPS`), and a raced present over Wi
 KMS lease or similar.
 
 The full records are in Rubylight's [PERFORMANCE.md](../rust/PERFORMANCE.md#october-24-beam-raced-pyrowave-gate-b10-step-4-opt-in-missed-its-default-on-gate)
-and the [3.0 plan](rubylight-3.0-plan.md) (B10), and in Nightjar's `docs/beam-racing.md`,
+and the [status table](status.md) (B10), and in Nightjar's `docs/beam-racing.md`,
 `docs/pyrowave-decode.md` and `docs/early-decode.md`.

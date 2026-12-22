@@ -3227,9 +3227,9 @@ No frame was lost and no reference was invalidated; the only keyframes were the 
 - **Track recovery keyframes by their matching AMF submission.** If the driver omits its output-type property, buffered startup and recovery outputs use their effective keyframe request. IDRs forced by rejected long-term-reference properties now reach submission tracking and acknowledgements too.
 - **Transition uploaded cursor textures before compute sampling.** New shapes now enter the shader-read state after upload. The native regression failed for both shapes before correction and passed afterward; HEVC/AV1 SDR/HDR checks with cursor changes produced zero Direct3D errors and independently decoded all 128 frames.
 
-See the [audit, verification and unresolved reset](../docs/stability-audit-2026-10-18.md). An additional reset on installed 2.5.5 used standard keyed-mutex capture and required a Windows restart. These corrections do not establish the cause of that reset or long-session stability.
+See the [audit, verification and unresolved reset](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/stability-audit-2026-10-18.md). An additional reset on installed 2.5.5 used standard keyed-mutex capture and required a Windows restart. These corrections do not establish the cause of that reset or long-session stability.
 
-The [PyroWave and D3D12 follow-up](../docs/pyrowave-d3d12-audit-2026-10-18.md) records the later corrections, compatibility tradeoffs and verification limits.
+The [PyroWave and D3D12 follow-up](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/pyrowave-d3d12-audit-2026-10-18.md) records the later corrections, compatibility tradeoffs and verification limits.
 
 ## New in 2.5.5
 
