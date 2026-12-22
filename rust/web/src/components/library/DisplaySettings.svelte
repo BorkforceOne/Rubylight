@@ -3,6 +3,7 @@
   import Toggle from '../Toggle.svelte';
   import DisplayLayoutPreview from '../settings/DisplayLayoutPreview.svelte';
   import ChoiceField, { type Choice } from './ChoiceField.svelte';
+  import MonitorField from './MonitorField.svelte';
   import NumberField from './NumberField.svelte';
   import { ALWAYS, type AppDraft, type FlagKey } from './draft.svelte';
 
@@ -164,20 +165,7 @@
         <DisplayLayoutPreview value={draft.text('virtual-display-layout').trim()} />
       </div>
     {/if}
-    <Field
-      label="Physical display"
-      id="{uid}-output"
-      hint="Windows’ name of the monitor to stream, such as \\.\DISPLAY1. Leave empty to use the device or host setting."
-    >
-      <input
-        id="{uid}-output"
-        class="input mono"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="Use the host setting"
-        bind:value={() => draft.text('display-output'), (value) => draft.setText('display-output', value)}
-      />
-    </Field>
+    <MonitorField {draft} />
     <ChoiceField
       {draft}
       key="dd-configuration-option"

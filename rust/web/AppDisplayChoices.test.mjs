@@ -6,6 +6,7 @@ const server = await createTestServer();
 const { AppDraft, ALWAYS } = await server.ssrLoadModule('/src/components/library/draft.svelte.ts');
 const { default: DisplaySettings } = await server.ssrLoadModule('/src/components/library/DisplaySettings.svelte');
 const { default: VideoSettings } = await server.ssrLoadModule('/src/components/library/VideoSettings.svelte');
+const sessionModule = await server.ssrLoadModule('/src/lib/session.svelte.ts');
 const { render } = await server.ssrLoadModule('svelte/server');
 const app = extra => ({ name: 'Game', cmd: 'game.exe', 'working-dir': '', 'prep-cmd': [], uuid: 'a', ...extra });
 const display = draft => render(DisplaySettings, { props: { draft } }).body;
@@ -49,6 +50,39 @@ test('the editor shows one virtual display choice and no separate switch', () =>
   const kept = display(new AppDraft(app({ 'virtual-display': true, 'virtual-display-mode': 'shared' })));
   assert.match(kept, /<option value="always:shared"[^>]*selected[^>]*>Always, one shared by all devices/);
   assert.doesNotMatch(display(new AppDraft(app({}))), /value="always:/);
+});
+
+test('the physical display is chosen from this PC\'s monitors, and a name can still be typed', () => {
+  const { session } = sessionModule;
+  const before = session.metadata;
+  const field = (output) => display(new AppDraft(app(output ? { 'display-output': output } : {})));
+  try {
+    session.metadata = { capture_status: { error: null, displays: [
+      { display_name: '\\\\.\\DISPLAY1', device_id: '{one}', friendly_name: 'Desk', primary: true },
+      { display_name: '\\\\.\\DISPLAY2', device_id: '{two}', friendly_name: 'Television', primary: false },
+    ] } };
+    const none = field('');
+    assert.match(none, /Desk · primary<\/option>/);
+    assert.match(none, /Television<\/option>/);
+    assert.doesNotMatch(none, /Monitor name/);
+    // A saved monitor is found by its name or its device id, and keeps its spelling.
+    for (const value of ['\\\\.\\display2', '{TWO}']) {
+      const html = field(value);
+      assert.match(html, /selected[^>]*>Television/);
+      assert.ok(html.includes(`value="${value}"`));
+      assert.doesNotMatch(html, /Monitor name/);
+    }
+    // One that is not connected stays, in the text field.
+    const gone = field('\\\\.\\DISPLAY9');
+    assert.match(gone, /selected[^>]*>Another monitor/);
+    assert.match(gone, /Monitor name/);
+    assert.ok(gone.includes('value="\\\\.\\DISPLAY9"'));
+    // Without a list typing is still possible.
+    session.metadata = null;
+    assert.match(field(''), /Another monitor/);
+  } finally {
+    session.metadata = before;
+  }
 });
 
 test('display switches say when another choice takes their place', () => {
