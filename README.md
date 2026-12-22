@@ -123,7 +123,7 @@ Move the mouse or touch a key and Nightjar Desktop immediately pauses the agent,
   <sub><b>DEMO</b> · Nightjar Desktop zero-blur HUD (active teal vs. immediate amber human override)</sub>
 </p>
 
-- **Off by default, explicit approval.** Enable in `Settings → Advanced → MCP computer use`. Every session requires local **Approve** / **Deny** confirmation before input is accepted, with 1-click JSON config and `rubylight-mcp --doctor` built right into the setup card.
+- **Off by default, explicit approval.** Enable in **All settings → Advanced → MCP computer use → Allow MCP Computer Use**. Every session requires local **Approve** / **Deny** confirmation before input is accepted, with 1-click JSON config and `rubylight-mcp --doctor` built right into the setup card.
 - **Human always wins.** Moving the pointer or pressing a key immediately pauses the agent (default `5000 ms` cooldown) and releases all held keys and buttons. Hit **`Ctrl+Alt+Esc`** globally — or **Take over** from the Web Console, Nightjar Desktop, or Nightjar Android — to trigger the panic kill switch (cleared only from local UI).
 - **Isolated, rate-limited, and redacted.** Defaults to `10 actions/s`, runs on an isolated **Spectator virtual display** so your primary monitor stays untouched, and redacts clipboard payloads (`<redacted N bytes>`) in the bounded audit feed.
 - **Standalone binary, zero host bloat.** `rubylight-mcp` keeps `rmcp` completely out of the host and Nightjar binaries. Default stdio serves 9 `computer-use` tools; pass **`--dev`** during isolated QA to add 8 diagnostic tools (`dev_process`, `dev_telemetry`, `dev_logs`, `dev_config`, `dev_fault_inject`, `dev_watchdogs`, `dev_wait_for_state`, `dev_assert_frame`).
