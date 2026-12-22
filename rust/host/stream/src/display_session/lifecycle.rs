@@ -690,25 +690,6 @@ impl Ready {
         Some(publish(output, changed))
     }
 
-    /// Sets or clears the live monitor override only while this `Ready` still holds the
-    /// exact `expected_generation` ownership token and `still_active()` holds under the
-    /// membership lock. Serializes on the shared display target's transaction lock so it
-    /// cannot interleave with an in-flight [`Self::commit_monitor_override_if_owned`] call.
-    pub fn set_monitor_override_if_owned(
-        &self,
-        expected_generation: u64,
-        display: Option<String>,
-        still_active: impl FnOnce() -> bool,
-    ) -> Option<bool> {
-        let mut still_active = Some(still_active);
-        self.commit_monitor_override_if_owned(
-            expected_generation,
-            display,
-            || still_active.take().is_none_or(|f| f()),
-            |_, changed| changed,
-        )
-    }
-
     /// Serializes a full live monitor switch transaction for `s` targeting `selected`:
     /// validates ownership, updates the shared [`MonitorOverride`], reads the resolved
     /// [`Self::output`], and publishes the new target to `s` and all bound followers before
