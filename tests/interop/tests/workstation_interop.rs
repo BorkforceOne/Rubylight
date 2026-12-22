@@ -2440,12 +2440,18 @@ async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Resu
     let mut session = OneWindow::new().await?;
     session.window_goes_away().await;
     let child = session.work.child.clone();
+    let splash = child.opened.load(Ordering::SeqCst);
     let opens = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         child.show_only(&[42]);
     });
     session.windows.renew(3).unwrap();
     opens.join().unwrap();
+    let opened = session.work.child.opened.load(Ordering::SeqCst);
+    assert!(
+        opened > splash,
+        "the main window is opened, not the splash window kept"
+    );
     session.windows.show_pictures().await;
     session.everything_else_goes_on().await;
     Ok(())
