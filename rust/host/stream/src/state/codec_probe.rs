@@ -482,7 +482,7 @@ impl Host {
         config: &Config,
         yield_to_streams: bool,
     ) -> Result<Option<ProbePass>> {
-        self.refresh_vdisplay_hardware_cursor();
+        self.refresh_vdisplay_capabilities();
         let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
         let busy = || yield_to_streams && !self.sessions.lock().unwrap().idle();
         // Until this pass publishes its result, keep advertising what the

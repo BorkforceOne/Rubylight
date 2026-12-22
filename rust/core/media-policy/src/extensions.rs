@@ -14,7 +14,8 @@ use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
     frame_warp_v2, gamepad_override, hdr, hdr_calibration, input_repeat, keyboard_layout,
     launch_curtain, motion_cover, party_audio, pen, pipeline_rates, quick_suspend, rate_change,
-    session_cipher, stream_dvr, text_input, transport_feedback, usb, video_packet, wifi_keepawake,
+    screen_change, session_cipher, stream_dvr, text_input, transport_feedback, usb, video_packet,
+    wifi_keepawake,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -178,6 +179,13 @@ pub struct Offered {
     /// `WifiKeepAwakeVersion` and `a=x-rl-video.wifiKeepAwake:1`: opt-in idle-gap keep-awake
     /// datagrams on the video UDP socket to prevent aggressive Wi-Fi radio sleep batching.
     pub wifi_keepawake: bool,
+    /// `ScreenChangeVersion`: the virtual display driver makes a display with a second size, so a
+    /// foldable's display can follow its screens. A serverinfo element only; the message
+    /// (0x555E) is [`Offered::screen_change_stream`].
+    pub screen_change: bool,
+    /// Screen changes (0x555E), in the DESCRIBE of a stream whose launch named both screens
+    /// (`rlScreenChange=1`, `rlOtherScreen`) and got a display of its own that lists them.
+    pub screen_change_stream: bool,
 }
 
 impl Offered {
@@ -223,6 +231,8 @@ impl Offered {
         hdr_calibration: false,
         gamepad_override: false,
         wifi_keepawake: false,
+        screen_change: false,
+        screen_change_stream: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -392,6 +402,12 @@ impl Offered {
                 wifi_keepawake::SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.screen_change {
+            fields.push((
+                screen_change::SERVERINFO_FIELD,
+                screen_change::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         fields
     }
 
@@ -519,6 +535,10 @@ impl Offered {
             (
                 self.input_repeat_stream,
                 input_repeat::INPUT_REPEAT_MESSAGE_TYPE,
+            ),
+            (
+                self.screen_change_stream,
+                screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
             ),
         ]
         .into_iter()

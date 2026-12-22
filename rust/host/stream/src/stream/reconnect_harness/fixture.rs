@@ -94,6 +94,8 @@ pub struct Fixture {
     pub record_inputs: AtomicBool,
     /// Inputs that passed host filtering during fixture sessions (`record_inputs = true`).
     pub forwarded_inputs: Mutex<Vec<butterpollo_input_policy::input::Input>>,
+    /// The stream's display lists both screens of a foldable and follows them.
+    pub foldable: Mutex<Option<Arc<super::Foldable>>>,
 }
 
 pub struct Slot(Arc<AtomicUsize>);
@@ -417,7 +419,17 @@ impl Fixture {
                 *out = initial;
             }
         }
+        let foldable = self
+            .foldable
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|_| crate::display_session::launch_offers_screens(h, &s.launch, &config));
+        let _screens = foldable.as_ref().map(|display| display.follow(s));
         while !h.stop.load(Ordering::Acquire) && !s.stopping() {
+            if let Some(display) = &foldable {
+                display.feed(s);
+            }
             if self.session_panics.load(Ordering::Acquire) {
                 let _sessions = self
                     .panic_holding_sessions

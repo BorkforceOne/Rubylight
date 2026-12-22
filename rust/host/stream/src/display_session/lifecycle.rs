@@ -627,7 +627,7 @@ impl Ready {
 
     /// The two screens `launch` names, when this display can change between them and shows the
     /// first one now.
-    pub fn screens_for(&self, launch: &Launch) -> Option<[(u32, u32); 2]> {
+    pub(super) fn screens_for(&self, launch: &Launch) -> Option<[(u32, u32); 2]> {
         let listed = self.screens.screens()?;
         let (width, height, ..) = self.held_mode();
         let named = butterpollo_media_policy::screen_change::launch_screens(

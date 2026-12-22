@@ -47,6 +47,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         party_audio_stream: party_audio_stream(launch),
         motion_cover_stream: motion_cover_stream(launch),
         input_repeat_stream: input_repeat_stream(launch),
+        screen_change_stream: crate::display_session::launch_offers_screens(h, launch, config),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
         hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::max_for_channels(
             channels,
@@ -194,6 +195,10 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         hdr_calibration: true,
         gamepad_override: true,
         wifi_keepawake: true,
+        screen_change: h
+            .vdisplay_second_size
+            .load(std::sync::atomic::Ordering::Acquire),
+        screen_change_stream: false,
     }
 }
 

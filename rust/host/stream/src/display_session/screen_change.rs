@@ -18,6 +18,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+mod admission;
+pub(super) use admission::admitted;
+pub use admission::{launch_offers_screens, offered_screens};
+
 /// How often the display's lease is renewed while a change waits. The driver takes a display
 /// away after ten seconds without a word from the host.
 const RENEW: Duration = Duration::from_secs(1);

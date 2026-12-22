@@ -48,6 +48,7 @@ pub use policy::{LEARNED_OVER, RESUMES_GAME, SET_BY_USER, client_display};
 #[cfg(test)]
 pub(crate) use policy::{browser_keeps_monitors, virtual_display_layout};
 pub(crate) use screen_change::ScreenSlot;
+pub use screen_change::{launch_offers_screens, offered_screens};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::DISPLAYS_SETTLING;
 use turn::Follow;
