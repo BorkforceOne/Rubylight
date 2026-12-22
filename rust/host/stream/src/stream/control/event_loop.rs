@@ -1178,7 +1178,13 @@ mod direct_input_tests {
             if asked {
                 launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
             }
-            let session = Session::new(launch, Default::default());
+            // The first control encryption, whose nonce names no direction, so the host's own
+            // ciphers open what the host sealed.
+            let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+                encryption: 0,
+                ..Default::default()
+            };
+            let session = Session::new(launch, negotiated);
             let mut p = ControlPeer::new(
                 &fixture.host,
                 &session.launch,
