@@ -8,6 +8,7 @@
   import AppCover from './AppCover.svelte';
   import { api, type App, type SessionStatus } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
+  import { returnFocus } from '../../lib/design/keys';
   import { link } from '../../lib/router.svelte';
   import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import {
@@ -116,6 +117,13 @@
     if (missingIds && apps.length > 1 && !selecting) return 'The order is fixed until Rubylight restarts.';
     return '';
   });
+
+  /** Where the keyboard goes on when the pressed button leaves with what it did. */
+  let library = $state<HTMLElement>();
+  const find = (selector: string) => library?.querySelector<HTMLElement>(selector);
+  /** On a touch screen the field would only call up the keyboard over the games. */
+  const afterClear = () =>
+    matchMedia('(pointer: coarse)').matches ? find('.summary-row .button') : find('.search input');
 
   function clearFilters() {
     query = '';
@@ -255,7 +263,7 @@
   }
 </script>
 
-<div class="library">
+<div class="library" bind:this={library}>
   <div class="toolbar">
     <div class="search"><SearchField label="Search games by name" placeholder="Search by name" bind:value={query} /></div>
     <div class="filters">
@@ -278,7 +286,7 @@
   </div>
 
   {#if selecting}
-    <div class="selectbar" role="group" aria-label="Selected games">
+    <div class="selectbar" role="group" aria-label="Selected games" use:returnFocus={() => find('.summary-row .button')}>
       <span class="picked-count" role="status">{chosen.length} selected</span>
       <Button size="sm" variant="ghost" onclick={() => selection.add(shown)}>Select all</Button>
       <Button size="sm" variant="ghost" disabled={chosen.length === 0} onclick={() => selection.clear()}>Select none</Button>
@@ -322,10 +330,10 @@
       {#if hint}<span class="dot" aria-hidden="true">·</span> <span>{hint}</span>{/if}
     </p>
     {#if hasActiveView && !selecting && shown.length > 0}
-      <button type="button" class="text-action clear-link" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="text-action clear-link" use:returnFocus={afterClear} onclick={clearFilters}>Clear filters</button>
     {/if}
     {#if !selecting}
-      <span class="push">
+      <span class="push" use:returnFocus={() => find('.selectbar .button')}>
         <div class="view-switch" role="group" aria-label="Library layout">
           <button
             type="button"
@@ -356,7 +364,7 @@
   </div>
 
   {#if shown.length === 0}
-    <div class="empty-match">
+    <div class="empty-match" use:returnFocus={afterClear}>
       <p class="none">
         {#if query.trim() && filterPhrase}
           No {filterPhrase} games match “{query.trim()}”.

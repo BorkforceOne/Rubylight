@@ -8,6 +8,7 @@
   import SearchField from '../components/SearchField.svelte';
   import AppCover from '../components/library/AppCover.svelte';
   import { api, type DiscoveredGame, type LibraryDiscovery, type LibraryImportResult } from '../lib/api';
+  import { returnFocus } from '../lib/design/keys';
   import { link } from '../lib/router.svelte';
 
   let catalog = $state<LibraryDiscovery | null>(null);
@@ -68,6 +69,14 @@
     source = 'all';
   }
 
+  /** Where the keyboard goes on when the pressed button leaves with what it did. */
+  let page = $state<HTMLElement>();
+  let cleared = false;
+  /** On a touch screen the field would only call up the keyboard over the games. */
+  const searchField = () =>
+    page?.querySelector<HTMLElement>(matchMedia('(pointer: coarse)').matches ? '.games input:enabled' : '.search input');
+  const afterBar = () => (cleared ? searchField() : page?.querySelector<HTMLElement>('.result'));
+
   let alive = true;
   let scanSeq = 0;
 
@@ -103,6 +112,7 @@
   async function importGames() {
     if (!catalog || importing || scanning || !selected.length) return;
     importing = true;
+    cleared = false;
     error = '';
     results = [];
     try {
@@ -133,7 +143,7 @@
   });
 </script>
 
-<div class="page">
+<div class="page" bind:this={page}>
   <a class="back" href="/library" use:link><span class="back-icon"><Icon name="chevron" size={16} /></span>Games</a>
   <PageHeader title="Add games" subtitle="Pick from what is installed on this PC.">
     {#snippet actions()}
@@ -153,7 +163,7 @@
   {#if scanning}<p class="scanning muted" role="status"><span class="spinner" aria-hidden="true"></span>Looking for games installed on this PC…</p>{/if}
   {#if error}<p class="notice danger" role="alert">{error} Scan again to refresh the list.</p>{/if}
   {#if results.length}
-    <div class="notice result" role="status">
+    <div class="notice result" role="status" tabindex="-1">
       <div>
         <p>{added} {added === 1 ? 'game' : 'games'} added.{existing ? ' ' + existing + ' already in your library.' : ''}</p>
         {#each failures as result (key(result))}<p class="error">{catalog?.games.find((game) => key(game) === key(result))?.name ?? result.id}: {result.error}</p>{/each}
@@ -214,12 +224,12 @@
     {:else if hasFilters && matching.length}
       <EmptyState icon="check" title={matching.length === 1 ? `You already have ${matching[0]!.name}` : `You already have all ${matching.length} of these`}>
         <p>Games in your library are left out here.</p>
-        <Button onclick={() => (showAdded = true)}>Show {matching.length === 1 ? 'it' : 'them'}</Button>
+        <span use:returnFocus={() => page?.querySelector<HTMLElement>('.known')}><Button onclick={() => (showAdded = true)}>Show {matching.length === 1 ? 'it' : 'them'}</Button></span>
       </EmptyState>
     {:else if hasFilters}
       <EmptyState icon="search" title="No matching games">
         <p>Try another name or launcher.</p>
-        <Button onclick={clearFilters}>Clear filters</Button>
+        <span use:returnFocus={searchField}><Button onclick={clearFilters}>Clear filters</Button></span>
       </EmptyState>
     {:else if alreadyAdded}
       <EmptyState icon="check" title="Every installed game is in your library">
@@ -254,8 +264,8 @@
   {#if selected.length}
     <div class="import-bar" role="group" aria-label="Selected games">
       <p>{selected.length} selected{' '}<span class="muted">Names and covers can be changed later.</span></p>
-      <div class="row">
-        <Button variant="ghost" disabled={importing} onclick={() => (selected = [])}>Clear</Button>
+      <div class="row" use:returnFocus={afterBar}>
+        <Button variant="ghost" disabled={importing} onclick={() => { cleared = true; selected = []; }}>Clear</Button>
         <Button variant="primary" disabled={scanning || !catalog} busy={importing} onclick={importGames}>
           {importing ? 'Adding games…' : 'Add selected games'}
         </Button>
