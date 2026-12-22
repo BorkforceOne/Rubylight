@@ -73,26 +73,37 @@ fn gpu_streams_hdr10_codes_taken_for_srgb_like_a_labelled_capture() -> Result<()
     let compute = crate::compute::Compute::for_device(&gpu.device)?;
     let mut colours: Vec<[f32; 3]> = METHOD_B_PATCHES.iter().map(|(rgb, _)| *rgb).collect();
     colours.push([125.; 3]);
+    // The colours on the edge of BT.709, which the tone mapping's gamut limiting moves by several
+    // codes for the 0.06 of a PQ code FP16 rounds off: `color`'s test of an HDR10 capture leaves
+    // the same ones out. The HDR streams compare them.
+    let mut inside = colours.clone();
+    inside.remove(13);
+    inside.drain(9..=11);
     for white in [80., 200., 480., 1000.] {
-        let images = labelled_and_composed(&colours, 64, 64, white);
-        let (width, height) = (images[0].width, images[0].height);
-        let hdr = |width, height, hdr_format| butterpollo_media_policy::rtsp::Negotiated {
+        let hdr = |hdr_format| butterpollo_media_policy::rtsp::Negotiated {
             hdr: true,
             hdr_format,
-            ..stream(width, height)
+            ..stream(0, 0)
         };
         let mapped = butterpollo_media_policy::rtsp::Negotiated {
             sdr_10bit: true,
             csc_mode: 2,
             sdr_tone_map: true,
-            ..stream(width, height)
+            ..stream(0, 0)
         };
-        for (what, config) in [
-            ("HDR10", hdr(width, height, 0)),
-            ("HDR10 at half the size", hdr(width / 2, height / 2, 0)),
-            ("HLG", hdr(width, height, 2)),
-            ("SDR, tone mapped", mapped),
+        for (what, colours, shrink, config) in [
+            ("HDR10", &colours, 1, hdr(0)),
+            ("HDR10 at half the size", &colours, 2, hdr(0)),
+            ("HLG", &colours, 1, hdr(2)),
+            ("SDR, tone mapped", &inside, 1, mapped),
         ] {
+            let images = labelled_and_composed(colours, 64, 64, white);
+            let (width, height) = (images[0].width, images[0].height);
+            let config = butterpollo_media_policy::rtsp::Negotiated {
+                width: width / shrink,
+                height: height / shrink,
+                ..config
+            };
             let mut outputs = vec![];
             for image in &images {
                 let mut picture = GpuImage::upload_settled(&gpu, image)?;
