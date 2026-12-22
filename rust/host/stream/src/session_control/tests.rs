@@ -5,7 +5,10 @@ mod teardown_and_journal;
 use super::*;
 use crate::{
     display_session::tests::retained_display,
-    state::{Session, test_support::Fixture},
+    state::{
+        Session,
+        test_support::{Fixture, returns_while_locked},
+    },
 };
 use butterpollo_config::config::Config;
 use butterpollo_session::state::Client;
@@ -614,25 +617,22 @@ mod wedged_reap_tests {
             .insert("wedged-1".into(), stale_teardown);
 
         // Concurrent `/launch` or `/resume` holds `launch_transition` before inserting `pending`.
-        let transition = f.host.launch_transition.lock().unwrap();
-        let started = Instant::now();
-        f.host.session_tick();
-        assert!(
-            started.elapsed() < Duration::from_millis(500),
-            "session_tick must not block waiting on launch_transition or stop_app_if"
-        );
-        assert!(f.host.sessions.lock().unwrap().teardown.is_empty());
+        // `session_tick` must not wait for it, or for the `stop_app_if` behind it.
+        let id = returns_while_locked(&f.host.launch_transition, || {
+            f.host.session_tick();
+            assert!(f.host.sessions.lock().unwrap().teardown.is_empty());
 
-        // The launch resumes the same running app and registers its live pending launch.
-        let pending = f.launch(client, Role::Stream);
-        let id = pending.id.clone();
-        f.host
-            .sessions
-            .lock()
-            .unwrap()
-            .pending
-            .insert(id.clone(), pending);
-        drop(transition);
+            // The launch resumes the same running app and registers its live pending launch.
+            let pending = f.launch(client, Role::Stream);
+            let id = pending.id.clone();
+            f.host
+                .sessions
+                .lock()
+                .unwrap()
+                .pending
+                .insert(id.clone(), pending);
+            id
+        });
 
         // Give the reaper worker time to run once `launch_transition` is released;
         // verify it leaves the resumed app and its audio route intact.

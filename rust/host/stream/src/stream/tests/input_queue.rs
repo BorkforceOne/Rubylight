@@ -109,7 +109,7 @@ fn the_stream_thread_skips_its_game_look_while_another_thread_holds_the_app() {
         )
         .unwrap(),
     );
-    // Housekeeping holds the app for 400 ms, as on a PC busy loading a game.
+    // Housekeeping holds the app until the look is over, as on a PC busy loading a game.
     let (held, holding) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
     std::thread::scope(|scope| {
@@ -117,10 +117,10 @@ fn the_stream_thread_skips_its_game_look_while_another_thread_holds_the_app() {
         scope.spawn(move || {
             let _current = host.current_app.lock().unwrap();
             held.send(()).unwrap();
-            let _ = released.recv_timeout(Duration::from_millis(400));
+            let _ = released.recv_timeout(Duration::from_secs(30));
         });
         holding.recv().unwrap();
-        // A blocking look would wait the whole 400 ms and then report true.
+        // A blocking look would wait until the holder gives up and then report true.
         assert!(!observe_foreground_game(
             &f.host, "client", "game.exe", 4242
         ));
