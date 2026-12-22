@@ -12,6 +12,9 @@ const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
 const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
+const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
+const { render } = await server.ssrLoadModule('svelte/server');
+
 /** A data channel that keeps what was sent. */
 const channel = () => ({ readyState: 'open', bufferedAmount: 0, sent: [], send(data) { this.sent.push(JSON.parse(data)); }, close() {} });
 const key = (code, down) => ({ v: 1, type: 'key', code, down });
@@ -151,4 +154,9 @@ test('a rumble lasts until the host changes it, the pad goes or the stream ends'
   second.played.length = 0;
   pass(t, 2000);
   assert.deepEqual(second.played, []);
+});
+
+test('the Stream page offers full screen only where the browser has it', () => {
+  // An iPhone's browsers have none, as here: the button did nothing there.
+  assert.doesNotMatch(render(Stream).body, /Full screen/);
 });

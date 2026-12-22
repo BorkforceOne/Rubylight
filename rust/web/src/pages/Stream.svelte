@@ -89,6 +89,8 @@
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
   let canPointerLock = $state(false);
+  /** An iPhone's browsers have no full screen for a page. */
+  let canFullscreen = $state(false);
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
   const cursor = new CursorController(() => (cursorCss = cursor.css));
@@ -385,6 +387,7 @@
 
   onMount(() => {
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+    canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
     void check();
   });
   onDestroy(() => {
@@ -515,7 +518,9 @@
           {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
         </Button>
       {/if}
-      <Button size="sm" icon="monitor" disabled={phase !== 'streaming'} onclick={fullscreen}>Full screen</Button>
+      {#if canFullscreen}
+        <Button size="sm" icon="monitor" disabled={phase !== 'streaming'} onclick={fullscreen}>Full screen</Button>
+      {/if}
       <Button size="sm" variant="secondary" onclick={disconnect}>Disconnect</Button>
       <Button size="sm" variant="danger" icon="stop" busy={quitting} disabled={quitting} onclick={quit}>Quit app</Button>
     </div>
