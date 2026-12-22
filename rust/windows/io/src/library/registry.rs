@@ -21,7 +21,7 @@ pub(super) struct Installed {
     pub(super) uninstall: String,
 }
 
-pub(super) fn subkeys(root: HKEY, path: &str) -> Result<Vec<String>> {
+pub(crate) fn subkeys(root: HKEY, path: &str) -> Result<Vec<String>> {
     let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     let mut key = HKEY::default();
     // SAFETY: the path is terminated; key is an out-pointer. Every successfully

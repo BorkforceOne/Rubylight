@@ -219,6 +219,8 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
         ("POST", "/api/warnings/dismiss") => {
             let code = data.get("code").and_then(Value::as_str).unwrap_or_default();
             butterpollo_stream::host_warnings::dismiss(&h.directory, &h.warnings, code)?;
+            // The tray stops naming it.
+            h.wake_maintenance();
             json!({"status":true})
         }
         _ => return Err(anyhow::anyhow!("unknown API endpoint")),

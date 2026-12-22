@@ -1,0 +1,60 @@
+name: Nightjar Windows ARM64
+
+# Compiles and links Nightjar's desktop app for Windows on ARM with the release's toolchain and
+# libraries (client/.github/actions/windows-libraries). Compiling only: x86_64 has the tests and the
+# package (nightjar-windows.yml). Apart from it, and nothing waits for it, because ARM64 runners can
+# be scarce. No cache of its own: the repository's caches are at GitHub's size limit.
+on:
+  push:
+    branches: [main, 'wip/**']
+    paths: &paths
+      - 'client/protocol/**'
+      - 'client/app/build.gradle'
+      - 'client/.github/actions/windows-libraries/**'
+      - '.github/workflows/nightjar-windows-arm64.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: nightjar-windows-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # As in the release.
+  RUSTUP_TOOLCHAIN: '1.98.1-aarch64-pc-windows-gnullvm'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+defaults:
+  run:
+    shell: bash # -e -o pipefail
+
+jobs:
+  windows-arm64:
+    name: Compile
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./client/.github/actions/windows-libraries
+        with:
+          arch: arm64
+          folder: client/
+          pyrowave: 'false'
+          cache-msys2: 'false'
+      - name: Compile the app
+        run: |
+          tools=$(cygpath -u "$MSYS_ROOT")/clangarm64/bin
+          export PATH="$tools:$PATH"
+          export LIBCLANG_PATH="$MSYS_ROOT\clangarm64\bin"
+          export NIGHTJAR_FFMPEG_DIR="$GITHUB_WORKSPACE\ffprefix" NIGHTJAR_LIBDE265_DIR="$GITHUB_WORKSPACE\ffprefix"
+          cd client/protocol
+          cargo build -p nightjar-desktop --locked

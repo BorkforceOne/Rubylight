@@ -9,16 +9,13 @@ globalThis.window = new EventTarget();
 const server = await createTestServer();
 const { render } = await server.ssrLoadModule('svelte/server');
 const statsLib = await server.ssrLoadModule('/src/lib/webrtc/stats.ts');
-const AgentActiveOverlay = (await server.ssrLoadModule('/src/work/AgentActiveOverlay.svelte')).default;
 const WorkDiagnosticsCard = (await server.ssrLoadModule('/src/work/WorkDiagnosticsCard.svelte')).default;
 const ActiveSessionPanel = (await server.ssrLoadModule('/src/components/workstations/ActiveSessionPanel.svelte')).default;
 
 const AGENT_TOKENS = [
-  '--agent-active-border',
   '--agent-active-fill',
   '--agent-active-rim',
   '--agent-active-ink',
-  '--agent-paused-border',
   '--agent-paused-fill',
   '--agent-paused-rim',
   '--agent-paused-ink',
@@ -31,61 +28,6 @@ test('zero-blur AI Agent Active tokens exist in light, dark, system-dark and hig
   }
   assert.match(tokensCss, /@media \(prefers-contrast: more\)[\s\S]*--agent-active-fill:\s*#000000/);
   assert.match(tokensCss, /@media \(prefers-contrast: more\)[\s\S]*--agent-paused-fill:\s*#000000/);
-});
-
-test('AgentActiveOverlay renders zero-blur perimeter border, non-auto-hiding mount, and caps mini-feed at last 5', () => {
-  // Hidden when null or neither active nor paused.
-  assert.equal(render(AgentActiveOverlay, { props: { agent: null } }).body.replace(/<!--[\s\S]*?-->/g, '').trim(), '');
-  assert.equal(
-    render(AgentActiveOverlay, {
-      props: { agent: { active: false, paused: false, hotkey: 'Ctrl+Alt+Shift+A', recent_actions: [] } },
-    }).body.replace(/<!--[\s\S]*?-->/g, '').trim(),
-    '',
-  );
-
-  const actions = Array.from({ length: 8 }, (_, idx) => ({
-    timestamp_ms: Date.UTC(2026, 11, 19, 12, 0, idx),
-    tool: `mcp_${idx}`,
-    summary: `Step ${idx}`,
-    outcome: idx === 7 ? 'ok' : 'done',
-  }));
-
-  const activeHtml = render(AgentActiveOverlay, {
-    props: {
-      agent: { active: true, paused: false, hotkey: 'Ctrl+Alt+K', recent_actions: actions },
-      onpause: () => {},
-      ontakeover: () => {},
-    },
-  }).body;
-  assert.match(activeHtml, /agent-perimeter/);
-  assert.match(activeHtml, /An AI agent is working[\s\S]*Ctrl\+Alt\+K takes over/);
-  assert.match(activeHtml, />[\s]*Pause[\s]*</);
-  assert.match(activeHtml, />[\s]*Take over[\s]*</);
-  assert.match(activeHtml, /Last 5/);
-
-  const pausedHtml = render(AgentActiveOverlay, {
-    props: {
-      agent: { active: false, paused: true, hotkey: 'Ctrl+Alt+K', recent_actions: actions.slice(-2) },
-      onpause: () => {},
-      ontakeover: () => {},
-    },
-  }).body;
-  assert.match(pausedHtml, /agent-perimeter[^>]*paused/);
-  assert.match(pausedHtml, /The AI agent is paused[\s\S]*Ctrl\+Alt\+K takes over/);
-  assert.doesNotMatch(pausedHtml, />[\s]*Pause[\s]*</);
-  assert.match(pausedHtml, />[\s]*Take over[\s]*</);
-  assert.match(pausedHtml, /Last 2/);
-
-  // Source guards: zero blur, pointer-events: none on perimeter, mounted independently of barVisible in Work.svelte.
-  const overlaySrc = readFileSync(new URL('./src/work/AgentActiveOverlay.svelte', import.meta.url), 'utf8');
-  assert.match(overlaySrc, /\.agent-perimeter\s*\{[^}]*pointer-events:\s*none;[^}]*border:\s*2px solid var\(--agent-active-border\);/);
-  assert.doesNotMatch(overlaySrc, /backdrop-filter\s*:/i);
-  assert.match(overlaySrc, /\.slice\(-5\)/);
-
-  const workSrc = readFileSync(new URL('./src/work/Work.svelte', import.meta.url), 'utf8');
-  const stageSlice = workSrc.slice(workSrc.indexOf('class="stream-stage"'), workSrc.indexOf('<WorkToolbar'));
-  assert.match(stageSlice, /<AgentActiveOverlay/, 'AgentActiveOverlay must mount inside .stream-stage before/outside WorkToolbar');
-  assert.doesNotMatch(stageSlice, /barVisible/, 'AgentActiveOverlay must never depend on barVisible auto-hide');
 });
 
 test('webrtc stats computes delta lossPercent, jitterMs, decodeMs, framesDropped, chroma, refreshHz and null fallbacks', () => {

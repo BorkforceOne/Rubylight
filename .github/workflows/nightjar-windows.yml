@@ -1,0 +1,161 @@
+name: Nightjar Windows
+
+# Nightjar's desktop app on Windows, x86_64: Clippy and tests, and the package and installer as the
+# release makes them (client/.github/actions/windows-libraries and windows-package), unsigned.
+# nightjar-windows-arm64.yml compiles the ARM64 app apart, so nothing here waits for its runner.
+on:
+  push:
+    # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
+    branches: [main, 'wip/**']
+    paths: &paths
+      - 'client/protocol/**'
+      - 'client/scripts/build-pyrowave-sdk.ps1'
+      - 'client/app/build.gradle'
+      - 'client/app/src/main/assets/pyrowave_notices.txt'
+      - 'client/app/src/main/assets/NOTICE-FSR1.txt'
+      - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
+      - 'client/app/src/main/assets/bench/**'
+      - 'client/app/src/main/assets/packed444/**'
+      - 'client/app/src/main/jni/pyrowave-renderer/patches/**'
+      - 'client/app/src/main/java/com/limelight/binding/video/FrameLatencyStats.java'
+      - 'client/app/src/main/res/values*/strings.xml'
+      - 'client/app/src/main/res/values*/strings_stream_menu.xml'
+      - 'client/app/src/main/res/values*/strings_stream_hotkeys.xml'
+      - 'client/app/src/main/res/values/settings_tiers.xml'
+      - 'client/app/src/main/res/values/arrays.xml'
+      - 'client/app/src/main/res/values/quick_suspend.xml'
+      - 'client/app/src/main/res/values/stream_menu_buttons.xml'
+      - 'client/app/src/main/res/values/launch_curtain.xml'
+      - 'client/app/src/main/res/xml/preferences.xml'
+      - 'client/app/src/debug/assets/demo/art/**'
+      - 'client/app/src/debug/java/com/limelight/demo/DemoConsole.java'
+      - 'client/app/src/test/resources/protocol/**'
+      - '.config/nextest.toml'
+      - 'client/.github/actions/windows-libraries/**'
+      - 'client/.github/actions/windows-package/**'
+      - 'client/.github/workflows/release.yml'
+      - '.github/workflows/nightjar-windows.yml'
+  # Same paths as push, so a pull request is gated before it lands.
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+# A newer push to the same branch supersedes any in-flight run.
+concurrency:
+  group: nightjar-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # Only to see whether a compiled-dependency cache exists.
+  actions: read
+
+env:
+  # The compiled-dependency caches' name, fixed as in nightjar-android.yml. Change it to start over.
+  DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
+  # As in the release.
+  RUSTUP_TOOLCHAIN: '1.98.1-x86_64-pc-windows-gnu'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+defaults:
+  run:
+    shell: bash # -e -o pipefail
+
+jobs:
+  windows-checks:
+    name: Clippy and tests
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      # The patches are compared byte for byte, and the runner's Git defaults to autocrlf=true.
+      - &lf
+        name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./client/.github/actions/windows-libraries
+        with:
+          arch: x86_64
+          folder: client/
+          pyrowave: 'false'
+      - name: Libraries for the build and the tests
+        run: |
+          printf '%s=%s\n' NIGHTJAR_FFMPEG_DIR "$GITHUB_WORKSPACE\ffprefix" \
+            NIGHTJAR_LIBDE265_DIR "$GITHUB_WORKSPACE\ffprefix" LIBCLANG_PATH "$MSYS_ROOT\ucrt64\bin" >> "$GITHUB_ENV"
+          # The tests load SDL3, Opus and FFmpeg from here. The last line comes first on PATH.
+          printf '%s\n' "$MSYS_ROOT\ucrt64\bin" "$GITHUB_WORKSPACE\ffprefix\bin" >> "$GITHUB_PATH"
+      # Only main keeps the compiled dependencies up to date. A branch saves them once, while there
+      # are none at all: every run would otherwise compile them all until the job reaches main.
+      - &dependency-cache
+        name: Look for compiled dependencies
+        id: dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          save=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&key=v0-rust-$DEPENDENCY_CACHE-$GITHUB_JOB-" \
+              --jq '[.actions_caches[] | select(.ref == "refs/heads/main" or .ref == env.GITHUB_REF)] | length') || found=unknown
+            if [ "$GITHUB_REF" = refs/heads/main ] || [ "$found" = 0 ]; then save=true; fi
+            echo "$found compiled-dependency caches for this branch, save: $save"
+          fi
+          echo "save=$save" >> "$GITHUB_OUTPUT"
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'client/protocol -> target'
+          key: ${{ env.DEPENDENCY_CACHE }}
+          save-if: ${{ steps.dependencies.outputs.save }}
+      - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
+      - name: Clippy for the pinned toolchain
+        run: rustup component add clippy
+      # Every crate with code of its own for Windows. The other crates' code is linted on Linux.
+      - name: Lint the Windows app
+        run: |
+          cd client/protocol
+          cargo clippy -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-core -p rubylight-traverse --all-targets --keep-going --locked -- -D warnings
+      # The interface's own tests run on Linux. Also after a Clippy finding: one run shows both.
+      - name: Test the Windows app
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          cd client/protocol
+          tests() {
+            cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-media -p nightjar-desktop-usb --locked "$@"
+          }
+          tests --no-run || echo "::notice::the tests do not build"
+          # rust-cache reads this at the end of the job: a failed test may keep the compiled
+          # dependencies, while a run cancelled before this point saves nothing.
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+          tests
+  windows-package:
+    name: Package and installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # Validation only, and the same code. The release links with thin LTO and a single codegen unit.
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - *lf
+      - *checkout
+      - uses: ./client/.github/actions/windows-libraries
+        with:
+          arch: x86_64
+          folder: client/
+      - *dependency-cache
+      - *rust-cache
+      # The app reports Android's versionName, and the installer check compares it.
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -n 's/^ *versionName "\(.*\)"$/\1/p' client/app/build.gradle)
+          [ -n "$version" ] || { echo "::error::client/app/build.gradle has no versionName"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./client/.github/actions/windows-package
+        with:
+          arch: x86_64
+          version: ${{ steps.version.outputs.version }}

@@ -167,10 +167,10 @@
         </div>
         <div class="acts">
           <Button size="sm" disabled={locked} busy={busyAction === `remove_viewer:${viewer.id}`} onclick={() => void onremoveviewer(viewer)}>
-            Remove
+            Remove<span class="visually-hidden">{` ${viewer.name}`}</span>
           </Button>
           <Button size="sm" variant="danger" disabled={locked} busy={busyAction === `revoke_viewer:${viewer.id}`} onclick={() => (pendingRevokeViewer = viewer)}>
-            Revoke
+            Revoke<span class="visually-hidden">{` ${viewer.name}`}</span>
           </Button>
         </div>
       </li>

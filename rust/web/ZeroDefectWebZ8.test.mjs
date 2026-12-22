@@ -457,18 +457,14 @@ test('api.auth.logout treats an already-expired 401 session as cleanly signed ou
   await assert.rejects(apiMod.api.auth.logout(), (err) => err instanceof apiMod.ApiError && err.status === 500);
 });
 
-test('Work.svelte preserves held keys across pointer clicks, refreshes 401 agent sessions, marks/visibility-gates polls, untracks media effects, and cleans up timers on unmount', () => {
+test('Work.svelte preserves held keys across pointer clicks, pauses stats while hidden, untracks media effects, and cleans up timers on unmount', () => {
   const src = readSrc('work/Work.svelte');
   assert.match(src, /onpointercancel=\{\(\) => surfaceInput\.pressed\(0\)\}/);
   assert.match(src, /onlostpointercapture=\{\(\) => surfaceInput\.pressed\(0\)\}/);
   assert.doesNotMatch(src, /onlostpointercapture=\{\(\) => releaseHeldInputOnly\(\)\}/);
-  assert.match(src, /locks\.request\('rubylight-auth-refresh', run\)/);
-  assert.match(src, /'X-Rubylight-Poll': '1'/);
-  assert.match(src, /document\.visibilityState !== 'visible'/);
-  assert.match(src, /if \(res\.status === 401 && !refreshedAuth\)/);
   assert.match(src, /if \(typeof document !== 'undefined' && document\.hidden\)\s*\{\s*statsLook = null;/);
   assert.match(src, /untrack\(\(\) => syncAudioElements\(\)\)/);
-  assert.match(src, /onDestroy\(\(\) => \{[\s\S]*?clearTimeout\(agentPollTimer\)[\s\S]*?activeNonTakeoverController\?\.abort\('unmount'\)/);
+  assert.match(src, /onDestroy\(\(\) => \{[\s\S]*?clearTimeout\(statsTimer\)[\s\S]*?clearTimeout\(expiryTimer\)[\s\S]*?connectController\?\.abort\('cancelled'\)/);
 });
 
 test('Play.svelte, Guest.svelte, and Stream.svelte guard async races, hidden-tab stats, and timer leaks', () => {

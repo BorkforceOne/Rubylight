@@ -81,7 +81,15 @@ pub(super) fn keep_setup(setup: &mut Vec<Event>, event: &Event) {
 /// leaves or freshly reconnects while the driver handle is closed during #138
 /// recovery. `steam_fallbacks` stays carried so the reopened pads clear any
 /// active warning on the next controller state.
+/// Keeps a battery reported meanwhile, which clients send once, for the pads opened next.
 pub(super) fn prune_recovery_memory(losses: &mut Losses, event: &Event) {
+    if let Event::Battery { id, state, percent } = event
+        && *id < 16
+    {
+        let memory = losses.memory.get_or_insert_default();
+        memory.batteries.insert(u16::from(*id), (*state, *percent));
+        return;
+    }
     let Some(memory) = losses.memory.as_mut() else {
         return;
     };

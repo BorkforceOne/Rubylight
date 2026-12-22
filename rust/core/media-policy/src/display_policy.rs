@@ -502,7 +502,7 @@ pub fn display_request_rate(
     virtual_display: bool,
 ) -> Result<DisplayRequest> {
     use anyhow::Context;
-    use butterpollo_config::config::fallback;
+    use butterpollo_config::config::{fallback, unquote};
     if !virtual_display && config.get("dd_configuration_option", "verify_only") == "disabled" {
         return Ok(DisplayRequest {
             resolution: None,
@@ -531,11 +531,9 @@ pub fn display_request_rate(
         "disabled" => None,
         "auto" => Some((width, height)),
         "manual" => {
-            let (width, height) = config
-                .get("dd_manual_resolution", "")
-                .split_once('x')
-                .context("manual resolution must be WIDTHxHEIGHT")?;
-            Some((width.trim().parse()?, height.trim().parse()?))
+            // As the console and the API save it: `2560X1440` and quotes included.
+            let size = unquote(config.get("dd_manual_resolution", "").trim());
+            Some(parse_resolution(size).context("manual resolution must be WIDTHxHEIGHT")?)
         }
         _ => bail!("invalid display resolution policy"),
     };

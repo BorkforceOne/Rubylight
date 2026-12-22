@@ -78,7 +78,7 @@
               </div>
             </div>
             <Button size="sm" variant="danger" busy={revoking === session.id} disabled={revoking !== null} onclick={() => revoke(session)}>
-              Sign out
+              Sign out<span class="visually-hidden">{` ${label(session)}`}</span>
             </Button>
           </li>
         {/each}

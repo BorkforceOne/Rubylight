@@ -146,6 +146,34 @@ test('a search field and the floating bars keep an edge in forced colours, which
   assert.match(source('components/library/AppEditor.svelte'), /<footer class="bar"/);
 });
 
+test('the save bar is announced outside its buttons, and buttons repeated in a list name their row', async () => {
+  const [SaveBar, SessionsPanel] = await Promise.all([load('settings/SaveBar'), load('maintenance/SessionsPanel')]);
+  const none = () => {};
+  const bar = (props) => html(SaveBar, { pending: 0, invalid: 0, saving: false, saved: false, restarting: false,
+    onreview: none, ondiscard: none, onsave: none, onrestart: none, ondismiss: none, ...props });
+  const said = (body) => body.match(/^\s*<p class="visually-hidden[^"]*" role="status">([^<]*)<\/p>/)?.[1];
+  assert.equal(said(bar()), '', 'the region is there before there is anything to say');
+  assert.equal(said(bar({ pending: 2 })), 'This page has unsaved changes.');
+  assert.equal(said(bar({ saved: true })), 'Settings saved.');
+  assert.ok(buttons(bar({ pending: 2 })).every((button) => !button.includes('role="status"')), 'a button hides the roles inside it');
+
+  const browser = (id, device_label) => ({ id, device_label, current: id === 'a', username: 'alex', created_at: 1, expires_at: 9, last_seen: 1, remember_me: true, user_agent: '', remote_address: '' });
+  const rows = buttons(html(SessionsPanel, { sessions: [browser('a', 'Chrome on Windows'), browser('b', 'Safari on iPhone')], error: '', onchange: none }));
+  const names = rows.map((button) => button.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim());
+  assert.deepEqual(names, ['Sign out Chrome on Windows', 'Sign out Safari on iPhone']);
+});
+
+test('names keep whole words and their own capitals in every language', () => {
+  const app = source('App.svelte').match(/\n  \.dock \{\n    position: fixed;[^}]*\}\n  \.dock > :is\(a, button\) \{[^}]*\}/)[0];
+  assert.match(app, /repeat\(5, auto\)/, 'a tab is as wide as its name');
+  assert.match(app, /white-space: nowrap;/);
+  // German writes nouns with a capital, and other languages turn "Download" and its object around.
+  assert.doesNotMatch(source('components/tokens/TokenList.svelte'), /toLowerCase/);
+  assert.match(source('pages/Logs.svelte'), /<span class="long">Download support bundle<\/span><span class="short">Support bundle<\/span>/);
+  assert.match(source('work/WorkSegments.svelte'), /grid-auto-columns: minmax\(min-content, 1fr\);[\s\S]*overflow-wrap: normal;/);
+  assert.match(source('work/WorkToolbar.svelte'), /\.narrow \.state \{[^}]*white-space: normal;/);
+});
+
 test('a named hue colours a cover in place of the title’s own', () => {
   const draw = (hue) => covers.generateCoverSvg({ name: 'Portal 2', style: 'geometric', hue });
   assert.notEqual(draw('ruby'), draw('ocean'));

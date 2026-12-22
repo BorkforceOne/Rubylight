@@ -232,6 +232,34 @@ pub fn expected(engine: Engine, codec: Codec) -> Option<bool> {
     }
 }
 
+/// Whether the settings in force for a device or a game (`hevc_mode`, `av1_mode`) turn `codec`
+/// (0 H.264, 1 HEVC, 2 AV1, 3 PyroWave) off.
+pub fn turned_off(config: &butterpollo_config::config::Config, codec: u8) -> bool {
+    match codec {
+        1 => config.integer("hevc_mode", 0) == 1,
+        2 => config.integer("av1_mode", 0) == 1,
+        _ => false,
+    }
+}
+
+/// The modes among `codecs` (`ServerCodecModeSupport` bits) that `config` leaves on. The startup
+/// probe answers for the PC; a device's or a game's own Off takes a codec from its offer.
+pub fn allowed(codecs: u32, config: &butterpollo_config::config::Config) -> u32 {
+    Codec::ALL
+        .into_iter()
+        .chain(Codec::NATIVE_444)
+        .filter(|codec| turned_off(config, codec.id))
+        .fold(codecs, |left, codec| left & !codec.bit())
+}
+
+/// Why a stream that asks for a codec its device or game has turned off is refused.
+pub fn turned_off_reason(codec: u8) -> String {
+    let name = if codec == 2 { "AV1" } else { "HEVC" };
+    format!(
+        "{name} is turned off for this device or game in the PC's settings. Set the device's codec to Automatic, or turn {name} on again in the Rubylight console."
+    )
+}
+
 /// What the probe found for one codec.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {

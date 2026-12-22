@@ -46,6 +46,9 @@ fn bridge_registry() -> &'static RwLock<Vec<ActiveBridgeEntry>> {
 /// modules can read HUD snapshots and invoke safety controls without holding
 /// extra fields on [`Host`].
 pub fn install_bridge(host: &Arc<Host>, bridge: Arc<StreamMcpBridge>) {
+    if bridge.dispatcher.is_agent_control_enabled() {
+        COMPUTER_USE_SEEN.store(true, Ordering::Release);
+    }
     let mut reg = bridge_registry()
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -73,6 +76,72 @@ pub fn remove_bridge(host: &Arc<Host>) -> Option<Arc<StreamMcpBridge>> {
     reg.retain(|(weak, _)| weak.strong_count() > 0);
     let pos = reg.iter().position(|(weak, _)| weak.ptr_eq(&target))?;
     Some(reg.swap_remove(pos).1)
+}
+
+/// Set once computer use was on in this process. Until then a stream's input costs one
+/// atomic read in [`note_stream_input`].
+static COMPUTER_USE_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Tells the host's agent about `events` of a person at the other end of a stream, before
+/// they are injected. They take over from it like somebody at the PC does. Raw Input doesn't
+/// see them, because Windows names no device for what `SendInput` injects. Controllers don't
+/// count: they play along with whoever has the mouse.
+pub fn note_stream_input(host: &Arc<Host>, events: &[butterpollo_input_policy::input::Input]) {
+    if events.is_empty() || !COMPUTER_USE_SEEN.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(pressed) = events.iter().filter_map(presses).reduce(|a, b| a || b) else {
+        return;
+    };
+    let Some(bridge) = active_bridge(host) else {
+        return;
+    };
+    let _ = if pressed {
+        bridge.dispatcher.note_human_input(unix_time_ms())
+    } else {
+        bridge.dispatcher.note_human_motion(unix_time_ms())
+    };
+}
+
+/// Whether a stream's `event` presses something (`true`) or only moves, hovers or lets go
+/// (`false`). `None` for what isn't a person's keyboard, mouse, touch or pen.
+fn presses(event: &butterpollo_input_policy::input::Input) -> Option<bool> {
+    use butterpollo_input_policy::input::Input;
+    /// `LI_TOUCH_EVENT_DOWN`: a finger or pen comes down.
+    const DOWN: u8 = 1;
+    /// `LI_TOUCH_EVENT_BUTTON_ONLY`: a pen's buttons changed.
+    const BUTTON_ONLY: u8 = 5;
+    match event {
+        Input::Relative { x: 0, y: 0 } => None,
+        Input::Relative { .. } | Input::Absolute { .. } => Some(false),
+        Input::MouseButton { down, .. } | Input::Keyboard { down, .. } => Some(*down),
+        Input::Scroll { .. } | Input::Text(_) => Some(true),
+        Input::Touch { event, .. } => Some(*event == DOWN),
+        Input::Pen { event, buttons, .. } => {
+            Some(*event == DOWN || (*event == BUTTON_ONLY && *buttons != 0))
+        }
+        // Bit 0 of `buttons` is the click.
+        Input::Touchpad {
+            buttons,
+            contacts,
+            contacts_len,
+            ..
+        } => Some(
+            buttons & 1 != 0
+                || contacts
+                    .iter()
+                    .take(usize::from(*contacts_len))
+                    .any(|contact| contact.event == DOWN),
+        ),
+        Input::Controller { .. }
+        | Input::Arrival { .. }
+        | Input::ControllerTouch { .. }
+        | Input::Motion { .. }
+        | Input::Battery { .. }
+        | Input::Haptics(_)
+        | Input::SteamAttributes(_)
+        | Input::ControllerIdentity(_) => None,
+    }
 }
 
 /// Win32 `RegisterHotKey` modifier flags (portable numeric values so parsing is
@@ -189,6 +258,42 @@ pub const AGENT_SENDINPUT_EXTRA_INFO: usize = 0x524C_4D43;
 /// Win32 `RI_KEY_TERMSRV_SET_LED` / `RI_KEY_TERMSRV_SHADOW` bits (non-physical sync flags).
 const RAW_KEY_SYNTHETIC_FLAGS_MASK: u16 = 0x0008 | 0x0010;
 
+/// Releases of keys and buttons that Windows didn't take. While a UAC prompt or the lock
+/// screen is up, `SendInput` reaches nothing, and what the agent had pressed would stay
+/// pressed on the desktop underneath.
+#[cfg(any(windows, test))]
+struct UnsentReleases<T>(Mutex<Vec<T>>);
+
+#[cfg(any(windows, test))]
+impl<T: Copy> UnsentReleases<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+
+    /// Sends `releases` with `send`, which returns how many went out, and keeps the rest.
+    fn send(&self, releases: &[T], send: impl FnOnce(&[T]) -> u32) -> u32 {
+        let mut unsent = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sent = send(releases);
+        unsent.extend(releases.iter().skip(sent as usize));
+        sent
+    }
+
+    /// Tries again to send what was kept.
+    fn retry(&self, send: impl FnOnce(&[T]) -> u32) {
+        let mut unsent = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !unsent.is_empty() {
+            let sent = (send(&unsent) as usize).min(unsent.len());
+            unsent.drain(..sent);
+        }
+    }
+}
+
 /// Portable summary of a Win32 `WM_INPUT` raw-input packet used to decide
 /// whether real physical human input arrived and must preempt the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +310,10 @@ pub enum RawInputEvent {
         vkey: u16,
         flags: u16,
         extra_info: u32,
+    },
+    /// A touch screen or pen in use.
+    Digitizer {
+        local: bool,
     },
     Other,
 }
@@ -247,6 +356,23 @@ pub fn is_physical_human_raw_input(event: RawInputEvent) -> bool {
             }
             true
         }
+        RawInputEvent::Digitizer { local } => local,
+        RawInputEvent::Other => false,
+    }
+}
+
+/// Returns `true` iff `event` presses nothing: mouse movement, or the release of a key or
+/// button. The human who just clicked Approve still sends those.
+pub fn is_motion_or_release(event: RawInputEvent) -> bool {
+    /// `RI_MOUSE_BUTTON_1_UP` to `RI_MOUSE_BUTTON_5_UP`.
+    const BUTTONS_UP: u16 = 0x0002 | 0x0008 | 0x0020 | 0x0080 | 0x0200;
+    /// `RI_KEY_BREAK`.
+    const KEY_UP: u16 = 0x0001;
+    match event {
+        RawInputEvent::Mouse { button_flags, .. } => button_flags & !BUTTONS_UP == 0,
+        RawInputEvent::Keyboard { flags, .. } => flags & KEY_UP != 0,
+        // The report doesn't say, and a finger that tapped Approve still has to lift.
+        RawInputEvent::Digitizer { .. } => true,
         RawInputEvent::Other => false,
     }
 }
@@ -2835,6 +2961,8 @@ impl StreamMcpBridge {
                     };
                     let now = unix_time_ms();
                     let _ = live.dispatcher.sweep_watchdog(now);
+                    #[cfg(windows)]
+                    windows_input::retry_unsent_releases();
                     live.backend.mark_watchdog_sweep();
                     let cfg = live.dispatcher.config();
                     if cfg.enabled && live.server_running.load(Ordering::Acquire) {
@@ -2951,9 +3079,17 @@ impl StreamMcpBridge {
                             flags,
                             extra_info,
                         },
+                        RawInputPacket::Digitizer { is_local_device } => RawInputEvent::Digitizer {
+                            local: is_local_device,
+                        },
                     };
                     if is_physical_human_raw_input(event) {
-                        let _ = human_dispatcher.note_human_input(unix_time_ms());
+                        let now_ms = unix_time_ms();
+                        let _ = if is_motion_or_release(event) {
+                            human_dispatcher.note_human_motion(now_ms)
+                        } else {
+                            human_dispatcher.note_human_input(now_ms)
+                        };
                     }
                 },
                 move || {
@@ -3099,6 +3235,9 @@ impl StreamMcpBridge {
     pub fn update_config(&self, config: AgentGuardConfig) -> HeldRelease {
         let enabled = config.enabled;
         let panic_hotkey = config.panic_hotkey.clone();
+        if enabled {
+            COMPUTER_USE_SEEN.store(true, Ordering::Release);
+        }
         let held = self.dispatcher.update_config(config);
         if self.server_running.load(Ordering::Acquire) {
             self.sync_watchers(enabled, &panic_hotkey);
@@ -3943,6 +4082,7 @@ mod windows_input {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     #[allow(dead_code, reason = "Win32 INPUT union FFI layout")]
     union InputUnion {
         mi: MouseInput,
@@ -3951,6 +4091,7 @@ mod windows_input {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Input {
         r#type: u32,
         u: InputUnion,
@@ -4069,6 +4210,18 @@ mod windows_input {
         }
     }
 
+    static UNSENT_RELEASES: super::UnsentReleases<Input> = super::UnsentReleases::new();
+
+    /// Releases keys and buttons. What Windows doesn't take now goes out with a later
+    /// [`retry_unsent_releases`].
+    fn release_raw(inputs: &[Input]) -> u32 {
+        UNSENT_RELEASES.send(inputs, send_raw)
+    }
+
+    pub(super) fn retry_unsent_releases() {
+        UNSENT_RELEASES.retry(send_raw);
+    }
+
     fn send_all(inputs: &[Input], context: &str) -> Result<(), McpIpcError> {
         let expected = inputs.len() as u32;
         let sent = send_raw(inputs);
@@ -4097,7 +4250,7 @@ mod windows_input {
             if sent == 1 {
                 // Button down succeeded while up failed: release best-effort to avoid stuck button.
                 let up = [mouse_button_input(button, false)];
-                let _ = send_raw(&up);
+                let _ = release_raw(&up);
             }
             return Err(McpIpcError::new(
                 McpErrorCode::Internal,
@@ -4137,6 +4290,8 @@ mod windows_input {
         monitor: DesktopRect,
         mut pre_step_check: impl FnMut() -> Result<(), McpIpcError>,
     ) -> Result<(), McpIpcError> {
+        // An old release must not lift what this action presses.
+        retry_unsent_releases();
         let virtual_screen = virtual_screen_rect()?;
         let start = match (req.x, req.y) {
             (Some(x), Some(y)) => Some(map_logical_to_virtual_desktop(
@@ -4223,7 +4378,7 @@ mod windows_input {
                 if let Err(err) = pre_step_check() {
                     // Release pressed button immediately without moving cursor on preemption.
                     let up = [mouse_button_input(button, false)];
-                    let _ = send_raw(&up);
+                    let _ = release_raw(&up);
                     return Err(err);
                 }
                 let end_pair = [mouse_move_abs(ex, ey), mouse_button_input(button, false)];
@@ -4233,7 +4388,7 @@ mod windows_input {
                     let err = unsafe { GetLastError() };
                     // Always attempt to release the pressed button so drag never leaves it stuck.
                     let up = [mouse_button_input(button, false)];
-                    let _ = send_raw(&up);
+                    let _ = release_raw(&up);
                     return Err(McpIpcError::new(
                         McpErrorCode::Internal,
                         format!(
@@ -4309,7 +4464,7 @@ mod windows_input {
                         })
                         .collect();
                     if !cleanup.is_empty() {
-                        let _ = send_raw(&cleanup);
+                        let _ = release_raw(&cleanup);
                     }
                     return Err(McpIpcError::new(
                         McpErrorCode::Internal,
@@ -4324,6 +4479,7 @@ mod windows_input {
     }
 
     pub(super) fn send_hotkey(keys: &[String]) -> Result<(), McpIpcError> {
+        retry_unsent_releases();
         let vks = build_hotkey_vks(keys)?;
         let downs: Vec<Input> = vks.iter().map(|&vk| key_vk_input(vk, true)).collect();
         let sent_down = send_raw(&downs);
@@ -4336,7 +4492,7 @@ mod windows_input {
                 .map(|&vk| key_vk_input(vk, false))
                 .collect();
             if !rollback.is_empty() {
-                let _ = send_raw(&rollback);
+                let _ = release_raw(&rollback);
             }
             return Err(McpIpcError::new(
                 McpErrorCode::Internal,
@@ -4356,9 +4512,7 @@ mod windows_input {
         if sent_up < ups.len() as u32 {
             // SAFETY: `GetLastError` reads thread-local error state.
             let err = unsafe { GetLastError() };
-            for remaining in &ups[sent_up as usize..] {
-                let _ = send_raw(std::slice::from_ref(remaining));
-            }
+            let _ = release_raw(&ups[sent_up as usize..]);
             return Err(McpIpcError::new(
                 McpErrorCode::Internal,
                 format!(
@@ -4390,7 +4544,7 @@ mod windows_input {
             return (0, 0, unmapped_keys);
         }
         let expected = inputs.len() as u32;
-        let sent = send_raw(&inputs);
+        let sent = release_raw(&inputs);
         (sent, expected, unmapped_keys)
     }
 }
@@ -5277,6 +5431,143 @@ mod tests {
     use rubylight_native_api::mcp_ipc::{
         AgentControlAction, IPC_PROTOCOL_VERSION, McpIpcRequest, McpOp, McpProfile,
     };
+
+    #[test]
+    fn a_person_on_a_stream_takes_over_from_the_agent() {
+        use butterpollo_input_policy::input::{Contact, Input, MAX_CONTACTS};
+        let key = |down| Input::Keyboard {
+            key: 0x41,
+            modifiers: 0,
+            flags: 0,
+            down,
+        };
+        let pad = Input::Battery {
+            id: 0,
+            state: 1,
+            percent: 50,
+        };
+        for (events, state) in [
+            (vec![], AgentState::Active),
+            (vec![pad.clone()], AgentState::Active),
+            (vec![Input::Relative { x: 0, y: 0 }], AgentState::Active),
+            (
+                vec![Input::Relative { x: 4, y: 0 }],
+                AgentState::HumanPaused,
+            ),
+            (vec![pad, key(true)], AgentState::HumanPaused),
+            (vec![Input::Text("a".into())], AgentState::HumanPaused),
+        ] {
+            let f = Fixture::new();
+            let config = AgentGuardConfig {
+                enabled: true,
+                require_session_approval: false,
+                prefer_spectator_virtual_display: false,
+                ..AgentGuardConfig::default()
+            };
+            let bridge = Arc::new(StreamMcpBridge::new(Arc::clone(&f.host), config, false));
+            bridge
+                .backend
+                .physical_input_monitor
+                .set_test_state(true, true);
+            install_bridge(&f.host, Arc::clone(&bridge));
+            let asked = bridge.dispatcher().handle_request(
+                McpIpcRequest {
+                    id: 1,
+                    version: IPC_PROTOCOL_VERSION,
+                    profile: McpProfile::ComputerUse,
+                    op: McpOp::AgentControl {
+                        action: AgentControlAction::RequestControl,
+                        reason: None,
+                        limit: None,
+                    },
+                },
+                unix_time_ms(),
+            );
+            assert!(asked.ok, "{asked:?}");
+            note_stream_input(&f.host, &events);
+            assert_eq!(
+                bridge.hud_snapshot(unix_time_ms()).state,
+                state,
+                "{events:?}"
+            );
+            remove_bridge(&f.host);
+        }
+        // Right after an approval, movement and letting go are part of the click.
+        assert_eq!(presses(&key(false)), Some(false));
+        assert_eq!(presses(&key(true)), Some(true));
+        let touch = |event| Input::Touch {
+            event,
+            id: 0,
+            x: 0.5,
+            y: 0.5,
+            pressure: 0.0,
+            major: 0.0,
+            minor: 0.0,
+            rotation: 0,
+        };
+        let pen = |event, buttons| Input::Pen {
+            event,
+            tool: 1,
+            buttons,
+            x: 0.5,
+            y: 0.5,
+            pressure: 0.0,
+            rotation: 0,
+            tilt: 0,
+            roll: u16::MAX,
+        };
+        // The second contact is not part of the frame.
+        let touchpad = |event, buttons| {
+            let mut contacts = [Contact {
+                event: 1,
+                id: 0,
+                x: 0.5,
+                y: 0.5,
+            }; MAX_CONTACTS];
+            contacts[0].event = event;
+            Input::Touchpad {
+                frame: true,
+                buttons,
+                width_mm: 0,
+                height_mm: 0,
+                contacts,
+                contacts_len: 1,
+            }
+        };
+        // Hovering, lifting and moving.
+        for event in [0, 2, 3] {
+            assert_eq!(presses(&touch(event)), Some(false), "{event}");
+            assert_eq!(presses(&pen(event, 0)), Some(false), "{event}");
+            assert_eq!(presses(&touchpad(event, 0)), Some(false), "{event}");
+        }
+        for event in [
+            touch(1),
+            pen(1, 0),
+            pen(5, 1),
+            touchpad(1, 0),
+            touchpad(3, 1),
+        ] {
+            assert_eq!(presses(&event), Some(true), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn a_release_windows_did_not_take_is_sent_again() {
+        let unsent = UnsentReleases::new();
+        // Behind the lock screen nothing goes out, then everything does.
+        assert_eq!(unsent.send(&["left", "shift"], |_| 0), 0);
+        unsent.retry(|_| 0);
+        assert_eq!(unsent.send(&["right"], |_| 1), 1);
+        unsent.retry(|releases| {
+            assert_eq!(releases, ["left", "shift"]);
+            1
+        });
+        unsent.retry(|releases| {
+            assert_eq!(releases, ["shift"]);
+            1
+        });
+        unsent.retry(|_| panic!("nothing is left"));
+    }
 
     #[test]
     fn spectator_isolated_is_false_without_verified_isolated_lease_and_true_only_when_verified() {
@@ -6190,6 +6481,37 @@ mod tests {
             extra_info: 0,
         }));
         assert!(!is_physical_human_raw_input(RawInputEvent::Other));
+
+        let mouse = |button_flags| RawInputEvent::Mouse {
+            has_device: true,
+            button_flags,
+            last_x: 3,
+            last_y: 0,
+            extra_info: 0,
+        };
+        let key = |flags| RawInputEvent::Keyboard {
+            has_device: true,
+            vkey: 0x0D,
+            flags,
+            extra_info: 0,
+        };
+        let touch = |local| RawInputEvent::Digitizer { local };
+        assert!(is_physical_human_raw_input(touch(true)));
+        assert!(!is_physical_human_raw_input(touch(false)));
+        for event in [
+            mouse(0),
+            mouse(0x0002),
+            mouse(0x0200),
+            key(1),
+            key(3),
+            touch(true),
+        ] {
+            assert!(is_motion_or_release(event), "{event:?}");
+        }
+        // Left down, left up and right down in one packet, wheel, key down.
+        for event in [mouse(0x0001), mouse(0x0006), mouse(0x0400), key(0), key(2)] {
+            assert!(!is_motion_or_release(event), "{event:?}");
+        }
     }
 
     #[test]

@@ -75,6 +75,43 @@ pub fn launch_app(h: &Shared, launch: &Launch) -> Option<butterpollo_session::st
         })
 }
 
+/// The settings that decide how long a disconnected stream keeps its display.
+const AFTER_STREAM: [&str; 4] = [
+    butterpollo_config::config::DD_DISCONNECT_BEHAVIOR,
+    "dd_config_revert_delay",
+    "dd_paused_virtual_display_timeout_secs",
+    "dd_hold_layout_while_paused",
+];
+
+/// The [`AFTER_STREAM`] settings `launch`'s device, its app or the app's block for the device
+/// chose. The kept display takes them with it, since no stream is left to resolve them once
+/// they matter; what nobody chose still follows the host's settings as they are then.
+pub(crate) fn after_stream_overrides(
+    h: &Shared,
+    launch: &Launch,
+) -> std::collections::BTreeMap<String, String> {
+    let mut own = Config::default();
+    let app = launch_app(h, launch);
+    let resolved = device_layer(&mut own, &launch.client).and_then(|_| {
+        match app
+            .as_ref()
+            .and_then(|app| app.extra.get("config-overrides"))
+            .and_then(serde_json::Value::as_object)
+        {
+            Some(overrides) => apply_overrides(&mut own, overrides),
+            None => Ok(()),
+        }
+    });
+    if let Err(error) = resolved {
+        tracing::warn!(error = %format!("{error:#}"), client = %launch.client.name, "the device's or app's settings for a paused display could not be read; the host's apply");
+        return Default::default();
+    }
+    own.values
+        .into_iter()
+        .filter(|(key, _)| AFTER_STREAM.contains(&key.as_str()))
+        .collect()
+}
+
 /// Whether `launch`'s app starts through Steam ([`butterpollo_session::steam::launched_through_steam`]),
 /// for its controllers' [`butterpollo_input_policy::input_policy::Policy::steam_app`]. A Nucleus Co-op
 /// launch (a co-op entry or a background stream) never does, whatever its app: Nucleus Co-op
@@ -520,11 +557,12 @@ pub(super) fn apply_overrides(
     config.fold_layer(&mut layer);
     let overrides: serde_json::Map<String, serde_json::Value> = layer
         .iter()
-        .filter(|(_, v)| v.as_str() != Some(""))
-        // No preset of its own, like "": the layer below keeps its preset,
-        // where a null would remove it and fall back to Balanced.
+        // Nothing of its own, empty or null: the layer below keeps its value, where a null
+        // would remove it and fall back to the default. A null HDR request says Follow the
+        // device.
         .filter(|(k, v)| {
-            !(k.as_str() == butterpollo_media_policy::stream_preset::SETTING && v.is_null())
+            v.as_str() != Some("")
+                && !(v.is_null() && k.as_str() != butterpollo_config::config::HDR_REQUEST)
         })
         .filter(|(k, _)| !butterpollo_config::config::removed(k))
         .map(|(k, v)| (butterpollo_config::config::current_name(k).to_owned(), v))
@@ -543,7 +581,6 @@ pub(super) fn apply_overrides(
     // One at a time: an override the host cannot use (an imported frame
     // limit of -1) is skipped, as in the C++ host, instead of failing every
     // stream of the device or app, or the running stream when it is edited.
-    let inherited = config.clone();
     let mut overrides = overrides;
     overrides.retain(|key, value| {
         let single = serde_json::Map::from_iter([(key.clone(), value.clone())]);
@@ -561,18 +598,13 @@ pub(super) fn apply_overrides(
             }
         }
     });
-    // A device or app that sets an enhancement chose it (`nvidia_enhance::marker`);
-    // a null restores the inherited value.
-    for (key, value) in &overrides {
+    // A device or app that sets an enhancement chose it (`nvidia_enhance::marker`).
+    for key in overrides.keys() {
         if butterpollo_media_policy::nvidia_enhance::is_key(key) {
-            if value.is_null() {
-                butterpollo_media_policy::nvidia_enhance::choose(config, &inherited, key, None);
-            } else {
-                config.values.insert(
-                    butterpollo_media_policy::nvidia_enhance::marker(key),
-                    "true".into(),
-                );
-            }
+            config.values.insert(
+                butterpollo_media_policy::nvidia_enhance::marker(key),
+                "true".into(),
+            );
         }
     }
     Ok(())

@@ -107,6 +107,52 @@ fn a_file_that_is_no_program_is_an_error() {
     assert!(error.contains("not a Windows program"), "{error}");
 }
 
+/// Make `exe` state `size` bytes for the manifest it embeds, as a damaged
+/// file can.
+fn state_manifest_size(exe: &Path, size: u32) {
+    let name = crate::text::to_wide(&exe.to_string_lossy());
+    // SAFETY: `name` is NUL-terminated; the module is only measured, never
+    // read through, and freed once.
+    let (entry, stated) = unsafe {
+        // Mapped as the file is, not as a program: a place in it is the same
+        // place in the file. The low bits of its address are flags.
+        let module = LoadLibraryExW(PCWSTR(name.as_ptr()), None, LOAD_LIBRARY_AS_DATAFILE).unwrap();
+        let resource = FindResourceW(
+            Some(module),
+            PCWSTR(std::ptr::without_provenance(1)),
+            PCWSTR(std::ptr::without_provenance(24)),
+        );
+        assert!(!resource.is_invalid());
+        let entry = resource.0 as usize - (module.0 as usize & !0xFFFF);
+        let stated = SizeofResource(Some(module), resource);
+        FreeLibrary(module).unwrap();
+        (entry, stated)
+    };
+    // IMAGE_RESOURCE_DATA_ENTRY: where the data is, then its size.
+    let mut file = std::fs::read(exe).unwrap();
+    let field = &mut file[entry + 4..entry + 8];
+    assert_eq!(field, stated.to_le_bytes());
+    field.copy_from_slice(&size.to_le_bytes());
+    std::fs::write(exe, file).unwrap();
+}
+
+/// A game whose .exe says its manifest is longer than the file is an error
+/// that names it: read as stated, it ended the host and every stream.
+#[test]
+fn a_manifest_that_runs_past_its_file_is_an_error() {
+    let folder = tempfile::tempdir().unwrap();
+    for (size, says) in [
+        (EMBEDDED_LIMIT as u32, "does not hold all of it"),
+        (0x4000_0000, "which no manifest has"),
+    ] {
+        let damaged = program(folder.path(), "damaged.exe", Some("requireAdministrator"));
+        state_manifest_size(&damaged, size);
+        let error = format!("{:#}", manifest_need(&damaged).unwrap_err());
+        assert!(error.contains("damaged.exe's manifest"), "{error}");
+        assert!(error.contains(says), "{error}");
+    }
+}
+
 /// A Windows program's import tables are read from its file: where.exe
 /// reads no DirectInput, so a game like it keeps its raw input (#56).
 #[test]

@@ -1,0 +1,1 @@
+- **One app window that can't open no longer ends the Workstation session.** With several apps open, a window that closed or changed at the wrong moment could disconnect you. Now the other windows go on, and Rubylight tries that window again when the layout next changes.

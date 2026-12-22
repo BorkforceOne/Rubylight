@@ -1016,6 +1016,8 @@ mod ended_window {
         CheckingInput,
         BeforeInput,
         AfterInput,
+        RefusingInput,
+        ClosingInput,
     }
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Release {
@@ -1027,18 +1029,27 @@ mod ended_window {
     #[derive(Clone)]
     struct Window {
         gone: Arc<AtomicBool>,
-        input_ends_it: bool,
+        /// Where the window ends by itself, after the worker's first check of a request.
+        ends: Option<Found>,
         release: Release,
+    }
+    impl Window {
+        fn end_if(&self, found: Found) {
+            self.gone
+                .fetch_or(self.ends == Some(found), Ordering::SeqCst);
+        }
     }
     impl Endpoint for Window {
         fn recheck_input(&mut self) -> Result<bool> {
             Ok(true)
         }
         fn deliver(&mut self, _: Event) -> Result<bool> {
-            self.gone.fetch_or(self.input_ends_it, Ordering::SeqCst);
-            Ok(true)
+            self.end_if(Found::AfterInput);
+            self.end_if(Found::RefusingInput);
+            Ok(self.ends != Some(Found::RefusingInput))
         }
         fn close(self: Box<Self>) -> Result<()> {
+            self.end_if(Found::ClosingInput);
             require(self.release != Release::Failed)
         }
     }
@@ -1078,6 +1089,8 @@ mod ended_window {
             Found::CheckingInput,
             Found::BeforeInput,
             Found::AfterInput,
+            Found::RefusingInput,
+            Found::ClosingInput,
         ] {
             for release in [Release::Confirmed, Release::Failed, Release::WorkerCrashed] {
                 let case = format!("{found:?}, {release:?}");
@@ -1119,9 +1132,13 @@ mod ended_window {
 
                 let (to_worker, from_host) = mpsc::channel();
                 let (to_host, from_worker) = mpsc::channel();
+                let ends_itself = matches!(
+                    found,
+                    Found::AfterInput | Found::RefusingInput | Found::ClosingInput
+                );
                 let window = Window {
                     gone: Arc::default(),
-                    input_ends_it: found == Found::AfterInput && release != Release::WorkerCrashed,
+                    ends: (ends_itself && release != Release::WorkerCrashed).then_some(found),
                     release,
                 };
                 let gone = window.gone.clone();
@@ -1158,7 +1175,7 @@ mod ended_window {
 
                 match release {
                     Release::WorkerCrashed => crashed.store(true, Ordering::SeqCst),
-                    _ => gone.store(found != Found::AfterInput, Ordering::SeqCst),
+                    _ => gone.store(!ends_itself, Ordering::SeqCst),
                 }
                 let confirmed = release == Release::Confirmed;
                 match found {
@@ -1182,7 +1199,14 @@ mod ended_window {
                         };
                         assert_eq!(checked.is_ok(), confirmed, "{case}");
                     }
-                    Found::BeforeInput | Found::AfterInput => {
+                    Found::ClosingInput => {
+                        while release == Release::WorkerCrashed && !worker.is_finished() {
+                            std::thread::yield_now();
+                        }
+                        let closed = host.release_window_input();
+                        assert_eq!(closed.is_ok(), confirmed, "{case}");
+                    }
+                    Found::BeforeInput | Found::AfterInput | Found::RefusingInput => {
                         let event = Event::Key {
                             code: 4,
                             down: true,

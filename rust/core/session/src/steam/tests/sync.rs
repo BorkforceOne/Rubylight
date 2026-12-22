@@ -80,6 +80,9 @@ fn selection_and_identity_follow_vibepollo() {
     settings.recent_games = 10;
     settings.exclusions = id_names(r#"[{"id":"","name":"new"}]"#);
     assert_eq!(ids(&settings), [1]);
+    // The setting's plain entries may be names too.
+    settings.exclusions = id_names(r#"["New"]"#);
+    assert_eq!(ids(&settings), [1]);
     settings.sync_all_installed = true;
     settings.exclusions = id_names("1");
     assert_eq!(ids(&settings), [2, 3]);

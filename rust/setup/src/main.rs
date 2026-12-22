@@ -57,8 +57,8 @@ mod wake;
 mod wmi;
 
 use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
 };
 
 const TITLE: &str = "Rubylight setup";
@@ -189,6 +189,7 @@ Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with
 Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 1 failed.";
 
 fn main() {
+    let started = SystemTime::now();
     // Restrict implicit/transitive DLL loads to System32 before any COM/UI/WMI call
     // so a DLL planted beside setup.exe in Downloads is never loaded elevated.
     {
@@ -250,6 +251,7 @@ fn main() {
     if !(args.repair_drivers && system::is_local_system()) {
         log::open();
     }
+    std::panic::set_hook(Box::new(|crash| log::crashed(&crash.to_string())));
     // Read-only refusals first, before the UAC prompt: Rubylight streams
     // only through AMD AMF, NVIDIA NVENC or Intel Quick Sync, and an install or update needs
     // this setup.exe to carry its package. Neither needs administrator
@@ -330,7 +332,14 @@ fn main() {
     } else {
         Duration::ZERO
     };
-    let _setup_lock = match wait_for_lock(wait, Duration::from_secs(1), system::try_setup_lock) {
+    let lock = wait_for_lock(wait, Duration::from_secs(1), system::try_setup_lock);
+    if args.update && update::installed_meanwhile(&install::profile(), started) {
+        // The setup it waited for did the work, and its window may still be
+        // open. Not kept with the host's logs, as for the refusals.
+        log::line("another setup installed this version meanwhile; nothing is left to update");
+        std::process::exit(0);
+    }
+    let _setup_lock = match lock {
         Ok(file) => Some(file),
         Err(error) if system::setup_lock_contended(&error) => {
             log::line("another Rubylight setup is running; not starting a second one");
@@ -370,6 +379,13 @@ fn main() {
     // Tasks and ephemeral folders of setups that died mid-run, now that no
     // other setup is live to own one (see system::sweep_stale_setup_tasks).
     system::sweep_stale_setup_tasks();
+    // Before the work, so the support bundle also has the log of a setup that crashes or loses
+    // power. A driver repair logs with the host already; an uninstall may delete that folder; an
+    // installer keeps it once its questions are answered (`run_install`).
+    log::only_setup();
+    if args.update || args.repair {
+        log::keep(&install::profile());
+    }
     let code = if args.repair_drivers {
         // The service runs it unattended and quiet; a person sees progress
         // and the result.
@@ -386,7 +402,8 @@ fn main() {
             Ok(repair) => {
                 if by_hand {
                     let text = repair.text();
-                    let heading = if repair.repaired.is_empty() && !repair.skipped.is_empty() {
+                    let skipped = !repair.skipped.is_empty() || !repair.turned_off.is_empty();
+                    let heading = if repair.repaired.is_empty() && skipped {
                         "No driver was set up again"
                     } else {
                         "The drivers are repaired"
@@ -403,6 +420,7 @@ fn main() {
                 let folder = folder.clone();
                 let end_streams = args.end_streams;
                 let usbip_driver = usbip::selected(&install::profile(), args.usbip_driver);
+                let usbip_answer = args.usbip_driver;
                 let wake_on_lan = args.wake_on_lan;
                 match ui::progress(TITLE, "Updating Rubylight", true, move |progress| {
                     let mut notes = Vec::new();
@@ -424,7 +442,7 @@ fn main() {
                             &mut notes,
                         );
                     })?;
-                    if let Err(error) = usbip::remember(&install::profile(), usbip_driver) {
+                    if let Err(error) = usbip::remember_answer(&install::profile(), usbip_answer) {
                         notes.push(format!(
                             "The USB audio and haptics driver choice could not be saved: {error:#}"
                         ));
@@ -468,8 +486,9 @@ fn main() {
         run_install(&args)
     };
     log::line(format!("exit code {code}"));
-    // A driver repair logs with the host already; an uninstall leaves no console to read it.
-    if !args.repair_drivers && !args.uninstall {
+    // A driver repair logs with the host already; an uninstall leaves no console to read it. An
+    // installer opened and closed again would push out the log of the update that failed.
+    if !args.repair_drivers && !args.uninstall && code != CANCELLED {
         log::keep(&install::profile());
     }
     std::process::exit(code);
@@ -489,6 +508,9 @@ fn initial_driver_choices(
     let gamepad = !no_gamepad_driver && (!existing_install || !gamepad_declined);
     (display, gamepad)
 }
+
+/// The exit code of a setup its user closed before it changed anything.
+const CANCELLED: i32 = 1223;
 
 fn run_install(args: &Arguments) -> i32 {
     let found = detect::scan();
@@ -516,37 +538,7 @@ fn run_install(args: &Arguments) -> i32 {
     // adapters as they are, as an update from the console does.
     let mut apply_wake = true;
     if !args.quiet {
-        // A side-by-side installation is never converted without saying so.
-        if found.installed_side_by_side() {
-            let hosts = found.other_hosts();
-            let names = detect::in_words(&hosts);
-            let (heading, other) = if hosts.is_empty() {
-                ("Rubylight runs side by side".to_owned(), None)
-            } else {
-                (
-                    format!("Rubylight runs alongside {names}"),
-                    Some(format!("Replace {names}…")),
-                )
-            };
-            loop {
-                let choice = ui::ask(
-                    TITLE,
-                    &heading,
-                    "Setup updates Rubylight and keeps it side by side: other hosts and their drivers are not changed.",
-                    "Update Rubylight",
-                    other.as_deref(),
-                    None,
-                );
-                if choice.other {
-                    ui::message_box(TITLE, &detect::conversion_refusal(&hosts));
-                    continue;
-                }
-                if !choice.accepted {
-                    return 1223;
-                }
-                break;
-            }
-        } else if !args.side_by_side
+        if !args.side_by_side
             && found.current().is_none()
             && let Some(hosts) = detect::host_choice(&found)
         {
@@ -561,7 +553,7 @@ fn run_install(args: &Arguments) -> i32 {
             if choice.other {
                 side_by_side = true;
             } else if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
         }
         // Updating from inside a stream is fine: the stream ends while
@@ -631,7 +623,7 @@ fn run_install(args: &Arguments) -> i32 {
                 }
                 continue;
             } else if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
             end_streams |= streaming || previous_host;
             break;
@@ -650,7 +642,7 @@ fn run_install(args: &Arguments) -> i32 {
                 Some(("Install USB audio and haptics support", usbip_driver)),
             );
             if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
             usbip_driver = choice.checked;
         }
@@ -671,7 +663,7 @@ fn run_install(args: &Arguments) -> i32 {
                 Some(("Turn on Wake-on-LAN", wake_on_lan)),
             );
             if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
             wake_on_lan = choice.checked;
         }
@@ -691,11 +683,16 @@ fn run_install(args: &Arguments) -> i32 {
     if !args.quiet {
         end_streams |= streaming_now;
     }
+    // A quiet run asks nothing: without an option it gives no answer to save.
+    let usbip_answer = args.usbip_driver.or((!args.quiet).then_some(usbip_driver));
+    let wake_answer = args.wake_on_lan.or((!args.quiet).then_some(wake_on_lan));
+    log::keep(&install::profile());
     let options = install::Options {
         install_dir: Some(folder),
         gamepad_driver,
         display_driver,
         usbip_driver,
+        usbip_answer,
         start: !args.no_start,
         end_streams,
         side_by_side,
@@ -713,7 +710,9 @@ fn run_install(args: &Arguments) -> i32 {
             if wake_on_lan && apply_wake {
                 wake_on_lan_notes(&outcome.install, &mut outcome.notes);
             }
-            if let Err(error) = wake::remember(&install::profile(), wake_on_lan) {
+            if let Some(enabled) = wake_answer
+                && let Err(error) = wake::remember(&install::profile(), enabled)
+            {
                 outcome.notes.push(format!("{error:#}"));
             }
             for note in outcome.not_ready.iter().chain(&outcome.notes) {
@@ -753,7 +752,7 @@ fn run_install(args: &Arguments) -> i32 {
                 if outcome.restart_needed {
                     text.push_str("\n\nRestart Windows to finish installing the drivers.");
                 }
-                for note in &outcome.notes {
+                for note in install::notes_to_show(&outcome.notes) {
                     text.push_str("\n\n");
                     text.push_str(note);
                 }
@@ -798,7 +797,7 @@ fn run_uninstall(args: &Arguments) -> i32 {
             )),
         );
         if !choice.accepted {
-            return 1223;
+            return CANCELLED;
         }
         options.factory_reset = choice.checked;
     }
@@ -870,10 +869,40 @@ fn show_problem(heading: &str, text: &str) {
         ui::finished(TITLE, heading, text, false, None);
         return;
     };
-    let text = format!("{text}\n\nSetup log: {}", log.display());
-    if ui::finished(TITLE, heading, &text, false, Some(ui::OPEN_LOG)) {
-        open(&log.to_string_lossy());
+    // Setup may run as an administrator on a standard user's desktop.
+    let runs_as = system::other_account();
+    let copy = runs_as
+        .is_some()
+        .then(|| log::readable_copy(&install::profile()))
+        .flatten();
+    let (place, readable) = log_place(&log, runs_as.as_deref(), copy.as_deref());
+    let text = format!("{text}\n\n{place}");
+    let action = readable.is_some().then_some(ui::OPEN_LOG);
+    if ui::finished(TITLE, heading, &text, false, action)
+        && let Some(readable) = readable
+    {
+        open(&readable.to_string_lossy());
     }
+}
+/// Where the setup log is, in words, and the file the user of this desktop can open. `runs_as`:
+/// the account setup runs as when it is not that user, who can only read a `copy`.
+fn log_place<'a>(
+    log: &'a Path,
+    runs_as: Option<&str>,
+    copy: Option<&'a Path>,
+) -> (String, Option<&'a Path>) {
+    let readable = match runs_as {
+        None => Some(log),
+        Some(_) => copy,
+    };
+    let place = match (readable, runs_as) {
+        (None, Some(account)) => format!(
+            "Setup log: {}\nSetup ran as {account}, so only that account or another administrator can open it.",
+            log.display()
+        ),
+        _ => format!("Setup log: {}", readable.unwrap_or(log).display()),
+    };
+    (place, readable)
 }
 /// Ask the desktop Explorer shell (`IShellDispatch2::ShellExecute`) to open `url` so the
 /// user's browser launches de-elevated rather than inheriting setup's administrator token.
@@ -933,23 +962,17 @@ fn open_unelevated(url: &str) -> windows::core::Result<()> {
     }
 }
 
-fn open(url: &str) {
-    if let Err(error) = open_unelevated(url) {
+/// Open a file or address as the user of this desktop, and never as the administrator setup runs
+/// as: whoever sits here could go on from that window.
+fn open(target: &str) {
+    if let Err(error) = open_unelevated(target) {
         log::line(format!(
-            "note: opening {url} via Explorer shell failed ({error}); falling back to ShellExecuteW"
+            "note: opening {target} via the Explorer shell failed: {error}"
         ));
-        let url = windows::core::HSTRING::from(url);
-        // SAFETY: the verb and URL are NUL-terminated and outlive the call.
-        unsafe {
-            windows::Win32::UI::Shell::ShellExecuteW(
-                None,
-                windows::core::w!("open"),
-                &url,
-                None,
-                None,
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-            );
-        }
+        ui::message_box(
+            TITLE,
+            &format!("Windows could not open this from setup. Open it yourself:\n\n{target}"),
+        );
     }
 }
 
@@ -1104,6 +1127,34 @@ mod tests {
         );
     }
     #[test]
+    fn an_update_ends_when_the_setup_it_waited_for_installed_its_version() {
+        let profile = tempfile::tempdir().unwrap();
+        let started = SystemTime::now() - Duration::from_secs(60);
+        let installed = format!(
+            r#"{{"version":"{}","phase":"installed","error":null}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
+        // The first of two updates holds the lock, then finishes.
+        let mut tries = 0;
+        let lock = wait_for_lock(Duration::from_secs(60), Duration::from_millis(1), || {
+            tries += 1;
+            if tries < 3 {
+                return Err(std::io::Error::from_raw_os_error(32));
+            }
+            std::fs::write(profile.path().join("update-result.json"), &installed)
+        });
+        assert!(lock.is_ok());
+        assert!(update::installed_meanwhile(profile.path(), started));
+        // Asked with the lock taken or given up, before either is acted on.
+        let main = include_str!("main.rs");
+        let at = |needle: &str| main.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let asked =
+            at("if args.update && update::installed_meanwhile(&install::profile(), started) {");
+        assert!(at("let lock = wait_for_lock(wait, ") < asked);
+        assert!(asked < at("let _setup_lock = match lock {"));
+        assert!(asked < at("update::run(&folder"));
+    }
+    #[test]
     fn every_refusal_before_an_update_starts_reaches_the_console() {
         // An in-app update with setup's window open elsewhere: without the
         // record the console knows only an exit code, and shows the update
@@ -1119,6 +1170,54 @@ mod tests {
         let refused = main.split("fn refused(").nth(1).unwrap();
         let record = refused.find("update::record_refusal(").unwrap();
         assert!(record < refused.find("failed(args.quiet").unwrap());
+    }
+    #[test]
+    fn a_log_is_offered_only_to_a_user_who_can_open_it() {
+        let own = Path::new(r"C:\Users\Admin\AppData\Local\Temp\setup.log");
+        let copy = Path::new(r"C:\ProgramData\Butterpollo\setup.log");
+        // Setup runs as the user of this desktop.
+        let (text, readable) = log_place(own, None, None);
+        assert_eq!(text, format!("Setup log: {}", own.display()));
+        assert_eq!(readable, Some(own));
+        // A standard user's desktop: the copy everyone may read.
+        let (text, readable) = log_place(own, Some(r"PC\Admin"), Some(copy));
+        assert_eq!(text, format!("Setup log: {}", copy.display()));
+        assert_eq!(readable, Some(copy));
+        // Without one: who can open it, and no button that would fail.
+        let (text, readable) = log_place(own, Some(r"PC\Admin"), None);
+        assert!(text.contains(&own.display().to_string()), "{text}");
+        assert!(text.contains(r"Setup ran as PC\Admin"), "{text}");
+        assert_eq!(readable, None);
+    }
+    #[test]
+    fn setup_opens_nothing_as_administrator() {
+        let main = include_str!("main.rs");
+        // Built at runtime so this pin does not match its own source text.
+        assert!(!main.contains(concat!("Shell::Shell", "ExecuteW")));
+        assert!(!main.contains(concat!("Shell", "ExecuteExW")));
+    }
+    #[test]
+    fn the_copy_of_the_log_starts_under_the_lock_and_before_the_work() {
+        let main = include_str!("main.rs");
+        let at = |needle: &str| main.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        // Earlier it would push out the log of the setup that runs.
+        let lock = at("let _setup_lock = match");
+        let alone = at("    log::only_setup();");
+        let work = at("let code = if args.repair_drivers {");
+        assert!(lock < alone && alone < work);
+        assert!(main[alone..work].contains("log::keep(&install::profile());"));
+        // An installer that is opened and closed again leaves the logs before it alone.
+        assert!(main[alone..work].contains("if args.update || args.repair {"));
+        let installing = &main[at("fn run_install(")..];
+        let kept = installing
+            .find("log::keep(")
+            .expect("run_install keeps its log");
+        let last_question = installing
+            .find("wake::question(")
+            .expect("the last question");
+        let work = installing.find("install::install(").expect("the work");
+        assert!(last_question < kept && kept < work);
+        assert!(main.contains(concat!("&& code != ", "CANCELLED {")));
     }
     #[test]
     fn upgrades_preserve_declined_driver_choices_and_respect_cli_flags() {

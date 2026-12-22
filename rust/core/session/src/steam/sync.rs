@@ -111,7 +111,8 @@ pub fn importable(game: &Game, include_tools: bool) -> bool {
 }
 fn excluded(id: &str, name: &str, exclusions: &[(String, String)]) -> bool {
     exclusions.iter().any(|(excluded_id, excluded_name)| {
-        (!excluded_id.is_empty() && excluded_id == id)
+        // A plain entry is an id or a name, as for the other launchers.
+        (!excluded_id.is_empty() && (excluded_id == id || excluded_id.eq_ignore_ascii_case(name)))
             || (!excluded_name.is_empty() && excluded_name.eq_ignore_ascii_case(name))
     })
 }

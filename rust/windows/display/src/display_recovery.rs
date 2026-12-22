@@ -235,8 +235,26 @@ fn quarantine_corrupt(path: &Path) -> PathBuf {
 }
 
 fn read_journal(path: &Path) -> Result<Journal> {
-    let bytes = std::fs::read(path)?;
+    let mut tries = 0;
+    let bytes = loop {
+        match std::fs::read(path).map_err(anyhow::Error::from) {
+            Err(error) if held(&error) && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            read => break read?,
+        }
+    };
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+/// Whether [`read_journal`] failed because another program, such as a virus scanner, has the
+/// file open (`ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`). Such a file is not set aside
+/// like a damaged one: it is the only record of the layout to put back, and can be read later.
+fn held(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| matches!(error.raw_os_error(), Some(32 | 33)))
 }
 
 fn has_pending_recovery_entries(journal: &Journal, current_pid: u32) -> bool {
@@ -292,6 +310,10 @@ fn initialize_in_with(
                     bail!("another host owns this display recovery journal");
                 }
                 incomplete = recover_fn(path).err();
+            }
+            // Left where it is, and pending below: the host tries again once it is idle.
+            Err(error) if held(&error) => {
+                incomplete = Some(error.context(format!("reading {}", path.display())));
             }
             Err(error) => {
                 let quarantine = quarantine_corrupt(path);
@@ -350,6 +372,9 @@ fn recover_pending_at_with(
     }
     let journal = match read_journal(path) {
         Ok(journal) => journal,
+        Err(error) if held(&error) => {
+            return Err(error.context(format!("reading {}", path.display())));
+        }
         Err(error) => {
             let quarantine = quarantine_corrupt(path);
             tracing::warn!(
@@ -432,6 +457,9 @@ fn update_journal_at(
                     }
                 }
                 existing
+            }
+            Err(error) if held(&error) => {
+                return Err(error.context(format!("reading {}", path.display())));
             }
             Err(error) => {
                 let quarantine = quarantine_corrupt(path);

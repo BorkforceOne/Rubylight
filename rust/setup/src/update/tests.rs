@@ -426,6 +426,63 @@ fn an_update_that_stops_early_records_why_unless_a_backup_is_pending() -> Result
     assert_eq!(std::fs::read(&result)?, b"broken record");
     Ok(())
 }
+/// Setup's window installs the version that an in-app update waits to
+/// install: the update has nothing left to do, and nothing failed.
+#[test]
+fn an_update_that_waited_leaves_a_finished_install_alone() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let result = root.path().join("update-result.json");
+    let hour = Duration::from_secs(3600);
+    let started = std::time::SystemTime::now() - hour;
+    let error = anyhow::anyhow!("Another Rubylight setup is running on this PC.");
+    assert!(!installed_meanwhile(root.path(), started), "no record");
+    let version = env!("CARGO_PKG_VERSION");
+    for (record, done) in [
+        // As the host writes it when it starts this setup.
+        (
+            json!({"version":version,"phase":"installing","started_at":1}),
+            false,
+        ),
+        (
+            json!({"version":version,"phase":"failed","error":"disk full"}),
+            false,
+        ),
+        (
+            json!({"version":version,"phase":"rolled_back","error":"disk full"}),
+            false,
+        ),
+        (
+            json!({"version":"0.0.1","phase":"installed","error":null}),
+            false,
+        ),
+        (
+            json!({"version":version,"phase":"installed","error":null}),
+            true,
+        ),
+        // The service was disabled and stayed so.
+        (
+            json!({"version":version,"phase":"installed","error":null,"warning":DISABLED_WARNING}),
+            true,
+        ),
+    ] {
+        write_record(&result, &record)?;
+        assert_eq!(installed_meanwhile(root.path(), started), done, "{record}");
+        // Giving up the wait keeps what that setup wrote, and says why otherwise.
+        assert_eq!(refuse(&result, &error).is_err(), done, "{record}");
+        let left: serde_json::Value = serde_json::from_slice(&std::fs::read(&result)?)?;
+        if done {
+            assert_eq!(left, record);
+        } else {
+            assert_eq!(left["phase"], "failed");
+        }
+    }
+    // Installed before this setup started: installing it again is on purpose.
+    let later = std::time::SystemTime::now() + hour;
+    assert!(!installed_meanwhile(root.path(), later));
+    std::fs::write(&result, b"broken record")?;
+    assert!(!installed_meanwhile(root.path(), started));
+    Ok(())
+}
 /// `Butterpollo/config` under `root`, owned by Administrators whatever
 /// owner this process's token gives the folders it creates (a user, not
 /// Administrators, in some elevated shells).

@@ -284,6 +284,20 @@ pub fn serverinfo_response(
         .filter(|game| game.app.id == current && current != 0)
         .map(|game| game.app.uuid.clone())
         .unwrap_or_default();
+    let owned_device_config;
+    let offered_config = match offered_config {
+        Some(offered) => offered,
+        None => {
+            owned_device_config =
+                client.and_then(|client| crate::stream::device_config(h, client).ok());
+            owned_device_config.as_ref().unwrap_or(config)
+        }
+    };
+    // HEVC or AV1 turned off for this device is not in its offer.
+    let codecs = butterpollo_media_policy::codec_support::allowed(
+        h.codecs.load(std::sync::atomic::Ordering::Acquire),
+        offered_config,
+    );
     let mut fields = vec![
         (
             "NetworkPathVersion",
@@ -328,17 +342,14 @@ pub fn serverinfo_response(
         ("mac", mac),
         (
             "MaxLumaPixelsHEVC",
-            if h.codecs.load(std::sync::atomic::Ordering::Acquire) & 0x100 != 0 {
+            if codecs & 0x100 != 0 {
                 "1869449984"
             } else {
                 "0"
             }
             .into(),
         ),
-        (
-            "ServerCodecModeSupport",
-            (h.codecs.load(std::sync::atomic::Ordering::Acquire) & !0x40000000).to_string(),
-        ),
+        ("ServerCodecModeSupport", (codecs & !0x40000000).to_string()),
         ("RustHostVersion", env!("CARGO_PKG_VERSION").into()),
         ("RustHostEncoderBitrateKbps", encoder_bitrate.to_string()),
         (
@@ -419,9 +430,7 @@ pub fn serverinfo_response(
         (
             "VirtualDisplayHDRCapable",
             (config.virtual_display_mode(windows_11) != "disabled"
-                && h.codecs.load(std::sync::atomic::Ordering::Acquire)
-                    & (0x200 | 0x20000 | 0x2000000 | 0x4000000)
-                    != 0)
+                && codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0)
                 .to_string(),
         ),
         // The web console ships the Devices page and global pending banner, so Nightjar may use
@@ -464,19 +473,10 @@ pub fn serverinfo_response(
     // can leave out a packed mode before /launch instead of after it.
     fields.push((
         "Packed444Modes",
-        h.packed_modes
-            .load(std::sync::atomic::Ordering::Acquire)
-            .to_string(),
+        (h.packed_modes.load(std::sync::atomic::Ordering::Acquire)
+            & crate::state::packed_modes_allowed(offered_config))
+        .to_string(),
     ));
-    let owned_device_config;
-    let offered_config = match offered_config {
-        Some(offered) => offered,
-        None => {
-            owned_device_config =
-                client.and_then(|client| crate::stream::device_config(h, client).ok());
-            owned_device_config.as_ref().unwrap_or(config)
-        }
-    };
     fields.extend(crate::extensions::offered(h, offered_config).serverinfo_fields());
     fields.extend(commands.into_iter().map(|name| ("ServerCommand", name)));
     xml(200, &fields, None)
@@ -601,6 +601,32 @@ mod tests {
             !proxied_body.contains("<RustHostApplicationActive>0</RustHostApplicationActive>"),
             "forwarded request on loopback must not count as local: {proxied_body}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_device_with_hevc_turned_off_is_not_offered_it() {
+        use std::sync::atomic::Ordering;
+        let f = crate::state::test_support::Fixture::new();
+        f.host.codecs.store(0x1 | 0x100 | 0x200, Ordering::Release);
+        f.host.packed_modes.store(3, Ordering::Release);
+        let mut client = f.client(u32::MAX);
+        let offered = serverinfo_xml(&f.host, Some(&client)).await;
+        assert!(offered.contains("<ServerCodecModeSupport>769</ServerCodecModeSupport>"));
+        client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"hevc_mode": 1}),
+        );
+        let without = serverinfo_xml(&f.host, Some(&client)).await;
+        for field in [
+            "<ServerCodecModeSupport>1</ServerCodecModeSupport>",
+            "<MaxLumaPixelsHEVC>0</MaxLumaPixelsHEVC>",
+            "<Packed444Modes>0</Packed444Modes>",
+        ] {
+            assert!(without.contains(field), "{field} missing: {without}");
+        }
+        // Another device keeps the PC's offer.
+        let other = serverinfo_xml(&f.host, None).await;
+        assert!(other.contains("<ServerCodecModeSupport>769</ServerCodecModeSupport>"));
     }
 
     #[tokio::test]

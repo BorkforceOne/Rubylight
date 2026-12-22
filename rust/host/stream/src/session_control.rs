@@ -465,11 +465,7 @@ impl Host {
     fn grace_ms(&self, owner: Option<&str>) -> Option<u64> {
         let lease = locked(&self.app_display).get(owner?)?.0.clone();
         let config = self.config.read().unwrap_or_else(PoisonError::into_inner);
-        let delay = if self.quick_suspend.suspended() {
-            crate::quick_suspend::paused_display_timeout(&config)
-        } else {
-            config.display_disconnect_delay(lease.exclusive_layout())
-        };
+        let delay = lease.kept_for(&config, self.quick_suspend.suspended());
         // Clamp before the cast: a hand-edited profile can carry a delay
         // whose milliseconds overflow u64 (`as_millis` cast wraps).
         delay.map(|delay| {

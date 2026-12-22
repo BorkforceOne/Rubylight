@@ -28,6 +28,12 @@ pub fn remember(profile: &Path, enabled: bool) -> Result<()> {
     )
 }
 
+/// Save `answer`. `None` when nobody was asked, as in a quiet run without the option: an earlier
+/// answer stays, and without one the installer still asks.
+pub fn remember_answer(profile: &Path, answer: Option<bool>) -> Result<()> {
+    answer.map_or(Ok(()), |enabled| remember(profile, enabled))
+}
+
 pub(crate) fn remember_choice(
     profile: &Path,
     file: &str,
@@ -64,7 +70,12 @@ mod tests {
         let profile = temp.path();
         assert!(!selected(profile, None));
         assert!(selected(profile, Some(true)));
-        remember(profile, true)?;
+        // An update nobody was asked in leaves the question open.
+        remember_answer(profile, None)?;
+        assert_eq!(remembered(profile), None);
+        remember_answer(profile, Some(true))?;
+        remember_answer(profile, None)?;
+        assert_eq!(remembered(profile), Some(true));
         assert!(selected(profile, None));
         assert!(!selected(profile, Some(false)));
         remember(profile, false)?;

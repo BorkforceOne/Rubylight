@@ -366,7 +366,7 @@
                   {/if}
                 </div>
                 {#if grantedLabels(client.perm)}
-                  <details class="access-details"><summary>View permissions</summary><span>{grantedLabels(client.perm)}</span></details>
+                  <details class="access-details"><summary>View permissions<span class="visually-hidden">{` ${client.name}`}</span></summary><span>{grantedLabels(client.perm)}</span></details>
                 {/if}
               </div>
               {#if client.network_loss_routes?.length}

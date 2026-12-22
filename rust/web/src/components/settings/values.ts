@@ -116,8 +116,7 @@ export function textError(setting: Setting, text: string): string {
       : `“${clip(text.trim(), 20)}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.`;
   }
   if (setting.key !== 'dd_manual_resolution') return '';
-  // config.rs splits on a lowercase x and checks the limits when a stream starts.
-  const match = /^\s*(\d+)\s*x\s*(\d+)\s*$/.exec(text);
+  const match = /^\s*(\d+)\s*x\s*(\d+)\s*$/i.exec(text);
   if (!match) return 'Enter WIDTHxHEIGHT, for example 2560x1440.';
   const [width, height] = [Number(match[1]), Number(match[2])];
   if (width < 320 || width > 7680 || height < 200 || height > 4320) {

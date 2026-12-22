@@ -1,12 +1,12 @@
 """GitHub CI status and check lane: inspect main or watch a pushed wip/** branch, emit bounded digests.
 
-python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,tools|all] [--timeout SECONDS] [--no-wait] [--json]
+python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools|all] [--timeout SECONDS] [--no-wait] [--json]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
 --dispatch is refused on `main`, while status and --json digests work for `main` as well as `wip/**`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
-nightjar-macos.yml, nightjar-ios.yml, nightjar-webos.yml) and tools (developer-tools.yml) workflows whose path filter
+nightjar-macos.yml, nightjar-ios.yml, nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workflows whose path filter
 matches what the push changed, as on main: docs-only pushes run nothing. GitHub
 compares a push with the branch's previous head, so a later push that changed
 only docs starts nothing even when the branch as a whole needs CI; --dispatch
@@ -27,6 +27,7 @@ WORKFLOWS = {
     'macos': 'nightjar-macos.yml',
     'ios': 'nightjar-ios.yml',
     'webos': 'nightjar-webos.yml',
+    'windows': 'nightjar-windows.yml',
     'tools': 'developer-tools.yml',
 }
 WORKFLOW_NAMES = {
@@ -35,6 +36,7 @@ WORKFLOW_NAMES = {
     'macos': 'Nightjar macOS',
     'ios': 'Nightjar iOS',
     'webos': 'Nightjar webOS',
+    'windows': 'Nightjar Windows',
     'tools': 'Developer workflow checks',
 }
 _ANSI_RE = log_digest.ANSI_RE

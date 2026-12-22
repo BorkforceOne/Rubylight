@@ -10,6 +10,7 @@ use butterpollo_session::workstation::{
     },
     provider::ProviderError,
 };
+use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::{LPARAM, POINT, WPARAM},
     Graphics::Gdi::ScreenToClient,
@@ -19,7 +20,10 @@ use windows::Win32::{
             POINTER_FEEDBACK_NONE, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
         },
         Input::{
-            KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW},
+            KeyboardAndMouse::{
+                GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_LBUTTON, VK_MBUTTON,
+                VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+            },
             Pointer::{
                 InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
                 POINTER_FLAG_INRANGE, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_FLAGS,
@@ -39,6 +43,19 @@ struct Held {
     control: Control,
     target: ObservedWindow,
     up: Message,
+}
+impl Held {
+    fn virtual_key(&self) -> u16 {
+        match self.control {
+            // WM_KEYUP carries it.
+            Control::Key(_) => self.up.1 as u16,
+            Control::Button(1) => VK_LBUTTON.0,
+            Control::Button(2) => VK_MBUTTON.0,
+            Control::Button(3) => VK_RBUTTON.0,
+            Control::Button(4) => VK_XBUTTON1.0,
+            Control::Button(_) => VK_XBUTTON2.0,
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct Message(u32, usize, isize);
@@ -781,23 +798,109 @@ impl WindowInput {
             })
         })
     }
+    /// Release everything at the exact windows that got it. `Ok` means that nothing is held
+    /// any more, also if such a window was closed or resized in the meantime.
     pub fn release(&mut self) -> Result<()> {
         let pen_result = if self.pen_device.is_some() || self.pen_state.is_active() {
-            self.release_pen_device().map(|_| ())
+            self.release_pen_device()
         } else {
             self.pen_state = PenState::default();
             self.pen_target = None;
-            Ok(())
+            Ok(PenReleaseOutcome::Idle)
         };
-        let held_result = release_all(std::mem::take(&mut self.held), |target, up| {
-            self.post(target, up)
+        let held = std::mem::take(&mut self.held);
+        let mut keys: Vec<u16> = held.iter().map(Held::virtual_key).collect();
+        let mut window_changed = false;
+        if matches!(pen_result, Ok(PenReleaseOutcome::SkippedStaleTarget)) {
+            window_changed = true;
+            // Windows turns pen contact into mouse buttons for most programs.
+            keys.extend([VK_LBUTTON.0, VK_RBUTTON.0]);
+        }
+        let held_result = release_all(held, |target, up| {
+            if self.post(target, up).is_ok() {
+                return Ok(());
+            }
+            window_changed = true;
+            ensure!(self.thread == std::thread::current().id());
+            self.window.worker.require_supervised_child()?;
+            release_at_changed_window(target, up)
         });
         self.retired = true;
-        pen_result.and(held_result)
+        pen_result?;
+        held_result?;
+        if window_changed {
+            wait_until_up(&keys, KEY_STATE_LIMIT, |key| {
+                // SAFETY: reads the state of one key and takes only its number.
+                unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+            })?;
+            // Without the live input desktop every key reads as up.
+            self.window.worker.require_supervised_child()?;
+        }
+        Ok(())
     }
 }
-/// Loss of focus alone is safe. Loss of the original window, process, or
-/// child identity forbids even a release to a replacement target.
+
+/// How long Windows may take to show that nothing is held any more.
+const KEY_STATE_LIMIT: Duration = Duration::from_millis(100);
+
+fn wait_until_up(
+    keys: &[u16],
+    limit: Duration,
+    mut is_down: impl FnMut(u16) -> bool,
+) -> Result<()> {
+    let start = Instant::now();
+    while keys.iter().any(|&key| is_down(key)) {
+        ensure!(start.elapsed() < limit, "workstation input is still held");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
+}
+
+/// Release a control at a window that was closed, moved, resized or hidden after it got the
+/// press. A press is a message to this one window, so it ends with the window. No other
+/// window ever gets the release.
+fn release_at_changed_window(target: &ObservedWindow, up: Message) -> Result<()> {
+    if !window_exists(target)? {
+        return Ok(());
+    }
+    // SAFETY: only scalar messages, to the exact window and thread checked above.
+    let posted = unsafe {
+        PostMessageW(
+            Some(hwnd_of(target.handle)),
+            up.0,
+            WPARAM(up.1),
+            LPARAM(up.2),
+        )
+    };
+    // It can close between the check and the message.
+    if posted.is_err() && window_exists(target)? {
+        posted?;
+    }
+    Ok(())
+}
+
+/// Whether the window that got the press still exists. Its process stays pinned, so nobody
+/// else can have its process ID. A handle that now names another window proves nothing.
+fn window_exists(target: &ObservedWindow) -> Result<bool> {
+    let window = hwnd_of(target.handle);
+    let mut pid = 0;
+    // SAFETY: fills one local and reads only the window's owner. A closed window returns 0.
+    let thread = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    if thread == 0 {
+        // SAFETY: takes the handle by value and only looks it up.
+        let exists = unsafe { IsWindow(Some(window)) }.as_bool();
+        ensure!(!exists, "workstation input window owner is unavailable");
+        return Ok(false);
+    }
+    ensure!(
+        (thread, pid) == (target.thread_id, target.pid),
+        "workstation input window was replaced"
+    );
+    Ok(true)
+}
+
+/// Loss of focus alone is safe. Loss of the worker or child identity forbids every
+/// release, and no release ever goes to a replacement target.
 fn release_all(
     mut held: Vec<Held>,
     mut post: impl FnMut(&ObservedWindow, Message) -> Result<()>,
@@ -881,6 +984,145 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(attempts, [(22, WM_LBUTTONUP), (21, WM_KEYUP)]);
     }
+    /// A hidden window of this test, never shown or activated.
+    struct TestWindow(windows::Win32::Foundation::HWND);
+    impl TestWindow {
+        fn new() -> Self {
+            // SAFETY: a static control without a parent, owned by this thread.
+            Self(unsafe {
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE,
+                    windows::core::w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    8,
+                    8,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            })
+        }
+
+        fn target(&self) -> ObservedWindow {
+            let handle = self.0.0 as usize;
+            ObservedWindow {
+                handle,
+                root: handle,
+                pid: std::process::id(),
+                // SAFETY: no inputs or resource ownership.
+                thread_id: unsafe { windows::Win32::System::Threading::GetCurrentThreadId() },
+                enabled: true,
+                visible: false,
+                iconic: false,
+                style: WS_POPUP.0,
+                ex_style: WS_EX_NOACTIVATE.0,
+                cloaked: 0,
+            }
+        }
+
+        /// The key messages waiting for this window.
+        fn keys(&self) -> Vec<(u32, usize)> {
+            let mut keys = vec![];
+            let mut message = MSG::default();
+            // SAFETY: reads this thread's own queue into a live local.
+            while unsafe {
+                PeekMessageW(
+                    &mut message,
+                    Some(self.0),
+                    WM_KEYFIRST,
+                    WM_KEYLAST,
+                    PM_REMOVE,
+                )
+            }
+            .as_bool()
+            {
+                keys.push((message.message, message.wParam.0));
+            }
+            keys
+        }
+    }
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: this test owns the window on the creating thread.
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_resized_window_still_gets_its_release_and_a_closed_one_needs_none() {
+        let (window, other) = (TestWindow::new(), TestWindow::new());
+        let target = window.target();
+        let up = key(4, false, true).unwrap();
+
+        // SAFETY: this test owns the window on the creating thread.
+        unsafe {
+            SetWindowPos(
+                window.0,
+                None,
+                5,
+                5,
+                300,
+                200,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        }
+        .unwrap();
+        release_at_changed_window(&target, up).unwrap();
+        assert_eq!(window.keys(), [(WM_KEYUP, up.1)]);
+
+        // Another owner behind the same handle is never taken for this window.
+        for replaced in [
+            ObservedWindow {
+                pid: target.pid + 1,
+                ..target.clone()
+            },
+            ObservedWindow {
+                thread_id: target.thread_id + 1,
+                ..target.clone()
+            },
+        ] {
+            assert!(release_at_changed_window(&replaced, up).is_err());
+        }
+        assert!(window.keys().is_empty());
+
+        drop(window);
+        release_at_changed_window(&target, up).unwrap();
+        assert!(other.keys().is_empty(), "no other window gets the key");
+    }
+
+    #[test]
+    fn a_release_counts_only_once_windows_shows_every_key_up() {
+        let held = Held {
+            control: Control::Button(4),
+            target: TestWindow::new().target(),
+            up: button(4, false, 0, 0).unwrap(),
+        };
+        assert_eq!(held.virtual_key(), VK_XBUTTON1.0);
+        let held = Held {
+            // Enter, the same in every keyboard layout.
+            control: Control::Key(0x28),
+            up: key(0x28, false, true).unwrap(),
+            ..held
+        };
+        assert_eq!(held.virtual_key(), 0x0d);
+
+        let mut asked = 0;
+        wait_until_up(&[1, 2], Duration::from_secs(5), |key| {
+            asked += 1;
+            key == 2 && asked < 6
+        })
+        .unwrap();
+        assert!(asked >= 6);
+        assert!(wait_until_up(&[1, 2], Duration::from_millis(10), |key| key == 2).is_err());
+    }
+
     #[test]
     fn child_messages_preserve_signed_coordinates_and_button_release() {
         assert_eq!(packed(-1, -2).unwrap() as u32, 0xfffe_ffff);

@@ -14,7 +14,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::CloseHandle,
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED},
         System::{Com::*, SystemInformation::GetSystemDirectoryW, Threading::*},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
@@ -54,15 +54,13 @@ fn folder() -> Result<Option<PathBuf>> {
     }
 }
 pub fn show_error(error: &str) {
-    let text = to_wide(error);
+    show(error, MB_ICONERROR);
+}
+fn show(text: &str, icon: MESSAGEBOX_STYLE) {
+    let text = to_wide(text);
     // SAFETY: `text` is NUL-terminated and outlives the modal call.
     unsafe {
-        MessageBoxW(
-            None,
-            PCWSTR(text.as_ptr()),
-            w!("Rubylight"),
-            MB_OK | MB_ICONERROR,
-        );
+        MessageBoxW(None, PCWSTR(text.as_ptr()), w!("Rubylight"), MB_OK | icon);
     }
 }
 fn status(port: u16) -> Option<String> {
@@ -92,18 +90,60 @@ enum ServiceNeed {
     Offer,
     /// It is stopped and Windows would refuse to start it (disabled).
     Refuse,
+    /// It is not running and setup is at work: starting it could disturb an update.
+    SetupRuns,
 }
 fn service_need(
     state: windows_service::service::ServiceState,
     start_type: windows_service::service::ServiceStartType,
+    setup_runs: bool,
 ) -> ServiceNeed {
     use windows_service::service::{ServiceStartType, ServiceState};
     match state {
         ServiceState::Running => ServiceNeed::Ready,
+        _ if setup_runs => ServiceNeed::SetupRuns,
         ServiceState::StartPending | ServiceState::ContinuePending => ServiceNeed::Wait,
         _ if start_type == ServiceStartType::Disabled => ServiceNeed::Refuse,
         ServiceState::Stopped => ServiceNeed::Offer,
         _ => ServiceNeed::Refuse,
+    }
+}
+/// The mutex every setup run holds until it ends (`try_setup_lock` in `rust/setup/src/system.rs`).
+const SETUP_MUTEX: PCWSTR = w!("Global\\RubylightSetup");
+/// Whether setup is updating, repairing or installing Rubylight, or its window is open.
+fn setup_runs() -> bool {
+    mutex_exists(SETUP_MUTEX)
+}
+/// Whether a process holds a mutex of this name open. Only administrators may open setup's, so
+/// Windows refusing it says that it exists.
+fn mutex_exists(name: PCWSTR) -> bool {
+    // SAFETY: `name` is a static NUL-terminated literal; an opened handle is closed once.
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) } {
+        Ok(mutex) => {
+            // SAFETY: `mutex` was opened above and is not used again.
+            let _ = unsafe { CloseHandle(mutex) };
+            true
+        }
+        Err(error) => error.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+/// Setup is at work, so Rubylight can't open now. No fault, and nothing to start.
+#[derive(Debug)]
+struct SetupRuns;
+impl std::fmt::Display for SetupRuns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Rubylight is being updated or repaired, so it can't open yet.\n\nWait a few minutes, then open Rubylight again. If a Rubylight setup window is open, finish or close it first.",
+        )
+    }
+}
+impl std::error::Error for SetupRuns {}
+/// Why the service is not running: setup at work, else `otherwise`.
+fn not_running(otherwise: anyhow::Error) -> anyhow::Error {
+    if setup_runs() {
+        SetupRuns.into()
+    } else {
+        otherwise
     }
 }
 /// Ask whether to start the stopped service. False on "No".
@@ -164,6 +204,8 @@ fn service_profile() -> Result<Option<PathBuf>> {
         service::{ServiceAccess, ServiceStartType, ServiceState},
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
+    let program = std::env::current_exe()?;
+    let package = program.parent().context("package directory unavailable")?;
     let manager = match ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
     {
         Ok(manager) => manager,
@@ -174,14 +216,16 @@ fn service_profile() -> Result<Option<PathBuf>> {
         ServiceAccess::QUERY_CONFIG | ServiceAccess::QUERY_STATUS,
     ) {
         Ok(service) => service,
+        // Setup has yet to register it again, or is removing it: only setup writes
+        // `uninstall.exe`, so this is no portable copy to run here.
+        Err(_) if package.join("uninstall.exe").is_file() && setup_runs() => {
+            return Err(SetupRuns.into());
+        }
         Err(_) => return Ok(None),
     };
     let config = service.query_config()?;
     let installed = config.executable_path;
-    let expected = std::env::current_exe()?
-        .parent()
-        .context("package directory unavailable")?
-        .join("butterpollo-service.exe");
+    let expected = package.join("butterpollo-service.exe");
     if installed
         .to_string_lossy()
         .trim_matches('"')
@@ -195,22 +239,38 @@ fn service_profile() -> Result<Option<PathBuf>> {
                 "The Rubylight service is stopped. Start Rubylight in Windows Services, then open Rubylight again."
             })
         };
-        match service_need(service.query_status()?.current_state, config.start_type) {
+        match service_need(
+            service.query_status()?.current_state,
+            config.start_type,
+            setup_runs(),
+        ) {
             ServiceNeed::Ready => {}
-            ServiceNeed::Refuse => return Err(stopped()),
+            ServiceNeed::Refuse => return Err(not_running(stopped())),
+            ServiceNeed::SetupRuns => return Err(SetupRuns.into()),
             need => {
-                if need == ServiceNeed::Offer && !(ask_to_start() && start_elevated()) {
-                    return Err(stopped());
+                if need == ServiceNeed::Offer {
+                    if !ask_to_start() {
+                        return Err(stopped());
+                    }
+                    // An update may have started while the question was open.
+                    if setup_runs() {
+                        return Err(SetupRuns.into());
+                    }
+                    if !start_elevated() {
+                        return Err(not_running(stopped()));
+                    }
                 }
                 let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
                     match service.query_status()?.current_state {
                         ServiceState::Running => break,
-                        ServiceState::Stopped => bail!(
-                            "The Rubylight service stopped again. Check logs\\service.log in {}.",
-                            butterpollo_session::paths::installed_profile().display()
-                        ),
-                        _ if Instant::now() >= deadline => return Err(stopped()),
+                        ServiceState::Stopped => {
+                            return Err(not_running(anyhow::anyhow!(
+                                "The Rubylight service stopped again. Check logs\\service.log in {}.",
+                                butterpollo_session::paths::installed_profile().display()
+                            )));
+                        }
+                        _ if Instant::now() >= deadline => return Err(not_running(stopped())),
                         _ => std::thread::sleep(Duration::from_millis(250)),
                     }
                 }
@@ -241,6 +301,15 @@ fn launch_plan(service_owned: bool, response: Option<&str>, marker: &str) -> Lau
     }
 }
 pub fn run() -> Result<()> {
+    match launch() {
+        Err(error) if error.is::<SetupRuns>() => {
+            show(&error.to_string(), MB_ICONINFORMATION);
+            Ok(())
+        }
+        launched => launched,
+    }
+}
+fn launch() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mut directory = None;
     let mut import = None;
@@ -326,11 +395,11 @@ pub fn run() -> Result<()> {
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            bail!(
+            return Err(not_running(anyhow::anyhow!(
                 "The Rubylight service is still starting. Open https://localhost:{} after startup, or check logs\\service.log in {}.",
                 ports.web,
                 directory.display()
-            );
+            )));
         }
         Launch::Spawn => {}
     }
@@ -397,25 +466,51 @@ mod tests {
     #[test]
     fn a_stopped_service_is_offered_a_start_unless_it_is_disabled() {
         for start_type in [Type::AutoStart, Type::OnDemand] {
-            assert_eq!(service_need(State::Running, start_type), ServiceNeed::Ready);
-            assert_eq!(service_need(State::Stopped, start_type), ServiceNeed::Offer);
+            let need = |state| service_need(state, start_type, false);
+            assert_eq!(need(State::Running), ServiceNeed::Ready);
+            assert_eq!(need(State::Stopped), ServiceNeed::Offer);
+            assert_eq!(need(State::StartPending), ServiceNeed::Wait);
+            assert_eq!(need(State::StopPending), ServiceNeed::Refuse);
+        }
+        let disabled = |state| service_need(state, Type::Disabled, false);
+        assert_eq!(disabled(State::Stopped), ServiceNeed::Refuse);
+        assert_eq!(disabled(State::Running), ServiceNeed::Ready);
+    }
+    #[test]
+    fn a_service_setup_stopped_is_never_offered_a_start() {
+        for start_type in [Type::AutoStart, Type::OnDemand, Type::Disabled] {
+            for state in [State::Stopped, State::StopPending, State::StartPending] {
+                assert_eq!(
+                    service_need(state, start_type, true),
+                    ServiceNeed::SetupRuns,
+                    "{state:?}"
+                );
+            }
+            // A setup window that is only open keeps nobody from a host that runs.
             assert_eq!(
-                service_need(State::StartPending, start_type),
-                ServiceNeed::Wait
-            );
-            assert_eq!(
-                service_need(State::StopPending, start_type),
-                ServiceNeed::Refuse
+                service_need(State::Running, start_type, true),
+                ServiceNeed::Ready
             );
         }
-        assert_eq!(
-            service_need(State::Stopped, Type::Disabled),
-            ServiceNeed::Refuse
-        );
-        assert_eq!(
-            service_need(State::Running, Type::Disabled),
-            ServiceNeed::Ready
-        );
+        let text = SetupRuns.to_string();
+        assert!(text.contains("being updated"), "{text}");
+        assert!(text.contains("open Rubylight again"), "{text}");
+    }
+    #[test]
+    fn a_running_setup_is_known_by_the_mutex_it_holds() {
+        const NAME: PCWSTR = w!("Local\\RubylightLauncherTestMutex");
+        assert!(!mutex_exists(NAME));
+        // SAFETY: the name is a static literal; the handle is closed once below.
+        let held = unsafe { CreateMutexW(None, false, NAME) }.unwrap();
+        assert!(mutex_exists(NAME));
+        // SAFETY: `held` was created above and is not used again.
+        unsafe { CloseHandle(held) }.unwrap();
+        assert!(!mutex_exists(NAME), "a setup that ended or crashed");
+        // The name setup gives it.
+        let setup = include_str!("../../../setup/src/system.rs");
+        // SAFETY: `SETUP_MUTEX` is a static NUL-terminated literal.
+        let name = unsafe { SETUP_MUTEX.to_string() }.unwrap();
+        assert!(setup.contains(&name.replace('\\', "\\\\")), "{name}");
     }
     #[test]
     fn status_sends_host_with_port_so_serverinfo_includes_profile() {

@@ -629,3 +629,23 @@ fn launched_programs_do_not_receive_sw_hide_startup_info() {
         "hidden Process::spawn should set SW_HIDE and hide first ShowWindow (has_show={has_show}, show_val={show_val}, visible={visible})"
     );
 }
+
+#[test]
+fn profile_accounts_are_peoples_by_their_own_names() {
+    let accounts = profile_accounts();
+    for (domain, name) in &accounts {
+        assert!(!name.is_empty() && !name.contains('\\'), "{domain}, {name}");
+    }
+    // This test runs as one of them, or as the SYSTEM account, which is none.
+    if let Ok(user) = std::env::var("USERNAME")
+        && !user.ends_with('$')
+        && user != "SYSTEM"
+    {
+        assert!(
+            accounts
+                .iter()
+                .any(|(_, name)| name.eq_ignore_ascii_case(&user)),
+            "{user} is missing"
+        );
+    }
+}

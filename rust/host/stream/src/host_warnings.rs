@@ -4,6 +4,7 @@
 //! them; a dismissed warning stays hidden until its text changes.
 use anyhow::{Context, Result};
 use butterpollo_session::session::{Warning, Warnings};
+use butterpollo_win_io::tray::{PAGE_HOME, PAGE_UPDATES};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::Mutex};
 
@@ -231,6 +232,58 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
         .collect()
 }
 
+/// Warnings that report a change Rubylight made or what the graphics card can do. The console
+/// lists them; with nothing broken, the tray stays "Ready".
+const FOR_INFORMATION: [&str; 5] = [
+    "settings_retired",
+    "nvidia_limiter_retired",
+    "display_layout_learned",
+    "codec_support",
+    AUTOMATIC_GPU,
+];
+
+/// What the tray says instead of "Ready", and the console page that helps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub text: String,
+    pub page: &'static str,
+}
+
+/// What needs a look on this PC, from the warnings the console shows. It reads what the host
+/// already found and checks nothing itself.
+pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
+    let mut found = visible(directory, warnings);
+    found.retain(|warning| !FOR_INFORMATION.contains(&warning.code.as_str()));
+    let [only] = found.as_slice() else {
+        return (!found.is_empty()).then(|| Problem {
+            text: format!("{} things need a look", found.len()),
+            page: PAGE_HOME,
+        });
+    };
+    // As the console titles them (`host-readiness.ts`).
+    let title = match only.code.as_str() {
+        FIREWALL => "Windows Firewall blocks Rubylight",
+        crate::updater::UPDATE_FAILED => "the automatic update failed",
+        "video_encoder" => "the video encoder can't start",
+        "webrtc_server" => "browser streaming can't start",
+        GUEST_PORT => "guest links don't work",
+        "service_restart_limit" => "Rubylight had stopped",
+        _ => "",
+    };
+    Some(Problem {
+        text: if title.is_empty() {
+            "Something needs a look".into()
+        } else {
+            format!("Needs a look: {title}")
+        },
+        page: if only.code == crate::updater::UPDATE_FAILED {
+            PAGE_UPDATES
+        } else {
+            PAGE_HOME
+        },
+    })
+}
+
 /// Hides the current warning `code`, and forgets it if it was a one-time notice.
 pub fn dismiss(directory: &Path, warnings: &Warnings, code: &str) -> Result<()> {
     let current = warnings
@@ -273,6 +326,43 @@ pub fn withdraw(directory: &Path, warnings: &Warnings, code: &str) {
     });
     if let Err(error) = saved {
         tracing::warn!(code, error = %format!("{error:#}"), "the host warning could not be taken back; it may show again at the next start");
+    }
+}
+
+/// Checks Windows Firewall, and goes on while something blocks the host: the tray and the console
+/// say so all the time, and the player who has just removed the rule must see that it worked.
+/// `again` waits for the next check, false once the host stops.
+pub fn watch_firewall(
+    warnings: &Warnings,
+    mut problems: impl FnMut() -> Result<Vec<String>>,
+    mut again: impl FnMut() -> bool,
+) {
+    let mut blocked = false;
+    loop {
+        match problems() {
+            Ok(problems) => match firewall(&problems) {
+                Some(warning) => {
+                    blocked = true;
+                    warnings.set(FIREWALL, warning);
+                }
+                None => {
+                    if blocked {
+                        tracing::info!("Windows Firewall no longer blocks the host");
+                    }
+                    warnings.clear(FIREWALL);
+                    return;
+                }
+            },
+            Err(error) => {
+                tracing::debug!(error = %format!("{error:#}"), "Windows Firewall rules could not be read");
+                if !blocked {
+                    return;
+                }
+            }
+        }
+        if !again() {
+            return;
+        }
     }
 }
 
@@ -398,6 +488,42 @@ mod tests {
     }
 
     #[test]
+    fn the_tray_names_what_needs_a_look_and_the_page_that_helps() -> Result<()> {
+        let directory = tempdir()?;
+        let warnings = Warnings::default();
+        let now = || problem(directory.path(), &warnings).map(|found| (found.text, found.page));
+        assert_eq!(now(), None);
+        // Nothing is broken: the console lists these, the tray stays Ready.
+        for code in FOR_INFORMATION {
+            warnings.set(code, "for information");
+        }
+        assert_eq!(now(), None);
+        warnings.set(FIREWALL, "Windows Firewall rule \"x\" blocks it.");
+        assert_eq!(
+            now(),
+            Some((
+                "Needs a look: Windows Firewall blocks Rubylight".into(),
+                PAGE_HOME
+            ))
+        );
+        warnings.set(crate::updater::UPDATE_FAILED, "It could not be installed.");
+        assert_eq!(now(), Some(("2 things need a look".into(), PAGE_HOME)));
+        // Dismissed in the console: the tray drops it too.
+        dismiss(directory.path(), &warnings, FIREWALL)?;
+        assert_eq!(
+            now(),
+            Some((
+                "Needs a look: the automatic update failed".into(),
+                PAGE_UPDATES
+            ))
+        );
+        warnings.clear(crate::updater::UPDATE_FAILED);
+        warnings.set("microphone", "It is in use.");
+        assert_eq!(now(), Some(("Something needs a look".into(), PAGE_HOME)));
+        Ok(())
+    }
+
+    #[test]
     fn a_dismissed_condition_stays_hidden_until_its_text_changes() -> Result<()> {
         let directory = tempdir()?;
         let warnings = Warnings::default();
@@ -475,6 +601,34 @@ mod tests {
             1,
             "{warning}"
         );
+    }
+
+    #[test]
+    fn a_firewall_warning_goes_once_the_rule_is_gone() {
+        let warnings = Warnings::default();
+        let mut found = vec![
+            Ok(Vec::new()),
+            Err(anyhow::anyhow!("the rules could not be read")),
+            Ok(vec!["the rule \"butterpollo.exe\" blocks".to_owned()]),
+        ];
+        let mut waits = 0;
+        watch_firewall(
+            &warnings,
+            || found.pop().expect("no check after the all-clear"),
+            || {
+                waits += 1;
+                assert_eq!(warnings.snapshot()[0].code, FIREWALL, "still blocked");
+                true
+            },
+        );
+        assert_eq!(waits, 2);
+        assert!(warnings.snapshot().is_empty());
+        // Nothing blocks it at the start: one check, as before.
+        watch_firewall(&warnings, || Ok(Vec::new()), || panic!("checked again"));
+        // The host stops while it is blocked.
+        let blocked = || Ok(vec!["a rule blocks".to_owned()]);
+        watch_firewall(&warnings, blocked, || false);
+        assert_eq!(warnings.snapshot().len(), 1);
     }
 
     #[test]

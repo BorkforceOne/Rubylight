@@ -35,6 +35,30 @@ fn swapped_settings_files_wait_for_the_game_not_for_its_launcher_or_shell() {
         assert!(!watches_program(program), "{program}");
     }
 }
+/// With Playnite integration off, its games used to "start" and leave the device on the desktop.
+#[test]
+fn a_playnite_game_is_refused_with_the_setting_named_while_playnite_is_off() {
+    let f = crate::state::test_support::Fixture::new();
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("playnite_enabled".into(), "false".into());
+    let app: App = serde_json::from_value(serde_json::json!({
+        "name": "Celeste",
+        "playnite-id": "0b3d5a8e-6f39-4c7e-9a15-2f4f6c1d7e90",
+    }))
+    .unwrap();
+    let Err(error) = crate::process::launch(&f.host, &app, &HashMap::new()) else {
+        panic!("the game cannot start without Playnite");
+    };
+    let error = error.to_string();
+    assert!(
+        error.starts_with("Celeste: Playnite integration is turned off"),
+        "{error}"
+    );
+}
 /// Issue #82: a game started through Playnite is no process of the app's, so none was
 /// recorded for its swapped settings files and every stream of one ended with the "no
 /// process was seen" warning.

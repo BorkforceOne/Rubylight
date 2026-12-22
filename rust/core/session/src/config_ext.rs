@@ -5,7 +5,7 @@
 //! settings API and per-device/app overrides go through: host saves call
 //! [`ConfigExt::update`] directly, and override saves build a probe config
 //! with it (`device_overrides::check_config_overrides`). Ranges the catalog
-//! cannot state (the manual-display values and the enums below) live here so
+//! cannot state (the manual-display values and rates below) live here so
 //! the two paths cannot disagree; a value the file holds by hand is still
 //! read leniently and reported where it is used.
 use anyhow::{Result, bail};
@@ -94,25 +94,6 @@ fn set_saved(object: &mut Map<String, Value>, key: &str, original: &Value, clamp
     object.insert(key.to_owned(), value);
 }
 
-fn check_enum(next: &Config, key: &str, allowed: &[&str]) -> Result<()> {
-    let value = unquote(next.values[key].trim()).trim().to_ascii_lowercase();
-    if !allowed.contains(&value.as_str()) {
-        bail!("{key} must be one of: {}", allowed.join(", "));
-    }
-    Ok(())
-}
-
-fn check_enum_dash(next: &Config, key: &str, allowed: &[&str]) -> Result<()> {
-    let value = unquote(next.values[key].trim())
-        .trim()
-        .to_ascii_lowercase()
-        .replace('-', "_");
-    if !allowed.contains(&value.as_str()) {
-        bail!("{key} must be one of: {}", allowed.join(", "));
-    }
-    Ok(())
-}
-
 fn check_bool(next: &Config, key: &str) -> Result<()> {
     if parse_boolean(&next.values[key]).is_none() {
         bail!("{key} must be true or false");
@@ -120,7 +101,7 @@ fn check_bool(next: &Config, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// The manual-display values and enums a catalog range cannot state, shared
+/// The manual-display values and rates a catalog range cannot state, shared
 /// by host saves and override saves.
 fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {
     if changed("dd_manual_rotation") {
@@ -155,72 +136,30 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
             bail!("dd_manual_resolution width must be 320-7680 and height 200-4320");
         }
     }
-    for (key, allowed) in [
-        ("dd_resolution_option", &["disabled", "auto", "manual"][..]),
-        ("dd_rotation_option", &["disabled", "auto", "manual"][..]),
-        (
-            "dd_refresh_rate_option",
-            &["disabled", "auto", "prefer_highest", "manual"][..],
-        ),
-        (
-            "dd_hdr_option",
-            &["auto", "force_on", "force_off", "disabled"][..],
-        ),
-        (
-            "virtual_display_refresh",
-            &["legacy", "enabled", "480hz", "vrr", "disabled"][..],
-        ),
-        ("audio_capture_mode", &["system", "game", "display"][..]),
-        ("mouse_mode", &["auto", "virtual_mouse", "injection"][..]),
-        ("touch_mode", &["client", "mouse", "trackpad"][..]),
-        (
-            "couch_menu_text_scale",
-            &["auto", "small", "normal", "large"][..],
-        ),
-        (
-            "virtual_display_mode",
-            &["disabled", "per_client", "shared"][..],
-        ),
-        (
-            "encoder",
-            &[
-                "auto",
-                "amf",
-                "nvenc",
-                "qsv",
-                "pyrowave",
-                "amdvce",
-                "amdvce_experimental",
-                "amdvce_ffmpeg",
-                "amdvce_legacy",
-                "nvenc_experimental",
-                "nvenc_legacy",
-                "quicksync",
-            ][..],
-        ),
-        ("frame_pacing", &["arrival", "grid", "fixed"][..]),
-        ("bitrate_adaptation", &["off", "on", "delay"][..]),
-        ("updates", &["off", "tell_me", "install"][..]),
-    ] {
-        if changed(key) {
-            check_enum(next, key, allowed)?;
+    if changed("fallback_mode") {
+        // As a launch reads it, by lowercase x: a device that asks for no mode would fail to start.
+        let mode = next.values["fallback_mode"].trim();
+        let parts: Vec<_> = mode.split('x').collect();
+        let side = |text: &str| {
+            text.parse::<u32>()
+                .is_ok_and(|side| (64..=16384).contains(&side))
+        };
+        let valid = matches!(parts[..], [width, height, fps] if side(width)
+            && side(height)
+            && framegen::Rate::parse(fps).is_ok_and(|rate| rate.0 >= 1000));
+        if !valid {
+            bail!(
+                "fallback_mode must be WIDTHxHEIGHTxFPS (for example 1920x1080x60), 64 to 16384 pixels and 1 to 1000 fps"
+            );
         }
     }
-    if changed("virtual_display_layout") {
-        check_enum_dash(
-            next,
-            "virtual_display_layout",
-            &[
-                "exclusive",
-                "extended",
-                "extended_primary",
-                "extended_isolated",
-                "extended_primary_isolated",
-                "ensure_active",
-                "ensure_primary",
-                "ensure_only_display",
-            ],
-        )?;
+    if changed("key_repeat_frequency")
+        && !unquote(next.values["key_repeat_frequency"].trim())
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|rate| (0.0..=1000.0).contains(&rate))
+    {
+        bail!("key_repeat_frequency must be between 0 and 1000");
     }
     if changed("minimum_fps_target") {
         let raw = unquote(next.values["minimum_fps_target"].trim()).trim();
@@ -230,11 +169,6 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
         if !value.is_finite() || !(0.0..=1000.0).contains(&value) {
             bail!("minimum_fps_target must be between 0 and 1000");
         }
-    }
-    if changed("frame_limiter_enable")
-        && parse_boolean(&next.values["frame_limiter_enable"]).is_none()
-    {
-        check_enum(next, "frame_limiter_enable", &["auto", "always", "off"])?;
     }
     for key in [
         "dd_activate_virtual_display",
@@ -388,6 +322,7 @@ mod tests {
             json!({"dd_manual_rotation": 270}),
             json!({"dd_manual_resolution": "2560x1440"}),
             json!({"dd_manual_refresh_rate": 59.94}),
+            json!({"fallback_mode": "3840x2160x59.94"}),
             json!({"dd_hdr_option": "force_on"}),
             json!({"frame_limiter_enable": "auto"}),
             json!({"controller": true}),
@@ -397,6 +332,58 @@ mod tests {
             json!({"back_button_timeout": 500}),
         ] {
             assert!(saved(good.clone()).is_ok(), "expected save: {good}");
+        }
+    }
+
+    #[test]
+    fn a_choice_is_saved_as_the_host_reads_it_and_anything_else_is_refused() {
+        for (key, sent, stored) in [
+            ("audio_capture_mode", "Game", "game"),
+            ("audio_capture_mode", "\"system\"", "system"),
+            ("dd_resolution_option", "Manual", "manual"),
+            (
+                "dd_configuration_option",
+                "Ensure-Primary",
+                "ensure_primary",
+            ),
+            ("origin_web_ui_allowed", "LAN", "lan"),
+            ("capture", "IDD_PUSH", "idd-push"),
+            ("rtss_frame_limit_type", "FrontEdgeSync", "front edge sync"),
+            ("gamepad", "VHF_DS5", "vhf_ds5"),
+            ("encoder", "AMF", "amf"),
+            // An earlier or other host's word stays; the host reads it too.
+            ("encoder", "amdvce", "amdvce"),
+            ("min_log_level", "2", "2"),
+            ("dd_virtual_display_scale", "-1", "-1"),
+        ] {
+            let config = saved(json!({ key: sent })).unwrap();
+            assert_eq!(config.values[key], stored, "{key} = {sent}");
+        }
+        // A setting saved earlier in a word the host does not know blocks no other save.
+        let mut config = Config::parse("guest_join = maybe").unwrap();
+        let other = json!({"max_bitrate": 1000});
+        config.update(other.as_object().unwrap()).unwrap();
+        for bad in [
+            json!({"origin_web_ui_allowed": "everyone"}),
+            json!({"address_family": "ipv5"}),
+            json!({"wan_encryption_mode": 5}),
+            json!({"guest_join": "maybe"}),
+            json!({"privacy_curtain_mode": "black"}),
+            json!({"back_grip_l4": "z"}),
+            json!({"rtss_frame_limit_type": "sideways"}),
+            json!({"dvr_ring_seconds": 45}),
+            json!({"dvr_quota_gb": 1000}),
+            json!({"rtx_video_scale": 20}),
+            json!({"key_repeat_frequency": 5000}),
+            json!({"key_repeat_frequency": "NaN"}),
+            json!({"nvenc_preset": 9}),
+            json!({"fallback_mode": "1920x1080"}),
+            json!({"fallback_mode": "1920X1080X60"}),
+            json!({"fallback_mode": "10x10x60"}),
+            json!({"fallback_mode": "1920x1080x0"}),
+            json!({"library_recent_max_age_days": -1}),
+        ] {
+            assert!(saved(bad.clone()).is_err(), "expected refusal: {bad}");
         }
     }
 

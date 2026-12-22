@@ -47,7 +47,8 @@
   }
   .segments {
     display: grid;
-    grid-auto-columns: minmax(0, 1fr);
+    /* Alike, unless a word of a longer language needs more room. */
+    grid-auto-columns: minmax(min-content, 1fr);
     grid-auto-flow: column;
     padding: var(--space-1);
     border-radius: calc(var(--radius) + 4px);
@@ -64,6 +65,7 @@
     font-size: var(--text-sm);
     font-weight: var(--weight-medium);
     line-height: var(--leading-tight);
+    overflow-wrap: normal;
     text-align: center;
     cursor: pointer;
     transition:

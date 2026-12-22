@@ -14,20 +14,26 @@
   import PlayLaunchCurtain from './PlayLaunchCurtain.svelte';
   import PlayLibrary from './PlayLibrary.svelte';
   import PlayPairCard from './PlayPairCard.svelte';
+  import PlayReplaceCard from './PlayReplaceCard.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
+  import PlayTypeText from './PlayTypeText.svelte';
+  import { loadRecent, recentFirst, savePlayed } from './play-library';
   import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
     applySetVolume,
     applyToggleMute,
+    bitrateOptionsFor,
     choicesEqual,
     chooseRate,
     chooseSize,
     clearSavedChoice,
     isEffectivelyMuted,
+    loadSavedBitrate,
     loadSavedChoice,
     rateOptionsFor,
     resolveStartAudioState,
+    saveBitrate,
     saveChoice,
     showAutoplayMutedBanner,
     sizeId,
@@ -36,11 +42,12 @@
     VOLUME_STEP,
   } from './play-picture';
   import { copyText } from '../lib/clipboard';
-  import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
+  import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, inTheWay, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
-  import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
+  import { CachedRect, chordMessages, cropPadding, exitPointerLock, lockKeyboard, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
+  import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
   import { RefusedError, SignallingError } from '../lib/webrtc/signalling';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
@@ -65,8 +72,13 @@
   let preferredCodecs = $state.raw<Choice['codec'][]>([]);
   let hasSavedChoice = $state(loadSavedChoice() !== null);
   let choice = $state.raw<Choice | null>(null);
+  /** What the player asks for in kbps; 0 leaves it to the resolution. */
+  let bitrate = $state(loadSavedBitrate());
+  let bitratesKbps = $state.raw<readonly number[] | undefined>(undefined);
   let status = $state('');
   let menu = $state(false);
+  /** The menu shows the field for text instead of the dock. */
+  let typing = $state(false);
   let userMuted = $state(false);
   let autoMuted = $state(false);
   let volume = $state(1);
@@ -76,6 +88,8 @@
   let playing = $state('');
   let playingApp = $state.raw<AppEntry | null>(null);
   let playedFrom = 0;
+  /** The game to start once the player agrees that the running one quits. */
+  let replacing = $state.raw<{ app: AppEntry; running: AppEntry } | null>(null);
   /** The game the network failed in, to go on with when the PC answers in time. */
   let resume: { id: string; until: number } | null = null;
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -85,6 +99,7 @@
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
   let pointerLockNotice = $state('');
+  let trackpad = $state(savedTrackpad());
   let statsOn = $state(savedStats());
   let stats = $state.raw<StreamStats | null>(null);
   const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
@@ -125,6 +140,7 @@
     getStream: () => stream,
     getVideoRect: () => videoRect,
     getTargetSize: () => choice,
+    getTrackpad: () => trackpad,
     getPointerLockPref: () => pointerLockPref,
     setPointerLockPref: (v) => (pointerLockPref = v),
     getPointerLocked: () => pointerLocked,
@@ -187,16 +203,19 @@
   const codecs = $derived(CODECS.filter((c) => options.some((o) => o.codec === c.id)));
   const sizeOptions = $derived(sizeOptionsFor(options, choice?.codec));
   const rateOptions = $derived(rateOptionsFor(options, choice));
+  const bitrateOptions = $derived(bitrateOptionsFor(bitratesKbps, options, choice));
+  /** A saved bitrate this PC no longer offers counts as automatic. */
+  const activeBitrate = $derived(bitrateOptions.some((item) => item.kbps === bitrate) ? bitrate : 0);
   const activeSizeId = $derived(choice ? sizeId(choice.width, choice.height) : '');
   const picture = $derived(choice ? `${codecName(choice.codec)} · ${choice.height}p${choice.fps}` : '');
   const recommendedChoice = $derived(defaultChoice(options, preferredCodecs));
   const recommendedPicture = $derived(
     recommendedChoice ? `${codecName(recommendedChoice.codec)} · ${recommendedChoice.height}p${recommendedChoice.fps}` : '',
   );
-  const isRecommended = $derived(!hasSavedChoice && choicesEqual(choice, recommendedChoice));
+  const isRecommended = $derived(!hasSavedChoice && activeBitrate === 0 && choicesEqual(choice, recommendedChoice));
   /** What a press does on the screen that shows, for the glyph bar; null where nothing can be pressed. */
   const hintContext = $derived<HintContext | null>(
-    phase === 'library' ? (apps.length ? 'library' : null) : phase === 'error' ? 'error' : phase === 'pair' && pairError ? 'pair-failed' : null,
+    phase === 'library' ? (replacing ? 'question' : apps.length ? 'library' : null) : phase === 'error' ? 'error' : phase === 'pair' && pairError ? 'pair-failed' : null,
   );
   const footHints = $derived(hintContext !== null && hints(source, hintContext).length > 0);
   /** Touch and mouse get no hint, so the handle shows itself for a moment instead. */
@@ -337,6 +356,7 @@
     };
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     options = streamOptions(opened.capabilities, receivable);
+    bitratesKbps = opened.capabilities.bitratesKbps;
     const preferred = await hardwareCodecs(receivable);
     if (gone || stream !== opened) return;
     preferredCodecs = preferred;
@@ -358,17 +378,26 @@
     await library();
   }
 
-  /** The library, with the running flags fresh, and the covers not loaded yet. */
-  async function library() {
+  /**
+   * The library, with the running flags fresh, and the covers not loaded yet. After a `refused`
+   * start it first asks about the game that stood in the way, if one did.
+   */
+  async function library(refused?: { app: AppEntry; error: unknown }) {
     const from = stream;
     if (!from) return;
     const run = ++libraryRun;
+    replacing = null;
     phase = 'library';
     loading = true;
     try {
       const list = await from.apps();
       if (gone || stream !== from || libraryRun !== run) return;
-      apps = list;
+      apps = recentFirst(list, loadRecent());
+      const running = refused && inTheWay(refused.error, list, refused.app);
+      if (refused && running) {
+        notice = '';
+        replacing = { app: refused.app, running };
+      }
     } catch (error) {
       if (gone || stream !== from || libraryRun !== run) return;
       return failed(error);
@@ -444,7 +473,9 @@
     if (choice !== startChoice) return;
     const next = defaultChoice(options, preferred);
     if (!next) return;
-    const changed = !choicesEqual(choice, next);
+    const changed = activeBitrate !== 0 || !choicesEqual(choice, next);
+    bitrate = 0;
+    saveBitrate(0);
     choice = next;
     if (changed && stream && playingApp === startApp && attempt === startAttempt && (phase === 'stream' || phase === 'starting')) {
       await renegotiate();
@@ -471,10 +502,18 @@
     await renegotiate();
   }
 
-  async function start(app: AppEntry, fullscreen = true, gesture = false) {
+  async function switchBitrate(kbps: number) {
+    if (kbps === activeBitrate) return;
+    bitrate = kbps;
+    saveBitrate(kbps);
+    await renegotiate();
+  }
+
+  async function start(app: AppEntry, fullscreen = true, gesture = false, replace = false) {
     if (!stream || !choice || !video) return;
     libraryRun++;
     const current = (attempt = {});
+    replacing = null;
     notice = '';
     status = 'Starting…';
     menu = false;
@@ -507,32 +546,38 @@
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
     try {
-      await stream.start(app.id, choice, video, (text) => (status = text || 'Starting…'));
+      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), replace);
     } catch (error) {
       if (gone || attempt !== current || phase !== 'starting') return;
       console.error('The stream did not start:', error);
       leaveFullscreen();
       if (stream?.closed) return failed(error);
       notice = `${app.title} did not start: ${errorText(error)}`;
-      return library();
+      return library({ app, error });
     }
     if (attempt !== current) return;
     phase = 'stream';
+    savePlayed(app.id);
     playedFrom = performance.now();
     status = '';
     surfaceInput.reset();
     surface?.focus();
   }
 
+  function keepRunning() {
+    replacing = null;
+    void tick().then(focusFirst);
+  }
+
   function leaveFullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
   }
 
-  /** Full screen, with Escape kept for the game where the browser can (it opens the dock when held). */
+  /** Full screen, with every key kept for the game where the browser can (Escape opens the dock when held). */
   function enterFullscreen() {
     document.documentElement
       .requestFullscreen?.()
-      .then(() => (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard?.lock?.(['Escape']))
+      .then(() => lockKeyboard(true))
       .catch(() => {});
   }
 
@@ -551,6 +596,11 @@
     pointerLockPref = !pointerLockPref;
     pointerLockNotice = '';
     if (!pointerLockPref) exitPointerLock();
+  }
+
+  function toggleTrackpad() {
+    trackpad = !trackpad;
+    saveTrackpad(trackpad);
   }
 
   function syncAudio() {
@@ -666,6 +716,7 @@
 
   async function openMenu() {
     clearTimeout(closeMenuTimer);
+    typing = false;
     exitPointerLock();
     stream?.releaseAll();
     surfaceInput.resetButtons();
@@ -688,6 +739,12 @@
       surface?.focus();
       if (pointerLockPref && source === 'mouse' && surface) void requestPointerLock(surface);
     });
+  }
+
+  /** Presses keys on the PC from the menu, and goes back to see what they did. */
+  function pressChord(codes: readonly string[]) {
+    for (const message of chordMessages(codes)) stream?.send(message);
+    closeMenu();
   }
 
   function disconnect() {
@@ -740,8 +797,9 @@
     void library();
   }
 
+  /** The first control, never a text field: that would bring up a phone's or TV's keyboard. */
   function focusFirst() {
-    (menuBox ?? screen)?.querySelector<HTMLElement>('[data-nav]')?.focus();
+    (menuBox ?? screen)?.querySelector<HTMLElement>('[data-nav]:not(input)')?.focus();
   }
 
   /** The focus moves over the menu while it is open, else over the page with its header. */
@@ -759,6 +817,7 @@
     if (action === 'menu') return;
     if (action === 'back') {
       if (menu) closeMenu();
+      else if (replacing) keepRunning();
       return;
     }
     if (menu && (action === 'left' || action === 'right')) {
@@ -847,6 +906,10 @@
     if (video && choice) return cropPadding(video, { width: choice.width, height: choice.height });
   });
 
+  /** Left and Right move the caret there; Up and Down leave the field. */
+  const inTextField = (target: EventTarget | null) =>
+    target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'search');
+
   function windowKey(event: KeyboardEvent) {
     const from = keySource(event, agent);
     if (from !== source) source = from;
@@ -861,7 +924,7 @@
       return;
     }
     const action = keyAction(event);
-    if (!action) return;
+    if (!action || (inTextField(event.target) && (event.isComposing || action === 'left' || action === 'right'))) return;
     event.preventDefault();
     // Holding Back opened the menu; its repeats must not close it again.
     if (action === 'back' && event.repeat) return;
@@ -1039,11 +1102,13 @@
     {#if notice && (phase === 'library' || phase === 'pair')}<p class="notice" role="alert">{notice}</p>{/if}
   {/if}
 
-  <section class="screen" class:centred={phase !== 'library'} bind:this={screen} hidden={live}>
+  <section class="screen" class:centred={phase !== 'library' || replacing !== null} bind:this={screen} hidden={live}>
     {#if phase === 'connecting'}
       <p class="connecting" role="status"><span class="pulse" aria-hidden="true"></span>Connecting…</p>
     {:else if phase === 'pair'}
       <PlayPairCard {pin} {name} error={pairError} onretry={pair} />
+    {:else if phase === 'library' && replacing}
+      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, true)} />
     {:else if phase === 'library'}
       <PlayLibrary {apps} {covers} {loading} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
@@ -1110,7 +1175,9 @@
         <span aria-hidden="true"></span>
       </button>
     {/if}
-    {#if menu}
+    {#if menu && typing}
+      <PlayTypeText bind:box={menuBox} send={(message) => stream?.send(message)} onclose={closeMenu} />
+    {:else if menu}
       <PlayDock
         bind:box={menuBox}
         title={playing}
@@ -1121,6 +1188,8 @@
         size={activeSizeId}
         rates={rateOptions}
         rate={choice?.fps ?? 0}
+        bitrates={bitrateOptions}
+        bitrate={activeBitrate}
         recommended={isRecommended}
         {recommendedPicture}
         {muted}
@@ -1130,18 +1199,23 @@
         {canFullscreen}
         pointerLock={pointerLockPref}
         {canPointerLock}
+        {trackpad}
         {source}
         onresume={closeMenu}
         oncodec={switchCodec}
         onsize={switchSize}
         onrate={switchRate}
+        onbitrate={switchBitrate}
         onrecommended={() => void resetToRecommended()}
         oncopydiagnostics={copyDiagnostics}
         onvolume={setVolume}
         onfullscreen={toggleFullscreen}
         onpointerlock={togglePointerLock}
+        ontrackpad={toggleTrackpad}
         onmute={toggleMute}
         onstats={toggleStats}
+        ontype={phase === 'stream' ? () => (typing = true) : undefined}
+        onchord={phase === 'stream' ? pressChord : undefined}
         ondisconnect={disconnect}
         onquit={quit}
       />

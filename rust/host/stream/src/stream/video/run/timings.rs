@@ -297,6 +297,7 @@ impl TimingsWindow {
         let cc_u64 = |key: &str| cc[key].as_u64();
         let ms = |key: &str| timing[key].as_f64().unwrap_or(0.);
         let input = s.stats.input_latency.lock().unwrap().take();
+        let stalls = s.stats.control_stalls.take();
         let fps_of =
             |pick: fn(&butterpollo_media_policy::pipeline_rates::PipelineRates) -> Option<u32>| {
                 pipeline.and_then(pick).map(|mhz| f64::from(mhz) / 1000.)
@@ -436,6 +437,12 @@ impl TimingsWindow {
             // read of a pass's first datagram to its input injected, p50/p99/max ms.
             input_receive_to_injected_ms = %input,
             input_passes = input.passes,
+            // The longest pass of the control worker, which all clients' input shares, and
+            // the longest single call into a virtual device's driver by any client's input:
+            // keyboard/mouse/touchpad/gamepad ms. Gamepads have threads of their own, so
+            // their calls don't hold the pass up.
+            control_pass_max_ms = stalls.pass_ms,
+            input_driver_max_ms = %stalls,
             cc_state = %cc["state"].as_str().unwrap_or("off"),
             cc_shadow = cc["shadow"].as_bool().unwrap_or(false),
             cc_usage = cc["usage"].as_str(),
@@ -457,8 +464,9 @@ impl TimingsWindow {
             cc_feedback_bytes = cc_u64("feedback_bytes"),
             "stream timings"
         );
-        // Each sent frame's gap against the frame period (`send_gaps`), beside the
-        // microphone's and the pointer's arrival gaps: whether the host sent evenly.
+        // Each new picture's gap against the frame period or the game's own
+        // (`send_gaps`), beside the microphone's and the pointer's arrival gaps:
+        // whether the host sent evenly.
         if send_gaps.frames > 0 {
             let to_ms = |us: u32| f64::from(us) / 1000.;
             tracing::info!(

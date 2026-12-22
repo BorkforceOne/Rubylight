@@ -16,9 +16,17 @@ const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
 const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
 const { PadReads } = await server.ssrLoadModule('/src/lib/webrtc/gamepad-loop.ts');
 const { onTv } = await server.ssrLoadModule('/src/play/play-input-source.ts');
+const typed = await server.ssrLoadModule('/src/lib/webrtc/type-text.ts');
+const touchpad = await server.ssrLoadModule('/src/lib/webrtc/trackpad.ts');
 const { createSurfaceInput } = await server.ssrLoadModule('/src/lib/webrtc/surface-input.ts');
 
 const { goesOnAfterLoss } = await server.ssrLoadModule('/src/play/Play.svelte');
+const { default: ReplaceCard } = await server.ssrLoadModule('/src/play/PlayReplaceCard.svelte');
+const picture = await server.ssrLoadModule('/src/play/play-picture.ts');
+const library = await server.ssrLoadModule('/src/play/play-library.ts');
+const { default: Library } = await server.ssrLoadModule('/src/play/PlayLibrary.svelte');
+const { default: TypeText } = await server.ssrLoadModule('/src/play/PlayTypeText.svelte');
+const { default: Dock } = await server.ssrLoadModule('/src/play/PlayDock.svelte');
 const { default: Stream } = await server.ssrLoadModule('/src/pages/Stream.svelte');
 const { render } = await server.ssrLoadModule('svelte/server');
 
@@ -413,7 +421,8 @@ test('each page hears the mouse between frames, and each stream sends it so', ()
   }
 });
 
-test('a start that was stopped cannot fail the one after it', async (t) => {
+/** A signed-in stream to a made-up host: what the page `sent`, and `receive` for what the host says. */
+async function connected(t) {
   let socket;
   const globals = {
     WebSocket: class {
@@ -437,6 +446,11 @@ test('a start that was stopped cannot fail the one after it', async (t) => {
   receive({ type: 'authenticated' });
   receive({ type: 'capabilities', videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264'], defaultBitrateKbps: 20000 }], extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } } });
   const stream = await opening;
+  return { stream, sent: socket.sent, receive };
+}
+
+test('a start that was stopped cannot fail the one after it', async (t) => {
+  const { stream, sent, receive } = await connected(t);
   const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
   const begin = (app) => stream.start(app, choice, { play: async () => {}, srcObject: null }, () => {});
   const refuse = (message) => receive({ type: 'error', requestType: 'start-session', code: 'internal-error', message });
@@ -448,10 +462,10 @@ test('a start that was stopped cannot fail the one after it', async (t) => {
   const second = begin('2');
   refuse('The first game did not start');
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(socket.sent.at(-1).type, 'start-session', 'the second start goes on');
+  assert.equal(sent.at(-1).type, 'start-session', 'the second start goes on');
   refuse('The second game did not start');
   await assert.rejects(second, /The second game did not start/);
-  assert.equal(socket.sent.at(-1).type, 'stop-session');
+  assert.equal(sent.at(-1).type, 'stop-session');
 });
 
 test('of two reconnect offers only the newest is answered', async () => {
@@ -544,7 +558,7 @@ test('a game goes on by itself after the network failed, and only then', () => {
   }
 
   const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
-  const ready = page.slice(page.indexOf('async function ready('), page.indexOf('async function library()'));
+  const ready = page.slice(page.indexOf('async function ready('), page.indexOf('async function library('));
   // The PC may have restarted meanwhile: only a game that still runs goes on, nothing is launched.
   assert.match(ready, /entry\.id === lost\.id && entry\.running[\s\S]*?return start\(app, false, true\);[\s\S]*?await library\(\);/);
   const connect = page.slice(page.indexOf('async function connect()'), page.indexOf('async function pair()'));
@@ -562,4 +576,280 @@ test('the press that closes the stream menu is not the game’s', () => {
     loop,
     /if \(menuPress\) menuPress = pads\.some\(\(p\) => p\?\.buttons\.some\(\(button\) => button\.pressed\)\);\s*if \(phase === 'stream'\) stream\.pollPads\(pads, now, paused \|\| menuPress\);/,
   );
+});
+
+test('a game that is in the way quits only after the player agreed', async (t) => {
+  const { stream, sent, receive } = await connected(t);
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
+  const said = [];
+  const begin = (replace) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), replace);
+
+  // The first try never quits anything: a co-op game may start beside the running one.
+  const plain = begin(false);
+  assert.equal(sent.at(-1).type, 'start-session');
+  receive({ type: 'error', requestType: 'start-session', code: 'session-active', message: 'Another app is running' });
+  const refused = await plain.then(() => assert.fail('it started'), (error) => error);
+
+  const running = { id: '1', title: 'Portal 2', artworkAvailable: false, running: true };
+  const wanted = { ...running, id: '2', title: 'Skybound', running: false };
+  assert.equal(client.inTheWay(refused, [wanted, running], wanted), running);
+  // Another device streams the wanted game itself, nothing runs any more, or it failed for another reason.
+  assert.equal(client.inTheWay(refused, [{ ...wanted, running: true }], wanted), null);
+  assert.equal(client.inTheWay(refused, [wanted], wanted), null);
+  assert.equal(client.inTheWay(new signalling.SignallingError('The launch failed', 'internal-error'), [wanted, running], wanted), null);
+
+  // Agreed: the host quits the other game first, and says so when it could not.
+  const replaced = begin(true);
+  assert.deepEqual([sent.at(-1).type, sent.at(-1).appId], ['switch-session', '2']);
+  assert.equal(said.at(-1), 'Quitting the running game…');
+  receive({ type: 'host-session-status', state: 'switching' });
+  receive({ type: 'host-session-status', state: 'starting' });
+  assert.equal(said.at(-1), 'Starting the app…');
+  receive({ type: 'host-session-status', state: 'failed', message: 'The previous stream did not stop in time' });
+  await assert.rejects(replaced, /The previous stream did not stop in time/);
+  // The next start gets its own offer: here it goes on to the connection, which Node does not have.
+  const next = begin(true);
+  receive({ type: 'offer', sessionId: 's', sdp: 'v=0' });
+  await assert.rejects(next, /RTCPeerConnection/);
+
+  const body = render(ReplaceCard, { props: { next: 'Skybound', running: 'Portal 2', onkeep() {}, onreplace() {} } }).body;
+  assert.match(body, /Quit Portal 2 and start Skybound\?/);
+  assert.match(body, /Unsaved progress may be lost/);
+  // The focus goes to the first button, which must not be the one that quits a game.
+  assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit and start</);
+});
+
+test('typed and pasted text reaches the PC in order, in parts the host takes', (t) => {
+  const text = (value) => ({ v: 1, type: 'text', text: value });
+  const press = (code) => [key(code, true), key(code, false)];
+  assert.deepEqual(typed.textMessages('Grüße\tan\r\nalle\n'), [text('Grüße'), ...press('Tab'), text('an'), ...press('Enter'), text('alle'), ...press('Enter')]);
+  assert.deepEqual(typed.textMessages('a\u0000\u001b[31mb\u007f'), [text('a[31mb')], 'control characters press nothing');
+  assert.deepEqual(typed.textMessages(''), []);
+  // The host counts characters, not UTF-16 units, and refuses a 33rd.
+  const smile = String.fromCodePoint(0x1f600);
+  assert.deepEqual(typed.textMessages(smile.repeat(33)), [text(smile.repeat(32)), text(smile)]);
+  const rust = readFileSync(new URL('../core/session/src/webrtc/input.rs', import.meta.url), 'utf8');
+  assert.match(rust, new RegExp(`MAX_TEXT_CHARS: usize = ${typed.MAX_TEXT_CHARS};`));
+
+  // A long text goes in parts, and a key pressed meanwhile waits for its turn.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  const queue = new typed.TextQueue((message) => sent.push(message));
+  queue.text('x'.repeat(typed.MAX_TYPED_CHARS));
+  queue.key('Enter');
+  assert.ok(sent.length < 64, `${sent.length} at once`);
+  pass(t, 1000);
+  assert.equal(sent.filter((message) => message.type === 'text').map((message) => message.text).join('').length, typed.MAX_TYPED_CHARS);
+  assert.deepEqual(sent.slice(-2), press('Enter'));
+});
+
+test('the field for text is offered where it can send, and every part of it can be reached', () => {
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch' };
+  assert.match(render(Dock, { props: { ...dock, ontype() {} } }).body, /data-nav[^>]*>(?:(?!<\/button>)[\s\S])*>Type text</);
+  assert.doesNotMatch(render(Dock, { props: dock }).body, /Type text/, 'not before the stream runs');
+  const body = render(TypeText, { props: { send() {}, onclose() {} } }).body;
+  assert.match(body, /<textarea data-nav[^>]*aria-label="Text for the PC"/);
+  for (const label of ['Send', 'Enter', 'Backspace', 'Back to game']) assert.match(body, new RegExp(`data-nav[^>]*>${label}<`));
+  // A guest gets it only with an invite for the keyboard, and the game no keys while it is open.
+  const page = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  assert.match(page, /\{#if typing\}<Button icon="keyboard" onclick=\{write\}>Type text</);
+  assert.match(page, /isActive: \(\) => phase === 'streaming' && typing && !writing/);
+});
+
+test('the player’s bitrate is what the host is asked for, and automatic follows the resolution', async (t) => {
+  const { stream, sent, receive } = await connected(t);
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
+  for (const [bitrateKbps, asked] of [[undefined, 20000], [50000, 50000]]) {
+    const start = stream.start('1', { ...choice, bitrateKbps }, { play: async () => {}, srcObject: null }, () => {});
+    assert.equal(sent.at(-1).video.bitrateKbps, asked);
+    receive({ type: 'error', requestType: 'start-session', code: 'internal-error', message: 'No' });
+    await assert.rejects(start);
+  }
+
+  // What the page offers is in the host's list and its accepted range (capabilities.rs).
+  const rust = readFileSync(new URL('../core/session/src/webrtc/capabilities.rs', import.meta.url), 'utf8');
+  const offered = rust.match(/SELECTABLE_BITRATES_KBPS: \[u32; 11\] = \[([^\]]*)\]/)[1].split(',').map((n) => Number(n.replaceAll('_', ''))).filter(Boolean);
+  const options = [{ ...choice, frameRates: [60], bitrateKbps: 20000 }];
+  const shown = picture.bitrateOptionsFor(offered, options, choice);
+  assert.deepEqual(shown[0], { kbps: 0, label: 'Automatic (20 Mbps)' });
+  assert.deepEqual(shown.slice(1).map((item) => item.kbps), [10000, 15000, 20000, 30000, 50000, 80000, 100000]);
+  assert.deepEqual(picture.bitrateOptionsFor(undefined, options, choice), [], 'a host that lists none');
+  assert.deepEqual(picture.bitrateOptionsFor([30000], options, choice).map((item) => item.kbps), [0, 30000]);
+
+  const items = new Map();
+  const store = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v), removeItem: (k) => items.delete(k) };
+  picture.saveBitrate(50000, store);
+  assert.equal(picture.loadSavedBitrate(store), 50000);
+  picture.saveBitrate(0, store);
+  assert.equal(items.size, 0);
+  store.setItem(picture.BITRATE_KEY, '999999');
+  assert.equal(picture.loadSavedBitrate(store), 0, 'a bitrate the host would refuse is not kept');
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'xbox' };
+  const body = render(Dock, { props: { ...dock, bitrates: shown, bitrate: 30000, onbitrate() {} } }).body;
+  assert.match(body, /aria-label="Bitrate"/);
+  assert.match(body, /data-nav[^>]*aria-pressed="true"[^>]*>30 Mbps</);
+});
+
+test('a finger on the trackpad moves, clicks, right-clicks, scrolls and drags', () => {
+  const did = [];
+  const pad = new touchpad.Trackpad({
+    move: (dx, dy) => did.push(['move', dx, dy]),
+    scroll: (dx, dy) => did.push(['scroll', dx, dy]),
+    button: (button, down) => did.push([down ? 'down' : 'up', button]),
+  });
+  const done = () => did.splice(0);
+
+  pad.down(1, 100, 100, 0);
+  pad.move(1, 100.4, 100, 100);
+  assert.deepEqual(done(), [], 'less than a pixel is kept');
+  pad.move(1, 101.2, 98, 200);
+  assert.deepEqual(done(), [['move', 1, -2]]);
+  pad.up(1, 1000);
+  assert.deepEqual(done(), [], 'a slow touch is no tap');
+
+  pad.down(2, 100, 100, 2000);
+  pad.up(2, 2100);
+  assert.deepEqual(done(), [['down', 0], ['up', 0]]);
+  // Down again at once: a drag, which a second finger neither ends nor turns into scrolling.
+  pad.down(3, 110, 100, 2300);
+  pad.move(3, 140, 100, 2310);
+  pad.down(4, 300, 300, 2320);
+  pad.move(4, 300, 360, 2330);
+  pad.up(4, 2340);
+  assert.deepEqual(done(), [['down', 0], ['move', 72, 0]]);
+  pad.up(3, 2400);
+  assert.deepEqual(done(), [['up', 0]]);
+
+  pad.down(5, 100, 100, 5000, true);
+  pad.down(6, 200, 100, 5010);
+  pad.up(5, 5100);
+  pad.move(6, 205, 100, 5110);
+  pad.up(6, 5120);
+  assert.deepEqual(done(), [['down', 2], ['up', 2]], 'two fingers right-click, and the last one lifted moves nothing');
+
+  pad.down(7, 100, 100, 6000);
+  pad.down(8, 200, 100, 6000);
+  pad.move(7, 100, 130, 6020);
+  pad.move(8, 200, 130, 6020);
+  pad.up(7, 6100);
+  pad.up(8, 6100);
+  assert.deepEqual(done(), [['scroll', -0, -120], ['scroll', -0, -120]], 'the page follows the fingers, and no click comes after');
+
+  // The browser takes the finger away in a drag: the button goes up, and nothing is clicked.
+  pad.down(9, 0, 0, 7000);
+  pad.up(9, 7010);
+  pad.down(9, 0, 0, 7100);
+  pad.cancel();
+  pad.up(9, 7110);
+  assert.deepEqual(done(), [['down', 0], ['up', 0], ['down', 0], ['up', 0]]);
+  // A finger lifted unseen does not make the next one the second.
+  pad.down(10, 0, 0, 8000, true);
+  pad.down(11, 0, 0, 9000, true);
+  pad.up(11, 9010);
+  assert.deepEqual(done(), [['down', 0], ['up', 0]]);
+});
+
+test('fingers are a trackpad only where the player turned it on, and never the mouse’s place', (t) => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const surface = { focus() {}, setPointerCapture() {} };
+  Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
+  t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
+  const sent = [];
+  let on = true;
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    getTargetSize: () => null,
+    getTrackpad: () => on,
+    getPointerLocked: () => false,
+    getPointerLockPref: () => false,
+    getStream: () => ({ send: (message) => message && sent.push(message), releaseAll() {} }),
+    appleKeyboard: false,
+  });
+  const at = (type, clientX, timeStamp, pointerType = 'touch') =>
+    controls.pointer({ type, pointerType, pointerId: 1, isPrimary: true, clientX, clientY: 0, buttons: type === 'pointerup' ? 0 : 1, timeStamp, preventDefault() {} });
+  at('pointerdown', 100, 0);
+  at('pointerup', 100, 50);
+  at('pointerdown', 100, 100);
+  at('pointermove', 110, 200);
+  controls.pressed(0);
+  assert.deepEqual(sent.splice(0).map(({ type, dx, down }) => [type, dx ?? down]), [
+    ['mouse-button', true], ['mouse-button', false], ['mouse-button', true], ['mouse-move', 10], ['mouse-button', false],
+  ]);
+  // A pen keeps its place, and so does a finger once it is off again.
+  at('pointerdown', 500, 1000, 'pen');
+  at('pointerup', 500, 1050, 'pen');
+  on = false;
+  at('pointerdown', 500, 2000);
+  assert.deepEqual(sent.map((message) => message.type), ['mouse-position', 'mouse-button', 'mouse-position', 'mouse-button', 'mouse-position', 'mouse-button']);
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, ontrackpad() {} };
+  assert.match(render(Dock, { props: { ...dock, source: 'touch' } }).body, />Trackpad</);
+  assert.doesNotMatch(render(Dock, { props: { ...dock, source: 'mouse' } }).body, />Trackpad</);
+});
+
+test('the play page finds a game by its name and shows the last played ones first', () => {
+  const app = (id, title, running = false) => ({ id, title, artworkAvailable: false, running });
+  const apps = [app('1', 'Astro Bot'), app('2', 'Pokémon Violet'), app('3', 'Portal 2'), app('4', 'The Portal Chronicles', true)];
+  const ids = (list) => list.map((entry) => entry.id).join('');
+  assert.equal(ids(library.recentFirst(apps, [])), '4123');
+  assert.equal(ids(library.recentFirst(apps, ['3', '9', '4', '2'])), '4321');
+  assert.equal(ids(apps), '1234', 'the PC’s list itself stays');
+
+  assert.equal(ids(library.matching(apps, 'pokemon')), '2');
+  assert.equal(ids(library.matching(apps, ' PORTAL  chron ')), '4');
+  assert.equal(ids(library.matching(apps, '  ')), '1234');
+  assert.equal(ids(library.matching(apps, 'zelda')), '');
+
+  const items = new Map();
+  const store = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, v) };
+  for (const id of ['1', '2', '1']) library.savePlayed(id, store);
+  assert.deepEqual(library.loadRecent(store), ['1', '2']);
+  for (let id = 0; id < 100; id++) library.savePlayed(`${id}`, store);
+  assert.equal(library.loadRecent(store).length, 24);
+  for (const broken of ['{', '{"a":1}', '[1,null]']) {
+    items.set(library.RECENT_KEY, broken);
+    assert.deepEqual(library.loadRecent(store), [], broken);
+  }
+
+  const many = Array.from({ length: library.SEARCH_FROM }, (_, i) => app(`${i}`, `Game ${i}`));
+  const show = (list) => render(Library, { props: { apps: list, covers: {}, loading: false, onstart() {} } }).body;
+  assert.match(show(many), /<input type="search" data-nav[^>]*aria-label="Search games"/);
+  assert.doesNotMatch(show(many.slice(1)), /type="search"/);
+  // The page opens on a game: a field in focus would bring up the keyboard of a phone or TV.
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  assert.match(page, /querySelector<HTMLElement>\('\[data-nav\]:not\(input\)'\)\?\.focus\(\);/);
+});
+
+test('the menu presses the keys a player’s own computer keeps, and full screen hands them over', async (t) => {
+  assert.deepEqual(input.chordMessages(['ControlLeft', 'ShiftLeft', 'Escape']), [
+    key('ControlLeft', true), key('ShiftLeft', true), key('Escape', true),
+    key('Escape', false), key('ShiftLeft', false), key('ControlLeft', false),
+  ]);
+  // The host drops a code its table does not have.
+  const rust = readFileSync(new URL('../core/session/src/webrtc/input.rs', import.meta.url), 'utf8');
+  for (const code of input.CHORDS.flatMap((chord) => chord.codes)) assert.ok(rust.includes(`"${code}"`), code);
+
+  const dock = { title: 'Portal 2', picture: '', muted: false, stats: false, fullscreen: false, canFullscreen: false, source: 'touch' };
+  const body = render(Dock, { props: { ...dock, onchord() {} } }).body;
+  for (const { name } of input.CHORDS) assert.ok(body.includes(`>${name}</button>`), name);
+  assert.doesNotMatch(render(Dock, { props: dock }).body, />Alt\+Tab</, 'not before the stream runs');
+
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', real));
+  const locked = [];
+  const pretend = (value) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value });
+  pretend({ keyboard: { lock: async (...keys) => void locked.push(keys) } });
+  await input.lockKeyboard(true);
+  await input.lockKeyboard(false);
+  assert.deepEqual(locked, [[], [['Escape']]]);
+  pretend({ keyboard: { lock: () => Promise.reject(new Error('no')) } });
+  await input.lockKeyboard(true);
+  pretend({});
+  assert.equal(input.lockKeyboard(true), undefined, 'Firefox and Safari');
+  // A guest who may not type keeps the keys on their own computer.
+  assert.match(readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8'), /lockKeyboard\(typing\)/);
 });

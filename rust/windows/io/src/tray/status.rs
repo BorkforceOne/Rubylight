@@ -25,7 +25,7 @@ pub enum Status {
     Idle,
     /// An app runs and a client streams it.
     Streaming,
-    /// The app runs without a client (paused).
+    /// The app runs without a client (paused), or nothing runs and something needs a look.
     Attention,
     /// The app closed right after it started.
     Error,
@@ -266,7 +266,8 @@ fn disconnect_work_label(work: WorkStatus) -> String {
     }
 }
 
-/// The menu's first, disabled line: what is happening.
+/// The menu's first, disabled line: what is happening. [`name_problem`] puts an entry there
+/// when nothing runs and something needs a look.
 pub fn header(status: Status, app: Option<&str>) -> String {
     match (status, app) {
         (Status::Streaming, Some(app)) => format!("Streaming {app}"),
@@ -544,6 +545,22 @@ pub fn name_update(items: &mut [Item], version: &str) {
             *label = format!("New version: Rubylight {version}...");
         }
     }
+}
+
+/// Have the menu lead with what needs a look, as an entry that opens the page for it: in place
+/// of "Ready", or under what runs.
+pub fn name_problem(items: &mut Vec<Item>, problem: &str) {
+    let named = entry(Action::ShowProblem, format!("{problem}..."));
+    let ready = Item::Header(header(Status::Idle, None));
+    if items.first() == Some(&ready) {
+        items[0] = named;
+        return;
+    }
+    let below = items
+        .iter()
+        .position(|item| *item == Item::Separator)
+        .unwrap_or(items.len());
+    items.insert(below, named);
 }
 
 /// A label as a menu shows it: an ampersand would underline the next letter.

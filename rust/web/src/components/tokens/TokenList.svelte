@@ -21,7 +21,7 @@
 
   /** "Games (view, change)": what a path lets a script do, in the words the permissions are picked by. */
   const powers = (token: ApiToken) =>
-    token.scopes.map((scope) => `${scopeLabel(scope.path)} (${[...new Set(scope.methods.map(methodWord))].join(', ').toLowerCase()})`);
+    token.scopes.map((scope) => `${scopeLabel(scope.path)} (${[...new Set(scope.methods.map(methodWord))].join(', ')})`);
   const created = (value: number | string) => (typeof value === 'number' ? when(value) : value);
 
   async function revoke(token: ApiToken) {
@@ -76,7 +76,7 @@
             disabled={revoking !== null}
             onclick={() => revoke(token)}
           >
-            Revoke
+            Revoke<span class="visually-hidden">{` ${created(token.created_at)}`}</span>
           </Button>
         </li>
       {/each}

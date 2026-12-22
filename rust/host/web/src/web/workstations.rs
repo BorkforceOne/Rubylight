@@ -619,45 +619,49 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         && body.len() <= 1024
         && let Some(cmd) = parse_agent_command(&body)
     {
-        use butterpollo_session::mcp_bridge::unix_time_ms;
+        use butterpollo_session::mcp_bridge::{AgentActionError, unix_time_ms};
         let Some(bridge) = butterpollo_stream::mcp_bridge::active_bridge(&h) else {
             return error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The host MCP bridge is not active.",
             );
         };
-        let now_ms = unix_time_ms();
-        match cmd {
-            AgentCommandKind::Pause => {
-                let _ = bridge.note_human_input(now_ms);
-            }
-            AgentCommandKind::Takeover => {
-                let _ = bridge.human_takeover(now_ms);
-            }
-            AgentCommandKind::Approve { request_id } => {
-                use butterpollo_session::mcp_bridge::AgentActionError;
-                if let Err(err) = bridge
-                    .dispatcher()
-                    .approve_local_for_request(request_id.as_deref().unwrap_or(""), now_ms)
-                {
-                    return match err {
-                        AgentActionError::Disabled => error(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "Host AI agent control is disabled.",
-                        ),
-                        AgentActionError::Conflict(msg) => error(StatusCode::CONFLICT, &msg),
-                        AgentActionError::Internal(msg) => {
-                            error(StatusCode::SERVICE_UNAVAILABLE, &msg)
-                        }
-                    };
+        // Approve may first add a virtual display, which takes seconds.
+        let applied = tokio::task::spawn_blocking(move || -> Result<(), AgentActionError> {
+            let now_ms = unix_time_ms();
+            match cmd {
+                AgentCommandKind::Pause => {
+                    let _ = bridge.note_human_input(now_ms);
                 }
+                AgentCommandKind::Takeover => {
+                    let _ = bridge.human_takeover(now_ms);
+                }
+                AgentCommandKind::Approve { request_id } => {
+                    bridge
+                        .dispatcher()
+                        .approve_local_for_request(request_id.as_deref().unwrap_or(""), now_ms)?;
+                }
+                AgentCommandKind::Deny => {
+                    let _ = bridge.deny_local(now_ms);
+                }
+                AgentCommandKind::Reset => bridge.reset_kill_local(),
             }
-            AgentCommandKind::Deny => {
-                let _ = bridge.deny_local(now_ms);
+            Ok(())
+        })
+        .await;
+        match applied {
+            Ok(Ok(())) => {}
+            Ok(Err(AgentActionError::Disabled)) => {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Host AI agent control is disabled.",
+                );
             }
-            AgentCommandKind::Reset => {
-                bridge.reset_kill_local();
+            Ok(Err(AgentActionError::Conflict(msg))) => return error(StatusCode::CONFLICT, &msg),
+            Ok(Err(AgentActionError::Internal(msg))) => {
+                return error(StatusCode::SERVICE_UNAVAILABLE, &msg);
             }
+            Err(_) => return refused(AccessError::Unavailable),
         }
         method = Method::GET;
         body = Bytes::new();
