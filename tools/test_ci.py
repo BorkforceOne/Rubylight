@@ -1738,7 +1738,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 # Then a branch must build all that main would; only filling main's caches may differ.
                 for step in job['steps']:
                     if 'refs/heads/main' in str(step.get('if', '')) + str(step.get('env', '')):
-                        self.assertRegex(f"{step.get('uses', '')} {step.get('run', '')}", 'cache', f'{name}/{job_name}')
+                        self.assertRegex(f"{step.get('uses', '')} {step.get('run', '')}",
+                                         r'cache|:app:downloadDependencies\s*$', f'{name}/{job_name}')
         # The release's commit is built once, by the dry run that its tag publishes.
         mirror = (ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8')
         self.assertIn('client_payload[release]=$release', mirror)
