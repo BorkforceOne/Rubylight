@@ -1273,7 +1273,15 @@ mod tests {
         *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox_one\n").unwrap();
         let mut client = f.client(u32::MAX);
 
-        for param in [None, Some("auto"), Some(""), Some("bogus"), Some("xbox")] {
+        for param in [
+            None,
+            Some("auto"),
+            Some(""),
+            Some("bogus"),
+            Some("xbox"),
+            // #224: a device can't ask for the pad every program on the PC reads.
+            Some("xinput_x360"),
+        ] {
             let mut launch = f.launch(client.clone(), Role::Stream);
             if let Some(value) = param {
                 launch
@@ -1310,6 +1318,33 @@ mod tests {
             gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
             "vhf_switch"
         );
+    }
+
+    /// #224: the owner chooses the pad that works without focus for one device or one
+    /// game, the game's choice wins, and every other stream keeps its own type.
+    #[test]
+    fn the_pad_that_works_without_focus_is_chosen_per_device_and_game() {
+        let f = crate::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        let mut tablet = plain.clone();
+        tablet.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"gamepad": "xinput_x360"}),
+        );
+        let gamepad = |client: &_| {
+            let launch = f.launch(Clone::clone(client), Role::Stream);
+            gamepad_setting(&effective_config(&f.host, &launch).unwrap()).to_string()
+        };
+        assert_eq!(gamepad(&plain), "auto");
+        assert_eq!(gamepad(&tablet), "xinput_x360");
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("gamepad".into(), serde_json::json!("vhf_ds4"));
+        assert_eq!(gamepad(&tablet), "vhf_ds4");
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("gamepad".into(), serde_json::json!("xinput_x360"));
+        assert_eq!(gamepad(&plain), "xinput_x360");
     }
 
     #[test]

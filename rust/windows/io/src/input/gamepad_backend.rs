@@ -6,7 +6,8 @@ use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::{
     input_latency::{DRIVER_CALLS, Device},
     input_policy::{
-        USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES, VIGEM_X360,
+        USBIP_DUALSENSE, USBIP_SWITCH2, VHF_AUTO, VHF_SWITCH, VIGEM_DS4, VIGEM_PROFILES,
+        VIGEM_X360, XINPUT_X360,
     },
 };
 use windows::{
@@ -36,9 +37,21 @@ impl std::fmt::Display for VigemMissing {
     }
 }
 
+/// The pad that works without focus, chosen with a driver that doesn't have it
+/// (#224). Any other pad would stop with the focus and look like a broken game.
+#[derive(Debug)]
+struct XinputPadMissing;
+impl std::fmt::Display for XinputPadMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the installed gamepad driver doesn't have this controller type")
+    }
+}
+
 /// What the stream says about a driver that won't open, with what fixes it.
 pub(super) fn unavailable(error: &anyhow::Error) -> String {
-    if error.downcast_ref::<VigemMissing>().is_some() {
+    if error.downcast_ref::<VigemMissing>().is_some()
+        || error.downcast_ref::<XinputPadMissing>().is_some()
+    {
         return unavailable_detail(
             error,
             None,
@@ -72,6 +85,10 @@ fn unavailable_detail(
     if let Some(VigemMissing(pad)) = error.downcast_ref::<VigemMissing>() {
         format!(
             "{pad} (ViGEmBus) controller unavailable ({error:#}); {IGNORED}. Rubylight doesn't install ViGEmBus: install it from github.com/nefarius/ViGEmBus/releases, or choose another controller type."
+        )
+    } else if error.downcast_ref::<XinputPadMissing>().is_some() {
+        format!(
+            "Xbox 360 (works without focus) controller unavailable ({error:#}); {IGNORED}. Run Rubylight setup again to update the gamepad driver, or choose another controller type."
         )
     } else {
         recovery::diagnosis(error, recorded, devnode, state)
@@ -252,6 +269,9 @@ impl Backend {
         }
         let available = u32::from_le_bytes(out[12..16].try_into().unwrap());
         if !matches!(profile, 0 | VHF_AUTO) && available & (1 << (profile - 1)) == 0 {
+            if profile == XINPUT_X360 {
+                return Err(XinputPadMissing.into());
+            }
             bail!("configured controller profile is unavailable in the installed VHF driver");
         }
         recovery::healthy();
