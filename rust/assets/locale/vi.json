@@ -781,7 +781,11 @@
     "nvidia_virtual_display_vsync_desc": "Tùy chọn (mặc định tắt). Tạm bật VSync toàn cục của NVIDIA trong suốt phiên màn hình ảo để khắc phục bỏ khung hình (như với DLSS Frame Generation). Khôi phục cài đặt ban đầu khi kết thúc; hồ sơ từng trò chơi và giá trị tùy chỉnh được giữ nguyên. Khởi động lại trò chơi đang chạy.",
     "sdl_gamepad_compatibility": "Khả năng tương thích với Xbox trong trò chơi SDL",
     "sdl_gamepad_compatibility_desc": "Giúp các nút và cần analog hoạt động trở lại trong các trò chơi SDL cũ chỉ nhận LT và RT. Thoát rồi mở lại trò chơi để áp dụng thay đổi.",
-    "sdl_gamepad_compatibility_details": "Ở chế độ tự động, Rubylight tắt SDL Raw Input khi khởi chạy trò chơi với 1–4 tay cầm Xbox One hoặc Xbox Series ảo. Bật tùy chọn này để áp dụng cho cả tay cầm kết nối sau đó hoặc tắt để giữ thiết lập mặc định của trò chơi. Các thiết lập đầu vào SDL được chỉ định rõ sẽ được ưu tiên. XInput hỗ trợ bốn tay cầm và có thể thay đổi cách gán nút."
+    "sdl_gamepad_compatibility_details": "Ở chế độ tự động, Rubylight tắt SDL Raw Input khi khởi chạy trò chơi với 1–4 tay cầm Xbox One hoặc Xbox Series ảo. Bật tùy chọn này để áp dụng cho cả tay cầm kết nối sau đó hoặc tắt để giữ thiết lập mặc định của trò chơi. Các thiết lập đầu vào SDL được chỉ định rõ sẽ được ưu tiên. XInput hỗ trợ bốn tay cầm và có thể thay đổi cách gán nút.",
+    "stream_tips": "Mẹo stream",
+    "stream_tips_desc": "Sau vài lần stream bị mất hình ảnh, trang bắt đầu gợi ý bitrate thấp hơn cho thiết bị đó. Không có gì thay đổi nếu bạn không chọn.",
+    "capture_gpu_priority": "Ưu tiên GPU cao cho việc ghi hình",
+    "capture_gpu_priority_desc": "Việc ghi hình và chuyển đổi màu được xử lý trước trò chơi đang dùng hết GPU. Hãy tắt nếu GPU bận hoặc hình ảnh nhấp nháy khi truyền một màn hình nền đứng yên."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",
@@ -1488,8 +1492,8 @@
     "kind_replay": "Phát lại",
     "kind_recording": "Bản ghi",
     "recovered": "Đã khôi phục",
-    "reason_disabled": "Phát lại tức thì đang tắt trên PC này. Bật Stream DVR trong cài đặt Rubylight để lưu clip.",
-    "reason_pyrowave": "Không thể lưu clip khi đang stream bằng PyroWave. Hãy chuyển sang H.264, HEVC hoặc AV1 để dùng Stream DVR.",
+    "reason_disabled": "Phát lại tức thì đang tắt trên PC này. Bật “Instant replay & clips” trong cài đặt Rubylight để lưu clip.",
+    "reason_pyrowave": "Không thể lưu clip khi đang stream bằng PyroWave. Hãy chuyển sang H.264, HEVC hoặc AV1 để dùng “Instant replay & clips”.",
     "reason_disk_full": "Ổ đĩa trên PC chủ không đủ dung lượng trống để lưu clip này. Hãy giải phóng dung lượng hoặc xóa các clip cũ.",
     "reason_no_keyframe_yet": "Đang chờ luồng ghi được một khung hình đầy đủ. Hãy thử lưu lại sau giây lát.",
     "reason_audio_codec_unsupported": "Clip cần âm thanh Opus. Hãy chuyển codec âm thanh từ passthrough sang Opus để ghi clip.",
@@ -1504,5 +1508,24 @@
   "mcp_panic_hotkey": "Phím tắt khẩn cấp thu hồi quyền điều khiển MCP",
   "mcp_human_takeover_cooldown_ms": "Thời gian chờ MCP sau khi người dùng tiếp quản",
   "mcp_max_actions_per_sec": "Số thao tác MCP tối đa mỗi giây",
-  "mcp_spectator_virtual_display": "Ưu tiên màn hình ảo Spectator cách ly cho MCP"
+  "mcp_spectator_virtual_display": "Ưu tiên màn hình ảo Spectator cách ly cho MCP",
+  "stream_tip": {
+    "title": "Mẹo stream",
+    "switch": "Chuyển sang {rate}",
+    "try": "Thử {rate}",
+    "back": "Quay lại {rate}",
+    "keep": "Giữ {rate}",
+    "not_now": "Để sau",
+    "why": "Tại sao?",
+    "why_title": "Tại sao có mẹo này?",
+    "side": "{rate} · Lần stream: {streams} · {minutes} phút",
+    "lossy": "Mất hình ảnh trong {percent} % số giây",
+    "never": "Không gợi ý lại",
+    "done": "{rate} được đặt cho {device} từ lần stream tiếp theo.",
+    "undo": "Hoàn tác",
+    "loss": "Hình ảnh bị mất trong {lost} trên {streams} lần stream gần nhất ở {rate} tới {device}.",
+    "missed": "{rate} không mang lại kết quả như mong đợi trên {device}. Quay lại {before}?",
+    "source": "PC này đo dựa trên những gì thiết bị báo về. Không có gì được gửi đi.",
+    "promise": "Thay đổi này giới hạn bitrate cho {device} từ lần stream tiếp theo. Sau vài buổi tối nữa, Rubylight kiểm tra xem nó có giúp ích không."
+  }
 }

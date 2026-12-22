@@ -29,6 +29,10 @@ impl Switch2Pad {
     pub(super) fn port(&self) -> u32 {
         self.usb.port()
     }
+    /// See [`UsbPad::linked`].
+    pub(super) fn linked(&self) -> bool {
+        self.usb.linked()
+    }
     /// Applies a controller, motion or battery event. A change is reported
     /// at once, except while the host's driver calibrates the motion clock
     /// against the controller's 4 ms reports.

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import Badge from '../components/Badge.svelte';
-  import Icon from '../components/Icon.svelte';
+  /** How the connection does and what this browser may do, for whoever looks for a cause. */
+  import WorkButton from './WorkButton.svelte';
+  import WorkPanel from './WorkPanel.svelte';
   import { statText, type StreamStats } from '../lib/webrtc/stats';
   import type { WorkDiagnosticItem } from '../lib/webrtc/work';
 
@@ -8,7 +9,6 @@
     items,
     stats = null,
     onclose,
-    onreleaseinput,
     onreauthorize,
     onretrystream,
     onfallbackhevc,
@@ -19,7 +19,6 @@
     items: WorkDiagnosticItem[];
     stats?: StreamStats | null;
     onclose: () => void;
-    onreleaseinput?: () => void;
     onreauthorize?: () => void;
     onretrystream?: () => void;
     onfallbackhevc?: () => void;
@@ -32,273 +31,108 @@
   const showResetDisplay = $derived(Boolean(onresetdisplay && canResetDisplay));
   const hasRecovery = $derived(Boolean(onretrystream || showFallbackHevc || showResetDisplay));
 
-  function toneFor(state: WorkDiagnosticItem['state']): 'ok' | 'warn' | 'danger' | 'neutral' {
-    switch (state) {
-      case 'ok':
-        return 'ok';
-      case 'warn':
-        return 'warn';
-      case 'blocked':
-        return 'danger';
-      default:
-        return 'neutral';
-    }
-  }
+  /** What is only a fact has no state beside it. */
+  const LABELS: Readonly<Record<WorkDiagnosticItem['state'], string>> = { ok: 'OK', warn: 'Limited', blocked: 'Blocked', info: '' };
 
-  function labelFor(state: WorkDiagnosticItem['state']): string {
-    switch (state) {
-      case 'ok':
-        return 'OK';
-      case 'warn':
-        return 'Limited';
-      case 'blocked':
-        return 'Blocked';
-      default:
-        return 'Info';
-    }
-  }
+  /** The figures, each with its one name and nothing where the browser counts nothing. */
+  const figures = $derived(
+    stats
+      ? [
+          ['Picture', stats.width && stats.height ? `${stats.width}×${stats.height}` : '–', stats.codec],
+          ['Frame rate', `${statText(stats.fps, 0)} fps`, stats.framesDropped ? `${stats.framesDropped} dropped` : ''],
+          ['Bitrate', `${statText(stats.mbps, 1)} Mbps`, ''],
+          ['Round trip', `${statText(stats.rttMs, 0)} ms`, stats.jitterMs === null ? '' : `${statText(stats.jitterMs, 1)} ms jitter`],
+          ['Packet loss', stats.lossPercent === null ? '–' : `${statText(stats.lossPercent, 1)}%`, ''],
+          ['Decoding', stats.decodeMs === null ? '–' : `${statText(stats.decodeMs, 1)} ms`, ''],
+          // Few browsers count these two, so they show only where one does.
+          ...(stats.chroma ? [['Chroma', stats.chroma, '']] : []),
+          ...(stats.refreshHz === null ? [] : [['Screen', `${statText(stats.refreshHz, 0)} Hz`, '']]),
+        ]
+      : [],
+  );
 </script>
 
-<aside class="diag-card" aria-labelledby="work-diag-title">
-  <header class="card-head">
-    <div>
-      <h2 id="work-diag-title">Workstation diagnostics</h2>
-      <p class="sub">Connection health, grant status and browser feature availability.</p>
-    </div>
-    <button type="button" class="close-btn" aria-label="Close diagnostics" onclick={onclose}>
-      <Icon name="x" size={16} />
-    </button>
-  </header>
+{#snippet recover()}
+  {#if onretrystream}<WorkButton onclick={onretrystream}>Refresh picture</WorkButton>{/if}
+  {#if showFallbackHevc && onfallbackhevc}<WorkButton onclick={onfallbackhevc}>Use HEVC</WorkButton>{/if}
+  {#if showResetDisplay && onresetdisplay}<WorkButton onclick={onresetdisplay}>Reset display</WorkButton>{/if}
+  {#if onreauthorize}<WorkButton onclick={onreauthorize}>Use a new code</WorkButton>{/if}
+{/snippet}
 
-  {#if stats}
-    <dl class="stats-grid" aria-label="Stream transport metrics">
-      <div class="stat-box">
-        <dt>Video</dt>
-        <dd class="num">
-          {stats.width && stats.height ? `${stats.width}×${stats.height}` : '–'}
-          {#if stats.codec} · {stats.codec}{/if}
-        </dd>
-      </div>
-      <div class="stat-box">
-        <dt>Frame rate</dt>
-        <dd class="num">
-          {statText(stats.fps, 0)} fps
-          {#if stats.framesDropped !== null && stats.framesDropped > 0}
-            <span class="stat-meta">· {stats.framesDropped} dropped</span>
-          {/if}
-        </dd>
-      </div>
-      <div class="stat-box">
-        <dt>Bitrate</dt>
-        <dd class="num">{statText(stats.mbps, 1)} Mbps</dd>
-      </div>
-      <div class="stat-box">
-        <dt>Round trip</dt>
-        <dd class="num">
-          {statText(stats.rttMs, 0)} ms
-          {#if stats.jitterMs !== null}
-            <span class="stat-meta">· {statText(stats.jitterMs, 1)} ms jitter</span>
-          {/if}
-        </dd>
-      </div>
-      <div class="stat-box">
-        <dt>Loss %</dt>
-        <dd class="num">{stats.lossPercent === null ? '–' : `${statText(stats.lossPercent, 1)}%`}</dd>
-      </div>
-      <div class="stat-box">
-        <dt>Decode/Render</dt>
-        <dd class="num">{stats.decodeMs === null ? '–' : `${statText(stats.decodeMs, 1)} ms`}</dd>
-      </div>
-      <div class="stat-box">
-        <dt>Chroma</dt>
-        <dd class="num">{stats.chroma ?? '–'}</dd>
-      </div>
-      <div class="stat-box">
-        <dt>Hz</dt>
-        <dd class="num">{stats.refreshHz === null ? '–' : `${statText(stats.refreshHz, 0)} Hz`}</dd>
-      </div>
+<WorkPanel title="Diagnostics" closeLabel="Close diagnostics" {onclose} foot={hasRecovery || onreauthorize ? recover : undefined}>
+  {#if figures.length > 0}
+    <dl aria-label="Connection figures">
+      {#each figures as [label, value, more] (label)}
+        <div>
+          <dt>{label}</dt>
+          <dd class="num">{value}{#if more}{' '}<span class="fact">· {more}</span>{/if}</dd>
+        </div>
+      {/each}
     </dl>
   {/if}
 
-  <ul class="diag-list">
+  <ul class="rows">
     {#each items as item (item.id)}
-      <li class="diag-item">
-        <div class="item-head">
-          <strong>{item.label}</strong>
-          <Badge tone={toneFor(item.state)}>{labelFor(item.state)}</Badge>
+      <li>
+        <div class="what">
+          <span class="name">{item.label}</span>
+          <span class="fact">{item.detail}</span>
+          {#if item.recovery}<span class="next">{item.recovery}</span>{/if}
         </div>
-        <p class="item-detail">{item.detail}</p>
-        {#if item.recovery}
-          <p class="item-recovery">Next step: {item.recovery}</p>
-        {/if}
+        {#if LABELS[item.state]}<span class="state {item.state}">{LABELS[item.state]}</span>{/if}
       </li>
     {/each}
   </ul>
-
-  {#if hasRecovery}
-    <section class="recovery-actions" aria-label="Stream recovery actions">
-      {#if onretrystream}
-        <button type="button" class="action-btn" onclick={onretrystream}>Retry stream</button>
-      {/if}
-      {#if showFallbackHevc && onfallbackhevc}
-        <button type="button" class="action-btn" onclick={onfallbackhevc}>Fallback to HEVC</button>
-      {/if}
-      {#if showResetDisplay && onresetdisplay}
-        <button type="button" class="action-btn" onclick={onresetdisplay}>Reset virtual display</button>
-      {/if}
-    </section>
-  {/if}
-
-  {#if onreleaseinput || onreauthorize}
-    <footer class="diag-actions">
-      {#if onreleaseinput}
-        <button type="button" class="action-btn" onclick={onreleaseinput}>Release local input</button>
-      {/if}
-      {#if onreauthorize}
-        <button type="button" class="action-btn primary" onclick={onreauthorize}>Re-authorize</button>
-      {/if}
-    </footer>
-  {/if}
-</aside>
+</WorkPanel>
 
 <style>
-  /* Opaque neutral panel with fine divider; no stream-time blur. */
-  .diag-card {
+  dl {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
     gap: var(--space-4);
-    align-content: start;
-    width: min(28rem, 100%);
-    max-height: calc(100dvh - var(--bar-height) - var(--space-6));
-    overflow-y: auto;
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    background: var(--panel);
-    color: var(--ink);
-    box-shadow: var(--edge), var(--shadow-raised);
-  }
-  .card-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--line);
-  }
-  h2 {
-    font-size: var(--text-md);
-  }
-  .sub {
-    margin-top: var(--space-1);
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-  .close-btn {
-    display: grid;
-    place-items: center;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--panel-raised);
-    color: var(--ink);
-    cursor: pointer;
-  }
-  .close-btn:hover {
-    background: var(--sunken);
-  }
-  .stats-grid {
     margin: 0;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
   }
-  .stat-box {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
-  }
-  .stat-box dt {
-    font-size: var(--text-xs);
+  dt {
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: var(--tracking-label);
+    font-size: var(--text-xs);
   }
-  .stat-box dd {
+  dd {
     margin: 0;
-    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    color: var(--ink);
   }
-  .stat-meta {
-    font-size: var(--text-xs);
+  dd .fact {
     font-weight: var(--weight-regular);
-    color: var(--muted);
   }
-  .recovery-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--line);
-  }
-  .diag-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: var(--space-2);
-  }
-  .diag-item {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-  }
-  .item-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-  }
-  .item-detail {
+  .next {
     font-size: var(--text-xs);
     line-height: var(--leading-snug);
+  }
+  .state {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    line-height: calc(var(--text-sm) * var(--leading-snug));
+  }
+  .state::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .ok {
     color: var(--ink-2);
   }
-  .item-recovery {
-    font-size: var(--text-xs);
-    line-height: var(--leading-snug);
-    color: var(--accent-text);
-    font-weight: var(--weight-medium);
+  .ok::before {
+    background: var(--ok);
   }
-  .diag-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--space-2);
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--line);
+  .warn {
+    color: var(--warn);
   }
-  .action-btn {
-    min-height: var(--control-height);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-    color: var(--ink);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    cursor: pointer;
-  }
-  .action-btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
+  .blocked {
+    color: var(--danger);
   }
 </style>

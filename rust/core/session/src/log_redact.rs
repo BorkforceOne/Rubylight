@@ -1,10 +1,11 @@
 //! Redaction of the host's logs and diagnostics for a support bundle. Out go what identifies the
 //! person rather than the problem: IP addresses (loopback and unspecified ones stay, and a local
 //! one is marked as such), MAC addresses, user folders on Windows, macOS and Linux, the Windows
-//! user names, the PC's name, paired devices' names, the library's game titles, and the value after
-//! a secret's name (`pin=`, `token=`, `Bearer`). In stay what support needs to diagnose a stream:
+//! user names and accounts' security identifiers, the PC's name, paired devices' names, the
+//! library's game titles, the host names of the user's own web addresses, and the value after a
+//! secret's name (`pin=`, `token=`, `Bearer`). In stay what support needs to diagnose a stream:
 //! error codes, GPU and driver names and versions, codecs, timings, ports, stream IDs and log
-//! levels. A known name becomes a mark that keeps lines comparable: `[user]`, `[pc]`,
+//! levels. A known name becomes a mark that keeps lines comparable: `[user]`, `[pc]`, `[host]`,
 //! `[device-2]`, `[app-3]`.
 //!
 //! A version written as four small numbers (`1.2.3.4`) can't be told from an IPv4 address and is
@@ -62,6 +63,10 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
 });
 static BEARER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9+/=._~-]{8,}").unwrap());
+/// A person's account: a local or domain one, or a Microsoft Entra one. The well-known accounts
+/// (`S-1-5-18`, `S-1-5-32-544`) say nothing about anyone and stay.
+static ACCOUNT_SID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bS-1-(?:5-21|12-1)(?:-[0-9]+)+").unwrap());
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}").unwrap()
 });
@@ -433,6 +438,11 @@ impl Redactor {
         self.add(name, "[pc]".into(), true);
     }
 
+    /// The host name of a web address the user set up, such as the console's behind a proxy.
+    pub fn host(&mut self, name: &str) {
+        self.add(name, "[host]".into(), true);
+    }
+
     /// A paired device's name.
     pub fn device(&mut self, name: &str) {
         let mark = format!("[device-{}]", self.devices + 1);
@@ -477,6 +487,7 @@ impl Redactor {
         }
         // After the names: a known name with a space goes whole before the path takes a word.
         text = apply_cow(text, |s| USER_PATH.replace_all(s, "${1}[user]${2}"));
+        text = apply_cow(text, |s| ACCOUNT_SID.replace_all(s, "[sid]"));
         text = apply_cow(text, |s| MAC_COLONS.replace_all(s, "[mac]"));
         text = apply_cow(text, |s| MAC_DASHES.replace_all(s, "[mac]"));
         text = apply_cow(text, |s| {
@@ -632,6 +643,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_persons_account_id_is_marked_and_a_well_known_one_stays() {
+        let r = redactor();
+        assert_eq!(
+            r.line(
+                r"nucleus-user\S-1-5-21-1111111111-2222222222-3333333333-1001\a S-1-12-1-1-2-3-4"
+            ),
+            r"nucleus-user\[sid]\a [sid]"
+        );
+        assert_eq!(r.line("S-1-5-18 S-1-5-32-544"), "S-1-5-18 S-1-5-32-544");
+    }
     #[test]
     fn ipv4_mapped_addresses_are_marked_once() {
         let r = Redactor::new();

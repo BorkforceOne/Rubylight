@@ -5,8 +5,11 @@ export function displayPath(path: string): string {
   return path.replace(/\[\^\/\]\+/g, '{id}').replace(/\[0-9\]\+/g, '{number}');
 }
 
-/** Only the signed-in console can decide pairing requests. Mirrors the host's session-only list. */
-export const SESSION_ONLY_SCOPES: readonly string[] = ['/api/pin', '/api/otp', '/api/pairing/qr', '/api/clients/pending/deny'];
+/** Only the signed-in console can decide pairing requests and stream tips. Mirrors the host's session-only list. */
+export const SESSION_ONLY_SCOPES: readonly string[] = [
+  '/api/pin', '/api/otp', '/api/pairing/qr', '/api/clients/pending/deny',
+  '/api/advice', '/api/advice/answer', '/api/advice/undo',
+];
 
 /** Whether a scope path needs the host sign-in session, by the host's own list when given. */
 export function isSessionOnlyScope(path: string, sessionOnly: readonly string[] = SESSION_ONLY_SCOPES): boolean {
@@ -65,13 +68,13 @@ export function scopeLabel(path: string): string {
     '/api/sessions/history': 'Past sessions',
     '/api/rtsp/sessions': 'RTSP sessions',
     '/api/display-devices': 'Displays',
-    '/api/display/golden_status': 'Virtual-display golden-status',
-    '/api/display/export_golden': 'Export the virtual-display golden snapshot',
-    '/api/display/restore_golden': 'Restore the virtual-display golden snapshot',
-    '/api/display/golden': 'The virtual-display golden snapshot',
+    '/api/display/golden_status': 'Whether a display layout is saved',
+    '/api/display/export_golden': 'Save the current display layout',
+    '/api/display/restore_golden': 'Restore the saved display layout',
+    '/api/display/golden': 'The saved display layout',
     '/api/display/terminate_virtual': 'End virtual displays',
     '/api/display/arrange': 'Arrange displays',
-    '/api/reset-display-device-persistence': 'Reset saved display persistence',
+    '/api/reset-display-device-persistence': 'Reset display memory',
     '/api/framegen/edid-refresh': 'Refresh frame-generation display info',
     '/api/frame-limiter/status': 'Frame-limiter status',
     '/api/internet-play': 'Internet play',

@@ -117,6 +117,15 @@ pub const NOTHING_TO_RESUME: &str = "no application or remote monitor to resume"
 /// a few seconds later usually works. Nightjar's automatic recovery reads these words to try
 /// again: `nightjar_policy::recovery::host_still_closing`.
 pub const STILL_CLOSING: &str = "The previous stream is still closing. Try again in a few seconds.";
+/// How long a refused launch may take to come again: a client's own retry, or a user who reads the
+/// words first.
+const RETRY_WITHIN: Duration = Duration::from_secs(15);
+/// The [`STILL_CLOSING`] refusal. Its device is still on its way to the game, which Close on
+/// disconnect must not close meanwhile (`runtime::application_finished`).
+pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
+    *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
+    LaunchFailure(503, STILL_CLOSING).into()
+}
 /// Whether `device` started or took over the running game, also a background one.
 pub(super) fn plays_game(h: &Shared, device: &str) -> bool {
     h.current_app
@@ -244,10 +253,18 @@ pub fn resolve_launch_app(
         let app_id = coop.id();
         return Ok((role, Some(coop.app.clone()), app_id, Some(coop)));
     }
-    if role == Role::Stream && app.is_none() {
+    // A device resumes its own running game also when the app was removed from the library.
+    if role == Role::Stream && app.is_none() && !(resume && plays_game(h, &client.uuid)) {
         return Err(LaunchFailure(404, APPLICATION_NOT_FOUND).into());
     }
-    let app_id = app.as_ref().map_or(app_id, |a| a.id());
+    // A game that runs keeps the id its app had as it started: a launch of the app is of that game,
+    // not of another one to close first.
+    let running = h.current_app.lock().unwrap().as_ref().map(|game| game.id);
+    let app_id = app.as_ref().map_or(app_id, |app| {
+        running
+            .filter(|id| app.aliases.contains(id))
+            .unwrap_or_else(|| app.id())
+    });
     Ok((role, app, app_id, None))
 }
 pub fn build_launch_session(
@@ -403,7 +420,7 @@ pub(super) fn replace_launch_app(
         );
         h.device_guests.wake_sweeper();
         if !wait_for_teardown(&h.sessions, &stopped, Duration::from_secs(10)) {
-            return Err(LaunchFailure(503, STILL_CLOSING).into());
+            return Err(still_closing(h));
         }
         current = h.current_app.lock().unwrap();
     }
@@ -957,6 +974,39 @@ pub fn force_vsync<'a>(
         }
     }
     hold
+}
+
+#[cfg(test)]
+mod launch_failure_text_tests {
+    use super::*;
+
+    /// Nightjar compares these word for word (`nightjar_policy::continue_here::resume_refusal`,
+    /// `recovery::host_still_closing`), older versions included, so no help text may join them.
+    #[test]
+    fn the_refusals_clients_compare_stay_word_for_word() {
+        for text in [
+            NOTHING_TO_RESUME,
+            RESUME_GAME_CHANGED,
+            WEBRTC_HELD_BY_OTHER,
+            STILL_CLOSING,
+        ] {
+            assert_eq!(launch_failure_text(&anyhow::anyhow!(text)), text);
+            assert_eq!(launch_failure_text(&LaunchFailure(503, text).into()), text);
+        }
+        assert_eq!(
+            NOTHING_TO_RESUME,
+            "no application or remote monitor to resume"
+        );
+        assert_eq!(RESUME_GAME_CHANGED, "The game running on this PC changed");
+        assert_eq!(
+            WEBRTC_HELD_BY_OTHER,
+            "Another device is streaming over WebRTC"
+        );
+        assert_eq!(
+            STILL_CLOSING,
+            "The previous stream is still closing. Try again in a few seconds."
+        );
+    }
 }
 
 #[cfg(test)]

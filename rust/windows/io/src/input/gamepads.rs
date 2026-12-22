@@ -1,5 +1,6 @@
 //! Virtual gamepad lifecycle, controller reports, and feedback.
 //! Updated 2026-12-21 to skip repeated removal work for a settled controller mask.
+//! Updated 2026-12-22 to replace USB/IP pads whose connection broke.
 
 use super::*;
 use butterpollo_input_policy::{
@@ -95,6 +96,18 @@ pub struct Gamepads {
     /// Controllers a Switch 2 Pro Controller could not be attached for; they
     /// keep their VHF pad until they arrive again.
     switch2_failed: BTreeSet<u16>,
+    /// Controllers whose USB/IP pad had no connection to usbip-win2 at the last look, and when
+    /// that was ([`Gamepads::replace_unlinked_usb_pads`]).
+    usb_unlinked: BTreeSet<u16>,
+    usb_checked_at: Option<Instant>,
+    /// Controllers whose USB/IP pad was attached again after its connection broke. The next
+    /// break counts as a failed attach until they arrive again.
+    usb_replugged: BTreeSet<u16>,
+    /// Controllers that lost their pad so, whose client is still to be told to stop rumbling.
+    usb_stopped: Vec<u16>,
+    /// The battery state and percentage each controller's client last reported. Clients report
+    /// a change only, so a pad made later gets it from here ([`Gamepads::restore_battery`]).
+    batteries: BTreeMap<u16, (u8, u8)>,
     /// USB vendor and product of each controller whose client said which it
     /// is (0x55000080), sent before its arrival.
     identities: BTreeMap<u16, (u16, u16)>,
@@ -155,6 +168,8 @@ pub(super) struct PadMemory {
     pub(super) steam_at_arrival: BTreeMap<u16, bool>,
     /// Controllers left without a Steam Controller, whose warning is up.
     pub(super) steam_fallbacks: BTreeSet<u16>,
+    /// Each controller's last reported battery.
+    pub(super) batteries: BTreeMap<u16, (u8, u8)>,
 }
 
 /// How often each pad the driver's device lost is created again while the
@@ -315,6 +330,11 @@ impl Gamepads {
             dualsense_failed: BTreeSet::new(),
             switch2s: BTreeMap::new(),
             switch2_failed: BTreeSet::new(),
+            usb_unlinked: BTreeSet::new(),
+            usb_checked_at: None,
+            usb_replugged: BTreeSet::new(),
+            usb_stopped: Vec::new(),
+            batteries: BTreeMap::new(),
             identities: BTreeMap::new(),
             warnings,
             steam_attributes: BTreeMap::new(),
@@ -361,6 +381,8 @@ impl Gamepads {
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
         self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
         self.switch2_failed.retain(|i| active & (1 << *i) != 0);
+        self.usb_replugged.retain(|i| active & (1 << *i) != 0);
+        self.usb_stopped.retain(|i| active & (1 << *i) != 0);
         self.retain_attaching_active(active);
         self.pending_motion_requests
             .retain(|(i, _)| active & (1 << *i) != 0);
@@ -378,6 +400,7 @@ impl Gamepads {
         self.pending_steam_attributes
             .retain(|i, _| left_mask & (1 << *i) == 0);
         self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
+        self.batteries.retain(|i, _| active & (1 << *i) != 0);
         self.states.retain(|i, _| active & (1 << *i) != 0);
         self.last_submitted_state
             .retain(|i, _| active & (1 << *i) != 0);
@@ -520,6 +543,7 @@ impl Gamepads {
                     .get(&id)
                     .is_some_and(|old| *old != (*kind, *capabilities))
                 {
+                    self.batteries.remove(&id);
                     if (self
                         .attaching
                         .contains_key(&(attach::AttachKind::DualSense, id))
@@ -609,6 +633,7 @@ impl Gamepads {
                 // Switch 2 Pro Controller again, and asks again whether Steam runs.
                 self.deck_failed.remove(&id);
                 self.switch2_failed.remove(&id);
+                self.usb_replugged.remove(&id);
                 // An arrival replayed on pads opened after the driver refused
                 // the last ones' handle keeps their answer: Steam starting
                 // meanwhile must not make the pad a Steam Controller (#138).
@@ -703,31 +728,11 @@ impl Gamepads {
                     b.submitted(&mut self.pointers);
                 }
             }
-            Event::Battery { id, state, percent } => {
-                if let Some(pad) = self.dualsenses.get(&u16::from(*id)) {
-                    pad.apply(event);
-                    return Ok(());
-                }
-                if let Some(pad) = self.switch2s.get(&u16::from(*id)) {
-                    pad.apply(event);
-                    return Ok(());
-                }
-                // Only the PlayStation, Switch (Pro and Joy-Con L/R) and Steam Controller
-                // profiles have a battery.
-                if !matches!(
-                    self.profiles.get(&u16::from(*id)).copied(),
-                    Some(
-                        5..=7
-                            | VHF_STEAM_CONTROLLER
-                            | VHF_SWITCH_JOYCON_LEFT
-                            | VHF_SWITCH_JOYCON_RIGHT
-                            | VIGEM_DS4
-                    )
-                ) {
-                    return Ok(());
-                }
-                self.backend
-                    .battery(self.slot(u16::from(*id))?, *state, *percent)?;
+            Event::Battery { id, state, percent } if *id < 16 => {
+                self.reconciled = None;
+                let id = u16::from(*id);
+                self.batteries.insert(id, (*state, *percent));
+                self.battery(id)?;
             }
             Event::SteamAttributes(attributes) => {
                 self.reconciled = None;
@@ -1039,6 +1044,7 @@ impl Gamepads {
         PadMemory {
             steam_at_arrival,
             steam_fallbacks: self.steam_fallbacks.clone(),
+            batteries: self.batteries.clone(),
         }
     }
     /// Takes over what the pads before kept: their Steam answers for the
@@ -1048,6 +1054,7 @@ impl Gamepads {
         self.reconciled = None;
         self.carried_steam = memory.steam_at_arrival;
         self.steam_fallbacks.extend(memory.steam_fallbacks);
+        self.batteries = memory.batteries;
     }
     /// Marks the pads lost when `result` is the driver refusing their handle.
     pub(super) fn note(&mut self, result: Result<()>) -> Result<()> {

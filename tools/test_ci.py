@@ -38,10 +38,11 @@ class Filters(unittest.TestCase):
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), [])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'ios', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'ios', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'macos', 'ios', 'webos', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'macos', 'ios', 'webos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'macos', 'ios', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['client/.github/actions/webos-package/action.yml']), ['webos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.github/actions/setup-windows-rust/cache_keys.py']), ['host', 'tools'])
@@ -119,6 +120,19 @@ class Filters(unittest.TestCase):
                     self.assertIn('ios-deps.sh', line, f'{wf_path}: {line}')
                     self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
 
+    def test_a_nightjar_release_restores_the_apple_libraries_main_built(self):
+        # A release only restores these caches, so a key main never writes means a cold build.
+        def media_keys(name):
+            workflow = yaml.safe_load((ci.ROOT / f'client/.github/workflows/{name}.yml').read_text(encoding='utf-8'))
+            steps = [step for job in workflow['jobs'].values() for step in job.get('steps', [])]
+            return {step['with']['key'] for step in steps
+                    if str(step.get('uses', '')).startswith('actions/cache') and '-deps.sh' in step['with']['key']}
+
+        built = media_keys('ios') | {key.replace('${{ env.MEDIA_ARCH }}', 'x86_64') for key in media_keys('macos')}
+        released = media_keys('release')
+        self.assertEqual({key.split('-media-')[0] for key in released}, {'ios', 'macos', 'tvos'})
+        self.assertEqual(released - built, set())
+
     def test_desktop_lint_reads_the_desktop_jobs_cache(self):
         # rust-cache names a cache v0-rust-<key>-<job id>, or v0-rust-<shared-key>.
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
@@ -129,7 +143,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(jobs['desktop-lint']['runs-on'], jobs['desktop']['runs-on'])
 
     def test_nightjar_dependency_caches_survive_manifest_edits(self):
-        for name in ('android', 'ios', 'macos'):
+        for name in ('android', 'ios', 'macos', 'webos'):
             workflow = yaml.safe_load((ci.ROOT / f'.github/workflows/nightjar-{name}.yml').read_text(encoding='utf-8'))
             self.assertRegex(workflow['env']['DEPENDENCY_CACHE'], r'^[0-9a-f]{64}$')
             for job_name, job in workflow['jobs'].items():
@@ -915,6 +929,18 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(replay(mac, head_branch=rc, event='push'), [])
         self.assertEqual(replay(mac, head_branch='v7.9.3-beta.1'), [])
         self.assertEqual(replay(mac, release='success'), [])
+        # Optional packages: a broken build of one doesn't cost the Mac jobs their retry.
+        jobs = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']
+        optional = [name for name, job in jobs.items() if job.get('continue-on-error') is True
+                    and f'needs.{name}.result' not in jobs['release']['if'] and name in jobs['release']['needs']]
+        self.assertLessEqual({'tvos', 'webos44', 'decky'}, set(optional))
+        self.assertEqual(jobs['desktop-linux']['continue-on-error'], "${{ matrix.arch == 'aarch64' }}")
+        self.assertEqual(next(iter(jobs['desktop-linux']['strategy']['matrix']['include'][0])), 'arch')
+        for name in (*optional, 'desktop-linux (aarch64, ubuntu-22.04-arm, arm64)'):
+            broken = dict(mac, name=name, conclusion='failure', runner_name='runner', steps=[{}])
+            self.assertEqual(replay(mac, broken), retry, name)
+            self.assertEqual(replay(broken), [], name)
+        self.assertEqual(replay(mac, dict(mac, name='desktop-linux (x86_64, ubuntu-22.04)', conclusion='failure')), [])
 
     def test_retry_unassigned_apple_jobs_on_latest_main_push(self):
         replay, mac, retry = self._apple_retry('.github/workflows/retry-apple-runner.yml', release_build=False)
@@ -947,6 +973,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             check('_arm.ipk', version='7.9.3-rc.1', publish='true', override='true')
         check('_arm-webos44.ipk', publish='true')
         check('tvos-7.9.3-arm64.ipa', publish='true')
+        check('nightjar-decky.zip', publish='true')
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
@@ -974,7 +1001,8 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         for heading in ('## New in 7.9.3', '## 7.9.3'):
             self.assertEqual(check(f'# Notes\n\n{heading}\n\n- A fix.\n').returncode, 0, heading)
         for notes in (None, '## New in 7.9.2\n\n- A fix.\n', '## New in 7.9.3\n\n-\n',
-                      '## New in 7.9.3-rc.1\n\n- A fix.\n'):
+                      '## New in 7.9.3-rc.1\n\n- A fix.\n',
+                      "## New in 7.9.3\n\n## What's new\n\n-\n\n## Fixes\n", '## New in 7.9.3\n\n<!-- TODO:\nwrite -->\n'):
             tag = check(notes)
             self.assertEqual(tag.returncode, 1, notes)
             self.assertIn('::error::RELEASE_NOTES.md has no text for 7.9.3', tag.stdout)
@@ -982,6 +1010,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             self.assertEqual(dry.returncode, 0, dry.stderr)
             self.assertIn('::warning::', dry.stdout)
 
+    def test_promoted_releases_reach_the_feeds_and_play_despite_skipped_builds(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         jobs = release['jobs']
         for job in ('play', 'pages-repos'):
@@ -1026,7 +1055,8 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                            ('Build the Flatpak OSTree repository and .flatpakref', 'Flatpak')):
             self.assertEqual(steps[name]['if'], f"${{{{ !contains(env.SKIPPED_FEEDS, '{feed}') }}}}")
         files = {'webos': 'com.butterpollo.nightjar_9.9.9_arm.ipk', 'x86': 'nightjar-desktop-9.9.9-x86_64.flatpak',
-                 'arm': 'nightjar-desktop-9.9.9-aarch64.flatpak', 'mac': 'nightjar-desktop-9.9.9-macos-universal.dmg'}
+                 'arm': 'nightjar-desktop-9.9.9-aarch64.flatpak', 'mac': 'nightjar-desktop-9.9.9-macos-universal.dmg',
+                 'webos44': 'com.butterpollo.nightjar_9.9.9_arm-webos44.ipk'}
 
         def bash(script, cwd, **env):
             return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', script], cwd=cwd, capture_output=True, text=True,
@@ -1067,15 +1097,19 @@ cp "{assets}/$name" "$dir/"
 
         run, env, work = refresh()
         self.assertEqual((run.returncode, env), (0, dict(SKIPPED_FEEDS='', VERSION='9.9.9')), run.stderr)
-        self.assertEqual(run.stdout.count('Verified '), 4)
-        run, env, work = refresh('arm')
-        self.assertEqual((run.returncode, env['SKIPPED_FEEDS']), (0, ''), run.stderr)
-        self.assertTrue((work / 'macos' / files['mac']).is_file())
+        self.assertEqual(run.stdout.count('Verified '), 5)
+        self.assertEqual([p.name for p in (work / 'webos').iterdir()], [files['webos']])
+        self.assertEqual([p.name for p in (work / 'webos44').iterdir()], [files['webos44']])
+        for optional in ('arm', 'webos44'):
+            run, env, work = refresh(optional)
+            self.assertEqual((run.returncode, env['SKIPPED_FEEDS']), (0, ''), run.stderr)
+            self.assertTrue((work / 'macos' / files['mac']).is_file())
+            self.assertNotIn('::error::', run.stdout)
         for key, feed in (('webos', 'webOS'), ('x86', 'Flatpak'), ('mac', 'Homebrew')):
             run, env, work = refresh(key)
             self.assertEqual((run.returncode, env['SKIPPED_FEEDS']), (0, feed), run.stderr)
             self.assertIn(f'::error::v9.9.9 has no {files[key]}', run.stdout)
-            self.assertEqual(run.stdout.count('Verified '), 3)
+            self.assertEqual(run.stdout.count('Verified '), 4)
         self.assertEqual(refresh('webos', 'mac')[1]['SKIPPED_FEEDS'], 'webOS Homebrew')
         # A wrong file is never treated as a missing one.
         for key in files:
@@ -1091,15 +1125,77 @@ cp "{assets}/$name" "$dir/"
             setup = bash("""
 git init -q --bare origin.git
 git init -q -b gh-pages repo; cd repo
-mkdir webos flatpak; echo old > webos/repo.json; echo old > flatpak/repo; echo site > index.html
+mkdir webos webos44 flatpak; echo site > index.html
+for f in webos/repo.json webos44/repo.json flatpak/repo; do echo old > $f; done
 git add -A; git commit -qm old; git remote add origin ../origin.git; git push -q origin gh-pages
 mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
 """, root, **identity)
             self.assertEqual(setup.returncode, 0, setup.stderr)
             run = bash(publish, root / 'repo', **identity)
             self.assertEqual(run.returncode, 0, run.stderr)
-            shown = bash('for f in webos/repo.json flatpak/repo index.html; do git -C origin.git show gh-pages:$f; done', root)
-            self.assertEqual(shown.stdout.split(), ['old', 'new', 'site'], shown.stderr)
+            show = 'for f in webos/repo.json webos44/repo.json flatpak/repo index.html; do git -C origin.git show gh-pages:$f; done'
+            shown = bash(show, root)
+            self.assertEqual(shown.stdout.split(), ['old', 'old', 'new', 'site'], shown.stderr)
+            # The repository for webOS 4 TVs is published beside the other one.
+            bash('mkdir pages-out/webos44; echo new > pages-out/webos44/repo.json', root / 'repo')
+            run = bash(publish, root / 'repo', **identity)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            shown = bash(show, root)
+            self.assertEqual(shown.stdout.split(), ['old', 'new', 'new', 'site'], shown.stderr)
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the workflow scripts with bash')
+    def test_each_tv_repository_offers_only_its_own_package(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = {s.get('name'): s for s in release['jobs']['pages-repos']['steps']}
+        scripts = ci.ROOT / 'client/scripts'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'scripts').symlink_to(scripts)
+            env = dict(os.environ, VERSION='9.9.9', GITHUB_REPOSITORY='owner/repo', PAGES_BASE_URL='https://pages.example')
+
+            def package(folder, suffix, glibc):
+                (root / 'nightjar').write_bytes(b'\x7fELF\0GLIBC_2.4\0GLIBC_' + glibc + b'\0')
+                subprocess.run([sys.executable, scripts / 'package-webos.py', '--binary', root / 'nightjar', '--version', '9.9.9',
+                                '--package-dir', ci.ROOT / 'client/protocol/webos/package', '--out', root / folder],
+                               check=True, capture_output=True, timeout=30)
+                name = f'com.butterpollo.nightjar_9.9.9_arm{suffix}.ipk'
+                (root / folder / 'com.butterpollo.nightjar_9.9.9_arm.ipk').rename(root / folder / name)
+                return name, hashlib.sha256((root / folder / name).read_bytes()).hexdigest()
+
+            def generate(step):
+                return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', steps[step]['run']], cwd=root, env=env,
+                                      capture_output=True, text=True, timeout=30)
+
+            def offered(feed):
+                repo = json.loads((root / 'pages-out' / feed / 'repo.json').read_text(encoding='utf-8'))
+                self.assertEqual(len(repo['packages']), 1)
+                entry = repo['packages'][0]
+                self.assertEqual(entry['manifestUrl'], f'https://pages.example/{feed}/manifest.json')
+                self.assertEqual(entry['manifest'], json.loads((root / 'pages-out' / feed / 'manifest.json').read_text()))
+                return entry['manifest']['ipkUrl'].rsplit('/', 1)[1], entry['manifest']['ipkHash']['sha256'], entry
+
+            standard, old = 'Generate the LG webOS Homebrew Channel repository', 'Generate the Homebrew Channel repository for webOS 4 TVs'
+            new_tv = package('webos', '', b'2.28')
+            self.assertEqual(generate(standard).returncode, 0)
+            # Without the optional package its repository gets no output, so gh-pages keeps the old one.
+            run = generate(old)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertFalse((root / 'pages-out/webos44').exists())
+            old_tv = package('webos44', '-webos44', b'2.24')
+            run = generate(old)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+            self.assertEqual(offered('webos')[:2], new_tv)
+            self.assertEqual(offered('webos44')[:2], old_tv)
+            self.assertNotEqual(new_tv[1], old_tv[1])
+            # Homebrew Channel lists both on any TV: the entries say which TV they are for.
+            self.assertIn('https://pages.example/webos44/repo.json', offered('webos')[2]['shortDescription'])
+            self.assertEqual(offered('webos44')[2]['title'], 'Nightjar (webOS 4)')
+            # The package for webOS 5 never gets in there, whatever its file is called.
+            package('webos44', '-webos44', b'2.28')
+            run = generate(old)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn('needs glibc 2.28', run.stderr)
 
     def test_wayland_start_check_reports_without_stopping_a_release(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
@@ -1114,6 +1210,14 @@ mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
         strict = next(s for s in steps if s.get('name') == 'Install, start and remove the packages')
         self.assertNotIn('weston', strict['run'])
         self.assertNotIn('continue-on-error', strict)
+
+    def test_developer_checks_run_the_workflow_scripts_on_linux_without_a_skip(self):
+        job = yaml.safe_load((ci.ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8'))['jobs']['linux']
+        self.assertTrue(job['runs-on'].startswith('ubuntu-'))
+        script = '\n'.join(s.get('run', '') for s in job['steps'])
+        self.assertIn(' ostree', script)
+        self.assertIn('unittest -v tools.test_ci', script)
+        self.assertIn("if grep -F '... skipped ' tests.log; then", script)
 
     @unittest.skipUnless(sys.platform == 'linux', 'runs the start check with stand-ins for the X11 and Wayland tools')
     def test_start_check_needs_a_picture_on_wayland_itself(self):
@@ -1257,6 +1361,10 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         gate = next(s['run'] for s in mirror['jobs']['mirror']['steps'] if s.get('id') == 'gate')
         android = gate[gate.index('check nightjar-android.yml'):gate.index('check nightjar-macos.yml')]
         macos = gate[gate.index('check nightjar-macos.yml'):gate.index('check nightjar-ios.yml')]
+        # A workflow the gate waits for must also start the mirror when it ends.
+        waited = {f'.github/workflows/{name}' for name in re.findall(r'check (nightjar-\w+\.yml)', gate)}
+        names = {yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))['name'] for path in waited}
+        self.assertEqual(set(mirror[True]['workflow_run']['workflows']), names)
         self.assertIn('.config/nextest.toml', android)
         self.assertIn('.config/nextest.toml', macos)
         self.assertIn('client/packaging/homebrew', macos)
@@ -1510,7 +1618,12 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertEqual(tv['runs-on'], 'xcode-27')
         # The required ios job gets the scarce runner first, and a skipped preflight job must not skip this one.
         self.assertEqual(tv['needs'], ['preflight', 'ios'])
-        for part in ('!cancelled()', "needs.preflight.result == 'success'", "needs.ios.result == 'success'",
+        # needs.ios.result is 'success' even after a failed build, because ios has continue-on-error.
+        self.assertNotIn('needs.ios.result', tv['if'])
+        self.assertEqual(jobs['ios']['outputs']['package_id'], '${{ steps.upload.outputs.artifact-id }}')
+        upload = next(s for s in jobs['ios']['steps'] if s.get('id') == 'upload')
+        self.assertEqual(upload['with']['name'], 'ios-release')
+        for part in ('!cancelled()', "needs.preflight.result == 'success'", "needs.ios.outputs.package_id != ''",
                      "needs.preflight.outputs.promote_run == ''"):
             self.assertIn(part, tv['if'])
         ci_tv = yaml.safe_load((ci.ROOT / 'client/.github/workflows/ios.yml').read_text(encoding='utf-8'))['jobs']['tvos']
@@ -1536,6 +1649,52 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         # The AltStore source is for iPhone and iPad only.
         self.assertNotIn('tvos', next(s['run'] for s in steps if 'gen_ios_source.py' in s.get('run', '')))
 
+    def test_release_notes_do_not_promise_an_optional_file(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        preflight = '\n'.join(s.get('run', '') for s in release['jobs']['preflight']['steps'])
+        required, optional = (re.findall(r'f?"([^"\s]+\.[a-z][\w.]*)"', preflight.split(f'{name} = {{', 1)[1].split('\n}\n', 1)[0])
+                              for name in ('required_files', 'optional_files'))
+        self.assertIn('nightjar-decky.zip', optional)
+        # A note may shorten a name to what follows the version, if no required file ends the same way.
+        names = {name.replace('{version}', '<version>') for name in optional}
+        tails = {name.split('{version}')[1].lstrip('-_') for name in optional if '{version}' in name}
+        names |= {tail for tail in tails if not any(name.endswith(tail) for name in required)}
+        self.assertIn('arm-webos44.ipk', names)
+        self.assertNotIn('arm64.ipa', names)
+
+        def promises(text):
+            return [line for line in text.splitlines() if any(name in line for name in names)
+                    and not re.search(r'when the release (has one|includes it)', line)]
+
+        self.assertTrue(promises('- The plugin is now a download, `nightjar-decky.zip`.'))
+        self.assertFalse(promises('- The plugin is `nightjar-decky.zip`, when the release includes it.'))
+        for note in sorted((ci.ROOT / 'client/notes.d').glob('*.md')):
+            self.assertEqual(promises(note.read_text(encoding='utf-8')), [], note.name)
+
+    def test_optional_decky_plugin_is_built_from_the_lockfile_and_survives_promotion(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        jobs = release['jobs']
+        decky = jobs['decky']
+        self.assertTrue(decky['continue-on-error'])
+        self.assertEqual(decky['permissions'], {'contents': 'read'})
+        runs = '\n'.join(s.get('run', '') for s in decky['steps'])
+        self.assertIn('npm ci --ignore-scripts', runs)
+        self.assertLess(runs.index('npm run build'), runs.index('package_plugin.py --version "$VERSION"'))
+        self.assertIn('decky', jobs['release']['needs'])
+        self.assertNotIn('needs.decky.result', jobs['release']['if'])
+        steps = jobs['release']['steps']
+        fetch = next(s for s in steps if s.get('with', {}).get('name') == 'decky-release')
+        self.assertIn("needs.decky.outputs.package_id != ''", fetch['if'])
+        self.assertEqual(fetch['with']['path'], 'decky-plugin')
+        preflight = '\n'.join(s.get('run', '') for s in jobs['preflight']['steps'])
+        self.assertIn('"decky-release"', preflight.split('optional_files = {', 1)[1].split('all_known_files =', 1)[0])
+        runs = '\n'.join(s.get('run', '') for s in steps)
+        self.assertIn('"decky-release": ["decky-plugin"]', runs)
+        self.assertIn('("decky-release", "decky-plugin", [', runs)
+        self.assertEqual(runs.count('LG webOS .ipk; Decky plugin ZIP) are not signed'), 2)
+        # One fixed name: Decky users type releases/latest/download/nightjar-decky.zip.
+        self.assertIn('cp decky-plugin/nightjar-decky.zip out/', next(s['run'] for s in steps if s.get('id') == 'publish'))
+
     def test_optional_webos44_package_survives_promotion_without_replacing_the_tv_feed(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         jobs = release['jobs']
@@ -1553,7 +1712,104 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertIn('("webos44-release", "webos44", [', runs)
         self.assertIn('cp webos44-meta/manifest.json out/com.butterpollo.nightjar.manifest.json', runs)
         self.assertIn('nightjar.flatpakref com.butterpollo.nightjar*', runs)
-        self.assertNotIn('webos44', str(jobs['pages-repos']))
+        # Its own feed is optional too, and the feed for webOS 5 and later never takes it.
+        pages = jobs['pages-repos']
+        self.assertIn('webos44', pages['needs'])
+        self.assertNotIn('needs.webos44.result', pages['if'])
+        fetch = next(s for s in pages['steps'] if s.get('with', {}).get('name') == 'webos44-release')
+        self.assertIn("needs.webos44.outputs.package_id != ''", fetch['if'])
+        promoted = next(s['run'] for s in pages['steps'] if s.get('name') == 'Fetch and verify promoted packages')
+        self.assertIn('("webos44-release", "webos44", False)', promoted)
+        standard = next(s['run'] for s in pages['steps'] if s.get('name') == 'Generate the LG webOS Homebrew Channel repository')
+        self.assertNotIn('arm-webos44', standard)
+
+    def test_lg_tv_packages_are_built_on_every_push_as_the_release_builds_them(self):
+        action = 'client/.github/actions/webos-package'
+        workflow = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-webos.yml').read_text(encoding='utf-8'))
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertNotIn('secrets.', str(workflow))
+        [job] = workflow['jobs'].values()
+
+        def built(steps, uses):
+            return [s['with']['glibc'] for s in steps if s.get('uses') == uses]
+
+        self.assertEqual(built(job['steps'], f'./{action}'), ['2.28', '2.24'])
+        for name, glibc in (('webos', '2.28'), ('webos44', '2.24')):
+            steps = release['jobs'][name]['steps']
+            self.assertEqual(built(steps, './.github/actions/webos-package'), [glibc], name)
+            self.assertNotIn('build-webos.sh', '\n'.join(s.get('run', '') for s in steps), name)
+            self.assertNotIn('NIGHTJAR_WEBOS_GLIBC', str(release['jobs'][name]), name)
+            self.assertEqual(release['jobs'][name]['env']['RUSTUP_TOOLCHAIN'], workflow['env']['RUSTUP_TOOLCHAIN'], name)
+        # Nothing but the log leaves the job, and only main fills the repository's cache.
+        uploads = [s for s in job['steps'] if 'upload-artifact@' in s.get('uses', '')]
+        self.assertEqual([(s['if'], s['with']['path']) for s in uploads],
+                         [('failure()', '${{ runner.temp }}/webos-glibc-*.log')])
+        steps = {s['uses'].split('@')[0]: s for s in job['steps'] if 'uses' in s}
+        restore, save = steps['actions/cache/restore'], steps['actions/cache/save']
+        self.assertNotIn('actions/cache', steps)
+        self.assertIn("github.ref == 'refs/heads/main'", save['if'])
+        self.assertIn("github.ref == 'refs/heads/main'", steps['Swatinem/rust-cache']['with']['save-if'])
+        self.assertEqual(restore['with']['path'], save['with']['path'])
+        for pinned in (f'{action}/action.yml', 'client/protocol/build-webos.sh'):
+            self.assertIn(pinned, restore['with']['key'])
+
+    def test_lg_tv_build_runs_for_every_crate_the_app_is_made_of(self):
+        root = (ci.ROOT / 'client/protocol').resolve()
+        crates, todo = set(), [root / 'webos']
+        while todo:
+            crate = todo.pop()
+            if crate in crates:
+                continue
+            crates.add(crate)
+            manifest = tomllib.loads((crate / 'Cargo.toml').read_text(encoding='utf-8'))
+            for table in (manifest, *manifest.get('target', {}).values()):
+                for kind in ('dependencies', 'build-dependencies'):
+                    todo += [(crate / d['path']).resolve() for d in table.get(kind, {}).values()
+                             if isinstance(d, dict) and 'path' in d]
+        self.assertGreater(len(crates), 5)
+        files = [f'{crate.relative_to(ci.ROOT.resolve()).as_posix()}/src/lib.rs' for crate in crates]
+        # What the app takes in from outside its crates, and what packs it.
+        files += ['client/protocol/desktop/assets/Figtree-400.ttf', 'client/app/build.gradle', 'client/protocol/Cargo.lock',
+                  'client/protocol/build-webos.sh', 'client/scripts/package-webos.py', 'client/scripts/gen_webos_repo.py',
+                  'client/scripts/check_webos_package.py']
+        _, paths = ci.path_filter('nightjar-webos.yml')
+        self.assertEqual([f for f in files if not ci.triggers(paths, [f])], [])
+        for other in ('client/protocol/android/src/lib.rs', 'client/protocol/desktop/src/main.rs',
+                      'client/protocol/desktop-media/src/lib.rs', 'client/docs/webos.md', 'rust/core/session/src/lib.rs'):
+            self.assertFalse(ci.triggers(paths, [other]), other)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'runs the action with bash')
+    def test_lg_tv_action_finds_nightjar_in_both_repositories_and_fails_with_the_build(self):
+        action = yaml.safe_load((ci.ROOT / 'client/.github/actions/webos-package/action.yml').read_text(encoding='utf-8'))
+        build = next(s for s in action['runs']['steps'] if s.get('id') == 'build')
+        for folder, glibc, target in (('client', '2.28', 'target'), ('.', '2.24', 'target-glibc-2.24')):
+            for script, passes in ((f'cd "$(dirname "$0")"; mkdir -p {target}/webos; '
+                                    f'touch {target}/webos/com.butterpollo.nightjar_8.0.2_arm.ipk', True),
+                                   ('echo "error: no such crate"; exit 101', False)):
+                with self.subTest(folder=folder, passes=passes), tempfile.TemporaryDirectory() as td:
+                    root = pathlib.Path(td) / folder
+                    for part in ('.github/actions/webos-package', 'protocol', 'scripts', 'zig'):
+                        (root / part).mkdir(parents=True)
+                    (root / 'zig/zig').write_text('#!/bin/sh\necho 0\n')
+                    (root / 'zig/zig').chmod(0o755)
+                    (root / 'protocol/build-webos.sh').write_text(script)
+                    (root / 'scripts/check_webos_package.py').write_text('import sys; print("checked", *sys.argv[1:])')
+                    ran = subprocess.run(
+                        ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', build['run']], cwd=td,
+                        capture_output=True, text=True,
+                        env=dict(os.environ, GITHUB_ACTION_PATH=str(root / '.github/actions/webos-package'), RUNNER_TEMP=td,
+                                 GITHUB_OUTPUT=f'{td}/output', NIGHTJAR_WEBOS_GLIBC=glibc, VERSION='8.0.2', ZIG=str(root / 'zig')))
+                    package = f'protocol/{target}/webos/com.butterpollo.nightjar_8.0.2_arm.ipk'
+                    log = (pathlib.Path(td) / f'webos-glibc-{glibc}.log').read_text()
+                    if passes:
+                        self.assertEqual(ran.returncode, 0, ran.stderr)
+                        self.assertEqual((pathlib.Path(td) / 'output').read_text(), f'package={package}\n')
+                        self.assertIn(f'checked {package} --max-glibc {glibc} --version 8.0.2', log)
+                    else:
+                        self.assertEqual(ran.returncode, 101)
+                        self.assertIn('no such crate', log)
+                        self.assertFalse((pathlib.Path(td) / 'output').exists())
 
     def test_rc_workflow_deletes_draft_and_tag_on_dispatch_failure_and_keeps_scripts_synced(self):
         rc_wf = yaml.safe_load((ci.ROOT / 'client/.github/workflows/rc.yml').read_text(encoding='utf-8'))

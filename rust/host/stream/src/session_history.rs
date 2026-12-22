@@ -173,7 +173,7 @@ impl History {
     }
     /// Adds an entry as the newest session and has it saved: on the saver thread
     /// when it runs, so a stream's teardown never waits for the disk.
-    fn push(&self, entry: Entry) {
+    pub(crate) fn push(&self, entry: Entry) {
         self.store
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -252,14 +252,15 @@ impl Host {
     /// Writes the history entry of a stream that just ended; `reason` is one of
     /// the `session_history::REASON_*` values. Input-only and remote-monitor
     /// sessions are not history: only streams carry the statistics.
-    pub fn record_session(&self, session: &Session, reason: &str) {
+    pub fn record_session(self: &Arc<Self>, session: &Session, reason: &str) {
         if session.launch.role != Role::Stream {
             return;
         }
         let app = {
+            let id = self.app_id_now(session.launch.app_id);
             let apps = self.apps.read().unwrap_or_else(PoisonError::into_inner);
             apps.iter()
-                .find(|app| app.id() == session.launch.app_id)
+                .find(|app| app.id() == id)
                 .map(|app| app.name.clone())
                 .unwrap_or_default()
         };
@@ -269,8 +270,9 @@ impl Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&session.launch.id);
-        self.session_history
-            .push(entry(session, reason, app, samples.as_ref()));
+        let entry = entry(session, reason, app, samples.as_ref());
+        crate::stream_tips::ended(self, session, &entry);
+        self.session_history.push(entry);
     }
 
     /// Writes the entry of a stream the previous host stopped during: its journal

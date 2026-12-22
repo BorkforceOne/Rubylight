@@ -169,6 +169,63 @@ fn a_stream_that_changes_a_setting_restores_the_pending_original() -> Result<()>
     assert_eq!(adopt(None, true), None);
     Ok(())
 }
+/// Issue #208: RTX HDR switched on and off again while the stream runs.
+#[test]
+fn a_running_stream_switches_hdr_and_teardown_still_restores_the_state_before_it() {
+    let mut settings = Settings {
+        users: 1,
+        ..Default::default()
+    };
+    // The PC's display was in SDR and the stream turned its HDR on.
+    settings.color = Some((monitor("tv", 1, false), false, true));
+    let color = |settings: &Settings| {
+        let (_, previous, applied) = settings.color.as_ref().unwrap();
+        (*previous, *applied)
+    };
+    let journal = std::cell::RefCell::new(vec![]);
+    let record = |before, applied| {
+        journal.borrow_mut().push((before, applied));
+        Ok(())
+    };
+    let set = std::cell::Cell::new(None);
+    let apply = |_: &Monitor, enabled| {
+        set.set(Some(enabled));
+        Ok(())
+    };
+    let hdr = monitor("tv", 1, true);
+    assert!(switch_hdr(&mut settings, &hdr, Some(false), record, apply).unwrap());
+    assert_eq!(
+        (set.take(), color(&settings)),
+        (Some(false), (false, false))
+    );
+    let sdr = monitor("tv", 1, false);
+    assert!(switch_hdr(&mut settings, &sdr, Some(true), record, apply).unwrap());
+    assert_eq!((set.take(), color(&settings)), (Some(true), (false, true)));
+    assert_eq!(*journal.borrow(), [(true, false), (false, true)]);
+    // No state asked for: the one from before the stream comes back.
+    assert!(switch_hdr(&mut settings, &hdr, None, record, apply).unwrap());
+    assert_eq!(
+        (set.take(), color(&settings)),
+        (Some(false), (false, false))
+    );
+
+    // A display another stream uses, or one without HDR, keeps its state.
+    let untouched = |_: &Monitor, _| -> Result<()> { panic!("the display is left alone") };
+    settings.users = 2;
+    assert!(!switch_hdr(&mut settings, &sdr, Some(true), record, untouched).unwrap());
+    settings.users = 1;
+    let mut plain = monitor("tv", 1, false);
+    plain.hdr_supported = false;
+    assert!(!switch_hdr(&mut settings, &plain, Some(true), record, untouched).unwrap());
+    assert_eq!(color(&settings), (false, false));
+
+    // Windows refused: the display has the state it had, and teardown looks for that one.
+    journal.borrow_mut().clear();
+    let refused = |_: &Monitor, _| -> Result<()> { bail!("refused") };
+    assert!(switch_hdr(&mut settings, &sdr, Some(true), record, refused).is_err());
+    assert_eq!(color(&settings), (false, false));
+    assert_eq!(*journal.borrow(), [(false, true), (false, false)]);
+}
 #[test]
 fn a_displays_sole_stream_turns_and_scales_it_and_teardown_turns_it_back_first() -> Result<()> {
     let mut settings = Settings {

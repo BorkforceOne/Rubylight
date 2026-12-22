@@ -269,6 +269,10 @@ impl Gamepads {
                     .map(|(kind, data)| (*id, kind, data)),
             );
         }
+        // Nobody can stop the rumble a pad that is gone was playing: motors and triggers off.
+        for id in self.usb_stopped.drain(..) {
+            reports.push((id, 4, vec![0; 8]));
+        }
         reports
     }
 

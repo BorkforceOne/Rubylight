@@ -1,13 +1,13 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import Button from '../Button.svelte';
-  import EmptyState from '../EmptyState.svelte';
   import LoadState from '../LoadState.svelte';
   import Panel from '../Panel.svelte';
   import { api, type ApiToken } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { when } from '../../lib/format';
-  import { permissions } from './scopes';
+  import { keepRowFocus } from '../../lib/design/focus';
+  import { methodWord, permissions, scopeLabel } from './scopes';
 
   let {
     tokens,
@@ -19,6 +19,9 @@
   const expanded = new SvelteSet<string>();
   let revoking = $state<string | null>(null);
 
+  /** "Games (view, change)": what a path lets a script do, in the words the permissions are picked by. */
+  const powers = (token: ApiToken) =>
+    token.scopes.map((scope) => `${scopeLabel(scope.path)} (${[...new Set(scope.methods.map(methodWord))].join(', ').toLowerCase()})`);
   const created = (value: number | string) => (typeof value === 'number' ? when(value) : value);
 
   async function revoke(token: ApiToken) {
@@ -41,39 +44,30 @@
   }
 </script>
 
-<Panel title="Tokens" description={tokens?.length ? `${tokens.length} ${tokens.length === 1 ? 'token' : 'tokens'}` : undefined} flush>
+<Panel title="Tokens" description={tokens && tokens.length > 1 ? `${tokens.length} tokens` : undefined} flush>
   {#if tokens && error}
     <!-- A failed refresh (after a revoke, say) must not pass the old list off as current. -->
     <div class="pad"><LoadState {error} what="the tokens" stale onretry={onchange} /></div>
   {/if}
   {#if tokens === null}
     <div class="pad"><LoadState {error} what="the tokens" onretry={onchange} /></div>
-  {:else if tokens.length === 0}
-    <EmptyState icon="key" title="No API tokens">
-      <p>Create one below for each script that needs access.</p>
-    </EmptyState>
   {:else}
-    <ul>
+    <ul {@attach keepRowFocus}>
       {#each tokens as token (token.hash)}
-        {@const list = permissions(token.scopes)}
+        {@const list = powers(token)}
         {@const open = expanded.has(token.hash)}
         <li>
           <div class="info">
-            <div class="head">
-              <strong>Created {created(token.created_at)}</strong>
-            </div>
-            <p class="scopes mono">
-              {open ? list.join(', ') : list.slice(0, SUMMARY).join(', ')}{#if !open && list.length > SUMMARY}, …{/if}
-            </p>
-            {#if list.length > SUMMARY}
-              <button
-                class="more"
-                aria-expanded={open}
-                onclick={() => (open ? expanded.delete(token.hash) : expanded.add(token.hash))}
-              >
-                {open ? 'Show fewer' : `Show all ${list.length}`}
-              </button>
-            {/if}
+            <strong>Created {created(token.created_at)}</strong>
+            <p class="scopes">{(open ? list : list.slice(0, SUMMARY)).join(', ')}{#if !open && list.length > SUMMARY}, …{/if}</p>
+            {#if open}<p class="scopes mono">{permissions(token.scopes).join(', ')}</p>{/if}
+            <button
+              class="more"
+              aria-expanded={open}
+              onclick={() => (open ? expanded.delete(token.hash) : expanded.add(token.hash))}
+            >
+              {open ? 'Show fewer' : list.length > SUMMARY ? `Show all ${list.length}` : 'Show paths'}<span class="visually-hidden">{` of the token created ${created(token.created_at)}`}</span>
+            </button>
           </div>
           <Button
             size="sm"
@@ -87,12 +81,13 @@
         </li>
       {/each}
     </ul>
+    <p class="usage">Scripts send their token with each request: <code>Authorization: Bearer &lt;token&gt;</code></p>
   {/if}
 </Panel>
 
 <style>
   .pad {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) var(--inset);
   }
   ul {
     list-style: none;
@@ -100,58 +95,52 @@
     padding: 0;
   }
   li {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--space-4);
-    padding: var(--space-3) var(--space-5);
-    border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
+    padding: var(--space-3) var(--inset);
+    font-size: var(--text-sm);
   }
-  li:last-child {
-    border-bottom: 0;
+  li + li {
+    border-top: 1px solid var(--line);
+  }
+  .usage {
+    padding: var(--space-3) var(--inset);
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
   }
   .info {
     display: grid;
-    gap: var(--space-1);
-    min-width: 0;
     justify-items: start;
-  }
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-1) var(--space-3);
-    font-size: var(--text-sm);
-  }
-  .head strong {
-    font-weight: var(--weight-semibold);
+    gap: 2px;
+    min-width: 0;
   }
   .scopes {
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
     overflow-wrap: anywhere;
-    line-height: 1.55;
+  }
+  .scopes.mono {
+    margin-top: var(--space-1);
+    font-size: var(--text-xs);
   }
   .more {
-    border: 0;
-    background: none;
+    margin-block: calc(-1 * var(--space-2));
     padding: 0;
-    color: var(--muted);
-    font-size: var(--text-xs);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--ink-2);
+    font-weight: var(--weight-medium);
     text-decoration: underline;
-    text-underline-offset: 2px;
+    text-underline-offset: 3px;
     cursor: pointer;
   }
   .more:hover {
     color: var(--ink);
-  }
-  /* Lists reach the panel's edges, so they follow its narrower padding on a phone. */
-  @media (max-width: 520px) {
-    li,
-    .pad {
-      padding-left: var(--space-4);
-      padding-right: var(--space-4);
-    }
   }
 </style>

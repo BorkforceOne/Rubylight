@@ -155,7 +155,10 @@ test('the canvas draws both read-only and interactive arrangement modes cleanly'
   assert.match(readOnly, /<ul class="list[^"]*" aria-label="Displays">/);
   assert.match(readOnly, /3840 × 2160 · 144 Hz/);
   assert.match(readOnly, /This device streams here/);
-  for (const pill of ['Primary ★', '150%', 'HDR on', 'HDR off', 'Virtual', 'Physical']) assert.match(readOnly, new RegExp(pill.replace('★', '\\u2605')));
+  // Mode, scale and HDR are one line of words; the roles stand beside it.
+  assert.match(readOnly, /<span class="mode[^"]*" aria-hidden="true">3840 × 2160 · 144 Hz · 150% · HDR on</);
+  assert.match(readOnly, /HDR off/);
+  for (const role of ['Primary', 'Virtual']) assert.match(readOnly, new RegExp(`<span[^>]*>${role}</span>`), role);
   assert.match(readOnly, /Studio, 3840 × 2160 at 144 Hz, 150% scale, HDR on, primary display, streams to this device/);
   assert.match(readOnly, /To move one, use Windows’ display settings\./);
   assert.doesNotMatch(readOnly, /Apply arrangement/);
@@ -166,8 +169,10 @@ test('the canvas draws both read-only and interactive arrangement modes cleanly'
   }).body;
   assert.match(editable, /aria-label="Interactive display arrangement"/);
   assert.match(editable, /aria-roledescription="movable display"/);
-  assert.match(editable, /Apply arrangement/);
-  assert.match(editable, /Reset/);
+  // Nothing moved yet, so there is nothing to apply or reset.
+  assert.doesNotMatch(editable, /Apply arrangement|>\s*Reset\s*</);
+  const canvas = source('devices/DisplayTopologyCanvas.svelte');
+  assert.match(canvas, /\{#if dirty\}\s*<Button[^>]*variant="primary"[^>]*disabled=\{applying \|\| Boolean\(validationError\)\} onclick=\{apply\}>\s*Apply arrangement\s*<\/Button>\s*<Button[^>]*disabled=\{applying\} onclick=\{confirmReset\}>Reset<\/Button>\s*\{\/if\}/);
   assert.match(editable, /arrow keys/);
 
   // Loading, empty, an error with and without stale data, and no places.

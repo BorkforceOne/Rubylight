@@ -97,12 +97,15 @@ fn cap(kib: u32, kbps: u32, packets: usize, fps: u32) -> u64 {
 #[test]
 fn an_ordinary_picture_that_fits_a_small_buffer_leaves_at_the_route_pace() {
     // Bitrate, rate, 1392-byte packets with 10 % parity. Then the milliseconds from the first
-    // batch to the last, all capped and with bursts.
+    // batch to the last, all capped and with bursts. The last batch's own wire time is not in
+    // it, and after an idle gap the first interval is SEND_SLACK shorter.
     for (kib, kbps, fps, packets, capped_ms, burst_ms) in [
-        (208, 20_000, 60, 35, 4.0..5.2, 0.0..0.7),
+        (208, 20_000, 60, 35, 3.8..5.2, 0.0..0.7),
         (208, 30_000, 60, 50, 5.5..7.3, 0.0..1.0),
-        (208, 50_000, 120, 42, 4.5..6.3, 0.0..0.8),
-        (256, 40_000, 60, 67, 6.5..8.1, 0.0..1.2),
+        (208, 40_000, 120, 34, 3.8..5.2, 0.0..0.7),
+        // Two of these pictures nearly fill 16 ms: all of them stay capped.
+        (208, 50_000, 120, 42, 4.5..6.3, 4.5..6.3),
+        (256, 38_000, 60, 64, 6.0..7.8, 0.0..1.2),
         // 124 KB is past half of 208 KiB: this stream stays as it was.
         (208, 50_000, 60, 84, 10.5..12.5, 10.5..12.5),
         // So does one whose pictures need most of the period.
@@ -113,7 +116,7 @@ fn an_ordinary_picture_that_fits_a_small_buffer_leaves_at_the_route_pace() {
         let suits = recv_burst_suits(kib, demand(packets, fps), Duration::from_secs(1) / fps);
         assert_eq!(suits, burst_ms.end < 2., "{kib} KiB {kbps} kbps {fps} fps");
         for (bursts, expected) in [(false, capped_ms), (true, burst_ms)] {
-            let replay = Replay::run(&pictures, kib, cap, bursts);
+            let replay = Replay::run(&pictures, kib, cap, bursts && suits);
             for (n, (first, last)) in replay.spans.iter().enumerate() {
                 let ms = (*last - *first).as_secs_f64() * 1000.;
                 assert!(
@@ -218,7 +221,7 @@ fn a_stream_that_gets_bursts_arrives_more_evenly() {
     };
     let (mut suited, mut refused) = (0, 0);
     for kib in [208u32, 256, 512] {
-        for fps in [60u32, 90, 120, 144] {
+        for fps in [60u32, 75, 90, 100, 120, 144, 165, 240] {
             for share in 5..60 {
                 let average = u64::from(kib) * 1024 * share / 100 / WIRE;
                 let needed = demand(average as usize, fps);

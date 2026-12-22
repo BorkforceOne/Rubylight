@@ -207,10 +207,10 @@ unsafe extern "C" fn initialize(
     raw: *mut c_void,
     parameters: *mut NV_ENC_INITIALIZE_PARAMS,
 ) -> NVENCSTATUS {
-    // SAFETY: The session passes a pointer to its live parameter struct for this call.
-    let p = unsafe { *parameters };
     // SAFETY: `raw` is a live handle that `open` boxed and `destroy` has not freed.
     let api = unsafe { handle(raw) };
+    // SAFETY: The session passes a pointer to its live parameter struct for this call.
+    let p = unsafe { layouts::initialize(parameters, api) };
     assert_eq!(p.version, api.initialize());
     assert!(!p.encodeConfig.is_null());
     // SAFETY: `encodeConfig` is non-null (asserted above) and points at the session's boxed config.
@@ -537,10 +537,14 @@ unsafe extern "C" fn encode(raw: *mut c_void, parameters: *mut NV_ENC_PIC_PARAMS
     })
 }
 unsafe extern "C" fn lock(raw: *mut c_void, parameters: *mut NV_ENC_LOCK_BITSTREAM) -> NVENCSTATUS {
-    // SAFETY: The session passes an exclusive pointer to its live parameter struct for this call.
-    let p = unsafe { &mut *parameters };
     // SAFETY: `raw` is a live handle that `open` boxed and `destroy` has not freed.
-    assert_eq!(p.version, unsafe { handle(raw) }.lock());
+    let api = unsafe { handle(raw) };
+    // SAFETY: The session passes an exclusive pointer to its live parameter struct for this call.
+    let p = unsafe {
+        layouts::lock(parameters, api);
+        &mut *parameters
+    };
+    assert_eq!(p.version, api.lock());
     // SAFETY: `raw` is a live handle shared between the session and its output thread.
     let driver = unsafe { driver_for(raw) };
     let mut d = driver.lock().unwrap();
@@ -647,10 +651,11 @@ unsafe extern "C" fn reconfigure(
     raw: *mut c_void,
     parameters: *mut NV_ENC_RECONFIGURE_PARAMS,
 ) -> NVENCSTATUS {
-    // SAFETY: The session passes a pointer to its live parameter struct for this call.
-    let p = unsafe { *parameters };
     // SAFETY: `raw` is a live handle that `open` boxed and `destroy` has not freed.
-    assert_eq!(p.version, unsafe { handle(raw) }.reconfigure());
+    let api = unsafe { handle(raw) };
+    // SAFETY: The session passes a pointer to its live parameter struct for this call.
+    let p = unsafe { layouts::reconfigure(parameters, api) };
+    assert_eq!(p.version, api.reconfigure());
     // SAFETY: `encodeConfig` is the boxed config `Session::bitrate` keeps alive for this call.
     let config = unsafe { *p.reInitEncodeParams.encodeConfig };
     state(|d| {

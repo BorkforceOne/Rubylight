@@ -5,7 +5,7 @@ use crate::test_support::value;
 use butterpollo_stream::state::test_support::Fixture;
 use std::time::{Duration, Instant};
 
-async fn log_in(f: &Fixture) -> Value {
+pub(super) async fn log_in(f: &Fixture) -> Value {
     let response = console_request(
         f,
         "POST",
@@ -150,6 +150,37 @@ async fn csrf_token_refreshes_lapsed_access_cookie_from_refresh_cookie() {
             .values()
             .any(|s| s.csrf == csrf && s.expires > Instant::now())
     );
+}
+
+/// Only "keep me signed in" lets the sign-in cookies outlive the browser window.
+#[tokio::test]
+async fn a_sign_in_outlives_the_browser_only_when_asked() {
+    let f = Fixture::new();
+    signed_up(&f);
+    for remember in [true, false] {
+        let response = console_request(
+            &f,
+            "POST",
+            "/api/auth/login",
+            &[
+                ("Cookie", "__Host-apollo_anon_csrf=anon-token"),
+                ("X-CSRF-Token", "anon-token"),
+            ],
+            Some(json!({"username": "user", "password": "password1", "remember_me": remember})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        for name in ["__Host-apollo_session=", "__Host-apollo_refresh="] {
+            let cookie = response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .find(|cookie| cookie.starts_with(name))
+                .unwrap_or_else(|| panic!("no {name} cookie"));
+            assert_eq!(cookie.contains("; Max-Age="), remember, "{cookie}");
+        }
+    }
 }
 
 #[tokio::test]

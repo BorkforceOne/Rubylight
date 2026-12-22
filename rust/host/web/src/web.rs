@@ -1,4 +1,5 @@
 //! Web console router, security guard middleware, and `/api/*` request dispatcher.
+mod advice;
 mod apps;
 mod auth;
 mod backup;
@@ -149,14 +150,26 @@ pub fn router_with(h: Shared, webrtc: Option<Arc<dyn WebRtcWebService>>) -> Rout
         .with_state(h)
 }
 
+/// The most body a request may send before anyone signed in: the sign-in, a refresh token or the
+/// first password. The handler reads a body as JSON, which takes many times its size in memory.
+const UNSIGNED_BODY: usize = 64 * 1024;
+
 async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Response {
     // origin_web_ui_allowed: pc, lan (default) or wan, as in Vibepollo.
     if let Some(connection) = request.extensions().get::<Connection>()
         && butterpollo_stream::network::peer_reach(connection.peer)
             > butterpollo_stream::network::web_reach(&h.config.read().unwrap())
     {
-        tracing::info!(peer = %connection.peer, "web interface request from outside the allowed network refused");
-        return error(StatusCode::FORBIDDEN, "Forbidden");
+        // An open port takes the internet's scans: one line in ten seconds.
+        static REFUSED: std::sync::Mutex<butterpollo_stream::network::Throttle> =
+            std::sync::Mutex::new(butterpollo_stream::network::Throttle::new());
+        if let Some(more) = REFUSED.lock().unwrap().allow() {
+            tracing::info!(peer = %connection.peer, more, "web interface request from outside the allowed network refused");
+        }
+        return error(
+            StatusCode::FORBIDDEN,
+            "The Rubylight console does not answer this network. Open it on the PC, where Web console access in Settings decides which networks may.",
+        );
     }
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
@@ -217,7 +230,7 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     if api_token && method == Method::POST && tokens::SESSION_ONLY.contains(&path) {
         return error(
             StatusCode::FORBIDDEN,
-            "pairing decisions need a signed-in console session",
+            "pairing decisions and stream tips need a signed-in console session",
         );
     }
     // The first password is set from a browser on this PC. A reverse proxy or tunnel on this PC
@@ -230,7 +243,7 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     {
         return error(
             StatusCode::FORBIDDEN,
-            "initial credentials must be set from this computer",
+            "The first account can only be made on the PC itself. Open the Rubylight console there.",
         );
     }
     if path.starts_with("/api/")
@@ -320,6 +333,20 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     if path.starts_with("/api/") && !public && !fresh_password && !api_token && !polled {
         butterpollo_stream::wake::note_console_activity(&h);
     }
+    let request = if public || fresh_password {
+        let (parts, body) = request.into_parts();
+        match axum::body::to_bytes(body, UNSIGNED_BODY).await {
+            Ok(body) => Request::from_parts(parts, body.into()),
+            Err(_) => {
+                return error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "the request is too large, or it broke off",
+                );
+            }
+        }
+    } else {
+        request
+    };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert("X-Content-Type-Options", "nosniff".parse().unwrap());
@@ -568,6 +595,9 @@ pub(crate) async fn api(
                 session::handle(&h, method.as_str(), path)?
             }
             ("GET", "/api/sessions/history") => session::handle(&h, method.as_str(), path)?,
+            ("GET", "/api/advice") | ("POST", "/api/advice/answer" | "/api/advice/undo") => {
+                advice::handle(&h, method.as_str(), path, &data)?
+            }
             ("GET", "/api/health/vulkan-hdr-layer")
             | ("POST", "/api/health/vulkan-hdr-layer/register") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?

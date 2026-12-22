@@ -3,6 +3,7 @@
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
   import PathPicker from '../PathPicker.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { api, type ConfigValue } from '../../lib/api';
   import {
     formatExtensions,
@@ -93,7 +94,7 @@
   }
 </script>
 
-<div class="rows" {id} bind:this={rowsElement}>
+<div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
   {#if profileList.problem}
     <p class="error" id="{id}-unreadable">
       The saved list can’t be read, so no ROM folders are scanned: {profileList.problem}. Adding a profile here replaces it.
@@ -222,8 +223,8 @@
   </div>
   {#if coverApiKeyConfigured === false}
     <p class="note">
-      Automatic online cover art uses your SteamGridDB API key in Settings › Games › Covers (or place matching image
-      files beside your ROMs).
+      For automatic cover art, add a SteamGridDB API key in Settings › Games › Covers, or put matching image files
+      beside your ROMs.
     </p>
   {/if}
 </div>
@@ -249,16 +250,14 @@
   }
   .profile {
     display: grid;
-    gap: var(--space-1-5);
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
+    gap: var(--space-2);
+    padding-block: var(--space-3) var(--space-1);
+    border-top: 1px solid var(--line);
     min-width: 0;
   }
   .cell {
     display: grid;
-    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-columns: 100px minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2);
   }
@@ -289,13 +288,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    font-size: var(--text-xs);
-    color: var(--ink-2);
+    font-size: var(--text-sm);
     cursor: pointer;
   }
   .check input {
     margin: 0;
-    accent-color: var(--accent);
   }
   .remove {
     display: grid;

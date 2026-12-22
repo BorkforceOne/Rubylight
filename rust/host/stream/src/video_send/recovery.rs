@@ -135,8 +135,9 @@ pub(crate) struct Pace {
     pub safe: u64,
     /// The rate without the client's small-buffer cap, when that cap alone lowers `bps`:
     /// what an ordinary picture that fits the buffer may use ([`network_pacing::RecvBurst`]).
-    /// `None` under a manual limit, an adaptive controller or a loss latch, and for a stream
-    /// whose pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
+    /// `None` under a manual limit, an adaptive controller or a loss latch, for a client that
+    /// does not report its port's speed (a roam forgets it), and for a stream whose
+    /// pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
     pub burst_bps: Option<u64>,
 }
 
@@ -421,7 +422,9 @@ fn select_with_outer(
     let capped = base < uncapped;
     let base = adapt(base, needed);
     let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
+    // An unknown client port may be a slow one, whose switch queue a burst would overflow.
     let burst_bps = (capped
+        && client_link > 0
         && network_pacing::recv_burst_suits(session.config.client_recv_buf_kib, needed, period)
         && !session.automatic_pacing_enabled()
         && !session.keyframe_loss_active())
@@ -433,6 +436,40 @@ fn select_with_outer(
         safe,
         burst_bps,
     }
+}
+
+/// The rate of one picture, for the sender thread and the inline sender alike. An ordinary one
+/// of `wire_bytes` that fits the client's small receive buffer leaves at `burst_bps`, the steady
+/// [`Pace::burst_bps`]; any other waits out the bursts before it. Returns the rate and, for a
+/// burst, the capped rate it skipped.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn picture_pace(
+    session: &Session,
+    pace: Pace,
+    burst_bps: Option<u64>,
+    wire_bytes: Option<u64>,
+    (wire_frame, idr): (u32, bool),
+    now: Instant,
+    recv_burst: &mut network_pacing::RecvBurst,
+    pacer: &mut network_pacing::Pacer,
+) -> (u64, Option<u64>) {
+    let burst_bps =
+        burst_bps.filter(|_| wire_bytes.is_some_and(|wire| recv_burst.admit(now, pacer, wire)));
+    if burst_bps.is_none() {
+        recv_burst.hold(pacer);
+    }
+    // The loss guard judges the rate this picture really leaves at. If a loss slowed the
+    // stream in between, the cap applies as well.
+    let bps = match session.keyframe_loss_bps(
+        burst_bps.unwrap_or(pace.bps),
+        pace.safe,
+        wire_frame,
+        idr,
+    ) {
+        slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(pace.bps),
+        chosen => chosen,
+    };
+    (bps, burst_bps.map(|_| pace.bps))
 }
 
 /// Report and log a newly selected pacing rate for the current stream route.
@@ -490,6 +527,9 @@ pub(crate) fn recovery_pace_with(
         session.client_wireless(),
         session.remote_unknown_link(),
     );
+    if pacing.manual_pacing_kbps <= 0 && session.send_refusal.recent(Instant::now()) {
+        pace.bps = network_pacing::recovery_pace_after_refusal(pace.bps, pace.safe);
+    }
     pace
 }
 

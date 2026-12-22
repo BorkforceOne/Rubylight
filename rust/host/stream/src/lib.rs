@@ -65,6 +65,7 @@ pub fn display_scale(output: &str) -> anyhow::Result<u32> {
     butterpollo_win_display::display::output_scale(output)
 }
 pub mod stream_notice;
+pub mod stream_tips;
 pub mod telemetry;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_log;

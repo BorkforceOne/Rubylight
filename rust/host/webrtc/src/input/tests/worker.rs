@@ -299,6 +299,43 @@ fn active_guest_pad_does_not_trigger_owner_pad_neutralization() {
 }
 
 #[test]
+fn a_guest_gone_silent_lets_go_of_its_own_pad_only() {
+    use butterpollo_session::webrtc::guests::Permission;
+
+    let mut r = rig(u32::MAX);
+    let connected = r#"{"v":2,"type":"gamepad-connected","controllerId":0,"id":"Pad","mapping":"standard","buttons":17,"axes":4,"dualRumble":true,"triggerRumble":true}"#;
+    let holds_a = |seq: u32| {
+        format!(
+            r#"{{"v":2,"type":"gamepad-state","controllerId":0,"seq":{seq},"buttons":{A},"leftTrigger":0,"rightTrigger":0,"leftStickX":0,"leftStickY":0,"rightStickX":0,"rightStickY":0}}"#
+        )
+    };
+    // Two guests hold A; the first switches to another tab, whose page then sends nothing.
+    for id in [1, 2] {
+        r.core.guest_joined(id, Permission::Controller);
+        r.core.guest_gamepad(id, connected, r.at(0));
+        r.core.guest_gamepad(id, &holds_a(1), r.at(10));
+    }
+    for (seq, ms) in [(2, 500), (3, 1000), (4, 1500), (5, 2000)] {
+        r.core.guest_gamepad(2, &holds_a(seq), r.at(ms));
+    }
+    r.rec.clear();
+    assert!(r.core.poll(r.at(2100)));
+    let events = r.events();
+    assert!(
+        matches!(
+            events[..],
+            [Input::Controller {
+                id: 0,
+                active: 3,
+                buttons: 0,
+                ..
+            }]
+        ),
+        "only the silent guest's pad: {events:?}"
+    );
+}
+
+#[test]
 fn a_slow_injector_call_is_not_the_hosts_queue_delay() {
     // SendInput can take milliseconds for a click (Windows' own handling, not the host's). That is
     // reported as the injector's time, not as the queue's.

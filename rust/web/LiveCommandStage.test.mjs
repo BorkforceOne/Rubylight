@@ -48,6 +48,12 @@ test('the pills name the picture, the range, the codec, the encoder and the capt
   assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'future', capture_backend: 'future' })), ['2400×1080', '120 fps', 'HEVC']);
 });
 
+test('the stage keeps to what a player recognises; the colour format, encoder and capture are in the details', () => {
+  const full = stream({ chroma: '420', bit_depth: 8, vrr: true, capture_backend: 'idd-push' });
+  assert.deepEqual(telemetry.stageFacts(full), ['2400×1080', '120 fps', 'HDR', 'VRR', 'HEVC']);
+  assert.deepEqual(telemetry.specPills(full).slice(5), ['4:2:0 8-bit', 'AMD AMF', 'Direct driver push']);
+});
+
 test('the pills name the colour format after the codec when the host reports it', () => {
   assert.deepEqual(telemetry.specPills(stream({ chroma: 'packed_444', bit_depth: 10 })),
     ['2400×1080', '120 fps', 'HDR', 'HEVC', 'Packed 4:4:4 10-bit', 'AMD AMF']);
@@ -93,7 +99,7 @@ test('the traces are frame rate, bitrate and host frame time, a dash before a fr
   const [fps, bitrate, host] = telemetry.traces(stream());
   assert.deepEqual([fps.label, fps.now, fps.unit, fps.sub, fps.values], ['Frame rate', '120', 'fps', 'Target 120', [118, 120]]);
   assert.deepEqual([bitrate.label, bitrate.now, bitrate.unit, bitrate.values], ['Bitrate', '47.6', 'Mbps', [40, 48]]);
-  assert.deepEqual([host.label, host.now, host.sub, host.values], ['Host frame time', '3.4', '99% under 5.8 ms', [3.1, 3.4]]);
+  assert.deepEqual([host.label, host.now, host.sub, host.values], ['Host processing', '3.4', '99% under 5.8 ms', [3.1, 3.4]]);
   const still = telemetry.traces(stream({ performance: { ...stream().performance, sample_frames: 0 } }));
   assert.deepEqual(still.map(trace => trace.now), ['–', '–', '–']);
   assert.equal(still[2].sub, 'No new pictures to time');
@@ -194,9 +200,9 @@ test('the stage draws the health banner, the title, the deck and a row per strea
   assert.equal((soloAttention.match(/<article class="stream/g) ?? []).length, 0);
   assert.match(soloAttention, /Disconnect[\s\S]*Pixel 9/);
   assert.doesNotMatch(soloAttention, /class="notice/);
-  assert.doesNotMatch(soloAttention, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
+  assert.doesNotMatch(soloAttention, /href="\/help"[^>]*>Get help<\/a>/);
 
-  // Blocking/severe 'action' health DOES render the prominent top-level .notice danger banner + Troubleshoot link.
+  // Blocking/severe 'action' health DOES render the prominent top-level .notice danger banner + link to Help.
   const soloAction = render(Stage, {
     props: {
       streams: [stream({ pyrowave_minimum_kbps: 80_000, pyrowave_recommended_kbps: 120_000 })],
@@ -206,16 +212,18 @@ test('the stage draws the health banner, the title, the deck and a row per strea
     },
   }).body;
   assert.match(soloAction, /class="notice danger/);
-  assert.match(soloAction, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
+  assert.match(soloAction, /href="\/help"[^>]*>Get help<\/a>/);
 });
 
-test('the stage follows the theme and leaves charts unmounted until requested, without another host poll', () => {
+test('the stage shows its figures and leaves charts unmounted until requested, without another host poll', () => {
   const stage = source('components/overview/LiveCommandStage.svelte');
+  // The art and its blur are the shared stage's; the rest draws from the theme's tokens.
+  assert.match(stage, /<ArtStage \{game\} footer=\{figures\}>/);
   assert.doesNotMatch(stage, /--media-|blur\(|backdrop/);
   const props = { streams: [stream()], ondisconnect() {} };
   for (const streams of [props.streams, [...props.streams, stream({ uuid: 'tv' })]]) {
     const html = render(Stage, { props: { ...props, streams } }).body;
-    assert.match(html, /Host frame time[^]*fps/);
+    assert.match(html, /fps[^]*Mbps[^]*Host processing/);
     assert.doesNotMatch(html, /aria-label="(?:Bitrate over the last|Time per new picture on this PC)/);
   }
   // Quit and disconnect use the calls the console already makes; the figures come from the page's poll.
@@ -226,7 +234,7 @@ test('the stage follows the theme and leaves charts unmounted until requested, w
   assert.match(source('components/overview/TelemetrySparklines.svelte'), /@media \(max-width: 700px\) \{\s*\.traces \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
 });
 
-test('both illustrated screens share just the library cover, with no live video or desktop capture', () => {
+test('the cover and its glow are just the library cover, with no live video or desktop capture', () => {
   const app = { name: 'Portal 2', uuid: 'portal', 'image-path': 'covers/portal.jpg' };
   const out = render(Stage, { props: { streams: [stream()], game: { name: app.name, app }, ondisconnect() {} } }).body;
   assert.equal((out.match(/data-cover="portal"/g) ?? []).length, 2);

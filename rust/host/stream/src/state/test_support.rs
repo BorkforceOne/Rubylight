@@ -4,8 +4,8 @@ use super::*;
 use crate::tls::Connection;
 use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_session::{session::Role, state::Client};
-use std::sync::atomic::Ordering;
-use std::sync::{Mutex, TryLockError, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 const TEST_HOST_CERT_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.pem");
@@ -101,7 +101,11 @@ impl Fixture {
             warnings: Default::default(),
         }
     }
+    /// A stand-in stream without a worker. Nothing takes it off the host's list when it is
+    /// stopped, so End session and Close game wait only briefly for it, and from then on for every
+    /// stream of this host.
     pub fn session(&self, client: Client, role: Role) -> Arc<Session> {
+        *self.host.teardown_wait.lock().unwrap() = Some(Duration::from_millis(300));
         let session = Session::new(self.launch(client, role), Negotiated::default());
         self.host
             .sessions
@@ -118,26 +122,35 @@ impl Drop for Fixture {
         // The journal and history writers must be done before the directory goes.
         self.host.session_flush();
         self.host.session_history.flush();
+        self.host.stream_tips.flush();
         let _ = std::fs::remove_dir_all(&self.host.directory);
     }
 }
 
 /// Runs `call` while another thread holds `lock`, and asserts that it returned with the lock
-/// still held. A call that waits for the lock returns only after the holder gives up, so the
-/// verdict does not depend on how fast the machine runs `call`.
+/// still held. A call that waits for the lock returns only after the holder gives up and says so,
+/// so the verdict depends neither on how fast the machine runs `call` nor on who takes the lock
+/// next.
 pub fn returns_while_locked<T: Send, R>(lock: &Mutex<T>, call: impl FnOnce() -> R) -> R {
+    let gave_up = AtomicBool::new(false);
     std::thread::scope(|scope| {
+        let gave_up = &gave_up;
         let (held, holding) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         scope.spawn(move || {
             let _held = lock.lock().unwrap();
             held.send(()).unwrap();
-            let _ = released.recv_timeout(Duration::from_secs(30));
+            if released.recv_timeout(Duration::from_secs(30))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                // Still under the lock, so a call that waited for it sees this.
+                gave_up.store(true, Ordering::Release);
+            }
         });
         holding.recv().unwrap();
         let result = call();
         assert!(
-            matches!(lock.try_lock(), Err(TryLockError::WouldBlock)),
+            !gave_up.load(Ordering::Acquire),
             "the call waited for the lock"
         );
         let _ = release.send(());

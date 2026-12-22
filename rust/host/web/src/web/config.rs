@@ -184,6 +184,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             }
             ended_usb(h);
             h.packed_settings_saved(&before);
+            butterpollo_stream::stream_tips::settings_saved(h);
             // Stream DVR turned on during a stream arms it now.
             butterpollo_stream::stream::dvr::arm_owner(h);
             h.metadata.lock().unwrap().take();
@@ -458,7 +459,15 @@ fn metadata(
         "host_name": butterpollo_stream::network::host_name(&config),
         "pc_address": pc_address,
         "pc_addresses": addresses,
-        "paired_devices": shared.paired.read().unwrap().clients.len(),
+        // Without the console's own stream page: the next device is still the first after it.
+        "paired_devices": shared
+            .paired
+            .read()
+            .unwrap()
+            .clients
+            .iter()
+            .filter(|client| client.console().is_none())
+            .count(),
         "enable_pairing": config.boolean("enable_pairing", true),
         "qr_pairing": true,
         "warnings": butterpollo_stream::host_warnings::visible(&shared.directory, &shared.warnings),

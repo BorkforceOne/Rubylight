@@ -41,8 +41,8 @@ const clipsPanel = (props) =>
 const button = (html, label) => html.match(new RegExp(`<button[^>]*>(?:(?!</button>)[\\s\\S])*${label}`))?.[0] ?? '';
 
 test('each refusal reads as the plain sentence the design gives, the same as the host locale', () => {
-  assert.equal(view.reasonText('disabled'), 'Instant Replay is turned off on this PC. Enable Stream DVR in Rubylight settings to save clips.');
-  assert.equal(view.reasonText('pyrowave'), 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use Stream DVR.');
+  assert.equal(view.reasonText('disabled'), 'Instant Replay is turned off on this PC. Enable “Instant replay & clips” in Rubylight settings to save clips.');
+  assert.equal(view.reasonText('pyrowave'), 'Clips cannot be saved while streaming with PyroWave. Switch to H.264, HEVC, or AV1 to use “Instant replay & clips”.');
   assert.equal(view.reasonText('disk_full'), 'Not enough free disk space on the host PC to save this clip. Free up space or delete older clips.');
   assert.equal(view.reasonText('quota_exceeded'), view.reasonText('disk_full'));
   assert.equal(view.reasonText('no_keyframe_yet'), 'Waiting for the stream to capture a full frame. Try saving again in a moment.');
@@ -71,7 +71,8 @@ test('the live state is a word and a sentence, and the buttons follow it', () =>
 
   const recording = status({ state: 'recording', recording: true, recording_elapsed_secs: 134 });
   assert.deepEqual(view.liveStatus(recording), { status: 'streaming', label: 'Recording' });
-  assert.equal(view.liveLine(recording), 'Recording 02:14. Last 42 s of 60 s ready to save.');
+  // The running time is the timer beside the state, so the sentence does not repeat it.
+  assert.equal(view.liveLine(recording), 'Last 42 s of 60 s ready to save.');
   assert.ok(view.canSave(recording) && view.canRecord(recording));
 
   const off = status({ state: 'off', reason: 'disabled', enabled: false, ring_buffered_secs: 0 });
@@ -196,6 +197,10 @@ test('recording: the timer runs and Stop recording replaces Start', () => {
   const out = live(status({ state: 'recording', recording: true, recording_elapsed_secs: 134 }));
   assert.match(out, /Recording/);
   assert.match(out, /aria-label="Recording time"[^>]*>02:14</);
+  assert.equal(out.match(/>02:14</g).length, 1);
+  // The bar under it takes the live tone and leaves the words to the sentence.
+  assert.match(out, /class="bar live[ "][^>]*role="meter"[^>]*aria-label="Replay buffer"[^>]*aria-valuetext="42 s of 60 s"/);
+  assert.doesNotMatch(out, /<span class="label[^"]*">Replay buffer</);
   assert.doesNotMatch(button(out, 'Stop recording'), /disabled/);
   assert.doesNotMatch(out, /Start recording/);
 });
@@ -212,15 +217,15 @@ test('turned off: the reason, a link to the setting, and the buttons disabled', 
 test('a PyroWave stream: unsupported, with the codec to switch to', () => {
   const out = live(status({ state: 'unsupported', reason: 'pyrowave' }));
   assert.match(out, /Unavailable/);
-  assert.match(out, /Switch to H\.264, HEVC, or AV1 to use Stream DVR\./);
+  assert.match(out, /Switch to H\.264, HEVC, or AV1 to use “Instant replay &amp; clips”\./);
   assert.match(button(out, 'Save clip'), /disabled/);
   assert.match(button(out, 'Start recording'), /disabled/);
   assert.match(button(out, 'Save clip'), /title="Clips cannot be saved while streaming with PyroWave/);
 });
 
 test('before the first answer the panel says it is loading, and a failure offers Retry', () => {
-  assert.match(live(null), /Loading Stream DVR's state…/);
-  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Stream DVR's state: HTTP 500/);
+  assert.match(live(null), /Loading Instant Replay…/);
+  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Instant Replay: HTTP 500/);
 });
 
 test('no clips yet: the empty state says how to save one', () => {
@@ -248,7 +253,16 @@ test('saved clips: newest first with game, kind, codec, HDR, size and the row ac
   }
   assert.match(out, /href="\/api\/dvr\/clips\/clip_0002abcd\/download"[^>]*download/);
   assert.match(out, />Preview<span class="visually-hidden[^"]*"> Portal 2<\/span>/);
-  assert.match(out, />Delete<span class="visually-hidden[^"]*"> Hades II<\/span>/);
+  // Download and Delete are their icon, with the words for screen readers and as a tooltip.
+  assert.match(out, /title="Download"[^>]*>(?:(?!<\/a>)[\s\S])*<span class="visually-hidden[^"]*">Download Portal 2<\/span>/);
+  assert.match(button(out, 'Delete Hades II'), /title="Delete"/);
+  assert.match(button(out, 'Delete Hades II'), /<span class="visually-hidden[^"]*">Delete Hades II/);
+  assert.match(out.replace(/<!--[^>]*-->/g, ''), /Recording, <span class="recovered[^"]*">recovered<\/span>/);
+  // A stacked row on a phone names its cells.
+  for (const label of ['Saved', 'Length', 'Picture', 'Size']) assert.match(out, new RegExp(`data-label="${label}"`), label);
+  // Below 90% the space is a few words in the heading, with no bar; the folder stands under the list.
+  assert.doesNotMatch(out, /role="meter"/);
+  assert.ok(out.indexOf('Saved in') > out.indexOf('Hades II'));
   assert.match(out, /Recovered clips were kept from a recording this PC could not finish/);
   assert.match(out, /Show older clips/);
   assert.match(out, /C:\\ProgramData\\Butterpollo\\config\\clips/);
@@ -288,7 +302,7 @@ test('the Clips page draws its title, live panel and list without a host', () =>
   const out = render(Clips, { props: {} }).body;
   assert.match(out, /<h1[^>]*>Clips<\/h1>/);
   assert.match(out, /Open clips folder/);
-  assert.match(out, /Loading Stream DVR's state…/);
+  assert.match(out, /Loading Instant Replay…/);
   assert.match(out, /Loading the saved clips…/);
 });
 

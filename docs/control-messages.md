@@ -172,7 +172,7 @@ The host also takes and sends these, with the wire formats of the projects that 
 | `0x5501` | host to client | Motion event request | The client's controller arrival (Sunshine family) |
 | `0x5502` | host to client / client to host | RGB LED / frame FEC status ([below](#error-correction-reports)) | As in moonlight-common-c |
 | `0x5503` | host to client | Adaptive triggers | The client's controller arrival (Sunshine family) |
-| `0x5504` | host to client | Steam Controller haptic report | A Steam Controller arrival with capability `0x800` (Vibepollo's format, `steam_controller::SteamHaptic`) |
+| `0x5504` | host to client | Steam Controller haptic report | A Steam Controller arrival with capability `0x800` (Vibepollo's format, `steam_controller::SteamHaptic`). Sunshine uses the number for a controller's player lights, 4 bytes long; Nightjar skips those |
 | `0x5505` | host to client | Steam Controller settings write | A Steam Controller arrival with capability `0x2000` (`steam_controller::SteamSettings`) |
 | `0x5601` | host to client | DualSense waveform haptics | Connection feature `0x04` and controller capability `0x8000` ([DualSense haptics](dualsense-haptics.md)) |
 | `0x5602` | host to client | PlayStation controller speaker PCM | Connection feature `0x08`, an encrypted control stream (`x-nv-general.useReliableUdp` 13) and a [speaker binding](#controller-speaker-binding-input-packet-0x55000009-20-bytes) before a PlayStation arrival with capability `0x4000` (Nonary's format, `ps_speaker_pcm::SpeakerBlock`) |
@@ -440,7 +440,7 @@ The client sends the identity only when serverinfo has `ControllerIdentityVersio
 
 ### Touchpad contacts (input packets `0x55000009` and `0x5500000A`)
 
-A device's physical touchpad (a tablet's keyboard cover, a laptop's precision touchpad) sends its fingers in Foundation Sunshine's touchpad packets, which Moonlight V+ also sends; no new control message is used. The host offers them in the `DESCRIBE` answer's `a=x-ss-general.featureFlags`: `0x10` single contacts and `0x20` frames, set while **Mouse** and **Touchpad gestures from devices** (`native_touchpad`) are on and usbip-win2 is installed. A client without the flags keeps its touchpad as a mouse. Fields are little-endian; positions are on the touchpad's own surface.
+A device's physical touchpad (a tablet's keyboard cover, a laptop's precision touchpad) sends its fingers in Foundation Sunshine's touchpad packets, which Moonlight V+ also sends; no new control message is used. The host offers them in the `DESCRIBE` answer's `a=x-ss-general.featureFlags`: `0x10` single contacts and `0x20` frames, set while **Mouse input** and **Native touchpad gestures** (`native_touchpad`) are on and usbip-win2 is installed. A client without the flags keeps its touchpad as a mouse. Fields are little-endian; positions are on the touchpad's own surface.
 
 | Packet | Bytes | Layout |
 | --- | --- | --- |

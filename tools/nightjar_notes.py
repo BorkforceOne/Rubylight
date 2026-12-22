@@ -15,7 +15,8 @@ android/en-US/changelogs/<versionCode>.txt, versionCode from
 client/app/build.gradle unless given. --changelog-en gives a hand-written
 store changelog instead, for a release whose bullets are too long together.
 The release also joins the version list software centers show for the Linux
-app (its metainfo), dated today; add a sentence there if one is worth it.
+app (its metainfo), dated today, unless it is a pre-release; add a sentence
+there if one is worth it.
 The fragments are deleted afterwards unless --keep. Nothing is written
 when a fragment is malformed, a changelog would exceed Google Play's 500
 characters, or a changelog for that versionCode exists (unless --force).
@@ -38,7 +39,12 @@ def read(directory):
     files = sorted(p for p in pathlib.Path(directory).glob('*.md') if p.name.lower() != 'readme.md')
     bullets = {section: [] for section in (*LANGUAGES, DESKTOP)}
     for path in files:
-        text = re.sub(r'(?s)<!--.*?-->', '', path.read_text(encoding='utf-8'))
+        text = path.read_text(encoding='utf-8')
+        # Only what stands inside the comment is held back; a comment above the bullets holds nothing.
+        for comment in re.findall(r'(?s)<!--(.*?)-->', text):
+            if 'held back' in comment.lower() and not re.search(r'(?m)^- ', comment):
+                raise SystemExit(f'{path}: put the held back bullets inside the comment')
+        text = re.sub(r'(?s)<!--.*?-->', '', text)
         sections = dict(re.findall(r'(?ms)^## (\w+)\s*\n(.*?)(?=^## |\Z)', text))
         unknown = set(sections) - set(LANGUAGES) - IGNORED - {DESKTOP}
         if unknown:
@@ -74,8 +80,9 @@ def version_code(root):
 
 
 def with_release(metainfo, version, date):
-    """The metainfo with `version` first in its list of releases, unchanged where it is listed."""
-    if f'<release version="{version}"' in metainfo:
+    """The metainfo with `version` first in its list of releases, unchanged where it is listed and
+    for a pre-release such as 9.1.0-rc.1, which is not in the list of stable versions."""
+    if '-' in version or f'<release version="{version}"' in metainfo:
         return metainfo
     before, start, after = metainfo.partition('  <releases>\n')
     if not start:
@@ -116,17 +123,19 @@ def main(argv=None, root=ROOT):
             raise SystemExit(f'{path.relative_to(root)} exists; bump versionCode first or pass --force')
         changelogs[path] = text
     gradle = (root / 'client/app/build.gradle').read_text(encoding='utf-8')
-    version = re.search(r'(?m)^\s*versionName\s*=?\s*"(\d+\.\d+\.\d+)"', gradle)
+    version = re.search(r'(?m)^\s*versionName\s*=?\s*"([^"]+)"', gradle)
     if not version:
-        raise SystemExit('no versionName like 8.0.2 in client/app/build.gradle')
+        raise SystemExit('no versionName in client/app/build.gradle')
     metainfo = root / METAINFO
-    listed = with_release(metainfo.read_text(encoding='utf-8'), version[1], datetime.date.today().isoformat())
+    before = metainfo.read_text(encoding='utf-8')
+    listed = with_release(before, version[1], datetime.date.today().isoformat())
     draft = "## What's new\n\n" + '\n'.join(f'- {b}' for b in bullets['en'] + bullets[DESKTOP]) + '\n\n**Tested.** \n'
     args.out.write_text(draft, encoding='utf-8', newline='\n')
     for path, text in changelogs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8', newline='\n')
-    metainfo.write_text(listed, encoding='utf-8', newline='\n')
+    if listed != before:
+        metainfo.write_text(listed, encoding='utf-8', newline='\n')
     if not args.keep:
         for path in files:
             path.unlink()

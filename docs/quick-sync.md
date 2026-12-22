@@ -6,7 +6,7 @@ The host probes each codec on the selected Intel GPU. See the [hardware matrix](
 
 ## Choose a GPU
 
-Install the Intel graphics driver and select **Automatic** on an Intel-only PC. On a PC with AMD or NVIDIA graphics as well, Automatic keeps the existing AMD or NVIDIA preference. To use Intel explicitly, select the Intel adapter under **Graphics card** and **Intel Quick Sync** under **Encoder**. In a configuration file the encoder name is `qsv`. Imported profiles may also use `quicksync`.
+Install the Intel graphics driver and select **Automatic** on an Intel-only PC. On a PC with AMD or NVIDIA graphics as well, Automatic keeps the existing AMD or NVIDIA preference. To use Intel explicitly, open **Settings → Picture → Encoder** and choose the Intel adapter under **Graphics card** and **Intel Quick Sync** under **Video encoder**. In a configuration file the encoder name is `qsv`. Imported profiles may also use `quicksync`.
 
 A named encoder must match the GPU. Windows Graphics Capture can help when the display is connected to another GPU. Desktop Duplication needs the GPU that drives the requested display. The selected encoder must open successfully for the stream to start.
 

@@ -37,6 +37,14 @@
     min-height: var(--control-height);
     cursor: pointer;
   }
+  /* With a sentence under the label the switch stays on the label's line, so switches in a row are level. */
+  .toggle:has(.hint) {
+    align-items: flex-start;
+    padding-block: var(--space-2);
+  }
+  .toggle:has(.hint) .track {
+    inset-block-start: calc((1lh - 26px) / 2);
+  }
   .disabled {
     cursor: default;
   }
@@ -52,11 +60,11 @@
   .track {
     flex: none;
     /* Matches the Settings page's switch: an outlined track when off. */
-    width: 40px;
-    height: 22px;
+    width: 44px;
+    height: 26px;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--muted);
-    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    background: var(--control);
     position: relative;
     transition:
       background var(--duration-fast),
@@ -66,8 +74,8 @@
     position: absolute;
     top: 4px;
     inset-inline-start: 4px;
-    width: 12px;
-    height: 12px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: var(--ink-2);
     transition: transform var(--duration-base) var(--ease-spring);
@@ -104,5 +112,11 @@
     font-size: var(--text-xs);
     color: var(--muted);
     line-height: 1.45;
+  }
+  /* Forced colours take the fills away: the knob and what is on are drawn again. */
+  @media (forced-colors: active) {
+    .thumb { background: ButtonText; }
+    input:checked + .track { background: Highlight; }
+    input:checked + .track .thumb { background: HighlightText; }
   }
 </style>

@@ -43,6 +43,23 @@ fn retains_app_audio(launch: &Launch) -> bool {
     launch.role == Role::Stream && launch.guest().is_none()
 }
 
+/// Makes `route` the running app's, so that it outlives the stream. A stream that ends keeps it to
+/// itself: End session may have given the app's route up already, and the PC would stay on it.
+fn retain_app_audio(h: &Shared, s: &Session, route: &Arc<Route>) {
+    if !retains_app_audio(&s.launch) || h.current_app.lock().unwrap().is_none() {
+        return;
+    }
+    let previous = {
+        let mut retained = h.app_audio.lock().unwrap();
+        // Under the lock: the stream is told to stop before the route is taken out.
+        if s.stopping() {
+            return;
+        }
+        retained.replace(route.clone())
+    };
+    drop(previous);
+}
+
 /// The `audio_surround` warning when the device has fewer channels (`applied`)
 /// than the capture `requested`. They differ from the client's own layout only
 /// for headphone surround, which captures surround for a stereo client.
@@ -275,7 +292,7 @@ impl Media {
         let game_audio = matches!(capture_mode, "game" | "display");
         anyhow::ensure!(
             matches!(capture_mode, "system" | "game" | "display"),
-            "unknown audio capture mode; choose System audio, Game only or Display app in Audio settings"
+            "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
         );
         let muted = !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor
@@ -541,12 +558,7 @@ impl Media {
                     ) {
                         Ok(value) => {
                             let value = Arc::new(value);
-                            if retains_app_audio(&s.launch)
-                                && h.current_app.lock().unwrap().is_some()
-                            {
-                                let previous = h.app_audio.lock().unwrap().replace(value.clone());
-                                drop(previous);
-                            }
+                            retain_app_audio(&h, &s, &value);
                             *s.launch.audio_preparation.lock().unwrap() =
                                 Some(Box::new(value.clone()));
                             route = Some(value);
@@ -554,7 +566,7 @@ impl Media {
                         Err(error) => {
                             let detail = format!("{error:#}");
                             if audio_error.as_ref() != Some(&detail) {
-                                s.launch.warnings.set("audio_route", format!("Audio routing failed ({detail}); sending silence while retrying. Select an available playback or virtual audio device in Audio settings."));
+                                s.launch.warnings.set("audio_route", format!("Audio routing failed ({detail}); sending silence while retrying. Choose another Audio output device or Virtual audio device in Settings, Sound & controls on the PC."));
                                 audio_error = Some(detail);
                             }
                         }

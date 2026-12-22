@@ -1155,7 +1155,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 275);
+  assert.equal(parts.length, 277);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
@@ -1248,5 +1248,5 @@ test('background games default to Workstation and keep the helper an explicit ho
   assert.equal(mode.default, 'workstation');
   assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
   assert.ok(!mode.overrideAllowed);
-  assert.match(mode.description, /blocks the game/);
+  assert.match(mode.description, /with Workstation such games stay closed/);
 });

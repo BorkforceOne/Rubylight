@@ -29,7 +29,7 @@
   .toasts {
     position: fixed;
     inset-inline-end: var(--space-4);
-    inset-block-end: var(--space-4);
+    inset-block-end: calc(var(--space-4) + var(--dock-space, 0px));
     display: grid;
     gap: var(--space-2);
     z-index: var(--z-toast);
@@ -40,24 +40,37 @@
     gap: var(--space-3);
     align-items: flex-start;
     justify-content: space-between;
-    padding: calc(var(--space-3) - 1px) var(--space-3) calc(var(--space-3) - 1px) calc(var(--space-4) - 2px);
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+    border: 1px solid transparent;
     border-radius: var(--radius);
     background: var(--panel-raised);
-    border: 1px solid var(--line);
-    border-inline-start: 3px solid var(--ink-2);
     box-shadow: var(--edge), var(--shadow-pop);
     font-size: var(--text-sm);
   }
-  .ok {
-    border-inline-start-color: var(--ok);
+  /* The tone is a dot before the words, on the first line. */
+  .toast::before {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-top: calc((var(--text-sm) * 1.5 - 8px) / 2);
+    border-radius: 50%;
+    background: var(--ink-2);
   }
-  .warn {
-    border-inline-start-color: var(--warn);
+  .ok::before {
+    background: var(--ok);
   }
-  .danger {
-    border-inline-start-color: var(--danger);
+  .warn::before {
+    background: var(--warn);
   }
-  .toast > span {
+  .danger::before {
+    background: var(--danger);
+  }
+  .more::before {
+    display: none;
+  }
+  .toast > span:first-child {
+    flex: 1;
     min-width: 0;
   }
   .count {
@@ -75,6 +88,9 @@
     background: none;
     color: var(--muted);
     cursor: pointer;
-    padding: 2px;
+    padding: 0;
+    /* A full target centred on the first line, without making a short toast tall. */
+    margin-block: calc((var(--text-sm) * 1.5 - var(--control-height)) / 2);
+    margin-inline-end: calc(-1 * var(--space-3));
   }
 </style>

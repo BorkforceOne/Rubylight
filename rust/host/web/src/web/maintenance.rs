@@ -19,7 +19,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
             json!({"status":true})
         }
         ("POST", "/api/updates/check") => {
-            butterpollo_stream::maintenance::trigger_update(h, false);
+            butterpollo_stream::maintenance::trigger_update(h);
             json!({"status":true})
         }
         ("POST", "/api/restart") => {

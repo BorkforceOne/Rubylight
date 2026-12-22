@@ -26,6 +26,7 @@ fn facts(owner: bool, live: u32) -> Facts {
         live_keepawake_ms: 0,
         encoder: Some(encoder(live)),
         stages: None,
+        problems: Vec::new(),
     }
 }
 
@@ -178,6 +179,7 @@ fn without_a_stream_nothing_is_offered() {
             live_keepawake_ms: 0,
             encoder: None,
             stages: None,
+            problems: Vec::new(),
         },
         &trials,
     );
@@ -265,4 +267,46 @@ fn wifi_keepawake_trial_applies_undoes_and_refuses_when_already_active() {
             .active_trials
             .is_empty()
     );
+}
+
+#[test]
+fn the_streams_warnings_reach_its_player_as_problems_until_the_host_clears_them() {
+    use crate::session::Warnings;
+    let warnings = Warnings::default();
+    assert!(problems(&warnings.snapshot()).is_empty());
+    // Two causes of one problem, a warning only the console shows, and a second problem.
+    warnings.set(
+        "input_gamepad",
+        "Virtual gamepad driver unavailable (0x80070002)",
+    );
+    warnings.set(
+        "input_gamepad_driver",
+        "keeps refusing the host's connection",
+    );
+    warnings.set("network_pacing", "Network pacing is limited");
+    warnings.set(
+        "audio_capture",
+        "Audio capture failed; sending silence while retrying",
+    );
+    let told = snapshot(
+        Facts {
+            problems: problems(&warnings.snapshot()),
+            ..facts(false, 45_000)
+        },
+        &Trials::default(),
+    );
+    assert_eq!(
+        told.problems,
+        [HostProblem::SoundUnavailable, HostProblem::ControllerDriver]
+    );
+    let wire = serde_json::to_string(&told).unwrap();
+    assert!(
+        wire.contains(r#""problems":["sound_unavailable","controller_driver"]"#)
+            && !wire.contains("0x80070002"),
+        "the kinds, never the host's own error text: {wire}"
+    );
+    warnings.clear("audio_capture");
+    warnings.clear("input_gamepad");
+    warnings.clear("input_gamepad_driver");
+    assert!(problems(&warnings.snapshot()).is_empty());
 }

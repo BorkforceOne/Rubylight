@@ -408,6 +408,9 @@ pub fn sweep(h: &Shared) {
             Ok(false) => {}
             Err(error) => {
                 tracing::warn!(client = %name, error = %format!("{error:#}"), "an invited device whose time ended could not be removed");
+                // Its streams end all the same: only the saved list still has it.
+                crate::nvhttp::end_device(h, uuid);
+                crate::nvhttp::release_device(h, uuid);
             }
         }
     }
@@ -518,6 +521,30 @@ mod tests {
         drop(transition);
         assert!(removed.join().unwrap());
         assert!(session.stopping());
+    }
+
+    #[test]
+    fn an_ended_invite_stops_its_stream_even_when_the_device_list_cannot_be_saved() {
+        let f = Fixture::new();
+        let mut guest = f.client(1 << 25);
+        guest.uuid = "invited-guest".into();
+        guest.extra.insert(
+            MARKER.into(),
+            InvitedGuest {
+                until: unix_now() - 1,
+                permission: Permission::ControllerKeyboardMouse,
+            }
+            .marker(),
+        );
+        f.host.paired.write().unwrap().clients[0] = guest.clone();
+        let session = f.session(guest, Role::Stream);
+        // An unwritable list: its file is a folder now.
+        let _ = std::fs::remove_file(&f.host.paired_path);
+        std::fs::create_dir_all(&f.host.paired_path).unwrap();
+        sweep(&f.host);
+        assert_eq!(f.host.paired.read().unwrap().clients.len(), 1);
+        assert!(session.stopping());
+        std::fs::remove_dir(&f.host.paired_path).unwrap();
     }
 
     #[test]

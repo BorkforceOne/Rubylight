@@ -334,8 +334,9 @@ fn media_pairs_skip_the_reserved_ports() {
 
 /// A host with the Moonlight workers, the WebRTC server and its media transport.
 struct Web {
-    harness: Harness,
+    /// Before `harness`, which waits when it drops until nothing holds the media any more.
     server: Option<server::Running>,
+    harness: Harness,
     signalling: SocketAddr,
     media_port: u16,
     /// Keeps other runs of this binary off `media_port`.

@@ -61,6 +61,15 @@ pub fn command_device_name(name: &str) -> String {
         .collect()
 }
 
+/// What a one-time code offered when it was shown: the most the device that pairs with it gets
+/// (`PairedState::paired_device_rights`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub permission: u32,
+    /// "Approve new devices", which only the first device gets.
+    pub approve: bool,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq)]
 enum Phase {
     Cert,
@@ -79,6 +88,8 @@ pub struct Pairing {
     /// The permissions the owner chose for this device
     /// (`state::pairing_access`); `None` keeps the default.
     pub permission: Option<u32>,
+    /// What the one-time code offered; `None` for a PIN typed on the PC.
+    pub offer: Option<Offer>,
     /// The paired device that typed the PIN, by uuid; `None` for the console.
     /// Lives here so the cap can't be dropped with anything but the session.
     pub approver: Option<String>,
@@ -163,6 +174,7 @@ impl Pairing {
             created: Instant::now(),
             peer: None,
             permission: None,
+            offer: None,
             approver: None,
             invite: None,
             phase: Phase::Cert,
@@ -641,6 +653,7 @@ mod tests {
             created: Instant::now(),
             peer: None,
             permission: None,
+            offer: None,
             approver: None,
             invite: None,
             phase: Phase::Response,

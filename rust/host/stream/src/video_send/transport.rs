@@ -270,6 +270,58 @@ struct Transport<'a> {
     keepawake: GapKeepAwake,
 }
 
+impl<'a> Transport<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        shared: &'a Slot,
+        socket: Arc<ReplySocket>,
+        s: Arc<Session>,
+        c: Config,
+        h: Shared,
+        start: Instant,
+        pacing_due: Instant,
+        send_loss: SendLossRecovery,
+        send_drop: Option<SendDrop>,
+        jitter: Option<SendJitter>,
+        watch: Arc<LinkWatch>,
+    ) -> Result<Self> {
+        let mut batch = Batch::default();
+        batch.waits = Some(Default::default());
+        batch.dont_fragment = crate::stream::video_refuses_fragmentation();
+        let batch_kb = 64;
+        let pacing_config = recovery::PacingConfig::from_config(&c, false);
+        let outage = SendOutage::from_env();
+        let recv_burst = network_pacing::RecvBurst::new(s.config.client_recv_buf_kib, pacing_due);
+        Ok(Self {
+            shared,
+            socket,
+            s,
+            routed: None,
+            c,
+            h,
+            start,
+            timer: Timer::new()?,
+            batch,
+            pacer: network_pacing::Pacer::new(pacing_due),
+            recv_burst,
+            link: None,
+            watch,
+            link_due: Instant::now(),
+            reported_pacing: None,
+            slow_reported: None,
+            outage,
+            stall: outage.and_then(|outage| outage.stall()),
+            jitter: jitter.map(JitterLine::new),
+            send_drop,
+            send_loss,
+            batch_kb,
+            pacing_config,
+            send_buffer: crate::pyrowave_send::transport::SendBuffer::default(),
+            keepawake: GapKeepAwake::default(),
+        })
+    }
+}
+
 impl Transport<'_> {
     /// The frame a part belongs to begins: its pace and counters.
     fn begin(&mut self, frame: &Prepared) -> Sending {
@@ -296,9 +348,7 @@ impl Transport<'_> {
             route,
         );
         let recovery_frame = frame.idr || frame.after_invalidation;
-        let recovery::Pace {
-            bps, needed, safe, ..
-        } = if recovery_frame {
+        let pace = if recovery_frame {
             recovery::recovery_pace_with(
                 s,
                 self.pacing_config,
@@ -311,34 +361,23 @@ impl Transport<'_> {
             steady
         };
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
-        let burst_bps = steady.burst_bps.filter(|_| {
-            !recovery_frame
-                && frame.planned_frame.is_some_and(|(_, wire)| {
-                    self.recv_burst.admit(dequeued, &self.pacer, wire as u64)
-                })
-        });
-        let capped_bps = burst_bps.map(|_| bps);
-        if burst_bps.is_none() {
-            self.recv_burst.hold(&mut self.pacer);
-        }
-        // The loss guard judges the rate this picture really leaves at. If a loss slowed the
-        // stream in between, the cap applies as well.
-        let bps = match s.keyframe_loss_bps(
-            burst_bps.unwrap_or(bps),
-            safe,
-            frame.wire_frame,
-            frame.idr,
-        ) {
-            slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(bps),
-            chosen => chosen,
-        };
+        let (bps, capped_bps) = recovery::picture_pace(
+            s,
+            pace,
+            steady.burst_bps.filter(|_| !recovery_frame),
+            frame.planned_frame.map(|(_, wire)| wire as u64),
+            (frame.wire_frame, frame.idr),
+            dequeued,
+            &mut self.recv_burst,
+            &mut self.pacer,
+        );
         if Instant::now() >= self.link_due {
             crate::video_send::check_route_mtu(s, s.config.packet_size, self.watch.mtu(peer));
             recovery::report_selected_pacing(
                 s,
                 route,
                 capped_bps.unwrap_or(bps),
-                needed,
+                pace.needed,
                 configured_kbps,
                 &mut self.reported_pacing,
             );
@@ -938,40 +977,9 @@ pub(super) fn run_with(
     jitter: Option<SendJitter>,
     watch: Arc<LinkWatch>,
 ) -> Result<()> {
-    let mut batch = Batch::default();
-    batch.waits = Some(Default::default());
-    batch.dont_fragment = crate::stream::video_refuses_fragmentation();
-    let batch_kb = 64;
-    let pacing_config = recovery::PacingConfig::from_config(&c, false);
-    let outage = SendOutage::from_env();
-    let recv_burst = network_pacing::RecvBurst::new(s.config.client_recv_buf_kib, pacing_due);
-    let mut transport = Transport {
-        shared,
-        socket,
-        s,
-        routed: None,
-        c,
-        h,
-        start,
-        timer: Timer::new()?,
-        batch,
-        pacer: network_pacing::Pacer::new(pacing_due),
-        recv_burst,
-        link: None,
-        watch,
-        link_due: Instant::now(),
-        reported_pacing: None,
-        slow_reported: None,
-        outage,
-        stall: outage.and_then(|outage| outage.stall()),
-        jitter: jitter.map(JitterLine::new),
-        send_drop,
-        send_loss,
-        batch_kb,
-        pacing_config,
-        send_buffer: crate::pyrowave_send::transport::SendBuffer::default(),
-        keepawake: GapKeepAwake::default(),
-    };
+    let mut transport = Transport::new(
+        shared, socket, s, c, h, start, pacing_due, send_loss, send_drop, jitter, watch,
+    )?;
     let idle_timer = Timer::new()?;
     let mut sending = None;
     shared.transmit_with_idle(&idle_timer, |frame| match frame {
@@ -1048,4 +1056,73 @@ fn only_timed_waits_arm_the_ready_event_and_wake_without_a_frame() {
         .unwrap();
     });
     assert_eq!(calls, 2);
+}
+
+/// An ordinary picture that fits a 208 KiB socket skips the cap. A recovery picture of the same
+/// size does not, and starts only where the cap would have let it.
+#[test]
+fn only_ordinary_pictures_skip_the_small_buffer_cap() {
+    const CAP: u64 = 79_872_000;
+    let fixture = crate::state::test_support::Fixture::new();
+    let session = Session::new(
+        fixture.launch(
+            fixture.client(0),
+            butterpollo_session::session::Role::Stream,
+        ),
+        butterpollo_media_policy::rtsp::Negotiated {
+            client_recv_buf_kib: 208,
+            pyrowave_client_link_mbps: 1000,
+            ..Default::default()
+        },
+    );
+    session.bitrate.store(20_000, Ordering::Release);
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let peer = receiver.local_addr().unwrap();
+    let sender = super::tests::streaming_sender(session.clone(), 0, 0);
+    let picture = |idr: bool, after_invalidation: bool| {
+        let mut encoded = super::tests::keyframe(40);
+        encoded.idr = idr;
+        encoded.after_invalidation = after_invalidation;
+        sender
+            .submit(vec![encoded], peer, Duration::ZERO, &mut Default::default())
+            .unwrap();
+        super::tests::take_prepared(&sender)
+    };
+    let slot = sender.slot.clone();
+    let start = Instant::now();
+    let mut transport = Transport::new(
+        &slot,
+        Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap()),
+        session,
+        fixture.host.config.read().unwrap().clone(),
+        fixture.host.clone(),
+        start,
+        start,
+        Default::default(),
+        None,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+
+    let ordinary = picture(false, false);
+    let (_, wire) = ordinary.planned_frame.unwrap();
+    let mut cur = transport.begin(&ordinary);
+    assert_eq!((cur.bps, cur.capped_bps), (800_000_000, Some(CAP)));
+    let began = Instant::now();
+    assert!(!transport.send_blocks(&ordinary, &mut cur).unwrap());
+    transport.finish(&ordinary, cur);
+    let capped = Duration::from_secs_f64(wire as f64 * 8. / CAP as f64);
+
+    for (idr, after_invalidation) in [(false, true), (true, false)] {
+        let recovery = picture(idr, after_invalidation);
+        let cur = transport.begin(&recovery);
+        assert_eq!(cur.capped_bps, None, "idr {idr}");
+        assert!(cur.bps <= CAP, "idr {idr}: {}", cur.bps);
+        assert!(
+            transport.pacer.due() + network_pacing::SEND_SLACK >= began + capped,
+            "idr {idr} starts before the picture ahead of it would have left at the cap"
+        );
+        transport.finish(&recovery, cur);
+    }
 }

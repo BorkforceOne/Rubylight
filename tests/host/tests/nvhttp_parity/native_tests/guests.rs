@@ -10,30 +10,6 @@ use butterpollo_stream::multiclient::{Gate, Join};
 use rubylight_native_api::guests::SessionGuests;
 use std::time::{Duration, Instant};
 
-/// Another paired device, by name.
-fn device(s: &Setup, uuid: &str, name: &str, perm: u32) -> (Client, Connection) {
-    let identity = unused_test_identity(s.host());
-    let client = Client {
-        name: name.into(),
-        cert: identity.certificate.clone(),
-        uuid: uuid.into(),
-        perm,
-        enabled: true,
-        extra: Default::default(),
-    };
-    s.host()
-        .paired
-        .write()
-        .unwrap()
-        .add(&s.host().paired_path, client.clone())
-        .unwrap();
-    let connection = Connection {
-        certificate: Some(identity.der.clone()),
-        ..s.f.connection(true)
-    };
-    (client, connection)
-}
-
 fn set(s: &Setup, key: &str, value: &str) {
     s.host()
         .config
@@ -78,7 +54,7 @@ fn join(s: &Setup, client: &Client) -> tokio::task::JoinHandle<Result<Gate, Refu
     })
 }
 
-async fn until(what: &str, ready: impl Fn() -> bool) {
+pub(super) async fn until(what: &str, ready: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !ready() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");

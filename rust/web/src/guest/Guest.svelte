@@ -5,15 +5,15 @@
   // the page is a stage, dark in both themes, with the join card alone on it until the picture
   // fills it; the stream's bar floats over the picture and hides itself.
   import { onDestroy, onMount, tick } from 'svelte';
-  import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
+  import { onTv } from '../play/play-input-source';
   import { clampVolume } from '../play/play-picture';
   import { copyText } from '../lib/clipboard';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { countConnectedPads } from '../lib/webrtc/gamepad-loop';
-  import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
+  import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
+  import { GuestStream, Rejoins, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
@@ -24,12 +24,6 @@
   /** Whether the guest stats capsule shows: this browser's choice, never a host setting. */
   const STATS_KEY = 'rubylight.guest.stats';
   const STATS_MS = 1000;
-  /** How often a waiting page asks again whether the owner streams. */
-  const WAIT_MS = 5000;
-  /** Rejoins after a lost connection before the page gives up and lets the guest tap Join. */
-  const REJOIN_MAX = 12;
-  /** The longest pause between rejoins. */
-  const REJOIN_MAX_MS = 30_000;
   /** How long the stream's bar stays without the pointer or the focus on it. */
   const BAR_MS = 4000;
   /** The strip at the top of the picture where the pointer brings the bar back. */
@@ -63,8 +57,7 @@
   let touchStartedInWakeBand = false;
   let barTimer: ReturnType<typeof setTimeout> | undefined;
   let stream: GuestStream | null = null;
-  /** Consecutive automatic rejoins since the picture last connected. */
-  let rejoins = 0;
+  const rejoins = new Rejoins();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
   let connectedPads = 0;
@@ -211,9 +204,15 @@
     stream = current;
   }
 
+  /** The guest's pads between two frames. */
+  const padReads = new PadReads((now) => {
+    if (gone || !stream || stream.padsWaiting || isGuestGamepadPaused(document.hidden, windowFocused)) return;
+    stream.pollPads(navigator.getGamepads?.() ?? [], now);
+  }, !onTv(typeof navigator === 'undefined' ? '' : navigator.userAgent));
+
   function streaming(live: GuestStream) {
     if (stream !== live || gone) return;
-    rejoins = 0;
+    rejoins.reset();
     joined = live.joined;
     permission = joined?.permission ?? permission;
     phase = 'streaming';
@@ -233,6 +232,7 @@
         const paused = isGuestGamepadPaused(document.hidden, windowFocused);
         if (paused) return;
         frame = requestAnimationFrame(poll);
+        padReads.run(true);
         try {
           live.pollPads(navigator.getGamepads?.() ?? [], now, paused);
         } catch (error) {
@@ -247,6 +247,7 @@
           !gamepads(joined.permission) ||
           !shouldResumeGuestGamepadLoop(connectedPads, document.hidden, windowFocused)
         ) {
+          padReads.run(false);
           if (frame) {
             cancelAnimationFrame(frame);
             frame = 0;
@@ -271,6 +272,7 @@
     pointerLocked = false;
     cursor.reset();
     syncPadLoop = null;
+    padReads.run(false);
     cancelAnimationFrame(frame);
     frame = 0;
     stream = null;
@@ -284,23 +286,16 @@
   /**
    * The host ended the stream or refused it. A link that still works waits for the next
    * stream; a lost connection rejoins with backoff while the token works (a dead token
-   * answers `invalid-link`, which is final), bounded so a page left open does not hammer
-   * the host forever — after the bound, Join again is one tap away.
+   * answers `invalid-link`, which is final), a bounded number of times: then Join again is one
+   * tap away ({@link Rejoins}).
    */
   function over(from: GuestStream, why: Ending) {
     if (stream !== from || gone) return;
     stopped();
-    if (why.wait) {
-      rejoins++;
-      if (rejoins > REJOIN_MAX) {
-        rejoins = 0;
-        ended = why;
-        phase = 'ended';
-        return;
-      }
+    const delay = rejoins.next(why);
+    if (delay !== null) {
       waiting = why.message;
       phase = 'waiting';
-      const delay = Math.min(WAIT_MS * 2 ** (rejoins - 1), REJOIN_MAX_MS);
       retry = setTimeout(join, delay);
       return;
     }
@@ -310,7 +305,7 @@
 
   function leave() {
     clearTimeout(retry);
-    rejoins = 0;
+    rejoins.reset();
     stream?.leave();
     stopped();
     ended = { code: 'left', message: 'You left the stream.', wait: false, final: false };
@@ -615,9 +610,10 @@
         onkeydown={(event) => key(event, true)}
         onkeyup={(event) => key(event, false)}
         onpointermove={pointer}
+        onpointerrawupdate={pointer}
         onpointerdown={pointer}
         onpointerup={pointer}
-        onpointercancel={() => pressed(0)}
+        onpointercancel={(event) => event.isPrimary && pressed(0)}
         onwheel={wheel}
         oncontextmenu={(event) => event.preventDefault()}
         onblur={surfaceBlurred}
@@ -662,22 +658,21 @@
         {#if joined}
           <span class="who">
             <span class="name">{joined.name}</span>
-            <Badge tone={joined.permission === 'view' ? 'neutral' : 'accent'}>{PERMISSION_TEXT[joined.permission] ?? joined.permission}</Badge>
+            <span class="can">{PERMISSION_TEXT[joined.permission] ?? joined.permission}</span>
           </span>
-          <span class="mode">{joined.codec} · {joined.width}×{joined.height} · {joined.fps} fps</span>
         {/if}
         <span class="spacer"></span>
         <div class="bar-actions">
           {#if typing && canPointerLock}
-            <Button variant={pointerLockPref ? 'primary' : 'secondary'} icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
+            <Button icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
               {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
             </Button>
           {/if}
           {#if typeof player?.requestFullscreen === 'function'}
             <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
           {/if}
-          <Button variant={statsOn ? 'primary' : 'secondary'} icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
-          <Button variant="secondary" icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
+          <Button icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
+          <Button icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
             {diagCopied ? 'Copied' : 'Copy diagnostics'}
           </Button>
           <div class="volume-control" role="group" aria-label="Stream volume">
@@ -707,16 +702,7 @@
     background: var(--media-bg);
   }
   main {
-    display: grid;
-    align-content: center;
-    justify-items: center;
     min-height: 100vh;
-    box-sizing: border-box;
-    padding: var(--space-6) var(--space-4);
-    background-repeat: no-repeat;
-  }
-  main.live {
-    padding: 0;
   }
   .player {
     position: fixed;
@@ -748,7 +734,6 @@
     box-sizing: border-box;
     margin: 0;
     padding: 0.5em 1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);
@@ -793,7 +778,6 @@
     margin: 0 auto;
     padding-block: var(--space-2);
     padding-inline: var(--space-4) var(--space-2);
-    border: 1px solid var(--media-line-strong);
     border-radius: var(--radius-lg);
     background: var(--media-panel);
     box-shadow: var(--media-edge), var(--media-shadow);
@@ -833,13 +817,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    padding-inline-end: var(--space-2);
-    border: 1px solid var(--media-line);
+    padding-inline-end: var(--space-3);
     border-radius: var(--radius);
-    background: var(--media-panel-raised);
+    background: var(--media-control);
   }
   .volume-control :global(.button) {
-    border: 0;
     background: transparent;
   }
   .volume-slider {
@@ -877,10 +859,9 @@
     }
   }
   .who {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    display: grid;
     min-width: 0;
+    line-height: var(--leading-snug);
   }
   .name {
     overflow: hidden;
@@ -888,25 +869,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .mode {
-    padding: 2px var(--space-2);
-    border: 1px solid var(--media-line);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel-raised);
-    color: var(--media-ink-2);
+  .can {
+    color: var(--media-idle);
     font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
   .spacer {
     flex: 1;
   }
-  /* A tablet drops the mode line; a phone puts the guest above a crisp two-column button deck. */
-  @media (max-width: 1240px) {
-    .mode {
-      display: none;
-    }
-  }
+  /* A phone puts the guest above a two-column button deck. */
   @media (max-width: 600px) {
     .bar {
       padding: var(--space-2);

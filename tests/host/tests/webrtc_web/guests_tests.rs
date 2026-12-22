@@ -1,12 +1,12 @@
 //! The guest port and the Stream page's guest panel: a guest reaches its page and its socket
 //! and nothing of the console's, the guest port answers only while a link is live, and only a
 //! signed-in console tab makes, lists or withdraws links.
+use super::webrtc_tests::configure;
 use axum::{
     Extension, Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode, header},
 };
-use butterpollo_session::config_ext::ConfigExt;
 use butterpollo_session::state::Credentials;
 use butterpollo_session::webrtc::guests::Permission;
 use butterpollo_stream::{
@@ -44,15 +44,6 @@ fn sign_in(f: &Fixture) -> (String, String) {
         )
         .unwrap();
     (format!("__Host-apollo_session={access}"), csrf)
-}
-
-fn configure(f: &Fixture, settings: Value) {
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .update(settings.as_object().unwrap())
-        .unwrap();
 }
 
 /// A request to the console's port.

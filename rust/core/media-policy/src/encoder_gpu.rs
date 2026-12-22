@@ -18,7 +18,7 @@ pub const NVIDIA_VENDOR: u32 = 0x10de;
 pub const INTEL_VENDOR: u32 = 0x8086;
 /// What a Moonlight client sees when a launch finds no encoder: the host
 /// console has the specific reason.
-pub const NO_ENCODER_LAUNCH: &str = "No video encoder is ready. Rubylight streams with an AMD Radeon GPU and its AMF video encoder, an NVIDIA GPU and its NVENC video encoder, or an Intel GPU and its Quick Sync video encoder. Check the host console, update the graphics driver and retry.";
+pub const NO_ENCODER_LAUNCH: &str = "No video encoder is ready. Sign in at the PC and unlock it, then try again. If it keeps failing, set Video encoder in Settings, Picture on the PC to Automatic, or update the graphics driver. Rubylight needs an AMD (AMF), NVIDIA (NVENC) or Intel (Quick Sync) graphics card.";
 
 pub fn is_amd(vendor: u32) -> bool {
     vendor == AMD_VENDOR
@@ -695,5 +695,8 @@ mod tests {
         assert!(NO_ENCODER_LAUNCH.contains("NVENC"));
         assert!(NO_ENCODER_LAUNCH.contains("Quick Sync"));
         assert!(!NO_ENCODER_LAUNCH.contains("releases/tag"));
+        // At the Windows sign-in screen the encoder check fails with a good driver too.
+        let at = |step: &str| NO_ENCODER_LAUNCH.find(step).expect(step);
+        assert!(at("Sign in") < at("driver"));
     }
 }

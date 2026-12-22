@@ -1,6 +1,12 @@
 //! Active playback session inspection and endpoint-ID helpers for per-app routing.
 use anyhow::Result;
-use windows::{Win32::Media::Audio::*, core::Interface};
+use windows::{
+    Win32::{
+        Foundation::S_OK,
+        Media::Audio::{Endpoints::IAudioMeterInformation, *},
+    },
+    core::Interface,
+};
 
 pub(super) const RENDER_INTERFACE: &str = "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
 pub(super) const MMDEVAPI: &str = r"\\?\SWD#MMDEVAPI#";
@@ -68,6 +74,66 @@ pub(super) fn endpoint_id(device: &str) -> &str {
         device.len()
     };
     device.get(start..end.max(start)).unwrap_or(device)
+}
+
+/// A program with a playback session open on a device ([`players_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Player {
+    pub pid: u32,
+    /// Sound comes from it right now.
+    pub sounding: bool,
+}
+/// The quietest peak that counts as sound (-60 dBFS): many programs keep a stream open and
+/// play silence on it.
+const AUDIBLE: f32 = 0.001;
+
+/// The programs with a playback session open on the device `sink`, without this host and
+/// Windows' own notification sounds.
+pub fn players_on(sink: &str) -> Result<Vec<Player>> {
+    if sink.is_empty() {
+        return Ok(vec![]);
+    }
+    let _com = crate::os_helpers::ComGuard::new()?;
+    let id: Vec<u16> = sink.encode_utf16().chain([0]).collect();
+    let mut players = vec![];
+    // SAFETY: COM is initialised by `_com`; `id` is NUL terminated and outlives the call that
+    // reads it; every interface used is live and owned here.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator = windows::Win32::System::Com::CoCreateInstance(
+            &MMDeviceEnumerator,
+            None,
+            windows::Win32::System::Com::CLSCTX_ALL,
+        )?;
+        let device = enumerator.GetDevice(windows::core::PCWSTR(id.as_ptr()))?;
+        let manager: IAudioSessionManager2 =
+            device.Activate(windows::Win32::System::Com::CLSCTX_ALL, None)?;
+        let all = manager.GetSessionEnumerator()?;
+        for at in 0..all.GetCount()? {
+            let Ok(session) = all.GetSession(at) else {
+                continue;
+            };
+            let Ok(control): Result<IAudioSessionControl2, _> = session.cast() else {
+                continue;
+            };
+            let pid = control.GetProcessId().unwrap_or(0);
+            let state = control.GetState().unwrap_or(AudioSessionStateExpired);
+            if state == AudioSessionStateExpired
+                || pid == 0
+                || pid == std::process::id()
+                || control.IsSystemSoundsSession() == S_OK
+            {
+                continue;
+            }
+            // Without a meter an open, running stream counts as sound: a game's must not be cut.
+            let sounding = state == AudioSessionStateActive
+                && control
+                    .cast::<IAudioMeterInformation>()
+                    .and_then(|meter| meter.GetPeakValue())
+                    .map_or(true, |peak| peak >= AUDIBLE);
+            players.push(Player { pid, sounding });
+        }
+    }
+    Ok(players)
 }
 
 /// Active playback sessions: process ID and endpoint ID.

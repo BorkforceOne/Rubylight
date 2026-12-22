@@ -43,6 +43,8 @@ import type {
   SessionHistory,
   SessionStatus,
   StreamSession,
+  StreamTipAnswer,
+  StreamTipState,
 } from './api/types-sessions';
 import type {
   BrowseListing,
@@ -482,7 +484,7 @@ export const api = {
     otp: (passphrase: string, deviceName: string, access?: PairingAccess) =>
       post<{ status: true; otp: string; ip: string; name: string }>('/api/otp', { passphrase, deviceName, access }),
     hdrProfiles: () => get<{ status: true; profiles: { filename: string }[] }>('/api/clients/hdr-profiles'),
-    /** The live code while it has a minute left, else a new one; `access` applies to it either way. */
+    /** The live code with this `access` while it has a minute left, else a new one: a code keeps what it was made with. */
     pairingQr: (address = '', access?: PairingAccess) =>
       post<{ status: true; codes: PairingCode[]; name: string; expires_in_seconds: number }>('/api/pairing/qr', { address, access }),
   },
@@ -507,6 +509,12 @@ export const api = {
     suspendStatus: () => get<QuickSuspendStatus>('/api/session/suspend'),
     suspend: () => post<QuickSuspendStatus>('/api/session/suspend', {}, ACTION_TIMEOUT_MS),
     resume: () => post<QuickSuspendStatus>('/api/session/resume', {}, ACTION_TIMEOUT_MS),
+  },
+  /** Home's stream tip; an answer and Undo return what the card shows next. */
+  streamTip: {
+    get: () => get<StreamTipState>('/api/advice'),
+    answer: (id: string, answer: StreamTipAnswer) => post<StreamTipState>('/api/advice/answer', { id, answer }, ACTION_TIMEOUT_MS),
+    undo: () => post<StreamTipState>('/api/advice/undo', {}, ACTION_TIMEOUT_MS),
   },
   displays: {
     devices: () => get<DisplayDevice[]>('/api/display-devices'),

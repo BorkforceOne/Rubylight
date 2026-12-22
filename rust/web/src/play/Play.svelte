@@ -15,7 +15,7 @@
   import PlayLibrary from './PlayLibrary.svelte';
   import PlayPairCard from './PlayPairCard.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
-  import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
+  import { activePad, firstSource, hints, keySource, onTv, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
     applySetVolume,
@@ -38,7 +38,7 @@
   import { copyText } from '../lib/clipboard';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
-  import { countConnectedPads } from '../lib/webrtc/gamepad-loop';
+  import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -49,6 +49,9 @@
   /** Whether the stats capsule shows: this browser's choice, never a host setting. */
   const STATS_KEY = 'rubylight.play.stats';
   const STATS_MS = 1000;
+  /** How long the page looks for the PC again after the network failed in a game, and how often. */
+  const RESUME_FOR_MS = 30_000;
+  const RESUME_EVERY_MS = 2000;
 
   let phase = $state<Phase>('connecting');
   let message = $state('');
@@ -72,6 +75,10 @@
   /** The game that plays, for the dock and live codec switch. */
   let playing = $state('');
   let playingApp = $state.raw<AppEntry | null>(null);
+  let playedFrom = 0;
+  /** The game the network failed in, to go on with when the PC answers in time. */
+  let resume: { id: string; until: number } | null = null;
+  let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let fullscreen = $state(false);
   let canFullscreen = $state(false);
   let canPointerLock = $state(false);
@@ -97,6 +104,8 @@
   const padHold = new Hold();
   const keyHold = new Hold();
   let backKey = false;
+  /** The button that closed the menu may still be down: the game gets the pads once all are up. */
+  let menuPress = false;
   let connectedPads = 0;
   let windowFocused = initialWindowFocused();
   let context = '';
@@ -215,6 +224,7 @@
   }
 
   async function connect() {
+    clearTimeout(resumeTimer);
     phase = 'connecting';
     message = '';
     const saved = loadCredentials();
@@ -222,13 +232,19 @@
     try {
       await ready(await PlayStream.signIn(saved));
     } catch (error) {
+      // An answer with a code is the PC's own; without one it is not reached yet.
+      if (!gone && resume && performance.now() < resume.until && !(error instanceof SignallingError && error.code)) {
+        resumeTimer = setTimeout(connect, RESUME_EVERY_MS);
+        return;
+      }
+      resume = null;
       if (error instanceof SignallingError && error.code === 'authentication-failed') {
         forgetCredentials();
         notice = 'This device is no longer paired with the PC.';
         return pair();
       }
       if (error instanceof SignallingError && error.code === 'client-disabled') {
-        return failed(new Error('This device is turned off on the PC’s Devices page.'));
+        return failed(new Error('This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.'));
       }
       return failed(error);
     }
@@ -287,7 +303,7 @@
         answer === 403
           ? 'This PC lets browsers play on its local network and Tailscale only.'
           : answer === 404
-            ? 'Playing in the browser is off on this PC: turn on the WebRTC server in the Rubylight console.'
+            ? 'Playing in the browser is off on this PC. In the Rubylight console, turn on WebRTC server under Settings → Network.'
             : answer === 0
               ? 'The PC does not answer. Check that Rubylight is running.'
               : 'The PC refused this page’s connection.';
@@ -327,7 +343,18 @@
     const saved = savedChoice();
     hasSavedChoice = saved !== null;
     choice = defaultChoice(options, preferred, saved);
-    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends.'));
+    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
+    const lost = resume;
+    resume = null;
+    if (lost) {
+      const list = await opened.apps().catch(() => []);
+      if (gone || stream !== opened) return;
+      const app = list.find((entry) => entry.id === lost.id && entry.running);
+      if (app) {
+        apps = list;
+        return start(app, false, true);
+      }
+    }
     await library();
   }
 
@@ -491,6 +518,7 @@
     }
     if (attempt !== current) return;
     phase = 'stream';
+    playedFrom = performance.now();
     status = '';
     surfaceInput.reset();
     surface?.focus();
@@ -612,6 +640,8 @@
 
   function ended(from: PlayStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
+    const goesOn = goesOnAfterLoss(from.lost, phase === 'stream', performance.now() - playedFrom);
+    resume = goesOn && playingApp ? { id: playingApp.id, until: performance.now() + RESUME_FOR_MS } : null;
     clearTimeout(closeMenuTimer);
     exitPointerLock();
     pointerLocked = false;
@@ -627,8 +657,10 @@
     leaveFullscreen();
     if (closed && /another tab/i.test(from.closeReason)) return failed(new Error(reason));
     notice = reason;
+    // The network that failed the stream may leave its socket hanging, so that one is given up too.
+    if (resume) from.close();
     // A closed socket signs in again: a device unpaired on the PC pairs anew.
-    if (closed) void connect();
+    if (closed || resume) void connect();
     else void library();
   }
 
@@ -648,6 +680,7 @@
 
   function closeMenu() {
     menu = false;
+    menuPress = connectedPads > 0;
     clearTimeout(closeMenuTimer);
     // The dock is a modal dialog until it unmounts, so focus cannot move yet: hand it back next tick.
     closeMenuTimer = setTimeout(() => {
@@ -743,11 +776,21 @@
   function syncLoop() {
     if (!gone && shouldResumePlayGamepadLoop(connectedPads, backKey, document.hidden, windowFocused)) {
       if (!frame) frame = requestAnimationFrame(loop);
-    } else if (frame) {
+      return;
+    }
+    padReads.run(false);
+    if (frame) {
       cancelAnimationFrame(frame);
       frame = 0;
     }
   }
+
+  /** The game's pads between two frames; what they do to this page waits for the frame. */
+  const padReads = new PadReads((now) => {
+    if (gone || phase !== 'stream' || menu || menuPress || !stream || stream.padsWaiting) return;
+    if (isPlayGamepadPaused(document.hidden, windowFocused)) return;
+    stream.pollPads(navigator.getGamepads?.() ?? [], now);
+  }, !onTv(agent));
 
   function onGamepadConnected() {
     connectedPads = Math.max(1, countConnectedPads());
@@ -776,6 +819,7 @@
     const paused = isPlayGamepadPaused(document.hidden, windowFocused);
     if (paused) return;
     frame = requestAnimationFrame(loop);
+    padReads.run(phase === 'stream' && !menu && connectedPads > 0);
     try {
       const pads = navigator.getGamepads?.() ?? [];
       const family = activePad(pads);
@@ -786,7 +830,8 @@
         context = here;
         pad.poll(pads, now);
       } else if (live && stream && !menu) {
-        if (phase === 'stream') stream.pollPads(pads, now, paused);
+        if (menuPress) menuPress = pads.some((p) => p?.buttons.some((button) => button.pressed));
+        if (phase === 'stream') stream.pollPads(pads, now, paused || menuPress);
         const select = !paused && pads.some((p) => p?.buttons[8]?.pressed);
         if (padHold.update(select, now) || keyHold.update(backKey, now)) void openMenu();
       } else {
@@ -903,11 +948,13 @@
     attempt = null;
     exitPointerLock();
     cursor.reset();
+    padReads.run(false);
     if (frame) {
       cancelAnimationFrame(frame);
       frame = 0;
     }
     clearTimeout(closeMenuTimer);
+    clearTimeout(resumeTimer);
     cancelPairing?.();
     stream?.close();
   });
@@ -920,6 +967,14 @@
     return typeof document !== 'undefined' && typeof document.hasFocus === 'function'
       ? document.hasFocus()
       : true;
+  }
+
+  /**
+   * Whether the page goes back into the game by itself: only when the network took the stream,
+   * and not when it failed right after the start, which would go round in circles.
+   */
+  export function goesOnAfterLoss(lost: boolean, streaming: boolean, playedMs: number): boolean {
+    return lost && streaming && playedMs >= 5000;
   }
 
   export function isPlayGamepadPaused(hidden: boolean, windowFocused: boolean): boolean {
@@ -1013,9 +1068,10 @@
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
       onpointermove={pointer}
+      onpointerrawupdate={pointer}
       onpointerdown={pointer}
       onpointerup={pointer}
-      onpointercancel={() => pressed(0)}
+      onpointercancel={(event) => event.isPrimary && pressed(0)}
       onwheel={wheel}
       oncontextmenu={(event) => event.preventDefault()}
       onblur={surfaceBlurred}
@@ -1035,7 +1091,7 @@
     </div>
     {#if surfaceFocused}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
     {#if phase === 'starting' || status}
-      <PlayLaunchCurtain title={playing} {host} {picture} {status} curtain={phase === 'starting'} />
+      <PlayLaunchCurtain title={playing} cover={playingApp ? covers[playingApp.id] : ''} {host} {picture} {status} curtain={phase === 'starting'} />
     {/if}
     {#if phase === 'stream' && !menu}
       <!-- Nothing but the game shows once the first seconds have passed. -->
@@ -1129,30 +1185,30 @@
     gap: 0.6em;
     min-height: max(44px, 2.4em);
     box-sizing: border-box;
-    padding: 0.3em 1em;
-    border: 2px solid var(--media-line);
-    border-radius: var(--radius-pill);
-    background: var(--media-panel);
-    box-shadow: var(--media-edge);
+    padding: 0.3em 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--media-ink-2);
     font-size: 0.8em;
     font-variant-numeric: tabular-nums;
+    font-weight: var(--weight-semibold);
     white-space: nowrap;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+  button.chip {
+    padding-inline: 1.1em;
+    background: var(--media-control);
+    color: var(--media-ink);
   }
   button.chip:hover {
-    border-color: var(--media-line-strong);
-    background: var(--media-panel-raised);
+    background: var(--media-control-hover);
   }
   .chip-label {
     color: var(--media-idle);
-    font-size: 0.8em;
-    letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
   .chip:focus {
-    outline: 4px solid var(--media-focus);
+    outline: 3px solid var(--media-focus);
     outline-offset: 4px;
   }
   .screen {
@@ -1170,7 +1226,6 @@
   .notice {
     align-self: flex-start;
     padding: 0.6em 1em;
-    border: 1px solid color-mix(in srgb, var(--media-warn) 36%, var(--media-panel));
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--media-warn) 14%, var(--media-panel));
     color: var(--media-ink);
@@ -1198,7 +1253,6 @@
     margin-top: auto;
     margin-inline: -5vw;
     padding: 0.9em 5vw max(2.4vh, env(safe-area-inset-bottom));
-    border-top: 1px solid var(--media-line);
     background: var(--media-bg);
   }
   .player { position: fixed; inset: 0; background: var(--media-black); }
@@ -1215,7 +1269,6 @@
     box-sizing: border-box;
     margin: 0;
     padding: 0.5em 1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);
@@ -1236,7 +1289,6 @@
     max-width: 90vw;
     box-sizing: border-box;
     padding: 0.6em 1.1em;
-    border: 1px solid var(--media-line);
     border-radius: var(--radius-pill);
     background: var(--media-panel);
     box-shadow: var(--media-shadow);

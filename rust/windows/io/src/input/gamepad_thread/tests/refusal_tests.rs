@@ -51,6 +51,7 @@ impl Pads for Refusing {
         PadMemory {
             steam_at_arrival: [(0, self.opened % 2 == 1)].into(),
             steam_fallbacks: [self.opened as u16].into(),
+            batteries: Default::default(),
         }
     }
     fn remember(&mut self, memory: PadMemory) {
@@ -641,6 +642,7 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
         memory: Some(crate::input::gamepads::PadMemory {
             steam_at_arrival: [(0, false), (1, false)].into(),
             steam_fallbacks: [0].into(),
+            batteries: [(0, (2, 40)), (1, (2, 50))].into(),
         }),
         ..Default::default()
     };
@@ -650,6 +652,7 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
     assert!(!mem.steam_at_arrival.contains_key(&0));
     assert_eq!(mem.steam_at_arrival.get(&1), Some(&false));
     assert_eq!(mem.steam_fallbacks, [0].into());
+    assert_eq!(mem.batteries, [(1, (2, 50))].into());
 
     // Slot 1 sends a fresh Arrival during recovery: its stale carried Steam answer clears.
     prune_recovery_memory(
@@ -661,5 +664,6 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
             buttons: 0,
         },
     );
-    assert!(losses.memory.as_ref().unwrap().steam_at_arrival.is_empty());
+    let mem = losses.memory.as_ref().unwrap();
+    assert!(mem.steam_at_arrival.is_empty() && mem.batteries.is_empty());
 }

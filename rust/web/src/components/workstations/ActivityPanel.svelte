@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import WorkSection from './WorkSection.svelte';
   import {
@@ -56,15 +55,9 @@
           {@const time = formatActivityTime(event.at_ms)}
           <li class="activity-item">
             <div class="item-main">
-              <div class="item-head">
-                <Badge tone={meta.tone}>{meta.label}</Badge>
-                {#if device}
-                  <bdi class="device">{device}</bdi>
-                {/if}
-                {#if path}
-                  <Badge tone={path.tone}><span class="visually-hidden">via </span>{path.label}</Badge>
-                {/if}
-              </div>
+              <p class="item-head">
+                <strong class={meta.tone}>{meta.label}</strong>{#if device}{' · '}<bdi>{device}</bdi>{/if}{#if path}{' · '}<span class="visually-hidden">via </span><span class={path.tone}>{path.label}</span>{/if}
+              </p>
               <p class="item-detail">{meta.detail}</p>
             </div>
             <div class="item-time">
@@ -116,29 +109,29 @@
   }
   .item-main {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
   }
   .item-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1-5) var(--space-2);
-    min-width: 0;
-  }
-  .device {
     font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
     line-height: var(--leading-snug);
-    color: var(--ink);
-    min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .item-head strong {
+    font-weight: var(--weight-semibold);
+  }
+  /* Only what was refused or came from outside stands out. */
+  .item-head .warn {
+    color: var(--warn);
+  }
+  .item-head .danger {
+    color: var(--danger);
   }
   .item-detail {
     max-width: 70ch;
     font-size: var(--text-sm);
     line-height: var(--leading-snug);
-    color: var(--ink-2);
+    color: var(--muted);
   }
   .item-time {
     display: flex;

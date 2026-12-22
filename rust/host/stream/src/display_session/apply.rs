@@ -296,8 +296,13 @@ impl Prepared {
             None
         };
         let (retained, created_remote) = if launch.role == Role::RemoteMonitor {
-            let (lease, created) =
-                crate::remote_display::activate(h, &launch.client.uuid, stream, &launch.warnings)?;
+            let (lease, created) = crate::remote_display::activate(
+                h,
+                &launch.client.uuid,
+                stream,
+                stream.hdr && !butterpollo_media_policy::nvidia_enhance::rtx_hdr_runs(config),
+                &launch.warnings,
+            )?;
             (Some(lease), created)
         } else {
             (None, false)

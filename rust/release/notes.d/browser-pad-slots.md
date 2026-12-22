@@ -1,0 +1,1 @@
+- **A controller without a free slot in browser play gets the next one.** When all slots were taken, a further controller stayed dead even after someone else left, until its owner plugged it in again. It now joins within two seconds of a slot becoming free.

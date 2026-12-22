@@ -2,7 +2,11 @@
 use std::time::{Duration, Instant};
 
 mod recv_burst;
+mod refusal;
 pub use recv_burst::{RecvBurst, recv_burst_limit_bytes, recv_burst_suits};
+pub use refusal::{
+    REFUSAL_CARE, SendRefusal, recovery_cap_after_refusal, recovery_pace_after_refusal,
+};
 
 /// Whether to pace as a Wi-Fi route: the host's own route is wireless, or the
 /// client says its route to the host is (`x-rl-video[0].clientWireless:1`).
@@ -721,6 +725,25 @@ pub fn video_frame_wire_rate_bps_for_header(
     extra_overhead_bytes: usize,
     header_bytes: usize,
 ) -> u64 {
+    let wire = frame_wire_bytes(
+        packetizer,
+        payload,
+        overhead(ipv6).saturating_add(extra_overhead_bytes),
+        fec_gf16,
+        header_bytes,
+    );
+    (wire as f64 * 8. / period.as_secs_f64().max(1e-6)).ceil() as u64
+}
+
+/// Bytes one encoded frame of `payload` takes on the wire, parity included, with
+/// `packet_overhead` header bytes around every datagram.
+pub fn frame_wire_bytes(
+    packetizer: &crate::packet::VideoPacketizer,
+    payload: usize,
+    packet_overhead: usize,
+    fec_gf16: bool,
+    header_bytes: usize,
+) -> u64 {
     if payload == 0 {
         return 0;
     }
@@ -738,10 +761,7 @@ pub fn video_frame_wire_rate_bps_for_header(
             .sum()
     });
     let datagram = packetizer.packet_size + 16 + if packetizer.key.is_some() { 32 } else { 0 };
-    let wire_packet = datagram
-        .saturating_add(overhead(ipv6))
-        .saturating_add(extra_overhead_bytes);
-    (packets as f64 * wire_packet as f64 * 8. / period.as_secs_f64().max(1e-6)).ceil() as u64
+    (packets as u64).saturating_mul(datagram.saturating_add(packet_overhead) as u64)
 }
 
 /// Pace used to size and send a recovery picture (an IDR keyframe or

@@ -781,7 +781,11 @@
     "nvidia_virtual_display_vsync_desc": "Választható (alapértelmezetten kikapcsolva). Virtuális kijelzős streamek idejére átmenetileg bekapcsolja a globális NVIDIA VSync-et a kihagyott képkockák (pl. DLSS frame generation) javításához. A stream végén visszaállítja az eredeti beállítást; a játékonkénti profilok érintetlenek maradnak. Indítsa újra a futó játékokat.",
     "sdl_gamepad_compatibility": "Xbox-kompatibilitás SDL-játékokban",
     "sdl_gamepad_compatibility_desc": "Újra működnek a gombok és az analóg karok azokban a régebbi SDL-játékokban, amelyek csak az LT és RT ravaszt érzékelik. A módosítások érvényesítéséhez lépj ki a játékból, majd indítsd újra.",
-    "sdl_gamepad_compatibility_details": "Automatikus módban a Rubylight letiltja az SDL Raw Input használatát, ha 1–4 virtuális Xbox One vagy Xbox Series kontrollerrel indít játékot. Bekapcsolva a később csatlakoztatott kontrollerekre is érvényes. Kikapcsolva megmaradnak a játék alapbeállításai. A külön megadott SDL-bemeneti beállítások elsőbbséget élveznek. Az XInput négy kontrollert támogat, és megváltoztathatja a gombkiosztást."
+    "sdl_gamepad_compatibility_details": "Automatikus módban a Rubylight letiltja az SDL Raw Input használatát, ha 1–4 virtuális Xbox One vagy Xbox Series kontrollerrel indít játékot. Bekapcsolva a később csatlakoztatott kontrollerekre is érvényes. Kikapcsolva megmaradnak a játék alapbeállításai. A külön megadott SDL-bemeneti beállítások elsőbbséget élveznek. Az XInput négy kontrollert támogat, és megváltoztathatja a gombkiosztást.",
+    "stream_tips": "Streamelési tippek",
+    "stream_tips_desc": "Néhány képvesztéses stream után a kezdőlap alacsonyabb bitrátát javasol az adott eszközhöz. Az Ön döntése nélkül semmi sem változik.",
+    "capture_gpu_priority": "Magas GPU-prioritás a rögzítéshez",
+    "capture_gpu_priority_desc": "A rögzítés és a színátalakítás megelőzi a GPU-t teljesen leterhelő játékot. Kapcsolja ki, ha a GPU erősen terhelt, vagy a kép villog mozdulatlan asztal közvetítésekor."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",
@@ -1488,8 +1492,8 @@
     "kind_replay": "Visszajátszás",
     "kind_recording": "Felvétel",
     "recovered": "Helyreállítva",
-    "reason_disabled": "Az azonnali visszajátszás ki van kapcsolva ezen a számítógépen. Klipek mentéséhez kapcsold be a Stream DVR-t a Rubylight beállításaiban.",
-    "reason_pyrowave": "PyroWave-vel történő streamelés közben nem menthetők klipek. A Stream DVR használatához válts H.264, HEVC vagy AV1 kodekre.",
+    "reason_disabled": "Az azonnali visszajátszás ki van kapcsolva ezen a számítógépen. Klipek mentéséhez kapcsold be a(z) „Instant replay & clips” beállítást a Rubylight beállításaiban.",
+    "reason_pyrowave": "PyroWave-vel történő streamelés közben nem menthetők klipek. A(z) „Instant replay & clips” használatához válts H.264, HEVC vagy AV1 kodekre.",
     "reason_disk_full": "Nincs elég szabad hely a gazdagép lemezén a klip mentéséhez. Szabadíts fel helyet, vagy törölj régebbi klipeket.",
     "reason_no_keyframe_yet": "Várakozás arra, hogy a stream teljes képkockát rögzítsen. Próbáld meg újra a mentést egy pillanat múlva.",
     "reason_audio_codec_unsupported": "A klipekhez Opus hang szükséges. Klipek rögzítéséhez állítsd át a hangkodeket passthrough-ról Opusra.",
@@ -1504,5 +1508,24 @@
   "mcp_panic_hotkey": "MCP vészleállító gyorsbillentyű",
   "mcp_human_takeover_cooldown_ms": "MCP várakozási idő felhasználói átvétel után",
   "mcp_max_actions_per_sec": "MCP műveletek maximuma másodpercenként",
-  "mcp_spectator_virtual_display": "Elszigetelt Spectator virtuális kijelző előnyben részesítése MCP-hez"
+  "mcp_spectator_virtual_display": "Elszigetelt Spectator virtuális kijelző előnyben részesítése MCP-hez",
+  "stream_tip": {
+    "title": "Streamelési tipp",
+    "switch": "Váltás erre: {rate}",
+    "try": "{rate} kipróbálása",
+    "back": "Vissza erre: {rate}",
+    "keep": "{rate} megtartása",
+    "not_now": "Most nem",
+    "why": "Miért?",
+    "why_title": "Miért ez a tipp?",
+    "side": "{rate} · Streamek: {streams} · {minutes} perc",
+    "lossy": "Elveszett képek a másodpercek {percent}%-ában",
+    "never": "Ne javasolja többet",
+    "done": "A következő streamtől {rate} érvényes itt: {device}.",
+    "undo": "Visszavonás",
+    "loss": "Az utolsó {streams} streamből {lost} során vesztek el képek {rate} mellett. Eszköz: {device}.",
+    "missed": "{rate} nem hozta a várt eredményt itt: {device}. Visszaállítja erre: {before}?",
+    "source": "Ez a számítógép mérte az eszköz jelentései alapján. Semmit sem küldött el sehová.",
+    "promise": "A módosítás a következő streamtől korlátozza a bitrátát itt: {device}. További néhány este után a Rubylight ellenőrzi, hogy segített-e."
+  }
 }

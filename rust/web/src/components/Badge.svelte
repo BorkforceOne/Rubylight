@@ -26,28 +26,23 @@
     overflow-wrap: anywhere;
     background: var(--sunken);
     color: var(--ink-2);
-    border: 1px solid var(--line);
   }
   .ok,
   .live {
     background: var(--ok-soft);
     color: var(--ok);
-    border-color: var(--ok-line);
   }
   .warn {
     background: var(--warn-soft);
     color: var(--warn);
-    border-color: var(--warn-line);
   }
   .danger {
     background: var(--danger-soft);
     color: var(--danger);
-    border-color: var(--danger-line);
   }
   .accent {
     background: var(--accent-soft);
     color: var(--accent-text);
-    border-color: var(--accent-line);
   }
   .dot {
     flex: none;

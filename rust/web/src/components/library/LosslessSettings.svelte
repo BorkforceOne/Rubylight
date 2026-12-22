@@ -159,14 +159,14 @@
           bind:value={() => draft.tristate('lossless-scaling-legacy-auto-detect'),
           (value) => draft.setTristate('lossless-scaling-legacy-auto-detect', value)}
         >
-          <option value="">Use the PC setting</option>
+          <option value="">Use the host setting</option>
           <option value="on">On</option>
           <option value="off">Off</option>
         </select>
         <p class="hint" id="{uid}-auto-detect-hint">
           Lets Lossless Scaling trigger automatically instead of Rubylight pressing its hotkey (keeps its window open).
-          Try On if scaling fails to activate. PC setting:
-          <a href="/settings/games#lossless-scaling" use:link>All settings › Games</a>.
+          Try On if scaling fails to activate. Host setting:
+          <a href="/settings/games#lossless-scaling" use:link>Settings › Games</a>.
         </p>
       </Field>
     </div>

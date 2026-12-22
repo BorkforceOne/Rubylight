@@ -781,7 +781,11 @@
     "nvidia_virtual_display_vsync_desc": "Opcjonalne (domyślnie wyłączone). Tymczasowo włącza globalny VSync NVIDIA na czas strumieni z wirtualnym ekranem, aby naprawić pomijane klatki (np. z DLSS Frame Generation). Przywraca pierwotne ustawienie po zakończeniu strumienia; profile gier i własne wartości pozostają nietknięte. Uruchom ponownie działające gry.",
     "sdl_gamepad_compatibility": "Zgodność z kontrolerami Xbox w grach SDL",
     "sdl_gamepad_compatibility_desc": "Przywraca działanie przycisków i drążków w starszych grach SDL, które wykrywają tylko LT i RT. Aby zastosować zmiany, zamknij grę i uruchom ją ponownie.",
-    "sdl_gamepad_compatibility_details": "W trybie automatycznym Rubylight wyłącza SDL Raw Input, gdy uruchamia grę z 1–4 wirtualnymi kontrolerami Xbox One lub Xbox Series. Włącz tę opcję, aby uwzględnić też kontrolery podłączone później, lub wyłącz ją, aby zachować domyślne ustawienia gry. Ustawienia wejścia SDL podane wprost mają pierwszeństwo. XInput obsługuje cztery kontrolery i może zmienić przypisanie przycisków."
+    "sdl_gamepad_compatibility_details": "W trybie automatycznym Rubylight wyłącza SDL Raw Input, gdy uruchamia grę z 1–4 wirtualnymi kontrolerami Xbox One lub Xbox Series. Włącz tę opcję, aby uwzględnić też kontrolery podłączone później, lub wyłącz ją, aby zachować domyślne ustawienia gry. Ustawienia wejścia SDL podane wprost mają pierwszeństwo. XInput obsługuje cztery kontrolery i może zmienić przypisanie przycisków.",
+    "stream_tips": "Wskazówki dotyczące transmisji",
+    "stream_tips_desc": "Po kilku transmisjach ze zgubionymi klatkami strona główna proponuje niższy bitrate dla tego urządzenia. Bez Twojej zgody nic się nie zmienia.",
+    "capture_gpu_priority": "Wysoki priorytet GPU dla przechwytywania",
+    "capture_gpu_priority_desc": "Przechwytywanie i konwersja kolorów mają pierwszeństwo przed grą, która w pełni obciąża GPU. Wyłącz, jeśli GPU jest mocno obciążone lub obraz migocze podczas strumieniowania nieruchomego pulpitu."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",
@@ -1488,8 +1492,8 @@
     "kind_replay": "Powtórka",
     "kind_recording": "Nagranie",
     "recovered": "Odzyskany",
-    "reason_disabled": "Natychmiastowa powtórka jest wyłączona na tym komputerze. Włącz Stream DVR w ustawieniach Rubylight, aby zapisywać klipy.",
-    "reason_pyrowave": "Podczas strumieniowania w PyroWave nie można zapisywać klipów. Przełącz na H.264, HEVC lub AV1, aby korzystać ze Stream DVR.",
+    "reason_disabled": "Natychmiastowa powtórka jest wyłączona na tym komputerze. Włącz „Instant replay & clips” w ustawieniach Rubylight, aby zapisywać klipy.",
+    "reason_pyrowave": "Podczas strumieniowania w PyroWave nie można zapisywać klipów. Przełącz na H.264, HEVC lub AV1, aby korzystać ze „Instant replay & clips”.",
     "reason_disk_full": "Za mało wolnego miejsca na dysku komputera hosta, aby zapisać ten klip. Zwolnij miejsce lub usuń starsze klipy.",
     "reason_no_keyframe_yet": "Oczekiwanie, aż strumień przechwyci pełną klatkę. Spróbuj zapisać ponownie za chwilę.",
     "reason_audio_codec_unsupported": "Klipy wymagają dźwięku Opus. Zmień kodek audio z passthrough na Opus, aby nagrywać klipy.",
@@ -1504,5 +1508,24 @@
   "mcp_panic_hotkey": "Skrót awaryjnego przejęcia kontroli od MCP",
   "mcp_human_takeover_cooldown_ms": "Czas oczekiwania po przejęciu przez użytkownika (MCP)",
   "mcp_max_actions_per_sec": "Maksymalna liczba akcji MCP na sekundę",
-  "mcp_spectator_virtual_display": "Preferuj izolowany wirtualny ekran Spectator dla MCP"
+  "mcp_spectator_virtual_display": "Preferuj izolowany wirtualny ekran Spectator dla MCP",
+  "stream_tip": {
+    "title": "Wskazówka dotycząca transmisji",
+    "switch": "Przełącz na {rate}",
+    "try": "Wypróbuj {rate}",
+    "back": "Wróć do {rate}",
+    "keep": "Zostaw {rate}",
+    "not_now": "Nie teraz",
+    "why": "Dlaczego?",
+    "why_title": "Skąd ta wskazówka?",
+    "side": "{rate} · Transmisje: {streams} · {minutes} min",
+    "lossy": "Zgubione klatki w {percent} % sekund",
+    "never": "Nie proponuj tego więcej",
+    "done": "Ustawiono {rate} dla {device} od następnej transmisji.",
+    "undo": "Cofnij",
+    "loss": "W {lost} z ostatnich {streams} transmisji do {device} przy {rate} gubiły się klatki.",
+    "missed": "{rate} nie dało oczekiwanego efektu na {device}. Wrócić do {before}?",
+    "source": "Zmierzone przez ten komputer na podstawie zgłoszeń urządzenia. Nic nigdzie nie wysłano.",
+    "promise": "Zmiana ogranicza bitrate dla {device} od następnej transmisji. Po kilku kolejnych wieczorach Rubylight sprawdzi, czy pomogła."
+  }
 }

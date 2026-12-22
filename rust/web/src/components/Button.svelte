@@ -58,14 +58,15 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    border: 1px solid var(--line-strong);
+    /* Transparent, not absent: forced colours draw it. */
+    border: 1px solid transparent;
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--control);
     color: var(--ink);
-    font-weight: var(--weight-medium);
+    font-weight: var(--weight-semibold);
     font-size: var(--text-sm);
     line-height: 1.3;
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-2) calc(var(--space-4) + 2px);
     min-height: var(--control-height);
     cursor: pointer;
     text-decoration: none;
@@ -77,7 +78,6 @@
     text-align: center;
     transition:
       background var(--duration-fast) var(--ease-standard),
-      border-color var(--duration-fast) var(--ease-standard),
       color var(--duration-fast) var(--ease-standard),
       transform var(--duration-fast) var(--ease-standard);
   }
@@ -86,51 +86,50 @@
     transform: translateY(1px);
   }
   .sm {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) calc(var(--space-3) + 2px);
   }
   .button:hover:not(:disabled) {
-    background: var(--sunken);
-    border-color: var(--muted);
+    background: var(--control-hover);
   }
   .primary {
     background: var(--accent);
-    border-color: var(--accent);
     color: var(--accent-ink);
   }
   .primary:hover:not(:disabled) {
     background: var(--accent-strong);
-    border-color: var(--accent-strong);
   }
+  /* Danger keeps the quiet fill until the pointer is on it: a list of devices isn't a row of alarms. */
   .danger {
-    border-color: var(--danger-line);
     color: var(--danger);
   }
   .danger:hover:not(:disabled) {
     background: var(--danger-soft);
-    border-color: var(--danger);
+  }
+  /* A switch in button form: ink while it is on, so the page's one ruby stays the action's. */
+  .button[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--bg);
+  }
+  .button[aria-pressed='true']:hover:not(:disabled) {
+    background: var(--ink-2);
   }
   .ghost {
-    border-color: transparent;
     background: transparent;
-    box-shadow: none;
     color: var(--ink-2);
   }
   .ghost:hover:not(:disabled) {
     background: var(--sunken);
-    border-color: transparent;
+    color: var(--ink);
   }
-  /* Disabled is its own look, not a faded variant: a flat well with a quiet
-     border and muted text (4.5:1 on --sunken), the same for every variant. */
+  /* Disabled is its own look, not a faded variant: a flat fill and muted text
+     (4.5:1 on --sunken), the same for every variant. */
   .button:disabled:not([aria-busy='true']) {
     background: var(--sunken);
-    border-color: var(--line);
-    box-shadow: none;
     color: var(--muted);
     cursor: not-allowed;
   }
   .ghost:disabled:not([aria-busy='true']) {
     background: transparent;
-    border-color: transparent;
   }
   /* Busy keeps its variant, so a saving primary still reads as the action under way. */
   .button[aria-busy='true']:disabled {

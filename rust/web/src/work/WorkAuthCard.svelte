@@ -1,10 +1,17 @@
 <script lang="ts">
-  import Badge from '../components/Badge.svelte';
-  import BrandMark from '../components/BrandMark.svelte';
+  /**
+   * The browser desktop before and after the picture: the one-time code, the wait for a yes at the
+   * PC, and why the desktop is gone. One column of words beside the stone, like sign in.
+   */
+  import AuthLayout from '../components/AuthLayout.svelte';
+  import Field from '../components/Field.svelte';
   import Icon from '../components/Icon.svelte';
+  import Input from '../components/Input.svelte';
+  import WorkButton from './WorkButton.svelte';
+  import WorkSegments from './WorkSegments.svelte';
+  import { endingWords } from './ending';
   import {
     WORK_AUTH_CODE_BYTES,
-    WORK_DEVICE_NAME_MAX_BYTES,
     formatRemainingGrant,
     validateWorkAuthInput,
     type WorkAuthRequest,
@@ -47,22 +54,31 @@
     onopendiagnostics: () => void;
   } = $props();
 
-  const idPrefix = $props.id();
-  const codeId = `${idPrefix}-code`;
-  const codeHintId = `${idPrefix}-code-hint`;
-  const nameId = `${idPrefix}-name`;
-  const nameHintId = `${idPrefix}-name-hint`;
-  const roleGroup = `${idPrefix}-role`;
+  const uid = $props.id();
+  const codeId = `${uid}-code`;
+  const nameId = `${uid}-name`;
+  const ROLES: readonly { value: WorkRole; label: string }[] = [
+    { value: 'controller', label: 'Control' },
+    { value: 'viewer', label: 'Only watch' },
+  ];
+  const THEMES: readonly { value: WorkTheme; label: string }[] = [
+    { value: 'system', label: 'Like this device' },
+    { value: 'light', label: 'Light' },
+    { value: 'dark', label: 'Dark' },
+  ];
 
   let attemptedSubmit = $state(false);
-  const authValidation = $derived(validateWorkAuthInput(code, deviceName));
-  const showCodeError = $derived(
-    Boolean(authValidation.codeError) && (attemptedSubmit || code.trim().length > 0),
-  );
-  const showNameError = $derived(
-    Boolean(authValidation.deviceNameError) && (attemptedSubmit || deviceName.length > 0),
-  );
-  const canSubmit = $derived(!busy && authValidation.valid);
+  const validation = $derived(validateWorkAuthInput(code, deviceName));
+  const codeError = $derived.by(() => {
+    if (!validation.codeError || !(attemptedSubmit || code.trim().length > 0)) return '';
+    const length = validation.codeBytes;
+    return length > 0 && length !== WORK_AUTH_CODE_BYTES
+      ? `A code has ${WORK_AUTH_CODE_BYTES} characters. This one has ${length}.`
+      : validation.codeError;
+  });
+  const nameError = $derived(attemptedSubmit || deviceName.length > 0 ? validation.deviceNameError : '');
+  const canSubmit = $derived(!busy && validation.valid);
+  const words = $derived(ending ? endingWords(ending) : null);
 
   function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
@@ -76,36 +92,12 @@
   }
 </script>
 
-<section class="auth-card" aria-labelledby="work-auth-title">
-  <header class="card-head">
-    <div class="brand">
-      <BrandMark size={26} />
-      <span class="brand-label">Rubylight Work</span>
-      <Badge tone="neutral">Isolated browser session</Badge>
-    </div>
-    <div class="head-controls">
-      <label class="visually-hidden" for="work-theme-select">Theme</label>
-      <select
-        id="work-theme-select"
-        class="select theme-select"
-        value={theme}
-        aria-label="Theme"
-        onchange={(e) => onthemechange(e.currentTarget.value as WorkTheme)}
-      >
-        <option value="system">System theme</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </div>
-  </header>
-
+<AuthLayout art nested>
   {#if phase === 'auth'}
-    <div class="intro">
-      <h1 id="work-auth-title">Authorize browser workstation</h1>
-      <p>
-        Enter an explicit one-time workstation authorization code issued by the PC owner. Grants expire automatically and never reuse admin-console cookies or guest links.
-      </p>
-    </div>
+    <header>
+      <h1>Open your workstation</h1>
+      <p>Paste the one-time code you got from the PC’s owner.</p>
+    </header>
 
     {#if error}
       <div class="notice danger" role="alert">
@@ -114,357 +106,163 @@
       </div>
     {/if}
 
-    <form class="auth-form" onsubmit={handleSubmit}>
-      <div class="field-group">
-        <label for={codeId}>Workstation authorization code</label>
-        <input
+    <form onsubmit={handleSubmit}>
+      <Field label="Code" id={codeId} error={codeError}>
+        <Input
           id={codeId}
-          class="input mono"
-          type="text"
+          mono
           autocomplete="one-time-code"
           autocapitalize="off"
           spellcheck="false"
           required
           disabled={busy}
-          aria-invalid={showCodeError}
-          aria-describedby={codeHintId}
-          bind:value={code}
-          placeholder="Enter 64-character expiring grant code"
+          invalid={Boolean(codeError)}
+          describedby={codeError ? `${codeId}-error` : undefined}
+          bind:value={() => code, (next) => (code = String(next ?? ''))}
         />
-        {#if showCodeError}
-          <span id={codeHintId} class="field-error" role="alert">{authValidation.codeError}</span>
-        {:else}
-          <span id={codeHintId} class="hint">
-            Issued specifically for this browser workstation session by the PC owner ({WORK_AUTH_CODE_BYTES} bytes).
-          </span>
-        {/if}
-      </div>
-
-      <div class="field-group">
-        <label for={nameId}>Device name</label>
-        <input
+      </Field>
+      <Field label="Name of this device" id={nameId} hint="The PC lists you under this name." error={nameError}>
+        <Input
           id={nameId}
-          class="input"
-          type="text"
           required
           disabled={busy}
-          aria-invalid={showNameError}
-          aria-describedby={nameHintId}
-          bind:value={deviceName}
-          placeholder="Work Laptop Browser"
+          invalid={Boolean(nameError)}
+          describedby={nameError ? `${nameId}-error` : `${nameId}-hint`}
+          bind:value={() => deviceName, (next) => (deviceName = String(next ?? ''))}
         />
-        {#if showNameError}
-          <span id={nameHintId} class="field-error" role="alert">{authValidation.deviceNameError}</span>
-        {:else}
-          <span id={nameHintId} class="hint">
-            Shown on the PC and in the workstation audience list ({authValidation.deviceNameBytes}/{WORK_DEVICE_NAME_MAX_BYTES} UTF-8 bytes).
-          </span>
-        {/if}
-      </div>
-
-      <fieldset class="role-fieldset" disabled={busy}>
-        <legend>Requested session role</legend>
-        <div class="role-grid">
-          <label class="role-choice" class:selected={requestedRole === 'controller'}>
-            <input
-              type="radio"
-              name={roleGroup}
-              value="controller"
-              checked={requestedRole === 'controller'}
-              onchange={() => (requestedRole = 'controller')}
-            />
-            <span class="role-title">Controller</span>
-            <span class="role-desc">Keyboard, pointer and explicitly granted browser integrations.</span>
-          </label>
-          <label class="role-choice" class:selected={requestedRole === 'viewer'}>
-            <input
-              type="radio"
-              name={roleGroup}
-              value="viewer"
-              checked={requestedRole === 'viewer'}
-              onchange={() => (requestedRole = 'viewer')}
-            />
-            <span class="role-title">View only</span>
-            <span class="role-desc">Watch the shared presentation without input, clipboard or device access.</span>
-          </label>
-        </div>
-      </fieldset>
-
-      <div class="actions">
-        <button type="button" class="btn secondary" onclick={onopendiagnostics}>
-          <Icon name="info" size={16} />
-          Diagnostics
-        </button>
-        <button type="submit" class="btn primary" disabled={!canSubmit}>
-          <Icon name="lock" size={16} />
-          {busy ? 'Authorizing…' : 'Authorize and attach'}
-        </button>
+      </Field>
+      <WorkSegments
+        legend="What you want to do"
+        hideLegend
+        options={ROLES}
+        value={requestedRole}
+        disabled={busy}
+        onchange={(next) => (requestedRole = next)}
+      />
+      <div class="submit">
+        <WorkButton variant="primary" type="submit" disabled={!canSubmit} {busy}>{busy ? 'Connecting…' : 'Connect'}</WorkButton>
       </div>
     </form>
   {:else if phase === 'approving'}
-    <div class="state-box">
-      <h1 id="work-auth-title">Waiting for approval at {hostName || 'the PC'}</h1>
-      <p>
-        Confirm this workstation attachment on the physical PC. Requests default to Deny and expire automatically.
-      </p>
-      {#if approvalRemainingSec !== null}
-        <Badge tone="warn">Approval window: {formatRemainingGrant(approvalRemainingSec)}</Badge>
-      {/if}
-      <div class="actions">
-        <button type="button" class="btn secondary" onclick={oncancel}>Cancel request</button>
-      </div>
-    </div>
+    <header>
+      <span class="beacon" aria-hidden="true"></span>
+      <h1>Waiting for a yes</h1>
+      <p role="status">Someone at <bdi>{hostName || 'the PC'}</bdi> has to let you in.</p>
+      {#if approvalRemainingSec !== null}<p class="time num">{formatRemainingGrant(approvalRemainingSec)}</p>{/if}
+    </header>
+    <div><WorkButton onclick={oncancel}>Cancel</WorkButton></div>
   {:else if phase === 'connecting'}
-    <div class="state-box">
-      <h1 id="work-auth-title" role="status">Connecting to workstation…</h1>
-      <p>Verifying session generation, permissions and encrypted WebRTC media routes on {hostName || 'this PC'}.</p>
-      <div class="actions">
-        <button type="button" class="btn secondary" onclick={oncancel}>Cancel</button>
-      </div>
-    </div>
-  {:else if ending}
-    <div class="state-box">
-      <div class="ending-head">
-        <h1 id="work-auth-title">
-          {#if ending.unconfirmed}
-            Requested — disconnected locally (awaiting host confirmation)
-          {:else if ending.workstationPreserved}
-            Disconnected from workstation
-          {:else}
-            Workstation session ended
-          {/if}
-        </h1>
-        <Badge tone={ending.unconfirmed ? 'warn' : ending.workstationPreserved ? 'ok' : 'warn'}>
-          {#if ending.unconfirmed}
-            Awaiting host confirmation
-          {:else if ending.workstationPreserved}
-            Work apps preserved
-          {:else}
-            Session closed
-          {/if}
-        </Badge>
-      </div>
-      <p role="status">{ending.message}</p>
-      <p class="recovery-step">{ending.recoveryStep}</p>
-      <div class="actions">
-        <button type="button" class="btn secondary" onclick={onopendiagnostics}>
-          <Icon name="info" size={16} />
-          Diagnostics
-        </button>
-        <button type="button" class="btn primary" onclick={onretry}>
-          <Icon name="refresh" size={16} />
-          {ending.recoverable ? 'Authorize again' : 'Return to sign-in'}
-        </button>
-      </div>
+    <header>
+      <span class="beacon" aria-hidden="true"></span>
+      <h1 role="status">Connecting…</h1>
+      {#if hostName}<p><bdi>{hostName}</bdi></p>{/if}
+    </header>
+    <div><WorkButton onclick={oncancel}>Cancel</WorkButton></div>
+  {:else if words}
+    <header>
+      <h1>{words.title}</h1>
+      <p role="status">{words.what}</p>
+      <p>{words.next}</p>
+    </header>
+    <div><WorkButton variant="primary" onclick={onretry}>Enter a code</WorkButton></div>
+  {/if}
+
+  {#if phase === 'auth' || words}
+    <div class="aside">
+      <button type="button" onclick={onopendiagnostics}>Diagnostics</button>
+      <label>
+        <span>Theme</span>
+        <select value={theme} onchange={(e) => onthemechange(e.currentTarget.value as WorkTheme)}>
+          {#each THEMES as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
+        </select>
+      </label>
     </div>
   {/if}
-</section>
+</AuthLayout>
 
 <style>
-  .auth-card {
+  header {
     display: grid;
-    gap: var(--space-5);
-    width: min(38rem, 100%);
-    padding: var(--space-6);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xl);
-    background: var(--panel);
-    background-image: var(--wash-accent);
-    color: var(--ink);
-    box-shadow: var(--edge), var(--shadow-raised);
+    justify-items: start;
   }
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-3);
-    padding-bottom: var(--space-4);
-    border-bottom: 1px solid var(--line);
-  }
-  .brand {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-  .brand-label {
-    font-family: var(--font-display);
-    font-size: var(--text-md);
-    font-weight: var(--weight-bold);
-    letter-spacing: var(--tracking-tight);
-  }
-  .theme-select {
-    width: auto;
-    min-width: 8rem;
-    font-size: var(--text-xs);
-    padding-block: var(--space-1-5);
-  }
-  .intro,
-  .state-box {
-    display: grid;
-    gap: var(--space-2);
-  }
-  h1 {
-    font-size: var(--text-xl);
-    letter-spacing: var(--tracking-display);
-  }
-  .intro p,
-  .state-box p {
-    font-size: var(--text-sm);
-    line-height: var(--leading);
+  header p + p {
+    margin-top: var(--space-2);
     color: var(--ink-2);
+    line-height: var(--leading-snug);
+    text-wrap: pretty;
   }
-  .recovery-step {
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    color: var(--ink);
+  header .time {
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
-  .ending-head {
+  .submit {
+    display: grid;
+  }
+  /* What few people need, under the one thing to press. */
+  .aside {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-2);
-  }
-  .auth-form {
-    display: grid;
-    gap: var(--space-4);
-  }
-  .field-group {
-    display: grid;
-    gap: var(--space-1);
-  }
-  .field-group label {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-  }
-  .hint {
-    font-size: var(--text-xs);
+    gap: 0 var(--space-4);
     color: var(--muted);
+    font-size: var(--text-sm);
   }
-  .field-error {
-    font-size: var(--text-xs);
-    color: var(--danger);
-    font-weight: var(--weight-medium);
-    line-height: var(--leading-snug);
-  }
-  .role-fieldset {
-    margin: 0;
+  .aside button,
+  .aside select {
+    min-height: var(--control-height);
     padding: 0;
     border: 0;
-    display: grid;
-    gap: var(--space-2);
-  }
-  .role-fieldset legend {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-    margin-bottom: var(--space-1);
-  }
-  .role-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-    gap: var(--space-2);
-  }
-  .role-choice {
-    position: relative;
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    cursor: pointer;
-    transition:
-      border-color var(--duration-fast) var(--ease-standard),
-      background-color var(--duration-fast) var(--ease-standard);
-  }
-  .role-choice:hover:not(.selected) {
-    border-color: var(--line-strong);
-    background: var(--panel-raised);
-  }
-  .role-choice.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    box-shadow: var(--ring-accent);
-  }
-  @media (max-width: 520px) {
-    .auth-card {
-      padding: var(--space-4);
-      border-radius: var(--radius-lg);
-    }
-  }
-  .role-choice input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    margin: 0;
-    cursor: pointer;
-  }
-  .role-choice:has(input:focus-visible) {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
-  }
-  .role-title {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-  }
-  .role-desc {
-    font-size: var(--text-xs);
-    line-height: var(--leading-snug);
+    border-radius: var(--radius-xs);
+    background: none;
     color: var(--ink-2);
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--space-2);
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--line);
-  }
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius);
-    border: 1px solid var(--line-strong);
-    background: var(--panel);
-    color: var(--ink);
-    font-size: var(--text-sm);
     font-weight: var(--weight-medium);
     cursor: pointer;
   }
-  .btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
+  .aside select option {
+    background: var(--panel-raised);
+    color: var(--ink);
   }
-  .btn.primary:hover:not(:disabled) {
-    background: var(--accent-strong);
-    border-color: var(--accent-strong);
+  .aside button:hover,
+  .aside select:hover {
+    color: var(--ink);
   }
-  .btn.secondary:hover:not(:disabled) {
-    background: var(--sunken);
+  .aside label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
   }
-  .btn:disabled {
-    background: var(--sunken);
-    border-color: var(--line);
-    color: var(--muted);
-    cursor: not-allowed;
+  /* The same calm wait as an invited guest's: one dot and a ring that opens around it. */
+  .beacon {
+    position: relative;
+    width: 12px;
+    height: 12px;
+    margin: var(--space-3) var(--space-3) var(--space-5);
+    border-radius: 50%;
+    background: var(--accent-text);
   }
-  @media (forced-colors: active) {
-    .role-choice.selected {
-      outline: 2px solid Highlight;
+  .beacon::after {
+    content: '';
+    position: absolute;
+    inset: -12px;
+    border: 1.5px solid var(--accent-text);
+    border-radius: 50%;
+    opacity: 0.5;
+    animation: ring calc(var(--pulse-duration) * 1.5) var(--ease-standard) infinite;
+  }
+  @keyframes ring {
+    from {
+      opacity: 0.7;
+      transform: scale(0.4);
+    }
+    to {
+      opacity: 0;
+      transform: scale(1.4);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .beacon::after {
+      animation: none;
     }
   }
 </style>

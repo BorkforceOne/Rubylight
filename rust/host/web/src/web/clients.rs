@@ -383,6 +383,7 @@ fn new_one_time_pin(
     passphrase: &str,
     device_name: &str,
     permission: Option<u32>,
+    offer: butterpollo_crypto::pairing::Offer,
 ) -> butterpollo_stream::state::OneTimePin {
     butterpollo_stream::state::OneTimePin {
         pin: format!(
@@ -394,6 +395,7 @@ fn new_one_time_pin(
         created: Instant::now(),
         misses: Default::default(),
         permission,
+        offer,
     }
 }
 
@@ -405,22 +407,25 @@ fn typed_one_time_pin(
     device_name: &str,
     permission: Option<u32>,
 ) -> String {
-    let otp = new_one_time_pin(passphrase, device_name, permission);
+    let offer = h.paired.read().unwrap().offer(permission);
+    let otp = new_one_time_pin(passphrase, device_name, permission, offer);
     let pin = otp.pin.clone();
     h.otp.lock().unwrap().typed = Some(otp);
     pin
 }
 
 /// A QR code's PIN is shown again while it has this long left, so two
-/// console tabs show the same code instead of replacing each other's.
+/// console tabs with the same access show the same code.
 const QR_REUSE_LEFT: Duration = Duration::from_secs(60);
 
 /// A pairing QR code per LAN address (`rubylight://pair?...`, see
 /// `rubylight_protocol::pairing_uri`), all for one one-time PIN with a
-/// passphrase the host picks: the live one while it has [`QR_REUSE_LEFT`],
-/// else a new one. `permission` is the access the device gets, also for a
-/// code shown again. Refused while `qr_pairing` is off; `address` puts that
-/// address first.
+/// passphrase the host picks: the live one with this `permission`, the access
+/// the device gets, while it has [`QR_REUSE_LEFT`], else a new one
+/// ([`OneTimePins::show_qr`]). Refused while `qr_pairing` is off; `address`
+/// puts that address first.
+///
+/// [`OneTimePins::show_qr`]: butterpollo_stream::state::OneTimePins::show_qr
 pub fn pairing_qr(
     h: &Shared,
     address: &str,
@@ -441,16 +446,12 @@ pub fn pairing_qr(
         anyhow::bail!("this PC has no network address a device could reach");
     }
     let (pin, passphrase, left) = {
+        let offer = h.paired.read().unwrap().offer(permission);
         let mut otp = h.otp.lock().unwrap();
-        let reuse = otp.qr.as_ref().is_some_and(|qr| {
-            qr.created.elapsed() + QR_REUSE_LEFT <= butterpollo_stream::state::ONE_TIME_PIN_LIFETIME
-        });
-        if !reuse {
+        let qr = otp.show_qr(permission, offer, QR_REUSE_LEFT, || {
             let passphrase = hex::encode(butterpollo_crypto::crypto::random::<8>());
-            otp.qr = Some(new_one_time_pin(&passphrase, "", permission));
-        }
-        let qr = otp.qr.as_mut().unwrap();
-        qr.permission = permission;
+            new_one_time_pin(&passphrase, "", permission, offer)
+        });
         let left =
             butterpollo_stream::state::ONE_TIME_PIN_LIFETIME.saturating_sub(qr.created.elapsed());
         (qr.pin.clone(), qr.passphrase.clone(), left)

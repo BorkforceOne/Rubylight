@@ -77,7 +77,7 @@
     min-width: 0;
     min-height: 0;
     /* In a line of text it follows the last word, 6 px after it. */
-    margin: calc((24px - var(--control-height)) / 2);
+    margin: calc((20px - var(--control-height)) / 2) calc((24px - var(--control-height)) / 2);
     margin-inline-start: calc((24px - var(--control-height)) / 2 + 6px);
     vertical-align: middle;
     padding: 0;
@@ -122,11 +122,11 @@
     max-height: min(60vh, 24rem);
     overflow: auto;
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: var(--radius);
     background: var(--panel-raised);
     color: var(--ink-2);
-    box-shadow: var(--shadow-pop);
+    box-shadow: var(--edge), var(--shadow-pop);
     font-size: var(--text-sm);
     line-height: var(--leading);
     overflow-wrap: break-word;

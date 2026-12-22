@@ -30,6 +30,7 @@ export const settings: Setting[] = [
     group: 'Mouse, pen and touch',
     control: { kind: 'number', min: 25, max: 400, step: 1, unit: '%' },
     default: 100,
+    inactiveHint: 'Set Touch input mode to Mouse or Trackpad to use this setting.',
     visibleWhen: (values) => (values.touch_mode ?? 'client') !== 'client',
   },
   {
@@ -40,12 +41,13 @@ export const settings: Setting[] = [
     group: 'Mouse, pen and touch',
     control: { kind: 'toggle' },
     default: true,
+    inactiveHint: 'Set Touch input mode to Mouse or Trackpad to use this setting.',
     visibleWhen: (values) => (values.touch_mode ?? 'client') !== 'client',
   },
   {
     key: 'client_cursor',
     label: 'Client-rendered cursor',
-    description: 'Let the client draw the mouse cursor locally for zero cursor lag. Requires Desktop Duplication capture; otherwise the cursor stays in the video.',
+    description: "Let the client draw the mouse cursor locally for zero cursor lag. Works on Rubylight's virtual displays and with Desktop Duplication; otherwise the cursor stays in the video.",
     category: 'input',
     group: 'Mouse, pen and touch',
     control: { kind: 'toggle' },
@@ -86,7 +88,7 @@ export const settings: Setting[] = [
   {
     key: 'background_mode',
     label: 'Background game mode',
-    description: 'Workstation blocks the game if Windows isolation checks fail. Choose Co-op helper to use the helper for supported background games.',
+    description: 'How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.',
     details: 'Applies to the next background launch. Co-op games always use the helper. Background gaming grants no access to the Work desktop.',
     category: 'library',
     group: 'Play together',

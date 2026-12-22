@@ -71,6 +71,8 @@ struct Active<P, S: WindowSource> {
     port: P,
     key: [u8; 16],
     sequence: u64,
+    // The host waits for the reply to this sequence and has received none of it.
+    unanswered: bool,
     last: Option<Instant>,
     last_picture: Option<u64>,
     activity: Instant,
@@ -95,6 +97,7 @@ where
                 port,
                 key: binding.key(),
                 sequence: 0,
+                unanswered: false,
                 last: None,
                 last_picture: None,
                 activity: Instant::now(),
@@ -157,7 +160,10 @@ where
         let active = self.active.as_mut().ok_or(ProviderError::Unavailable)?;
         let result = active.pump();
         if result.is_err() {
-            self.active = None;
+            self.released = self.active.take().and_then(Active::end);
+            if self.released.is_some() {
+                return Ok(true);
+            }
         }
         result
     }
@@ -169,6 +175,28 @@ impl<P: Port, S: WindowSource> Active<P, S>
 where
     S::Encoded: AsRef<[u8]>,
 {
+    /// The window ended, usually because it was closed or resized. A waiting host
+    /// can keep its other windows only if it knows that input was released here, so
+    /// answer its request with exactly that. Stay silent whenever it isn't certain.
+    /// Silence makes the host fence the whole session.
+    fn end(mut self) -> Option<Released<P>> {
+        if !self.unanswered {
+            return None;
+        }
+        let stream = self.input.take()?.interrupt().ok()?;
+        let deadline = Instant::now() + WAIT;
+        let reply = encode(self.key, self.sequence, Reply::InputReleased { stream }).ok()?;
+        send(&mut self.port, &reply, deadline).ok()?;
+        // Keep the pipe until the host has read the reply and closed its end.
+        Some(Released {
+            port: self.port,
+            key: self.key,
+            sequence: self.sequence,
+            stream,
+            deadline,
+        })
+    }
+
     fn workspace_displays(&mut self) -> Result<&Topology> {
         require(self.application.is_some() && self.format.window().is_some())?;
         let observed = self.source.workspace_displays()?;
@@ -204,6 +232,7 @@ where
             .checked_add(1)
             .ok_or(ProviderError::Unavailable)?;
         let request = decode(self.key, self.sequence, &message)?;
+        self.unanswered = true;
         require(matches!(request, Request::Describe {}) == (self.sequence == 1))?;
         // A Check request is itself the read-only full check: verify any pinned
         // workspace topology and the source once before replying, instead of
@@ -247,6 +276,7 @@ where
                     length,
                     age_ns,
                 };
+                self.unanswered = false;
                 send(
                     &mut self.port,
                     &encode(self.key, self.sequence, reply)?,
@@ -402,6 +432,7 @@ where
             self.source.recheck()?;
         }
         let deadline = Instant::now() + WAIT;
+        self.unanswered = false;
         send(
             &mut self.port,
             &encode(self.key, self.sequence, reply)?,
@@ -560,10 +591,9 @@ mod tests {
                 )
                 .unwrap(),
             );
-            let result = worker.pump();
+            assert!(worker.pump().unwrap());
             assert!(delivered.load(Ordering::SeqCst));
             if fault == "none" {
-                assert!(result.unwrap());
                 let reply = worker.active.unwrap().port.reply.unwrap();
                 assert!(matches!(
                     decode::<Reply>(key, 5, &reply),
@@ -573,8 +603,13 @@ mod tests {
                     })
                 ));
             } else {
-                assert!(result.is_err());
+                // No delivery result, only the release of this stream.
                 assert!(worker.active.is_none());
+                let reply = worker.released.unwrap().port.reply.unwrap();
+                assert!(matches!(
+                    decode::<Reply>(key, 5, &reply),
+                    Ok(Reply::InputReleased { stream: 4 })
+                ));
             }
         }
     }

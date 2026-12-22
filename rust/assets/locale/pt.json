@@ -781,7 +781,11 @@
     "nvidia_virtual_display_vsync_desc": "Opcional (desativado por predefinição). Ativa temporariamente o VSync global da NVIDIA durante transmissões com ecrã virtual para corrigir fotogramas saltados (como com DLSS Frame Generation). Repõe a definição original ao terminar; os perfis por jogo permanecem intactos. Reinicie os jogos em execução.",
     "sdl_gamepad_compatibility": "Compatibilidade com a Xbox em jogos SDL",
     "sdl_gamepad_compatibility_desc": "Restabelece o funcionamento dos botões e dos manípulos em jogos SDL antigos que só detetam LT e RT. Feche e volte a abrir o jogo para aplicar as alterações.",
-    "sdl_gamepad_compatibility_details": "No modo automático, o Rubylight desativa o SDL Raw Input quando inicia um jogo com 1 a 4 comandos virtuais Xbox One ou Xbox Series. Ative esta opção para incluir os comandos ligados mais tarde ou desative-a para manter as predefinições do jogo. As definições de entrada do SDL especificadas explicitamente têm prioridade. O XInput suporta quatro comandos e pode alterar a atribuição dos botões."
+    "sdl_gamepad_compatibility_details": "No modo automático, o Rubylight desativa o SDL Raw Input quando inicia um jogo com 1 a 4 comandos virtuais Xbox One ou Xbox Series. Ative esta opção para incluir os comandos ligados mais tarde ou desative-a para manter as predefinições do jogo. As definições de entrada do SDL especificadas explicitamente têm prioridade. O XInput suporta quatro comandos e pode alterar a atribuição dos botões.",
+    "stream_tips": "Sugestões de transmissão",
+    "stream_tips_desc": "Após algumas transmissões com imagens perdidas, a página inicial sugere uma taxa de bits mais baixa para esse dispositivo. Nada muda sem a sua escolha.",
+    "capture_gpu_priority": "Prioridade alta da GPU para a captura",
+    "capture_gpu_priority_desc": "A captura e a conversão de cor passam à frente de um jogo que ocupa toda a GPU. Desative-a se a GPU estiver muito ocupada ou se a imagem tremeluzir ao transmitir um ambiente de trabalho parado."
   },
   "index": {
     "description": "O sol é um anfitrião de jogos auto-hospedado para o Moonlight.",
@@ -1488,8 +1492,8 @@
     "kind_replay": "Repetição",
     "kind_recording": "Gravação",
     "recovered": "Recuperado",
-    "reason_disabled": "A repetição instantânea está desligada neste PC. Ative o Stream DVR nas definições do Rubylight para guardar clipes.",
-    "reason_pyrowave": "Não é possível guardar clipes durante uma transmissão com PyroWave. Mude para H.264, HEVC ou AV1 para usar o Stream DVR.",
+    "reason_disabled": "A repetição instantânea está desligada neste PC. Ative o “Instant replay & clips” nas definições do Rubylight para guardar clipes.",
+    "reason_pyrowave": "Não é possível guardar clipes durante uma transmissão com PyroWave. Mude para H.264, HEVC ou AV1 para usar o “Instant replay & clips”.",
     "reason_disk_full": "Não há espaço livre suficiente no disco do PC anfitrião para guardar este clipe. Liberte espaço ou elimine clipes antigos.",
     "reason_no_keyframe_yet": "À espera de que a transmissão capture um fotograma completo. Tente guardar novamente daqui a pouco.",
     "reason_audio_codec_unsupported": "Os clipes requerem áudio Opus. Mude o codec de áudio de passthrough para Opus para gravar clipes.",
@@ -1504,5 +1508,24 @@
   "mcp_panic_hotkey": "Atalho de emergência para retomar controlo do MCP",
   "mcp_human_takeover_cooldown_ms": "Tempo de espera após intervenção humana (MCP)",
   "mcp_max_actions_per_sec": "Máximo de ações MCP por segundo",
-  "mcp_spectator_virtual_display": "Preferir ecrã virtual Spectator isolado para MCP"
+  "mcp_spectator_virtual_display": "Preferir ecrã virtual Spectator isolado para MCP",
+  "stream_tip": {
+    "title": "Sugestão de transmissão",
+    "switch": "Mudar para {rate}",
+    "try": "Experimentar {rate}",
+    "back": "Voltar a {rate}",
+    "keep": "Manter {rate}",
+    "not_now": "Agora não",
+    "why": "Porquê?",
+    "why_title": "Porquê esta sugestão?",
+    "side": "{rate} · Transmissões: {streams} · {minutes} min",
+    "lossy": "Imagens perdidas em {percent} % dos segundos",
+    "never": "Não voltar a sugerir",
+    "done": "{rate} fica definido para {device} a partir da próxima transmissão.",
+    "undo": "Anular",
+    "loss": "Perderam-se imagens em {lost} das últimas {streams} transmissões a {rate} para {device}.",
+    "missed": "{rate} não trouxe o resultado esperado em {device}. Voltar a {before}?",
+    "source": "Medido por este PC com base no que o dispositivo comunicou. Nada foi enviado.",
+    "promise": "A alteração limita a taxa de bits de {device} a partir da próxima transmissão. Após mais algumas noites, o Rubylight verifica se ajudou."
+  }
 }

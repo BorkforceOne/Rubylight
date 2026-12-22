@@ -476,6 +476,23 @@ pub fn requested_display_hdr(
     }
 }
 
+/// The HDR state a running stream's display is asked for anew when RTX HDR was turned on or off
+/// between `before` and `after`: it reads an SDR picture, so the display follows it (#208). None
+/// when it was not, or when that asks for nothing else. `Some(None)` asks for the state the
+/// display had before the stream.
+pub fn rtx_hdr_display_change(
+    before: &butterpollo_config::config::Config,
+    after: &butterpollo_config::config::Config,
+    stream_hdr: bool,
+    virtual_display: bool,
+) -> Option<Option<bool>> {
+    if crate::nvidia_enhance::rtx_hdr_runs(before) == crate::nvidia_enhance::rtx_hdr_runs(after) {
+        return None;
+    }
+    let requested = requested_display_hdr(after, stream_hdr, virtual_display);
+    (requested != requested_display_hdr(before, stream_hdr, virtual_display)).then_some(requested)
+}
+
 pub fn display_request_rate(
     config: &butterpollo_config::config::Config,
     width: u32,

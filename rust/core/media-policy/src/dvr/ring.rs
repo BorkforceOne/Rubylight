@@ -93,13 +93,7 @@ impl Ring {
         self.limits
     }
 
-    /// Applies new limits, evicting at once if they shrank.
-    pub fn set_limits(&mut self, limits: Limits) {
-        self.limits = limits;
-        self.evict_internal(None);
-    }
-
-    /// Applies new limits and appends any evicted unshared video buffers to `recycled`.
+    /// Applies new limits, evicting at once if they shrank, and appends any evicted unshared video buffers to `recycled`.
     pub fn set_limits_recycling(&mut self, limits: Limits, recycled: &mut Vec<Vec<u8>>) {
         self.limits = limits;
         self.evict_internal(Some(recycled));

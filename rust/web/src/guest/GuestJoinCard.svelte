@@ -11,14 +11,12 @@
 
 <script lang="ts">
   /**
-   * The guest page's join card, alone on the stage until the picture plays: the name the host
-   * will see, a calm wait while the host is not streaming, and a plain sentence when the stream
-   * stopped or the link opens nothing any more.
+   * The guest page until the picture plays: the name the host will see, a calm wait while the host
+   * is not streaming, and a plain sentence when the stream stopped or the link opens nothing any more.
    *
    * It shows what the host said, never a browser's WebRTC error: that one goes under "Details".
    */
-  import BrandMark from '../components/BrandMark.svelte';
-  import Badge from '../components/Badge.svelte';
+  import AuthLayout from '../components/AuthLayout.svelte';
   import Button from '../components/Button.svelte';
   import Field from '../components/Field.svelte';
   import Input from '../components/Input.svelte';
@@ -54,163 +52,110 @@
   }
 </script>
 
-<section class="card" aria-labelledby="guest-title">
-  <div class="brand">
-    <span class="brand-name"><BrandMark size={28} /><span>Rubylight</span></span>
-    {#if phase !== 'incomplete'}
-      <Badge tone={permission && permission !== 'view' ? 'accent' : 'neutral'}>
-        {permission ? (PERMISSION_TEXT[permission] ?? permission) : 'Live guest stream'}
-      </Badge>
-    {/if}
-  </div>
+<AuthLayout art nested>
   {#if phase === 'incomplete'}
-    <h1 id="guest-title">This invite link is incomplete</h1>
-    <p class="muted">The part after <code>#</code> is missing or cut short. Ask the host to send the link again.</p>
+    <header>
+      <h1>This invite link is incomplete</h1>
+      <p>The part after <code>#</code> is missing or cut short. Ask the host to send the link again.</p>
+    </header>
   {:else if phase === 'name'}
+    <header>
+      <h1>Join the stream</h1>
+      <p>You’re invited to a game on someone’s PC. The host sees the name you pick.</p>
+    </header>
     <form onsubmit={submit}>
-      <h1 id="guest-title">Join the stream</h1>
-      <p class="muted">You’re invited to a game on someone’s PC. The host sees the name you pick.</p>
-      <Field label="Your name" id="guest-name" hint="Required — the host sees this name.">
-        <Input id="guest-name" bind:value={name} maxlength={32} autocomplete="nickname" placeholder="Guest" required />
+      <Field label="Your name" id="guest-name" hint={String(name ?? '').trim() ? undefined : 'Enter a name to join.'}>
+        <Input id="guest-name" bind:value={name} maxlength={32} autocomplete="nickname" required />
       </Field>
       <Button variant="primary" type="submit" icon="play" disabled={!String(name ?? '').trim()}>Join</Button>
     </form>
   {:else if phase === 'joining'}
-    <div class="wait">
-      <span class="rings" aria-hidden="true"></span>
-      <h1 id="guest-title" role="status">Joining…</h1>
-      <Button variant="secondary" onclick={onleave}>Cancel</Button>
-    </div>
+    <header>
+      <span class="beacon" aria-hidden="true"></span>
+      <h1 role="status">Joining…</h1>
+    </header>
+    <div><Button onclick={onleave}>Cancel</Button></div>
   {:else if phase === 'waiting'}
-    <div class="wait">
-      <span class="rings" aria-hidden="true"></span>
-      <h1 id="guest-title">Waiting for the host</h1>
-      <p class="muted" role="status">{waiting || 'The host is not streaming right now. This page joins when the stream starts.'}</p>
-      <Button variant="secondary" onclick={onleave}>Leave</Button>
-    </div>
+    <header>
+      <span class="beacon" aria-hidden="true"></span>
+      <h1>Waiting for the host</h1>
+      <p role="status">{waiting || 'The host is not streaming right now. This page joins when the stream starts.'}</p>
+      {#if permission}<p class="can">Your part: <strong>{PERMISSION_TEXT[permission] ?? permission}</strong></p>{/if}
+    </header>
+    <div><Button onclick={onleave}>Leave</Button></div>
   {:else if ended}
-    <h1 id="guest-title">{ended.code === 'left' ? 'You left' : ended.final ? 'This link no longer works' : 'The stream stopped'}</h1>
-    <p role="alert">{browserFault ? `${browserFault[0]}. Try another browser, or update this one.` : ended.message}</p>
+    <header>
+      <h1>{ended.code === 'left' ? 'You left' : ended.final ? 'This link no longer works' : 'The stream stopped'}</h1>
+      <p role="alert">{browserFault ? `${browserFault[0]}. Try another browser, or update this one.` : ended.message}</p>
+    </header>
     {#if browserFault && browserFault.length > 1}
       <details>
         <summary>Details</summary>
         <p class="muted">{browserFault.slice(1).join(': ')}</p>
       </details>
     {/if}
-    {#if !ended.final}<Button variant="primary" icon="refresh" onclick={onjoin}>Join again</Button>{/if}
+    {#if !ended.final}<div><Button variant="primary" icon="refresh" onclick={onjoin}>Join again</Button></div>{/if}
   {/if}
-</section>
+</AuthLayout>
 
 <style>
-  .card {
+  header {
     display: grid;
-    gap: var(--space-4);
-    width: min(27rem, 100%);
-    box-sizing: border-box;
-    padding: var(--space-6);
-    border: 1px solid var(--media-line-strong);
-    border-radius: var(--radius-xl);
-    background-color: var(--media-panel);
-    background-image: radial-gradient(
-      110% 90% at 0% 0%,
-      color-mix(in srgb, var(--media-accent) 14%, transparent),
-      transparent 60%
-    );
-    box-shadow: var(--media-edge), var(--media-shadow);
-  }
-  .brand {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--media-line);
-    color: var(--media-ink-2);
-    font-weight: var(--weight-semibold);
-  }
-  .brand-name {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  form,
-  .wait {
-    display: grid;
-    gap: var(--space-4);
-  }
-  .wait {
-    justify-items: center;
-    text-align: center;
+    justify-items: start;
   }
   h1 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: var(--text-xl);
-    font-weight: var(--weight-bold);
-    letter-spacing: var(--tracking-display);
-    line-height: var(--leading-tight);
-  }
-  p {
-    margin: 0;
-    line-height: var(--leading);
+    text-wrap: balance;
   }
   code {
     padding: 0 var(--space-1);
     border-radius: var(--radius-xs);
     background: var(--media-panel-raised);
   }
-  summary {
-    color: var(--muted);
+  .can {
+    margin-top: var(--space-3);
+    color: var(--media-idle);
     font-size: var(--text-sm);
-    cursor: pointer;
+  }
+  .can strong {
+    color: var(--media-ink-2);
+    font-weight: var(--weight-medium);
   }
   details p {
     margin-top: var(--space-2);
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
-  /* A calm beacon while the page waits: one dot, two staggered rings. Still under reduced motion. */
-  .rings {
+  /* A calm beacon while the page waits: one dot, a ring that opens around it. Still under reduced motion. */
+  .beacon {
     position: relative;
     width: 12px;
     height: 12px;
-    margin: var(--space-5) var(--space-4) var(--space-4);
-    border-radius: var(--radius-pill);
+    margin: var(--space-3) var(--space-3) var(--space-5);
+    border-radius: 50%;
     background: var(--media-accent-text);
   }
-  .rings::before,
-  .rings::after {
+  .beacon::after {
     content: '';
     position: absolute;
-    inset: -16px;
+    inset: -12px;
     border: 1.5px solid var(--media-accent-text);
-    border-radius: var(--radius-pill);
+    border-radius: 50%;
     opacity: 0.5;
-    animation: ring calc(var(--pulse-duration) * 2) var(--ease-standard) infinite;
-  }
-  .rings::before {
-    animation-delay: var(--pulse-duration);
+    animation: ring calc(var(--pulse-duration) * 1.5) var(--ease-standard) infinite;
   }
   @keyframes ring {
     from {
-      opacity: 0.65;
-      transform: scale(0.35);
+      opacity: 0.7;
+      transform: scale(0.4);
     }
     to {
       opacity: 0;
-      transform: scale(1.35);
+      transform: scale(1.4);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .rings::before,
-    .rings::after {
+    .beacon::after {
       animation: none;
-    }
-  }
-  @media (max-width: 480px) {
-    .card {
-      padding: var(--space-5);
     }
   }
 </style>

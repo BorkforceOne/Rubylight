@@ -3,7 +3,11 @@
 use super::*;
 
 /// The console's Devices page offers this button where pairing is off.
-const PAIRING_OFF: &str = "Pairing is turned off on this PC. In the Rubylight console, open Devices and choose Allow pairing.";
+pub(super) const PAIRING_OFF: &str = "Pairing is turned off on this PC. In the Rubylight console, open Devices and choose Allow pairing.";
+pub(super) const PAIRING_TIMED_OUT: &str =
+    "Nobody entered the PIN on the PC within 5 minutes. Pair again.";
+pub(super) const PAIRING_CANCELLED: &str =
+    "Pairing was cancelled on the PC. Pair again to get a new PIN.";
 const ANOTHER_DEVICE_PAIRING_MSG: &str =
     "another device is pairing with this PC; finish or cancel that first";
 
@@ -44,7 +48,8 @@ pub(super) async fn pair(
             None,
         );
     }
-    match do_pair_peer(h, &args, connection.peer, connection.local).await {
+    let proven = connection.certificate.as_deref().filter(|_| connection.tls);
+    match do_pair_peer(h, &args, connection.peer, connection.local, proven).await {
         Ok(fields) => xml(
             200,
             &fields
@@ -208,14 +213,16 @@ pub async fn do_pair(
     // the CGNAT-neighbour check is judged at the HTTP route, which passes the
     // real `connection.local`.
     let peer_addr = std::net::SocketAddr::new(peer, 0);
-    do_pair_peer(h, args, peer_addr, peer_addr).await
+    do_pair_peer(h, args, peer_addr, peer_addr, None).await
 }
 
+/// `proven` is the certificate whose key the peer holds, known over TLS only.
 async fn do_pair_peer(
     h: Shared,
     args: &Args,
     peer_addr: std::net::SocketAddr,
     local_addr: std::net::SocketAddr,
+    proven: Option<&[u8]>,
 ) -> Result<Vec<(String, String)>> {
     let peer = peer_addr.ip().to_canonical();
     let id = args.get("uniqueid").context("missing uniqueid")?.clone();
@@ -239,6 +246,9 @@ async fn do_pair_peer(
                 "This PC pairs new devices only on its own network. Connect this device to the same network, then pair again."
             );
         }
+        if proven.is_some_and(|der| switched_off(&h, der)) {
+            bail!(CLIENT_DISABLED);
+        }
         let text = args
             .get("clientcert")
             .context("missing client certificate")?;
@@ -247,6 +257,9 @@ async fn do_pair_peer(
         }
         let certificate = String::from_utf8(hex::decode(text)?)?;
         crypto::verify_pairing_certificate(&certificate)?;
+        if switched_off(&h, &crypto::certificate_der(&certificate)?) {
+            bail!(CLIENT_MAY_BE_DISABLED);
+        }
         let salt = hex::decode(args.get("salt").context("missing salt")?)?;
         if salt.len() < 16 || salt.len() > 32 {
             bail!("invalid salt length");
@@ -321,14 +334,14 @@ async fn do_pair_peer(
             // ordinary answer, with a random PIN that fails the next step.
             // The QR code's PIN and the one typed in Artemis are tried both.
             let matched = h.otp.lock().unwrap().take_matching(auth, salt_text, peer)?;
-            let (pin, name, permission) = if let Some(otp) = matched {
+            let (pin, name, permission, offer) = if let Some(otp) = matched {
                 tracing::info!(client=%name, "Pairing with a one-time PIN");
                 let name = if otp.device_name.is_empty() {
                     name
                 } else {
                     otp.device_name
                 };
-                (otp.pin, name, otp.permission)
+                (otp.pin, name, otp.permission, Some(otp.offer))
             } else {
                 tracing::warn!(client=%name, "One-time PIN pairing failed");
                 (
@@ -338,11 +351,13 @@ async fn do_pair_peer(
                     ),
                     name,
                     None,
+                    None,
                 )
             };
             let mut pair = Pairing::new(id, name, certificate, &salt, &pin)?;
             pair.peer = Some(peer);
             pair.permission = permission;
+            pair.offer = offer;
             h.pairings.lock().unwrap().insert(pair)?;
             return Ok(vec![
                 ("paired".into(), "1".into()),
@@ -364,8 +379,8 @@ async fn do_pair_peer(
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
         let (pin, name, permission, approver) = response
-            .context("Nobody entered the PIN on the PC within 5 minutes. Pair again.")?
-            .context("Pairing was cancelled on the PC. Pair again to get a new PIN.")?;
+            .context(PAIRING_TIMED_OUT)?
+            .context(PAIRING_CANCELLED)?;
         let mut pair = Pairing::new(id, name, certificate, &salt, &pin)?;
         pair.peer = Some(peer);
         pair.permission = permission;
@@ -441,8 +456,7 @@ async fn do_pair_peer(
                 Step::Secret(secret) => {
                     p.finish(secret)?;
                     let mut state = h.paired.write().unwrap();
-                    let perm = state.paired_device_permission(p.permission);
-                    let extra = state.paired_device_extra(perm, p.permission);
+                    let (perm, extra) = state.paired_device_rights(p.permission, p.offer);
                     let crate::pairing_approvals::Granted {
                         perm,
                         extra,
@@ -642,6 +656,71 @@ pub(super) async fn unpair(
 #[cfg(test)]
 mod notice_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_switched_off_device_is_refused_before_anyone_is_asked_for_a_pin() {
+        let f = crate::state::test_support::Fixture::new();
+        let device = crypto::Identity::generate().unwrap();
+        let client = Client {
+            name: "TV".into(),
+            cert: device.certificate.clone(),
+            uuid: "tv".into(),
+            perm: u32::MAX,
+            enabled: false,
+            extra: Default::default(),
+        };
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .add(&f.host.paired_path, client)
+            .unwrap();
+        let args: Args = [
+            ("uniqueid", "0123456789ABCDEF".to_owned()),
+            ("phrase", "getservercert".to_owned()),
+            ("salt", "00".repeat(16)),
+            ("clientcert", hex::encode(&device.certificate)),
+        ]
+        .map(|(key, value)| (key.to_owned(), value))
+        .into();
+        let peer: std::net::SocketAddr = "192.168.1.20:5000".parse().unwrap();
+        let ask = |args: Args, proven: Option<Vec<u8>>| {
+            let h = f.host.clone();
+            async move {
+                // An answer, not a wait for the PIN.
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    do_pair_peer(h, &args, peer, peer, proven.as_deref()),
+                )
+                .await
+                .expect("the PC asked for a PIN")
+                .unwrap_err()
+                .to_string()
+            }
+        };
+        // Plain HTTP: anyone can name a certificate, so the answer doesn't say it is known.
+        let named = ask(args.clone(), None).await;
+        assert_eq!(named, CLIENT_MAY_BE_DISABLED);
+        // Another device naming it over TLS learns no more, and is not refused as this one.
+        let other = crypto::Identity::generate().unwrap().der;
+        assert_eq!(ask(args.clone(), Some(other)).await, named);
+        // The device itself does, also when it only asks why, without a certificate to pair.
+        let own = Some(device.der.clone());
+        assert_eq!(ask(args.clone(), own.clone()).await, CLIENT_DISABLED);
+        let mut why = args.clone();
+        why.remove("clientcert");
+        assert_eq!(ask(why, own.clone()).await, CLIENT_DISABLED);
+        assert!(f.host.pins.lock().unwrap().is_empty());
+        // With pairing off, that comes first, on both paths.
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("enable_pairing".into(), "false".into());
+        assert_eq!(ask(args.clone(), None).await, PAIRING_OFF);
+        assert_eq!(ask(args, own).await, PAIRING_OFF);
+    }
 
     #[test]
     fn one_peer_raises_three_tray_notices_per_30_seconds_across_its_ipv6_prefix() {

@@ -317,7 +317,7 @@ pub async fn switch(
         if !client.allows(KEYBOARD_PERMISSION) {
             return Err(Failure::new(
                 ErrorCode::PermissionRequired,
-                "Turn on Keyboard input for this device in the Rubylight console.",
+                "Turn on Keyboard for this device in the Rubylight console.",
             ));
         }
         let config = stream::effective_config(&h, &s.launch)

@@ -272,7 +272,7 @@ fn surface_service_restart_limit(h: &state::Shared) {
     );
     h.warnings.set(
         SERVICE_RESTART_LIMIT,
-        "Rubylight stopped hosting: the service gave up restarting the host after repeated failures. Restart the Rubylight service in Windows Services (or restart Windows) to host again; the host log has the details.",
+        "Rubylight had stopped after several failures in a short time. It runs again now. If this comes back, download the support bundle under Help and report it.",
     );
     delete_restart_limit_marker(&marker);
 }

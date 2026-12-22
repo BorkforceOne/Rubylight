@@ -44,7 +44,6 @@
     gap: var(--space-3);
     align-items: flex-start;
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--sunken);
     color: var(--ink);
@@ -53,19 +52,15 @@
   }
   .ok {
     background: var(--ok-soft);
-    border-color: var(--ok-line);
   }
   .warn {
     background: var(--warn-soft);
-    border-color: var(--warn-line);
   }
   .danger {
     background: var(--danger-soft);
-    border-color: var(--danger-line);
   }
   .accent {
     background: var(--accent-soft);
-    border-color: var(--accent-line);
   }
   .icon {
     display: grid;

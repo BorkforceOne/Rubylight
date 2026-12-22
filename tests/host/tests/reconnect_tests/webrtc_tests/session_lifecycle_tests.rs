@@ -350,7 +350,7 @@ async fn a_device_that_starts_again_gets_the_media_socket_from_its_unanswered_st
 
 #[tokio::test(flavor = "current_thread")]
 async fn cancelling_a_start_releases_its_resources_off_the_async_tasks() -> Result<()> {
-    let web = Web::new().await?;
+    let mut web = Web::new().await?;
     let mut ws = web.device("TV", u32::MAX).await;
     ws.send(web.request("start-session", "h264", false, 2))
         .await;
@@ -388,6 +388,10 @@ async fn cancelling_a_start_releases_its_resources_off_the_async_tasks() -> Resu
         .store(0, Ordering::Release);
     let longest = gap.load(Ordering::Acquire);
     assert!(longest < 300, "the runtime stalled for {longest} ms");
+    // The harness's drop holds this runtime's one thread while it waits for the media, so the
+    // server's tasks have to end before it.
+    web.server = None;
+    tokio::time::sleep(Duration::from_millis(50)).await;
     Ok(())
 }
 

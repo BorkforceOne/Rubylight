@@ -3,9 +3,9 @@
 // sound come as in the console's Stream page; what the guest may send follows the invite: a
 // view-only guest sends nothing, a controller guest its pads, and with keyboard and mouse also the
 // `input` channel. The host checks all of it again.
-import { Pads, rumble, type PadMessage, type PadSnapshot } from './gamepad';
+import { Pads, rumble, stopRumble, type PadMessage, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
-import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
+import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { guestFailure, offeredAddress, watchConnection } from './reach';
 
 export const GUEST_PROTOCOL = 'rubylight.guest.v1';
@@ -101,7 +101,7 @@ export function unsupportedCodecEnding(codec: string): Ending {
 const LOST = guestFailure('lost', null);
 const REFUSED = 'The host refused this page’s connection.';
 /** What the host says of a link that opens nothing; its guest port answers 404 once no link works. */
-const INVALID_LINK = 'This invite link does not work: it expired, the host withdrew it, or it was copied incompletely.';
+const INVALID_LINK = 'This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.';
 
 /** The status the guest page's own address answers with now. */
 type Probe = () => Promise<number>;
@@ -121,6 +121,34 @@ export function ending(message: { type?: unknown; code?: unknown; reason?: unkno
   };
 }
 
+/** The pause before a waiting page joins again: at first, and at most as it doubles. */
+const WAIT_MS = 5000;
+const WAIT_MAX_MS = 30_000;
+/** Lost connections in a row before the page gives up and lets the guest tap Join. */
+export const LOST_MAX = 12;
+
+/** When a page whose stream ended joins again by itself. */
+export class Rejoins {
+  private tries = 0;
+  private lost = 0;
+
+  /** Milliseconds until the next join; null when the page gives up. */
+  next(why: Ending): number | null {
+    // A host that answers and has no stream yet is waited for as long as the link works.
+    this.lost = why.code === 'not-streaming' || why.code === 'ended' ? 0 : this.lost + 1;
+    if (!why.wait || this.lost > LOST_MAX) {
+      this.reset();
+      return null;
+    }
+    return Math.min(WAIT_MS * 2 ** this.tries++, WAIT_MAX_MS);
+  }
+
+  /** The picture connected, or the guest left. */
+  reset() {
+    this.tries = this.lost = 0;
+  }
+}
+
 type Socket = Pick<WebSocket, 'send' | 'close' | 'protocol'> & {
   onopen: ((event: Event) => void) | null;
   onclose: ((event: CloseEvent) => void) | null;
@@ -138,14 +166,17 @@ export class GuestStream {
   oncursor: ((data: ArrayBuffer) => void) | null = null;
   private pc: RTCPeerConnection | null = null;
   private renegotiating: Promise<void> = Promise.resolve();
+  /** The newest restart offer: the host waits for the answer to that one only. */
+  private newestOffer = '';
   private input: RTCDataChannel | null = null;
   private control: RTCDataChannel | null = null;
   private pad: RTCDataChannel | null = null;
-  private held = new Held();
+  private held = new Held((message) => this.sendNow(message));
   private pads = new Pads();
   private moves = new MoveQueue(
     (message) => this.sendNow(message),
     () => this.input?.bufferedAmount ?? 0,
+    motionClock(),
   );
   private joinTimer: ReturnType<typeof setTimeout> | undefined;
   private inputTimer: ReturnType<typeof setTimeout> | undefined;
@@ -273,7 +304,7 @@ export class GuestStream {
         event.channel.binaryType = 'arraybuffer';
         event.channel.onmessage = (message) => {
           if (typeof message.data === 'string') {
-            rumble(message.data);
+            rumble(message.data, () => pc.connectionState !== 'disconnected' && pc.connectionState !== 'failed');
           } else if (message.data instanceof ArrayBuffer) {
             this.oncursor?.(message.data);
           } else if (ArrayBuffer.isView(message.data)) {
@@ -349,6 +380,11 @@ export class GuestStream {
     for (const message of this.held.releaseAll()) this.send(message);
   }
 
+  /** An earlier pad state has not left the browser yet: another would only wait behind it. */
+  get padsWaiting(): boolean {
+    return (this.pad?.bufferedAmount ?? 0) > 0;
+  }
+
   /** Sends what changed on this browser's pads, when the invite allows them; `idle` sends them released. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (!this.joined || !gamepads(this.joined.permission) || this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
@@ -380,13 +416,14 @@ export class GuestStream {
   private renegotiate(sdp: string): Promise<void> {
     const pc = this.pc;
     if (!pc || this.over || !sdp) return Promise.resolve();
+    this.newestOffer = sdp;
     const next = this.renegotiating.then(async () => {
-      if (this.pc !== pc || this.over) return;
+      if (this.pc !== pc || this.over || this.newestOffer !== sdp) return;
       try {
         await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
         const answer = await pc.createAnswer();
         await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
-        if (this.pc === pc && !this.over) {
+        if (this.pc === pc && !this.over && this.newestOffer === sdp) {
           this.ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription?.sdp }));
         }
       } catch (error) {
@@ -414,6 +451,7 @@ export class GuestStream {
     clearTimeout(this.joinTimer);
     clearTimeout(this.inputTimer);
     this.inputTimer = undefined;
+    stopRumble();
     this.held.releaseAll();
     this.moves.clear();
     this.renegotiating = Promise.resolve();

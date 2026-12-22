@@ -162,6 +162,16 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
         *setup.host().app_audio.lock().unwrap() = Some(Arc::new(route));
     };
     let held = |setup: &Setup| setup.host().app_audio.lock().unwrap().is_some();
+    // A game, not Desktop, which holds them only for a program that plays (`desktop_sound`).
+    let game = |setup: &Setup| {
+        let mut app = setup.game();
+        app.cmd = "game.exe".into();
+        let mut running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        running.owner = setup.uuid().to_owned();
+        let previous = setup.host().current_app.lock().unwrap().replace(running);
+        drop(previous);
+    };
     const OFF: &str = "hold_sink_while_paused=false";
     const ON: &str = "hold_sink_while_paused=true";
 
@@ -191,6 +201,7 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     ] {
         let setup = Setup::new(cfg);
         let _session = setup.suspended();
+        game(&setup);
         route(&setup);
         setup.host().reap_paused_display();
         setup.host().reap_paused_display();
@@ -240,6 +251,34 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     assert_eq!(setup.host().end_session(None), Ok(Outcome::Done));
     assert!(!held(&setup));
     assert!(setup.game_running());
+}
+
+/// The owner's stream can take longer to close than End session waits, such as when RTSS does not
+/// answer. The route then goes with that stream; kept, it would leave the PC on the virtual
+/// speakers for as long as the game runs.
+#[test]
+fn end_session_gives_up_the_audio_route_a_slow_stream_still_holds() {
+    use butterpollo_win_io::audio_route::Route;
+    for another_device in [false, true] {
+        let setup = Setup::new("hold_sink_while_paused=true");
+        let session = setup.streaming();
+        if another_device {
+            let mut other = setup.client.clone();
+            other.uuid = "other-device".into();
+            setup.fixture.session(other, Role::Stream);
+        }
+        let slow = Arc::new(Route::detached(&setup.host().directory));
+        *setup.host().app_audio.lock().unwrap() = Some(slow.clone());
+        assert_eq!(setup.host().end_session(None), Ok(Outcome::Done));
+        assert!(session.stopping());
+        assert!(setup.game_running());
+        // Another device that still streams the game keeps its sound where it is.
+        assert_eq!(
+            setup.host().app_audio.lock().unwrap().is_some(),
+            another_device
+        );
+        assert_eq!(Arc::strong_count(&slow), 1 + usize::from(another_device));
+    }
 }
 
 #[test]
