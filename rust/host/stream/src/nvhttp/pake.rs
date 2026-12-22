@@ -32,6 +32,7 @@ struct ActivePake {
     peer: IpAddr,
     client_fp: [u8; FINGERPRINT_LEN],
     permission: Option<u32>,
+    offer: Option<butterpollo_crypto::pairing::Offer>,
     approver: Option<String>,
     created: Instant,
 }
@@ -222,12 +223,15 @@ pub(super) async fn pake_start(
         abandoned
     };
     strike_abandoned_approvals(&h, prior_abandoned);
-    let (pin, final_name, permission, approver, invite) = if let (Some(auth), Some(salt_hex)) =
+    let (pin, final_name, permission, offer, approver, invite) = if let (
+        Some(auth),
+        Some(salt_hex),
+    ) =
         (req.otp_auth.as_deref(), req.salt_hex.as_deref())
     {
         if let Some((invite, pin)) = crate::invites::matching(&h, auth, salt_hex) {
             tracing::info!(client = %name, invite, %peer, "SPAKE2 pairing from an invite");
-            (pin, name, None, None, Some(invite))
+            (pin, name, None, None, None, Some(invite))
         } else {
             let matched = match h.otp.lock().unwrap().take_matching(auth, salt_hex, peer) {
                 Ok(m) => m,
@@ -244,7 +248,7 @@ pub(super) async fn pake_start(
                 } else {
                     otp.device_name
                 };
-                (otp.pin, chosen, otp.permission, None, None)
+                (otp.pin, chosen, otp.permission, Some(otp.offer), None, None)
             } else {
                 let (count, abandoned) = h.pake_sessions.lock().unwrap().record_attempt(peer);
                 strike_abandoned_approvals(&h, abandoned);
@@ -269,7 +273,7 @@ pub(super) async fn pake_start(
                 "PIN entry timed out or cancelled",
             );
         };
-        (pin, approved_name, permission, approver, None)
+        (pin, approved_name, permission, None, approver, None)
     };
 
     let host_fp = identity_fingerprint(&h.identity);
@@ -347,6 +351,7 @@ pub(super) async fn pake_start(
                         peer,
                         client_fp,
                         permission,
+                        offer,
                         approver: approver.clone(),
                         created: Instant::now(),
                     },
@@ -465,8 +470,7 @@ pub(super) async fn pake_finish(
         }
         let saved = (|| -> Result<()> {
             let mut state = h.paired.write().unwrap();
-            let perm = state.paired_device_permission(active.permission);
-            let extra = state.paired_device_extra(perm, active.permission);
+            let (perm, extra) = state.paired_device_rights(active.permission, active.offer);
             let crate::pairing_approvals::Granted {
                 perm,
                 extra,
@@ -587,6 +591,7 @@ mod tests {
     }
 
     fn set_otp(h: &Shared, pin: &str, passphrase: &str) {
+        let offer = h.paired.read().unwrap().offer(None);
         h.otp.lock().unwrap().typed = Some(crate::state::OneTimePin {
             pin: pin.into(),
             passphrase: passphrase.into(),
@@ -594,6 +599,7 @@ mod tests {
             created: Instant::now(),
             misses: Default::default(),
             permission: None,
+            offer,
         });
     }
 
@@ -851,6 +857,7 @@ mod tests {
                         peer: "192.168.2.1".parse().unwrap(),
                         client_fp: [idx as u8; FINGERPRINT_LEN],
                         permission: None,
+                        offer: None,
                         approver: None,
                         created: Instant::now(),
                     },

@@ -321,14 +321,14 @@ async fn do_pair_peer(
             // ordinary answer, with a random PIN that fails the next step.
             // The QR code's PIN and the one typed in Artemis are tried both.
             let matched = h.otp.lock().unwrap().take_matching(auth, salt_text, peer)?;
-            let (pin, name, permission) = if let Some(otp) = matched {
+            let (pin, name, permission, offer) = if let Some(otp) = matched {
                 tracing::info!(client=%name, "Pairing with a one-time PIN");
                 let name = if otp.device_name.is_empty() {
                     name
                 } else {
                     otp.device_name
                 };
-                (otp.pin, name, otp.permission)
+                (otp.pin, name, otp.permission, Some(otp.offer))
             } else {
                 tracing::warn!(client=%name, "One-time PIN pairing failed");
                 (
@@ -338,11 +338,13 @@ async fn do_pair_peer(
                     ),
                     name,
                     None,
+                    None,
                 )
             };
             let mut pair = Pairing::new(id, name, certificate, &salt, &pin)?;
             pair.peer = Some(peer);
             pair.permission = permission;
+            pair.offer = offer;
             h.pairings.lock().unwrap().insert(pair)?;
             return Ok(vec![
                 ("paired".into(), "1".into()),
@@ -441,8 +443,7 @@ async fn do_pair_peer(
                 Step::Secret(secret) => {
                     p.finish(secret)?;
                     let mut state = h.paired.write().unwrap();
-                    let perm = state.paired_device_permission(p.permission);
-                    let extra = state.paired_device_extra(perm, p.permission);
+                    let (perm, extra) = state.paired_device_rights(p.permission, p.offer);
                     let crate::pairing_approvals::Granted {
                         perm,
                         extra,

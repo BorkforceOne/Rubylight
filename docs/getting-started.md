@@ -97,7 +97,7 @@ Leave **Settings → Picture → Capture → Capture method** on **Automatic**. 
    - **Nightjar:** tap **Add PC**, then **Scan QR code**, and scan the code. Nightjar on Windows, Linux and macOS pastes the pairing link instead (**Copy pairing link** in the console), and a phone that shows the console can use **Open in Nightjar**.
    - **Moonlight** lists the host; select it, or add it by the PC's address if it is not listed. Moonlight shows a four-digit PIN. The console switches to **Use PIN** and names the device: enter the PIN there and select **Approve**.
 
-   The console then shows the device as **Paired just now**, and it appears under **Paired devices**. The QR code and the pairing link work once, for three minutes; **Show a new code** makes another. A device you already paired can also approve a new one, if it has **Approve new devices**: it enters the PIN the new device shows.
+   The console then shows the device as **Paired just now**, and it appears under **Paired devices**. The QR code and the pairing link work once, for three minutes; **Show a new code** makes another. A code keeps the access it was made with: another choice makes a new code, and a code that gives more than the new choice stops working. A device you already paired can also approve a new one, if it has **Approve new devices**: it enters the PIN the new device shows.
 4. Set the client to **1920×1080 at 60 FPS** with HDR off. Use H.264, or HEVC if the device decodes it in hardware.
 5. Launch **Desktop** on the device. Check that windows move smoothly, sound plays and input reaches the PC.
 
