@@ -613,6 +613,14 @@ fn register_direct_input(
     }
 }
 
+/// The client went quiet for longer than the ping timeout. It did not leave, so its game's
+/// display waits for it (`Host::note_lost_connection`).
+fn connection_lost(h: &Shared, session: &Session) {
+    tracing::warn!(client=%session.launch.client.name,"client control stream timed out");
+    session.fail("the client's control stream timed out");
+    h.note_lost_connection(&session.launch);
+}
+
 fn handle_disconnect(
     h: &Shared,
     socket: &ReplySocket,
@@ -634,8 +642,7 @@ fn handle_disconnect(
         && !session.stopping()
         && p.seen.elapsed() > ping_timeout
     {
-        tracing::warn!(client=%session.launch.client.name,"client control stream timed out");
-        session.fail("the client's control stream timed out");
+        connection_lost(h, session);
     }
     let canceled = h.sessions.lock().unwrap().request_stop(Some(&p.id));
     drop(canceled);
@@ -798,8 +805,7 @@ fn poll_peer(
     let timed_out = p.seen.elapsed() > ping_timeout;
     if s.stopping() || timed_out {
         if timed_out && !s.stopping() {
-            tracing::warn!(client=%s.launch.client.name,"client control stream timed out");
-            s.fail("the client's control stream timed out");
+            connection_lost(h, &s);
         }
         tell_client_stopping(h, host, peer_id, p, &s);
         return false;
@@ -1153,6 +1159,54 @@ mod direct_input_tests {
             peers[&peer_id].inputs,
             [input::Input::Relative { x: 14, y: -9 }]
         );
+    }
+
+    /// ENet reports a client that went quiet and one that left the same way.
+    #[test]
+    fn a_display_waits_for_a_client_that_went_quiet_and_not_for_one_that_left() {
+        for (quiet, waits) in [(Duration::from_secs(11), true), (Duration::ZERO, false)] {
+            let fixture = crate::state::test_support::Fixture::new();
+            let client = fixture.client(u32::MAX);
+            let config = fixture.host.config.read().unwrap().clone();
+            let display = crate::display_session::tests::retained_display(&fixture.host, &config);
+            fixture
+                .host
+                .app_display
+                .lock()
+                .unwrap()
+                .insert(client.uuid.clone(), (display.clone(), None));
+            let session = fixture.session(client, Role::Stream);
+            let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+            let mut host = Host::new(
+                ControlSocket::new(socket.clone()),
+                HostSettings {
+                    peer_limit: 1,
+                    channel_limit: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let id = PeerID(0);
+            let mut peer = ControlPeer::new(
+                &fixture.host,
+                &session.launch,
+                id,
+                Some(session.clone()),
+                &ControlSeqMemory::default(),
+            );
+            peer.seen = Instant::now() - quiet;
+            let mut peers = HashMap::from([(id, peer)]);
+            handle_disconnect(
+                &fixture.host,
+                &socket,
+                Duration::from_secs(10),
+                &mut peers,
+                host.peer_mut(id),
+            );
+            assert!(session.stopping());
+            assert_eq!(session.failed(), waits, "{quiet:?}");
+            assert_eq!(display.loss.waits(), waits, "{quiet:?}");
+        }
     }
 
     fn pad(buttons: u8, x: i8) -> [u8; 34] {
