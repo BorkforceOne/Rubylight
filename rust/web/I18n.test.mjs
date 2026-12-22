@@ -37,8 +37,16 @@ test('a count and its noun are one text with a singular and a plural', () => {
   const plural = '{games} game added. || {games} games added.';
   assert.deepEqual(step("<p>{games.length} {games.length === 1 ? 'game' : 'games'} added.</p>").keys, [plural]);
   assert.deepEqual(step("export const say = (games) => `${games} ${games !== 1 ? 'games' : 'game'} added.`;", 'lib/sample.ts').keys, [plural]);
+  // Standing alone in its element, too; more words for more people are no plural.
+  assert.deepEqual(step("<b>{n} {n === 1 ? 'game' : 'games'}</b>").keys, ['{n} game || {n} games']);
+  assert.deepEqual(step("export const say = (n) => `${n} s left${n > 1 ? `, ${n} more waiting` : '.'}`;", 'lib/sample.ts').keys, ['{n} s left, {n} more waiting', '{n} s left.']);
   // A choice that is no count gives whole sentences, never halves.
   assert.deepEqual(step("export const say = (on) => `The mouse is ${on ? 'locked' : 'free'} now`;", 'lib/sample.ts').keys, ['The mouse is locked now', 'The mouse is free now']);
+});
+
+test('defaults of properties, small words and the shared tables are texts too', () => {
+  assert.deepEqual(step("<script lang=\"ts\">let { empty = 'Use the host setting' } = $props();</script><p>{empty}</p>").keys, ['Use the host setting']);
+  assert.ok(everything().all.has('yesterday') && everything().all.has('Lowest latency') && everything().all.has('Competitive'));
 });
 
 test('names, identifiers, paths and what a person typed are no texts', () => {

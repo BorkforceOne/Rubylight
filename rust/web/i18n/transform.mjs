@@ -201,13 +201,13 @@ export function transform(source, { file, runtime }) {
   };
 
   const variants = (parts, node, kind, markup) => {
-    const plurals = parts.filter((part) => part.type === 'choice' && counted(part.test));
-    if (new Set(plurals.map((part) => slice(counted(part.test).count))).size > 1) {
+    const plurals = parts.filter((part) => part.type === 'choice' && counted(part));
+    if (new Set(plurals.map((part) => slice(counted(part).count))).size > 1) {
       // Two counts in one sentence: each count with its noun is a text of its own.
       const own = nested(parts, plurals, node, kind, markup);
       if (own) return variants(own, node, kind, markup);
     }
-    const at = parts.findIndex((part) => part.type === 'choice' && !counted(part.test));
+    const at = parts.findIndex((part) => part.type === 'choice' && !counted(part));
     if (at >= 0) {
       const choices = parts.filter((part) => part.type === 'choice').length;
       const { test, yes, no } = parts[at];
@@ -221,12 +221,12 @@ export function transform(source, { file, runtime }) {
     const plural = parts.findIndex((part) => part.type === 'choice');
     if (plural >= 0) {
       const { test } = parts[plural];
-      const { count, one } = counted(test);
+      const { count, one } = counted(parts[plural]);
       const args = argumentsOf();
-      const same = (part) => part.type === 'choice' && counted(part.test) && slice(counted(part.test).count) === slice(count);
+      const same = (part) => part.type === 'choice' && counted(part) && slice(counted(part).count) === slice(count);
       // Every word that follows this count takes its form; any other choice is a value of its own.
       const form = (single) => {
-        const list = join(parts.flatMap((part) => same(part) ? (counted(part.test).one === single ? part.yes : part.no) : [part]));
+        const list = join(parts.flatMap((part) => same(part) ? (counted(part).one === single ? part.yes : part.no) : [part]));
         const settled = list.map((part) => part.type === 'choice' ? { type: 'value', code: message([part], node, kind, markup), name: 'part' } : part);
         return squash(keyOf(settled, args)).trim();
       };
@@ -251,7 +251,7 @@ export function transform(source, { file, runtime }) {
     let list = parts;
     for (const part of plurals.slice(0)) {
       const at = list.indexOf(part);
-      const { count } = counted(part.test);
+      const { count } = counted(part);
       const number = at >= 2 && list[at - 1].type === 'text' && /^\s+$/.test(list[at - 1].text) && list[at - 2].type === 'value' && list[at - 2].node && slice(list[at - 2].node) === slice(count);
       if (!number) return null;
       const noun = part.no.length === 1 && part.no[0].type === 'text' ? part.no[0].text.trim() : 'count';
@@ -264,11 +264,13 @@ export function transform(source, { file, runtime }) {
   const condition = (test) => test.one ? `(${written(test.count)}) === 1` : written(test);
 
   /** `n === 1`, `n !== 1` or `n > 1`: the count and which branch is singular. */
-  const counted = (test) => {
+  const counted = ({ test, yes, no }) => {
     if (test.one) return { count: test.count, one: true };
     if (isOne(test)) return { count: test.left, one: true };
-    if (isMany(test)) return { count: test.left, one: false };
-    return null;
+    if (!isMany(test)) return null;
+    // `n > 1 ? ` · ${n} more` : ''` adds words, it is no plural; `n > 1 ? 's' : ''` is one.
+    if (test.operator === '>' && !letters(words(no)) && words(yes).trim().length > 3) return null;
+    return { count: test.left, one: false };
   };
 
   const valueCode = (part) => {
@@ -393,7 +395,11 @@ export function transform(source, { file, runtime }) {
         visitAll(node.consequent, node, 'consequent', edits);
         return;
       case 'Property':
-        if (node.shorthand) return;
+        // `{ title = 'Untitled' }`: only the default is written here.
+        if (node.shorthand) {
+          if (node.value.type === 'AssignmentPattern') visit(node.value.right, node.value, 'right', edits);
+          return;
+        }
         if (node.computed) visit(node.key, node, 'key', edits);
         else if (node.key.type === 'Literal') follow(node.key, edits, true);
         within(propertyPlace(node, parent), () => visit(node.value, node, 'value', edits));
@@ -598,7 +604,8 @@ export function transform(source, { file, runtime }) {
     const last = list.at(-1);
     const node = { start: first.start, end: last.end };
     // Values joined by signs only, a word standing alone in one of them: nothing to put together.
-    const own = list.some((child) => child.type === 'Text' && letters(child.data)) || list.some((child) => child.type === 'ExpressionTag' && child.expression.type === 'Literal' && letters(String(child.expression.value)));
+    const counts = list.length > 1 && list.some((child) => child.type === 'ExpressionTag' && partsOf(child.expression).some((part) => part.type === 'choice' && counted(part)));
+    const own = counts || list.some((child) => child.type === 'Text' && letters(child.data)) || list.some((child) => child.type === 'ExpressionTag' && child.expression.type === 'Literal' && letters(String(child.expression.value)));
     if (!own) {
       plainVisit();
       return;

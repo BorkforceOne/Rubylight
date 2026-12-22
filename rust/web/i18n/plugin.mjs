@@ -1,7 +1,7 @@
 // The Vite side of the translations: wraps the texts of every source (transform.mjs) and writes
 // one file per language with the texts this page uses. How it works: rust/web/i18n/README.md.
 import { posix } from 'node:path';
-import { SRC, translated } from './catalogue.mjs';
+import { SRC, tableTexts, translated } from './catalogue.mjs';
 import { hostTexts } from './host.mjs';
 import { LANGUAGES, readLocale, textId } from './locale.mjs';
 import { everything } from './texts.mjs';
@@ -77,8 +77,10 @@ export function texts({ page = 'console', pseudo = false } = {}) {
     },
     transform(code, id) {
       const path = id.replaceAll('\\', '/');
-      if (!path.startsWith(ROOT) || !/\.(svelte|ts)$/.test(path)) return undefined;
+      if (!path.startsWith(ROOT)) return undefined;
       const file = path.slice(ROOT.length);
+      for (const { key } of tableTexts(file)) used.add(key);
+      if (!/\.(svelte|ts)$/.test(file)) return undefined;
       if (!translated(file)) return undefined;
       const relative = posix.relative(posix.dirname(file), 'lib/i18n');
       const result = transform(code, { file, runtime: relative.startsWith('.') ? relative : `./${relative}` });

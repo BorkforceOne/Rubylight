@@ -76,6 +76,7 @@ export const SMALL_WORDS = {
   now: ['components/overview/TelemetrySparklines.svelte'],
   forwarded: ['lib/guests.ts', 'components/stream/InternetReach.svelte'],
   them: ['work/WorkFilesPanel.svelte'],
+  and: ['lib/workstations.ts', 'components/devices/device.ts'],
 };
 
 /** One English text with several meanings: key, then sense, then the files it has that meaning in. */

@@ -192,6 +192,10 @@ export function rich(text: string): Part[] {
 /** The English of a text `t` gave out: names that also make an address keep the English one. */
 export const sourceText = (text: string): string => origins.get(text) ?? text;
 
+/** The rows of a table with their labels and descriptions in the reader's language. */
+export const translated = <T extends { label: string; description: string }>(rows: readonly T[]): T[] =>
+  rows.map((row) => ({ ...row, label: t(row.label), description: t(row.description) }));
+
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A message the host wrote in English, in the reader's language when its sentence is known. */
@@ -229,6 +233,9 @@ const SAID = new Set([
   'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label',
 ]);
 
+/** What the host calls its own two sources in the list of launchers; any other name is somebody's own. */
+const HOST_NAMES = new Set(['Game folders', 'ROM folders']);
+
 /** Translate the sentences in an answer from the host, in place, and return it. */
 export function hostWords<T>(reply: T): T {
   if (file) translateIn(reply, false);
@@ -241,6 +248,7 @@ function translateIn(value: unknown, said: boolean): void {
     const speaks = Array.isArray(value) ? said : SAID.has(key);
     if (typeof inner === 'string') {
       if (speaks && inner.includes(' ')) (value as Record<string, unknown>)[key] = hostText(inner);
+      else if (key === 'name' && HOST_NAMES.has(inner)) (value as Record<string, unknown>)[key] = t(inner);
     } else translateIn(inner, speaks);
   }
 }

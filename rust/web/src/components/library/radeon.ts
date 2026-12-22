@@ -2,6 +2,7 @@
 // settings it lists in `radeon-settings`. The host checks both when the app is saved
 // (rust/core/src/radeon_profile.rs); the checks here only spare a round trip.
 import type { RadeonPanel, RadeonSetting } from '../../lib/api';
+import { translated } from '../../lib/i18n';
 import table from '../../lib/radeon_profiles.json';
 
 export const PROFILE_KEY = table.profile_key;
@@ -14,7 +15,7 @@ export interface ProfileInfo {
   label: string;
   description: string;
 }
-export const profiles: ProfileInfo[] = table.profiles.map(({ id, label, description }) => ({ id, label, description }));
+export const profiles: ProfileInfo[] = translated(table.profiles.map(({ id, label, description }) => ({ id, label, description })));
 
 export type SettingValue = boolean | number | string;
 export interface SettingRow {

@@ -6,6 +6,16 @@ import { transform } from './transform.mjs';
 
 export const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 
+/** Tables shared with the host, whose rows carry a label and a description (`translated` in src/lib/i18n.ts). */
+const TABLES = { 'lib/stream_presets.json': 'presets', 'lib/radeon_profiles.json': 'profiles' };
+
+/** The texts of one table; none for any other file. */
+export function tableTexts(file) {
+  if (!Object.hasOwn(TABLES, file)) return [];
+  const rows = JSON.parse(readFileSync(join(SRC, file), 'utf8'))[TABLES[file]];
+  return rows.flatMap((row) => ['label', 'description'].filter((name) => row[name]).map((name) => ({ key: row[name], file, line: 1, kind: 'script', place: `${name} of ${row.id}` })));
+}
+
 /** The component gallery is a page for developers. */
 const SKIP = /^design\//;
 
@@ -37,6 +47,12 @@ export function catalogue() {
     }
     weak.push(...result.weak);
     notes.push(...result.notes);
+  }
+  for (const file of Object.keys(TABLES)) {
+    for (const { key, ...place } of tableTexts(file)) {
+      if (!texts.has(key)) texts.set(key, []);
+      texts.get(key).push(place);
+    }
   }
   return { texts, weak, notes };
 }
