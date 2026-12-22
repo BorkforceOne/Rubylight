@@ -1107,12 +1107,150 @@ mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
         wayland = [s for s in steps if 'NIGHTJAR_CHECK_WAYLAND=1' in s.get('run', '')]
         self.assertEqual(len(wayland), 1)
         self.assertIs(wayland[0]['continue-on-error'], True)
+        self.assertLessEqual(wayland[0]['timeout-minutes'], 10)
         self.assertIn(' weston\n', wayland[0]['run'])
         self.assertIn('::warning::', wayland[0]['run'])
         # weston's dependencies must not hide a missing library from the checks that do stop a release.
         strict = next(s for s in steps if s.get('name') == 'Install, start and remove the packages')
         self.assertNotIn('weston', strict['run'])
         self.assertNotIn('continue-on-error', strict)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'runs the start check with stand-ins for the X11 and Wayland tools')
+    def test_start_check_needs_a_picture_on_wayland_itself(self):
+        real_sleep = shutil.which('sleep')
+        tools = {
+            'sleep': f'[[ $1 == 10 ]] && exec {real_sleep} 0.5; exec {real_sleep} "$1"',
+            'Xvfb': f'exec {real_sleep} 60',
+            'xwininfo': 'case "$*" in *-tree*) echo \'0x1 "Nightjar"\';; *-id*) echo "  Height: 600";; esac',
+            'xprop': 'echo \'WM_CLASS = "nightjar", "io.github.ramazankara.nightjar"\'',
+            'weston': f'cd "$XDG_RUNTIME_DIR"; {shlex.quote(sys.executable)} -c \'import socket, sys; '
+                      f'socket.socket(socket.AF_UNIX).bind(sys.argv[1])\' "$WAYLAND_DISPLAY"; exec {real_sleep} 60',
+            # On X11 it always shows a picture, and says so in its own log too.
+            'nightjar': f'''if [[ -z ${{WAYLAND_DISPLAY:-}} ]]; then
+  mkdir -p "$NIGHTJAR_CONFIG_DIR/logs"
+  echo "nightjar: launch to first frame 5 ms" | tee "$NIGHTJAR_CONFIG_DIR/logs/nightjar.log" >&2
+elif [[ -n ${{DISPLAY:-}} ]]; then echo "nightjar: launch to first frame 5 ms (X11 again)" >&2
+elif [[ $ON_WAYLAND == exits ]]; then exit 1
+elif [[ $ON_WAYLAND == picture ]]; then echo "nightjar: launch to first frame 5 ms" >&2
+fi
+exec {real_sleep} 10''',
+        }
+        script = ci.ROOT / 'client/protocol/desktop/packaging/linux/check-start.sh'
+        for on_wayland, code, said in (('picture', 0, 'started on headless Wayland'), ('hangs', 1, 'showed no picture'),
+                                       ('exits', 1, 'exited within 10 s on headless Wayland')):
+            with self.subTest(on_wayland), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                for folder in ('bin', 'run', 'config'):
+                    (root / folder).mkdir()
+                for name, body in tools.items():
+                    (root / 'bin' / name).write_text(f'#!/usr/bin/env bash\n{body}\n')
+                    (root / 'bin' / name).chmod(0o755)
+                env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
+                env.update(PATH=f'{root / "bin"}:{env["PATH"]}', XDG_RUNTIME_DIR=str(root / 'run'), ON_WAYLAND=on_wayland,
+                           NIGHTJAR_CONFIG_DIR=str(root / 'config'), NIGHTJAR_CHECK_WAYLAND='1')
+                # A file, not a pipe: a stand-in left behind would keep a pipe open.
+                with open(root / 'said', 'w+', encoding='utf-8') as output:
+                    run = subprocess.run(['bash', str(script), 'nightjar'], env=env, stdout=output,
+                                         stderr=subprocess.STDOUT, timeout=30)
+                    output.seek(0)
+                    text = output.read()
+                self.assertEqual(run.returncode, code, text)
+                self.assertIn(said, text)
+                self.assertNotIn('X11 again', text)
+
+    @unittest.skipUnless(sys.platform == 'linux' and all(map(shutil.which, ('ostree', 'gpg', 'curl'))),
+                         'builds the Flatpak feed with ostree, gpg and curl')
+    def test_flatpak_feed_keeps_its_arm_version_when_a_release_has_none(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        build = next(s['run'] for s in release['jobs']['pages-repos']['steps']
+                     if s.get('name') == 'Build the Flatpak OSTree repository and .flatpakref')
+        build = build[:build.index('python3 scripts/gen_flatpak_repo_meta.py')]  # it wants an https address
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / 'bin').mkdir()
+        (root / 'bin/sudo').write_text('#!/bin/sh\n')
+        # Stands in for the two flatpak commands: a bundle here is a text file, its commit holds that file.
+        (root / 'bin/flatpak').write_text('''#!/usr/bin/env bash
+set -e
+command=$1; shift; sign=(); rest=()
+for a in "$@"; do case $a in --gpg-*) sign+=("$a");; --*) ;; *) rest+=("$a");; esac; done
+repo=${rest[0]}
+if [ "$command" = build-import-bundle ]; then
+  arch=${rest[1]##*-}; tree=$(mktemp -d); cp "${rest[1]}" "$tree/app"
+  ostree --repo="$repo" commit "${sign[@]}" -b "app/io.github.ramazankara.nightjar/${arch%.flatpak}/stable" "$tree"
+else ostree --repo="$repo" summary -u "${sign[@]}"; fi
+''')
+        for tool in ('sudo', 'flatpak'):
+            (root / 'bin' / tool).chmod(0o755)
+        home = root / 'key'
+        home.mkdir(mode=0o700)
+        self.addCleanup(subprocess.run, ['gpgconf', '--homedir', str(home), '--kill', 'all'], capture_output=True)
+
+        def gpg(*args):
+            return subprocess.run(['gpg', '--homedir', str(home), '--batch', '--passphrase', '', *args],
+                                  capture_output=True, text=True, check=True, timeout=30).stdout
+
+        gpg('--quick-gen-key', 'feed@example.invalid', 'ed25519', 'sign')
+        key_id = re.search(r'^fpr:+([0-9A-F]+):', gpg('--with-colons', '--list-keys'), re.M)[1]
+        key = subprocess.run(['base64', '-w0'], input=gpg('--armor', '--export-secret-keys', key_id),
+                             capture_output=True, text=True, check=True).stdout
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            broken = False
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if Quiet.broken:
+                    self.send_error(403)
+                else:
+                    super().do_GET()
+
+        def feed(version, published, *arches):
+            work = root / version
+            (work / 'linux').mkdir(parents=True)
+            (work / 'temp').mkdir()
+            for arch in arches:
+                (work / f'linux/nightjar-desktop-{version}-{arch}.flatpak').write_text(f'{version} {arch}')
+            server = http.server.ThreadingHTTPServer(
+                ('127.0.0.1', 0), lambda *a: Quiet(*a, directory=str(published)))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', build], cwd=work, capture_output=True,
+                                     text=True, timeout=60, env=dict(
+                                         os.environ, PATH=f'{root / "bin"}:{os.environ["PATH"]}', VERSION=version,
+                                         RUNNER_TEMP=str(work / 'temp'), GITHUB_STEP_SUMMARY=str(work / 'summary'),
+                                         PAGES_BASE_URL=f'http://127.0.0.1:{server.server_port}',
+                                         FLATPAK_GPG_KEY_B64=key, FLATPAK_GPG_KEY_ID=key_id))
+            finally:
+                server.shutdown()
+                server.server_close()
+            apps = {}
+            for arch in ('x86_64', 'aarch64'):
+                shown = subprocess.run(['ostree', f'--repo={work}/pages-out/flatpak/repo', 'cat',
+                                        f'app/io.github.ramazankara.nightjar/{arch}/stable', '/app'],
+                                       capture_output=True, text=True)
+                apps[arch] = shown.stdout
+            return run, apps, work / 'pages-out'
+
+        empty = root / 'empty'
+        empty.mkdir()
+        run, apps, old = feed('1.0.0', empty, 'x86_64', 'aarch64')
+        self.assertEqual((run.returncode, apps), (0, dict(x86_64='1.0.0 x86_64', aarch64='1.0.0 aarch64')), run.stderr)
+        run, apps, new = feed('2.0.0', old, 'x86_64')
+        self.assertEqual((run.returncode, apps), (0, dict(x86_64='2.0.0 x86_64', aarch64='1.0.0 aarch64')), run.stderr)
+        self.assertIn('keeps the aarch64 version', run.stdout)
+        self.assertNotIn('published', (new / 'flatpak/repo/config').read_text())
+        run, apps, _ = feed('3.0.0', empty, 'x86_64')
+        self.assertEqual((run.returncode, apps['aarch64']), (0, ''), run.stderr)
+        self.assertIn('no aarch64 version to keep', run.stdout)
+        # Any other answer must not cost ARM users the app.
+        Quiet.broken = True
+        run, _, _ = feed('4.0.0', old, 'x86_64')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('answered 403', run.stdout)
 
     def test_mirror_gate_watches_nextest_and_returns_from_function(self):
         mirror = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8'))
@@ -1370,7 +1508,11 @@ mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
         tv = jobs['tvos']
         self.assertTrue(tv['continue-on-error'])
         self.assertEqual(tv['runs-on'], 'xcode-27')
-        self.assertEqual(tv['if'], jobs['ios']['if'])
+        # The required ios job gets the scarce runner first, and a skipped preflight job must not skip this one.
+        self.assertEqual(tv['needs'], ['preflight', 'ios'])
+        for part in ('!cancelled()', "needs.preflight.result == 'success'", "needs.ios.result == 'success'",
+                     "needs.preflight.outputs.promote_run == ''"):
+            self.assertIn(part, tv['if'])
         ci_tv = yaml.safe_load((ci.ROOT / 'client/.github/workflows/ios.yml').read_text(encoding='utf-8'))['jobs']['tvos']
         for key in ('TVOS_DEPLOYMENT_TARGET', 'NIGHTJAR_TVOS_TOOLCHAIN'):
             self.assertEqual(tv['env'][key], ci_tv['env'][key])
@@ -1387,6 +1529,7 @@ mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
         self.assertIn('"tvos-release"', preflight.split('optional_files = {', 1)[1].split('all_known_files =', 1)[0])
         runs = '\n'.join(s.get('run', '') for s in steps)
         self.assertIn('"tvos-release": ["tvos"]', runs)
+        self.assertEqual(runs.count('iOS/iPadOS and Apple TV .ipa with an ad-hoc signature'), 2)
         self.assertRegex(runs, r'\("tvos-release", "tvos", \[\n\s+f"nightjar-tvos-\{version\}-arm64\.ipa",\n\s+\], False\)')
         publish = next(s['run'] for s in steps if s.get('id') == 'publish')
         self.assertIn('ipa="tvos/nightjar-tvos-${VERSION}-arm64.ipa"', publish)
