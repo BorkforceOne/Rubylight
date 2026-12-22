@@ -10,6 +10,7 @@ The paths and names on this page are checked: `python tools/code_map.py check` f
 
 | Question | Command |
 | --- | --- |
+| Where is the code for this? | `python tools/code_map.py find wake a sleeping PC` names the files to start with; `--in client` searches one folder. For an exact name use `git grep` |
 | What is in this folder? | `python tools/code_map.py index rust/host/stream/src/stream` prints lines, tests and the header sentence of each file; `--dirs` sums folders |
 | What else changes when this file changes? | `python tools/code_map.py with rust/core/config/src/config.rs` |
 | Where have bugs been found? | `python tools/code_map.py hot rust/windows` lists fix commits per file |
