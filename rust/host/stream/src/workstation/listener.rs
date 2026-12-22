@@ -947,10 +947,19 @@ impl<'a> VideoAuthGate<'a> {
     }
 }
 
+/// Input that waits until its window's feed is back from a video worker.
+enum DeferredInput {
+    Record(Route, Vec<u8>),
+    /// Nightjar stopped input. Always the last entry, nothing is read after it.
+    Stop(Route),
+}
+
 /// Whether later control records have to wait until queued input or a new input
 /// binding is dealt with.
-fn input_waits(pending_bind: bool, deferred: usize) -> bool {
-    pending_bind || deferred >= MAX_DEFERRED_INPUT
+fn input_waits(pending_bind: bool, queued: &VecDeque<DeferredInput>) -> bool {
+    pending_bind
+        || queued.len() >= MAX_DEFERRED_INPUT
+        || matches!(queued.back(), Some(DeferredInput::Stop(_)))
 }
 
 fn should_clear_deferred_input(input_window: Option<(u64, u64)>, retired_key: (u64, u64)) -> bool {
@@ -1741,7 +1750,7 @@ fn serve_loop_inner<
     let mut live_keys = Vec::<(u64, u64)>::new();
     let mut video_scratch = PacketScratch::default();
     let mut viewer_budget = ViewerBudget::new(Instant::now());
-    let mut deferred_input: VecDeque<(Route, Vec<u8>)> = VecDeque::new();
+    let mut deferred_input: VecDeque<DeferredInput> = VecDeque::new();
     let mut pending_input_bind = false;
     let mut transfer = None;
     let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
@@ -1809,10 +1818,18 @@ fn serve_loop_inner<
                 while deferred_input.front().is_some()
                     && live_ref.input_target_ready(member, &targets)
                 {
-                    let Some((route, record)) = deferred_input.pop_front() else {
+                    let Some(input) = deferred_input.pop_front() else {
                         break;
                     };
-                    match live_ref.deliver_deferred_input(member, &mut targets, &route, &record) {
+                    let delivered = match input {
+                        DeferredInput::Record(route, record) => {
+                            live_ref.deliver_deferred_input(member, &mut targets, &route, &record)
+                        }
+                        DeferredInput::Stop(route) => live_ref
+                            .finish_deferred_input_stop(member, &route)
+                            .map(|()| Some(Event::Stopped(route))),
+                    };
+                    match delivered {
                         Ok(Some(Event::Stopped(stopped)))
                             if stopped.service() == Service::Input =>
                         {
@@ -1833,7 +1850,7 @@ fn serve_loop_inner<
                         }
                     }
                 }
-                if input_waits(pending_input_bind, deferred_input.len()) {
+                if input_waits(pending_input_bind, &deferred_input) {
                     // Whatever comes next has to wait for the input before it. The
                     // checks that normally come before a read still have to run.
                     if let Err(error) = live_ref.check_channels(member) {
@@ -1859,10 +1876,25 @@ fn serve_loop_inner<
                 let event = match poll {
                     None => None,
                     Some(ChannelPoll::DeferredInput { route, record }) => {
-                        deferred_input.push_back((route, record));
+                        deferred_input.push_back(DeferredInput::Record(route, record));
                         drained = true;
                         first = false;
                         engine.activity(&m);
+                        continue;
+                    }
+                    Some(ChannelPoll::DeferredInputStop(route)) => {
+                        drained = true;
+                        first = false;
+                        engine.activity(&m);
+                        if !deferred_input.is_empty() {
+                            // The last keys before a window switch still belong to it.
+                            deferred_input.push_back(DeferredInput::Stop(route));
+                        } else if let Err(error) =
+                            live_ref.finish_deferred_input_stop(member, &route)
+                        {
+                            let _ = keys.stop(member.transport(), CancelReason::IsolationLost);
+                            return Err(error);
+                        }
                         continue;
                     }
                     Some(ChannelPoll::DeferredInputBind) => {
@@ -2312,7 +2344,7 @@ fn serve_loop_inner<
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
         // Never wait for a worker here: one that sets up an encoder takes seconds, and
         // sound, clipboard and a local stop have to go on.
-        let collect_all = input_waits(pending_input_bind, deferred_input.len());
+        let collect_all = input_waits(pending_input_bind, &deferred_input);
         let mut video_work = false;
         let len = workers.len().min(senders.len());
         let mut tick = WorkerTickBatch::collect(

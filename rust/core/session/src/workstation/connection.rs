@@ -22,14 +22,22 @@ pub use rubylight_wire::work_bind::{Error, Route, Service, transport::Event};
 /// be advancing asynchronously off the control loop.
 pub enum ChannelPoll {
     Event(Event),
-    DeferredInput { route: Route, record: Vec<u8> },
+    DeferredInput {
+        route: Route,
+        record: Vec<u8>,
+    },
     DeferredInputBind,
+    /// Nightjar stopped input while its window's feed is away. The caller must
+    /// deliver the input it still has queued for the window, then call
+    /// [`Coordinator::finish_deferred_input_stop`]. Read nothing in between.
+    DeferredInputStop(Route),
 }
 
 enum InnerPoll<R> {
     Event(ChannelEvent<R>),
     DeferredInput { route: R, record: Vec<u8> },
     DeferredInputBind,
+    DeferredInputStop(R),
 }
 
 impl From<InnerPoll<Route>> for ChannelPoll {
@@ -38,6 +46,7 @@ impl From<InnerPoll<Route>> for ChannelPoll {
             InnerPoll::Event(event) => Self::Event(event.into()),
             InnerPoll::DeferredInput { route, record } => Self::DeferredInput { route, record },
             InnerPoll::DeferredInputBind => Self::DeferredInputBind,
+            InnerPoll::DeferredInputStop(route) => Self::DeferredInputStop(route),
         }
     }
 }
@@ -256,6 +265,18 @@ impl<R: ChannelRoute, T: ChannelTransport<R>> ChannelMember<R, T> {
             .map(|(_, link)| *link)
             .ok_or(Error::Stale)
     }
+
+    /// The window with input is still live, but a video worker has its feed.
+    fn input_feed_away<S: WindowSource<Encoded = AccessUnit>>(
+        &self,
+        targets: &[(&mut Sender, &mut Feed<S>)],
+        live_keys: Option<&[(u64, u64)]>,
+    ) -> bool {
+        self.input_window.is_some_and(|key| {
+            live_keys.is_some_and(|keys| keys.contains(&key))
+                && !targets.iter().any(|(sender, _)| sender.window_key() == key)
+        })
+    }
 }
 
 /// The video and file adapters may borrow the transport for their own
@@ -401,7 +422,13 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         route: &R,
     ) -> Result<(), Error> {
         self.retire_channel(member, route)?;
-        let result = member.socket.stop(route);
+        // Nightjar may have stopped it already, with that stop still waiting for the
+        // input before it. There is nothing left to tell Nightjar then.
+        let result = if member.socket.route(route.service()) == Some(route) {
+            member.socket.stop(route)
+        } else {
+            Ok(())
+        };
         self.checked_io(member, result)
     }
 
@@ -741,6 +768,28 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
             .map(Into::into))
     }
 
+    /// Release and retire input that Nightjar stopped, once everything it sent
+    /// before the stop is delivered. The host may have retired it in the meantime.
+    pub fn finish_deferred_input_stop(
+        &mut self,
+        member: &mut Member,
+        route: &Route,
+    ) -> Result<(), Error> {
+        self.finish_deferred_input_stop_inner(&mut member.inner, route)
+    }
+
+    fn finish_deferred_input_stop_inner<R: ChannelRoute, T: ChannelTransport<R>>(
+        &mut self,
+        member: &mut ChannelMember<R, T>,
+        route: &R,
+    ) -> Result<(), Error> {
+        self.check_member(member)?;
+        if member.link(route).is_err() {
+            return Ok(());
+        }
+        self.retire_channel(member, route)
+    }
+
     fn serve_channels_windows_inner<
         R: ChannelRoute,
         T: ChannelTransport<R>,
@@ -755,7 +804,13 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         Ok(
             match self.serve_channels_windows_poll(member, targets, None, destination, wait)? {
                 Some(InnerPoll::Event(event)) => Some(event),
-                Some(InnerPoll::DeferredInput { .. } | InnerPoll::DeferredInputBind) | None => None,
+                // Only a poll with `live_keys` defers anything.
+                Some(
+                    InnerPoll::DeferredInput { .. }
+                    | InnerPoll::DeferredInputBind
+                    | InnerPoll::DeferredInputStop(_),
+                )
+                | None => None,
             },
         )
     }
@@ -805,6 +860,12 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
             ChannelDelivery::Binding(service, _) => {
                 self.bind_channel_inner(member, service, targets)?
             }
+            ChannelDelivery::Stopped(route)
+                if route.service() == Service::Input
+                    && member.input_feed_away(targets, live_keys) =>
+            {
+                return Ok(Some(InnerPoll::DeferredInputStop(route)));
+            }
             ChannelDelivery::Stopped(route) => {
                 self.retire_channel(member, &route)?;
                 ChannelEvent::Stopped(route)
@@ -836,14 +897,7 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
                     }
                 }
                 Link::Input(link) => {
-                    let target_ready = member.input_window.is_some_and(|key| {
-                        targets.iter().any(|(sender, _)| sender.window_key() == key)
-                    });
-                    if !target_ready
-                        && member
-                            .input_window
-                            .is_some_and(|key| live_keys.is_some_and(|keys| keys.contains(&key)))
-                    {
+                    if member.input_feed_away(targets, live_keys) {
                         return Ok(Some(InnerPoll::DeferredInput { route, record }));
                     }
                     let Some(event) =
@@ -1815,6 +1869,115 @@ mod tests {
         assert!(matches!(recv_b, ChannelEvent::Received(r) if r == route_b));
         assert_eq!(rig.state_a.lock().unwrap().delivered.len(), a_count_before);
         assert_eq!(rig.state_b.lock().unwrap().delivered.len(), 1);
+    }
+
+    /// Bind input to window A, then read a key press, its release and Nightjar's stop
+    /// while a video worker has A's feed. Returns the route and the queued records.
+    fn stop_behind_queued_keys(rig: &mut TwoWindowRig) -> (MockRoute, Vec<Vec<u8>>) {
+        let req = bind_req(&rig.sender_a, 0x36);
+        let (route, mut client) = bind_window(rig, req);
+        for down in [true, false] {
+            let key = InputEvent::Key { code: 0x04, down };
+            let packet = client.seal(1, key).unwrap();
+            rig.member.socket.push_input_packet(packet);
+        }
+        rig.member.socket.push_stop(route.clone());
+
+        let live = [rig.sender_a.window_key(), rig.sender_b.window_key()];
+        let mut queued = Vec::new();
+        for _ in 0..3 {
+            let poll = rig
+                .host
+                .serve_channels_windows_poll(
+                    &mut rig.member,
+                    &mut [(&mut rig.sender_b, &mut rig.feed_b)],
+                    Some(&live),
+                    None,
+                    false,
+                )
+                .unwrap();
+            match poll {
+                Some(InnerPoll::DeferredInput { record, .. }) => queued.push(record),
+                Some(InnerPoll::DeferredInputStop(stopped)) => {
+                    assert_eq!(stopped, route);
+                    assert_eq!(queued.len(), 2);
+                    return (route, queued);
+                }
+                _ => panic!("input was not put off"),
+            }
+        }
+        panic!("the stop was not put off");
+    }
+
+    #[test]
+    fn keys_sent_before_a_stop_reach_their_window_before_it_is_released() {
+        let mut rig = setup_two_windows(false);
+        let (route, queued) = stop_behind_queued_keys(&mut rig);
+        assert_eq!(rig.state_a.lock().unwrap().closes, 0);
+
+        // The feed is back.
+        for record in queued {
+            let Link::Input(link) = rig.member.link(&route).unwrap() else {
+                panic!("not an input route");
+            };
+            let delivered = rig
+                .host
+                .deliver_input_inner(
+                    &mut rig.member,
+                    &mut [(&mut rig.sender_a, &mut rig.feed_a)],
+                    route.clone(),
+                    link,
+                    &record,
+                )
+                .unwrap();
+            assert!(matches!(delivered, Some(ChannelEvent::Received(_))));
+        }
+        rig.host
+            .finish_deferred_input_stop_inner(&mut rig.member, &route)
+            .unwrap();
+        {
+            let window = rig.state_a.lock().unwrap();
+            assert_eq!(window.delivered.len(), 2);
+            assert_eq!(window.closes, 1);
+        }
+        assert!(rig.state_b.lock().unwrap().delivered.is_empty());
+        assert!(rig.member.socket.sent_stops.is_empty());
+
+        let req = bind_req(&rig.sender_b, 0x37);
+        bind_window(&mut rig, req);
+        assert_eq!(rig.member.input_window, Some(rig.sender_b.window_key()));
+    }
+
+    #[test]
+    fn a_window_lost_while_its_stop_waits_ends_input_but_not_the_connection() {
+        let mut rig = setup_two_windows(false);
+        let (route, queued) = stop_behind_queued_keys(&mut rig);
+
+        // The feed failed instead of coming back, so only the other window is left.
+        let left = [rig.sender_b.window_key()];
+        let poll = rig
+            .host
+            .serve_channels_windows_poll(
+                &mut rig.member,
+                &mut [(&mut rig.sender_b, &mut rig.feed_b)],
+                Some(&left),
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(poll.is_none());
+        assert_eq!(rig.member.input_window, None);
+        assert_eq!(rig.state_a.lock().unwrap().closes, 1);
+        assert!(rig.member.link(&route).is_err(), "nothing can be delivered");
+        assert_eq!(queued.len(), 2);
+
+        rig.host
+            .finish_deferred_input_stop_inner(&mut rig.member, &route)
+            .unwrap();
+        assert_eq!(rig.state_a.lock().unwrap().closes, 1);
+        assert!(rig.state_a.lock().unwrap().delivered.is_empty());
+        assert_eq!(rig.member.socket.connection_id().strong_count(), 1);
+        assert_eq!(rig.host.phase(), CoordinatorPhase::Active);
     }
 
     #[test]

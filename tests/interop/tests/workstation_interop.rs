@@ -2277,6 +2277,86 @@ async fn a_slow_encoder_of_another_window_does_not_hold_up_the_connection() -> R
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keys_typed_right_before_a_window_switch_still_arrive() -> Result<()> {
+    use host::presentation::feed::input::Event as Delivered;
+    let work = Work::new().await?;
+    let mut windows = TwoWindows::subscribed(&work).await?;
+    let [first, second] = windows.keys;
+    windows.live.request_clipboard();
+    until("clipboard bound", Duration::from_secs(10), || {
+        matches!(windows.event(), Some(Event::Bound(route)) if route.service() == Service::Clipboard)
+    })
+    .await;
+    windows.live.windows.focus_surface(second).unwrap();
+    windows
+        .live
+        .channels
+        .begin_input(&mut windows.live.windows, second)
+        .unwrap();
+    let mut input = None;
+    until("input bound", Duration::from_secs(10), || {
+        if let Some(Event::Bound(route)) = windows.event() {
+            input = Some(route);
+        }
+        input.is_some()
+    })
+    .await;
+    let input = input.unwrap();
+
+    // Hold the window's encoder, so the host has to queue what is typed.
+    let (started, encoding) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    *work.child.pause_second_encode.lock().unwrap() = Some(WorkerPause { started, resume });
+    encoding
+        .recv_timeout(Duration::from_secs(5))
+        .expect("second window started encoding");
+    let live = &mut windows.live;
+    for down in [true, false] {
+        let key = live.windows.queue_key(0x04, down).unwrap();
+        live.channels
+            .dispatch(&mut live.windows, &input, key)
+            .unwrap();
+    }
+    live.channels.stop(&mut live.windows, &input).unwrap();
+    live.windows.focus_surface(first).unwrap();
+    live.channels.begin_input(&mut live.windows, first).unwrap();
+
+    // Every look at the clipboard comes after a read of the connection.
+    let polls = &work.child.clipboard_polls;
+    let read = polls.load(Ordering::SeqCst) + 5;
+    until("the host read it all", Duration::from_secs(3), || {
+        assert!(windows.event().is_none(), "the switch waits for the keys");
+        polls.load(Ordering::SeqCst) >= read
+    })
+    .await;
+    assert!(work.child.delivered_input.lock().unwrap().is_empty());
+
+    release.send(()).unwrap();
+    until("input switched", Duration::from_secs(5), || {
+        matches!(windows.event(), Some(Event::Bound(route)) if route.service() == Service::Input)
+    })
+    .await;
+    let delivered = work.child.delivered_input.lock().unwrap();
+    assert!(
+        matches!(
+            delivered[..],
+            [
+                Delivered::Key {
+                    code: 4,
+                    down: true
+                },
+                Delivered::Key {
+                    code: 4,
+                    down: false
+                },
+            ]
+        ),
+        "{delivered:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_file_request_leaves_the_session_usable() -> Result<()> {
     use nightjar_core::work_files::{self, Direction, File, Pending};
     let work = Work::new().await?;
