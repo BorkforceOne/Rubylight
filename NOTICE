@@ -832,11 +832,11 @@ time unit and how a frame is written are facts documented by these projects:
   packages/y700-g9/VALIDATION-20261029.md, GPL-3.0-or-later), Copyright (C) 2026 GEEKiDoS and
   h0cheung: the six-byte command of the Legion G9 2026, its 250 ms and the renewal every 100 ms.
 - Consolize (https://github.com/andradereyes/Consolize, commit 70a7cf8, Gcm.kt, GPL-3.0) by Diego
-  Andrade Reyes: the nine-byte command Lenovo's app sends to the Legion G9 2025.
+  Andrade Reyes: the nine-byte command Lenovo's app sends to the Legion G9 2025, strengths 0 to 255.
 - g8-lab (https://github.com/s1mptom/g8-lab, commit 5906146, app/src/lab/rumble/Gcm.java, MIT),
   Copyright (c) 2026 s1mptom: the nine-byte command and its time unit on the G8+ MFi.
 - padsquire (https://github.com/Magniswerfer/padsquire, commit b705cf2, src/padsquire/gcm.py,
   AGPL-3.0-or-later, and PROTOCOL.md, CC BY-SA 4.0) by Magniswerfer: the nine-byte command on the
-  Nova 2 Lite, and that command 04 vibrates at once.
+  Nova 2 Lite, strengths 0 to 100, and that command 04 vibrates at once.
 - G9 Control documentation by JRobertoMA (https://github.com/JRobertoMA/g9-control-center, commit
   f280a2e, docs/, CC BY-SA 4.0): frames are written without a report ID or padding.
