@@ -907,3 +907,37 @@ fn the_launcher_sync_comes_back_soon_while_covers_wait() {
     last.covers_waiting = true;
     assert!(!last.due("all", after(59)) && last.due("all", after(60)));
 }
+
+#[test]
+fn a_server_that_wants_fewer_requests_costs_no_game_its_next_try() {
+    let f = Fixture::new();
+    let covers = f.host.directory.join("covers");
+    let url = "https://busy-epic.invalid/tall.jpg";
+    let budget = crate::steam::CoverBudget::new(32, Duration::from_secs(60));
+    let asked = std::cell::Cell::new(0);
+    let answer = |uuid: &str, url: &str, status: u16| {
+        let cover = downloaded_cover(&covers, uuid, url, &budget, |url| {
+            asked.set(asked.get() + 1);
+            crate::steam::note_store(url, Some(status), None);
+            bail!("status {status}")
+        });
+        assert_eq!(cover, None);
+        covers
+            .join(format!("launcher_{uuid}.download.failed"))
+            .exists()
+    };
+    // A picture that is missing makes its game wait, also when it is the one that brings the
+    // pause, so that it does not come first after every pause.
+    assert!(answer("missing", url, 404));
+    let failing = "https://failing-epic.invalid/tall.jpg";
+    for uuid in ["one", "two", "three"] {
+        assert!(answer(uuid, failing, 503), "{uuid}");
+    }
+    assert!(!answer("four", failing, 503), "not asked in the pause");
+    assert_eq!(asked.get(), 4);
+    // "Too many requests" is no answer about the picture: 3,000 games ask once in all.
+    for game in 0..3_000 {
+        assert!(!answer(&format!("game-{game}"), url, 429));
+    }
+    assert_eq!(asked.get(), 5);
+}

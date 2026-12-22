@@ -126,7 +126,7 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
     let selected = steam::select(games, settings, now());
     // Covers are prepared up to the pass's download cap and deadline; the rest get
     // none this pass and are retried on the next (see [`CoverBudget`]).
-    let budget = CoverBudget::new(COVER_DOWNLOADS_PER_PASS, COVER_PASS_BUDGET);
+    let budget = CoverBudget::pass(h, COVER_DOWNLOADS_PER_PASS);
     let covers: HashMap<u32, PathBuf> = selected
         .iter()
         .filter_map(|game| {
@@ -233,6 +233,8 @@ pub(crate) struct CoverBudget {
     left: Cell<bool>,
     /// A cover was made in this pass.
     made: Cell<bool>,
+    /// The host the pass runs for: a stream that starts ends the pass.
+    host: Option<Shared>,
 }
 /// Downloads one cover pass may make.
 pub(crate) const COVER_DOWNLOADS_PER_PASS: usize = 32;
@@ -249,15 +251,25 @@ impl CoverBudget {
             deadline: Instant::now() + within,
             left: Cell::new(false),
             made: Cell::new(false),
+            host: None,
+        }
+    }
+    /// A sync's pass on `h`.
+    pub(crate) fn pass(h: &Shared, downloads: usize) -> Self {
+        Self {
+            host: Some(h.clone()),
+            ..Self::new(downloads, COVER_PASS_BUDGET)
         }
     }
     /// One on-demand cover (the games endpoint): its two store-portrait tries.
-    fn single() -> Self {
-        Self::new(2, Duration::from_secs(30))
+    fn single(h: &Shared) -> Self {
+        Self::pass(h, 2)
     }
-    /// Whether the pass's time is over, which leaves the cover asked for to the next one.
+    /// Whether the pass is over, by its time or because a stream runs, which leaves the cover
+    /// asked for to the next one.
     pub(crate) fn expired(&self) -> bool {
-        let expired = Instant::now() >= self.deadline;
+        let streaming = || self.host.as_ref().is_some_and(crate::updater::streaming);
+        let expired = Instant::now() >= self.deadline || streaming();
         self.left.set(self.left.get() || expired);
         expired
     }
@@ -269,6 +281,14 @@ impl CoverBudget {
         }
         self.downloads.set(self.downloads.get() - 1);
         true
+    }
+    /// [`Self::allow_download`] from the server of `url`, unless its downloads are paused.
+    pub(crate) fn allow_download_from(&self, url: &str) -> bool {
+        if store_paused(url) {
+            self.left.set(true);
+            return false;
+        }
+        self.allow_download()
     }
     /// Notes a cover made in this pass.
     pub(crate) fn note_made(&self) {
@@ -472,17 +492,96 @@ static ARTWORK_CLIENT: std::sync::LazyLock<Result<reqwest::Client, String>> =
             .build()
             .map_err(|error| error.to_string())
     });
+/// Failures in a row after which an image server is left alone for a while.
+const STORE_FAILURES: u32 = 3;
+/// When an image server may be asked again.
+#[derive(Default)]
+struct StorePace {
+    /// Failures in a row: no answer, a 403 or a server error. A missing cover is an answer.
+    failed: u32,
+    /// The last pause, doubled by the next one.
+    wait: Duration,
+    paused_until: Option<Instant>,
+    /// The server itself asked for the pause.
+    asked: bool,
+}
+impl StorePace {
+    fn paused(&self, now: Instant) -> bool {
+        self.paused_until.is_some_and(|until| now < until)
+    }
+    /// Notes a request's answer, `None` for none. A 429 pauses the downloads for as long as it
+    /// asks; repeated failures for a minute, doubling up to an hour.
+    fn note(&mut self, status: Option<u16>, retry_after: Option<&str>, now: Instant) {
+        match status {
+            Some(429) => self.failed = STORE_FAILURES,
+            None | Some(403 | 500..=599) => self.failed = self.failed.saturating_add(1),
+            Some(_) => {
+                *self = Self::default();
+                return;
+            }
+        }
+        self.asked = status == Some(429);
+        if self.failed >= STORE_FAILURES {
+            self.wait = butterpollo_session::steamgriddb::backoff(retry_after, self.wait);
+            self.paused_until = now.checked_add(self.wait);
+        }
+    }
+}
+/// The image servers' paces, by the server's name.
+static STORES: LazyLock<Mutex<HashMap<String, StorePace>>> = LazyLock::new(Default::default);
+fn with_store<T>(url: &str, ask: impl FnOnce(&mut StorePace) -> T) -> T {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let server = rest.split('/').next().unwrap_or_default();
+    let mut stores = STORES.lock().unwrap_or_else(PoisonError::into_inner);
+    ask(stores.entry(server.to_ascii_lowercase()).or_default())
+}
+/// Whether the server of `url` is left alone now: it asked for fewer requests or kept failing.
+pub(crate) fn store_paused(url: &str) -> bool {
+    with_store(url, |store| store.paused(Instant::now()))
+}
+/// Whether the last download failed only because the server of `url` wants fewer requests, which
+/// says nothing about the picture. Any other failure also makes its own game wait, so that a
+/// picture that always fails does not come first again after every pause.
+pub(crate) fn store_asked_to_wait(url: &str) -> bool {
+    with_store(url, |store| store.asked && store.paused(Instant::now()))
+}
+pub(crate) fn note_store(url: &str, status: Option<u16>, retry_after: Option<&str>) {
+    let paused = with_store(url, |store| {
+        let now = Instant::now();
+        store.note(status, retry_after, now);
+        store.paused(now).then_some(store.wait)
+    });
+    if let Some(wait) = paused {
+        tracing::info!(
+            status,
+            wait_seconds = wait.as_secs(),
+            "an image server wants fewer requests or keeps failing; its covers wait"
+        );
+    }
+}
 /// One artwork download of at most 16 MiB, from a blocking thread of the host's runtime (the
 /// syncs run on one), with the shared client: no redirects, three seconds to connect and ten
 /// in all.
 pub(crate) fn download_artwork(url: &str) -> Result<Vec<u8>> {
+    if store_paused(url) {
+        bail!("the image server is left alone for now");
+    }
     let client = ARTWORK_CLIENT
         .as_ref()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     let runtime = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow::anyhow!("artwork downloads need the host's runtime"))?;
     runtime.block_on(async {
-        let mut response = client.get(url).send().await?.error_for_status()?;
+        let sent = client.get(url).send().await;
+        let answer = sent.as_ref().ok();
+        note_store(
+            url,
+            answer.map(|response| response.status().as_u16()),
+            answer
+                .and_then(|response| response.headers().get(reqwest::header::RETRY_AFTER))
+                .and_then(|value| value.to_str().ok()),
+        );
+        let mut response = sent?.error_for_status()?;
         if response.content_length().is_some_and(|n| n > 16 << 20) {
             bail!("The artwork is too large");
         }
@@ -553,14 +652,15 @@ fn store_portrait_with(
     }
     // This pass's download budget spent: no try, and no failure marker for a
     // download never made; the next pass retries it.
-    if !budget.allow_download() {
+    let url = steam::store_portrait_url(appid);
+    if !budget.allow_download_from(&url) {
         return None;
     }
     let download = download_artwork;
     let hashed = local.and_then(|path| steam::hashed_store_portrait_url(appid, path));
-    let bytes = download(&steam::store_portrait_url(appid)).or_else(|error| match &hashed {
-        Some(url) => download(url),
-        None => Err(error),
+    let bytes = download(&url).or_else(|error| match &hashed {
+        Some(url) if !store_paused(url) => download(url),
+        _ => Err(error),
     });
     let result = bytes.and_then(|bytes| {
         std::fs::create_dir_all(folder)?;
@@ -579,6 +679,9 @@ fn store_portrait_with(
         }
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), appid, "Steam store artwork unavailable");
+            if store_asked_to_wait(&url) {
+                return None;
+            }
             let _ = std::fs::create_dir_all(folder);
             // Only an answer counts towards the longer waits: a PC that was offline asks
             // again in ten minutes, as before.
@@ -800,7 +903,7 @@ pub fn games(h: &Shared, appid: Option<u32>) -> Result<Value> {
         .iter()
         .filter(|g| appid.is_none_or(|id| id == g.appid))
         .map(|game| {
-            let cover = appid.and_then(|_| cover(h, game, &CoverBudget::single()));
+            let cover = appid.and_then(|_| cover(h, game, &CoverBudget::single(h)));
             let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
             let importable = (!game.shortcut || settings.include_shortcuts)
                 && steam::importable(game, settings.include_tools);

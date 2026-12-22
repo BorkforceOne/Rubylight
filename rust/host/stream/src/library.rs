@@ -733,7 +733,7 @@ fn downloaded_cover(
     }
     // This pass's download budget spent: no try and no failure marker; the next
     // pass retries it (see `crate::steam::CoverBudget`).
-    if !budget.allow_download() {
+    if !budget.allow_download_from(url) {
         return None;
     }
     let saved = download(url).and_then(|bytes| {
@@ -745,6 +745,9 @@ fn downloaded_cover(
         Ok(()) => Some(file),
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), url, "Launcher box art unavailable");
+            if crate::steam::store_asked_to_wait(url) {
+                return None;
+            }
             let _ = std::fs::create_dir_all(folder);
             let _ = std::fs::write(&failed, failures.saturating_add(1).to_string());
             None
@@ -936,10 +939,7 @@ fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<bool> {
     // `crate::steam::CoverBudget`): a cover deferred here is prepared on the next
     // pass, its raw launcher file dropped so only a converted cover reaches the
     // library.
-    let budget = crate::steam::CoverBudget::new(
-        crate::steam::COVER_DOWNLOADS_PER_PASS,
-        crate::steam::COVER_PASS_BUDGET,
-    );
+    let budget = crate::steam::CoverBudget::pass(h, crate::steam::COVER_DOWNLOADS_PER_PASS);
     for game in games {
         if budget.expired() {
             game.cover = None;
@@ -1355,10 +1355,7 @@ pub(crate) fn import_games(
         .iter()
         .map(|entry| (entry.source, entry.id.clone()))
         .collect();
-    let budget = crate::steam::CoverBudget::new(
-        crate::steam::COVER_DOWNLOADS_PER_PASS,
-        crate::steam::COVER_PASS_BUDGET,
-    );
+    let budget = crate::steam::CoverBudget::pass(h, crate::steam::COVER_DOWNLOADS_PER_PASS);
     for game in &mut games {
         if index.matches(&existing, game) {
             continue;

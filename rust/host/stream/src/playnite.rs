@@ -349,8 +349,7 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         .map(|v| v.to_lowercase())
         .collect();
     // What the pass does not convert waits for the next one.
-    let budget =
-        crate::steam::CoverBudget::new(CONVERSIONS_PER_PASS, crate::steam::COVER_PASS_BUDGET);
+    let budget = crate::steam::CoverBudget::pass(h, CONVERSIONS_PER_PASS);
     let artwork: Artwork = games
         .iter()
         .filter_map(|game| {

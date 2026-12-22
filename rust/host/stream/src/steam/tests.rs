@@ -319,6 +319,52 @@ fn covers_of_a_big_library_follow_each_other_until_none_waits() {
 }
 
 #[test]
+fn an_image_server_that_wants_fewer_requests_or_keeps_failing_is_left_alone() {
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let mut store = StorePace::default();
+    // Missing covers are answers, however many there are.
+    (0..100).for_each(|_| store.note(Some(404), None, start));
+    assert!(!store.paused(start));
+    // Three failures in a row pause it for a minute, the next one for two.
+    store.note(None, None, start);
+    store.note(Some(503), None, start);
+    assert!(!store.paused(start));
+    store.note(Some(403), None, start);
+    assert!(store.paused(after(59)) && !store.paused(after(60)));
+    store.note(None, None, after(60));
+    assert!(store.paused(after(179)) && !store.paused(after(180)));
+    // One good answer ends it.
+    store.note(Some(200), None, after(180));
+    store.note(None, None, after(180));
+    assert!(!store.paused(after(180)));
+    // Too many requests: at once, for as long as it says.
+    store.note(Some(429), Some("300"), after(200));
+    assert!(store.paused(after(499)) && !store.paused(after(500)));
+
+    // A paused server takes no download of the pass, and leaves the others alone.
+    let url = "https://paused.invalid/a.jpg";
+    note_store(url, Some(429), None);
+    let budget = CoverBudget::new(2, COVER_PASS_BUDGET);
+    assert!(!budget.allow_download_from(url));
+    assert!(download_artwork(url).is_err());
+    assert!(budget.allow_download_from("https://fine.invalid/a.jpg"));
+    assert!(budget.allow_download_from("https://fine.invalid/b.jpg"));
+}
+
+#[test]
+fn a_stream_that_starts_ends_the_cover_pass() {
+    let f = Fixture::new();
+    let budget = CoverBudget::pass(&f.host, 8);
+    assert!(budget.allow_download());
+    let _stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    assert!(budget.expired() && !budget.allow_download());
+}
+
+#[test]
 fn a_library_folder_that_appears_later_moves_the_fingerprint_with_the_vdf_unchanged() {
     let f = Fixture::new();
     let apps = f.host.directory.join("steamapps");

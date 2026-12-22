@@ -550,7 +550,8 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
         if waiting(&folder, &app.uuid, app.fingerprint()) {
             continue;
         }
-        if asked >= PER_PASS {
+        // A stream that started meanwhile has the network to itself.
+        if asked >= PER_PASS || crate::updater::streaming(h) {
             more = true;
             continue;
         }
