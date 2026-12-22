@@ -20,6 +20,12 @@
 //!   (fast up, slow down), so a link whose delay always wobbles does not read as congested.
 //!   Overuse needs [`OVERUSE_TIME_MS`] of it on two samples in a row with a slope that is not
 //!   falling.
+//! - **Standing queue**: rising delay alone cuts nothing. Wi-Fi stops for some tens of
+//!   milliseconds now and then (a scan, another station's burst) and then empties its queue far
+//!   faster than the stream fills it; the delay rises as on a full link, but a frame or two
+//!   later packets wait for nothing again. A cut needs every packet of the last
+//!   [`QUEUE_WINDOW_US`] to have waited [`STANDING_QUEUE_US`], within [`OVERUSE_PENDING_US`] of
+//!   the overuse.
 //! - **AIMD rate**: overuse cuts the rate to [`DECREASE_FACTOR`] of what the client received,
 //!   at most once a round trip; normal use raises it, multiplicatively far below the link's
 //!   last known capacity, additively near it; underuse holds it.
@@ -31,12 +37,21 @@
 //!
 //! The rate starts at the requested one, so a link that carries the stream never sees it change.
 //!
+//! **Slower sources.** The encoder budgets each frame at the stream's rate, so a 60 fps game on
+//! a 120 fps stream sends half its bitrate and can never send more. While its frames are full
+//! ([`Congestion::tick`]'s `busy`) the rates are read against the share of the target it sends
+//! ([`Congestion::sent_share`]): a cut lands where the link carries what it sends, and the rate
+//! grows back to the request.
+//!
 //! **Pacing.** A group the sender put out faster than it arrived ([`BOTTLENECK_RATIO`]) shows
-//! the bottleneck's rate. Once [`PACE_SAMPLES`] such groups came within [`PACE_WINDOW_US`], the
-//! controller paces the video at [`PACE_FRACTION`] of their smoothed rate, never below
-//! [`PACE_HEADROOM`] times the target, so bursts queue on the host rather than in the access
-//! point. A group sent at about that pace that arrives as fast keeps the estimate; one sent well
-//! above it that arrives as fast raises it. Without such evidence it leaves pacing alone.
+//! the bottleneck's rate. Once [`PACE_SAMPLES`] such groups came within [`PACE_WINDOW_US`] and
+//! this controller holds the rate below the request, it paces the video at [`PACE_FRACTION`] of
+//! their smoothed rate, never below [`PACE_HEADROOM`] times the target, so bursts queue on the
+//! host rather than in the access point. A group sent at about that pace that arrives as fast
+//! keeps the estimate; one sent well above it that arrives as fast raises it. At the full rate
+//! it leaves pacing alone: Wi-Fi delivers a few groups in a hundred slowly on a link that
+//! carries the stream with ease, and pacing at their rate only made every frame late (a Retroid
+//! beside a 190 Mbps download: 11 ms to send a frame instead of 4.4).
 //!
 //! **Measurement.** It keeps the queueing delay each received packet saw (its one-way delay
 //! over the lowest of the last [`BASE_DELAY_WINDOW_US`]; the clocks need not agree, only tick
@@ -80,11 +95,21 @@ const NEAR_CAPACITY: f64 = 0.9;
 /// The rate grows only while the client receives at least this share of it, plus 10 kbps:
 /// a static picture sends little, and a rate far above what is sent proves nothing.
 const APP_LIMITED: f64 = 1.5;
+/// [`Congestion::sent_share`] never goes below this: a source slower than an eighth of the
+/// stream's rate is not worth a rate eight times what it sends.
+const MIN_SENT_SHARE: f64 = 0.125;
 /// The window the received rate is measured over.
 pub const ACKED_WINDOW_US: u64 = 500_000;
-/// Every packet of that window waited at least this long in a queue: the queue stands, and
-/// the link is the limit even for a stream that sends far below its rate.
+/// Every packet of a window waited at least this long in a queue: the queue stands, and the
+/// link is the limit. For a stream that sends far below its rate the window is
+/// [`ACKED_WINDOW_US`], otherwise [`QUEUE_WINDOW_US`].
 pub const STANDING_QUEUE_US: u64 = 10_000;
+/// The window a queue has to stand through before overuse cuts. Longer than a Wi-Fi stall of
+/// 100 ms and the frame or two its backlog takes to drain.
+pub const QUEUE_WINDOW_US: u64 = 200_000;
+/// Overuse waits this long for the queue to stand. A buffer that filled within the window has
+/// no rising delay left by then.
+pub const OVERUSE_PENDING_US: u64 = 400_000;
 /// Loss above this share cuts the rate, unless FEC carries more (see [`FEC_ABSORBS`]).
 pub const LOSS_HIGH: f64 = 0.10;
 /// Loss below this lets the loss limit grow again.
@@ -213,10 +238,12 @@ pub struct Counters {
     /// Reported packets the host had no send record of.
     pub unmatched: u64,
     pub overuse_cuts: u64,
-    /// Overuse signals that cut nothing, because the stream sent far below its rate and no
-    /// queue stood ([`Congestion::application_limited`]).
+    /// Overuse that cut nothing, because no queue stood: a stall of the link, or a stream that
+    /// sent far below its rate ([`Congestion::application_limited`]).
     pub overuse_held: u64,
     pub loss_cuts: u64,
+    /// Loss that cut nothing, because the cut would have landed above what the stream sent.
+    pub loss_held: u64,
     /// Feedback payload bytes received.
     pub feedback_bytes: u64,
 }
@@ -265,6 +292,10 @@ pub struct Congestion {
     last_feedback: Option<u64>,
     last_tick: Option<u64>,
     last_decrease: Option<u64>,
+    /// When overuse was first seen that no standing queue has confirmed yet.
+    overuse_since: Option<u64>,
+    /// The source's frames fill their share of the bitrate ([`Congestion::tick`]).
+    busy: bool,
     last_loss_cut: Option<u64>,
     /// Post-cut fence (`last_loss_cut + rtt`): loss samples timestamped before this are ignored
     /// so packets already in flight before a cut do not trigger compounding cuts.
@@ -312,6 +343,8 @@ impl Congestion {
             last_feedback: None,
             last_tick: None,
             last_decrease: None,
+            overuse_since: None,
+            busy: false,
             last_loss_cut: None,
             loss_fence_us: None,
             capacity_bps: None,
@@ -595,21 +628,37 @@ impl Congestion {
         })
     }
 
-    /// The queueing delay no packet of the window got under, µs, once its reports span half
-    /// of it. A stall of the link or a burst of jitter leaves earlier or later packets that
-    /// waited for nothing, so it stays near zero; a queue the stream keeps filling raises it.
-    fn standing_queue_us(&self) -> u64 {
+    /// The queueing delay no packet of the last `window_us` got under, µs, once the reports
+    /// span half of it. A stall of the link or a burst of jitter leaves earlier or later
+    /// packets that waited for nothing, so it stays near zero; a queue the stream keeps filling
+    /// raises it.
+    fn standing_queue_us(&self, window_us: u64) -> u64 {
         let (Some(first), Some(last)) = (self.acked.front(), self.acked.back()) else {
             return 0;
         };
-        if last.arrival.saturating_sub(first.arrival) < ACKED_WINDOW_US / 2 {
+        let window_us = window_us.min(ACKED_WINDOW_US);
+        if last.arrival.saturating_sub(first.arrival) < window_us / 2 {
             return 0;
         }
         self.acked
             .iter()
+            .rev()
+            .take_while(|report| report.arrival.saturating_add(window_us) >= last.arrival)
             .map(|report| report.least_queue)
             .min()
             .unwrap_or(0)
+    }
+
+    /// The share of the target the stream sends while its frames are full: under 1 when the
+    /// game renders fewer frames than the stream's rate, because the encoder budgets each frame
+    /// at that rate. 1 for a picture that needs little, whose rate says nothing about frames.
+    pub fn sent_share(&self) -> f64 {
+        if !self.busy {
+            return 1.;
+        }
+        self.sent_bps().map_or(1., |sent| {
+            (sent as f64 / self.target_bps().max(1) as f64).clamp(MIN_SENT_SHARE, 1.)
+        })
     }
 
     /// Whether an overuse says nothing about the link: the host sent far less than it may (a
@@ -617,12 +666,28 @@ impl Congestion {
     /// output and not what the link carries, and no queue stood through the window. A cut to
     /// that output would hold the stream at it when the picture gets busy again, and the rate
     /// cannot grow back while so little is sent. The stream's own rate is the measure, not
-    /// the received one: a link that delivers little of a full stream is the limit.
+    /// the received one: a link that delivers little of a full stream is the limit. A game
+    /// slower than the stream is not light: its frames are full ([`Self::sent_share`]).
     pub fn application_limited(&self) -> bool {
-        self.sent_bps().is_some_and(|sent| {
-            APP_LIMITED * sent as f64 + 10_000. < self.target_bps() as f64
-                && self.standing_queue_us() < STANDING_QUEUE_US
-        })
+        self.sends_little() && self.standing_queue_us(ACKED_WINDOW_US) < STANDING_QUEUE_US
+    }
+
+    fn sends_little(&self) -> bool {
+        !self.busy
+            && self
+                .sent_bps()
+                .is_some_and(|sent| APP_LIMITED * sent as f64 + 10_000. < self.target_bps() as f64)
+    }
+
+    /// Whether a queue confirms an overuse: it stood through the window that counts for what
+    /// the stream sends.
+    fn queue_stands(&self) -> bool {
+        let window = if self.sends_little() {
+            ACKED_WINDOW_US
+        } else {
+            QUEUE_WINDOW_US
+        };
+        self.standing_queue_us(window) >= STANDING_QUEUE_US
     }
 
     /// The share of packets lost over [`LOSS_WINDOW_US`], once enough came.
@@ -723,6 +788,7 @@ impl Congestion {
             "overuse_cuts": self.counters.overuse_cuts,
             "overuse_held": self.counters.overuse_held,
             "loss_cuts": self.counters.loss_cuts,
+            "loss_held": self.counters.loss_held,
             "feedback_bytes": self.counters.feedback_bytes,
             "queue_p50_ms": ms(self.stream_delay.percentile_ms(50.)),
             "queue_p95_ms": ms(self.stream_delay.percentile_ms(95.)),
@@ -759,6 +825,12 @@ mod polish_tests {
             cc.bottleneck_sample(i as u64 * 100_000, &slow, 1);
         }
         assert!(cc.bottleneck_active);
+        // Every Wi-Fi link has some slow groups: at the full rate they pace nothing.
+        let now = PACE_SAMPLES as u64 * 100_000;
+        assert_eq!(cc.pace_bps(now), None);
+        cc.delay_bps = 10_000_000.;
+        let pace = cc.pace_bps(now).expect("paced once the link is the limit");
+        assert!(pace >= (PACE_HEADROOM * cc.delay_bps) as u64, "{pace}");
         let initial = cc.bottleneck_bps().expect("estimate set");
         // last_bottleneck_us tracks the PACE_SAMPLES-th newest sample (t = 0).
         assert_eq!(cc.last_bottleneck_us, Some(0));

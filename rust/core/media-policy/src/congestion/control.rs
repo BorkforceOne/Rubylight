@@ -460,7 +460,8 @@ impl Control {
         true
     }
 
-    /// Runs the rate control. Returns the pace to apply, bps (`None`: the host's own).
+    /// Runs the rate control; `busy` is [`Congestion::tick`]'s. Returns the pace to apply, bps
+    /// (`None`: the host's own).
     /// Before the client's first valid report it applies nothing at all: no
     /// limit (`wanted` stays `None`, so [`Self::combine`] follows only the
     /// link-rate controller) and no pace, whatever mode armed it.
@@ -470,6 +471,7 @@ impl Control {
         rtt: Duration,
         fec: usize,
         period: Duration,
+        busy: bool,
     ) -> Option<u64> {
         if !self.feedback_seen {
             self.wanted = None;
@@ -481,7 +483,7 @@ impl Control {
         let (min, max) = Self::bounds(budget, self.floor_kbps, self.ceiling_kbps, fec, period);
         cc.set_bounds(min, max);
         cc.set_frame_period(period);
-        let decision = cc.tick(now_us, rtt, fec.min(u32::MAX as usize) as u32);
+        let decision = cc.tick(now_us, rtt, fec.min(u32::MAX as usize) as u32, busy);
         let (ceiling, floor) = (self.ceiling_kbps, self.floor_kbps);
         self.wanted = decision.video_bps.map(|bps| {
             budget

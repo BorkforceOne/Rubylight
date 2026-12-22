@@ -5,16 +5,18 @@ use std::time::Duration;
 use super::{
     ADDITIVE_INCREASE, APP_LIMITED, BaseDelay, Change, ChangeKind, Congestion, DECREASE_FACTOR,
     Decision, FEC_ABSORBS, FORGET_CAPACITY, LOSS_CUT_GAP_US, LOSS_HIGH, LOSS_LOW, MAX_CUT,
-    MIN_ADDITIVE_BPS, MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, PACE_FRACTION, PACE_HEADROOM,
-    PACE_PROBE_FACTOR, PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES,
-    RECOVERY_CAP_US, RateState, STALE_US, Trendline,
+    MIN_ADDITIVE_BPS, MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, OVERUSE_PENDING_US, PACE_FRACTION,
+    PACE_HEADROOM, PACE_PROBE_FACTOR, PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US,
+    RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US, RateState, STALE_US, Trendline,
 };
 
 impl Congestion {
     /// Run the rate control: `fec_percent` is the parity share in use (parity per 100 data
-    /// packets).
-    pub fn tick(&mut self, now_us: u64, rtt: Duration, fec_percent: u32) -> Decision {
+    /// packets), `busy` whether the source's frames fill their share of the bitrate
+    /// (`LinkControl::busy`), at whatever frame rate it runs.
+    pub fn tick(&mut self, now_us: u64, rtt: Duration, fec_percent: u32, busy: bool) -> Decision {
         self.fec_percent = fec_percent;
+        self.busy = busy;
         let dt = self
             .last_tick
             .replace(now_us)
@@ -31,6 +33,7 @@ impl Congestion {
             self.delay_bps = self.max_bps as f64;
             self.loss_bps = self.max_bps as f64;
             self.state = RateState::Hold;
+            self.overuse_since = None;
             self.inter.reset();
             self.trend = Trendline::default();
             self.acked.clear();
@@ -62,7 +65,9 @@ impl Congestion {
             self.bottleneck_active = false;
         }
         let before = self.target_bps();
-        let acked = self.acked_bps();
+        // What the client received, as a stream at the full frame rate would have sent it.
+        let share = self.sent_share();
+        let acked = self.acked_bps().map(|acked| (acked as f64 / share) as u64);
         let rtt_us = rtt.as_micros().min(u128::from(u64::MAX)) as u64;
         self.delay_rate(now_us, dt, acked, rtt_us);
         self.loss_rate(now_us, dt, before, rtt_us);
@@ -81,6 +86,24 @@ impl Congestion {
     }
 
     fn delay_rate(&mut self, now_us: u64, dt: f64, acked: Option<u64>, rtt_us: u64) {
+        if self.state == RateState::Decrease {
+            self.overuse_since.get_or_insert(now_us);
+        }
+        if let Some(since) = self.overuse_since {
+            if self.queue_stands() {
+                self.overuse_since = None;
+                self.state = RateState::Decrease;
+            } else {
+                // Neither a cut nor a sample of the link's capacity.
+                if now_us.saturating_sub(since) >= OVERUSE_PENDING_US {
+                    self.overuse_since = None;
+                    self.counters.overuse_held += 1;
+                }
+                if self.state == RateState::Decrease {
+                    self.state = RateState::Hold;
+                }
+            }
+        }
         match self.state {
             RateState::Hold => {}
             RateState::Increase => {
@@ -110,24 +133,19 @@ impl Congestion {
                     .last_decrease
                     .is_none_or(|at| now_us.saturating_sub(at) >= rtt_us);
                 if let (true, Some(acked)) = (due, acked) {
-                    if self.application_limited() {
-                        // Neither a cut nor a sample of the link's capacity.
-                        self.counters.overuse_held += 1;
-                    } else {
-                        let from = self.target_bps();
-                        let aimed = DECREASE_FACTOR * acked as f64;
-                        if aimed < self.delay_bps {
-                            self.delay_bps = aimed.max(self.delay_bps * (1. - MAX_CUT));
-                            self.delay_bps = self.delay_bps.max(self.min_bps as f64);
-                            self.counters.overuse_cuts += 1;
-                            self.last_decrease = Some(now_us);
-                            self.note(ChangeKind::Overuse, from, self.target_bps(), acked, 0.);
-                        }
-                        self.capacity_bps = Some(match self.capacity_bps {
-                            Some(cap) => 0.95 * cap + 0.05 * acked as f64,
-                            None => acked as f64,
-                        });
+                    let from = self.target_bps();
+                    let aimed = DECREASE_FACTOR * acked as f64;
+                    if aimed < self.delay_bps {
+                        self.delay_bps = aimed.max(self.delay_bps * (1. - MAX_CUT));
+                        self.delay_bps = self.delay_bps.max(self.min_bps as f64);
+                        self.counters.overuse_cuts += 1;
+                        self.last_decrease = Some(now_us);
+                        self.note(ChangeKind::Overuse, from, self.target_bps(), acked, 0.);
                     }
+                    self.capacity_bps = Some(match self.capacity_bps {
+                        Some(cap) => 0.95 * cap + 0.05 * acked as f64,
+                        None => acked as f64,
+                    });
                 }
                 self.state = RateState::Hold;
             }
@@ -160,8 +178,14 @@ impl Congestion {
             let due = self
                 .last_loss_cut
                 .is_none_or(|at| now_us.saturating_sub(at) >= LOSS_CUT_GAP_US + rtt_us);
-            if due {
-                let cut = (before as f64 * (1. - 0.5 * loss)).max(self.min_bps as f64);
+            let cut = (before as f64 * (1. - 0.5 * loss)).max(self.min_bps as f64);
+            // A light picture sends less than the cut would allow: the loss is not the rate's
+            // doing, and the rate could not grow back while so little is sent.
+            let lowers = self.busy || self.sent_bps().is_none_or(|sent| cut < sent as f64);
+            if due && !lowers {
+                self.last_loss_cut = Some(now_us);
+                self.counters.loss_held += 1;
+            } else if due {
                 self.loss_bps = cut;
                 // The delay-based rate starts its climb from here too.
                 self.delay_bps = self.delay_bps.min(cut);
@@ -194,7 +218,11 @@ impl Congestion {
         }
     }
 
+    /// The pace to apply, bps: none while the link carries the whole request.
     pub(super) fn pace_bps(&self, now_us: u64) -> Option<u64> {
+        if self.target_bps() >= self.max_bps {
+            return None;
+        }
         let est = self.bottleneck_bps?;
         let target_floor = self.target_bps() as f64 * PACE_HEADROOM;
         let recent = self
@@ -254,7 +282,7 @@ mod tests {
         );
         cc.capacity_bps = Some(20_000_000.);
         cc.sent_unacked = 4_800;
-        let _ = cc.tick(120_000, rtt, 0);
+        let _ = cc.tick(120_000, rtt, 0, false);
         let counters_before = cc.counters();
         let delay_before = cc.stream_delay().count();
         assert!(counters_before.reports > 0);
@@ -263,7 +291,7 @@ mod tests {
         assert!(!cc.losses.is_empty());
 
         let stale_at = 120_000 + STALE_US;
-        let decision = cc.tick(stale_at, rtt, 0);
+        let decision = cc.tick(stale_at, rtt, 0, false);
         assert_eq!(decision, Decision::default());
         assert!(cc.acked.is_empty());
         assert_eq!(cc.acked_received_sum, 0);

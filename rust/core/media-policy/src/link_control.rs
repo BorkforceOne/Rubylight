@@ -223,6 +223,11 @@ impl LinkControl {
         self.busy
     }
 
+    /// The last verdict of [`Self::busy`].
+    pub fn moving(&self) -> bool {
+        self.busy
+    }
+
     /// The client set the bitrate itself: the controller stays off and the
     /// bitrate it lowered is no longer ours to put back.
     pub fn takeover(&mut self) {
