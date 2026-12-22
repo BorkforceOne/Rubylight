@@ -405,6 +405,7 @@ fn provider(
         microphone_route: Arc::default(),
         listening: Arc::default(),
         observed: Mutex::default(),
+        silence: Mutex::default(),
         counters: Mutex::default(),
         epoch: Arc::new(AtomicU64::new(1)),
         uploads: Mutex::default(),
