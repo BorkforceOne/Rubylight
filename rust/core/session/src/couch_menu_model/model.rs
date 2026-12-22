@@ -4,22 +4,16 @@
 //! so it holds no feature logic.
 use std::time::{Duration, Instant};
 
-use butterpollo_input_policy::couch_menu::{
-    Nav, font,
-    layout::{COLUMNS, Hit, Layout, MAX_LINES},
-};
+use butterpollo_input_policy::couch_menu::{Layout, Nav, font};
 use rubylight_native_api::radeon::{self, Change, ControlState, Kind, Value};
 
-mod text;
-#[cfg(test)]
-use text::columns;
-pub(crate) use text::{Widget, fit};
-use text::{row_text, shown, wrap2};
+use super::panel::{Hit, Panel};
+
+mod view;
+pub(crate) use view::{Line, Tint, View, Widget};
 
 /// How long End session and Close game wait for the second press.
 pub const CONFIRM: Duration = Duration::from_secs(5);
-/// Text lines a page has for its rows and their notes; the rest scroll.
-pub const ROW_LINES: usize = MAX_LINES as usize - 4;
 
 /// Keys of the extension rows (section 4.3). The host's registry implements
 /// each one with that feature's own getter and setter; an item's label is
@@ -62,7 +56,7 @@ macro_rules! strings {
             pub const KEYS: &[&str] = &[$(stringify!($field)),*];
 
             /// Reads every key from `lookup(path)`. A missing string, or one
-            /// the atlas cannot draw, falls back to its English text: one
+            /// the font cannot draw, falls back to its English text: one
             /// bad translation must not refuse the whole menu.
             pub fn from_lookup(
                 mut lookup: impl FnMut(&str) -> Option<String>,
@@ -131,7 +125,7 @@ strings! {
 }
 
 /// The English text a string falls back to when the catalogue has none the
-/// atlas can draw: one bad translation must not refuse the whole menu.
+/// font can draw: one bad translation must not refuse the whole menu.
 fn fallback_for(key: &str) -> &'static str {
     match key {
         "title" => "Host menu",
@@ -171,7 +165,7 @@ fn checked(lookup: &mut impl FnMut(&str) -> Option<String>, key: &str) -> Result
         return Ok(fallback());
     };
     if let Some(c) = font::uncovered(&text) {
-        tracing::warn!(path, char = ?c, "couch menu: string outside Latin-1; using the English text");
+        tracing::warn!(path, char = ?c, "couch menu: string the font cannot draw; using the English text");
         return Ok(fallback());
     }
     Ok(text)
@@ -370,30 +364,6 @@ struct Row<'a> {
     locked: Option<&'a str>,
 }
 
-/// How a line is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Style {
-    Title,
-    Info,
-    Row { focus: bool, locked: bool },
-    Note,
-    Message,
-    Error,
-    Hint,
-}
-
-/// One text line of a page, at most [`COLUMNS`] characters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Line {
-    pub text: String,
-    pub style: Style,
-    /// What a row draws for its value, the last `value` characters of `text`.
-    pub widget: Widget,
-    pub value: usize,
-    /// The row this line belongs to, for taps.
-    row: Option<usize>,
-}
-
 /// The open menu: its strings and [`State`]. The menu worker owns it.
 pub struct Menu {
     strings: Strings,
@@ -437,10 +407,6 @@ impl Menu {
     pub(crate) fn hover(&self) -> Option<(f32, f32)> {
         self.state.hover
     }
-    /// Whether the status banner is showing an armed or expired confirmation prompt.
-    pub(crate) fn is_confirm_banner(&self) -> bool {
-        self.state.error.is_none() && (self.state.confirm.is_some() || self.state.confirm_expired)
-    }
     /// Back to the main page with nothing pending, as on open and close.
     pub fn reset(&mut self) {
         self.state = State::default();
@@ -456,30 +422,24 @@ impl Menu {
     }
     /// A cheap digest of what a page would draw, so the worker can skip
     /// rendering a page that did not change.
-    pub fn lines_digest(&self, snap: &Snapshot, layout: &Layout) -> u64 {
+    pub fn digest(&self, snap: &Snapshot, layout: &Layout) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         layout.target.hash(&mut hasher);
-        format!("{:?}", layout.font).hash(&mut hasher);
+        layout.unit.to_bits().hash(&mut hasher);
         layout.scale.hash(&mut hasher);
         self.state
             .hover
             .map(|(x, y)| (x.to_bits(), y.to_bits()))
             .hash(&mut hasher);
-        self.is_confirm_banner().hash(&mut hasher);
-        for line in self.lines(snap) {
-            line.text.hash(&mut hasher);
-            format!("{:?}", line.style).hash(&mut hasher);
-            format!("{:?}", line.widget).hash(&mut hasher);
-            line.value.hash(&mut hasher);
-        }
+        self.view(snap).hash(&mut hasher);
         hasher.finish()
     }
     /// An action is running.
     pub fn busy(&self) -> bool {
         self.state.busy.is_some()
     }
-    /// Applies one navigation. `layout` maps taps and clicks to lines.
+    /// Applies one navigation. `layout` maps taps and clicks to rows.
     pub fn nav(
         &mut self,
         nav: Nav,
@@ -534,11 +494,11 @@ impl Menu {
                 None
             }
             Nav::PageUp => {
-                index = focus.saturating_sub(ROW_LINES);
+                index = focus.saturating_sub(Panel::rows_per_page(layout));
                 None
             }
             Nav::PageDown => {
-                index = (focus + ROW_LINES).min(rows.len() - 1);
+                index = (focus + Panel::rows_per_page(layout)).min(rows.len() - 1);
                 None
             }
             Nav::Home => {
@@ -563,26 +523,23 @@ impl Menu {
                 }
             },
             Nav::Point { x, y } => {
-                let lines = lines(&self.strings, state, snap, &rows);
-                match layout.hit(lines.len() as u32, x, y) {
+                let view = view::view(&self.strings, state, snap, &rows);
+                match Panel::new(view, layout).hit([x, y]) {
                     Hit::Outside => Some(Action::Close),
                     Hit::Panel => None,
-                    Hit::Line(line) => match lines[line as usize].row {
-                        Some(row) => {
-                            index = row;
-                            if row != focus {
-                                // A first tap on a row only focuses it; a
-                                // tap on the focused row activates it.
-                                state.confirm = None;
-                                state.confirm_expired = false;
-                                state.focus = Some(rows[row].id.clone());
-                                None
-                            } else {
-                                state.accept(&rows[row], now, snap)
-                            }
+                    Hit::Row(row) => {
+                        index = row;
+                        if row != focus {
+                            // A first tap on a row only focuses it; a
+                            // tap on the focused row activates it.
+                            state.confirm = None;
+                            state.confirm_expired = false;
+                            state.focus = Some(rows[row].id.clone());
+                            None
+                        } else {
+                            state.accept(&rows[row], now, snap)
                         }
-                        None => None,
-                    },
+                    }
                 }
             }
         };
@@ -624,27 +581,18 @@ impl Menu {
             .as_ref()
             .map(|(_, armed)| *armed + CONFIRM)
     }
-    /// The page as text lines: title, info line, rows (scrolled to keep the
-    /// focus in view), message line and hint.
-    pub(crate) fn lines(&self, snap: &Snapshot) -> Vec<Line> {
+    /// What the page shows, before it is measured and laid out.
+    pub(crate) fn view(&self, snap: &Snapshot) -> View {
         if self.state.page == Page::Radeon && snap.radeon.is_none() {
             let main = State {
                 focus: Some(RowId::Radeon),
                 ..State::default()
             };
-            return lines(
-                &self.strings,
-                &main,
-                snap,
-                &rows(&self.strings, Page::Main, snap),
-            );
+            let rows = rows(&self.strings, Page::Main, snap);
+            return view::view(&self.strings, &main, snap, &rows);
         }
-        lines(
-            &self.strings,
-            &self.state,
-            snap,
-            &rows(&self.strings, self.state.page, snap),
-        )
+        let rows = rows(&self.strings, self.state.page, snap);
+        view::view(&self.strings, &self.state, snap, &rows)
     }
 }
 
@@ -823,123 +771,6 @@ fn rows<'a>(s: &'a Strings, page: Page, snap: &'a Snapshot) -> Vec<Row<'a>> {
         }
     }
     rows
-}
-
-fn lines(s: &Strings, state: &State, snap: &Snapshot, rows: &[Row]) -> Vec<Line> {
-    let line = |text: &str, style| Line {
-        text: fit(text, COLUMNS as usize),
-        style,
-        widget: Widget::Text,
-        value: 0,
-        row: None,
-    };
-    let focus = state.focus_index(rows);
-    let (title, info) = match (state.page, &snap.radeon) {
-        (Page::Radeon, Some(page)) => (
-            &s.radeon,
-            match &page.profile {
-                Some(profile) => format!("{}{profile}", s.profile),
-                None => page.name.clone(),
-            },
-        ),
-        _ => (&s.title, snap.status.clone()),
-    };
-    let mut body = Vec::new();
-    let mut focus_end = 0;
-    for (index, row) in rows.iter().enumerate() {
-        let busy = state.busy.as_ref() == Some(&row.id);
-        let widget = match row.setting {
-            _ if busy => Widget::Text,
-            Some(setting) => Widget::of(&setting.control),
-            None if row.id == RowId::Radeon => Widget::Link,
-            None => Widget::Text,
-        };
-        let value = if busy {
-            s.working.clone()
-        } else {
-            match row.setting {
-                Some(setting) => {
-                    let value = shown(s, &setting.control);
-                    if index == focus
-                        && row.locked.is_none()
-                        && !value.is_empty()
-                        && !matches!(setting.control, Control::Action(_) | Control::Text(_))
-                    {
-                        format!("< {value} >")
-                    } else {
-                        value
-                    }
-                }
-                // The page link ("Radeon settings ▸" in the design, Latin-1 here).
-                None if row.id == RowId::Radeon => ">".into(),
-                None if matches!(row.id, RowId::Command(_)) => s.run.clone(),
-                None => String::new(),
-            }
-        };
-        let (text, value) = row_text(row.label, &value);
-        body.push(Line {
-            text,
-            style: Style::Row {
-                focus: index == focus,
-                locked: row.locked.is_some(),
-            },
-            widget,
-            value,
-            row: Some(index),
-        });
-        if row
-            .setting
-            .is_some_and(|s| s.applies == Applies::NextStream)
-        {
-            body.push(Line {
-                row: Some(index),
-                ..line(&format!("  {}", s.next_stream), Style::Note)
-            });
-        }
-        if index == focus {
-            focus_end = body.len();
-        }
-    }
-    // The message area: a failure wraps to two lines, and a focused PC
-    // command shows its full name there (its row label may be cut).
-    let messages: Vec<Line> = if let Some(error) = &state.error {
-        wrap2(&format!("{}{error}", s.failed), COLUMNS as usize)
-            .iter()
-            .map(|text| line(text, Style::Error))
-            .collect()
-    } else if state
-        .confirm
-        .as_ref()
-        .is_some_and(|(id, _)| *id == rows[focus].id)
-    {
-        vec![line(&s.confirm, Style::Message)]
-    } else if state.confirm_expired {
-        vec![line(&s.confirm_expired, Style::Message)]
-    } else if let Some(reason) = rows[focus].locked {
-        wrap2(reason, COLUMNS as usize)
-            .iter()
-            .map(|text| line(text, Style::Message))
-            .collect()
-    } else if matches!(rows[focus].id, RowId::Command(_)) {
-        wrap2(rows[focus].label, COLUMNS as usize)
-            .iter()
-            .map(|text| line(text, Style::Message))
-            .collect()
-    } else {
-        vec![line("", Style::Message)]
-    };
-    let usable = ROW_LINES.saturating_sub(messages.len() - 1);
-    let start = focus_end.saturating_sub(usable);
-    let mut lines = vec![line(title, Style::Title), line(&info, Style::Info)];
-    lines.extend(body.into_iter().skip(start).take(usable));
-    lines.extend(messages);
-    let hint = if state.first_hint {
-        &s.hint_first
-    } else {
-        &s.hint
-    };
-    lines.push(line(hint, Style::Hint));
-    lines
 }
 
 #[cfg(test)]

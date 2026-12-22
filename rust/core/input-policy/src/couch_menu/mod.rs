@@ -3,7 +3,7 @@
 //! (`docs/couch-menu-design.md`). Shipped as Experimental.
 //!
 //! Everything here is pure: [`chord`] and [`filter`] watch and capture the
-//! input, [`layout`] places the panel with the embedded [`font`], and
+//! input, [`layout`] sizes the panel for a stream, [`font`] draws its text, and
 //! `butterpollo_session::couch_menu_model` holds the pages, actions, and panel
 //! rendering. The host wires them: the control loop runs the [`Filter`], a
 //! menu worker owns the menu, and the video loop reads [`Shared`] once per
@@ -56,8 +56,9 @@ pub enum Nav {
 }
 
 /// The panel the worker drew, as the encoder composites it. `origin` and
-/// `size` are in target pixels and multiples of 16; `rgba` is the panel at
-/// 1×, `size / scale` pixels, RGBA8 sRGB, alpha 255.
+/// `size` are in target pixels and multiples of 16; `rgba` is the panel's
+/// `size / scale` pixels, premultiplied RGBA8 sRGB, opaque but for the
+/// rounded corners.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub origin: [u32; 2],
