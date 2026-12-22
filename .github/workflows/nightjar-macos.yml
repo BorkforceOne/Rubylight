@@ -260,7 +260,7 @@ jobs:
           native_prefix=$(desktop-media/macos-deps.sh "$PWD/target/macos-native")
           export NIGHTJAR_FFMPEG_DIR="$native_prefix" PKG_CONFIG_PATH="$native_prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$native_prefix/lib/pkgconfig"
           # Include the desktop crate for the same objc2 features as the packaged app.
-          cargo test --locked -p nightjar-desktop -p nightjar-desktop-media --features demo-library --lib pyrowave_mode::tests
+          cargo test --locked --config profile.dev.package.nightjar-desktop-ui.opt-level=0 -p nightjar-desktop -p nightjar-desktop-media --features demo-library --lib pyrowave_mode::tests
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.metal-cache.outputs.cache-hit != 'true'
         with:
