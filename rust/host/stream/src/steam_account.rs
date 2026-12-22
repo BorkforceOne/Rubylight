@@ -15,8 +15,8 @@ use butterpollo_session::{
         accounts::{
             self, number,
             switch::{
-                self, Choice, Client, Look, NOTE_FILE, Note, Pc, RETURN_AFTER, Ready, Refusal,
-                Returned, STEP,
+                self, Choice, Client, Launch, Look, NOTE_FILE, Note, Pc, RETURN_AFTER, Ready,
+                Refusal, STEP,
             },
         },
     },
@@ -51,6 +51,8 @@ struct Inner {
     streamed: Option<Instant>,
     /// The PC as the latest launch found it.
     launch: Option<Quiet>,
+    /// Why the latest launch's game starts without its account, for its device.
+    kept: Option<String>,
     tried: Option<Instant>,
 }
 
@@ -105,7 +107,13 @@ impl Keeper {
     /// and it wakes the display with a mouse move.
     pub fn launching(&self) {
         let quiet = self.quiet();
-        self.locked().launch = Some(quiet);
+        let mut inner = self.locked();
+        inner.launch = Some(quiet);
+        inner.kept = None;
+    }
+    /// What the device of this launch is told, once.
+    pub fn kept(&self) -> Option<String> {
+        self.locked().kept.take()
     }
     /// When the account from before is due to come back; none while nothing is to be put back.
     pub fn due(&self, returns: bool) -> Option<Instant> {
@@ -187,6 +195,20 @@ impl<'a> Host<'a> {
         self.downloads = Some((Instant::now(), downloading));
         downloading
     }
+    /// Whether another device streams or is about to: whoever plays there may play through Steam
+    /// without its saying so, in a co-op or background game.
+    fn others_stream(&self) -> bool {
+        let other = |launch: &butterpollo_session::session::Launch| {
+            launch.role == butterpollo_session::session::Role::Stream
+                && Some(launch.client.uuid.as_str()) != self.device
+        };
+        let sessions = self.h.sessions.lock().unwrap();
+        sessions.pending.values().any(|p| p.live() && other(p))
+            || sessions
+                .active
+                .values()
+                .any(|s| !s.stopping() && other(&s.launch))
+    }
     fn person(&self, processes: &[steam::Process]) -> bool {
         let window = butterpollo_win_io::window_list::visible()
             .iter()
@@ -197,7 +219,8 @@ impl<'a> Host<'a> {
                         process.pid == window.pid && launcher_of(&process.name) == Some("steam")
                     })
             });
-        switch::person_uses_steam(window, self.quiet.input, self.quiet.stream)
+        self.others_stream()
+            || switch::person_uses_steam(window, self.quiet.input, self.quiet.stream)
     }
 }
 
@@ -281,9 +304,10 @@ fn wanted(args: &HashMap<String, String>, config: &Config) -> Option<u64> {
     )
 }
 
-/// Before `app` starts: the account chosen for this launch is signed in to Steam, or the launch
-/// fails with the reason. Nothing happens for an app that does not go through Steam, and nothing
-/// at all while no account is chosen and none waits to come back.
+/// Before `app` starts: the account chosen for this launch is signed in to Steam, or Steam is as it
+/// was and the device is told why ([`Keeper::kept`]). The launch fails only while Steam is still in
+/// an account this host changed to for another device. Nothing happens for an app that does not go
+/// through Steam, and nothing at all while no account is chosen and none waits to come back.
 pub fn before_launch(
     h: &Shared,
     app: &App,
@@ -294,7 +318,7 @@ pub fn before_launch(
     let wanted = wanted(args, config);
     let returns = config.steam_account_return();
     let note = h.steam_account.locked().note.clone();
-    let waits = note.as_ref().filter(|note| note.failed || returns);
+    let waits = note.filter(|note| note.failed || returns);
     if background
         || (wanted.is_none() && waits.is_none())
         || !steam::launched_through_steam(&serde_json::to_value(app)?)
@@ -306,12 +330,12 @@ pub fn before_launch(
     // An app that waited for someone to sign in to Windows starts without a launch of its own.
     let quiet = h.steam_account.locked().launch.take();
     let quiet = quiet.unwrap_or_else(|| h.steam_account.quiet());
+    let keep = |why: Refusal| h.steam_account.locked().kept = Some(why.kept());
     let Some(mut pc) = Host::new(h, quiet, device, cancel.as_deref()) else {
-        // Without a choice the launch goes on as it always did.
-        return match wanted {
-            Some(_) => bail!(Refusal::NotInstalled.text()),
-            None => Ok(()),
-        };
+        if wanted.is_some() {
+            keep(Refusal::NotInstalled);
+        }
+        return Ok(());
     };
     /// The line on the connecting screen goes with the change, however it ends.
     struct Said<'a>(&'a Shared);
@@ -322,37 +346,45 @@ pub fn before_launch(
     }
     let _said = Said(h);
     let began = Instant::now();
-    let outcome = match (wanted, waits) {
-        (Some(wanted), _) => switch::play_as(&mut pc, wanted, note).map(|ready| {
-            // Without a return there is nothing to remember.
-            if !returns {
+    let outcome = switch::for_launch(&mut pc, wanted, waits);
+    let ms = began.elapsed().as_millis() as u64;
+    let unfinished = h
+        .steam_account
+        .locked()
+        .note
+        .as_ref()
+        .is_some_and(|note| note.failed);
+    if unfinished {
+        h.steam_account.locked().tried = None;
+        // The maintenance loop may rest: it puts an unfinished change right.
+        h.maintain_wake().notify_one();
+    }
+    if h.launch_stopped() {
+        bail!(crate::process::LAUNCH_STOPPED);
+    }
+    match outcome {
+        Ok(Launch::Ready(ready)) => {
+            if wanted.is_some() && !returns {
+                // Without a return there is nothing to remember.
                 pc.note(None);
             }
-            ready == Ready::Changed
-        }),
-        // A device without a choice gets the PC's own account, not the last device's.
-        (None, Some(note)) => {
-            switch::put_back(&mut pc, note).map(|returned| returned == Returned::Done)
-        }
-        (None, None) => Ok(false),
-    };
-    let ms = began.elapsed().as_millis() as u64;
-    match outcome {
-        Ok(changed) => {
+            let changed = ready == Ready::Changed;
             tracing::info!(changed, ms, "Steam account checked before the launch");
-            Ok(())
+        }
+        Ok(Launch::Kept(why)) => {
+            tracing::warn!(
+                ?why,
+                ms,
+                "the game starts without the Steam account of its device"
+            );
+            keep(why);
         }
         Err(why) => {
-            tracing::warn!(?why, ms, "the Steam account was not changed");
-            h.steam_account.locked().tried = None;
-            // The maintenance loop may rest: it puts an unfinished change right.
-            h.maintain_wake().notify_one();
-            if h.launch_stopped() {
-                bail!(crate::process::LAUNCH_STOPPED);
-            }
-            bail!(why.text())
+            tracing::warn!(?why, ms, "Steam is still in another device's account");
+            bail!(why.refused());
         }
     }
+    Ok(())
 }
 
 /// When [`tick`] has something to do; none while nothing waits to come back.
@@ -478,6 +510,18 @@ mod tests {
         keeper.streaming();
         assert_eq!(keeper.locked().launch.unwrap().stream, None);
         assert_eq!(keeper.quiet().stream, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_device_is_told_once_and_only_about_its_own_launch() {
+        let keeper = Keeper::default();
+        keeper.locked().kept = Some("kept".into());
+        assert_eq!(keeper.kept().as_deref(), Some("kept"));
+        assert_eq!(keeper.kept(), None);
+        // One whose launch failed later is not told to the next device.
+        keeper.locked().kept = Some("kept".into());
+        keeper.launching();
+        assert_eq!(keeper.kept(), None);
     }
 
     #[test]

@@ -790,14 +790,20 @@ pub(super) fn prepare_launch_app(
                 rate.rounded().to_string(),
             );
         }
-        return timed("app start", || {
+        let running = timed("app start", || {
             crate::process::launch(
                 h,
                 app.ok_or_else(|| anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)))?,
                 &process_args,
             )
-        })
-        .map(Some);
+        })?;
+        if let Some(message) = h.steam_account.kept() {
+            launch.warnings.set(
+                butterpollo_session::launch_warning::STEAM_ACCOUNT_KEPT,
+                message,
+            );
+        }
+        return Ok(Some(running));
     }
     Ok(None)
 }

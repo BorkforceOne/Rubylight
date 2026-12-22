@@ -944,11 +944,12 @@ Games with anti-cheat that refuses virtual machines will not start in the VM.
 Several people can play on one PC, each with their own Steam account. Choose it under **Devices → the device → Stream settings → Steam**, or for one game, or for one game on one device. When that device starts a Steam game or Steam itself, the PC closes Steam, starts it signed in with that account and then starts the game. If the account is signed in already, nothing restarts. It works with every Moonlight client; Nightjar also says what it waits for.
 
 - **Sign in once.** The list holds the accounts Steam remembers on the PC. Sign in to each once in Steam there, with **Remember me** on. Rubylight never asks for, reads or stores a password or a sign-in token. It sets what Steam's own account list sets: the account for the next start.
-- **Turn off the question.** If Steam asks which account to use each time it starts, turn that off in Steam under **Settings → Interface**. Otherwise Steam waits for an answer and the launch ends with a message that says so.
-- **Nobody is interrupted.** While Steam runs a game, downloads or is used at the PC, the launch is refused with the reason. Steam is never forced to close.
+- **Turn off the question.** If Steam asks which account to use each time it starts, turn that off in Steam under **Settings → Interface**. Otherwise Steam waits for an answer, and the PC goes back to the earlier account.
+- **Nobody is interrupted.** While Steam runs a game, downloads, is used at the PC, or another device streams, Steam keeps its account. Steam is never forced to close.
+- **When in doubt, nothing changes.** If the account can't be changed for any reason, Steam goes back to what it was and the game starts as usual, in the account the PC is signed in to. Nightjar shows why; for Moonlight the reason is in the console and the host log. A game is only refused while Steam can't be brought back from an account Rubylight changed to for another device: nobody plays with that person's games and saves.
 - **Going back.** With **Bring back the earlier Steam account** (Settings → Games) on, Steam returns to the account from before two minutes after the last stream. A change that failed always goes back.
 
-Background games, Nucleus Co-op and games that Playnite starts keep the account that is signed in. Steam's family rules apply as always. Valve does not document how Steam stores this choice, so a Steam update can break it: the game is then not started, rather than started in another account.
+Background games, Nucleus Co-op and games that Playnite starts keep the account that is signed in. Steam's family rules apply as always. Valve does not document how Steam stores this choice, so a Steam update can break it: Steam then keeps the PC's own account.
 
 ## Covers from SteamGridDB
 

@@ -78,17 +78,20 @@ fn number(key: &str, value: &str) -> Option<u32> {
 
 /// The login name Steam signs in with by itself; empty when none is set.
 pub fn automatic() -> String {
-    key()
-        .ok()
-        .and_then(|key| {
-            as_session_user_strict(|| registry_string(HKEY_USERS, &key, "AutoLoginUser"))
-        })
+    key().map_or_else(|_| String::new(), |key| automatic_in(&key))
+}
+fn automatic_in(key: &str) -> String {
+    as_session_user_strict(|| registry_string(HKEY_USERS, key, "AutoLoginUser"))
         .flatten()
         .unwrap_or_default()
 }
 
 /// What Steam does, from this session's `processes` and its own registry values.
 pub fn client(processes: &[Process]) -> Client {
+    client_in(key().ok().as_deref(), processes)
+}
+/// [`client`] by the values under `key`, none when nobody is signed in to Windows.
+fn client_in(key: Option<&str>, processes: &[Process]) -> Client {
     let running = |name: &str| {
         processes
             .iter()
@@ -97,8 +100,7 @@ pub fn client(processes: &[Process]) -> Client {
     if !running("steam.exe") {
         return Client::Closed;
     }
-    let (pid, user) = key()
-        .ok()
+    let (pid, user) = key
         .and_then(|key| {
             let key = format!(r"{key}\ActiveProcess");
             as_session_user_strict(|| (number(&key, "pid"), number(&key, "ActiveUser")))
@@ -120,9 +122,10 @@ pub fn client(processes: &[Process]) -> Client {
 
 /// Whether the running Steam says a game runs.
 pub fn game_runs() -> bool {
-    key()
-        .ok()
-        .and_then(|key| as_session_user_strict(|| number(&key, "RunningAppID")))
+    key().is_ok_and(|key| game_runs_in(&key))
+}
+fn game_runs_in(key: &str) -> bool {
+    as_session_user_strict(|| number(key, "RunningAppID"))
         .flatten()
         .is_some_and(|app| app != 0)
 }
@@ -148,10 +151,13 @@ impl Key {
 /// Choose the account Steam signs in with at its next start: `login` in the registry (empty for
 /// none) and `text` as its account list. Steam must be closed: it writes both itself when it exits.
 pub fn choose(root: &Path, login: &str, text: &str) -> Result<()> {
+    choose_in(&key()?, root, login, text)
+}
+fn choose_in(key: &str, root: &Path, login: &str, text: &str) -> Result<()> {
     if login.chars().any(char::is_control) {
         bail!("the account's login name is not one");
     }
-    let path = wide(&key()?);
+    let path = wide(key);
     as_session_user_strict(|| {
         replace(&list_path(root), text).context("writing Steam's account list")?;
         let mut opened = HKEY::default();
@@ -204,6 +210,9 @@ fn replace(path: &Path, text: &str) -> Result<()> {
     }
     Ok(written?)
 }
+
+#[cfg(test)]
+mod made_up_steam_tests;
 
 #[cfg(test)]
 mod tests {

@@ -4129,7 +4129,7 @@ category = "library"
 group = "App behavior"
 label = "Steam account"
 description = "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game."
-details = "Only accounts signed in on this PC with Remember me on. Rubylight never sees a password. A launch is refused, with the reason, while Steam runs a game, downloads or is used at the PC."
+details = "Only accounts signed in on this PC with Remember me on. Rubylight never sees a password. While Steam runs a game, downloads or is used at the PC, it keeps its account: the game starts as usual and the device is told why."
 control = { kind = "steam-account" }
 
 [[setting]]

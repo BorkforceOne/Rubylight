@@ -3,6 +3,16 @@
 use super::super::tests::{DAD, MIA, file, row, two};
 use super::*;
 
+const TOM: u64 = MIA + 50;
+/// Dad, Mia and Tom, all remembered.
+fn three() -> String {
+    file(&[
+        row(MIA, "mia_login", "Mia", true, ""),
+        row(DAD, "dad_login", "Dad", true, ""),
+        row(TOM, "tom_login", "Tom", true, ""),
+    ])
+}
+
 /// What this Steam does when it is started.
 #[derive(Clone, Copy, PartialEq)]
 enum Start {
@@ -148,7 +158,28 @@ impl Pc for Fake {
 
 fn play(pc: &mut Fake, id: u64) -> Result<Ready, Refusal> {
     let earlier = pc.note.clone();
-    play_as(pc, id, earlier)
+    play_as(pc, id, earlier, &mut None)
+}
+/// A launch of a device with this account, or none, as the host makes it with a return wanted.
+fn launch(pc: &mut Fake, wanted: Option<u64>) -> Result<Launch, Refusal> {
+    let waits = pc.note.clone();
+    let from = pc.ms;
+    let result = for_launch(pc, wanted, waits);
+    assert!(pc.ms - from <= 106_000, "a device gives up after 120 s");
+    result
+}
+/// Mia's device played: Steam is hers until Dad comes back.
+fn after_mia() -> Fake {
+    let mut pc = Fake {
+        list: Some(three()),
+        ..Default::default()
+    };
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Ready(Ready::Changed))
+    );
+    pc.did.clear();
+    pc
 }
 fn back(pc: &mut Fake) -> Result<Returned, Refusal> {
     let note = pc.note.clone().unwrap();
@@ -269,7 +300,7 @@ fn an_unknown_account_a_forgotten_password_and_a_damaged_list_change_nothing() {
 #[test]
 fn a_slow_steam_is_waited_for() {
     let mut pc = Fake {
-        start: Start::SignsIn(70),
+        start: Start::SignsIn(55),
         ..Default::default()
     };
     assert_eq!(play(&mut pc, MIA), Ok(Ready::Changed));
@@ -320,7 +351,6 @@ fn an_updating_steam_is_left_alone_and_the_next_try_works() {
         ..Default::default()
     };
     assert_eq!(play(&mut pc, MIA), Err(Refusal::Busy));
-    assert!(pc.ms <= 121_000, "{} ms", pc.ms);
     assert_eq!(back(&mut pc), Err(Refusal::Busy), "the update goes on");
     pc.start = Start::SignsIn(0);
     assert_eq!(play(&mut pc, MIA), Ok(Ready::Already));
@@ -349,13 +379,21 @@ fn a_steam_that_does_not_close_is_not_killed() {
         closes: None,
         ..Default::default()
     };
-    assert_eq!(play(&mut pc, MIA), Err(Refusal::StaysOpen));
+    assert_eq!(
+        launch(&mut pc, Some(MIA)),
+        Ok(Launch::Kept(Refusal::StaysOpen))
+    );
     assert_eq!(pc.did, ["close"]);
     assert!(pc.signed_in(DAD) && pc.choice.login == "dad_login");
-    // It closes later after all, and runs again as before.
-    pc.client = Client::Closed;
-    assert_eq!(back(&mut pc), Ok(Returned::Done));
-    assert_eq!(pc.did, ["close", "set", "start"]);
+    assert_eq!(pc.note, None);
+    // Is it Mia's, the note about her stays, and Tom does not play as her.
+    let mut pc = after_mia();
+    let note = pc.note.clone();
+    pc.closes = None;
+    assert_eq!(launch(&mut pc, Some(TOM)), Err(Refusal::StaysOpen));
+    let kept = pc.note.clone().unwrap();
+    assert_eq!((kept.to, kept.before), (MIA, Some(DAD)));
+    assert!(note.is_some() && pc.signed_in(MIA));
 }
 
 #[test]
@@ -377,20 +415,16 @@ fn a_stopped_launch_and_a_refused_write_are_put_right() {
     };
     assert_eq!(play(&mut pc, MIA), Err(Refusal::NotWritten));
     assert_eq!(pc.client, Client::Closed);
-    pc.writes = true;
+    // Nothing was written, so nothing has to be: Steam only runs again.
     assert_eq!(back(&mut pc), Ok(Returned::Done));
-    assert_eq!(pc.did, ["close", "set", "start"]);
+    assert_eq!(pc.did, ["close", "start"]);
 }
 
 #[test]
 fn the_account_from_before_the_first_change_is_the_one_that_comes_back() {
-    let tom = MIA + 50;
+    let tom = TOM;
     let mut pc = Fake {
-        list: Some(file(&[
-            row(MIA, "mia_login", "Mia", true, ""),
-            row(DAD, "dad_login", "Dad", true, ""),
-            row(tom, "tom_login", "Tom", true, ""),
-        ])),
+        list: Some(three()),
         ..Default::default()
     };
     assert_eq!(play(&mut pc, MIA), Ok(Ready::Changed));
@@ -479,12 +513,118 @@ fn the_note_and_the_refusals_name_nobody() {
     let text = serde_json::to_string(&note).unwrap();
     assert_eq!(serde_json::from_str::<Note>(&text).unwrap(), note);
     assert!(!text.contains("login"));
-    let texts: std::collections::BTreeSet<&str> =
-        Refusal::ALL.iter().map(|why| why.text()).collect();
-    assert_eq!(texts.len(), Refusal::ALL.len());
-    assert!(
-        texts
-            .iter()
-            .all(|text| text.ends_with('.') && !text.contains("account \""))
+    let texts: std::collections::BTreeSet<String> = Refusal::ALL
+        .iter()
+        .flat_map(|why| [why.kept(), why.refused()])
+        .collect();
+    assert_eq!(texts.len(), 2 * Refusal::ALL.len());
+    for text in &texts {
+        // As the launch reply takes it: a longer one would be dropped.
+        assert_eq!(crate::launch_warning::message(text).as_ref(), Some(text));
+    }
+}
+
+#[test]
+fn every_doubt_keeps_steam_and_the_game_starts_as_before() {
+    let forgotten = file(&[
+        row(MIA, "mia_login", "Mia", false, ""),
+        row(DAD, "dad_login", "Dad", true, ""),
+    ]);
+    let untouched: [(fn(&mut Fake, String), Refusal); 6] = [
+        (|pc, _| pc.game_until = 9999, Refusal::GameRuns),
+        (|pc, _| pc.download = true, Refusal::Downloading),
+        (|pc, _| pc.person = true, Refusal::InUse),
+        (|pc, _| pc.list = None, Refusal::ListUnreadable),
+        (|pc, list| pc.list = Some(list), Refusal::NeedsPassword),
+        (
+            |pc, _| pc.list = Some(file(&[row(DAD, "dad_login", "Dad", true, "")])),
+            Refusal::Unknown,
+        ),
+    ];
+    for (doubt, why) in untouched {
+        let mut pc = Fake::default();
+        doubt(&mut pc, forgotten.clone());
+        assert_eq!(launch(&mut pc, Some(MIA)), Ok(Launch::Kept(why)));
+        assert!(pc.untouched() && pc.signed_in(DAD), "{why:?}");
+    }
+    // Steam was closed already: Dad is back before the game starts.
+    let changed: [(fn(&mut Fake), Refusal); 3] = [
+        (|pc| pc.start = Start::Asks, Refusal::WaitsForSignIn),
+        (|pc| pc.start = Start::Ignores(DAD), Refusal::OtherAccount),
+        (|pc| pc.writes = false, Refusal::NotWritten),
+    ];
+    for (doubt, why) in changed {
+        let mut pc = Fake::default();
+        doubt(&mut pc);
+        assert_eq!(launch(&mut pc, Some(MIA)), Ok(Launch::Kept(why)));
+        assert_eq!(pc.note, None, "{why:?}: nothing is left to do");
+        assert!(pc.client != Client::Closed && !pc.signed_in(MIA), "{why:?}");
+        // Dad signed in by himself where the choice was ignored; his own Steam keeps it.
+        if why != Refusal::OtherAccount {
+            assert!(pc.choice.login == "dad_login" && pc.list == Some(two()));
+        }
+    }
+}
+
+#[test]
+fn a_game_never_starts_in_the_account_of_another_device() {
+    // Mia's game still runs, so Dad can't come back.
+    for wanted in [Some(TOM), None] {
+        let mut pc = after_mia();
+        pc.game_until = 9999;
+        assert_eq!(launch(&mut pc, wanted), Err(Refusal::GameRuns));
+        assert!(pc.did.is_empty() && pc.signed_in(MIA) && pc.note.is_some());
+    }
+    // Tom can't sign in: Dad's Steam runs his game, not Mia's.
+    let mut pc = after_mia();
+    pc.list = Some(file(&[
+        row(MIA, "mia_login", "Mia", true, ""),
+        row(DAD, "dad_login", "Dad", true, ""),
+        row(TOM, "tom_login", "Tom", false, ""),
+    ]));
+    assert_eq!(
+        launch(&mut pc, Some(TOM)),
+        Ok(Launch::Kept(Refusal::NeedsPassword))
     );
+    assert!(pc.signed_in(DAD) && pc.note.is_none());
+    // A device without an account gets Dad's too.
+    let mut pc = after_mia();
+    assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Changed)));
+    assert!(pc.signed_in(DAD) && pc.note.is_none());
+    // Steam signs Mia in whatever is chosen: refused, and tried again later.
+    for wanted in [Some(TOM), None] {
+        let mut pc = after_mia();
+        pc.start = Start::Ignores(MIA);
+        assert_eq!(launch(&mut pc, wanted), Err(Refusal::OtherAccount));
+        let note = pc.note.clone().unwrap();
+        assert_eq!((note.before, note.to, note.failed), (Some(DAD), MIA, true));
+    }
+    // It updates itself with Mia's account chosen: nobody knows whose it will be.
+    let mut pc = Fake {
+        start: Start::Updates,
+        ..Default::default()
+    };
+    assert_eq!(launch(&mut pc, Some(MIA)), Err(Refusal::Busy));
+    assert!(pc.note.unwrap().failed);
+}
+
+#[test]
+fn a_launch_without_an_account_and_without_a_note_never_looks_at_steam() {
+    let mut pc = Fake::default();
+    assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
+    assert!(pc.untouched() && pc.ms == 0);
+}
+
+#[test]
+fn an_account_the_owner_removed_does_not_block_later_launches() {
+    let mut pc = after_mia();
+    pc.list = Some(file(&[row(MIA, "mia_login", "Mia", true, "")]));
+    assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
+    assert_eq!(pc.note, None);
+    // Dad signed in at the PC while the list can't be read: there is nothing to put back.
+    let mut pc = after_mia();
+    pc.client = Client::SignedIn(number(DAD));
+    pc.list = None;
+    assert_eq!(launch(&mut pc, None), Ok(Launch::Ready(Ready::Already)));
+    assert_eq!(pc.note, None);
 }
