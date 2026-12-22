@@ -1137,6 +1137,7 @@ fn wave_id(render: bool, index: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::refuses_each;
 
     #[test]
     fn property_notifications_only_get_counted_during_the_silence_exercise() {
@@ -1371,16 +1372,14 @@ mod tests {
             s.render.defaults[role] = Some(id.into());
             assert!(resolve_playback(&s).is_err());
         }
-        let mut s = base.clone();
-        s.capture.endpoints[1].endpoint_id = id.into();
-        s.capture.wave[1] = Some(id.into());
-        assert!(resolve_playback(&s).is_err());
-        let mut s = base.clone();
-        s.capture.endpoints[1].container_id = None;
-        assert!(resolve_playback(&s).is_err());
-        let mut s = base.clone();
-        s.render.endpoints[1].container_id = None;
-        assert!(resolve_playback(&s).is_err());
+        refuses_each!(base.clone(), resolve_playback, |s| [
+            {
+                s.capture.endpoints[1].endpoint_id = id.into();
+                s.capture.wave[1] = Some(id.into())
+            },
+            s.capture.endpoints[1].container_id = None,
+            s.render.endpoints[1].container_id = None,
+        ]);
         let mut s = base;
         s.capture.endpoints[1].container_id = s.render.endpoints[1].container_id.clone();
         let error = resolve_playback(&s).err().unwrap();
@@ -1722,73 +1721,39 @@ mod tests {
     fn ambiguous_or_incomplete_evidence_is_rejected() {
         let base = valid_snapshot();
 
-        let mut two_virtual_render = base.clone();
-        two_virtual_render.render.endpoints.push(device_record(
-            "render-extra",
-            Some("container-extra"),
-            true,
-        ));
-        two_virtual_render
-            .render
-            .wave
-            .push(Some("render-extra".into()));
-        assert!(resolve(&two_virtual_render).is_err());
-
-        let mut two_virtual_capture = base.clone();
-        two_virtual_capture.capture.endpoints.push(device_record(
-            "capture-extra",
-            Some("container-extra"),
-            true,
-        ));
-        two_virtual_capture
-            .capture
-            .wave
-            .push(Some("capture-extra".into()));
-        assert!(resolve(&two_virtual_capture).is_err());
-
-        let mut hint_without_wave = base.clone();
-        hint_without_wave
-            .render
-            .wave
-            .retain(|id| id.as_deref() != Some(RENDER_VIRTUAL_ID));
-        assert!(
-            resolve(&hint_without_wave).is_err(),
-            "a virtual name hint alone must not make a candidate"
-        );
-
-        let mut duplicate_wave = base.clone();
-        duplicate_wave
-            .render
-            .wave
-            .push(Some(RENDER_VIRTUAL_ID.into()));
-        assert!(resolve(&duplicate_wave).is_err());
-
-        let mut incomplete_wave = base.clone();
-        incomplete_wave.capture.wave[0] = None;
-        assert!(resolve(&incomplete_wave).is_err());
-
-        let mut empty_wave = base.clone();
-        empty_wave.render.wave.clear();
-        assert!(resolve(&empty_wave).is_err());
-
-        let mut duplicate_endpoint = base.clone();
-        duplicate_endpoint
-            .capture
-            .endpoints
-            .push(device_record("capture-virtual", None, false));
-        assert!(resolve(&duplicate_endpoint).is_err());
-
-        let mut no_render_candidate = base.clone();
-        no_render_candidate.render.endpoints[1].virtual_hint = false;
-        assert!(resolve(&no_render_candidate).is_err());
-
-        let mut no_capture_candidate = base.clone();
-        no_capture_candidate.capture.endpoints[1].virtual_hint = false;
-        assert!(resolve(&no_capture_candidate).is_err());
-
-        let mut empty_strong_id = base.clone();
-        empty_strong_id.render.endpoints[1].container_id = Some(String::new());
-        assert!(resolve(&empty_strong_id).is_err());
+        refuses_each!(base.clone(), resolve, |value| [
+            {
+                value.render.endpoints.push(device_record(
+                    "render-extra",
+                    Some("container-extra"),
+                    true,
+                ));
+                value.render.wave.push(Some("render-extra".into()))
+            },
+            {
+                value.capture.endpoints.push(device_record(
+                    "capture-extra",
+                    Some("container-extra"),
+                    true,
+                ));
+                value.capture.wave.push(Some("capture-extra".into()))
+            },
+            // A virtual name hint alone must not make a candidate.
+            value
+                .render
+                .wave
+                .retain(|id| id.as_deref() != Some(RENDER_VIRTUAL_ID)),
+            value.render.wave.push(Some(RENDER_VIRTUAL_ID.into())),
+            value.capture.wave[0] = None,
+            value.render.wave.clear(),
+            value
+                .capture
+                .endpoints
+                .push(device_record("capture-virtual", None, false)),
+            value.render.endpoints[1].virtual_hint = false,
+            value.capture.endpoints[1].virtual_hint = false,
+            value.render.endpoints[1].container_id = Some(String::new()),
+        ]);
     }
 
     #[test]

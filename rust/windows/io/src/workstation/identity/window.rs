@@ -979,6 +979,7 @@ fn explicit_conhost_tracks_cmd_with_a_running_subprocess() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::refuses_each;
     use windows::Win32::UI::WindowsAndMessaging::{WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR};
 
     const PID: u32 = 5050;
@@ -1021,13 +1022,6 @@ mod tests {
                 dpi_y: 96,
             },
         }
-    }
-
-    fn assert_invalid(label: &str, evidence: WindowEvidence) {
-        assert!(
-            validate_window_evidence(&evidence, PID, "Default").is_err(),
-            "{label}"
-        );
     }
 
     #[test]
@@ -1080,232 +1074,122 @@ mod tests {
 
     #[test]
     fn invalid_or_unknown_window_evidence_is_rejected() {
-        let mut cases: Vec<(&str, WindowEvidence)> = Vec::new();
-        let mut evidence = valid_evidence(PID);
-        evidence.handle = 0;
-        cases.push(("zero handle", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.handle = usize::MAX;
-        evidence.root = usize::MAX;
-        cases.push(("sentinel handle", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.handle = (isize::MAX as usize).wrapping_add(1);
-        evidence.root = evidence.handle;
-        cases.push(("high-bit handle", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.process.pid = 0;
-        cases.push(("zero pid", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.process.pid = PID + 1;
-        cases.push(("wrong pid", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.process.protection_level = 1;
-        cases.push(("protected process", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.thread_id = 0;
-        cases.push(("zero thread", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.root = 0x1100;
-        cases.push(("non-root", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.style |= WS_CHILD.0;
-        cases.push(("child window", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.visible = false;
-        cases.push(("hidden flag", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.style &= !WS_VISIBLE.0;
-        cases.push(("missing visible style", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.cloaked = 2;
-        cases.push(("cloaked", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.iconic = true;
-        cases.push(("iconic", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.desktop.receives_input = false;
-        cases.push(("non-interactive desktop", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.desktop.name = "Winlogon".into();
-        cases.push(("foreign desktop", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.desktop.name = String::new();
-        cases.push(("empty desktop", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.desktop.name = "Default\0".into();
-        cases.push(("nul desktop", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display_affinity = WDA_EXCLUDEFROMCAPTURE.0;
-        cases.push(("capture excluded", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display_affinity = WDA_MONITOR.0;
-        cases.push(("monitor affinity", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.owner = Some(WindowOwnerEvidence {
-            handle: evidence.handle,
-            pid: PID,
-            thread_id: 0x22,
-        });
-        cases.push(("self owner", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.owner = Some(WindowOwnerEvidence {
-            handle: 0,
-            pid: PID,
-            thread_id: 0x22,
-        });
-        cases.push(("zero owner handle", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.owner = Some(WindowOwnerEvidence {
-            handle: 0x1100,
-            pid: PID + 1,
-            thread_id: 0x33,
-        });
-        cases.push(("cross-process owner", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.owner = Some(WindowOwnerEvidence {
-            handle: 0x1100,
-            pid: PID,
-            thread_id: 0,
-        });
-        cases.push(("zero owner thread", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.class_name = String::new();
-        cases.push(("empty class", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.class_name = "A\0B".into();
-        cases.push(("nul class", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.class_name = "a".repeat(MAX_CLASS_CHARS + 1);
-        cases.push(("long class", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.client.width = 0;
-        cases.push(("zero client width", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.client.height = 0;
-        cases.push(("zero client height", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.client.width = u32::MAX;
-        cases.push(("huge client width", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.client.origin_x = i32::MAX;
-        cases.push(("overflowing client origin", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.dpi = 0;
-        cases.push(("zero dpi", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.monitor = 0;
-        cases.push(("zero monitor", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.monitor = usize::MAX;
-        cases.push(("sentinel monitor", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.device = String::new();
-        cases.push(("empty device", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.device = "A\0B".into();
-        cases.push(("nul device", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.device = "D".repeat(MAX_DEVICE_CHARS + 1);
-        cases.push(("long device", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.monitor_rect = [0, 0, 0, 1080];
-        cases.push(("zero monitor width", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.monitor_rect = [0, 1080, 1920, 0];
-        cases.push(("inverted monitor height", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.work_rect = [0, 0, 0, 100];
-        cases.push(("zero work area", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.work_rect = [0, 0, 2000, 1040];
-        cases.push(("work area outside right", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.work_rect = [0, 0, 1920, 1100];
-        cases.push(("work area outside bottom", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.flags = 2;
-        cases.push(("unknown display flags", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.dpi_x = 0;
-        cases.push(("zero display dpi x", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.dpi_y = 0;
-        cases.push(("zero display dpi y", evidence));
-        let mut evidence = valid_evidence(PID);
-        evidence.display.dpi_y = 120;
-        cases.push(("mismatched display dpi", evidence));
-
-        for (label, evidence) in cases {
-            assert_invalid(label, evidence);
-        }
+        refuses_each!(
+            valid_evidence(PID),
+            |checked: &WindowEvidence| validate_window_evidence(checked, PID, "Default"),
+            |evidence| [
+                evidence.handle = 0,
+                {
+                    evidence.handle = usize::MAX;
+                    evidence.root = usize::MAX
+                },
+                {
+                    evidence.handle = (isize::MAX as usize).wrapping_add(1);
+                    evidence.root = evidence.handle
+                },
+                evidence.process.pid = 0,
+                evidence.process.pid = PID + 1,
+                evidence.process.protection_level = 1,
+                evidence.thread_id = 0,
+                evidence.root = 0x1100,
+                evidence.style |= WS_CHILD.0,
+                evidence.visible = false,
+                evidence.style &= !WS_VISIBLE.0,
+                evidence.cloaked = 2,
+                evidence.iconic = true,
+                evidence.desktop.receives_input = false,
+                evidence.desktop.name = "Winlogon".into(),
+                evidence.desktop.name = String::new(),
+                evidence.desktop.name = "Default\0".into(),
+                evidence.display_affinity = WDA_EXCLUDEFROMCAPTURE.0,
+                evidence.display_affinity = WDA_MONITOR.0,
+                evidence.owner = Some(WindowOwnerEvidence {
+                    handle: evidence.handle,
+                    pid: PID,
+                    thread_id: 0x22,
+                }),
+                evidence.owner = Some(WindowOwnerEvidence {
+                    handle: 0,
+                    pid: PID,
+                    thread_id: 0x22,
+                }),
+                evidence.owner = Some(WindowOwnerEvidence {
+                    handle: 0x1100,
+                    pid: PID + 1,
+                    thread_id: 0x33,
+                }),
+                evidence.owner = Some(WindowOwnerEvidence {
+                    handle: 0x1100,
+                    pid: PID,
+                    thread_id: 0,
+                }),
+                evidence.class_name = String::new(),
+                evidence.class_name = "A\0B".into(),
+                evidence.class_name = "a".repeat(MAX_CLASS_CHARS + 1),
+                evidence.client.width = 0,
+                evidence.client.height = 0,
+                evidence.client.width = u32::MAX,
+                evidence.client.origin_x = i32::MAX,
+                evidence.dpi = 0,
+                evidence.display.monitor = 0,
+                evidence.display.monitor = usize::MAX,
+                evidence.display.device = String::new(),
+                evidence.display.device = "A\0B".into(),
+                evidence.display.device = "D".repeat(MAX_DEVICE_CHARS + 1),
+                evidence.display.monitor_rect = [0, 0, 0, 1080],
+                evidence.display.monitor_rect = [0, 1080, 1920, 0],
+                evidence.display.work_rect = [0, 0, 0, 100],
+                evidence.display.work_rect = [0, 0, 2000, 1040],
+                evidence.display.work_rect = [0, 0, 1920, 1100],
+                evidence.display.flags = 2,
+                evidence.display.dpi_x = 0,
+                evidence.display.dpi_y = 0,
+                evidence.display.dpi_y = 120,
+            ]
+        );
     }
 
     #[test]
     fn recheck_rejects_any_changed_valid_evidence() {
         let expected = valid_evidence(PID);
-        validate_window_recheck(&expected, &expected.clone(), PID, "Default").unwrap();
-
-        let mut cases: Vec<(&str, WindowEvidence)> = Vec::new();
-        let mut fresh = expected.clone();
-        fresh.handle = 0x1100;
-        fresh.root = 0x1100;
-        cases.push(("window handle", fresh));
-        let mut fresh = expected.clone();
-        fresh.thread_id = 0x23;
-        cases.push(("window thread", fresh));
-        let mut fresh = expected.clone();
-        fresh.owner = Some(WindowOwnerEvidence {
-            handle: 0x1200,
-            pid: PID,
-            thread_id: 0x33,
-        });
-        cases.push(("window owner", fresh));
-        let mut fresh = expected.clone();
-        fresh.class_name = "OtherWindowClass".into();
-        cases.push(("window class", fresh));
-        let mut fresh = expected.clone();
-        fresh.style |= 0x0001_0000;
-        cases.push(("window style", fresh));
-        let mut fresh = expected.clone();
-        fresh.ex_style = 0x0000_0100;
-        cases.push(("window ex style", fresh));
-        let mut fresh = expected.clone();
-        fresh.desktop.name = "default".into();
-        cases.push(("desktop name", fresh));
-        let mut fresh = expected.clone();
-        fresh.client.origin_x += 1;
-        cases.push(("client origin", fresh));
-        let mut fresh = expected.clone();
-        fresh.client.height += 1;
-        cases.push(("client size", fresh));
-        let mut fresh = expected.clone();
-        fresh.dpi = 120;
-        fresh.display.dpi_x = 120;
-        fresh.display.dpi_y = 120;
-        cases.push(("window dpi", fresh));
-        let mut fresh = expected.clone();
-        fresh.display.monitor = 0x2001;
-        cases.push(("display monitor", fresh));
-        let mut fresh = expected.clone();
-        fresh.display.device = r"\\.\DISPLAY2".into();
-        cases.push(("display device", fresh));
-        let mut fresh = expected.clone();
-        fresh.display.monitor_rect = [-1920, 0, 0, 1080];
-        fresh.display.work_rect = [-1920, 0, 0, 1040];
-        cases.push(("display geometry", fresh));
-        let mut fresh = expected.clone();
-        fresh.display.flags = 0;
-        cases.push(("display flags", fresh));
-
-        for (label, fresh) in cases {
-            validate_window_evidence(&fresh, PID, "Default").unwrap_or_else(|error| {
-                panic!("changed case {label} should remain structurally valid: {error}")
-            });
-            assert!(
-                validate_window_recheck(&expected, &fresh, PID, "Default").is_err(),
-                "{label}"
-            );
-        }
+        refuses_each!(
+            expected.clone(),
+            |checked: &WindowEvidence| {
+                // The changed window is a valid one too; only the recheck can refuse it.
+                validate_window_evidence(checked, PID, "Default").unwrap();
+                validate_window_recheck(&expected, checked, PID, "Default")
+            },
+            |fresh| [
+                {
+                    fresh.handle = 0x1100;
+                    fresh.root = 0x1100
+                },
+                fresh.thread_id = 0x23,
+                fresh.owner = Some(WindowOwnerEvidence {
+                    handle: 0x1200,
+                    pid: PID,
+                    thread_id: 0x33,
+                }),
+                fresh.class_name = "OtherWindowClass".into(),
+                fresh.style |= 0x0001_0000,
+                fresh.ex_style = 0x0000_0100,
+                fresh.desktop.name = "default".into(),
+                fresh.client.origin_x += 1,
+                fresh.client.height += 1,
+                {
+                    fresh.dpi = 120;
+                    fresh.display.dpi_x = 120;
+                    fresh.display.dpi_y = 120
+                },
+                fresh.display.monitor = 0x2001,
+                fresh.display.device = r"\\.\DISPLAY2".into(),
+                {
+                    fresh.display.monitor_rect = [-1920, 0, 0, 1080];
+                    fresh.display.work_rect = [-1920, 0, 0, 1040]
+                },
+                fresh.display.flags = 0,
+            ]
+        );
     }
 
     #[test]

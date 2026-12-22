@@ -440,6 +440,7 @@ fn valid_handle(handle: usize) -> bool {
 mod tests {
     use super::super::{DesktopEvidence, LogonEvidence, ProcessEvidence, TokenEvidence};
     use super::*;
+    use crate::test_support::refuses_each;
 
     const PID: u32 = 5050;
 
@@ -526,47 +527,35 @@ mod tests {
         validate_application_identity(&worker, &process).unwrap();
         assert_eq!(application_desktop(&worker).unwrap(), "Default");
 
-        let mut stale = process.clone();
-        stale.process.pid = worker.process.pid;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.process.pid = 0;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.process.created = 0;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.process.session_id = worker.parent;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.token.account_sid = "S-1-5-21-1000-2000-3000-2000".into();
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.token.authentication_id += 1;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.token.session_id = worker.parent;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.token.elevated = true;
-        assert!(validate_application_identity(&worker, &stale).is_err());
-        let mut stale = process.clone();
-        stale.token.primary = false;
-        assert!(validate_application_identity(&worker, &stale).is_err());
+        refuses_each!(
+            process.clone(),
+            |checked: &BoundEvidence| validate_application_identity(&worker, checked),
+            |stale| [
+                stale.process.pid = worker.process.pid,
+                stale.process.pid = 0,
+                stale.process.created = 0,
+                stale.process.session_id = worker.parent,
+                stale.token.account_sid = "S-1-5-21-1000-2000-3000-2000".into(),
+                stale.token.authentication_id += 1,
+                stale.token.session_id = worker.parent,
+                stale.token.elevated = true,
+                stale.token.primary = false,
+            ]
+        );
 
         let mut bad_worker = worker.clone();
         bad_worker.desktop.thread_receives_input = false;
         assert!(validate_application_identity(&bad_worker, &process).is_err());
         assert!(application_desktop(&bad_worker).is_err());
-        let mut bad_worker = worker.clone();
-        bad_worker.desktop.thread_desktop = Some("Winlogon".into());
-        assert!(validate_application_identity(&bad_worker, &process).is_err());
-        let mut bad_worker = worker.clone();
-        bad_worker.desktop.thread_desktop = None;
-        assert!(validate_application_identity(&bad_worker, &process).is_err());
-        let mut bad_worker = worker.clone();
-        bad_worker.desktop.thread_desktop = Some("Default\0".into());
-        assert!(validate_application_identity(&bad_worker, &process).is_err());
+        refuses_each!(
+            worker.clone(),
+            |checked: &WorkerEvidence| validate_application_identity(checked, &process),
+            |bad_worker| [
+                bad_worker.desktop.thread_desktop = Some("Winlogon".into()),
+                bad_worker.desktop.thread_desktop = None,
+                bad_worker.desktop.thread_desktop = Some("Default\0".into()),
+            ]
+        );
     }
 
     #[test]
@@ -582,55 +571,35 @@ mod tests {
         validate_thread_desktop_guard(&variant, "Default").unwrap();
         validate_thread_desktop_steady(&guard, &guard.clone(), "Default").unwrap();
 
-        let malformed = [
-            ThreadDesktopGuard {
-                handle: 0,
-                ..guard.clone()
-            },
-            ThreadDesktopGuard {
-                handle: usize::MAX,
-                ..guard.clone()
-            },
-            ThreadDesktopGuard {
-                handle: (isize::MAX as usize).wrapping_add(1),
-                ..guard.clone()
-            },
-            ThreadDesktopGuard {
-                name: String::new(),
-                ..guard.clone()
-            },
-            ThreadDesktopGuard {
-                name: "Default\0".into(),
-                ..guard.clone()
-            },
-            ThreadDesktopGuard {
-                name: "Winlogon".into(),
-                ..guard.clone()
-            },
-            ThreadDesktopGuard {
-                receives_input: false,
-                ..guard.clone()
-            },
-        ];
-        for bad in malformed {
-            assert!(validate_thread_desktop_guard(&bad, "Default").is_err());
-        }
+        refuses_each!(
+            guard.clone(),
+            |checked: &ThreadDesktopGuard| validate_thread_desktop_guard(checked, "Default"),
+            |bad| [
+                bad.handle = 0,
+                bad.handle = usize::MAX,
+                bad.handle = (isize::MAX as usize).wrapping_add(1),
+                bad.name = String::new(),
+                bad.name = "Default\0".into(),
+                bad.name = "Winlogon".into(),
+                bad.receives_input = false,
+            ]
+        );
         for expected in ["", "Default\0"] {
             assert!(validate_thread_desktop_guard(&guard, expected).is_err());
         }
 
-        let mut changed_handle = guard.clone();
-        changed_handle.handle += 1;
-        assert!(validate_thread_desktop_steady(&guard, &changed_handle, "Default").is_err());
-        let mut changed_name = guard.clone();
-        changed_name.name = "Other".into();
-        assert!(validate_thread_desktop_steady(&guard, &changed_name, "Default").is_err());
-        let mut changed_input = guard.clone();
-        changed_input.receives_input = false;
-        assert!(validate_thread_desktop_steady(&guard, &changed_input, "Default").is_err());
-        let mut malformed_fresh = guard.clone();
-        malformed_fresh.handle = 0;
-        assert!(validate_thread_desktop_steady(&guard, &malformed_fresh, "Default").is_err());
+        refuses_each!(
+            guard.clone(),
+            |checked: &ThreadDesktopGuard| validate_thread_desktop_steady(
+                &guard, checked, "Default"
+            ),
+            |value| [
+                value.handle += 1,
+                value.name = "Other".into(),
+                value.receives_input = false,
+                value.handle = 0,
+            ]
+        );
     }
 
     #[test]
