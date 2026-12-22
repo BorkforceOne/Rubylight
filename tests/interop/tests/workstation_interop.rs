@@ -2245,6 +2245,19 @@ impl<const N: usize> Windows<N> {
         .await;
     }
 
+    /// Nightjar asks for the clipboard after the first picture of each layout: a new layout
+    /// withdraws the consent given on the one before.
+    async fn share_clipboard(&mut self) {
+        self.live.request_clipboard();
+        until("clipboard bound", Duration::from_secs(10), || {
+            matches!(
+                self.event(),
+                Some(Event::Bound(route)) if route.service() == Service::Clipboard
+            )
+        })
+        .await;
+    }
+
     /// Present waiting pictures and return the first other event, if any.
     fn event(&mut self) -> Option<Event> {
         loop {
@@ -2357,14 +2370,7 @@ impl OneWindow {
         };
         let upload = live.start_transfer(file, 9);
         let mut windows = Windows::shown_on(live).await;
-        windows.live.request_clipboard();
-        until("clipboard bound", Duration::from_secs(10), || {
-            matches!(
-                windows.event(),
-                Some(Event::Bound(route)) if route.service() == Service::Clipboard
-            )
-        })
-        .await;
+        windows.share_clipboard().await;
         Ok(Self {
             work,
             windows,
@@ -2391,6 +2397,8 @@ impl OneWindow {
         let live = &mut self.windows.live;
         live.finish_transfer(nightjar_core::work_files::Direction::Upload, self.upload);
         assert!(self.work.child.uploaded.load(Ordering::SeqCst));
+        self.windows.share_clipboard().await;
+        let live = &mut self.windows.live;
         self.work.child.copy_in_work("still shared".into());
         let mut copied = false;
         until("the copy", Duration::from_secs(5), || {
@@ -2440,12 +2448,18 @@ async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Resu
     let mut session = OneWindow::new().await?;
     session.window_goes_away().await;
     let child = session.work.child.clone();
+    let splash = child.opened.load(Ordering::SeqCst);
     let opens = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         child.show_only(&[42]);
     });
     session.windows.renew(3).unwrap();
     opens.join().unwrap();
+    let opened = session.work.child.opened.load(Ordering::SeqCst);
+    assert!(
+        opened > splash,
+        "the main window is opened, not the splash window kept"
+    );
     session.windows.show_pictures().await;
     session.everything_else_goes_on().await;
     Ok(())

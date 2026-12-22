@@ -33,12 +33,13 @@ pub use warnings::{UPDATE_FAILED, remember_check};
 
 #[cfg(test)]
 use download::{
-    DownloadPaused, InstallerRejected, arrived, hash_prefix, prepare_download, remove_downloads,
-    remove_legacy_downloads, resumable, resumes, stale_transactions, transfer,
+    DRIVERS_MAY_BE_NEWER, DownloadPaused, InstallerRejected, arrived, hash_prefix,
+    prepare_download, remove_downloads, remove_legacy_downloads, resumable, resumes,
+    stale_transactions, transfer,
 };
 use download::{
-    NEXT_TIDY, check_recovery, download, failed, finish_download, remove_download, tidy_downloads,
-    tidy_soon, verify,
+    NEXT_TIDY, check_recovery, download, failed, finish_download, last_install, remove_download,
+    tidy_downloads, tidy_soon, verify,
 };
 
 const IDLE_SECONDS: u64 = 60;
@@ -121,9 +122,7 @@ pub fn status(h: &Shared) -> Value {
     state["deferred"] = json!(streaming(h) && next_check(h).is_some_and(|at| now() >= at));
     // A device's Install now held back by another device's stream.
     state["waiting_for"] = json!(held_for_others(h).map(|busy| busy.message()));
-    state["last_install"] =
-        butterpollo_session::state::load_json(&h.directory.join("update-result.json"), json!(null))
-            .unwrap_or(Value::Null);
+    state["last_install"] = last_install(&h.directory);
     state
 }
 

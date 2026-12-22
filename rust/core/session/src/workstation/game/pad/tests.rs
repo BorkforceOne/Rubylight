@@ -176,7 +176,8 @@ fn nothing_is_pressed_after_the_stream_ends() {
     let port = seat.port();
     let gate = Gate::default();
     let press = event(0, 1, 0x1000);
-    let ends: [fn(&Gate, &mut Seat<World, World>); 3] = [
+    type End = fn(&Gate, &mut Seat<World, World>);
+    let ends: [End; 3] = [
         |_, seat| seat.release(),
         |gate, seat| {
             gate.stop();
