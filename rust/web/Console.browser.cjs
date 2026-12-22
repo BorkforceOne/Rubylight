@@ -1978,7 +1978,7 @@ test('the game preset and permission details point separately to Work access', a
   });
   await page.goto(base + '/devices?view=paired');
   await page.getByText('Game access · Everything').waitFor();
-  const summary = page.getByText('View permissions', { exact: true });
+  const summary = page.getByText('View permissions');
   await summary.tap();
   await page.locator('details.access-details[open]').getByText(/Launch apps/).waitFor();
   assert.equal(await page.getByText('All permissions').count(), 0);

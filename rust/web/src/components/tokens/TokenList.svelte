@@ -76,7 +76,7 @@
             disabled={revoking !== null}
             onclick={() => revoke(token)}
           >
-            Revoke
+            Revoke<span class="visually-hidden">{` ${created(token.created_at)}`}</span>
           </Button>
         </li>
       {/each}

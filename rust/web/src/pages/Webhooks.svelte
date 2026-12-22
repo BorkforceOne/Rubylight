@@ -218,10 +218,10 @@
                 {/if}
               </div>
               <div class="actions">
-                <Button size="sm" busy={testing === hook.url} disabled={testing !== null} onclick={() => test(hook)}>Send test</Button>
-                <Button size="sm" disabled={busy} onclick={() => edit(hook)}>Edit</Button>
-                <Button size="sm" disabled={busy} onclick={() => rotate(hook)}>New secret</Button>
-                <Button size="sm" variant="danger" disabled={busy} onclick={() => remove(hook)}>Delete</Button>
+                <Button size="sm" busy={testing === hook.url} disabled={testing !== null} onclick={() => test(hook)}>Send test<span class="visually-hidden">{` ${hook.url}`}</span></Button>
+                <Button size="sm" disabled={busy} onclick={() => edit(hook)}>Edit<span class="visually-hidden">{` ${hook.url}`}</span></Button>
+                <Button size="sm" disabled={busy} onclick={() => rotate(hook)}>New secret<span class="visually-hidden">{` ${hook.url}`}</span></Button>
+                <Button size="sm" variant="danger" disabled={busy} onclick={() => remove(hook)}>Delete<span class="visually-hidden">{` ${hook.url}`}</span></Button>
               </div>
             </li>
           {/each}

@@ -719,13 +719,13 @@ test('API tokens say when a refresh fails, and both lists can be retried', async
   await page.getByText('Could not load the API paths: Routes unavailable', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Retry the API paths', exact: true }).click();
   await page.getByRole('checkbox', { name: 'GET /api/apps', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await page.getByRole('button', { name: /^Revoke / }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click();
   await page.getByText('Could not refresh the tokens: Tokens unavailable. Showing the last known state.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Retry the tokens', exact: true }).click();
   // Nothing left to list: the page goes back to making the first one.
   await page.getByRole('button', { name: 'Retry the tokens', exact: true }).waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('button', { name: 'Revoke', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^Revoke / }).count(), 0);
   await page.getByRole('heading', { name: 'Create a token' }).waitFor();
 });
 
