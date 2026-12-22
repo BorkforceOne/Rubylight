@@ -41,6 +41,8 @@ pub struct Stats {
     pub pipeline_console: std::sync::Mutex<butterpollo_media_policy::pipeline_rates::Sampler>,
     /// Socket read to injected for ENet input passes, for the `stream timings` line.
     pub input_latency: std::sync::Mutex<butterpollo_input_policy::input_latency::InputLatency>,
+    /// The control worker's longest pass and the longest input driver calls, for the same line.
+    pub control_stalls: butterpollo_input_policy::input_latency::ControlStalls,
     /// Last admitted client input timestamp per kind, lock-free for `GET /api/rtsp/sessions`.
     pub last_input: LastInput,
 }

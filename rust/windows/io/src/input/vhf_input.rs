@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use butterpollo_input_policy::{
     hid_keymap::HidKey,
+    input_latency::{DRIVER_CALLS, Device},
     virtual_hid::{Contact, MAX_CONTACTS},
 };
 use rubylight_vgamepad_proto::profiles::vhid_input::{
@@ -120,6 +121,14 @@ fn ioctl(
     }
     out.truncate(returned as usize);
     Ok(out)
+}
+
+/// Sends one input report, its time kept for the `stream timings` line: the call is
+/// synchronous, and the keyboard's and the mouse's run on the shared control thread.
+fn submit(device: Device, handle: HANDLE, code: u32, input: &[u8]) -> windows::core::Result<()> {
+    DRIVER_CALLS
+        .timed(device, || ioctl(handle, code, input, 0))
+        .map(|_| ())
 }
 
 /// Queries `available_features` from the installed VHF driver, returning `0` when
@@ -1011,7 +1020,12 @@ impl VhfKeyboardSlot {
                 return false;
             };
             let bytes = req.to_bytes();
-            match ioctl(handle.0, IOCTL_VHID_SUBMIT_KEYBOARD, &bytes, 0) {
+            match submit(
+                Device::Keyboard,
+                handle.0,
+                IOCTL_VHID_SUBMIT_KEYBOARD,
+                &bytes,
+            ) {
                 Ok(_) => return true,
                 Err(err) => {
                     tracing::warn!(%err, "VHF virtual keyboard submit failed; falling back to SendInput");
@@ -1308,7 +1322,7 @@ impl VhfMouseSlot {
             let mut lost = false;
             while let Some((req, count)) = next_mouse_request(&ops[applied..]) {
                 let bytes = req.to_bytes();
-                if let Err(err) = ioctl(handle.0, IOCTL_VHID_SUBMIT_MOUSE, &bytes, 0) {
+                if let Err(err) = submit(Device::Mouse, handle.0, IOCTL_VHID_SUBMIT_MOUSE, &bytes) {
                     lost = is_handle_lost(&err);
                     tracing::warn!(%err, applied, "VHF virtual mouse submit failed; falling back");
                     inner.handle = None;
@@ -1341,7 +1355,7 @@ impl VhfMouseSlot {
                 return false;
             };
             let bytes = VhidMouseSubmitRequest::wake_cursor().to_bytes();
-            match ioctl(handle.0, IOCTL_VHID_SUBMIT_MOUSE, &bytes, 0) {
+            match submit(Device::Mouse, handle.0, IOCTL_VHID_SUBMIT_MOUSE, &bytes) {
                 Ok(_) => return true,
                 Err(err) => {
                     inner.handle = None;
@@ -1715,7 +1729,12 @@ impl VhfTouchpadSlot {
             };
         }
         let submit_bytes = req.to_bytes();
-        if let Err(err) = ioctl(raw_handle, IOCTL_VHID_SUBMIT_TOUCHPAD, &submit_bytes, 0) {
+        if let Err(err) = submit(
+            Device::Touchpad,
+            raw_handle,
+            IOCTL_VHID_SUBMIT_TOUCHPAD,
+            &submit_bytes,
+        ) {
             let lost = is_handle_lost(&err);
             tracing::warn!(%err, lost, "VHF Precision Touchpad submit failed");
             inner.handle = None;
