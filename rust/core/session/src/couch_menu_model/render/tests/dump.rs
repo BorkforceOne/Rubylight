@@ -249,16 +249,26 @@ fn couch_menu_render_dump() {
     for size in sizes.split(',') {
         let (w, h) = size.split_once('x').unwrap();
         let layout = Layout::for_stream(w.parse().unwrap(), h.parse().unwrap()).unwrap();
-        let mut slowest = std::time::Duration::ZERO;
-        let mut bytes = 0;
-        for (name, run) in states(layout) {
-            let started = Instant::now();
-            let frame = run.frame();
-            slowest = slowest.max(started.elapsed());
-            bytes = bytes.max(frame.rgba.len());
-            let path = dir.join(format!("{size}-{name}.png"));
-            write_png(&path, frame.target, png::ColorType::Rgb, &composite(&frame));
-        }
+        // Four threads: one alone takes longer than a test may.
+        let states = std::sync::Mutex::new(states(layout).into_iter());
+        let next = || states.lock().unwrap().next();
+        let largest = std::sync::Mutex::new((std::time::Duration::ZERO, 0));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while let Some((name, run)) = next() {
+                        let started = Instant::now();
+                        let frame = run.frame();
+                        let took = started.elapsed();
+                        let path = dir.join(format!("{size}-{name}.png"));
+                        write_png(&path, frame.target, png::ColorType::Rgb, &composite(&frame));
+                        let mut largest = largest.lock().unwrap();
+                        *largest = (largest.0.max(took), largest.1.max(frame.rgba.len()));
+                    }
+                });
+            }
+        });
+        let (slowest, bytes) = largest.into_inner().unwrap();
         println!("{size}: at most {slowest:?} and {bytes} bytes for a drawing");
     }
     // Only the panel, straight alpha, for a picture put together elsewhere.
