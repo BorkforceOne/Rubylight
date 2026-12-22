@@ -395,3 +395,27 @@ fn failed_bitrate_reconfigure_keeps_the_config_and_a_rise_needs_no_keyframe() ->
     assert_clean();
     Ok(())
 }
+
+#[test]
+fn a_new_picture_size_waits_for_a_busy_gpu_on_the_graphics_queue() -> Result<()> {
+    reset();
+    // The picture in flight is not written until a game lets go of the GPU,
+    // later than DRAIN_TIMEOUT (100 ms).
+    state(|d| d.lock_busy = usize::MAX);
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    let slot = input(&mut encoder, 17)?;
+    encoder.submit(slot, None, true, Instant::now())?;
+    let driver = current_driver();
+    let game = std::thread::spawn(move || {
+        std::thread::sleep(DRAIN_TIMEOUT + Duration::from_millis(100));
+        driver.lock().unwrap().lock_busy = 0;
+    });
+    let cleared = encoder.clear_inputs();
+    game.join().unwrap();
+    cleared?;
+    assert_eq!(encoder.poll()?.len(), 1);
+    state(|d| assert!(d.resources.is_empty()));
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}

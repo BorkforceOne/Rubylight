@@ -338,10 +338,11 @@ impl Session {
     }
 
     /// Finish the frames in flight before the conversion takes pictures of
-    /// another size or pixel format. A drain that times out moves the stream to
-    /// the D3D11 graphics queue, so this waits as long as
-    /// [`Self::ensure_d3d12_overlap`]: a game changing its resolution is often
-    /// loading, and then holds the GPU for longer than `DRAIN_TIMEOUT`.
+    /// another size or pixel format. A drain that times out recreates the
+    /// encoder, and moves a D3D12 session to the D3D11 graphics queue, so this
+    /// waits as long as [`Self::ensure_d3d12_overlap`]: a game changing its
+    /// resolution is often loading, and then holds the GPU for longer than
+    /// `DRAIN_TIMEOUT`.
     pub(super) fn drain_for_new_surface(&mut self) -> Result<()> {
         self.drain_within(COMPLETION_TIMEOUT)
     }
