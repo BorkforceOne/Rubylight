@@ -1,2 +1,2 @@
-# Adaptive bitrate that reacts to network delay
-- **Adaptive bitrate → On, and react to network delay** (off by default) no longer lowers the bitrate when Wi-Fi only pauses for a moment, when a few frames of a calm picture are lost, or below what a game slower than the stream needs, and it no longer slows down sending on a network that carries the whole stream.
+# Auto · Favor low delay
+- **Bitrate → Auto · Favor low delay** (off by default) keeps the full bitrate on Wi-Fi with room to spare. It no longer takes short Wi-Fi pauses for congestion: in our measurements a 40 Mbps stream beside a download fell to about 11 Mbps and pictures came later before, and now it stays at full quality, with a median delay of 31 instead of 35 ms. It also gives the bitrate back after a dip when a game runs slower than the stream, and no longer lowers it for a few frames lost in a calm scene. **Auto** remains the default: reacting to delay was not measurably faster in our tests.
