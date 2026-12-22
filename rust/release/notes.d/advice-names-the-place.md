@@ -1,1 +1,0 @@
-- **Advice you can follow.** When Rubylight explains a failed start, a missing driver, a failed update or a Windows session problem, it now says what to do first. In most places it also names the setting and the page as the console shows them.

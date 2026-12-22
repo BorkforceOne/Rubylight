@@ -1,1 +1,0 @@
-- **A plain-text guide on the website.** `llms.txt` lists what Rubylight does and where its documentation is. Thanks to **晏柯（月光AI工作室）** (@stemyk8-ops, #330).

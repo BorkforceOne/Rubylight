@@ -1,1 +1,0 @@
-- **Forwarded USB devices stay connected while you don't use them.** A flight stick left alone, a security key, a serial adapter or an idle flash drive was unplugged from the PC after ten quiet minutes. It now stays until you detach it or the stream ends. A client that stops answering is still disconnected.

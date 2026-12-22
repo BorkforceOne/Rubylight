@@ -1,1 +1,0 @@
-- **RTX HDR says why it is not running.** RTX HDR needs a display in SDR. If the streamed display stays in HDR, for example because another stream shares it, the stream card now says so and what to do. If the game has its own HDR, you can ignore it.

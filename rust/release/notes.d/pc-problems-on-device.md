@@ -1,1 +1,0 @@
-- **The PC's problems reach your device.** When the PC can't capture sound, has no working controller driver, ignores a device's keyboard because of its permissions or restarts a picture that stopped, Nightjar 8.0.2 says so on the first page of its Control Center. Until now only the console on the PC did.

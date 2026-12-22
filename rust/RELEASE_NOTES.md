@@ -1,10 +1,110 @@
-# Rubylight 8.0.1 for Windows
+# Rubylight 8.0.2 for Windows
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [6.5.3](#new-in-653) · [6.5.2](#new-in-652) · [6.5.1](#new-in-651) · [6.5.0](#new-in-650) · [6.4.5](#new-in-645) · [6.4.4](#new-in-644) · [6.4.3](#new-in-643) · [6.4.1](#new-in-641) · [6.4.0](#new-in-640) · [6.3.3](#new-in-633) · [6.3.2](#new-in-632) · [6.3.1](#new-in-631) · [6.3.0](#new-in-630) · [6.2.0](#new-in-620) · [6.1.0](#new-in-610) · [6.0.1](#new-in-601) · [6.0.0](#new-in-600) · [4.8.0](#new-in-480) · [4.7.1](#new-in-471) · [4.7.0](#new-in-470) · [4.6.0](#new-in-460) · [4.5.0](#new-in-450) · [4.4.0](#new-in-440) · [4.3.3](#new-in-433) · [4.3.2](#new-in-432) · [4.3.1](#new-in-431) · [4.3.0](#new-in-430) · [4.2.0](#new-in-420) · [4.1.0](#new-in-410) · [4.0.2](#new-in-402) · [4.0.1](#new-in-401) · [4.0.0](#new-in-400) · [3.11.10](#new-in-31110) · [3.11.9](#new-in-3119) · [3.11.8](#new-in-3118) · [3.11.7](#new-in-3117) · [3.11.6](#new-in-3116) · [3.11.5](#new-in-3115) · [3.11.4](#new-in-3114) · [3.11.3](#new-in-3113) · [3.11.2](#new-in-3112) · [3.11.1](#new-in-3111) · [3.11.0](#new-in-3110) · [3.10.0](#new-in-3100) · [3.9.0](#new-in-390) · [3.8.0](#new-in-380) · [3.7.0](#new-in-370) · [3.6.2](#new-in-362) · [3.6.1](#new-in-361) · [3.6.0](#new-in-360) · [3.5.0](#new-in-350) · [3.4.0](#new-in-340) · [3.3.0](#new-in-330) · [3.2.2](#new-in-322) · [3.2.1](#new-in-321) · [3.2.0](#new-in-320) · [3.1.1](#new-in-311) · [3.1.0](#new-in-310) · [3.0.1](#new-in-301) · [3.0.0](#new-in-300) · [3.0.0-rc.5](#new-in-300-rc5) · [3.0.0-rc.4](#new-in-300-rc4) · [3.0.0-rc.3](#new-in-300-rc3) · [3.0.0-rc.2](#new-in-300-rc2) · [3.0.0-rc.1](#new-in-300-rc1) · [3.0.0-beta.1](#new-in-300-beta1) · [3.0.0-alpha.3](#new-in-300-alpha3) · [3.0.0-alpha.2](#new-in-300-alpha2) · [3.0.0-alpha.1](#new-in-300-alpha1) · [2.6.0](#new-in-260) · [2.5.13](#new-in-2513) · [2.5.12](#new-in-2512) · [2.5.11](#new-in-2511) · [2.5.10](#new-in-2510) · [2.5.9](#new-in-259) · [2.5.8](#new-in-258) · [2.5.7](#new-in-257) · [2.5.6](#new-in-256) · [2.5.5](#new-in-255) · [2.5.4](#new-in-254) · [2.5.3](#new-in-253) · [2.5.2](#new-in-252) · [2.5.1](#new-in-251) · [2.5.0](#new-in-250) · [2.4.8](#new-in-248) · [2.4.7](#new-in-247) · [2.4.6](#new-in-246) · [2.4.5](#new-in-245) · [2.4.4](#new-in-244) · [2.4.3](#new-in-243) · [2.4.2](#new-in-242) · [2.4.1](#new-in-241) · [2.4.0](#new-in-240) · [2.3.1](#new-in-231) · [2.3.0](#new-in-230) · [2.2.2 – 2.2.21](#new-in-2221) · [2.2.1](#new-in-221) · [2.2.0](#new-in-220) · [2.1.0](#new-in-210) · [2.0.x](#new-in-201) · [release candidates](#new-in-rc30)
+**Release history:** [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [6.5.3](#new-in-653) · [6.5.2](#new-in-652) · [6.5.1](#new-in-651) · [6.5.0](#new-in-650) · [6.4.5](#new-in-645) · [6.4.4](#new-in-644) · [6.4.3](#new-in-643) · [6.4.1](#new-in-641) · [6.4.0](#new-in-640) · [6.3.3](#new-in-633) · [6.3.2](#new-in-632) · [6.3.1](#new-in-631) · [6.3.0](#new-in-630) · [6.2.0](#new-in-620) · [6.1.0](#new-in-610) · [6.0.1](#new-in-601) · [6.0.0](#new-in-600) · [4.8.0](#new-in-480) · [4.7.1](#new-in-471) · [4.7.0](#new-in-470) · [4.6.0](#new-in-460) · [4.5.0](#new-in-450) · [4.4.0](#new-in-440) · [4.3.3](#new-in-433) · [4.3.2](#new-in-432) · [4.3.1](#new-in-431) · [4.3.0](#new-in-430) · [4.2.0](#new-in-420) · [4.1.0](#new-in-410) · [4.0.2](#new-in-402) · [4.0.1](#new-in-401) · [4.0.0](#new-in-400) · [3.11.10](#new-in-31110) · [3.11.9](#new-in-3119) · [3.11.8](#new-in-3118) · [3.11.7](#new-in-3117) · [3.11.6](#new-in-3116) · [3.11.5](#new-in-3115) · [3.11.4](#new-in-3114) · [3.11.3](#new-in-3113) · [3.11.2](#new-in-3112) · [3.11.1](#new-in-3111) · [3.11.0](#new-in-3110) · [3.10.0](#new-in-3100) · [3.9.0](#new-in-390) · [3.8.0](#new-in-380) · [3.7.0](#new-in-370) · [3.6.2](#new-in-362) · [3.6.1](#new-in-361) · [3.6.0](#new-in-360) · [3.5.0](#new-in-350) · [3.4.0](#new-in-340) · [3.3.0](#new-in-330) · [3.2.2](#new-in-322) · [3.2.1](#new-in-321) · [3.2.0](#new-in-320) · [3.1.1](#new-in-311) · [3.1.0](#new-in-310) · [3.0.1](#new-in-301) · [3.0.0](#new-in-300) · [3.0.0-rc.5](#new-in-300-rc5) · [3.0.0-rc.4](#new-in-300-rc4) · [3.0.0-rc.3](#new-in-300-rc3) · [3.0.0-rc.2](#new-in-300-rc2) · [3.0.0-rc.1](#new-in-300-rc1) · [3.0.0-beta.1](#new-in-300-beta1) · [3.0.0-alpha.3](#new-in-300-alpha3) · [3.0.0-alpha.2](#new-in-300-alpha2) · [3.0.0-alpha.1](#new-in-300-alpha1) · [2.6.0](#new-in-260) · [2.5.13](#new-in-2513) · [2.5.12](#new-in-2512) · [2.5.11](#new-in-2511) · [2.5.10](#new-in-2510) · [2.5.9](#new-in-259) · [2.5.8](#new-in-258) · [2.5.7](#new-in-257) · [2.5.6](#new-in-256) · [2.5.5](#new-in-255) · [2.5.4](#new-in-254) · [2.5.3](#new-in-253) · [2.5.2](#new-in-252) · [2.5.1](#new-in-251) · [2.5.0](#new-in-250) · [2.4.8](#new-in-248) · [2.4.7](#new-in-247) · [2.4.6](#new-in-246) · [2.4.5](#new-in-245) · [2.4.4](#new-in-244) · [2.4.3](#new-in-243) · [2.4.2](#new-in-242) · [2.4.1](#new-in-241) · [2.4.0](#new-in-240) · [2.3.1](#new-in-231) · [2.3.0](#new-in-230) · [2.2.2 – 2.2.21](#new-in-2221) · [2.2.1](#new-in-221) · [2.2.0](#new-in-220) · [2.1.0](#new-in-210) · [2.0.x](#new-in-201) · [release candidates](#new-in-rc30)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.0.1 installer is named `rubylight-setup-8.0.1.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.0.2 installer is named `rubylight-setup-8.0.2.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.0.2
+
+**Rubylight 8.0.2 makes games smoother when their frame rate doesn't quite match your display, puts your games at the center of a new console, and installs again on Windows 11 PCs where setup refused the system drive.** It also brings back sticks and buttons in older SDL games, and your PC's sound after a stream with a DualSense.
+
+**Please update, above all if you send invites or pairing links.** 8.0.2 closes three gaps in what others can reach on your PC or do to it, listed under **Access** below.
+
+#### What's new
+
+- **Smoother games, and less delay:** When a game runs at or below the stream's frame rate, Rubylight now sends each of its frames once, as soon as it is ready. Before, it held some back and sent others twice. On our test PC, a 60 fps test picture that didn't quite match the display had 40 % of its frames held back, and now none. The slowest 5 % took at least 17 ms from drawn to decoded, now 7. For games that already hold the stream's own 60 or 120 fps, don't expect a difference.
+- **Games faster or slower than the stream:** A game that runs faster than the stream now goes out at even steps, so a 60 Hz screen should repeat clearly fewer pictures. The price: such games, for example at 90 or 144 fps on a 60 fps stream, arrive about 2 to 4 ms later. A game that runs slower than the stream looks sharper, because its pictures now get the bitrate that used to go into repeats. These bigger pictures take a little longer to send: a 30 fps game may arrive about 2 ms later.
+- **A console built around your games:** Home shows the running game with its cover, who plays and how well it runs. Settings are one page that opens on **Essentials**, and the search lists settings ready to change. Pairing, game pages, device settings and guest invites are rebuilt to match, on phones too. What used to be **All settings → Picture** is now **Settings → Picture**.
+- **Better play in the browser:** Mouse and controller react faster, and after a network change the page goes back into your game by itself. You can choose the bitrate, switch games, type text from a phone or TV, use your finger as a trackpad, and send keys like Alt+Tab and the Windows key to the PC.
+- **Rubylight says what is wrong and what to do:** No sound, no working controller driver or a picture that stopped? Nightjar 8.0.2 now tells you on the device you play on. The tray icon names a problem and opens the page that helps. When one of your settings turns down a pairing, a game or a device, the message says which one and where to find it.
+- **Nightjar 8.0.2:** Motion should be more even on Windows for new installations, for about half a screen refresh more delay, and you can switch that off. Keys and clicks reach the PC sooner on Windows and Linux, one button wakes your PC and starts the game, and on Android you can aim by turning your phone. Thanks to **harleybong** (@harleybong, https://github.com/RamazanKara/nightjar/pull/406) for two streaming hosts on one PC and **ouryuk** (@ouryuk, #323) for Raspberry Pi 5 video. [All changes in Nightjar](https://github.com/RamazanKara/nightjar/releases/tag/v8.0.2).
+
+#### Also new
+
+- **Smooth over lost frames:** If you turn this on in Nightjar 8.0.2, the PC sends the movement of the game's camera with every frame, so the last whole picture can keep moving while others are missing. It is off by default.
+- **Faster pictures for some wired Linux PCs and TV boxes:** Devices with a small network buffer used to get every picture spread out. With Nightjar, which reports the speed of the device's wired port, pictures that safely fit should now arrive at full speed.
+- **Updates without questions:** Setup no longer asks again what you already answered. The tray names a new version and opens **Updates** in the console, and an update started by Rubylight waits up to two minutes for a setup that is still running.
+- **Still pictures cost less:** A picture that stops changing is sent less and less often, down to twice a second. On a VRR display it is sent at most 48 times a second, and a still Desktop stays at 48 there, more than the 20 in 8.0.1. An overlay that reads 2 fps on a still screen is normal. **Static screen refresh rate** sets a fixed rate, now also for one game or device.
+- **You stay in charge of AI agents:** Using the mouse, keyboard or touch in a stream, or the PC's own touch screen or pen, now stops the PC's AI agent too. A request for control expires after five minutes.
+- **High GPU priority for capture can be turned off:** Try it in the encoder settings if your GPU is busy or the picture flickers while a still desktop is streamed. The 8.0.0 notes said this priority was limited to AMD. That was wrong: it was and is on for every GPU.
+- **Better support files:** The support bundle now has setup's own logs, and leaves out account names, your own web addresses and the names of devices and games you removed.
+- **A plain-text guide on the website:** `llms.txt` lists what Rubylight does and where its documentation is. Thanks to **晏柯（月光AI工作室）** (@stemyk8-ops, #330).
+
+#### Fixes
+
+##### Access
+- **Invited friends could see and download your saved clips:** They no longer can, and they no longer see what the PC's AI agent is doing. When an invite's time is over, the PC refuses the device at once, and a stream still running ends within half a minute.
+- **A "Watch only" pairing link could give more than watching:** Someone you sent such a link could end up allowed to play, or with full access. A link now never gives more than you chose for it. If you sent one, check that device's access on the **Devices** page.
+- **Any device in your network could fill up the PC's memory through the console, without signing in:** The console now refuses such oversized requests.
+
+##### Setup
+- **Setup refused to install or update on some Windows 11 PCs ([#331](https://github.com/RamazanKara/Rubylight/issues/331)):** It took a harmless Windows entry in the permissions of `C:\` for an unsafe one.
+- **Setup finished although Rubylight didn't start:** It now says so, names the reason and opens its log with one click.
+- **A virtual gamepad or display you turned off in Device Manager counted as an error:** Setup now leaves it alone and says why.
+
+##### Controllers and input
+- **Only LT and RT worked in older SDL games and menus, such as RetroBat:** Buttons and sticks work too when your controller is connected before the game starts and the PC sees it as an Xbox One or Series controller. If you connect it later, set **Xbox compatibility in SDL games** to **On** for that game and start it again.
+- **Forwarded USB devices were unplugged after ten quiet minutes:** A flight stick, security key or flash drive now stays until you detach it or the stream ends.
+- **Steam Deck, DualSense and Switch 2 controllers did nothing for half a minute when their USB/IP connection broke:** Rubylight now notices within about two seconds and connects them again.
+- **Some virtual controllers showed a full battery:** They now show the level your device reports.
+- **A held key typed only one character, or the virtual mouse was gone for the rest of the stream:** Both recover by themselves.
+
+##### Sound, picture and display
+- **The PC had no sound after a stream:** That happened with a DualSense, after leaving Desktop, and when a stream took long to close. Your own speakers now come back. If your PC is still silent after updating, choose your playback device once in the Windows sound settings.
+- **Sound went missing after a hitch on the PC:** The PC now sends the late part at once, so less of it is lost.
+- **Rainbow colors on Radeon with 10-Bit Pixel Format on:** The stream card now says which option to turn off in AMD Software.
+- **Settings for one game or device were ignored:** What happens after a stream, and turning HEVC or AV1 off, now count there too.
+- **Moving the mouse held up the game with Desktop Duplication:** It no longer does.
+
+##### Sessions
+- **Close app on disconnect closed a game you were reconnecting to:** It no longer does.
+- **A paused game could not be resumed after you edited your library:** It can now, even when its app was renamed or removed.
+- **A stream stuck in a graphics driver blocked every later one:** The PC gives up waiting for it after a minute.
+- **Games kept the stream's frame limit when RTSS was busy as the stream ended:** Rubylight now asks RTSS again until your own limit is back or you close RTSS.
+
+##### Browser player
+- **Held keys let go by themselves, or Shift and Command stayed stuck:** Held keys and mouse buttons now stay down, and Shift and Command no longer stick.
+- **No cursor in game menus with Lock mouse:** The PC's cursor shows again whenever the game shows it.
+- **Rumble stopped after one second:** It now lasts until the game changes it.
+- **Guests:** One who opens the invite early gets in when you start, and one who switches tabs no longer interrupts the others.
+
+##### Workstation Mode
+- **Small things ended the session:** Closing or resizing an app window, one that can't open, or a refused download now stops only that.
+- **App windows froze, turned black or ignored typing and clicks:** They keep updating, and input follows you to the window you switched to.
+- **A slow viewer slowed you down:** Your picture is sent first now. A viewer whose connection can't keep up is disconnected.
+
+##### NVIDIA
+- **RTX HDR did nothing until the next connection:** Turning it on or off should now change a running stream (not one in a browser), and the stream card says why it isn't running.
+- **The stream could stutter when the bitrate changed with a driver older than about 551.76:** That should be gone: Rubylight now tells older drivers correctly not to restart the encoder for it.
+- **The encoder could restart when a busy game changed its window size, or with very large pictures (the loosest frame size setting, above about 400 Mbps at 30 fps or 800 Mbps at 60 fps):** Both should happen less often.
+
+#### Still open: please try again with 8.0.2
+
+8.0.2 changes something for each of these, but they may not be solved yet. Your answer helps us finish them.
+
+- **A monitor keeps coming back with an exclusive virtual display ([#334](https://github.com/RamazanKara/Rubylight/issues/334)):** The monitor now reaches the limit sooner and then stays on for the rest of the session. The black flashes can still happen until then.
+- **Workstation Mode can't open its private desktop ([#332](https://github.com/RamazanKara/Rubylight/issues/332)):** **Workstations** in the console now names the step that failed. Please add the short reason code from the host log to the report.
+
+<details>
+<summary>Under the hood</summary>
+
+- **Frame pacing:** A new picture of a source at or below the stream's rate goes out as it arrives. A source counts as faster only when its last 16 pictures say so, and either the last second does too or it has used up a reserve of eight frames. A picture of a slower game gets at most twice the data, and never more than your bitrate allows. More about it is in [performance](https://github.com/RamazanKara/Rubylight/blob/v8.0.2/rust/PERFORMANCE.md#december-22-each-game-frame-once-as-it-arrives).
+- **Smooth over lost frames:** The camera's movement costs under 0.1 Mbit/s at 60 fps. The PC works it out and sends it only for a device that asks.
+- **Browser play:** Mouse and controller are read every 4 ms instead of once per screen refresh (the mouse in Chrome, Edge and Firefox 148 or later, controllers not in TV browsers). After a lost connection the page looks for the PC for up to 30 seconds. Outside your network, a picture is sent at two and a half times the stream's bitrate instead of 1.25 times. With **Adaptive bitrate** off, a wired PC used to send it all at once and now spreads it over a few milliseconds.
+- **Small network buffers:** 4K H.264 and HEVC pictures sent in slices, recovery pictures and streams slowed after packet loss keep the old pace. After the PC's network adapter refuses packets, repair pictures are smaller and slower for a second.
+- **Capture:** If Windows refuses Windows Graphics Capture after a slow display change, Rubylight asks once more after three seconds.
+- **Display recovery:** A missing HDR profile is retried without applying a completed layout again. The log lists the connected and shown displays when the virtual display comes back.
+- **SDL compatibility:** Rubylight passes `SDL_JOYSTICK_RAWINPUT=0` to the game when one to four virtual Xbox One or Series pads are ready before launch. Your own SDL settings take priority.
+- **NVIDIA:** After a change of size, Rubylight waits up to three seconds for the last picture before it restarts the encoder. The output buffer fits every picture the settings allow, up to 16 MiB.
+- **Settings:** Values the PC doesn't know are refused with the allowed ones, and a resolution written `2560X1440` works.
+- **Setup:** App-container entries (`S-1-15-3-…`) in folder permissions are ignored. Untrusted users, groups and owners are still refused.
+- **Frame processing:** Fewer frame and packet copies and less repeated parsing and error correction work.
+
+</details>
+
+Something doesn't work? Please [open an issue](https://github.com/RamazanKara/Rubylight/issues/new/choose) and attach the support bundle (**Help → Download support bundle**). Thank you!
 
 ## New in 8.0.1
 

@@ -1,1 +1,0 @@
-- **Workstation pictures keep moving when a window loses input.** If the PC took keyboard and mouse away from an app window just as you typed or clicked, all Workstation windows could freeze until you clicked one again. They now keep updating.

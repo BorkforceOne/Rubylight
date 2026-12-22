@@ -1,1 +1,0 @@
-- **Closing the stream menu with a controller no longer presses a button in the game.** On the play page, B or A closed the menu and then also reached the game. The game now gets the controller once you have let go.
