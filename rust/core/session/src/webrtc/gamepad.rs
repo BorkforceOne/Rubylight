@@ -233,9 +233,14 @@ impl Gamepads {
     /// Neutralizes held buttons, triggers, sticks, and simulated mouse buttons on every plugged
     /// controller without unplugging slots (used when Quick Suspend freezes the game).
     pub fn release_all(&mut self) -> Vec<Action> {
+        self.release(|_| true)
+    }
+
+    /// [`release_all`](Self::release_all), for the controllers whose id `which` picks.
+    pub fn release(&mut self, which: impl Fn(u32) -> bool) -> Vec<Action> {
         let mask = self.active_mask;
         let mut actions = Vec::new();
-        for c in self.controllers.values_mut() {
+        for (_, c) in self.controllers.iter_mut().filter(|(id, _)| which(**id)) {
             release_simulated(c, &mut actions);
             c.latest = Pad::default();
             c.previous_buttons = 0;

@@ -1,0 +1,1 @@
+- **A guest who opens the invite early gets in.** The page gave up after about five minutes when you were not streaming yet, although it said it would join when the stream starts. It now waits as long as the link works.

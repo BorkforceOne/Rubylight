@@ -1,0 +1,1 @@
+- **Shift no longer sticks in browser play.** Holding both Shift keys on Windows and letting go of them left one pressed on the PC, because Windows reports only one of the two.

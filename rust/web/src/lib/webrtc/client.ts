@@ -1,7 +1,8 @@
 // The Stream page's protocol v2 client: H.264, HEVC or AV1 and stereo Opus from the host's offer,
 // keyboard and mouse on the `input` channel. Ported from rust/tests/webrtc_client/client.js;
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
-import { Held, INPUT_LABEL, INPUT_OPTIONS, MoveQueue, type InputMessage } from './input';
+import { stopRumble } from './gamepad';
+import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { consoleFailure, offeredAddress, watchConnection } from './reach';
 import { Signalling, SignallingError, signalUrl, type Message } from './signalling';
 
@@ -202,14 +203,17 @@ export class ConsoleStream {
   private pc: RTCPeerConnection | null = null;
   private sessionId: unknown = null;
   private renegotiating: Promise<void> = Promise.resolve();
+  /** The newest restart offer: the host waits for the answer to that one only. */
+  private newestOffer = '';
   private input: RTCDataChannel | null = null;
   protected control: RTCDataChannel | null = null;
   private cursorRequested: { enabled: boolean; wantPosition: boolean } | null = null;
-  private held = new Held();
+  private held = new Held((message) => this.sendNow(message));
   /** Motion coalescing/backpressure, so a flood of pointermoves cannot queue seconds behind. */
   private moves = new MoveQueue(
     (message) => this.sendNow(message),
     () => this.input?.bufferedAmount ?? 0,
+    motionClock(),
   );
   private stopListening: (() => void) | null = null;
   /** Rejects the start in progress. */
@@ -221,17 +225,27 @@ export class ConsoleStream {
    * closed (`closed`, and the page must connect again).
    */
   onended: ((reason: string, closed: boolean) => void) | null = null;
+  /** The network ended the stream. A host that closes the socket on purpose says why. */
+  lost = false;
   /** Binary host cursor frames (`0x5541` shapes, `0x5542` positions) on the `control` channel. */
   oncursor: ((data: ArrayBuffer) => void) | null = null;
   /** The browser blocked unmuted autoplay (`NotAllowedError`), so playback retried muted. */
   onmuted: (() => void) | null = null;
 
   protected constructor(protected sig: Signalling) {
-    sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
+    sig.onclose = () => {
+      this.lost = !sig.closeReason;
+      this.end(closedMessage(sig.closeReason), false);
+    };
   }
 
   /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */
   protected onControlText(_text: string) {}
+
+  /** Whether the stream's connection is up, as far as the browser says. */
+  protected get connected(): boolean {
+    return this.pc !== null && this.pc.connectionState !== 'disconnected' && this.pc.connectionState !== 'failed';
+  }
 
   /** Non-`control` DataChannel offered by the host (e.g. `gamepad` in PlayStream). */
   protected onDataChannel(_channel: RTCDataChannel) {}
@@ -313,6 +327,7 @@ export class ConsoleStream {
     if (!option) {
       throw new SignallingError(`This browser and the host cannot stream ${codecName(choice.codec)} at ${choice.width}×${choice.height} and ${choice.fps} fps.`);
     }
+    this.lost = false;
     const run = (this.run = {});
     let fail: (error: Error) => void = () => {};
     const failed = new Promise<never>((_, reject) => (fail = reject));
@@ -360,6 +375,9 @@ export class ConsoleStream {
   ) {
     this.stopListening = this.sig.on((message: Message) => {
       if (message.type === 'error' && STREAM_REQUESTS.includes(String(message.requestType))) {
+        // Before the offer it may be about the start before this one, stopped while the host was
+        // still at it: `request` below hands each start its own answer.
+        if (message.requestType === 'start-session' && !this.pc) return;
         const error = new SignallingError(String(message.message ?? message.code), String(message.code ?? ''));
         fail(error);
         if (this.input) this.end(error.message, true);
@@ -423,6 +441,7 @@ export class ConsoleStream {
           this.sig.send('client-log', { lines: [`connection failed: ${why}, offered ${offered?.address}:${offered?.port}, ${navigator.userAgent}`] });
         }
         fail(new SignallingError(message));
+        this.lost = why === 'lost';
         this.end(message, true);
       });
     });
@@ -453,7 +472,7 @@ export class ConsoleStream {
     return (await this.pc?.getStats()) ?? null;
   }
 
-  /** Sends one input message; dropped when no stream runs. Motion is coalesced per frame. */
+  /** Sends one input message; dropped when no stream runs. Motion is coalesced, see `MoveQueue`. */
   send(message: InputMessage | null) {
     if (!message || this.input?.readyState !== 'open') return;
     this.moves.push(message);
@@ -522,13 +541,14 @@ export class ConsoleStream {
 
   /** Answers a host-initiated ICE-restart offer on the live peer connection without tearing down the stream. */
   private renegotiate(pc: RTCPeerConnection, sessionId: unknown, sdp: string): Promise<void> {
+    this.newestOffer = sdp;
     const next = this.renegotiating.then(async () => {
-      if (this.pc !== pc || this.sig.closed) return;
+      if (this.pc !== pc || this.sig.closed || this.newestOffer !== sdp) return;
       try {
         await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
         const answer = await pc.createAnswer();
         await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
-        if (this.pc === pc && !this.sig.closed) {
+        if (this.pc === pc && !this.sig.closed && this.newestOffer === sdp) {
           this.sig.send('answer', { sessionId, sdp: pc.localDescription?.sdp });
         }
       } catch (error) {
@@ -554,6 +574,7 @@ export class ConsoleStream {
   private teardown() {
     this.run = null;
     this.sessionId = null;
+    stopRumble();
     this.held.releaseAll();
     this.moves.clear();
     this.renegotiating = Promise.resolve();
