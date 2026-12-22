@@ -25,7 +25,8 @@ Rubylight changes nothing inside a game: no injection, no replaced driver librar
 Windows composes a picture without a color space as sRGB, with white at its **SDR content brightness** `W`, into FP16 scRGB: `value = srgb_to_linear(code) * W / 80`. The inverse gives the PQ code back. The worst rounding error of FP16 is 0.19 of a 10-bit code for `W` from 80 to 1000 nits (calculated over all 1024 codes), so no code is lost.
 
 - `Pixel::RgbaF16Pq` labels such a texture: the same texture, no copy. `color.hlsl` turns the values back into codes where it loads a pixel (`composed_codes`), and from there on they go the way of a capture Windows labels HDR10: PQ, HLG, and tone mapping for an SDR stream. The encoder's HDR metadata is the display's, as before. The client sees an ordinary HDR10 stream.
-- It needs FP16, which a display with Windows HDR on gives. With Windows HDR off the desktop has 8 bits and the codes are gone, so nothing is relabeled then. `dd_hdr_option` turns Windows HDR on for an HDR stream and back afterwards.
+- It needs FP16, which a display with Windows HDR on gives. With Windows HDR off the desktop has 8 bits and the codes are gone, so nothing is relabeled then, whatever format the capture has. `dd_hdr_option` turns Windows HDR on for an HDR stream and back afterwards.
+- Only a real display is read this way. The choice is saved for the game, so it also meets a device that asks for a virtual display and a stream that moved on after the HDR monitor was unplugged; the game's picture there is ordinary. While Windows does not say what the display is, nothing is relabeled.
 - Only the game's own fullscreen window in front is read this way. The desktop's or a launcher's white would become 10000 nits.
 
 ## The choice
