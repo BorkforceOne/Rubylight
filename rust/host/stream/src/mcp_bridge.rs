@@ -294,6 +294,10 @@ pub enum RawInputEvent {
         flags: u16,
         extra_info: u32,
     },
+    /// A touch screen or pen in use.
+    Digitizer {
+        local: bool,
+    },
     Other,
 }
 
@@ -335,6 +339,7 @@ pub fn is_physical_human_raw_input(event: RawInputEvent) -> bool {
             }
             true
         }
+        RawInputEvent::Digitizer { local } => local,
         RawInputEvent::Other => false,
     }
 }
@@ -349,6 +354,8 @@ pub fn is_motion_or_release(event: RawInputEvent) -> bool {
     match event {
         RawInputEvent::Mouse { button_flags, .. } => button_flags & !BUTTONS_UP == 0,
         RawInputEvent::Keyboard { flags, .. } => flags & KEY_UP != 0,
+        // The report doesn't say, and a finger that tapped Approve still has to lift.
+        RawInputEvent::Digitizer { .. } => true,
         RawInputEvent::Other => false,
     }
 }
@@ -3054,6 +3061,9 @@ impl StreamMcpBridge {
                             vkey,
                             flags,
                             extra_info,
+                        },
+                        RawInputPacket::Digitizer { is_local_device } => RawInputEvent::Digitizer {
+                            local: is_local_device,
                         },
                     };
                     if is_physical_human_raw_input(event) {
@@ -6414,7 +6424,17 @@ mod tests {
             flags,
             extra_info: 0,
         };
-        for event in [mouse(0), mouse(0x0002), mouse(0x0200), key(1), key(3)] {
+        let touch = |local| RawInputEvent::Digitizer { local };
+        assert!(is_physical_human_raw_input(touch(true)));
+        assert!(!is_physical_human_raw_input(touch(false)));
+        for event in [
+            mouse(0),
+            mouse(0x0002),
+            mouse(0x0200),
+            key(1),
+            key(3),
+            touch(true),
+        ] {
             assert!(is_motion_or_release(event), "{event:?}");
         }
         // Left down, left up and right down in one packet, wheel, key down.
