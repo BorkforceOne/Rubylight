@@ -254,7 +254,7 @@
   const stageGame = $derived(unavailable || checking || nextStep || heroProblem ? null : game);
   const context = $derived.by(() => {
     if (unavailable || checking || !active || !status) return 'Game streaming';
-    if (stageGame && stageGame.state !== 'last') return `${stageGame.name} is ${stageGame.state}`;
+    if (stageGame && stageGame.state !== 'last') return stageGame.state === 'paused' ? `${stageGame.name} is paused` : `${stageGame.name} is running`;
     if (active.length) return 'In use';
     const played = stageGame?.app?.['last-played'];
     return played ? `Idle · Last played ${stageGame.name} ${ago(played)}` : 'Idle';

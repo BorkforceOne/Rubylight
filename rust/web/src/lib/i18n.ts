@@ -192,6 +192,9 @@ export function rich(text: string): Part[] {
   return parts;
 }
 
+/** A label inside a sentence: English writes it small, other languages keep it as it is (German nouns, names). */
+export const lower = (text: string): string => (file ? text : text.toLowerCase());
+
 /** The English of a text `t` or `hostText` gave out: a name that also makes an address keeps the English one. */
 export const sourceText = (text: string): string => origins.get(text) ?? hostSaid.get(text) ?? text;
 

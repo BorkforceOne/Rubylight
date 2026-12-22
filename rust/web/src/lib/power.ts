@@ -44,6 +44,12 @@ export function adapterKind(target: WakeTarget): string {
   return target.kind === 'ethernet' ? 'Wired' : target.kind === 'wifi' ? 'Wi-Fi' : 'Network';
 }
 
+/** The adapter inside a sentence, with its address where that tells it from another. */
+function adapterName(target: WakeTarget, mac: string): string {
+  if (target.kind === 'ethernet') return `the wired adapter${mac}`;
+  return target.kind === 'wifi' ? `the wi-fi adapter${mac}` : `the network adapter${mac}`;
+}
+
 export interface Readiness {
   status: Pill;
   label: string;
@@ -75,7 +81,7 @@ export function readiness(power: PowerStatus): Readiness {
   }
   // The address says which one is meant only where this PC has two of a kind.
   const twin = targets.some((other) => other !== target && other.kind === target.kind);
-  const name = `the ${adapterKind(target).toLowerCase()} adapter${twin ? ` ${target.mac}` : ''}`;
+  const name = adapterName(target, twin ? ` ${target.mac}` : '');
   switch (target.state) {
     case 'ready':
       return { status: 'ready', label: 'Ready', tone: 'ok', text: `Devices can wake this PC through ${name}.` };

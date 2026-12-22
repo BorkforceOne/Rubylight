@@ -30,6 +30,12 @@ export const NOT_TEXT = {
   Insert: ['lib/webrtc/'],
   Home: ['lib/webrtc/'],
   End: ['lib/webrtc/'],
+  // What `sideOf` answers; the shown texts name the display too.
+  'Left of': ['components/devices/display-topology.ts'],
+  'Right of': ['components/devices/display-topology.ts'],
+  Above: ['components/devices/display-topology.ts'],
+  Below: ['components/devices/display-topology.ts'],
+  'On top of': ['components/devices/display-topology.ts'],
   // Names Windows, Steam or a file gives something.
   'Steam Streaming Speakers': true,
   'steam streaming speakers': true,
@@ -76,8 +82,19 @@ export const SMALL_WORDS = {
   now: ['components/overview/TelemetrySparklines.svelte'],
   forwarded: ['lib/guests.ts', 'components/stream/InternetReach.svelte'],
   them: ['work/WorkFilesPanel.svelte'],
+  capture: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
+  conversion: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
+  encoding: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
+  packetizing: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
+  sending: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
   and: ['lib/workstations.ts', 'components/devices/device.ts'],
 };
 
 /** One English text with several meanings: key, then sense, then the files it has that meaning in. */
-export const AMBIGUOUS = {};
+export const AMBIGUOUS = {
+  // Everywhere else "Never" is a choice.
+  Never: { notYet: ['components/maintenance/UpdatesPanel.svelte'] },
+  // Titles of the commands that run when a device connects or disconnects; elsewhere they are buttons.
+  Connect: { event: ['components/devices/DeviceEditor.svelte'] },
+  Disconnect: { event: ['components/devices/DeviceEditor.svelte'] },
+};

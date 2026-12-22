@@ -3,6 +3,7 @@
  * with interactive drag-and-drop snapping, overlap prevention, contiguity validation, and
  * keyboard arrow nudging.
  */
+import { lower } from '../../lib/i18n';
 import type { ArrangeDisplayItem, DisplayDevice } from '../../lib/api';
 
 export interface Tile {
@@ -98,6 +99,22 @@ export function sideOf(box: Box, anchor: Box): 'Left of' | 'Right of' | 'Above' 
   if (dx === 0 && dy === 0) return 'On top of';
   if (Math.abs(dx) >= Math.abs(dy)) return dx < 0 ? 'Left of' : 'Right of';
   return dy < 0 ? 'Above' : 'Below';
+}
+
+/** `sideOf` as words with the anchor's name. */
+function placeBeside(box: Box, anchor: Box, name: string): string {
+  switch (sideOf(box, anchor)) {
+    case 'Left of':
+      return `Left of ${name}`;
+    case 'Right of':
+      return `Right of ${name}`;
+    case 'Above':
+      return `Above ${name}`;
+    case 'Below':
+      return `Below ${name}`;
+    default:
+      return `On top of ${name}`;
+  }
 }
 
 /** Strict interior overlap (sharing an edge does not overlap). */
@@ -497,7 +514,7 @@ export function topology(displays: readonly DisplayDevice[], target?: string): T
     const box = placed[index] as Box;
     const first = index === anchorIndex;
     let place = display.primary ? 'Primary display' : '';
-    if (!first && anchor) place = spatial ? `${sideOf(box, anchor)} ${names[anchorIndex]}` : '';
+    if (!first && anchor) place = spatial ? placeBeside(box, anchor, names[anchorIndex]!) : '';
     return {
       id: displayIdOf(display, index),
       deviceId: display.device_id,
@@ -531,7 +548,7 @@ export function describe(tile: Tile): string {
     tile.scale && `${tile.scale} scale`,
     tile.hdr && `HDR ${tile.hdr}`,
     tile.virtual ? 'virtual display' : '',
-    tile.place && tile.place.toLowerCase(),
+    tile.place && lower(tile.place),
     tile.target ? 'streams to this device' : '',
   ]
     .filter(Boolean)
