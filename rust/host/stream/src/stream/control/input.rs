@@ -8,7 +8,7 @@ use butterpollo_session::direct_input::{ReliableInput, StreamKey};
 
 /// Extracts cross-channel fence metadata from a decoded reliable ENet input event so delayed
 /// direct-UDP datagrams cannot overwrite discrete releases, neutral returns, or gyro parks.
-fn reliable_direct_input_notice(event: &input::Input) -> Option<ReliableInput> {
+pub(super) fn reliable_direct_input_notice(event: &input::Input) -> Option<ReliableInput> {
     match event {
         input::Input::Controller {
             id,
@@ -71,6 +71,9 @@ pub(super) fn handle_input_packet(
     encrypted: bool,
     legacy_buf: &mut Vec<u8>,
 ) -> Option<ReliableInput> {
+    if s.launch.isolated {
+        return super::isolated::input(h, p, s, payload, encrypted, legacy_buf);
+    }
     let speaker = super::ps_speaker::negotiated(s, peer_channels);
     // A 20-byte speaker binding shares the touchpad packet's magic; its length alone routes it.
     if encrypted
@@ -187,6 +190,11 @@ pub(super) fn ensure_input_ready(
     p: &mut ControlPeer,
     s: &Arc<Session>,
 ) -> bool {
+    // Nothing of an isolated game may ever drive this desktop.
+    if s.launch.isolated {
+        p.inputs.clear();
+        return false;
+    }
     // A co-op player's input drives its slot's pad and never
     // the desktop: it gets no injector.
     if s.launch.nucleus.is_some() && !p.coop_tried {

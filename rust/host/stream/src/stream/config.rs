@@ -482,7 +482,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     // Last, so no override hands the device's keyboard and mouse back to the
     // desktop the person at the PC is using.
     config.values.remove(crate::nucleus::PLAYER);
-    if launch.nucleus.is_some() || launch.role != Role::Stream || launch.is_guest_room() {
+    if launch.runs_apart() || launch.role != Role::Stream || launch.is_guest_room() {
         // A co-op player's stream is its game window already; a stream that
         // shows no app has no window to find.
         for key in butterpollo_media_policy::app_window::KEYS {
@@ -491,7 +491,14 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     } else {
         app_window_capture(&mut config, &launch.warnings);
     }
-    if launch.nucleus.is_some() {
+    if launch.isolated {
+        // The game's own worker captures it: the PC's display, sound and
+        // microphone have no part in this stream.
+        crate::workstation::games::isolate(&mut config);
+        config
+            .values
+            .remove(butterpollo_session::background::SETTING);
+    } else if launch.nucleus.is_some() {
         crate::nucleus::isolate(&mut config);
         config
             .values
@@ -1273,7 +1280,15 @@ mod tests {
         *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox_one\n").unwrap();
         let mut client = f.client(u32::MAX);
 
-        for param in [None, Some("auto"), Some(""), Some("bogus"), Some("xbox")] {
+        for param in [
+            None,
+            Some("auto"),
+            Some(""),
+            Some("bogus"),
+            Some("xbox"),
+            // #224: a device can't ask for the pad every program on the PC reads.
+            Some("xinput_x360"),
+        ] {
             let mut launch = f.launch(client.clone(), Role::Stream);
             if let Some(value) = param {
                 launch
@@ -1310,6 +1325,33 @@ mod tests {
             gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
             "vhf_switch"
         );
+    }
+
+    /// #224: the owner chooses the pad that works without focus for one device or one
+    /// game, the game's choice wins, and every other stream keeps its own type.
+    #[test]
+    fn the_pad_that_works_without_focus_is_chosen_per_device_and_game() {
+        let f = crate::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        let mut tablet = plain.clone();
+        tablet.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"gamepad": "xinput_x360"}),
+        );
+        let gamepad = |client: &_| {
+            let launch = f.launch(Clone::clone(client), Role::Stream);
+            gamepad_setting(&effective_config(&f.host, &launch).unwrap()).to_string()
+        };
+        assert_eq!(gamepad(&plain), "auto");
+        assert_eq!(gamepad(&tablet), "xinput_x360");
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("gamepad".into(), serde_json::json!("vhf_ds4"));
+        assert_eq!(gamepad(&tablet), "vhf_ds4");
+        f.host.apps.write().unwrap()[0]
+            .extra
+            .insert("gamepad".into(), serde_json::json!("xinput_x360"));
+        assert_eq!(gamepad(&plain), "xinput_x360");
     }
 
     #[test]

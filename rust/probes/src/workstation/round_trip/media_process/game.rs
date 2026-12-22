@@ -3,6 +3,8 @@
 
 #[path = "game/audio.rs"]
 mod audio;
+#[path = "game/desk.rs"]
+mod desk;
 
 pub(super) const LOSS_DURING_AUDIO: u8 = 67;
 pub(super) const LOSS_DURING_VIDEO: u8 = 68;
@@ -79,6 +81,7 @@ fn launch() -> Launch {
         roaming_offered: Default::default(),
         claimed_until: None,
         nucleus: None,
+        isolated: false,
         held: None,
         warnings: Default::default(),
     }

@@ -1,29 +1,65 @@
 <script lang="ts">
   import { settingLink } from '../../lib/quick-switch';
-  import type { WorkstationStatus } from '../../lib/workstations';
+  import type { IsolatedGame, WorkstationStatus } from '../../lib/workstations';
   import Button from '../Button.svelte';
   import WorkSection from './WorkSection.svelte';
 
-  let { mode }: { mode: WorkstationStatus['background_mode'] } = $props();
-  // No Work provider can keep a game's sound and controllers apart yet (`Services::games`), so the
-  // host refuses these games whether Workstation Mode is on or not.
-  const label = $derived(mode === 'coop_helper' ? 'Co-op helper' : mode === 'invalid' ? 'Choose a mode'
-    : 'Not with Workstation yet');
+  let { mode, isolated = false, game, busy = false, disabled = false, onstop }: {
+    mode: WorkstationStatus['background_mode'];
+    /** The host can keep a game's picture, sound and controller to its own Windows session. */
+    isolated?: boolean;
+    game?: IsolatedGame;
+    busy?: boolean;
+    disabled?: boolean;
+    onstop?: () => Promise<void> | void;
+  } = $props();
+
+  const STEPS: Record<IsolatedGame['step'], string> = {
+    starting: 'Starting or closing',
+    connecting: 'Connecting',
+    playing: 'Playing',
+    paused: 'Paused',
+    closing: 'Closing',
+  };
+  const label = $derived(game ? STEPS[game.step] : mode === 'coop_helper' ? 'Co-op helper'
+    : mode === 'invalid' ? 'Choose a mode' : isolated ? 'Separate Windows session' : 'Not with Workstation yet');
+  const device = $derived(game?.device ?? 'A device');
+  const title = $derived(game?.app ?? 'a game');
 </script>
 
-{#if mode}
+{#if mode || game}
   <WorkSection title="Background games" meta={label} attention={mode === 'invalid'}>
-    <p>
-      {#if mode === 'workstation'}
-        Games can’t play in the background in this mode: Rubylight can’t confirm separate game audio and controllers.
-        For supported games, choose Co-op helper and save.
-      {:else if mode === 'coop_helper'}
-        You selected Co-op helper for supported background games on this PC.
-      {:else}
-        Choose a valid mode and save before starting a background game.
+    {#if game}
+      <p>
+        {#if game.step === 'starting'}
+          A background game is starting or closing in its own Windows session.
+        {:else if game.step === 'closing'}
+          The last background game is still closing. Workstation Mode and other background games wait for it.
+        {:else if game.step === 'paused'}
+          {device} left {title}. The game stays open for a few minutes so that the device can come back.
+        {:else}
+          {device} plays {title} in its own Windows session. You don’t see or hear it on this PC.
+        {/if}
+      </p>
+      {#if onstop}
+        <Button size="sm" variant="danger" {busy} {disabled} onclick={() => void onstop()}>End game</Button>
       {/if}
-    </p>
-    <Button size="sm" href={settingLink('background_mode')}>Background game mode</Button>
+    {:else}
+      <p>
+        {#if mode === 'workstation' && isolated}
+          A device can play a game in a Windows session of its own while you use this PC. Workstation Mode and a
+          background game can’t run at the same time.
+        {:else if mode === 'workstation'}
+          Games can’t play in the background in this mode: Rubylight can’t confirm separate game audio and controllers.
+          For supported games, choose Co-op helper and save.
+        {:else if mode === 'coop_helper'}
+          You selected Co-op helper for supported background games on this PC.
+        {:else}
+          Choose a valid mode and save before starting a background game.
+        {/if}
+      </p>
+      <Button size="sm" href={settingLink('background_mode')}>Background game mode</Button>
+    {/if}
   </WorkSection>
 {/if}
 

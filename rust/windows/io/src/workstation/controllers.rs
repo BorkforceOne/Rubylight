@@ -1,5 +1,7 @@
 //! Read-only game controller checks for the calling Windows session.
 //! No input registration, device opens, reports, buttons or vibration.
+//! Only a background game's worker reads its one private pad once, to prove
+//! that the pad arrives there ([`only_pad`]).
 //! Raw handles and device paths stay private to the observing worker.
 
 mod watch;
@@ -25,7 +27,8 @@ use windows::{
             GetRawInputDeviceInfoW, GetRawInputDeviceList, RAWINPUTDEVICELIST, RID_DEVICE_INFO,
             RIDI_DEVICEINFO, RIDI_DEVICENAME, RIM_TYPEHID, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
             XboxController::{
-                XINPUT_CAPABILITIES, XINPUT_FLAG, XInputGetCapabilities, XUSER_MAX_COUNT,
+                XINPUT_CAPABILITIES, XINPUT_FLAG, XINPUT_STATE, XInputGetCapabilities,
+                XInputGetState, XUSER_MAX_COUNT,
             },
         },
     },
@@ -33,6 +36,7 @@ use windows::{
 };
 
 pub use butterpollo_session::workstation::game::controllers::Exposure;
+use butterpollo_session::workstation::game::pad::State;
 
 #[derive(PartialEq, Eq)]
 struct Collection {
@@ -50,6 +54,31 @@ struct Snapshot {
 
 pub fn observe() -> Exposure {
     stable(sample, sample).map_or_else(|refusal| refusal, |s| s.exposure())
+}
+
+/// What XInput reads in this session from its only controller. `None` with
+/// any other number of them. Only a background game's worker asks, and no
+/// user has touched that pad yet when it does.
+pub(super) fn only_pad() -> Option<State> {
+    let mut found = None;
+    for index in 0..XUSER_MAX_COUNT {
+        let mut state = XINPUT_STATE::default();
+        // SAFETY: index is a supported slot and state outlives the call.
+        match unsafe { XInputGetState(index, &mut state) } {
+            n if n == ERROR_SUCCESS.0 => {
+                if found.replace(state.Gamepad).is_some() {
+                    return None;
+                }
+            }
+            n if n == ERROR_DEVICE_NOT_CONNECTED.0 => {}
+            _ => return None,
+        }
+    }
+    found.map(|pad| State {
+        buttons: pad.wButtons.0,
+        triggers: [pad.bLeftTrigger, pad.bRightTrigger],
+        sticks: [pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY],
+    })
 }
 
 fn stable(

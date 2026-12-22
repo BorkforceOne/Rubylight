@@ -8,6 +8,7 @@ use axum::{
 };
 use butterpollo_session::nucleus::mode::{self, Mode};
 use butterpollo_session::workstation::access::{AccessChange, AccessError, Update};
+use butterpollo_session::workstation::game::refusal::End;
 use butterpollo_session::workstation::setup::{
     MAX_POLICY_BYTES, PresentationMode, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
 };
@@ -431,6 +432,36 @@ fn attach_agent_hud(h: &Shared, value: &mut Value) {
     }
 }
 
+/// The request that ends the background game in its own Windows session.
+fn ends_background_game(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .is_ok_and(|value| value == json!({ "action": "stop_background_game" }))
+}
+
+/// Which device plays what in a Windows session of its own. The PC's owner
+/// sees no window of it.
+fn attach_background_game(h: &Shared, value: &mut Value) {
+    let Some(games) = h.background_games.get() else {
+        return;
+    };
+    value["background_isolated"] = json!(true);
+    let Some(now) = games.status() else {
+        if games.busy() {
+            value["background_game"] = json!({ "step": "starting" });
+        }
+        return;
+    };
+    let device = h.paired.read().ok().and_then(|paired| {
+        let client = paired.clients.iter().find(|c| c.uuid == now.device)?;
+        Some(client.name.clone())
+    });
+    let app = now.app.and_then(|id| {
+        let apps = h.apps.read().ok()?;
+        Some(apps.iter().find(|app| app.id() == id)?.name.clone())
+    });
+    value["background_game"] = json!({ "device": device, "app": app, "step": now.step });
+}
+
 fn repair(kind: SetupRepairKind) -> Value {
     use SetupRepairKind::*;
     let action = SetupRepairAction::for_kind(kind);
@@ -646,6 +677,21 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         method = Method::GET;
         body = Bytes::new();
     }
+    if method == Method::POST && body.len() <= 1024 && ends_background_game(&body) {
+        let host = h.clone();
+        // Closing waits for the game and its Windows session.
+        let ended = tokio::task::spawn_blocking(move || {
+            if let Some(games) = host.background_games.get() {
+                games.stop(End::Interrupted);
+            }
+        })
+        .await;
+        if ended.is_err() {
+            return refused(AccessError::Unavailable);
+        }
+        method = Method::GET;
+        body = Bytes::new();
+    }
     if method == Method::POST
         && body.len() <= MAX_POLICY_BYTES + 1024
         && let Ok(command) = serde_json::from_slice::<SetupCommand>(&body)
@@ -719,6 +765,8 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                     Ok(Mode::Nucleus) => "coop_helper",
                     Err(_) => "invalid",
                 });
+                drop(config);
+                attach_background_game(&h, &mut value);
                 attach_agent_hud(&h, &mut value);
             }
             Ok::<_, rubylight_native_api::error::ErrorCode>(value)
@@ -1158,6 +1206,84 @@ mod tests {
         assert_eq!(registered["takeover_hotkey_registered"], json!(true));
 
         let _ = remove_bridge(&f.host);
+    }
+
+    #[test]
+    fn the_owner_sees_and_ends_a_background_game_that_has_no_window_here() {
+        use butterpollo_session::workstation::game::play::{Status, Step};
+        use butterpollo_stream::state::{Launch, Shared, test_support::Fixture};
+        use butterpollo_stream::workstation::games::BackgroundGames;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct Playing {
+            now: Mutex<Option<Status>>,
+            told: Mutex<Vec<End>>,
+        }
+        impl BackgroundGames for Playing {
+            fn check(
+                &self,
+                _: &butterpollo_session::state::Client,
+                _: &butterpollo_session::workstation::game::Game,
+            ) -> Result<(), &'static str> {
+                Ok(())
+            }
+            fn start(
+                &self,
+                _: &Shared,
+                _: Launch,
+                _: butterpollo_session::workstation::game::Game,
+                _: (u32, u32),
+                _: bool,
+            ) -> anyhow::Result<Launch> {
+                anyhow::bail!("not in this test")
+            }
+            fn stop(&self, why: End) {
+                self.told.lock().unwrap().push(why);
+                *self.now.lock().unwrap() = None;
+            }
+            fn busy(&self) -> bool {
+                true
+            }
+            fn status(&self) -> Option<Status> {
+                self.now.lock().unwrap().clone()
+            }
+        }
+
+        let f = Fixture::new();
+        let mut value = json!({});
+        attach_background_game(&f.host, &mut value);
+        assert_eq!(value, json!({}), "without a provider nothing is offered");
+
+        let playing = Arc::new(Playing::default());
+        let games: Arc<dyn BackgroundGames> = playing.clone();
+        assert!(f.host.background_games.set(games).is_ok());
+        attach_background_game(&f.host, &mut value);
+        assert_eq!(value["background_isolated"], true);
+        assert_eq!(value["background_game"], json!({ "step": "starting" }));
+
+        *playing.now.lock().unwrap() = Some(Status {
+            device: "gone since".into(),
+            app: None,
+            step: Step::Closing,
+        });
+        attach_background_game(&f.host, &mut value);
+        assert_eq!(
+            value["background_game"],
+            json!({ "device": null, "app": null, "step": "closing" })
+        );
+
+        assert!(ends_background_game(
+            br#"{"action":"stop_background_game"}"#
+        ));
+        for other in [
+            &br#"{"action":"stop_background_game","device":"a"}"#[..],
+            br#"{"op":"stop_background_game"}"#,
+            br#"{"action":"takeover_agent"}"#,
+            b"",
+        ] {
+            assert!(!ends_background_game(other));
+        }
     }
 
     #[tokio::test]

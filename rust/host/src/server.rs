@@ -894,6 +894,9 @@ async fn run_logged(
         "application stop at shutdown",
         move || {
             stopping.nucleus.end_all();
+            if let Some(games) = stopping.background_games.get() {
+                games.stop(butterpollo_session::workstation::game::refusal::End::HostStopping);
+            }
             stopping.stop_app(state::AppStop::Shutdown {
                 deadline: stop_deadline,
             })

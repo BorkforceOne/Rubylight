@@ -768,6 +768,17 @@ impl Media {
                 // workers, leases and registration, which an unwind past it would leave in
                 // `h.sessions` with the control and audio threads still running.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+                    // A background game in its own Windows session. It never gets
+                    // as far as a display, a capture or the PC's sound.
+                    if s.launch.isolated {
+                        leases.priority = Some(Priority::input());
+                        let games = h
+                            .background_games
+                            .get()
+                            .context(butterpollo_session::nucleus::mode::UNAVAILABLE)?;
+                        configure_video_fec(&s, &effective_config(&h, &s.launch)?)?;
+                        return games.stream(&m, &s);
+                    }
                     workers.coop_watch = crate::nucleus::Watch::start(&h, &s)?;
                     #[cfg(any(test, feature = "test-support"))]
                     if let Some(fixture) = h.reconnect_fixture() {

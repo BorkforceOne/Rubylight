@@ -312,7 +312,7 @@ fn virtual_display_active(
     }
     let background = butterpollo_session::background::enabled(config);
     if let Some(launch) = launch {
-        if launch.nucleus.is_some() {
+        if launch.runs_apart() {
             return false;
         }
         let output_override = app

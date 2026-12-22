@@ -435,7 +435,16 @@ fn launch_back_half(
             &launch.client,
             permission,
         )?;
-        return provider.start(h, launch, game, size, resume);
+        return provider
+            .start(h, launch, game, size, resume)
+            .map_err(|error| {
+                match error
+                    .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
+                {
+                    Some(refusal) => LaunchFailure(503, refusal.text()).into(),
+                    None => error,
+                }
+            });
     }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams

@@ -8,6 +8,7 @@ mod event_loop;
 mod extensions;
 mod haptics;
 mod input;
+mod isolated;
 mod launch_curtain;
 mod monitor_switch;
 mod peer;

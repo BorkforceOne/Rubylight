@@ -20,6 +20,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) pads_wait: PadsWait,
     /// A co-op player's slot, which takes its input instead of an injector.
     pub(super) coop: Option<crate::nucleus::Player>,
+    /// The pad of a background game in its own Windows session.
+    pub(super) isolated: Option<super::isolated::Seat>,
     /// Whether finding the co-op player was tried.
     pub(super) coop_tried: bool,
     pub(super) seq_state: Arc<Mutex<super::super::ControlSeqState>>,
@@ -119,6 +121,7 @@ impl ControlPeer {
             injector_tried: false,
             pads_wait: PadsWait::default(),
             coop: None,
+            isolated: None,
             coop_tried: false,
             seq_state: control_seqs.for_launch(&launch.id, launch.key),
             ciphers: Default::default(),

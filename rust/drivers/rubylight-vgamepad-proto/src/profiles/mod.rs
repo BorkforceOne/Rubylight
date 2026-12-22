@@ -315,7 +315,8 @@ pub fn max_report_buffer_len(descriptor: &[u8]) -> usize {
     max_bytes
 }
 
-/// Bitmask of all public profiles accepted by [`find_profile`].
+/// Bitmask of the profiles this driver package offers: those [`find_profile`] accepts, and the
+/// Xbox 360 pad, which is a device of its own instead of a slot here (`crate::xinput`).
 pub const fn available_profiles() -> u32 {
     let candidates = [
         Profile::GenericHid,
@@ -333,7 +334,7 @@ pub const fn available_profiles() -> u32 {
     let mut mask = 0u32;
     let mut i = 0;
     while i < candidates.len() {
-        if find_profile(candidates[i]).is_some() {
+        if find_profile(candidates[i]).is_some() || matches!(candidates[i], Profile::Xbox360) {
             mask |= candidates[i].bit();
         }
         i += 1;
@@ -456,7 +457,8 @@ mod tests {
 
     #[test]
     fn available_profiles_matches_upstream_six_profiles() {
-        assert_eq!(available_profiles(), 0x617C);
+        // Upstream's 0x617C and the Xbox 360 pad.
+        assert_eq!(available_profiles(), 0x617E);
         assert!(find_profile(Profile::GenericHid).is_none());
         assert!(find_profile(Profile::GenericPid).is_none());
         assert!(find_profile(Profile::Xbox360).is_none());

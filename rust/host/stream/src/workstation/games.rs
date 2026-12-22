@@ -2,12 +2,27 @@
 //! Work attachment. Only an adapter with private game media and controller
 //! routing may own the launch. A workspace catalog alone is insufficient.
 
-use crate::state::{Launch, Shared};
+pub mod adapter;
+#[cfg(test)]
+pub(crate) mod fake;
+pub(super) mod windows;
+
+use crate::{
+    state::{Launch, Session, Shared},
+    stream::Media,
+};
+use butterpollo_config::config::Config;
 use butterpollo_session::{
     nucleus::mode,
     state::{Client, SECOND_SCREEN_SUFFIX},
-    workstation::game::Game,
+    workstation::game::{
+        Game,
+        pad::Port,
+        play::Status,
+        refusal::{End, Refusal},
+    },
 };
+use std::sync::Arc;
 
 /// Installed by a verified game-capable provider only. Check is read-only,
 /// including for Continue here. Start owns its transport and cleanup and
@@ -23,13 +38,38 @@ pub trait BackgroundGames: Send + Sync {
         size: (u32, u32),
         resume: bool,
     ) -> anyhow::Result<Launch>;
+    /// Carry the whole stream of a launch that `start` marked isolated.
+    /// Returns once it is over. The host has no other way to serve it.
+    fn stream(&self, _media: &Media, _session: &Arc<Session>) -> anyhow::Result<()> {
+        anyhow::bail!(mode::UNAVAILABLE)
+    }
+    /// Where that stream's controller input goes.
+    fn port(&self) -> Option<Port> {
+        None
+    }
+    /// End `client`'s game. False if it has none here.
+    fn quit(&self, _client: &str) -> bool {
+        false
+    }
+    /// The PC's owner or the stopping host ends whatever runs. `why` is what
+    /// its device is told.
+    fn stop(&self, _why: End) {}
+    /// A game that starts or closes right now has no status yet.
+    fn busy(&self) -> bool {
+        false
+    }
+    fn status(&self) -> Option<Status> {
+        None
+    }
 }
 
 /// Private game transport provisioned with the isolated worker. The
 /// transport keeps its lease until its last media and input task exits.
 pub trait PrivateGames: Send + Sync {
+    /// Never waits: Work asks this while it holds its own locks.
     fn busy(&self) -> bool;
-    fn approved(&self, client: &Client, game: &Game) -> bool;
+    /// Whether this game could start now. Opens and changes nothing.
+    fn check(&self, host: &Shared, client: &Client, game: &Game) -> Result<(), Refusal>;
     fn open(
         &self,
         host: &Shared,
@@ -38,12 +78,33 @@ pub trait PrivateGames: Send + Sync {
         size: (u32, u32),
         resume: bool,
     ) -> anyhow::Result<Launch>;
+    fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()>;
+    fn port(&self) -> Port;
+    fn quit(&self, client: &str) -> bool;
+    fn stop(&self, why: End);
+    fn status(&self) -> Option<Status>;
+    /// Stop delivery at once, from any thread and without waiting.
+    fn interrupt(&self);
+}
+
+/// What an isolated stream fixes, whatever the host, device or app chose.
+/// The game's worker sends encrypted packets only, has no microphone, and
+/// ends its stream when the device's address changes.
+pub fn isolate(config: &mut Config) {
+    for (key, value) in [
+        ("lan_encryption_mode", "2"),
+        ("wan_encryption_mode", "2"),
+        ("stream_mic", "false"),
+        ("client_roaming", "false"),
+    ] {
+        config.values.insert(key.into(), value.into());
+    }
 }
 
 pub(crate) fn checked(
     host: &Shared,
     launch: &Launch,
-) -> Result<(std::sync::Arc<dyn BackgroundGames>, Game), &'static str> {
+) -> Result<(Arc<dyn BackgroundGames>, Game), &'static str> {
     let provider = host.background_games.get().ok_or(mode::UNAVAILABLE)?;
     if host.work_access.disconnect_pending() || host.launch_stopped() {
         return Err("Work is disconnecting. Try the background game again after it finishes.");
@@ -63,31 +124,33 @@ pub(crate) fn checked(
 
 /// Dedicated game routes are provisioned independently of Work grants.
 pub(super) struct Registered(pub std::sync::Weak<crate::state::Host>);
+
+impl Registered {
+    fn with<T>(&self, run: impl FnOnce(&Shared, &dyn PrivateGames) -> T) -> Option<T> {
+        let h = self.0.upgrade()?;
+        let runtime = h.work_runtime.get()?;
+        let games = runtime.resources.services.games()?;
+        Some(run(&h, games))
+    }
+}
+
 impl BackgroundGames for Registered {
     fn check(&self, client: &Client, game: &Game) -> Result<(), &'static str> {
         let h = self.0.upgrade().ok_or(mode::UNAVAILABLE)?;
         let runtime = h.work_runtime.get().ok_or(mode::UNAVAILABLE)?;
-        if !runtime.game_available()
-            || h.work_access.disconnect_pending()
-            || !h.paired.read().is_ok_and(|p| {
-                p.clients.iter().any(|c| {
-                    c.enabled
-                        && c.uuid == client.uuid
-                        && c.cert == client.cert
-                        && c.perm == client.perm
-                })
-            })
-        {
-            return Err(mode::UNAVAILABLE);
+        if !runtime.game_available() || h.work_access.disconnect_pending() {
+            return Err(Refusal::WorkOpen.text());
+        }
+        if !adapter::permitted(&h, client) {
+            return Err(Refusal::NotAllowed.text());
         }
         runtime
             .resources
             .services
             .games()
             .ok_or(mode::UNAVAILABLE)?
-            .approved(client, game)
-            .then_some(())
-            .ok_or(mode::UNAVAILABLE)
+            .check(&h, client, game)
+            .map_err(Refusal::text)
     }
     fn start(
         &self,
@@ -102,14 +165,15 @@ impl BackgroundGames for Registered {
             .work_runtime
             .get()
             .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?;
+        // Held for the whole start: Work and updates wait until it is done.
         let _admission = runtime
             .admission
             .try_lock()
-            .map_err(|_| anyhow::anyhow!(mode::UNAVAILABLE))?;
+            .map_err(|_| Refusal::WorkOpen)?;
         let (_, fresh) = checked(h, &launch).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             fresh.id() == game.id()
-                && self.0.ptr_eq(&std::sync::Arc::downgrade(h))
+                && self.0.ptr_eq(&Arc::downgrade(h))
                 && launch.transport == Transport::GameStream
                 && launch.role == Role::Stream
                 && launch.background == Some(true)
@@ -126,5 +190,24 @@ impl BackgroundGames for Registered {
             .games()
             .ok_or_else(|| anyhow::anyhow!(mode::UNAVAILABLE))?
             .open(h, launch, fresh, size, resume)
+    }
+    fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()> {
+        self.with(|_, games| games.stream(media, session))
+            .unwrap_or_else(|| anyhow::bail!(mode::UNAVAILABLE))
+    }
+    fn port(&self) -> Option<Port> {
+        self.with(|_, games| games.port())
+    }
+    fn quit(&self, client: &str) -> bool {
+        self.with(|_, games| games.quit(client)).unwrap_or(false)
+    }
+    fn stop(&self, why: End) {
+        self.with(|_, games| games.stop(why));
+    }
+    fn busy(&self) -> bool {
+        self.with(|_, games| games.busy()).unwrap_or(false)
+    }
+    fn status(&self) -> Option<Status> {
+        self.with(|_, games| games.status()).flatten()
     }
 }
