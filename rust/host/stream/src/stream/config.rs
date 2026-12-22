@@ -75,6 +75,43 @@ pub fn launch_app(h: &Shared, launch: &Launch) -> Option<butterpollo_session::st
         })
 }
 
+/// The settings that decide how long a disconnected stream keeps its display.
+const AFTER_STREAM: [&str; 4] = [
+    butterpollo_config::config::DD_DISCONNECT_BEHAVIOR,
+    "dd_config_revert_delay",
+    "dd_paused_virtual_display_timeout_secs",
+    "dd_hold_layout_while_paused",
+];
+
+/// The [`AFTER_STREAM`] settings `launch`'s device, its app or the app's block for the device
+/// chose. The kept display takes them with it, since no stream is left to resolve them once
+/// they matter; what nobody chose still follows the host's settings as they are then.
+pub(crate) fn after_stream_overrides(
+    h: &Shared,
+    launch: &Launch,
+) -> std::collections::BTreeMap<String, String> {
+    let mut own = Config::default();
+    let app = launch_app(h, launch);
+    let resolved = device_layer(&mut own, &launch.client).and_then(|_| {
+        match app
+            .as_ref()
+            .and_then(|app| app.extra.get("config-overrides"))
+            .and_then(serde_json::Value::as_object)
+        {
+            Some(overrides) => apply_overrides(&mut own, overrides),
+            None => Ok(()),
+        }
+    });
+    if let Err(error) = resolved {
+        tracing::warn!(error = %format!("{error:#}"), client = %launch.client.name, "the device's or app's settings for a paused display could not be read; the host's apply");
+        return Default::default();
+    }
+    own.values
+        .into_iter()
+        .filter(|(key, _)| AFTER_STREAM.contains(&key.as_str()))
+        .collect()
+}
+
 /// Whether `launch`'s app starts through Steam ([`butterpollo_session::steam::launched_through_steam`]),
 /// for its controllers' [`butterpollo_input_policy::input_policy::Policy::steam_app`]. A Nucleus Co-op
 /// launch (a co-op entry or a background stream) never does, whatever its app: Nucleus Co-op

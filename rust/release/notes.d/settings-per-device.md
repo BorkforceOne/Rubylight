@@ -1,0 +1,1 @@
+- **"After a stream" settings for one game or one device count.** On device disconnect, the display restore delay, the paused display timeout and Keep monitors off while paused, set for a game or a device, were ignored once its stream had ended: the PC-wide values decided.

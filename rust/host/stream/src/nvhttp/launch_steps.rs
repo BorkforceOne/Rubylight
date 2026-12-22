@@ -843,6 +843,7 @@ pub(super) fn retain_launch_app(
             .as_ref()
             .map(|prepared| prepared.prepared().display.clone())
         {
+            lease.set_after_stream(crate::stream::after_stream_overrides(h, launch));
             crate::display_session::record_game_display(h, launch, &lease);
             let previous = h
                 .app_display
