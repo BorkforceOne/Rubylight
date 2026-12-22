@@ -46,8 +46,9 @@ const DOWNLOADS: Duration = Duration::from_secs(5);
 /// How long a launch may take to come to Steam. Later, who is at the PC is asked anew: a game that
 /// waited for someone to sign in to Windows starts long after its launch.
 const LAUNCHING: Duration = Duration::from_secs(120);
-/// How long an account that Steam wanted signed in anew is not tried again, at most.
-const EXPIRED: Duration = Duration::from_secs(60 * 60);
+/// How long an account that Steam wanted signed in anew is not tried again, at most: an outage that
+/// ended between the two sign-ins looks the same.
+const EXPIRED: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 struct Inner {
@@ -971,7 +972,7 @@ mod tests {
     fn an_expired_sign_in_is_tried_again_once_anything_may_have_changed() {
         let f = Fixture::new();
         let h = &f.host;
-        // The owner looks at the accounts, or an hour passes.
+        // The owner looks at the accounts, or ten minutes pass.
         let mut steam = expired(h);
         h.steam_account.try_anew();
         tries(h, &mut steam, true);
