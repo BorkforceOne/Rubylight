@@ -72,6 +72,20 @@ pub fn streams(activity: Activity, updating: bool, previous_host: bool) -> Optio
     }
 }
 
+/// What to say right before installing about something that began after the first page asked.
+/// With a `previous_host` that page already said that a stream ends, but not that a game or Work
+/// closes.
+pub fn started_meanwhile(
+    before: Activity,
+    now: Activity,
+    previous_host: bool,
+) -> Option<&'static str> {
+    let unsaid = now == Activity::Open || (now == Activity::Streaming && !previous_host);
+    (before == Activity::Idle && unsaid)
+        .then(|| streams(now, false, false))
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +134,21 @@ mod tests {
         // Nobody streams: that is not what the window says, but that work may be lost.
         let open = streams(Activity::Open, true, true).unwrap();
         assert!(open.contains("save your work first") && !open.contains("ends the stream"));
+    }
+
+    #[test]
+    fn a_game_opened_while_setup_asks_is_named_before_it_is_closed() {
+        use Activity::{Idle, Open, Streaming};
+        // In an update too, where a host is always there.
+        for previous_host in [true, false] {
+            let text = started_meanwhile(Idle, Open, previous_host).unwrap();
+            assert!(text.contains("save your work first"));
+            assert_eq!(started_meanwhile(Idle, Idle, previous_host), None);
+            // The first page has said it.
+            assert_eq!(started_meanwhile(Open, Open, previous_host), None);
+            assert_eq!(started_meanwhile(Streaming, Streaming, previous_host), None);
+        }
+        assert!(started_meanwhile(Idle, Streaming, false).is_some());
+        assert_eq!(started_meanwhile(Idle, Streaming, true), None);
     }
 }

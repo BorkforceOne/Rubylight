@@ -711,11 +711,8 @@ fn run_install(args: &Arguments) -> i32 {
     } else {
         Activity::Idle
     };
-    if activity == Activity::Idle
-        && activity_now != Activity::Idle
-        && !previous_host
-        && !args.quiet
-        && let Some(text) = questions::streams(activity_now, false, false)
+    if !args.quiet
+        && let Some(text) = questions::started_meanwhile(activity, activity_now, previous_host)
     {
         ui::message_box(TITLE, text);
     }
