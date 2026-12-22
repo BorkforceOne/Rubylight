@@ -40,7 +40,7 @@ test('Settings can list only the settings changed from their defaults', () => {
   assert.match(settings, /const browsingResults = \$derived\(searching \|\| review !== 'all' \|\| customizedOnly\);/);
   assert.match(settings, /return setting !== undefined && differsFromDefault\(setting, edits, config\);/);
   assert.match(settings, /listingCustomized \? 'All settings are at their defaults'/);
-  assert.match(settings, /review = 'all';\s*customizedOnly = false;\s*navigate\(id \? `\/settings\/\$\{id\}` : '\/settings'\);/);
+  assert.match(settings, /clearView\(\);\s*navigate\(id \? `\/settings\/\$\{id\}` : '\/settings'\);/);
 });
 
 test('the library loads what the host offers when opened directly', () => {

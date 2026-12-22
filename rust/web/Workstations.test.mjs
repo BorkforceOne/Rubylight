@@ -854,7 +854,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Bandwidth ceiling/);
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
-  assert.match(withoutGpu, /global game limiters/i);
+  assert.match(withoutGpu, /Leave a field empty to let Rubylight decide\./);
   assert.doesNotMatch(withoutGpu, /Workstation GPU budget/);
 
   const withGpu = render(ProfilePanel, {
@@ -1365,7 +1365,7 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
   assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
   assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
-  assert.match(body, /Import from Games &amp; Apps/);
+  assert.match(body, /Import from Games/);
   assert.match(body, /Not verified on this host/);
   assert.match(body, /Enable &amp; verify Workstation Mode/);
   assert.match(body, /Sign out and back in to activate child sessions/);

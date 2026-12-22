@@ -12,6 +12,7 @@
   import Toggle from '../Toggle.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
+    isOptionalWorkstationCheck,
     DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORK_PORT,
@@ -606,6 +607,7 @@
                 <li>
                   <WorkCheck
                     {check}
+                    optional={setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })}
                     {stale}
                     primary={check.state === 'blocked'}
                     disabled={locked}
@@ -738,7 +740,7 @@
                     err.path ?? '', 'C:\\Users\\Name\\Documents\\Work', locked,
                   )}
                   <div class="item-actions">
-                    <Toggle label="Read-only" checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
+                    <Toggle label="Read-only" hint={folder.read_only ? undefined : 'Devices can change and upload files here.'} checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
                     <Button size="sm" variant="ghost" icon="trash" title="Remove {folder.name || 'folder'}" disabled={locked} onclick={() => removeFolder(folder.id)}>
                       <span class="visually-hidden">Remove</span>
                     </Button>

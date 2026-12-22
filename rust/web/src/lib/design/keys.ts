@@ -30,3 +30,27 @@ export function rovingIndex(
   }
   return null;
 }
+
+/**
+ * For a row of buttons that goes away with what it did (Save, Reset): the focus it held returns to
+ * the form it belongs to, instead of falling to the page.
+ */
+export function returnFocus(node: HTMLElement): { destroy(): void } {
+  const home = node.closest('form') ?? node.parentElement;
+  let held = node.contains(document.activeElement);
+  const enter = () => (held = true);
+  const leave = () => (held = false);
+  node.addEventListener('focusin', enter);
+  node.addEventListener('focusout', leave);
+  return {
+    destroy() {
+      node.removeEventListener('focusin', enter);
+      node.removeEventListener('focusout', leave);
+      if (!held) return;
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        home?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus();
+      });
+    },
+  };
+}

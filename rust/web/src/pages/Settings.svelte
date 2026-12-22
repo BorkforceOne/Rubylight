@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import PageHeader from '../components/PageHeader.svelte';
@@ -262,6 +262,8 @@
   let jumped = '';
   $effect(() => {
     const target = route.path + route.search;
+    // Back on Essentials, the same link may be followed again.
+    if (start) jumped = '';
     if (stored === null || start || section !== active.id || jumped === target) return;
     jumped = target;
     const key = new URLSearchParams(route.search).get('setting');
@@ -403,7 +405,6 @@
     review = 'all';
   }
 
-  /** A category by its id, or the essentials for an empty one. */
   const FIRST_CONTROL = '.setting :is(input, select, textarea, button):not(:disabled)';
 
   /** Its Close button goes with the results: the focus returns to what opened them. */
@@ -414,14 +415,31 @@
     (document.querySelector<HTMLElement>(opener) ?? document.querySelector<HTMLElement>('.side input[type="search"]'))?.focus();
   }
 
+  function clearView() {
+    query = '';
+    review = 'all';
+    customizedOnly = false;
+  }
+
+  // Settings in the rail, the tab bar or the switcher always leads to Essentials, also out of a search.
+  let lastPath = route.path;
+  $effect(() => {
+    const path = route.path;
+    if (path !== lastPath && path === '/settings' && !queryParam('q')) untrack(clearView);
+    lastPath = path;
+  });
+  function backToStart(event: MouseEvent) {
+    const to = event.target instanceof Element ? event.target.closest('a[href="/settings"]') : null;
+    if (to && page.isPlainClick(event)) clearView();
+  }
+
+  /** A category by its id, or the essentials for an empty one. */
   function open(id: string, event?: MouseEvent) {
     if (event) {
       if (!page.isPlainClick(event)) return;
       event.preventDefault();
     }
-    query = '';
-    review = 'all';
-    customizedOnly = false;
+    clearView();
     navigate(id ? `/settings/${id}` : '/settings');
   }
 
@@ -588,6 +606,8 @@
     </Panel>
   {/if}
 {/snippet}
+
+<svelte:window onclick={backToStart} />
 
 <PageHeader title="Settings" subtitle="For every stream from this PC. A game or a device can have its own." />
 

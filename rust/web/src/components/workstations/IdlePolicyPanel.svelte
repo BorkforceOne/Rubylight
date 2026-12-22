@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { returnFocus } from '../../lib/design/keys';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
   import Switch from '../settings/Switch.svelte';
@@ -113,7 +114,7 @@
     {#if dirty}
       <div class="footer">
         <p class="note">New policy: <strong>{idlePolicySummary(draft)}</strong></p>
-        <div class="buttons">
+        <div class="buttons" use:returnFocus>
           <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
           <Button size="sm" variant="primary" type="submit" {disabled} busy={saving}>Save idle policy</Button>
         </div>

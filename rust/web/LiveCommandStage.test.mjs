@@ -194,9 +194,9 @@ test('the stage draws the health banner, the title, the deck and a row per strea
   assert.equal((soloAttention.match(/<article class="stream/g) ?? []).length, 0);
   assert.match(soloAttention, /Disconnect[\s\S]*Pixel 9/);
   assert.doesNotMatch(soloAttention, /class="notice/);
-  assert.doesNotMatch(soloAttention, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
+  assert.doesNotMatch(soloAttention, /href="\/help"[^>]*>Get help<\/a>/);
 
-  // Blocking/severe 'action' health DOES render the prominent top-level .notice danger banner + Troubleshoot link.
+  // Blocking/severe 'action' health DOES render the prominent top-level .notice danger banner + link to Help.
   const soloAction = render(Stage, {
     props: {
       streams: [stream({ pyrowave_minimum_kbps: 80_000, pyrowave_recommended_kbps: 120_000 })],
@@ -206,7 +206,7 @@ test('the stage draws the health banner, the title, the deck and a row per strea
     },
   }).body;
   assert.match(soloAction, /class="notice danger/);
-  assert.match(soloAction, /href="\/troubleshoot"[^>]*>Troubleshoot<\/a>/);
+  assert.match(soloAction, /href="\/help"[^>]*>Get help<\/a>/);
 });
 
 test('the stage shows its figures and leaves charts unmounted until requested, without another host poll', () => {

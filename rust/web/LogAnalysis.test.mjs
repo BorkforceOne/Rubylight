@@ -68,7 +68,7 @@ test('log analysis escapes log text', () => {
 test('the device list names the client and warns only about listed builds', () => {
   const agent = (client) => render(ClientAgent, { props: { client } }).body;
   const plain = agent({ client_agent: 'Nightjar', client_warning: null });
-  assert.match(plain, /Client: <span class="mono">Nightjar<\/span>/);
+  assert.match(plain, /App: <span class="mono">Nightjar<\/span>/);
   assert.doesNotMatch(plain, /known problem/);
   assert.doesNotMatch(agent({}), /Client:/);
   const warned = agent({

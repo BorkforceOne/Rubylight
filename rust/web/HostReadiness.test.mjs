@@ -93,7 +93,7 @@ test('host readiness writes notes in the text face and opens them only for probl
     capture_status: { ...metadata.capture_status, virtual_display_configured: true },
   });
   assert.match(broken, /<details open[^>]*>\s*<summary[^>]*>Details<\/summary>\s*<p class="detail[^"]*">Only the Rubylight/);
-  assert.match(broken, /Check that the Rubylight service is running/);
+  assert.match(broken, /Turn on a monitor to stream it instead/);
 });
 
 test('host readiness lists the host warnings with a way to dismiss each', () => {
@@ -191,7 +191,7 @@ test('a broken virtual display offers the monitor that is on, and blocks streams
   assert.equal(without[0].id, 'virtual-display');
   assert.equal(without[0].blocking, true);
   assert.equal(without[0].fix, undefined);
-  assert.match(without[0].help, /turn off the virtual display/);
+  assert.match(without[0].help, /Turn on a monitor to stream it instead/);
 });
 
 test('wake shows only when one click can change it, and only once a device is paired', () => {

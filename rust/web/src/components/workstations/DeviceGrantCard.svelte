@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { returnFocus } from '../../lib/design/keys';
   import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
@@ -279,7 +280,7 @@
             {/if}
           </div>
           {#if dirty}
-            <div class="footer-right">
+            <div class="footer-right" use:returnFocus>
               <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
               <Button size="sm" variant="primary" type="submit" disabled={disabled || !allowed} busy={saving}>Save access</Button>
             </div>

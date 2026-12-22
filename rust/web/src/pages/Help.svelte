@@ -15,13 +15,13 @@
   <PageHeader title="Help" subtitle="Connection, log findings and the support bundle.">
     {#snippet actions()}<Button href="/troubleshoot" icon="maintenance">Troubleshoot</Button>{/snippet}
   </PageHeader>
-  <Section title="Connect a device" anchor="connect" quiet>
+  <Section title="Connect a device" anchor="connect">
     <ConnectionHelp metadata={session.metadata} />
   </Section>
-  <Section title="Log analysis" anchor="log-analysis" quiet>
+  <Section title="Log analysis" anchor="log-analysis">
     <LogAnalysisPanel />
   </Section>
-  <Section title="Support bundle" anchor="support" quiet>
+  <Section title="Support bundle" anchor="support">
     <SupportBundlePanel />
   </Section>
   <footer class="about-footer">
