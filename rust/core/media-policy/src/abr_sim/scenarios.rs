@@ -26,6 +26,7 @@ pub(super) fn all() -> Vec<Scenario> {
         deep_buffer(),
         cross_traffic_congestion(),
         static_then_motion(),
+        shallow_port(),
     ]
 }
 
@@ -331,5 +332,30 @@ fn static_then_motion() -> Scenario {
         },
         achievable_kbps: 20_000,
         recover_from_ms: 20_000,
+    }
+}
+
+/// A 100 Mbps port behind a switch with 64 KiB of queue, and a client that says nothing about it:
+/// pictures leave at 800 Mbps, and every half second a large one does not fit. The guard on the
+/// send pace has to see that loss to end it.
+pub(super) fn shallow_port() -> Scenario {
+    Scenario {
+        name: "shallow_port",
+        seed: 0x52_5806,
+        duration_ms: 120_000,
+        link: LinkCfg {
+            capacity: vec![(0, 100_000)],
+            buffer_ms: 5,
+            base_delay_ms: 1,
+            ..LinkCfg::default()
+        },
+        stream: StreamCfg {
+            requested_kbps: 20_000,
+            large: Some((30, 200)),
+            pace_guard: true,
+            ..StreamCfg::default()
+        },
+        achievable_kbps: 20_000,
+        recover_from_ms: 0,
     }
 }

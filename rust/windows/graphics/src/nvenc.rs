@@ -330,6 +330,8 @@ struct Session {
     /// place it is dropped, without a reset or a warning, and ends such rates.
     raised: bool,
     raise_refused: bool,
+    /// The driver refused a change in place that it then took with a reset.
+    in_place_refused: bool,
     /// When the last bitrate change was attempted at the driver; increases
     /// inside [`butterpollo_media_policy::encoder_backlog::BITRATE_INCREASE_MIN_INTERVAL`]
     /// of it are coalesced under 5% over the applied rate.

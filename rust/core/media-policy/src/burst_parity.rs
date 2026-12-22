@@ -6,14 +6,17 @@
 //! the parity to what the reported density needs ([`percent_for`]) until [`HOLD`] after the last
 //! loss of that kind. Any Moonlight client reads the new share from the packets themselves.
 //!
-//! A link that is only too full must not get worse by it, so the raise takes nothing from the
-//! link and hides nothing from the bitrate controllers:
+//! A link that is only too full must not get worse by it, so the raise keeps what goes over the
+//! link about the same and hides little from the bitrate controllers:
 //!
 //! - The encoder gives up what the parity takes ([`encoder_kbps`]).
 //! - Until its pictures have shrunk, and where they do not, a picture carries only the parity
-//!   that fits the size recent pictures had on the wire ([`picture_percent`], [`Average`]).
-//! - A block that only the raise saved counts as lost with the controllers ([`needed_raise`]),
-//!   and the stream's ordinary share, which pacing and the controllers budget with, stays.
+//!   that fits the size recent pictures had on the wire ([`picture_percent`], [`Average`]). A
+//!   repair may use [`REPAIR_PICTURES`] of them. Pictures of uneven size are filled up to that
+//!   average, so a stream whose encoder has nothing to give up can send somewhat more.
+//! - A block that only the raise saved usually counts as lost with the controllers
+//!   ([`needed_raise`]). One that lost only its end to a full queue shows no hole and does not.
+//!   The stream's ordinary share, which pacing and the controllers budget with, stays.
 
 use std::time::{Duration, Instant};
 
@@ -83,7 +86,7 @@ pub fn picture_packets(shards: usize, percent: usize, minimum: usize) -> usize {
 }
 
 /// The parity a picture of `shards` data packets carries under a raise: as much as keeps it
-/// within `limit` packets, never less than the `ordinary` share gives it.
+/// within `limit` packets and as its blocks have room for, never less than the `ordinary` share.
 pub fn picture_percent(
     ordinary: usize,
     raised: usize,
@@ -101,7 +104,7 @@ pub fn picture_percent(
             above = percent;
         }
     }
-    fits
+    conventional_fec(shards, fits, minimum).1.max(ordinary)
 }
 
 /// The running average of the pictures' packets on the wire, over about 32 of them. A picture
@@ -296,12 +299,23 @@ mod tests {
                 "{shards} data packets, {ordinary} to {raised} %: {packets} packets, \
                  {without} without a raise, limit {limit}"
             );
-            // With room for all of it, all of it goes in.
+            // With room for all of it, all goes in that the blocks can take.
             assert_eq!(
                 picture_percent(ordinary, raised, shards, minimum, usize::MAX),
-                raised.max(ordinary)
+                conventional_fec(shards, raised.max(ordinary), minimum)
+                    .1
+                    .max(ordinary)
             );
         }
+    }
+
+    /// A larger share than its four blocks take would show as error correction the stream's
+    /// settings had to reduce, which they did not.
+    #[test]
+    fn a_large_picture_asks_for_no_more_than_its_blocks_take() {
+        let percent = picture_percent(20, 80, 600, 0, 1_080);
+        assert!((60..80).contains(&percent), "{percent}");
+        assert_eq!(conventional_fec(600, percent, 0), (4, percent));
     }
 
     /// The layout here is the one the packetizer sends.

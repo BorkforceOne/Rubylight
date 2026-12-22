@@ -166,6 +166,10 @@ impl Session {
         (self.dynamic_bitrate && !self.raise_refused)
             .then_some(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS)
     }
+    /// Whether the driver takes a new bitrate without a reset, as far as it has shown.
+    pub(super) fn changes_rate_in_place(&self) -> bool {
+        self.dynamic_bitrate && !self.in_place_refused
+    }
     pub(super) fn apply_bitrate(&mut self, bitrate: u32, with_cap: bool) -> Result<BitrateOutcome> {
         if bitrate == 0 {
             bail!("NVENC bitrate out of range");
@@ -292,6 +296,7 @@ impl Session {
                         tracing::warn!(error = %format!("{error:#}"), bitrate, applied = self.stream.bitrate_kbps, "NVENC refused a bitrate change; continuing at the previous bitrate");
                         return Ok(BitrateOutcome::Refused(error));
                     }
+                    self.in_place_refused = true;
                 }
                 cap_result = Err(error);
             } else {
@@ -302,6 +307,7 @@ impl Session {
                     tracing::warn!(error = %format!("{error:#}"), bitrate, applied = self.stream.bitrate_kbps, "NVENC refused a bitrate change; continuing at the previous bitrate");
                     return Ok(BitrateOutcome::Refused(error));
                 }
+                self.in_place_refused = true;
                 applied_cap = false;
             }
         }
