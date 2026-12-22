@@ -45,7 +45,8 @@ jobs:
         env:
           CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
           CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
-        run: .\client\scripts\certum-login.ps1
+        # One attempt: this run is there to find out, and Certum can lock the account after wrong codes.
+        run: .\client\scripts\certum-login.ps1 -Attempts 1
       - name: Sign
         run: .\rust\release\sign-local.ps1 -Tag "v$env:VERSION" -From unsigned -NoUpload -WorkDirectory "$env:RUNNER_TEMP\certum"
       - name: Check the signatures
