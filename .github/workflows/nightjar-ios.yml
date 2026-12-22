@@ -210,7 +210,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: 'client/protocol -> target'
-          key: tvos-${{ env.DEPENDENCY_CACHE }}
+          # Downloads only. -Zbuild-std compiles the standard library in every run, and Cargo then
+          # rebuilds all that links it: the 210 MB of cached objects were never used.
+          key: tvos-crates-${{ env.DEPENDENCY_CACHE }}
+          cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: media-cache
