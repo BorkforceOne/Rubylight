@@ -21,7 +21,7 @@ These release measurements compare separate stages. The native parser, hardware 
 | DVR, AV1 | 989 ns | 646 ns | One 24-frame fragment, counting sink |
 | GF16, encrypted 1 MiB | 260.60 µs | 211.78 µs | Packetize one frame on a Ryzen 7 8845HS with GFNI |
 | GF16, encrypted 1 MiB | 184.24 µs | 185.90 µs | Same workload on a Ryzen 7 5800X3D without GFNI |
-| AV1, loopback at 1080p60 | 10.812 ms | 10.785 ms | Source timestamp to completion of software decode |
+| AV1, loopback at 1080p60 | 10.812 ms | 10.785 ms | RTP timestamp to estimated end of software decode |
 
 **CPU probes.** On a Ryzen 7 H 255 running Linux, the offline comparison compiled the production modules with Rust 1.98.1 at optimization level 3 and pinned measurement to one logical CPU. The values above are medians over 11 alternating pairs. Allocation counters ran separately. The multi-tile input was 24 frames of 1080p120 `testsrc2`, encoded with libaom at CRF 18 and a keyframe interval of 12. All 123 parsed picture records matched across this and four bundled clips. The multi-tile case improved in every pair. The bundled clips each improved in 10 of 11 pairs, with smaller, load-sensitive differences. Allocation calls per picture fell from 14.17 to 2 on the generated clip and from 12.08 to 1 on the bundled 8-bit clip.
 
@@ -33,7 +33,9 @@ On a Radeon RX 7900 XT, 24 unpaced, five-second AMF trials completed all 92,301 
 
 **Packets and streams.** All 192 GF16 first-frame fingerprints, lengths and packet counts matched across vector and slab storage and both revisions. On the GFNI machine all 40 paired cases at 32 or more data shards improved. The smallest encrypted case varied in both directions. The fallback CPU showed no reliable gain.
 
-Eight isolated AV1 loopback streams alternated builds at 50 Mbps with negotiated GF16 and a Nightjar CLI receiver using FFmpeg and libdav1d. They decoded all 11,421 received pictures. After four seconds of warm-up, the median of the four within-run p95 values was 11.579 ms before and 11.558 ms after. This is essentially flat. The test does not exercise the native AV1 parser or D3D12 presentation.
+Eight isolated AV1 loopback streams alternated builds at 50 Mbps with negotiated GF16 and a Nightjar CLI receiver using FFmpeg and libdav1d. They decoded all 11,421 received pictures. After four seconds of warm-up, the median of the four within-run p95 values was 11.579 ms before and 11.558 ms after. This is essentially flat. The timing report adds the decode duration to the assembly timestamp. It omits any queue between assembly and submission. This headless test does not measure display latency or exercise the native AV1 parser.
+
+Several software HEVC trials missed the 60 fps target on both revisions during concurrent builds. With the build lanes idle, all 32 release trials met the target. On four physical cores, the medians were 6.93 and 6.94 ms per frame. On eight cores, they were 4.89 and 4.80 ms. These are medians of eight run medians per revision and core count.
 
 ## How to repeat the checks
 
@@ -51,7 +53,6 @@ python3 tools/dev.py cargo -- run --locked --release -p butterpollo-probes --bin
 * The packet probe compares first-frame SHA-256 values between contiguous and vector storage, then times seven batches of at least 250 ms each. Both GF16 paths use the same backend. Compare the fingerprint, packet count and wire bytes against the other revision too. Omit the argument for the original GF8 vector cases or use `--slab` for the GF8 slab cases. The timings exclude capture, the encoder, pacing and UDP.
 * For an isolated host and Nightjar CLI stream, set `NIGHTJAR_CLI_GF16=1` on the **test client** to require the GF16 offer. Verify `FEC gf16` in the receiver log. The CLI stops on a missing offer. Unset the variable for its conventional profile. This option leaves the apps and the protocol version unchanged.
 * Use the [hardware validation procedure](../rust/release/README.md) for GPU and live-stream tests. Check the decoder's supported hardware before selecting ignored tests. The D3D12 AV1 pipeline probe checks NV12 and P010 plane digests and measures time per displayed frame with up to three in flight. Its seven whole-clip runs measure pipeline throughput. For latency use the joined timing record and identify the final stage actually observed by the receiver.
-
 * On supported Windows hardware, select `gpu_bench_av1_d3d12_pipeline` in the desktop media library. For AMF, set `BUTTERPOLLO_TEST_FFPROBE` to an independent FFprobe executable and select `changing_pq_metadata_reaches_the_bitstream` and `hlg_and_dolby_vision_8_4_reach_the_bitstream` in `butterpollo-win-graphics`. Run each hardware suite serially and in isolation.
 
 ## What changed
