@@ -38,6 +38,80 @@ fn joined_rejects_unknown_or_ended_guests_without_recording_pads() {
     assert!(guests.streaming.load(Ordering::Acquire));
 }
 
+/// A guest whose connection was lost keeps its place without a stream; its Nightjar asks why the
+/// stream ended before it reconnects by itself.
+#[test]
+fn a_guest_without_a_stream_learns_why_its_place_ended() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let join = |device: &str, streams: bool| {
+        let mut client = f.client(0);
+        client.uuid = device.into();
+        let launch = f.launch(client, Role::Stream);
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        let Admission::Granted { id, .. } = state.admit(
+            device,
+            "Guest",
+            JoinPolicy::Allow,
+            Permission::Controller,
+            unix_now(),
+            Instant::now(),
+        ) else {
+            panic!("expected guest to be admitted");
+        };
+        drop(state);
+        assert!(guests.joined(id, &launch));
+        if !streams {
+            locked(&guests.state).left(&launch.id);
+        }
+        id
+    };
+    for streams in [false, true] {
+        let kicked = join("kicked", streams);
+        let blocked = join("blocked", streams);
+        guests.kick(&f.host, kicked).unwrap();
+        guests.revoke(&f.host, blocked).unwrap();
+        let reason = |device| f.host.last_failure(device);
+        assert_eq!(reason("kicked").as_deref(), Some(policy::KICKED));
+        assert_eq!(reason("blocked").as_deref(), Some(policy::REVOKED));
+        assert_eq!(reason("someone-else"), None);
+        f.host.clear_failure("kicked");
+        assert_eq!(reason("kicked"), None, "a start of its own is a new one");
+        let _ = locked(&guests.state).follow_game(None);
+    }
+
+    // Its time ended while it was away.
+    let _ = locked(&guests.state).follow_game(Some(("game-2", "parity-device")));
+    let now = unix_now();
+    {
+        let mut state = locked(&guests.state);
+        let asked = Instant::now();
+        let Admission::Waiting { id } = state.admit(
+            "late",
+            "Guest",
+            JoinPolicy::Ask,
+            Permission::Controller,
+            now,
+            asked,
+        ) else {
+            panic!("expected the guest to wait");
+        };
+        let stay = policy::MIN_LIFETIME;
+        assert!(state.approve_at(id, Permission::Controller, Some(stay), now, asked));
+    }
+    let over = Expired::take(
+        &mut locked(&guests.state),
+        now + policy::MIN_LIFETIME.as_secs(),
+    );
+    assert!(over.launches.is_empty());
+    over.end(&f.host);
+    assert_eq!(
+        f.host.last_failure("late").as_deref(),
+        Some(policy::EXPIRED)
+    );
+}
+
 #[test]
 fn kbm_transfer_away_from_owner_records_owner_release() {
     let f = Fixture::new();
