@@ -972,6 +972,14 @@ class NightjarPlayWorkflow(unittest.TestCase):
         self.assertIn("!contains(inputs.tag, '-')", upload_if)
         self.assertIn("'-rc.'", upload_if)
 
+        # Production only takes a beta release, by hand.
+        self.assertTrue({'promote', 'withdraw_production'} <= set(play_on['workflow_dispatch']['inputs']))
+        self.assertTrue(play['jobs']['upload']['env']['TRACK'].endswith("|| 'beta' }}"))
+        steps = {step.get('name'): step for step in play['jobs']['upload']['steps']}
+        self.assertIn('^(internal|alpha|beta)$', steps['Check auto-upload and service account']['run'])
+        self.assertIn("env.NO_UPLOAD != 'true'", steps['Upload to Google Play']['if'])
+        self.assertIn('--promote', steps['Promote beta to production']['run'])
+
         release_job = release['jobs']['release']
         self.assertIn('published', release_job['outputs'])
         play_job = release['jobs']['play']
