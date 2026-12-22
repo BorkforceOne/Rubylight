@@ -419,3 +419,31 @@ fn a_new_picture_size_waits_for_a_busy_gpu_on_the_graphics_queue() -> Result<()>
     assert_clean();
     Ok(())
 }
+
+#[test]
+fn a_bitrate_change_with_a_reset_waits_for_a_busy_gpu() -> Result<()> {
+    reset();
+    // This driver changes the bitrate only with a reset, which needs the
+    // picture in flight first: it comes later than DRAIN_TIMEOUT (100 ms).
+    state(|d| {
+        d.no_dynamic_bitrate = true;
+        d.lock_busy = usize::MAX;
+    });
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    let slot = input(&mut encoder, 17)?;
+    encoder.submit(slot, None, true, Instant::now())?;
+    let driver = current_driver();
+    let game = std::thread::spawn(move || {
+        std::thread::sleep(DRAIN_TIMEOUT + Duration::from_millis(100));
+        driver.lock().unwrap().lock_busy = 0;
+    });
+    let changed = encoder.bitrate(10_000);
+    game.join().unwrap();
+    changed?;
+    assert_eq!(encoder.stream.bitrate_kbps, 10_000);
+    state(|d| assert_eq!(d.reconfigured.as_ref().unwrap().0.resetEncoder(), 1));
+    assert_eq!(encoder.poll()?.len(), 1);
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}

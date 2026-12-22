@@ -324,7 +324,9 @@ impl Session {
         operation: &'static str,
     ) -> Result<()> {
         if reset {
-            self.drain()?;
+            // A timeout here would count as the driver refusing this bitrate,
+            // which is then not asked for again.
+            self.drain_within(COMPLETION_TIMEOUT)?;
         }
         let _guard = self.guard()?;
         let mut config = Box::new(*self.config);
