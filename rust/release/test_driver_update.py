@@ -392,6 +392,14 @@ class DryRun(unittest.TestCase):
                                           'Cut off at the drivers: controller, keyboard, mouse and touchpad arrive',
                                           'Cut off at the drivers: the record tells that the drivers may be newer'])
 
+    def test_the_host_log_is_the_one_of_the_profile_in_use(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = pathlib.Path(folder) / 'logs'
+            logs.mkdir()
+            (logs / 'butterpollo.log').write_bytes(b'its own log')
+            with patch.object(du, 'PROFILE', pathlib.Path(folder)):
+                self.assertEqual(du.host_log(), 'its own log')
+
 
 class CutOff(unittest.TestCase):
     def rows(self, code, what):
