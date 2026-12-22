@@ -311,7 +311,7 @@
   }
   /* The label keeps room for its (i) after the last word and the (i) stands in it, so it never wraps alone. */
   .label:has(+ :global(.info)) {
-    padding-inline-end: 30px;
+    padding-inline-end: var(--space-6);
   }
   .label + :global(.info) {
     margin-inline-start: calc((24px - var(--control-height)) / 2 - 24px);
