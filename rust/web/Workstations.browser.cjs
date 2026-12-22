@@ -87,6 +87,8 @@ function baseStatus(overrides = {}) {
   };
 }
 
+const homeLink = page => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home', exact: true });
+
 async function openFixture(t, options = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ...options.page });
   page.setDefaultTimeout(10000);
@@ -212,7 +214,7 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
 
   await page.goto(`${base}/workstations`);
   const main = page.getByRole('main');
-  await main.getByRole('heading', { name: 'Workstation Mode setup & provisioning' }).waitFor();
+  await main.getByRole('heading', { name: 'Setup', exact: true }).waitFor();
 
   // Never show legacy banned phrases.
   const pageText = await main.innerText();
@@ -292,7 +294,7 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
   await setupSection.getByRole('switch', { name: /^Isolated audio playback/ }).press('Space');
 
   // Dirty-state navigation guard blocks accidental navigation before save.
-  await main.getByRole('link', { name: 'Go to Home' }).click();
+  await homeLink(page).click();
   await dialog.getByText('Discard unsaved workstation changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
@@ -491,7 +493,7 @@ test('Wave 19B-Fix Console Workstations: H10 unsupported mic honesty, M2 checkin
   assert.equal(await appNameComposer.inputValue(), 'Unsaved Draft App', 'M2+M3: background poll must preserve dirty composer input');
 
   // Navigation guard fires for partially entered composer input!
-  await main.getByRole('link', { name: 'Go to Home' }).click();
+  await homeLink(page).click();
   await dialog.getByText('Discard unsaved workstation changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
@@ -574,13 +576,13 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   const portInput = setupSection.getByLabel('Dedicated Workstation TCP port');
   await portInput.fill('abc');
   await setupSection.getByText('Unsaved changes').waitFor();
-  await main.getByRole('link', { name: 'Go to Home' }).click();
+  await homeLink(page).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Discard unsaved workstation changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   await portInput.fill('99999');
-  await main.getByRole('link', { name: 'Go to Home' }).click();
+  await homeLink(page).click();
   await dialog.getByText('Discard unsaved workstation changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
@@ -623,7 +625,7 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   // (remounting SetupPanel!), then add a new application and assert it allocates ID >= 3 (never reuses removed ID 2)!
   await main.getByRole('button', { name: 'Refresh latest settings' }).click();
   await setupSection.waitFor();
-  await main.getByRole('link', { name: 'Go to Home' }).click();
+  await homeLink(page).click();
   await page.waitForFunction(() => location.pathname === '/');
   await page.evaluate(() => history.back());
   await page.locator('#workstation-setup').waitFor();
