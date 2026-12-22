@@ -400,8 +400,8 @@ fn the_unattended_repair_needs_a_positive_idle_answer() {
     assert!(!by_hand(idle(["0", "0", "0"]), true));
     assert!(!by_hand(idle(["", "", ""]), true));
     assert!(!by_hand(idle(["0", "0", ""]), true));
-    // Install/update safety (`check_idle`) still treats blank Rust host counts as busy.
-    assert!(check_idle(idle(["", "", ""]).as_deref().unwrap()).is_err());
+    // Install/update safety (`reports_idle`) still treats blank Rust host counts as busy.
+    assert!(!reports_idle(idle(["", "", ""]).as_deref().unwrap()));
 }
 
 #[test]

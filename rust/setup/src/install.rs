@@ -18,7 +18,7 @@ pub(crate) use profile::{
     untrust_console, updates_in_place,
 };
 pub(crate) use side_by_side::{
-    SIDE_BY_SIDE_MARK, ensure_idle, probe, rust_host_version, streaming, wait_ready,
+    Activity, SIDE_BY_SIDE_MARK, activity, ensure_idle, probe, rust_host_version, wait_ready,
 };
 pub use side_by_side::{pc_address, side_by_side_result, web_port};
 pub(crate) use staging::{

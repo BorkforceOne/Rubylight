@@ -60,6 +60,7 @@ mod wake;
 #[path = "../../windows/io/src/wmi.rs"]
 mod wmi;
 
+use install::Activity;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -206,13 +207,13 @@ rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now]\n\
 rubylight-setup.exe --repair [--quiet]\n\n\
 --repair-drivers sets the virtual display and gamepad drivers up again from this installation, or only those --driver names. The Rubylight service runs it by itself for a driver that went missing, at most once a day per driver and version, never during a stream and never for a driver left out with --no-display-driver or --no-gamepad-driver. --now is for a person: it shows progress and the result and ignores those limits, though it still refuses while a stream runs.\n\n\
 --repair repairs the installed Rubylight once: it starts the service again when it is stopped or does not answer (or puts the service back when only the Apps entry and package remain), sets both drivers up again (without the daily limit, but never one left out at install) and puts back the Windows Firewall rule, the Start menu shortcut, the console certificate trust and the Apps entry.\n\n\
-A quiet setup refuses to install while Rubylight is streaming; --end-streams ends the stream instead, and the client can reconnect once setup has finished.\n\n\
+A quiet setup refuses to install while Rubylight is streaming or a game or Work is still open; --end-streams ends that instead, and the client can reconnect once setup has finished.\n\n\
 --usbip-driver installs the bundled Steam Deck and DualSense USB audio and haptics driver. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
 --wake-on-lan turns on the wake settings of the wired network adapters, so a client can wake this PC from sleep. It is optional, off by default, and its choice is kept for updates. --no-wake-on-lan leaves the adapters as they are.\n\n\
 By default setup uninstalls Vibepollo, Apollo and Sunshine and imports their settings. --side-by-side keeps them instead: Rubylight installs alongside with its own service (RubylightService), its own ports and new settings, and clients add this PC with the port setup reports. Updates, repairs and uninstalling keep to that. Without another host on this PC it installs the same way, so another host can follow. An installed Rubylight that runs as ApolloService is refused: uninstall it first. Setup does not turn a side-by-side installation into a replacing one; uninstall it and delete its settings first.\n\n\
 --installed-by is for the packages of winget and Chocolatey. Setup remembers the name, so Rubylight can say which command updates it, and removing the package also removes Rubylight's drivers. Such a quiet setup never replaces another streaming host by itself: it stops with exit code 4 until --side-by-side or --replace-host says what to do.\n\n\
 Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with its NVENC video encoder or an Intel GPU with its Quick Sync video encoder; setup explains and stops on any other PC.\n\n\
-Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 4 another streaming host is installed, 5 Rubylight is streaming, 6 no graphics card with a video encoder, 1 failed.";
+Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 4 another streaming host is installed, 5 Rubylight is streaming or something is still open, 6 no graphics card with a video encoder, 1 failed.";
 
 fn main() {
     let started = SystemTime::now();
@@ -562,8 +563,8 @@ fn run_install(args: &Arguments) -> i32 {
         return not_installed(args, &exit::other_host(&hosts));
     }
     // Sampled for the dialogs below and re-probed before installing (see
-    // the re-probe after them); both stay false in a quiet run.
-    let mut streaming = false;
+    // the re-probe after them); a quiet run keeps these values.
+    let mut activity = Activity::Idle;
     let mut previous_host = false;
     // A quiet run applies the saved Wake-on-LAN choice; an update that did not ask leaves the
     // adapters as they are, as an update from the console does.
@@ -592,8 +593,9 @@ fn run_install(args: &Arguments) -> i32 {
         // Rubylight restarts and the client connects again afterwards, as
         // with Vibepollo's installer. A new side-by-side installation has no
         // host of its own to ask; the default port's answer is the other's.
-        streaming =
-            (found.current().is_some() || !side_by_side) && install::streaming(&install::profile());
+        if found.current().is_some() || !side_by_side {
+            activity = install::activity(&install::profile());
+        }
         // A previous host that setup stops is warned about even when it
         // cannot positively report a stream: Vibepollo, Apollo and
         // Sunshine blank the counts, and install ends their processes
@@ -613,7 +615,7 @@ fn run_install(args: &Arguments) -> i32 {
                 every_page
             };
             let mut text = detect::summary(&found, &folder, side_by_side, updating);
-            if let Some(streams) = questions::streams(streaming, updating, previous_host) {
+            if let Some(streams) = questions::streams(activity, updating, previous_host) {
                 text.push_str("\n\n");
                 text.push_str(streams);
             }
@@ -657,7 +659,7 @@ fn run_install(args: &Arguments) -> i32 {
             } else if !choice.accepted {
                 return CANCELLED;
             }
-            end_streams |= streaming || previous_host;
+            end_streams |= activity != Activity::Idle || previous_host;
             break;
         }
         if pages.usbip {
@@ -704,16 +706,18 @@ fn run_install(args: &Arguments) -> i32 {
     // before the first of them: probe again immediately before the
     // progress phase, and say so once if a stream started in between
     // (a quiet setup keeps refusing in `install` instead).
-    let streaming_now =
-        (found.current().is_some() || !side_by_side) && install::streaming(&install::profile());
-    if streaming_now && !streaming && !previous_host && !args.quiet {
-        ui::message_box(
-            TITLE,
-            "Rubylight is streaming. Installing ends the stream and closes games started from Moonlight; connect again when setup has finished.",
-        );
+    let activity_now = if found.current().is_some() || !side_by_side {
+        install::activity(&install::profile())
+    } else {
+        Activity::Idle
+    };
+    if !args.quiet
+        && let Some(text) = questions::started_meanwhile(activity, activity_now, previous_host)
+    {
+        ui::message_box(TITLE, text);
     }
     if !args.quiet {
-        end_streams |= streaming_now;
+        end_streams |= activity_now != Activity::Idle;
     }
     // A quiet run asks nothing: without an option it gives no answer to save.
     let usbip_answer = args.usbip_driver.or((!args.quiet).then_some(usbip_driver));
