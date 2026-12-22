@@ -44,6 +44,14 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         rate_change: rate_change(&launch.options),
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
+        packed_hdr10_plus: butterpollo_media_policy::extensions::packed_hdr10_plus(
+            config,
+            &launch.options,
+            h.packed_modes.load(std::sync::atomic::Ordering::Acquire),
+            butterpollo_media_policy::encoder_policy::writes_dolby_vision(
+                *h.probed_encoder.lock().unwrap(),
+            ),
+        ),
         party_audio_stream: party_audio_stream(launch),
         motion_cover_stream: motion_cover_stream(launch),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
@@ -174,6 +182,8 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         max_video_packet: rubylight_protocol::video_packet::MAX_VIDEO_PACKET,
         // `rlHdrDynamic` is read on every launch.
         hdr_dynamic_control: true,
+        // Per launch, in `stream_offered`.
+        packed_hdr10_plus: false,
         away_wake_relay: crate::wake_relay::offered(config),
         party_audio: true,
         party_audio_stream: false,

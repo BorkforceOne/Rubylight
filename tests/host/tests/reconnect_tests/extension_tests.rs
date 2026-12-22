@@ -118,6 +118,7 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=x-rl-video.packed444LayeredModes:10\r\n\
              a=x-ss-video.captureTiming:1\r\n\
              a=x-rl-video.hdrFormats:79\r\n\
+             a=x-rl-video.packed444Hdr10Plus:1\r\n\
              a=x-rl-audio.codecs:3\r\n\
              a=x-rl-audio.layout714:12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r\n\
              a=x-rl-audio.layout714Hq:12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r\n\

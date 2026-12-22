@@ -392,15 +392,14 @@ impl Encoder {
     /// stream, not the coded one: a packed 4:4:4 stream codes SDR.
     fn enable_dynamic(&mut self, options: &Config) -> Option<Box<crate::amf::dynamic::Dynamic>> {
         let wanted = crate::amf::dynamic::wanted(&self.config, options)?;
-        let packed = self.config.chroma_packing != 0;
-        if !packed && self.compute.is_none() {
+        let measures = wanted.packed != Some(crate::amf::dynamic::Packed::Static);
+        if measures && self.compute.is_none() {
             self.stats = Some(HdrStatsBox::Gpu(Box::new(crate::gpu_color::HdrStats::new(
                 &self.gpu,
             ))));
         }
         let dynamic = crate::amf::dynamic::start(
             wanted,
-            packed,
             stats(self.compute.as_deref_mut(), self.stats.as_mut()),
             &self.warnings,
         );
@@ -1044,6 +1043,7 @@ mod repeat_dynamic_tests {
                 dolby_vision: false,
                 hlg: false,
                 full_range: false,
+                packed: None,
             },
             true,
         )));
