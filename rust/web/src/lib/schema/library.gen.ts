@@ -82,8 +82,8 @@ export const settings: Setting[] = [
   {
     key: 'steam_account_return',
     label: 'Bring back the earlier Steam account',
-    description: "Two minutes after the last stream, Steam restarts with the account it had before a device changed it. Off keeps the device's account until a Steam game without an account of its own needs the earlier one.",
-    details: 'It waits while Steam runs a game, downloads or is used at the PC. If someone changes the account meanwhile, theirs stays. Before you uninstall Rubylight, check which account Steam is in.',
+    description: 'Two minutes after the last stream, Steam restarts with the account it had before a device changed it.',
+    details: "Off keeps the device's account until a Steam game without an account of its own needs the earlier one. With this on, it waits while Steam runs a game, downloads or is used at the PC. If someone changes the account meanwhile, theirs stays. Before you uninstall Rubylight, check which account Steam is in.",
     category: 'library',
     group: 'App behavior',
     control: { kind: 'toggle' },

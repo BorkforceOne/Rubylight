@@ -236,7 +236,7 @@ impl<'a> Host<'a> {
 /// Whether another device than this one streams or is about to: whoever plays there may play
 /// through Steam without its saying so, in a co-op or background game.
 fn others_stream(h: &Shared, device: Option<&str>) -> bool {
-    let other = |launch: &butterpollo_session::session::Launch| {
+    let other = |launch: &crate::state::Launch| {
         launch.role == butterpollo_session::session::Role::Stream
             && !device.is_some_and(|own| crate::nvhttp::same_device(own, &launch.client.uuid))
     };
@@ -663,15 +663,17 @@ mod tests {
 
     #[test]
     fn the_note_survives_a_restart_of_the_host_and_a_damaged_one_is_none() {
-        let folder = tempfile::tempdir().unwrap();
-        assert!(Keeper::load(folder.path()).locked().notes.is_empty());
-        write_notes(folder.path(), &[note(false)]).unwrap();
-        let keeper = Keeper::load(folder.path());
+        let folder = std::env::temp_dir().join(format!("steam-account-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(Keeper::load(&folder).locked().notes.is_empty());
+        write_notes(&folder, &[note(false)]).unwrap();
+        let keeper = Keeper::load(&folder);
         assert_eq!(keeper.locked().notes, [note(false)]);
         // Who streamed until the host restarted gets the two minutes too.
         assert!(keeper.due(true).unwrap() > Instant::now() + RETURN_AFTER / 2);
-        std::fs::write(folder.path().join(NOTE_FILE), b"{").unwrap();
-        assert!(Keeper::load(folder.path()).locked().notes.is_empty());
+        std::fs::write(folder.join(NOTE_FILE), b"{").unwrap();
+        assert!(Keeper::load(&folder).locked().notes.is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// A Steam that does at once what it is asked to, across several launches.

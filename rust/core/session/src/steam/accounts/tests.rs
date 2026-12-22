@@ -134,7 +134,12 @@ fn choosing_moves_only_the_flag_of_the_choice() {
         .filter(|(a, b)| a != b)
         .count();
     assert_eq!(changed, 2, "Mia's flag on, Dad's off");
-    assert_eq!(accounts(&chosen), accounts(&text));
+    // The list says so too, and nothing else about anybody changed.
+    let mut listed = accounts(&text).unwrap();
+    for account in &mut listed {
+        account.chosen = account.id == MIA;
+    }
+    assert!(accounts(&chosen).unwrap() == listed);
     // And back again: the file is what it was.
     assert_eq!(choose(&chosen, Some(DAD)).unwrap(), text);
     assert_eq!(choose(&text, Some(DAD)).unwrap(), text, "already chosen");
