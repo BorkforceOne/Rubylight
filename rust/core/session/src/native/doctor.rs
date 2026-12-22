@@ -380,18 +380,18 @@ impl Trials {
         problems: &[HostProblem],
         hdr: &HdrFacts,
     ) -> Vec<EligibleRemedy> {
-        let offer = |id, answer: Result<Option<String>, Refusal>| {
+        let offer = |id, display, answer: Result<(), Refusal>| {
             let answer = if may_change {
                 answer
             } else {
                 Err(Refusal::NoPermission)
             };
-            let refusal = answer.as_ref().err().copied();
+            let refusal = answer.err();
             EligibleRemedy {
                 id,
                 configurable: refusal.is_none(),
                 target_kbps: None,
-                display: answer.ok().flatten(),
+                display,
                 reason: refusal.map(|refusal| refusal.reason().into()),
                 message: refusal.map(|refusal| refusal.message().into()),
             }
@@ -399,7 +399,7 @@ impl Trials {
         let mut remedies = Vec::new();
         if problems.contains(&HostProblem::HdrPictureUnlabelled) {
             let answer = self.check_apply_hdr10(owner, hdr.reads_hdr10);
-            remedies.push(offer(RemedyId::Hdr10Picture, answer.map(|()| None)));
+            remedies.push(offer(RemedyId::Hdr10Picture, None, answer));
         }
         // Without a real HDR display there is nothing to click; the problem's text says what to
         // connect.
