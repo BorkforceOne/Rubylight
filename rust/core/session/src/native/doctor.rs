@@ -28,7 +28,7 @@ const PROBLEMS: &[(&str, HostProblem)] = &[
     ("capture_window", HostProblem::WindowLost),
     ("audio_stopped", HostProblem::SoundStopped),
     ("audio_capture", HostProblem::SoundUnavailable),
-    ("audio_game_only", HostProblem::SoundUnavailable),
+    ("audio_game_only", HostProblem::AppSoundMissing),
     ("audio_route", HostProblem::SoundUnavailable),
     ("audio_ping", HostProblem::SoundNotConnected),
     ("input_gamepad", HostProblem::ControllerDriver),
