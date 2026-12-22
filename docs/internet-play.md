@@ -9,10 +9,12 @@ Devices reach your PC from outside your network without forwarding ports by hand
 
 ## The order a device tries
 
-1. **The local network.** At home nothing else is tried and nothing is added to the stream.
+1. **The local network.** While the PC answers there nothing else is tried, and nothing is added to the stream.
 2. **The PC's IPv6 address.** No router mapping is needed where the router lets it in (or the host opened a pinhole).
 3. **A forwarded IPv4 port**, at the PC's public address, when every streaming port is forwarded under its own number.
-4. **A punched path.** Only Nightjar, only with a host that offers it (`RustHostInternetPlayVersion` 1 in a paired serverinfo), and only after the device was on the PC's network once with the option on, or opened an [invite](multiclient.md#invite-a-friend-over-the-internet).
+4. **A punched path.** Only Nightjar, only with a host that offers it (`RustHostInternetPlayVersion` 1 in a paired serverinfo), and only after the paired device reached the PC once at home or through a VPN such as Tailscale with the option on, or opened an [invite](multiclient.md#invite-a-friend-over-the-internet). The details come over HTTPS from the certificate the device paired with, never from whoever answers at the address.
+
+From another network than the PC's, the punched path starts one second after the first round of polls, and where the device may be at home after the first round that failed. No round waits for it until the PC reads as offline, so a PC that is off reads as offline as soon as without it; the line then says that Nightjar is still looking over the internet. An address that answers ends it. When it fails, the next try is at least a minute away. With a VPN on, a PC with an address at home or in the VPN is looked for there first, and over the internet once three rounds have failed (Android and TVs).
 
 The PC's line in Nightjar names the path in use (Internet (IPv6), Internet (forwarded port) or Internet (direct path)). When none works, it lists every path and why it failed, such as "IPv6: no answer; a direct internet path: both routers change ports per destination".
 
