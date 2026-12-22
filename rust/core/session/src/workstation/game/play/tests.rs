@@ -44,7 +44,7 @@ struct Pc {
     /// Fail this step, as the platform would.
     fail: Option<(Did, Refusal)>,
     /// Do this right after a step, as another thread would.
-    during: Option<(Did, fn(&mut Pc))>,
+    during: Option<(Did, Change)>,
     gate: Option<Gate>,
     allowed: bool,
     forge: Option<fn(Stage) -> Stage>,
@@ -54,6 +54,8 @@ struct Pc {
 }
 
 type World = Rc<RefCell<Pc>>;
+/// Something that happens to the PC meanwhile.
+type Change = fn(&mut Pc);
 
 impl Pc {
     fn step(&mut self, did: Did) -> Result<(), Refusal> {
@@ -327,7 +329,7 @@ fn a_failure_at_any_step_undoes_everything_and_says_why() {
 
 #[test]
 fn a_loss_or_a_cancelled_start_during_any_step_never_reaches_the_game() {
-    let losses: [(fn(&mut Pc), &[Did]); 5] = [
+    let losses: [(Change, &[Did]); 5] = [
         (|pc| pc.worker += 1, &[Did::Sound, Did::Pad]),
         (|pc| pc.speakers += 1, &[Did::Pad]),
         (
@@ -528,7 +530,7 @@ fn failed_returns_do_not_keep_a_game_open_forever() {
 
 #[test]
 fn lost_sound_or_worker_closes_the_game_whether_or_not_somebody_plays() {
-    let losses: [(fn(&mut Pc), End); 3] = [
+    let losses: [(Change, End); 3] = [
         (|pc| pc.speakers += 1, End::SoundLost),
         (|pc| pc.worker_up = false, End::SessionLost),
         (|pc| pc.game = None, End::GameClosed),
