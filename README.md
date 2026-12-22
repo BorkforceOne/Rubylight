@@ -32,7 +32,7 @@
 | **Game at 4K120 HDR anywhere** | Direct Driver Push virtual displays (`rubylight-vdisplay`), **zero-latency local cursor &amp; automatic mouse mode**, Fixed Grid pacing + Phase Lock, Real VRR, **PyroWave 4:4:4** (up to 8 Gbps), **Frame Warp 2**, Direct-UDP input, and first-party signed HID drivers (`rubylight-vgamepad` for controllers, keyboard, mouse &amp; Precision Touchpad). |
 | **Share one PC without fighting over the screen** | **Workstation Mode** runs approved apps or a full desktop on an isolated background session while someone games at the desk — with pinned input, private clipboard, scoped files, and timed audio. |
 | **Let an AI assistant operate your PC safely** | Standalone **`rubylight-mcp`** server with direct host capture &amp; input, isolated Spectator virtual display, explicit local approval, live audit feed, and instant **`Ctrl+Alt+Esc`** panic takeover. |
-| **Play on TVs, phones, handhelds, or any browser** | Native [Nightjar](client/README.md) across Android, TV, Desktop, Apple &amp; webOS, stock Moonlight clients, zero-install **`/play`** &amp; **`/guest`** browser streaming (with local cursor), host-drawn Couch Menu, Couch Party Audio, Launch Curtain, Quick Suspend, Instant Replay DVR, and Away Wake Relay. |
+| **Play on TVs, phones, handhelds, or any browser** | Native [Nightjar](client/README.md) across Android, TV, Desktop, Apple &amp; webOS, stock Moonlight clients, zero-install **`/play`** &amp; **`/guest`** browser streaming (with local cursor), host-drawn Couch Menu, Couch Party Audio, Launch Curtain, Quick Suspend, Instant Replay DVR, and Remote Wake Relay. |
 
 ---
 
@@ -147,7 +147,7 @@ Drop into Claude Desktop, Cursor, Codex, T3 Code, or Antigravity (or use the rep
 
 ## 4K120 HDR, 4:4:4 and Live Studio Console
 
-The **Rubylight 8.0 Studio Console** puts your Live Command Stage, Cover-Lit Game Library, Interactive Display Topology, Blanket Host Defaults, Workstations, Devices, and DVR Clips under one cohesive sidebar — with **`Ctrl+K`** instant command palette, Dark &amp; Light themes, and zero-blur hardware readability.
+The **Rubylight 8.0 Studio Console** keeps **Home**, **Games**, **Workstations**, **Devices**, **Settings** and **Help** in one sidebar, with everything else under **Advanced** — plus the **`Ctrl+K`** command palette, Dark &amp; Light themes, and a tab bar on phones.
 
 <p align="center">
   <a href="docs/media/readme/console-tour.mp4"><picture>
@@ -176,17 +176,19 @@ When a stream is live, **Home** becomes your real-time telemetry stage. Blank or
 
 | Stage | What Rubylight does under the hood |
 | --- | --- |
-| **Virtual Display &amp; Capture** | **Direct Driver Push** pulls composed frames straight out of `rubylight-vdisplay` (480/1000 Hz modes, separate per-device Desktop displays, zero WGC fallback on shared displays) with D3D12 compute queues beside your game. Physical monitors use Windows Graphics Capture with automatic Desktop Duplication failover (plus constant-rate WGC) and lock-screen / headless VM capture. |
+| **Virtual Display &amp; Capture** | **Direct Driver Push** pulls composed frames straight out of `rubylight-vdisplay` (480/1000 Hz modes, separate per-device Desktop displays, zero WGC fallback on shared displays) with D3D12 compute queues beside your game. Physical monitors use Windows Graphics Capture with automatic Desktop Duplication failover and lock-screen / headless VM capture. |
 | **Local Cursor &amp; Automatic Mouse** | Hardware cursor separation streams your PC’s live cursor shapes, hotspots, visibility, and clip bounds off the frame path so Nightjar (Desktop—including Captured mode—and Android **Local cursor**) and WebRTC browsers render a **zero-latency local cursor** at native screen refresh. Nightjar’s **Automatic mouse mode** switches seamlessly between captured FPS mouse-look and desktop pointer with zero timers, and separates cleanly before RTX HDR/Video. |
 | **Pacing, Real VRR &amp; Frame Warp 2** | **Fixed Grid** source-aware pacing and **Display Phase Lock** align capture to fixed-refresh screens; [Real VRR](client/docs/real-vrr.md) follows the game’s cadence natively on variable-refresh displays; [Frame Warp 2](docs/frame-warp.md) projects mouse, right-stick, and gyro turns in 3D with central crosshair lock. [Trace a single frame](docs/timing-record.md) |
 | **Hardware Encoding, HDR &amp; 4:4:4** | Native **AMD Radeon AMF** and **NVIDIA NVENC** (including single-pass **High refresh mode**, fence-synced **RTX HDR &amp; RTX Video**, and native NVIDIA 4:4:4) for H.264, HEVC, and AV1, plus **Intel Quick Sync** codec probing. **HDR10, HDR10+, HLG, Dolby Vision**, BT.2446 HDR-to-SDR highlights, 3-step HDR calibration, and **PyroWave 4:4:4** up to 8 Gbps (with [native Metal GPU decode](client/docs/pyrowave-decode.md) on Apple Silicon). |
-| **Audio &amp; Couch Party Mixing** | Up to **7.1.4 Opus**, **lossless Hi-Res PCM**, and Dolby Digital / DD+ passthrough; **Display app (stereo)** per-display audio; game-only audio isolation; **Couch Party Audio** per-guest voice mixing &amp; ducking; and per-game **Play audio on this PC too**. |
+| **Audio &amp; Couch Party Mixing** | Up to **7.1.4 Opus**, **lossless Hi-Res PCM**, and Dolby Digital / DD+ passthrough; **Display app (stereo)** per-display audio; game-only audio isolation; **Couch Party Audio** per-guest voice mixing &amp; ducking; and per-game **Keep PC audio playing**. |
 | **First-Party HID Drivers &amp; Direct-UDP** | Signed `rubylight-vgamepad` driver delivers **Xbox**, **DualSense** (with composite [haptics &amp; speaker](docs/dualsense-haptics.md)), **Switch Pro / Switch 2 Pro**, and wired **Steam Controller (2026)** (250 Hz gyro) **plus** hardware-origin **virtual keyboard, mouse, and Windows Precision Touchpad** built in (never flagged as injected input, [details](docs/virtual-mouse.md)), paired with **Direct-UDP input**, DSU emulator motion, and optional [USB forwarding](docs/usb-forwarding.md). |
 | **Wi-Fi &amp; WAN Resilience** | Packet-slab UDP GSO, **GF(2<sup>16</sup>) SIMD FEC**, 4K slice delivery, packet-arrival congestion control, bidirectional **Keep Wi-Fi awake**, oversize scene-cut protection, no-keyframe LTR recovery, SPAKE2 / ChaCha20-Poly1305 security, and dual-stack IPv4/IPv6 roaming &amp; direct P2P internet play. |
 
-### Interactive Display Topology &amp; Blanket Host Defaults
+<a id="interactive-display-topology--blanket-host-defaults"></a>
 
-Create virtual displays automatically matched to every phone, handheld, laptop, or 4K TV — then drag monitors into place visually in the **Display Topology Visualizer** with automatic pre-stream layout restore and a saved golden layout backup. Set your **Blanket host defaults** once (including the **`Workstation` stream preset** for crisp text and steady pacing) and watch the interactive monitor-layout preview update live as you choose whether physical displays stay on or isolate the cursor. Switch live displays mid-stream with **`Ctrl+Alt+Shift+F1`–`F12`**.
+### Interactive Display Topology &amp; Essentials
+
+Create virtual displays automatically matched to every phone, handheld, laptop, or 4K TV — then drag monitors into place under **Advanced → Troubleshoot → Displays**, with automatic pre-stream layout restore and a saved golden layout backup. **Settings** opens on **Essentials**, the few settings most people change (including the **`Workstation` stream preset** for crisp text and steady pacing), and its monitor-layout preview updates live as you choose whether physical displays stay on. Switch live displays mid-stream with **`Ctrl+Alt+Shift+F1`–`F12`**.
 
 <p align="center">
   <picture>
@@ -203,7 +205,7 @@ Create virtual displays automatically matched to every phone, handheld, laptop, 
 
 ### Every Launcher, One Cover-Lit Override Studio
 
-Import your library automatically from **Steam** (with optional stream-scoped Big Picture), **Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox, Microsoft Store, Playnite**, **ROM folders** (with emulator profiles), or custom commands (with 6-style auto-generated covers). **Launch Curtain** keeps the game’s cover over desktop and launcher splash windows while it starts, and **Host Hub Sync** keeps per-game profiles and covers synced across paired Nightjar devices. Every title inherits your Blanket host defaults — or click any game to open its cover-lit **Override Studio** for per-game bitrate, RTSS frame limits, Lossless Scaling, emulated controller type, display mode, per-device config-file &amp; registry swaps, or AMD Radeon / NVIDIA driver profiles (automatically restored on exit).
+Import your library automatically from **Steam** (with optional stream-scoped Big Picture), **Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox, Microsoft Store, Playnite**, **ROM folders** (with emulator profiles), or custom commands (with 6-style auto-generated covers). **Launch Curtain** keeps the game’s cover over desktop and launcher splash windows while it starts, and **Host Hub Sync** keeps per-game profiles and covers synced across paired Nightjar devices. Every title inherits the PC's **Settings** — or click any game to open its cover-lit **Override Studio** for per-game bitrate, RTSS frame limits, Lossless Scaling, emulated controller type, display mode, per-device config-file &amp; registry swaps, or AMD Radeon / NVIDIA driver profiles (automatically restored on exit).
 
 <p align="center">
   <picture>
@@ -301,7 +303,7 @@ Keep your existing Moonlight client. Rubylight speaks the standard Moonlight pro
 ## Get started in three steps
 
 1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service plus the signed virtual display and virtual gamepad drivers. Already using Sunshine, Apollo, or Vibepollo? [Choose whether to replace it or install alongside it](docs/getting-started.md#coming-from-another-host).
-2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and create your console account. Open **Devices**, then either scan the one-time QR code with Nightjar or enter the client’s 4-digit PIN.
+2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and create your console account. Open **Devices** and select **Pair a device**, then either scan the one-time QR code with Nightjar or enter the client’s 4-digit PIN.
 3. **Launch Desktop or any game.** Start at 1080p60 SDR to verify picture, sound, and controls — then dial up 4K120 HDR, PyroWave 4:4:4, or Real VRR. **Home** shows your live stream health in real time.
 
 <p align="center">

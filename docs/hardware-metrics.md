@@ -6,7 +6,7 @@ Rubylight can send host CPU usage and AMD GPU readings to a streaming client for
 
 ## Enable on the host
 
-**Send hardware metrics to client** (**All settings → This PC › Hardware metrics**) is on by default. The host collects readings only when an eligible client requests them during its video stream; enabling the setting alone does not start background polling.
+**Hardware metrics** (**Settings → This PC → Hardware metrics**) is on by default. The host collects readings only when an eligible client requests them during its video stream; enabling the setting alone does not start background polling.
 
 | Configuration key | Default | Meaning |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Use the client's existing GameStream HTTPS connection, presenting the certificat
 <HardwareMetricsVersion>1</HardwareMetricsVersion>
 ```
 
-`1` means the host has enabled this protocol for an authenticated device with **View streams** or **Launch applications** permission. `0`, a missing field, or an unsupported version means the client should not request metrics. Plain HTTP discovery reports `0`. Advertising version 1 does not guarantee an AMD GPU or any particular reading is available, and does not require a stream to have started yet.
+`1` means the host has enabled this protocol for an authenticated device with **View streams** or **Launch apps** permission. `0`, a missing field, or an unsupported version means the client should not request metrics. Plain HTTP discovery reports `0`. Advertising version 1 does not guarantee an AMD GPU or any particular reading is available, and does not require a stream to have started yet.
 
 Request samples with:
 
