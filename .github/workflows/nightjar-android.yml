@@ -397,6 +397,14 @@ jobs:
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
           -PtestShard=${{ matrix.shard }}/4 :app:testDebugUnitTest
+      # The log only names what failed. The reports have the messages.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: unit-test-reports-${{ matrix.shard }}
+          path: client/app/build/test-results/**/*.xml
+          retention-days: 5
+          if-no-files-found: ignore
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: success() && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.gradle-cache.outputs.cache-hit != 'true'
         with: *save-gradle-dependencies
@@ -405,6 +413,44 @@ jobs:
         with:
           path: *robolectric-path
           key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
+  # The demo's screens as pictures, for work on the app's look: only on a wip branch with "android" in its name.
+  pictures:
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'wip/') && contains(github.ref_name, 'android')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - *restore-gradle-dependencies
+      - *restore-gradle-buildcache
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'client/protocol -> target'
+          shared-key: unit-tests
+          key: ${{ env.DEPENDENCY_CACHE }}
+          save-if: false
+      - name: Draw the screens
+        env:
+          NIGHTJAR_PREVIEW_OUTPUT: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$NIGHTJAR_PREVIEW_OUTPUT"
+          cp app/src/test/shots/scenes.txt "$NIGHTJAR_PREVIEW_OUTPUT/"
+          bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4 :app:testDebugUnitTest \
+            --tests '*.DesignShotsTest' --tests '*.SmallPagesShotsTest' --tests '*.OverlayShotsTest' --tests '*.SettingsPreviewShotsTest'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: nightjar-pictures
+          path: |
+            ${{ runner.temp }}/shots
+            client/app/build/test-results/**/*.xml
+          retention-days: 5
+          if-no-files-found: ignore
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 30
