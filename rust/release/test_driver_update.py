@@ -82,7 +82,7 @@ class Reading(unittest.TestCase):
 
     def test_the_older_installer_is_a_pinned_one_and_versions_compare_by_release(self):
         self.assertEqual(du.old_version('rubylight-setup-8.0.1.exe'), '8.0.1')
-        for name in ('rubylight-setup-8.0.0.exe', 'setup-8.0.1.exe', 'rubylight-setup-8.0.1-rc.39.exe'):
+        for name in ('rubylight-setup-7.9.6.exe', 'setup-8.0.1.exe', 'rubylight-setup-8.0.1-rc.39.exe'):
             with self.assertRaises(ValueError, msg=name):
                 du.old_version(name)
         for digest in du.OLD.values():
@@ -413,7 +413,7 @@ class DryRun(unittest.TestCase):
 
     def test_the_whole_update_and_the_way_back_go_through(self):
         # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
-        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.1', '8.0.2'})
+        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.0', '8.0.1', '8.0.2'})
         for old in du.OLD:
             with self.subTest(old=old):
                 self.assertEqual(self.failed('update', old=old), {})
