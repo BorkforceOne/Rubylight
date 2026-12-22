@@ -161,7 +161,7 @@ fn start_elevated() -> bool {
 }
 fn service_profile() -> Result<Option<PathBuf>> {
     use windows_service::{
-        service::{ServiceAccess, ServiceState},
+        service::{ServiceAccess, ServiceStartType, ServiceState},
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
     let manager = match ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
@@ -188,9 +188,12 @@ fn service_profile() -> Result<Option<PathBuf>> {
         .eq_ignore_ascii_case(&expected.to_string_lossy())
     {
         let stopped = || {
-            anyhow::anyhow!(
-                "The Rubylight service is installed but stopped. Start Rubylight in Windows Services, then open Start Rubylight.exe again."
-            )
+            // Windows refuses to start a disabled service.
+            anyhow::anyhow!(if config.start_type == ServiceStartType::Disabled {
+                "The Rubylight service is disabled. In Windows Services, open Rubylight, set its startup type to Automatic and choose Start. Then open Rubylight again."
+            } else {
+                "The Rubylight service is stopped. Start Rubylight in Windows Services, then open Rubylight again."
+            })
         };
         match service_need(service.query_status()?.current_state, config.start_type) {
             ServiceNeed::Ready => {}
