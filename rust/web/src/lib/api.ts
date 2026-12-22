@@ -520,6 +520,8 @@ export const api = {
     get: () => get<StreamTipState>('/api/advice'),
     answer: (id: string, answer: StreamTipAnswer) => post<StreamTipState>('/api/advice/answer', { id, answer }, ACTION_TIMEOUT_MS),
     undo: () => post<StreamTipState>('/api/advice/undo', {}, ACTION_TIMEOUT_MS),
+    /** Puts the card with Undo away; the change stays. */
+    done: () => post<StreamTipState>('/api/advice/answer', { answer: 'done' }, ACTION_TIMEOUT_MS),
   },
   displays: {
     devices: () => get<DisplayDevice[]>('/api/display-devices'),

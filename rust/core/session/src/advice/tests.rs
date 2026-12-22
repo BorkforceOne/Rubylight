@@ -150,6 +150,7 @@ fn saved_tips_read_back_and_damaged_ones_are_none() {
         at: now,
         set_kbps: 55_000,
         previous: Some("90000".into()),
+        seen: false,
     });
     let saved = serde_json::to_vec_pretty(&tips).unwrap();
     assert_eq!(Tips::parse(&saved), tips);

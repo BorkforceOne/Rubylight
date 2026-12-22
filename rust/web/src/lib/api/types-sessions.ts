@@ -252,7 +252,7 @@ export type StreamTipAnswer = 'accept' | 'dismiss';
 export interface StreamTipState {
   status: true;
   tip: StreamTip | null;
-  /** The limit set on a tip, while it can be undone. */
+  /** The limit set on a tip, while it can be undone and until OK. */
   applied: { device: string; kbps: number } | null;
 }
 

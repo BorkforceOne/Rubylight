@@ -48,10 +48,10 @@ test('a change that did not help offers the way back, and keeping it is an answe
   assert.match(html({ tip: back }), /Go back to 80 Mbps/);
 });
 
-test('after the change the card offers Undo, and without either there is no card', () => {
+test('after the change the card offers OK and Undo, and without either there is no card', () => {
   const out = html({ applied: { device: 'Living room TV', kbps: 55_000 } });
   assert.match(out, /55 Mbps is set for Living room TV from the next stream\./);
-  assert.match(out, /Undo/);
+  assert.match(out, /OK[\s\S]*Undo/);
   assert.doesNotMatch(out, /No thanks|Why\?/);
   assert.doesNotMatch(html({}), /<section|Stream tip/);
 });

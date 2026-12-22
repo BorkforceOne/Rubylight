@@ -35,7 +35,7 @@ The button with the PC's name at the foot of the sidebar (on a phone, the end of
 
 When a device keeps losing pictures at its bitrate, **Home** shows one card after a stream: "Pictures were lost in 4 of the last 5 streams at 80 Mbps to Living room TV." It never appears while a device streams, and nothing changes unless you choose it.
 
-- **Try 55 Mbps** sets that bitrate as the limit of this one device (`max_bitrate` in its settings) from its next stream. **Undo** puts back exactly what the device had before. If you changed the limit yourself in the meantime, yours stays.
+- **Try 55 Mbps** sets that bitrate as the limit of this one device (`max_bitrate` in its settings) from its next stream. **OK** puts the card away, **Undo** puts back exactly what the device had before. If you changed the limit yourself in the meantime, yours stays.
 - After four more evenings, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
 - **No thanks** ends that tip for good. So does leaving it unanswered on three days. **Why?** shows the numbers.
 

@@ -385,10 +385,9 @@ fn look(h: &Shared, tips: &mut Tips) -> View {
         })
     });
     tips.settle();
-    let applied = tips
-        .applied
-        .as_ref()
-        .filter(|applied| shown.is_none() && now().saturating_sub(applied.at) < UNDO_SECONDS);
+    let applied = tips.applied.as_ref().filter(|applied| {
+        shown.is_none() && !applied.seen && now().saturating_sub(applied.at) < UNDO_SECONDS
+    });
     let applied = applied.and_then(|applied| {
         let client = clients.iter().find(|c| c.uuid == applied.device)?;
         Some(Undo {
@@ -431,6 +430,7 @@ pub fn answer(h: &Shared, id: &str, answer: Answer) -> Result<View> {
                 at: now(),
                 set_kbps: to_kbps,
                 previous: from.clone(),
+                seen: false,
             });
             Some(to_kbps.into())
         };
@@ -444,6 +444,18 @@ pub fn answer(h: &Shared, id: &str, answer: Answer) -> Result<View> {
     };
     next.settle();
     commit(h, &mut tips, next, limit)?;
+    Ok(look(h, &mut tips))
+}
+
+/// The owner is done with the card that offers Undo. The limit stays, and so does the check whether
+/// it helped.
+pub fn done(h: &Shared) -> Result<View> {
+    let mut tips = lock(&h.stream_tips.tips);
+    let mut next = tips.clone();
+    if let Some(applied) = &mut next.applied {
+        applied.seen = true;
+        commit(h, &mut tips, next, None)?;
+    }
     Ok(look(h, &mut tips))
 }
 

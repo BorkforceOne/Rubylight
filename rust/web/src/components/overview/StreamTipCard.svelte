@@ -20,7 +20,7 @@
   const tip = $derived(current?.tip ?? null);
   const applied = $derived(current?.applied ?? null);
   let why = $state(false);
-  let busy = $state<StreamTipAnswer | 'undo' | null>(null);
+  let busy = $state<StreamTipAnswer | 'undo' | 'done' | null>(null);
   let heading = $state<HTMLElement>();
   let mounted = false;
   let latest = 0;
@@ -37,11 +37,11 @@
     }
   }
 
-  async function act(what: StreamTipAnswer | 'undo') {
+  async function act(what: StreamTipAnswer | 'undo' | 'done') {
     latest++;
     busy = what;
     try {
-      if (what === 'undo') loaded = await api.streamTip.undo();
+      if (what === 'undo' || what === 'done') loaded = await api.streamTip[what]();
       else if (tip) loaded = await api.streamTip.answer(tip.id, what);
       why = false;
       // The pressed button is gone: keep the keyboard's place on the card.
@@ -81,7 +81,8 @@
         {/each}
         <Button variant="ghost" expanded={why} controls={why ? 'stream-tip-why' : undefined} onclick={() => (why = !why)}>Why?</Button>
       {:else}
-        <Button busy={busy === 'undo'} onclick={() => act('undo')}>Undo</Button>
+        <Button variant="primary" busy={busy === 'done'} disabled={Boolean(busy)} onclick={() => act('done')}>OK</Button>
+        <Button busy={busy === 'undo'} disabled={Boolean(busy)} onclick={() => act('undo')}>Undo</Button>
       {/if}
     </div>
     {#if tip && why}

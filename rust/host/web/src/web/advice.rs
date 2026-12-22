@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
     Ok(match (method, path) {
         ("GET", "/api/advice") => reply(stream_tips::view(h)),
+        // "OK" on the card that says what was set.
+        ("POST", "/api/advice/answer") if data["answer"] == "done" => reply(stream_tips::done(h)?),
         ("POST", "/api/advice/answer") => {
             let id = data
                 .get("id")

@@ -131,6 +131,32 @@ fn a_tip_is_applied_to_the_one_device_and_undone_to_nothing() {
 }
 
 #[test]
+fn ok_puts_the_card_away_and_leaves_the_change_and_its_check() {
+    let tv = Tv::new();
+    let h = &tv.f.host;
+    assert_eq!(done(h).unwrap(), View::default(), "nothing to put away");
+    let tip = tv.tip_since(6);
+    assert!(
+        answer(h, &tip.id, Answer::Accept)
+            .unwrap()
+            .applied
+            .is_some()
+    );
+    let limit = tv.overrides();
+    assert_eq!(done(h).unwrap(), View::default());
+    assert_eq!(view(h), View::default());
+    let saved = Tips::parse(&std::fs::read(tv.file()).unwrap());
+    assert!(saved.applied.is_some_and(|applied| applied.seen));
+    assert_eq!(tv.overrides(), limit);
+    // It did not help: the way back is still offered.
+    tv.answered_five_days_ago();
+    for evening in (0..4).rev() {
+        tv.stream(evening, Some(90));
+    }
+    assert!(view(h).tip.is_some_and(|tip| tip.missed));
+}
+
+#[test]
 fn undo_brings_back_exactly_the_limit_before() {
     for before in [json!("90000"), json!(90_000)] {
         let tv = Tv::new();

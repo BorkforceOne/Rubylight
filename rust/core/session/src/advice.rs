@@ -133,6 +133,9 @@ pub struct Applied {
     pub set_kbps: u32,
     /// The device's own limit before, exactly as it was saved; `None` when it had none.
     pub previous: Option<Value>,
+    /// The owner read that it is set: the start page says it no more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seen: bool,
 }
 
 /// The host's book and the change it can take back.
