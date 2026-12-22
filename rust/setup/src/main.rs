@@ -679,7 +679,7 @@ fn run_install(args: &Arguments) -> i32 {
             if let Err(error) = wake::remember(&install::profile(), wake_on_lan) {
                 outcome.notes.push(format!("{error:#}"));
             }
-            for note in &outcome.notes {
+            for note in outcome.not_ready.iter().chain(&outcome.notes) {
                 log::line(format!("note: {note}"));
             }
             for warning in &outcome.warnings {
@@ -699,11 +699,13 @@ fn run_install(args: &Arguments) -> i32 {
                 ));
             }
             if !args.quiet {
-                let mut text = format!(
-                    "Pair a device and add apps at https://localhost:{}.\nInstalled in {}.",
-                    outcome.web_port,
-                    outcome.install.display()
-                );
+                let mut text = format!("Installed in {}.", outcome.install.display());
+                if outcome.not_ready.is_none() {
+                    text = format!(
+                        "Pair a device and add apps at https://localhost:{}.\n{text}",
+                        outcome.web_port
+                    );
+                }
                 if let Some(side_by_side_text) = &side_by_side_text {
                     text.push_str("\n\n");
                     text.push_str(side_by_side_text);
@@ -720,7 +722,13 @@ fn run_install(args: &Arguments) -> i32 {
                     text.push_str(warning);
                 }
                 // After the install committed: read-only, bounded, never an error.
-                finish_qr::show_if_interactive(args.quiet, !args.no_start, outcome.web_port, &text);
+                finish_qr::show_if_interactive(
+                    args.quiet,
+                    !args.no_start,
+                    outcome.not_ready.as_deref(),
+                    outcome.web_port,
+                    &text,
+                );
             }
             if outcome.restart_needed { 3010 } else { 0 }
         }
@@ -787,11 +795,20 @@ fn wake_on_lan_notes(install: &std::path::Path, notes: &mut Vec<String>) {
 fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     log::line(format!("error: {error:#}"));
     if !quiet {
-        let log =
-            log::path().map_or_else(String::new, |p| format!("\n\nSetup log: {}", p.display()));
-        ui::finished(TITLE, heading, &format!("{error:#}{log}"), false, None);
+        show_problem(heading, &format!("{error:#}"));
     }
     1
+}
+/// What went wrong, with the setup log one press away.
+fn show_problem(heading: &str, text: &str) {
+    let Some(log) = log::path() else {
+        ui::finished(TITLE, heading, text, false, None);
+        return;
+    };
+    let text = format!("{text}\n\nSetup log: {}", log.display());
+    if ui::finished(TITLE, heading, &text, false, Some(ui::OPEN_LOG)) {
+        open(&log.to_string_lossy());
+    }
 }
 /// Ask the desktop Explorer shell (`IShellDispatch2::ShellExecute`) to open `url` so the
 /// user's browser launches de-elevated rather than inheriting setup's administrator token.
@@ -854,7 +871,7 @@ fn open_unelevated(url: &str) -> windows::core::Result<()> {
 fn open(url: &str) {
     if let Err(error) = open_unelevated(url) {
         log::line(format!(
-            "note: opening console via Explorer shell failed ({error}); falling back to ShellExecuteW"
+            "note: opening {url} via Explorer shell failed ({error}); falling back to ShellExecuteW"
         ));
         let url = windows::core::HSTRING::from(url);
         // SAFETY: the verb and URL are NUL-terminated and outlive the call.
