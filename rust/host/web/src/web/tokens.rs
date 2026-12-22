@@ -188,7 +188,7 @@ mod tests {
     fn no_api_token_reaches_the_steam_accounts() {
         // One that may do everything a token can.
         let (secret, token) = auth::issue("owner".into(), catalog(), &catalog()).unwrap();
-        let may = |path| {
+        let may = |path: (&str, &str)| {
             auth::permits(
                 std::slice::from_ref(&token),
                 &secret,
