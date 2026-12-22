@@ -15,8 +15,10 @@ use std::{
     time::SystemTime,
 };
 
+pub mod accounts;
 mod artwork;
 mod collections;
+mod downloads;
 mod launch;
 mod shortcuts;
 mod sync;
@@ -24,6 +26,7 @@ mod tracker;
 mod vdf;
 pub use artwork::{artwork, hashed_store_portrait_url, hero_artwork, store_portrait_url};
 use collections::collections_file;
+pub use downloads::downloading;
 pub use collections::{Collections, LastCollections, MAX_FAILED_COLLECTION_READS, collections};
 pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_cheat};
 pub use sync::{
