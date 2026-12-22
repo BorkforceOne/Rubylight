@@ -140,6 +140,7 @@ impl From<Refusal> for Failure {
     }
 }
 
+/// `name` is the switch as the console's device editor labels it: the message sends the owner there.
 pub fn permission_required(name: &str) -> Failure {
     Failure::new(
         ErrorCode::PermissionRequired,

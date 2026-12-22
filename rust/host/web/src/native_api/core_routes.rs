@@ -226,7 +226,7 @@ pub(super) async fn usb_tunnel(
     if !client.allows_usb() {
         return Err(Failure::new(
             ErrorCode::UsbDisabled,
-            "Turn on USB forwarding for this device in the Rubylight console.",
+            "Turn on USB devices for this device in the Rubylight console.",
         )
         .into());
     }
