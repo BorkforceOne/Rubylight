@@ -417,6 +417,11 @@ pub trait HostMcpBackend: Send + Sync {
 
     /// Reports virtual display, audio route, and watchdog health (Profile B only).
     fn dev_watchdogs(&self) -> WatchdogReport;
+
+    /// AI troubleshooting ([`crate::assist`]), on a bridge that offers it.
+    fn assist(&self) -> Option<&crate::assist::Service> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1624,7 +1629,8 @@ impl HostMcpDispatcher {
                     target: McpTarget::Host,
                     streaming,
                     mode,
-                    active_app,
+                    // With AI troubleshooting alone the bridge names no game.
+                    active_app: active_app.filter(|_| guard.config().enabled),
                     geometry,
                     agent_state,
                     human_override_active: agent_state == AgentState::HumanPaused,
@@ -1773,6 +1779,17 @@ impl HostMcpDispatcher {
                 report.held_keys_count = guard.held_keys_count();
                 report.held_buttons_count = guard.held_buttons_count();
                 Ok(McpResult::DevWatchdogs(report))
+            }
+            McpOp::Assist { token, call } => {
+                let service = self.backend.assist().ok_or_else(|| {
+                    McpIpcError::new(
+                        McpErrorCode::Unsupported,
+                        "this bridge does not offer AI troubleshooting",
+                    )
+                })?;
+                Ok(McpResult::Assist {
+                    json: service.call(&token, call)?,
+                })
             }
         }
     }
@@ -3203,11 +3220,13 @@ pub fn build_hotkey_sequence(keys: &[String]) -> Result<Vec<(u16, bool)>, McpIpc
     Ok(seq)
 }
 
+/// The settings catalog as text.
+pub(crate) const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
+
 /// Canonical set of host setting keys declared in `rust/core/config/settings.toml`.
 pub fn known_config_keys() -> &'static BTreeSet<&'static str> {
     static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
         let mut keys = BTreeSet::new();
         for block in SETTINGS_TOML.split("[[setting]]").skip(1) {
             if let Some(key) = block

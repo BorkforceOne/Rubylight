@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "Raccourci d’urgence pour reprendre la main à MCP",
   "mcp_human_takeover_cooldown_ms": "Délai de pause après reprise humaine MCP",
   "mcp_max_actions_per_sec": "Actions MCP maximales par seconde",
-  "mcp_spectator_virtual_display": "Préférer l’écran virtuel Spectator isolé pour MCP"
+  "mcp_spectator_virtual_display": "Préférer l’écran virtuel Spectator isolé pour MCP",
+  "mcp_troubleshooting_enabled": "Autoriser un assistant IA à chercher les problèmes de streaming"
 }

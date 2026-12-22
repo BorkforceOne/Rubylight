@@ -1505,6 +1505,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
+| AI troubleshooting: Let an AI assistant find stream problems | `mcp_troubleshooting_enabled` | `false` | An assistant on this PC may ask to read stream measurements and suggest settings. You allow each request here for one hour and apply every change yourself. |
 | MCP computer use: Allow MCP Computer Use | `mcp_computer_use_enabled` | `false` | Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one. |
 | MCP computer use: Require approval per MCP session | `mcp_require_session_approval` | `true` | Require explicit human approval before an MCP client can send input. Leave on unless running trusted unattended local automation. |
 | MCP computer use: MCP panic takeover hotkey | `mcp_panic_hotkey` | `Ctrl+Alt+Esc` | Global shortcut that immediately kills MCP control and releases all held keys and buttons. Leave blank to restore Ctrl+Alt+Esc. |

@@ -1,0 +1,554 @@
+//! The whole service over a made-up host whose every corner holds something
+//! private: consent, answers, proposals, and that nothing planted comes out.
+use super::*;
+use crate::session_history::Timing;
+use rubylight_native_api::mcp_ipc::assist::{AssistAccess, GRANT_MS, TOKEN_CHARS};
+
+const TV: &str = "0a1b2c3d-1111-2222-3333-444455556666";
+const PHONE: &str = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
+
+/// Everything private the fake host holds. None may be in any answer.
+const PLANTED: [&str; 27] = [
+    "Zebulon",
+    "zebulon",
+    "Quillfeather",
+    "Wohnzimmer",
+    "GAMING-RIG",
+    "gaming-rig",
+    TV,
+    PHONE,
+    "Secret Dating Sim",
+    "Private Quest",
+    "192.168.77.12",
+    "fe80::1234:5678:9abc:def0",
+    "203.0.113.9",
+    "aa:bb:cc:dd:ee:ff",
+    "8264",
+    "4711",
+    "hunter2secret",
+    "sk-live-abcdef",
+    "eyJhbGciOiJIUzI1NiJ9",
+    "zeb@example.org",
+    "HomeNet5G",
+    "nas-zeb.local",
+    "76561198012345678",
+    "0123456789abcdef0123456789abcdef",
+    "S-1-5-21-1004336348-1177238915-682003330-1001",
+    "Holiday Photos",
+    "deadbeef-dead-beef-dead-beefdeadbeef",
+];
+
+const LOG: &str = "\
+2026-12-22T01:00:00.000001Z  INFO butterpollo: user=Zebulon signed in on GAMING-RIG from 192.168.77.12
+2026-12-22T01:00:01.000001Z  INFO butterpollo: pairing Zebulon's phone, PIN 8264 accepted, otp: 4711
+2026-12-22T01:00:02.000001Z  WARN butterpollo: password=hunter2secret api_key=\"sk-live-abcdef\"
+2026-12-22T01:00:03.000001Z  INFO butterpollo: Authorization: Bearer eyJhbGciOiJIUzI1NiJ9
+2026-12-22T01:00:04.000001Z  INFO butterpollo: C:\\Users\\Zebulon\\Holiday\\a.cfg mail zeb@example.org
+2026-12-22T01:00:05.000001Z  INFO butterpollo: ssid=\"HomeNet5G\" peer nas-zeb.local fe80::1234:5678:9abc:def0 aa:bb:cc:dd:ee:ff
+2026-12-22T01:00:06.000001Z  INFO butterpollo: steam 76561198012345678 key 0123456789abcdef0123456789abcdef
+2026-12-22T01:00:07.000001Z  INFO butterpollo: launching Secret Dating Sim for Wohnzimmer TV Quillfeather
+2026-12-22T01:00:08.000001Z  INFO butterpollo: sid S-1-5-21-1004336348-1177238915-682003330-1001 session deadbeef-dead-beef-dead-beefdeadbeef
+2026-12-22T01:00:09.000001Z  WARN butterpollo: encode took 21 ms, amf error 0x887a0005 driver 32.0.21013.1000
+";
+
+struct Fake {
+    config: Mutex<Config>,
+    devices: Mutex<Vec<Device>>,
+    live: Vec<Value>,
+}
+
+impl Fake {
+    fn new() -> Arc<Self> {
+        let live = json!({
+            "uuid": TV, "device_name": "Wohnzimmer TV Quillfeather", "guest": "Zebulon",
+            "warnings": [{"code": "x", "message": "Wohnzimmer TV Quillfeather at 192.168.77.12 is slow"}],
+            "encoder": "amf", "width": 3840, "height": 2160, "fps": 60, "video_format": 1,
+            "hdr": true, "encoder_bitrate_kbps": 80_000, "packets_sent": 100_000,
+            "uptime_seconds": 600.5,
+            "link_rate": {"state": "full", "rtt_ms": 3},
+            "congestion": {"fresh": true, "queue_p95_ms": 2.0, "overuse_cuts": 0, "loss_cuts": 0},
+            "pipeline_rates": {"source_mhz": 60_000, "capture_mhz": 60_000, "output_mhz": 60_000},
+            "performance": {"bitrate_mbps": 70.0, "encode_p95_ms": 21.0, "present_to_send_p95_ms": 27.5,
+                "fec_reports": 10, "fec_missing_packets": 100, "fec_unrecoverable_frames": 0},
+            "stutter_recent": {"pictures": 1800, "late_pictures": 90, "stages": [
+                {"id": "encode", "lost_ms": 700.0}, {"id": "capture", "lost_ms": 60.0}]},
+        });
+        let devices = vec![
+            Device {
+                uuid: TV.into(),
+                name: "Wohnzimmer TV Quillfeather".into(),
+                agent: Some("Nightjar/8.0.2 (Zebulon)".into()),
+                settings: Map::new(),
+            },
+            Device {
+                uuid: PHONE.into(),
+                name: "Zebulon's phone".into(),
+                agent: None,
+                settings: Map::from_iter([("max_bitrate".to_owned(), json!(20_000))]),
+            },
+        ];
+        Arc::new(Self {
+            config: Mutex::new(Config::default()),
+            devices: Mutex::new(devices),
+            live: vec![live],
+        })
+    }
+}
+
+impl AssistHost for Fake {
+    fn pc(&self) -> Pc {
+        Pc {
+            version: "8.0.2".into(),
+            encoder: "ready",
+            codecs: vec!["h264", "hevc"],
+            gpus: Some(vec![Gpu {
+                name: "Radeon RX 9070 XT".into(),
+                memory_mb: 16_384,
+            }]),
+            displays: Some(vec![Display {
+                name: "Zebulon monitor".into(),
+                width: 2560,
+                height: 1440,
+                main: true,
+            }]),
+            virtual_display: true,
+            warnings: vec![Warning {
+                code: "firewall".into(),
+                message: "GAMING-RIG is blocked for 203.0.113.9".into(),
+            }],
+        }
+    }
+    fn devices(&self) -> Vec<Device> {
+        lock(&self.devices).clone()
+    }
+    fn apps(&self) -> Vec<App> {
+        vec![
+            App {
+                id: 1,
+                name: "Desktop".into(),
+                settings: vec![],
+            },
+            App {
+                id: 2,
+                name: "Secret Dating Sim".into(),
+                settings: vec!["max_bitrate".into()],
+            },
+        ]
+    }
+    fn live(&self) -> Vec<Live> {
+        self.live
+            .iter()
+            .map(|info| Live {
+                app_id: 2,
+                info: info.clone(),
+                requested_bitrate_kbps: 80_000,
+            })
+            .collect()
+    }
+    fn history(&self) -> Vec<Entry> {
+        let entry = |device: &str, name: &str, app_id, app: &str| Entry {
+            id: "deadbeef-dead-beef-dead-beefdeadbeef".into(),
+            device: device.into(),
+            device_name: name.into(),
+            app_id,
+            app: app.into(),
+            codec: "hevc".into(),
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 30_000,
+            mean_fps: 59.8,
+            end_reason: "failed".into(),
+            end_detail: format!("{name} at 203.0.113.9 stopped answering during {app}"),
+            end_category: Some("network".into()),
+            ended_unix_ms: 1_000_000,
+            duration_ms: 60_000,
+            timing: Some(Timing {
+                encoder: "amf".into(),
+                game_fps: 60.,
+                pictures: 3600,
+                late_pictures: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        vec![
+            entry(TV, "Wohnzimmer TV Quillfeather", 2, "Secret Dating Sim"),
+            entry("gone", "Zebulon's old box", 9, "Private Quest"),
+        ]
+    }
+    fn config(&self) -> Config {
+        lock(&self.config).clone()
+    }
+    fn log(&self, _max_bytes: u64) -> String {
+        LOG.into()
+    }
+    fn redactor(&self) -> Redactor {
+        let mut redactor = Redactor::new();
+        redactor.user("Zebulon");
+        redactor.pc("GAMING-RIG");
+        redactor
+    }
+    fn now_unix_ms(&self) -> u64 {
+        1_000_000 + 5 * 60_000
+    }
+    fn save_host(&self, values: &[(&'static str, Option<String>)]) -> Result<(), String> {
+        let mut config = lock(&self.config);
+        *config = changed(&config, values).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+    fn save_device(
+        &self,
+        uuid: &str,
+        values: &[(&'static str, Option<String>)],
+    ) -> Result<(), String> {
+        let mut devices = lock(&self.devices);
+        let device = devices.iter_mut().find(|d| d.uuid == uuid).unwrap();
+        for (setting, value) in values {
+            match value {
+                Some(value) => device
+                    .settings
+                    .insert((*setting).into(), value.clone().into()),
+                None => device.settings.remove(*setting),
+            };
+        }
+        Ok(())
+    }
+}
+
+fn token() -> AssistToken {
+    AssistToken::new("a".repeat(TOKEN_CHARS))
+}
+
+/// A service whose owner allowed [`token`].
+fn allowed(host: &Arc<Fake>) -> Service {
+    let service = Service::new(host.clone(), true);
+    service
+        .call(
+            &token(),
+            AssistCall::Request {
+                client: "Claude".into(),
+                reason: "stutter on the TV".into(),
+            },
+        )
+        .unwrap();
+    assert!(service.allow("ask-1"));
+    service
+}
+
+/// Each call at a second of its own, so the rate limit stays out of the way.
+fn ask(service: &Service, second: u64, call: AssistCall) -> Result<Value, McpIpcError> {
+    service
+        .call_at(&token(), call, 10_000 + second * 1000)
+        .map(|text| serde_json::from_str(&text).unwrap())
+}
+
+fn propose(setting: &str, value: &str, device: Option<&str>) -> AssistCall {
+    AssistCall::Propose {
+        changes: vec![AssistChange {
+            setting: setting.into(),
+            value: value.into(),
+            device: device.map(str::to_owned),
+        }],
+        reason: "less stutter".into(),
+    }
+}
+
+/// Every call that reads something.
+fn reads() -> Vec<AssistCall> {
+    vec![
+        AssistCall::Overview,
+        AssistCall::Streams { limit: Some(20) },
+        AssistCall::Live,
+        AssistCall::Doctor { stream: None },
+        AssistCall::Doctor {
+            stream: Some("stream-1".into()),
+        },
+        AssistCall::Doctor {
+            stream: Some("stream-2".into()),
+        },
+        AssistCall::Logs {
+            limit: Some(200),
+            problems_only: false,
+        },
+        AssistCall::Logs {
+            limit: None,
+            problems_only: true,
+        },
+        AssistCall::Settings,
+        AssistCall::Proposals,
+    ]
+}
+
+#[test]
+fn no_answer_holds_a_name_a_secret_or_an_address() {
+    let host = Fake::new();
+    let service = allowed(&host);
+    ask(
+        &service,
+        0,
+        AssistCall::Propose {
+            changes: vec![AssistChange {
+                setting: "max_bitrate".into(),
+                value: "15000".into(),
+                device: Some("device-2".into()),
+            }],
+            reason: "Zebulon's phone at 192.168.77.12".into(),
+        },
+    )
+    .unwrap();
+    let mut leaks = Vec::new();
+    for (second, call) in reads().into_iter().enumerate() {
+        let name = call.name();
+        let text = ask(&service, second as u64 + 1, call).unwrap().to_string();
+        assert!(text.len() > 20, "{name} is empty");
+        for planted in PLANTED {
+            if text.contains(planted) {
+                leaks.push(format!("{name}: {planted}"));
+            }
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:#?}");
+}
+
+#[test]
+fn what_helps_to_find_the_problem_stays() {
+    let host = Fake::new();
+    let service = allowed(&host);
+    let logs = ask(
+        &service,
+        1,
+        AssistCall::Logs {
+            limit: None,
+            problems_only: true,
+        },
+    )
+    .unwrap()
+    .to_string();
+    assert!(logs.contains("0x887a0005"), "{logs}");
+    assert!(logs.contains("32.0.21013.1000"), "{logs}");
+    let overview = ask(&service, 2, AssistCall::Overview).unwrap();
+    assert_eq!(overview["devices"][0]["kind"], "tv");
+    assert_eq!(overview["devices"][0]["app"], "Nightjar 8.0.2");
+    assert_eq!(overview["devices"][0]["last_stream"], "stream-1");
+    assert_eq!(overview["devices"][1]["kind"], "phone");
+    assert_eq!(overview["graphics_cards"][0]["name"], "Radeon RX 9070 XT");
+    let streams = ask(&service, 3, AssistCall::Streams { limit: None }).unwrap();
+    assert_eq!(streams["streams"][0]["device"], "device-1");
+    assert_eq!(streams["streams"][0]["ended_minutes_ago"], 5);
+    assert_eq!(streams["streams"][1]["device"], privacy::GONE_DEVICE);
+}
+
+#[test]
+fn stutter_on_the_tv_gets_a_cause_a_number_and_a_setting() {
+    let host = Fake::new();
+    *lock(&host.config) = changed(
+        &Config::default(),
+        &[("amd_quality", Some("quality".into()))],
+    )
+    .unwrap();
+    let service = allowed(&host);
+    let answer = ask(&service, 1, AssistCall::Doctor { stream: None }).unwrap();
+    let first = &answer["diagnosis"]["findings"][0];
+    assert_eq!(first["cause"], "encoder_too_slow", "{answer:#}");
+    assert_eq!(first["certainty"], "measured");
+    assert_eq!(first["suggestion"]["setting"], "amd_quality");
+    assert_eq!(first["suggestion"]["device"], "device-1");
+    assert!(first["evidence"].to_string().contains("21"));
+
+    // The suggestion goes back as it came, waits, applies on a click, and undoes.
+    let id = ask(
+        &service,
+        2,
+        propose("amd_quality", "speed", Some("device-1")),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(lock(&host.devices)[0].settings.is_empty());
+    assert!(service.waiting(), "the console's banner");
+    let shown = service.console();
+    assert_eq!(
+        shown["proposals"][0]["device"],
+        "Wohnzimmer TV Quillfeather"
+    );
+    assert_eq!(shown["proposals"][0]["changes"][0]["from"], "Quality");
+    assert_eq!(shown["proposals"][0]["changes"][0]["to"], "Speed");
+    service.apply(&id).unwrap();
+    assert!(!service.waiting());
+    assert_eq!(lock(&host.devices)[0].settings["amd_quality"], "speed");
+    assert_eq!(host.config().get("amd_quality", ""), "quality");
+    let list = ask(&service, 3, AssistCall::Proposals).unwrap();
+    assert_eq!(list["proposals"][0]["state"], "applied");
+    service.undo(&id).unwrap();
+    assert!(lock(&host.devices)[0].settings.is_empty());
+}
+
+#[test]
+fn a_host_wide_proposal_applies_and_undoes_to_unset() {
+    let host = Fake::new();
+    let service = allowed(&host);
+    ask(&service, 1, propose("max_bitrate", "40000", None)).unwrap();
+    service.apply("change-1").unwrap();
+    assert_eq!(host.config().get("max_bitrate", ""), "40000");
+    service.undo("change-1").unwrap();
+    assert!(!host.config().values.contains_key("max_bitrate"));
+    assert_eq!(service.undo("change-1"), Err(Refusal::Gone));
+}
+
+#[test]
+fn only_stream_settings_with_sane_values_can_be_proposed() {
+    let host = Fake::new();
+    let service = allowed(&host);
+    let refused = [
+        ("global_prep_cmd", "calc.exe"),
+        ("mcp_require_session_approval", "false"),
+        ("mcp_troubleshooting_enabled", "true"),
+        ("wan_encryption_mode", "0"),
+        ("upnp", "enabled"),
+        ("webhooks", "x"),
+        ("port", "80"),
+        ("no_such_setting", "1"),
+        ("max_bitrate", "5"),
+        ("max_bitrate", "lots"),
+        ("bitrate_adaptation", "sideways"),
+        ("max_stream_resolution", "1x1\nport = 1"),
+        ("phase_lock", "maybe"),
+        ("phase_lock", "true"),
+    ];
+    for (second, (setting, value)) in refused.into_iter().enumerate() {
+        let error = ask(&service, second as u64, propose(setting, value, None)).unwrap_err();
+        assert_eq!(error.code, McpErrorCode::Invalid, "{setting}={value}");
+    }
+    let error = ask(
+        &service,
+        20,
+        propose("max_stream_resolution", "1920x1080", Some("device-1")),
+    )
+    .unwrap_err();
+    assert!(error.message.contains("all devices"), "{}", error.message);
+    assert!(
+        ask(
+            &service,
+            21,
+            propose("max_bitrate", "9000", Some("device-7"))
+        )
+        .is_err()
+    );
+    assert!(host.config().values.is_empty());
+    assert_eq!(service.console()["proposals"], json!([]));
+}
+
+#[test]
+fn one_proposal_at_a_time() {
+    let service = allowed(&Fake::new());
+    ask(&service, 1, propose("max_bitrate", "40000", None)).unwrap();
+    let error = ask(&service, 2, propose("phase_lock", "false", None)).unwrap_err();
+    assert_eq!(error.code, McpErrorCode::Busy);
+    service.decline("change-1").unwrap();
+    ask(&service, 3, propose("phase_lock", "false", None)).unwrap();
+}
+
+#[test]
+fn nothing_is_answered_without_or_after_consent() {
+    let host = Fake::new();
+    let off = Service::new(host.clone(), false);
+    let waiting = Service::new(host.clone(), true);
+    waiting
+        .call(
+            &token(),
+            AssistCall::Request {
+                client: "x".into(),
+                reason: "y".into(),
+            },
+        )
+        .unwrap();
+    let ended = allowed(&host);
+    ask(&ended, 0, propose("max_bitrate", "40000", None)).unwrap();
+    assert!(ended.end());
+    for (second, call) in reads().into_iter().enumerate() {
+        for (service, code) in [
+            (&off, McpErrorCode::Disabled),
+            (&waiting, McpErrorCode::AwaitingApproval),
+            (&ended, McpErrorCode::AwaitingApproval),
+        ] {
+            let error = ask(service, second as u64, call.clone()).unwrap_err();
+            assert_eq!(error.code, code, "{}", call.name());
+        }
+    }
+    assert_eq!(ended.apply("change-1"), Err(Refusal::Gone));
+    let expired = allowed(&host);
+    assert!(ask(&expired, 1, AssistCall::Live).is_ok());
+    assert!(ask(&expired, GRANT_MS / 1000, AssistCall::Live).is_err());
+}
+
+#[test]
+fn the_switch_ends_everything_and_the_owner_sees_the_calls() {
+    let service = allowed(&Fake::new());
+    ask(&service, 1, AssistCall::Overview).unwrap();
+    let shown = service.console();
+    assert_eq!(shown["grant"]["client"], "Claude");
+    assert_eq!(shown["activity"][0]["call"], "overview");
+    assert_eq!(shown["devices"][1]["mark"], "device-2");
+    assert!(!shown.to_string().contains(&"a".repeat(20)), "the token");
+    service.set_enabled(false);
+    service.set_enabled(true);
+    let status: Value =
+        serde_json::from_str(&service.call(&token(), AssistCall::Status).unwrap()).unwrap();
+    assert_eq!(status["access"], json!(AssistAccess::None));
+}
+
+#[test]
+fn a_devices_own_value_counts_and_is_listed_by_mark() {
+    let service = allowed(&Fake::new());
+    let settings = ask(&service, 1, AssistCall::Settings).unwrap();
+    let bitrate = settings["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["setting"] == "max_bitrate")
+        .unwrap();
+    assert_eq!(bitrate["own_value_of"], json!({"device-2": "20000"}));
+    assert_eq!(bitrate["games_with_own_value"], 1);
+    assert_eq!(bitrate["value"], "0");
+}
+
+#[test]
+fn the_catalog_explains_every_setting() {
+    let all = tunables::all();
+    assert_eq!(all.len(), tunables::KEYS.len(), "a key left the catalog");
+    for tunable in all {
+        assert!(!tunable.label.is_empty() && !tunable.about.is_empty());
+        assert!(
+            !butterpollo_config::config::RESTART_KEYS.contains(&tunable.setting),
+            "{} needs a restart, which forgets the undo",
+            tunable.setting
+        );
+        assert_eq!(tunable.check(&tunable.default), Ok(()), "{tunable:?}");
+        for choice in &tunable.choices {
+            assert!(!choice.means.is_empty(), "{tunable:?}");
+        }
+    }
+    let quality = tunables::find("amd_quality").unwrap();
+    assert_eq!(quality.choices.len(), 4);
+}
+
+#[test]
+fn a_device_kind_comes_from_known_words_only() {
+    for (name, kind) in [
+        ("Living Room TV", Some("tv")),
+        ("Zebulon's iPhone", Some("phone")),
+        ("Steam Deck", Some("handheld")),
+        ("iPad von Anna", Some("tablet")),
+        ("Anna", None),
+        ("Tabea", None),
+    ] {
+        assert_eq!(privacy::kind(name), kind, "{name}");
+    }
+    assert_eq!(
+        privacy::client_app("Moonlight Zebulon").as_deref(),
+        Some("Moonlight")
+    );
+    assert_eq!(privacy::client_app("Zebulon/1.0"), None);
+}

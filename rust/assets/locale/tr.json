@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "MCP acil devralma kısayolu",
   "mcp_human_takeover_cooldown_ms": "MCP insan müdahalesi bekleme süresi",
   "mcp_max_actions_per_sec": "Saniyede en fazla MCP eylemi",
-  "mcp_spectator_virtual_display": "MCP için yalıtılmış Spectator sanal ekranını tercih et"
+  "mcp_spectator_virtual_display": "MCP için yalıtılmış Spectator sanal ekranını tercih et",
+  "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver"
 }

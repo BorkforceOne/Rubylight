@@ -1553,5 +1553,6 @@
   "mcp_panic_hotkey": "MCP panic takeover hotkey",
   "mcp_human_takeover_cooldown_ms": "MCP human takeover cooldown",
   "mcp_max_actions_per_sec": "MCP max actions per second",
-  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP"
+  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP",
+  "mcp_troubleshooting_enabled": "Let an AI assistant find stream problems"
 }

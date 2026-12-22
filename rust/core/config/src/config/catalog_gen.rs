@@ -303,6 +303,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("clipboard_image_max_mb must be between 1 and 64");
     }
+    if changed("mcp_troubleshooting_enabled")
+        && parse_boolean(&next.values["mcp_troubleshooting_enabled"]).is_none()
+    {
+        bail!("mcp_troubleshooting_enabled must be true or false");
+    }
     if changed("mcp_computer_use_enabled")
         && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
     {

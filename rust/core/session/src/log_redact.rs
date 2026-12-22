@@ -451,6 +451,16 @@ impl Redactor {
         }
     }
 
+    /// Any other name, with the mark its caller already uses for it elsewhere.
+    pub fn named(&mut self, name: &str, mark: &str) {
+        self.add(name, mark.to_owned(), false);
+    }
+
+    /// Whether an app's title is one every default library has and says nothing about anyone.
+    pub fn public_app(name: &str) -> bool {
+        PUBLIC_APPS.contains(&name.trim())
+    }
+
     /// An app's title; the default library's apps are left alone.
     pub fn app(&mut self, name: &str) {
         if PUBLIC_APPS.contains(&name.trim()) {

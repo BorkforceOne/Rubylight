@@ -1507,5 +1507,6 @@
   "mcp_panic_hotkey": "MCP-Notfall-Tastenkombination",
   "mcp_human_takeover_cooldown_ms": "MCP-Abklingzeit nach menschlicher Übernahme",
   "mcp_max_actions_per_sec": "Maximale MCP-Aktionen pro Sekunde",
-  "mcp_spectator_virtual_display": "Isolierten Spectator-Monitor für MCP bevorzugen"
+  "mcp_spectator_virtual_display": "Isolierten Spectator-Monitor für MCP bevorzugen",
+  "mcp_troubleshooting_enabled": "KI-Assistent darf Streamprobleme suchen"
 }

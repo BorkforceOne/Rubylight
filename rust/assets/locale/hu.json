@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "MCP vészleállító gyorsbillentyű",
   "mcp_human_takeover_cooldown_ms": "MCP várakozási idő felhasználói átvétel után",
   "mcp_max_actions_per_sec": "MCP műveletek maximuma másodpercenként",
-  "mcp_spectator_virtual_display": "Elszigetelt Spectator virtuális kijelző előnyben részesítése MCP-hez"
+  "mcp_spectator_virtual_display": "Elszigetelt Spectator virtuális kijelző előnyben részesítése MCP-hez",
+  "mcp_troubleshooting_enabled": "MI-asszisztens keresheti a streamelési hibákat"
 }

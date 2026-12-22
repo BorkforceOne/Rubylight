@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "Гаряча клавіша екстреного перехоплення MCP",
   "mcp_human_takeover_cooldown_ms": "Пауза MCP після втручання користувача",
   "mcp_max_actions_per_sec": "Максимум дій MCP за секунду",
-  "mcp_spectator_virtual_display": "Віддавати перевагу ізольованому віртуальному екрану Spectator для MCP"
+  "mcp_spectator_virtual_display": "Віддавати перевагу ізольованому віртуальному екрану Spectator для MCP",
+  "mcp_troubleshooting_enabled": "Дозволити ШІ-помічнику шукати проблеми трансляції"
 }

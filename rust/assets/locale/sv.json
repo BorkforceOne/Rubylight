@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "Nödsnabbknapp för att ta över från MCP",
   "mcp_human_takeover_cooldown_ms": "Väntetid efter mänskligt övertagande (MCP)",
   "mcp_max_actions_per_sec": "Max antal MCP-åtgärder per sekund",
-  "mcp_spectator_virtual_display": "Föredra isolerad Spectator-virtuell skärm för MCP"
+  "mcp_spectator_virtual_display": "Föredra isolerad Spectator-virtuell skärm för MCP",
+  "mcp_troubleshooting_enabled": "Låt en AI-assistent söka efter strömningsproblem"
 }

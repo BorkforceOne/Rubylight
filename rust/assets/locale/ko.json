@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "MCP 긴급 제어 회수 단축키",
   "mcp_human_takeover_cooldown_ms": "MCP 사용자 개입 후 대기 시간",
   "mcp_max_actions_per_sec": "MCP 초당 최대 작업 수",
-  "mcp_spectator_virtual_display": "MCP에 격리된 Spectator 가상 디스플레이 우선 사용"
+  "mcp_spectator_virtual_display": "MCP에 격리된 Spectator 가상 디스플레이 우선 사용",
+  "mcp_troubleshooting_enabled": "AI 비서가 스트리밍 문제를 찾도록 허용"
 }

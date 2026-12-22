@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "MCP 紧急接管快捷键",
   "mcp_human_takeover_cooldown_ms": "MCP 人工接管冷却时间",
   "mcp_max_actions_per_sec": "MCP 每秒最大操作数",
-  "mcp_spectator_virtual_display": "MCP 优先使用隔离的 Spectator 虚拟显示器"
+  "mcp_spectator_virtual_display": "MCP 优先使用隔离的 Spectator 虚拟显示器",
+  "mcp_troubleshooting_enabled": "允许 AI 助手查找串流问题"
 }

@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "MCP 緊急停止ホットキー",
   "mcp_human_takeover_cooldown_ms": "MCP 人間操作後のクールダウン",
   "mcp_max_actions_per_sec": "MCP 1 秒あたりの最大操作数",
-  "mcp_spectator_virtual_display": "MCP に独立した Spectator 仮想ディスプレイを優先"
+  "mcp_spectator_virtual_display": "MCP に独立した Spectator 仮想ディスプレイを優先",
+  "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる"
 }

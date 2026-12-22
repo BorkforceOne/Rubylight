@@ -1504,5 +1504,6 @@
   "mcp_panic_hotkey": "Atalho de emergência para retomar controlo do MCP",
   "mcp_human_takeover_cooldown_ms": "Tempo de espera após intervenção humana (MCP)",
   "mcp_max_actions_per_sec": "Máximo de ações MCP por segundo",
-  "mcp_spectator_virtual_display": "Preferir ecrã virtual Spectator isolado para MCP"
+  "mcp_spectator_virtual_display": "Preferir ecrã virtual Spectator isolado para MCP",
+  "mcp_troubleshooting_enabled": "Permitir que um assistente de IA procure problemas de transmissão"
 }

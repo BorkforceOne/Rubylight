@@ -542,6 +542,7 @@ keys = [
   "remember_me_refresh_token_ttl_seconds",
   "min_log_level",
   "log_path",
+  "mcp_troubleshooting_enabled",
   "mcp_computer_use_enabled",
   "mcp_require_session_approval",
   "mcp_panic_hotkey",
@@ -1323,6 +1324,22 @@ label = "Remembered sign-in duration"
 description = "How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs."
 details = "Custom values range from 60 to 31622400 seconds."
 control = { kind = "number", min = 60, max = 31622400, step = 1, unit = "s", presets = [{ value = 86400, label = "1 day" }, { value = 604800, label = "1 week" }, { value = 2592000, label = "30 days" }, { value = 7776000, label = "90 days" }, { value = 31622400, label = "366 days" }] }
+
+[[setting]]
+key = "mcp_troubleshooting_enabled"
+part = "basics_core"
+type = "bool"
+default = false
+override_allowed = false
+restart = false
+advanced = true
+category = "advanced"
+group = "AI troubleshooting"
+label = "Let an AI assistant find stream problems"
+description = "An assistant on this PC may ask to read stream measurements and suggest settings. You allow each request here for one hour and apply every change yourself."
+details = "Off by default. The assistant never sees the screen, types or clicks. Names, addresses, PINs and tokens are left out of what it reads. Nothing is opened to the network."
+control = { kind = "toggle" }
+validate = { kind = "bool", error = "mcp_troubleshooting_enabled must be true or false" }
 
 [[setting]]
 key = "mcp_computer_use_enabled"

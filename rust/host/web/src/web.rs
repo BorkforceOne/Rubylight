@@ -1,5 +1,6 @@
 //! Web console router, security guard middleware, and `/api/*` request dispatcher.
 mod apps;
+mod assistant;
 mod auth;
 mod backup;
 mod clients;
@@ -198,6 +199,14 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
             "Workstations requires a signed-in console.",
         );
     }
+    // An assistant that also holds an API token must not allow itself or apply
+    // its own proposals.
+    if api_token && path == assistant::PATH {
+        return error(
+            StatusCode::FORBIDDEN,
+            "AI troubleshooting requires a signed-in console.",
+        );
+    }
     // A scoped token may download the redacted support bundle, but never the crash memory
     // dump (which holds whatever the host had in memory): token scopes match path+method
     // only, so the query must be judged here.
@@ -367,6 +376,9 @@ pub(crate) async fn api(
     let path = uri.path();
     if path == "/api/workstations" {
         return workstations::handle(h, method, body).await;
+    }
+    if path == assistant::PATH {
+        return assistant::handle(h, method, body).await;
     }
     // Settings backup: `inspect` takes the archive itself as the body.
     if path.starts_with("/api/backup/") {

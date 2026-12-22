@@ -35,6 +35,58 @@ use rubylight_native_api::mcp_ipc::{
 use crate::logging;
 use crate::state::Host;
 
+/// Changes the saved settings as the console does: serialized with its saves,
+/// written before they take effect. Returns the new configuration version.
+pub(crate) fn save_config<T>(
+    host: &Host,
+    mutator: impl FnOnce(&Config) -> Result<(Config, T), McpIpcError>,
+) -> Result<(u64, T), McpIpcError> {
+    let _save = host
+        .config_save
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = if host.port_override.is_some() {
+        Config::load(&host.config_path).map_err(|err| {
+            McpIpcError::new(
+                McpErrorCode::Internal,
+                format!("failed to load host config before update: {err}"),
+            )
+        })?
+    } else {
+        host.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    };
+    let (mut next, extra) = mutator(&current)?;
+    butterpollo_session::state::atomic_write(&host.config_path, next.text().as_bytes()).map_err(
+        |err| {
+            McpIpcError::new(
+                McpErrorCode::Internal,
+                format!(
+                    "failed to persist host config to {}: {err}",
+                    host.config_path.display()
+                ),
+            )
+        },
+    )?;
+    logging::apply(next.log_level());
+    if let Some(port) = host.port_override {
+        next.values.insert("port".into(), port.to_string());
+    }
+    *host
+        .config
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+    let new_version = host.config_version.fetch_add(1, Ordering::Release) + 1;
+    host.metadata
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    host.wake_maintenance();
+    Ok((new_version, extra))
+}
+
 type ActiveBridgeEntry = (Weak<Host>, Arc<StreamMcpBridge>);
 
 fn bridge_registry() -> &'static RwLock<Vec<ActiveBridgeEntry>> {
@@ -1022,12 +1074,14 @@ pub struct StreamMcpBackend {
     dev_fault_lifecycle: Mutex<()>,
     dev_faults: Mutex<DevFaultState>,
     physical_input_monitor: Arc<PhysicalInputMonitorTracker>,
+    assist: butterpollo_session::assist::Service,
 }
 
 impl StreamMcpBackend {
     /// Creates a new backend bound to `host`.
     pub fn new(host: Arc<Host>) -> Self {
         Self {
+            assist: crate::assist::service(&host),
             host,
             endpoint: RwLock::new(default_host_endpoint()),
             allow_dev: AtomicBool::new(false),
@@ -1491,53 +1545,7 @@ impl StreamMcpBackend {
         &self,
         mutator: impl FnOnce(&Config) -> Result<(Config, T), McpIpcError>,
     ) -> Result<(u64, T), McpIpcError> {
-        let _save = self
-            .host
-            .config_save
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current = if self.host.port_override.is_some() {
-            Config::load(&self.host.config_path).map_err(|err| {
-                McpIpcError::new(
-                    McpErrorCode::Internal,
-                    format!("failed to load host config before update: {err}"),
-                )
-            })?
-        } else {
-            self.host
-                .config
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
-        };
-        let (mut next, extra) = mutator(&current)?;
-        butterpollo_session::state::atomic_write(&self.host.config_path, next.text().as_bytes())
-            .map_err(|err| {
-                McpIpcError::new(
-                    McpErrorCode::Internal,
-                    format!(
-                        "failed to persist host config to {}: {err}",
-                        self.host.config_path.display()
-                    ),
-                )
-            })?;
-        logging::apply(next.log_level());
-        if let Some(port) = self.host.port_override {
-            next.values.insert("port".into(), port.to_string());
-        }
-        *self
-            .host
-            .config
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
-        let new_version = self.host.config_version.fetch_add(1, Ordering::Release) + 1;
-        self.host
-            .metadata
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        self.host.wake_maintenance();
-        Ok((new_version, extra))
+        save_config(&self.host, mutator)
     }
 
     fn drop_spectator_lease(&self, display_id: Option<&str>) {
@@ -1633,6 +1641,10 @@ impl Drop for StreamMcpBackend {
 }
 
 impl HostMcpBackend for StreamMcpBackend {
+    fn assist(&self) -> Option<&butterpollo_session::assist::Service> {
+        Some(&self.assist)
+    }
+
     fn session_status(&self) -> (bool, String, Option<String>, DisplayGeometry) {
         let active = self.active_session();
         let mode = if self.host.work_runtime.get().is_some() {
@@ -1656,6 +1668,9 @@ impl HostMcpBackend for StreamMcpBackend {
             .clone();
         let allow_dev = self.allow_dev.load(Ordering::Acquire);
         let mut capabilities = vec!["session_status".to_owned(), "agent_control".to_owned()];
+        if self.assist.enabled() {
+            capabilities.push("troubleshoot".to_owned());
+        }
         if allow_dev {
             capabilities.extend([
                 "dev_telemetry".to_owned(),
@@ -3104,6 +3119,11 @@ impl StreamMcpBridge {
             self.sync_watchers(enabled, &panic_hotkey);
         }
         held
+    }
+
+    /// AI troubleshooting: the assistant's answers and the owner's side of it.
+    pub fn assist(&self) -> &butterpollo_session::assist::Service {
+        &self.backend.assist
     }
 
     /// Returns the underlying portable [`HostMcpDispatcher`].
