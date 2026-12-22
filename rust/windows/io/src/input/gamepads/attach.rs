@@ -734,33 +734,42 @@ impl Gamepads {
 
     /// The pad controller `id` gets when the policy chose `profile`: a DualShock 4 for an Xbox
     /// pad past Windows' four XInput players, unless its player or its game chose the type.
-    fn within_xinput(&mut self, id: u16, profile: u16) -> u16 {
+    /// The pad that works without focus is refused there: only XInput games see it, and it has
+    /// no stand-in.
+    fn within_xinput(&mut self, id: u16, profile: u16) -> Result<u16> {
         let xbox = xinput_players::is_xbox(profile);
         let stand_in = xinput_players::stand_in(self.available)
             .filter(|_| xbox && self.policy.stand_in_past_xinput);
         if let Some(stand_in) = stand_in {
             if self.xinput_players.contains_key(&id) {
-                return profile;
+                return Ok(profile);
             }
             if !self.past_xinput.contains(&id) {
                 if let Some(player) = self.xinput.take_free() {
                     self.xinput_players.insert(id, player);
-                    return profile;
+                    return Ok(profile);
                 }
                 self.past_xinput.insert(id);
                 self.tell_past_xinput();
             }
-            return stand_in;
+            return Ok(stand_in);
         }
-        if !xbox {
+        if !xinput_players::takes_player(profile) {
             self.xinput_players.remove(&id);
         } else if !self.xinput_players.contains_key(&id) {
-            self.xinput_players.insert(id, self.xinput.take());
+            let player = if xbox {
+                self.xinput.take()
+            } else {
+                self.xinput
+                    .take_free()
+                    .context(xinput_players::XINPUT_FULL)?
+            };
+            self.xinput_players.insert(id, player);
         }
         if self.past_xinput.remove(&id) {
             self.tell_past_xinput();
         }
-        profile
+        Ok(profile)
     }
     /// Says which controllers play as a DualShock 4 because XInput was full.
     pub(super) fn tell_past_xinput(&self) {
@@ -791,7 +800,7 @@ impl Gamepads {
                 steam,
             )
             .ok_or_else(|| anyhow::anyhow!("gamepad driver has no supported controller profile"))?;
-        let profile = self.within_xinput(id, profile);
+        let profile = self.within_xinput(id, profile)?;
         let mut replaced = false;
         if let Some(global) = self.active.get(&id).copied() {
             if self.profiles.get(&id) == Some(&profile) {

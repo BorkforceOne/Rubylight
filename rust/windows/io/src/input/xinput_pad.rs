@@ -55,7 +55,7 @@ impl Player {
         let free = players
             .iter()
             .position(|taken| !taken)
-            .context("XInput games see four controllers at most, and four are connected")?;
+            .context(butterpollo_input_policy::xinput_players::XINPUT_FULL)?;
         players[free] = true;
         Ok(Self(free as u8))
     }

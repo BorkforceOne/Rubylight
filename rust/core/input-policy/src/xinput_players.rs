@@ -3,7 +3,7 @@
 //! The gamepad driver plugs in sixteen pads, but XInput hands out four player numbers per PC. A
 //! fifth Xbox pad is there and stays invisible to every game that reads XInput. A DualShock 4 has
 //! no part in XInput and reaches the many games that also read PlayStation controllers.
-use crate::input_policy::{VHF_DS4, VHF_XBOX_ONE, VHF_XBOX_SERIES};
+use crate::input_policy::{VHF_DS4, VHF_XBOX_ONE, VHF_XBOX_SERIES, XINPUT_X360};
 use std::{
     collections::BTreeSet,
     sync::atomic::{AtomicU32, Ordering},
@@ -11,6 +11,9 @@ use std::{
 
 /// How many Xbox controllers XInput shows (`XUSER_MAX_COUNT`).
 pub const XINPUT_PLAYERS: u32 = 4;
+
+/// Why a pad that only XInput games see is refused past the fourth.
+pub const XINPUT_FULL: &str = "XInput games see four controllers at most, and four are connected";
 
 /// The host's virtual Xbox pads that hold an XInput player, across all of its streams. Pads
 /// plugged into the PC itself are not counted: the first four virtual ones stay what they are.
@@ -55,6 +58,12 @@ impl Drop for XinputPlayer {
 /// out: it is chosen for a tool that needs exactly that device, so nothing stands in for it.
 pub fn is_xbox(profile: u16) -> bool {
     matches!(profile, VHF_XBOX_ONE | VHF_XBOX_SERIES)
+}
+
+/// Whether `profile` holds an XInput player: the pad that works without focus does too, but
+/// nothing stands in for it, since every other pad would stop with the focus (#224).
+pub fn takes_player(profile: u16) -> bool {
+    is_xbox(profile) || profile == XINPUT_X360
 }
 
 /// What plays in place of a further Xbox pad, when the driver (`available`) has it.
@@ -132,8 +141,10 @@ mod tests {
     fn only_the_drivers_xbox_pads_have_a_stand_in() {
         assert!(is_xbox(VHF_XBOX_ONE) && is_xbox(VHF_XBOX_SERIES));
         for other in [VHF_DS4, VHF_DUALSENSE, VHF_SWITCH, VIGEM_X360] {
-            assert!(!is_xbox(other), "{other}");
+            assert!(!is_xbox(other) && !takes_player(other), "{other}");
         }
+        assert!(takes_player(VHF_XBOX_SERIES) && takes_player(XINPUT_X360));
+        assert!(!is_xbox(XINPUT_X360), "it is never replaced");
         assert_eq!(stand_in(!0), Some(VHF_DS4));
         assert_eq!(stand_in(1 << (VHF_XBOX_SERIES - 1)), None);
     }

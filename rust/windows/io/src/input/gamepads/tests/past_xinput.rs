@@ -2,7 +2,9 @@
 //! the stream says.
 
 use super::*;
-use butterpollo_input_policy::input_policy::{VHF_DS4, VHF_DUALSENSE, VHF_XBOX_SERIES};
+use butterpollo_input_policy::input_policy::{
+    VHF_DS4, VHF_DUALSENSE, VHF_XBOX_SERIES, XINPUT_X360,
+};
 
 /// Pads of a driver with every profile, sharing `xinput` with the other streams of a test.
 fn stream(configured: u16, xinput: &'static XinputPlayers) -> Gamepads {
@@ -185,4 +187,49 @@ fn a_driver_loss_or_a_new_stream_keeps_the_types_and_the_notice() {
     assert_eq!(after.profiles[&4], VHF_DS4);
     after.set_warnings(Default::default());
     assert!(notice(&after).is_some());
+}
+
+/// #224: the pad that works without focus is one of XInput's four as well. Nothing stands in for
+/// it, so past the fourth it is refused with the reason instead of being there unseen.
+#[test]
+fn a_pad_that_works_without_focus_takes_a_place_and_is_never_replaced() {
+    let _stranded = stranded_slots();
+    let xinput = players();
+    let mut unfocused = stream(XINPUT_X360, xinput);
+    arrive(&mut unfocused, 0, 1);
+    assert_eq!(profiles(&unfocused), [XINPUT_X360]);
+    let mut xbox = stream(0, xinput);
+    for id in 0..4 {
+        arrive(&mut xbox, id, 1);
+    }
+    assert_eq!(profiles(&xbox)[..3], [VHF_XBOX_SERIES; 3]);
+    assert_eq!(xbox.profiles[&3], VHF_DS4, "four with the unfocused pad");
+    let fifth = Event::Arrival {
+        id: 1,
+        kind: 1,
+        capabilities: 0,
+        buttons: 0,
+    };
+    let refused = unfocused.apply(&fifth).unwrap_err();
+    assert!(format!("{refused:#}").contains("four are connected"));
+    assert_eq!(profiles(&unfocused), [XINPUT_X360]);
+    drop(xbox);
+    unfocused.apply(&fifth).unwrap();
+    assert_eq!(profiles(&unfocused), [XINPUT_X360; 2]);
+}
+
+/// Batch 1 keeps each controller's battery for pads made later: this one has a battery too.
+#[test]
+fn a_pad_that_works_without_focus_shows_the_battery() {
+    let _stranded = stranded_slots();
+    let mut pads = stream(XINPUT_X360, players());
+    pads.apply(&Event::Battery {
+        id: 0,
+        state: 2,
+        percent: 40,
+    })
+    .unwrap();
+    arrive(&mut pads, 0, 1);
+    let slot = u32::from(pads.active[&0]);
+    assert_eq!(script(&mut pads).battery_calls, [(slot, 2, 40)]);
 }
