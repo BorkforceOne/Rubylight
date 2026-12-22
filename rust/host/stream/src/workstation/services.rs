@@ -7,6 +7,7 @@ mod files;
 pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
+pub(super) use startup::for_game;
 #[cfg(test)]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub use startup::{
@@ -174,6 +175,10 @@ pub struct WindowsServices {
     browser_viewers: Mutex<std::collections::BTreeMap<AttachmentId, (Attachment, Attachment)>>,
     browser_drivers: Mutex<BrowserDriverBook<AttachmentId>>,
     decision: Mutex<Option<BrowserDecision>>,
+    /// These serve one background game, and no Work device.
+    for_game: bool,
+    /// The background games beside this Work provider.
+    games: std::sync::OnceLock<Arc<dyn super::games::PrivateGames>>,
 }
 #[derive(Clone, Copy)]
 struct BrowserDriverSlot {
@@ -771,7 +776,13 @@ impl Services for WindowsServices {
         *self.uploads.lock().map_err(|_| Unavailable)? = Default::default();
         Ok(())
     }
+    fn games(&self) -> Option<&dyn super::games::PrivateGames> {
+        self.games.get().map(Arc::as_ref)
+    }
     fn interrupt(&self) {
+        if let Some(games) = self.games.get() {
+            games.interrupt();
+        }
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.listening.store(false, Ordering::Release);
         self.playback_route.store(0, Ordering::Release);
@@ -1006,7 +1017,11 @@ impl Services for WindowsServices {
         presentation: PresentationId,
     ) -> Result<ProviderFrame> {
         let grant = self.admission.lock().map_err(|_| Unavailable)?.clone();
-        let first = if self.selected.load(Ordering::Acquire) == self.desktop_id {
+        let first = if self.for_game {
+            Operation::GameProbe {
+                generation: s.generation,
+            }
+        } else if self.selected.load(Ordering::Acquire) == self.desktop_id {
             Operation::Desktop {
                 app: self.desktop_id,
                 generation: s.generation,
@@ -1015,7 +1030,9 @@ impl Services for WindowsServices {
             Operation::First
         };
         let Answer::Frame(sequence) = self.rpc(s, first, &|| {
-            self.started.load(Ordering::Acquire) || grant.as_ref().is_some_and(|check| check())
+            self.for_game
+                || self.started.load(Ordering::Acquire)
+                || grant.as_ref().is_some_and(|check| check())
         })?
         else {
             return Err(Unavailable);

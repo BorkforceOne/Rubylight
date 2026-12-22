@@ -405,7 +405,38 @@ fn provider(
         browser_viewers: Mutex::default(),
         browser_drivers: Mutex::default(),
         decision: Mutex::default(),
+        for_game: false,
+        games: OnceLock::new(),
     }
+}
+
+struct NoBrowser;
+impl BrowserPeers for NoBrowser {
+    fn signal(&self, _: u64, _: BrowserSession, _: &Value) -> anyhow::Result<Option<Value>> {
+        anyhow::bail!("a background game has no browser")
+    }
+    fn video(&self, _: &Attachment, _: &AccessUnit) -> bool {
+        false
+    }
+    fn pending(&self, _: &Attachment) -> bool {
+        false
+    }
+    fn close(&self, _: u64) {}
+    fn interrupt(&self) {}
+}
+
+/// The services of one background game. Its worker refuses everything that
+/// belongs to Work, and no device can attach to them.
+pub(in crate::workstation) fn for_game(
+    host: Weak<Host>,
+    app: u32,
+    video: butterpollo_media_policy::workstation::app_video::AppVideo,
+) -> WindowsServices {
+    let apps = Approved::from([(app.into(), Default::default())]);
+    let mut services = provider(host, true, false, app.into(), apps, Arc::new(NoBrowser));
+    services.worker = services.worker.with_video(video).for_game(app);
+    services.for_game = true;
+    services
 }
 
 fn install(
@@ -508,6 +539,13 @@ fn install(
     policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup.")?;
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED);
+    }
+    // The game's sound needs the same isolated output, just measured.
+    if policy.background_games
+        && policy.playback
+        && let Some(games) = crate::workstation::games::windows::provide(h, &proof)
+    {
+        let _ = services.games.set(games);
     }
     let socket = TcpListener::bind((bind, policy.port))
         .map_err(|_| "The configured Work TLS port is unavailable. Choose a free port in Setup.")?;

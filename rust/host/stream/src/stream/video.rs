@@ -776,6 +776,7 @@ impl Media {
                             .background_games
                             .get()
                             .context(butterpollo_session::nucleus::mode::UNAVAILABLE)?;
+                        configure_video_fec(&s, &effective_config(&h, &s.launch)?)?;
                         return games.stream(&m, &s);
                     }
                     workers.coop_watch = crate::nucleus::Watch::start(&h, &s)?;

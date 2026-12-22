@@ -5,6 +5,7 @@
 pub mod adapter;
 #[cfg(test)]
 pub(crate) mod fake;
+pub(super) mod windows;
 
 use crate::{
     state::{Launch, Session, Shared},
