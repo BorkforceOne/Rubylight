@@ -7,7 +7,7 @@ Tell your AI assistant "my stream stutters on the TV" and it can look at the mea
 ## Set it up
 
 1. In the console, open **All settings → Advanced → AI troubleshooting** and turn on **Let an AI assistant find stream problems**. In Nightjar on a computer it is under **Settings → Advanced**.
-2. Copy the configuration shown there into your assistant's MCP settings. On the PC with Rubylight it is:
+2. Add it to your assistant's MCP settings. The console has the configuration to copy. On the PC with Rubylight it is:
 
    ```json
    {
@@ -24,7 +24,7 @@ Tell your AI assistant "my stream stutters on the TV" and it can look at the mea
 4. Describe the problem. The assistant asks for access, and the console shows who asks and why. Click **Allow for one hour** or **Don't allow**.
 5. If it needs the log, or you want it to suggest settings, turn that on under **Has access**: **Let it read the log**, **Let it suggest settings**. Both are off at the start of every access and end with it.
 
-`rubylight-mcp` comes with Rubylight's installer. Nightjar does not bring it: on a computer without Rubylight, build it from this repository with `python3 tools/mcp.py build --release` and use the path that command prints.
+`rubylight-mcp` comes with Rubylight's installer. Nightjar does not bring it: on a computer without Rubylight, build it from this repository with `python3 tools/mcp.py build --release` and use the path that command prints. For Nightjar the arguments are `"args": ["--troubleshoot", "--target", "nightjar"]`.
 
 The assistant must run on the same computer as the Rubylight or Nightjar it asks. `--target host` or `--target nightjar` picks one when both run there.
 
@@ -38,9 +38,9 @@ The assistant must run on the same computer as the Rubylight or Nightjar it asks
 | Only after **Let it suggest settings**: suggest up to five settings at once, from a fixed list | Suggest permissions, encryption, ports, commands or folders |
 
 - **Suggestions.** You see the old and the new value and the assistant's reason. **Apply** saves it, **Undo** takes it back as long as you have not changed the setting since. A change counts from the next stream. Rubylight and Nightjar forget old suggestions when they restart; the settings stay as they are.
-- **Names stay here.** Devices and games are called `device-2` or `app-3`. Before an answer leaves, PINs, tokens, addresses, paths and the names Rubylight knows are taken out of every text, and window titles and program names out of the log. From the log, only lines about the picture, the sound and the connection keep their words; of the others the assistant sees the time and the part of Rubylight. The console shows you which device is which. A filter over free text such as a log cannot promise to know every name, so read what the assistant quotes before you share it.
+- **Names stay here.** Devices and games are called `device-2` or `app-3`. Before an answer leaves, PINs, tokens, addresses, paths and the names Rubylight knows are taken out of every text, and window titles and program names out of the log. From the log, only lines about the picture, the sound and the connection keep their words; of the others the assistant sees the time and the part of Rubylight. Nightjar gives out only its own sentences about these, with their figures, and counts the other lines. The console shows you which device is which. A filter over free text such as a log cannot promise to know every name, so read what the assistant quotes before you share it.
 - **Your assistant's provider sees the answers.** Rubylight sends nothing to the internet for this. The assistant reads the answers on your computer and usually passes them to its own service.
-- **Nothing listens on the network.** The connection is a pipe on this computer that only your own user account and Windows itself can open. The access key is made for each assistant session, is kept in memory and ends after an hour, when you click **End access**, or when you turn the switch off.
+- **Nothing listens on the network.** The connection is a pipe on this computer that only your own user account and Windows itself can open. The access key is made for each assistant session, is kept in memory and ends after an hour, when you click **End access**, or when you turn the switch off. The switch also closes the pipe at once, unless computer use needs it. A restored backup leaves the switches for AI assistants off.
 - **You see it.** The console lists what was read and when, Nightjar what was read and how often. While an assistant waits or has access, every page of the console says so.
 
 It is separate from [MCP computer use](mcp-computer-use.md), where an assistant sees the screen and controls the PC. Turning on one does not turn on the other. While an assistant controls the PC's mouse through Rubylight, and for ten seconds after, **Allow** and **Apply** are refused. One that controls the mouse in another way, for example through a stream from another device, is not recognized: don't leave a signed-in console open for it.
