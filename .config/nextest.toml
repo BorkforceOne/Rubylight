@@ -28,6 +28,12 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = 'test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
+# 300 moves 1 ms apart, and three of four have to arrive on their own: on a full PC the thread
+# that sends them waits its turn and merges more.
+[[profile.default.overrides]]
+filter = 'test(=streaming::unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
+threads-required = "num-test-threads"
+
 # They count ticks 20 and 30 ms apart.
 [[profile.default.overrides]]
 filter = 'test(=process::tests::wait_handle_with_progress_reports_heartbeats_until_timeout) | test(=supervisor::tests::stop_tracker_and_bounded_join_advance_checkpoints_while_waiting)'
