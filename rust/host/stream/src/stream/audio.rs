@@ -275,7 +275,7 @@ impl Media {
         let game_audio = matches!(capture_mode, "game" | "display");
         anyhow::ensure!(
             matches!(capture_mode, "system" | "game" | "display"),
-            "unknown audio capture mode; choose System audio, Game only or Display app in Audio settings"
+            "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
         );
         let muted = !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor

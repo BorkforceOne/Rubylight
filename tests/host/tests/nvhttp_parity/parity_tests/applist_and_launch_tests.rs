@@ -331,7 +331,8 @@ async fn an_unavailable_encoder_does_not_queue_a_launch_or_start_an_app() {
     assert!(message.contains("No video encoder is ready"), "{message}");
     // The step comes first, then what Rubylight needs.
     for text in [
-        "Update the graphics driver",
+        "Sign in at the PC",
+        "update the graphics driver",
         "AMD (AMF)",
         "NVIDIA (NVENC)",
         "Intel (Quick Sync)",

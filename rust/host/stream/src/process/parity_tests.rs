@@ -434,7 +434,7 @@ fn preparation_undo_and_failed_preparation_keep_global_order_and_rollback() {
         .unwrap();
     assert_eq!(
         error.to_string(),
-        "Commands: preparation command 3 ended with exit code 7. Check the app's and the global preparation commands in the host console."
+        "Commands: preparation command 3 ended with exit code 7. On the PC, check the preparation commands of this app in the Library and the Global prep commands in Settings, Games."
     );
     assert_eq!(
         std::fs::read_to_string(&trace)
@@ -450,7 +450,7 @@ fn a_stopped_launch_whose_command_would_not_end_says_stopped_not_timed_out() {
     assert_eq!(wait_failure("Game", 0, true).to_string(), LAUNCH_STOPPED);
     assert_eq!(
         wait_failure("Game", 0, false).to_string(),
-        "Game: preparation command 1 did not finish within 120 seconds. Check the app's and the global preparation commands in the host console."
+        "Game: preparation command 1 did not finish within 120 seconds. On the PC, check the preparation commands of this app in the Library and the Global prep commands in Settings, Games."
     );
 }
 
