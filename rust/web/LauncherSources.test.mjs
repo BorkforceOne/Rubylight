@@ -22,7 +22,7 @@ test('every launcher’s Options is a gear beside its switch, named for the laun
   assert.match(source, /<strong id="launcher-\{source\.source\}">\{source\.name\}<\/strong>\s*<span class="state /);
 });
 
-test('each launcher’s Options opens its own group on All settings › Games', () => {
+test('each launcher’s Options opens its own group in Settings › Games', () => {
   const groups = new Set(schema.settings.filter((setting) => setting.category === 'library').map((setting) => setting.group));
   for (const launcher of [...sources.LAUNCHER_ORDER, 'playnite']) {
     const group = LAUNCHER_GROUPS[launcher];
@@ -39,7 +39,7 @@ test('each launcher’s Options opens its own group on All settings › Games', 
 });
 
 // Nightjar issue 7: Steam turned off here came back on after a reload while Steam library stayed
-// off. Each switch saves the same setting its launcher's group on All settings › Games shows.
+// off. Each switch saves the same setting its launcher's group in Settings › Games shows.
 test('each launcher’s switch saves the setting its options group shows', () => {
   const byKey = new Map(schema.settings.map((setting) => [setting.key, setting]));
   for (const launcher of sources.LAUNCHER_ORDER) {
@@ -94,7 +94,7 @@ test('Playnite shows once, in the launcher list, and keeps its plugin, options a
   assert.match(source, /playnite\?\.active \? api\.playnite\.sync\(\)/);
 });
 
-test('the panel links to All settings › Games, not the old tab names', () => {
+test('the panel links to Settings › Games, not the old tab names', () => {
   assert.match(source, /<a href=\{GAMES_SETTINGS\} use:link>Change this in Settings<\/a>/);
   assert.equal(sources.GAMES_SETTINGS, '/settings/games');
   for (const file of ['src/components/library/LauncherSources.svelte', 'src/pages/LibraryImport.svelte', 'src/components/library/AppEditor.svelte', 'src/components/library/LosslessSettings.svelte']) {

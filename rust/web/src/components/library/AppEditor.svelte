@@ -61,7 +61,7 @@
   } = $props();
 
   const uid = $props.id();
-  /** Where every app's behavior defaults are: All settings › Games, App behavior. */
+  /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
   const draft = new AppDraft(untrack(() => app));
 
@@ -527,14 +527,14 @@
               <p class="hint" id="{uid}-terminate-hint">
                 On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to
                 resume later. Global default:
-                <a href={APP_BEHAVIOR} use:link>All settings › Games</a>.
+                <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
             </Field>
             <NumberField
               {draft}
               key="exit-timeout"
               label="App shutdown timeout"
-              hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the global default under All settings › Games › App behavior."
+              hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the default in Settings › Games › App behavior."
               placeholder="Default"
               unit="s"
             />

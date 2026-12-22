@@ -30,9 +30,9 @@
   };
   /** Shown order: the big launchers first, game folders and ROM folders last. */
   export const LAUNCHER_ORDER: LibrarySource[] = ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom'];
-  /** All settings › Games, where the games' settings are. */
+  /** Settings › Games, where the games' settings are. */
   export const GAMES_SETTINGS = '/settings/games';
-  /** A launcher's options: its own group on All settings › Games, as Steam's. */
+  /** A launcher's options: its own group in Settings › Games, as Steam's. */
   export const optionsHref = (source: LibrarySource | 'playnite') =>
     `${GAMES_SETTINGS}#${groupAnchor(LAUNCHER_GROUPS[source] ?? 'Steam options')}`;
 

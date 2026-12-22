@@ -38,7 +38,7 @@ test('log analysis lists each finding with its count, fix and guide link', () =>
   assert.match(html, /elapsed_ms=34787/);
 });
 
-test('a fix that names a setting links to its row in All settings', async () => {
+test('a fix that names a setting links to its row in Settings', async () => {
   const html = findings([{ ...finding, id: 'capture_stall', setting: 'capture' }]);
   assert.match(html, /href="\/settings\/picture\?setting=capture"[^>]*>Open (?:<!---->)?Capture method/);
   // A key the console doesn't describe gets no link; the guide link stays.

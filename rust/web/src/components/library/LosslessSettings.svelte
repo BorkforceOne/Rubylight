@@ -166,7 +166,7 @@
         <p class="hint" id="{uid}-auto-detect-hint">
           Lets Lossless Scaling trigger automatically instead of Rubylight pressing its hotkey (keeps its window open).
           Try On if scaling fails to activate. PC setting:
-          <a href="/settings/games#lossless-scaling" use:link>All settings › Games</a>.
+          <a href="/settings/games#lossless-scaling" use:link>Settings › Games</a>.
         </p>
       </Field>
     </div>
