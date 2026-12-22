@@ -144,6 +144,7 @@ struct Child {
     resume_on_bind: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
     only_second_window: AtomicBool,
     fail_first_window: Arc<AtomicBool>,
+    refuse_second_window: AtomicBool,
     input_target: Arc<InputTargetState>,
     file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
@@ -455,7 +456,9 @@ impl worker::Services for Child {
         };
         use host::provider::ProviderError;
 
-        if !self.multi_video.load(Ordering::SeqCst) {
+        if !self.multi_video.load(Ordering::SeqCst)
+            || (app_id == 44 && self.refuse_second_window.load(Ordering::SeqCst))
+        {
             return None;
         }
         struct RecordingEndpoint {
@@ -2015,6 +2018,38 @@ async fn multi_window_serve_prioritizes_input_and_clipboard_and_isolates_single_
     Ok(())
 }
 
+/// Ask for the current windows. Pictures of the last layout are skipped.
+fn subscribe(
+    live: &mut Connection,
+    revision: u64,
+) -> (nightjar_core::work_video::Video, Vec<SurfaceKey>) {
+    let (negotiation, request) =
+        nightjar_core::work_video::Pending::new(&mut live.windows, live.stamp, revision)
+            .unwrap()
+            .negotiate(
+                &live.windows,
+                live.channels.transport().binding().unwrap(),
+                false,
+            )
+            .unwrap();
+    live.channels.transport().send(&request).unwrap();
+    let reply = loop {
+        let record = live.channels.transport().receive().unwrap();
+        if record.starts_with(b"RWBN") {
+            break record;
+        }
+    };
+    let (video, _) = negotiation
+        .accept(
+            &mut live.windows,
+            live.channels.transport().binding().unwrap(),
+            &reply,
+        )
+        .unwrap();
+    let surfaces = &live.windows.snapshot().unwrap().surfaces;
+    (video, surfaces.iter().map(|surface| surface.key).collect())
+}
+
 /// Nightjar's side of one subscription to both synthetic windows.
 struct TwoWindows {
     live: Connection,
@@ -2031,27 +2066,8 @@ impl TwoWindows {
         let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
         live.channels
             .set_capabilities(work.client.workstation_status()?.capabilities);
-        let (negotiation, request) =
-            nightjar_core::work_video::Pending::new(&mut live.windows, live.stamp, 2)
-                .unwrap()
-                .negotiate(
-                    &live.windows,
-                    live.channels.transport().binding().unwrap(),
-                    false,
-                )
-                .unwrap();
-        live.channels.transport().send(&request).unwrap();
-        let reply = live.channels.transport().receive().unwrap();
-        let (video, _) = negotiation
-            .accept(
-                &mut live.windows,
-                live.channels.transport().binding().unwrap(),
-                &reply,
-            )
-            .unwrap();
-        let surfaces = &live.windows.snapshot().unwrap().surfaces;
-        assert_eq!(surfaces.len(), 2);
-        let keys = [surfaces[0].key, surfaces[1].key];
+        let (video, keys) = subscribe(&mut live, 2);
+        let keys = keys.try_into().expect("both windows are open");
         let mut windows = Self {
             live,
             video,
@@ -2099,6 +2115,24 @@ impl TwoWindows {
             }
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_does_not_open_leaves_the_others_running() -> Result<()> {
+    let work = Work::new().await?;
+    work.child.multi_video.store(true, Ordering::SeqCst);
+    let refuse = &work.child.refuse_second_window;
+    refuse.store(true, Ordering::SeqCst);
+    let ticket = work.attach(1, SessionAction::Start {});
+    let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+    let (_, keys) = subscribe(&mut live, 2);
+    assert_eq!(keys.len(), 1);
+
+    // The next layout tries again.
+    refuse.store(false, Ordering::SeqCst);
+    let (_, keys) = subscribe(&mut live, 3);
+    assert_eq!(keys.len(), 2);
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
