@@ -137,7 +137,7 @@ Add `pub const RUBYLIGHT_71_CONTROL_IDS: RangeInclusive<u16> = 0x5550..=0x555F;`
 | `0x5551` | `recovery_anchor::RECOVERY_ANCHOR_MESSAGE_TYPE` | W1/W4 recovery gate | Host → Client | Reliable | `{frame_index: u32, kind: u8}`: IDR, acknowledged-LTR anchor, intra-refresh wave start, intra-refresh wave close. Lets the client's recovery gate lift only on a proven anchor. |
 | `0x5552` | `display_disturbance::DISPLAY_DISTURBANCE_MESSAGE_TYPE` | W2 display immunity | Host → Client | Reliable | `{phase: u8 (disturbed, recovering, recovered, failed), cause: u8, hold_ms: u16}`: the PC's display changed under the stream; the client holds the last picture and shows a quiet notice instead of a black frame. |
 | `0x5553` | `pad_audio::PAD_AUDIO_MESSAGE_TYPE` | W3 DualSense pad audio | Host → Client | Unreliable | `{slot: u8, seq: u16, opus}`: four-channel 48 kHz Opus (speaker pair, haptic voice-coil pair) for one controller slot. Beside, not replacing, `0x5601` haptics and `0x5602` speaker PCM. |
-| `0x5554` | *(Free — Automatic mouse mode shipped via §9 `CursorShapeVersion` 3)* | — | — | — | Kept free. |
+| `0x5554` *(in code)* | `input_repeat::INPUT_REPEAT_MESSAGE_TYPE` | Numbered input | Bidirectional | Reliable to the host, unreliable to the client | Kind 1: one input event with its number, in place of `0x0206`. Kind 2: `{seq: u32}`, the highest direct-UDP input datagram the host applied. See [control messages](../control-messages.md#0x5554-numbered-input). |
 | `0x5555` | `copilot::COPILOT_MESSAGE_TYPE` | W3 co-pilot | Bidirectional | Reliable | Join, leave and state of a co-pilot: a second device's controller merged into an existing player slot. |
 | `0x5556` | `access::ACCESS_UPDATE_MESSAGE_TYPE` | W5 expiring access | Host → Client | Reliable | `{remaining_s: u32 (0 = permanent), grants: u32, warning: u8 (none, five_minutes, one_minute, ended)}`. |
 | `0x5557` | `glass_clock::GLASS_CLOCK_MESSAGE_TYPE` | W4 glass clock | Client → Host | Unreliable, 1 Hz | Client on-glass present samples (p50/p95 decode-to-glass, unshown count, estimate flag) so host statistics show the whole path. |
@@ -164,6 +164,7 @@ All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`
 | W1 SPAKE2 pairing | `PairingPakeVersion` *(in code)* | `1` | *(none)* | HTTPS routes in §10.5 |
 | W1 ChaCha20-Poly1305 / AEAD audio | `SessionCiphers` *(in code)* | mask: `1` AES-128-GCM (implied), `2` ChaCha20-Poly1305, `4` AEAD audio and microphone | `a=x-rl-cipher:<mask>` | ANNOUNCE `x-rl-cipher.choice:<one bit>`, `x-rl-audio.aead:1`. ChaCha key: HKDF-SHA256(ikm = `rikey`, salt = `rikeyid` big-endian, info = `"rubylight chacha20-poly1305 v1"`), 32 bytes |
 | W1 acked long-term references | `LtrAckVersion` *(in code)* | `1` | *(stock `0x0350`)* | Launch `rlLtrAck=1` |
+| Numbered input | `InputRepeatVersion` *(in code)* | `1` | `a=x-rl-control:0x5554` | Launch `rlInputRepeat=1` |
 | W1/W4 recovery anchors | `RecoveryAnchorVersion` | `1` | `a=x-rl-control:0x5551` | Launch `rlRecoveryAnchor=1` |
 | W2 display immunity notice | `DisplayNoticeVersion` | `1` | `a=x-rl-control:0x5552` | Launch `rlDisplayNotice=1` |
 | W2 physical display size (EDID DPI) | `DisplayPhysicalSizeVersion` | `1` | *(none)* | Launch `rlDisplayMm=<w>x<h>` (millimetres, each `50..=3000`; anything else is refused at launch) |
@@ -222,6 +223,7 @@ Added in lockstep to `client/protocol/policy/src/http/capabilities/types.rs` (`F
 | W1 | `ChaChaCipher` / `CHACHA_CIPHER` | `SessionCiphers & 2` |
 | W1 | `AeadAudio` / `AEAD_AUDIO` | `SessionCiphers & 4` |
 | W1 | `AckedLtr` / `ACKED_LTR` | `LtrAckVersion >= 1` |
+| Numbered input | `InputRepeat` / `INPUT_REPEAT` | `InputRepeatVersion >= 1` |
 | W1/W4 | `RecoveryAnchor` / `RECOVERY_ANCHOR` | `RecoveryAnchorVersion >= 1` |
 | W2 | `DisplayNotice` / `DISPLAY_NOTICE` | `DisplayNoticeVersion >= 1` |
 | W2 | `DisplayPhysicalSize` / `DISPLAY_PHYSICAL_SIZE` | `DisplayPhysicalSizeVersion >= 1` |
