@@ -14,7 +14,7 @@ const TEXT_ATTRIBUTES = new Set([
 ]);
 /** Properties of a component that never hold a text. */
 const PLAIN_PROPS = new Set([
-  'class', 'id', 'href', 'name', 'icon', 'tone', 'variant', 'size', 'type', 'value', 'key', 'style', 'src', 'for', 'role',
+  'class', 'id', 'href', 'icon', 'tone', 'variant', 'size', 'type', 'value', 'key', 'style', 'src', 'for', 'role',
   'target', 'rel', 'autocomplete', 'inputmode', 'pattern', 'method', 'action', 'form', 'slot', 'as', 'kind',
 ]);
 /** Elements that sit inside a sentence. */
@@ -547,6 +547,7 @@ export function transform(source, { file, runtime }) {
     const spoken = component ? !PLAIN_PROPS.has(name) : TEXT_ATTRIBUTES.has(name);
     const parts = Array.isArray(value) ? value : [value];
     if (!spoken) {
+      if (component && Array.isArray(value) && value.length === 1 && value[0].type === 'Text' && isText(value[0].data, file)) notes.push({ key: value[0].data, file, line: lineOf(attribute.start), why: `plain ${name}` });
       // An event handler or a value computed in place may still hold texts.
       if (name === 'class' || name === 'style' || name === 'id' || name === 'href' || name === 'src') return;
       for (const part of parts) if (part.type === 'ExpressionTag' && part.expression.type !== 'Literal') visit(part.expression, part, 'expression', edits);
