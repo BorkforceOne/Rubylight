@@ -109,6 +109,17 @@ async function fixture(t, options = {}) {
 
 async function nav(page, name) { await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }).click(); }
 async function cancel(page) { await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click(); }
+/** Address, theme and Sign out are behind the PC's button at the foot of the rail. */
+async function openPc(page) {
+  const button = page.locator('aside').getByRole('button', { name: /Theme and sign out$/ });
+  if (await button.getAttribute('aria-expanded') === 'false') await button.click();
+}
+async function signOut(page) {
+  await openPc(page);
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+}
+/** The categories beside the settings; the first is Essentials. */
+const category = (page, name) => page.getByRole('navigation', { name: 'Settings tabs' }).getByRole('link', { name });
 async function unloadProtected(page) {
   assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true);
 }
@@ -117,21 +128,24 @@ test('settings drafts survive category changes and canceled navigation', async t
   const { page } = await fixture(t);
   await page.goto(base + '/logs');
   await nav(page, 'Settings');
-  await page.locator('summary', { hasText: 'Advanced settings' }).click();
-  await page.locator('main').getByRole('link', { name: 'All settings', exact: true }).click();
-  // PC name also exists on Settings home, which can still be visible during the page transition.
-  await page.getByRole('heading', { name: 'All settings', level: 1 }).waitFor();
+  await category(page, 'This PC').click();
+  await page.waitForURL(base + '/settings/pc');
+  await page.getByRole('heading', { name: 'Updates', level: 3 }).waitFor();
   await page.getByLabel('PC name', { exact: true }).fill('Unsaved name');
-  await page.getByRole('link', { name: /^Network/ }).click();
+  await category(page, 'Network').click();
   await nav(page, 'Games');
   await cancel(page);
   assert.equal(new URL(page.url()).pathname, '/settings/network');
   await unloadProtected(page);
   await page.goBack();
   assert.equal(await page.getByLabel('PC name', { exact: true }).inputValue(), 'Unsaved name');
+  // Essentials shares the edits, so Back to it asks nothing.
+  await page.goBack();
+  await page.waitForURL(base + '/settings');
+  assert.equal(await page.getByLabel('PC name', { exact: true }).inputValue(), 'Unsaved name');
   await page.goBack();
   await cancel(page);
-  await page.waitForURL(base + '/settings/pc');
+  await page.waitForURL(base + '/settings');
   assert.equal(await page.getByLabel('PC name', { exact: true }).inputValue(), 'Unsaved name');
   await page.goBack();
   // An earlier native close can arrive after the next Back has reopened this element.
@@ -139,7 +153,7 @@ test('settings drafts survive category changes and canceled navigation', async t
   await prompt.dispatchEvent('close');
   assert.equal(await prompt.isVisible(), true, 'the previous close event leaves the next prompt open');
   await prompt.getByRole('button', { name: 'Leave', exact: true }).click();
-  await page.getByRole('heading', { name: 'Blanket host defaults', exact: true, level: 1 }).waitFor();
+  await page.getByRole('heading', { name: 'Logs', exact: true, level: 1 }).waitFor();
   await page.goForward();
   assert.equal(await page.getByLabel('PC name', { exact: true }).inputValue(), 'Fixture host');
 });
@@ -150,7 +164,7 @@ test('hardware metrics stay off until enabled and save the interval and selectio
   const consoleErrors = [];
   page.on('console', message => { if (['error', 'warning'].includes(message.type())) consoleErrors.push(message.text()); });
   await page.goto(base + '/settings/pc');
-  assert.equal(await page.title(), 'All settings · Rubylight');
+  assert.equal(await page.title(), 'Settings · Rubylight');
   const enabled = page.getByRole('switch', { name: /^Hardware metrics/ });
   const hardware = page.locator('summary', { hasText: 'Hardware metrics' });
   await hardware.waitFor();
@@ -242,18 +256,17 @@ test('an unavailable host retries automatically and recovers with a usable navig
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
   // The older address opens the tab under its own.
   await page.waitForURL(base + '/settings/pc');
-  await page.getByLabel('Fallback console language').waitFor();
-  await page.getByText('The main web console is English only.', { exact: false }).waitFor();
+  await page.getByLabel('Couch menu language').waitFor();
+  await page.getByText('This console is in English only.', { exact: false }).waitFor();
 });
 
 test('Install now needs confirmation and disabled update checks disable automatic installation', async t => {
   const { page, writes } = await fixture(t);
-  await page.goto(base + '/settings');
-  await page.locator('summary', { hasText: 'Wake & updates' }).click();
+  await page.goto(base + '/settings/pc#updates');
   await page.locator('summary', { hasText: 'Schedule and release notes' }).click();
   await page.getByText('Off — automatic update checks are disabled', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Install now', exact: true }).click();
-  await page.getByText(/Save your game progress before continuing/).waitFor();
+  await page.getByText(/so save your game first/).waitFor();
   await cancel(page);
   assert(!writes.includes('/api/updates/install_now'));
   await page.getByRole('button', { name: 'Install now', exact: true }).click();
@@ -276,23 +289,20 @@ test('the next update check says when it runs, and that a stream holds it back',
   };
   const scheduled = { checked_at: now - 600, update_check_interval: 86400, next_check_at: now + 85800, deferred: false };
   const normal = await fixture(t, { updates: scheduled });
-  await normal.page.goto(base + '/settings');
-  await normal.page.locator('summary', { hasText: 'Wake & updates' }).click();
+  await normal.page.goto(base + '/settings/pc#updates');
   await normal.page.locator('summary', { hasText: 'Schedule and release notes' }).click();
   await normal.page.getByText('Next check', { exact: true }).waitFor();
   assert.equal(await normal.page.getByText('After the stream').count(), 0);
   assert.equal(await normal.page.getByText('Shortly').count(), 0);
   await shot(normal.page, 'updates-panel-scheduled.png');
   const held = await fixture(t, { updates: { ...scheduled, checked_at: now - 90000, next_check_at: now - 3600, deferred: true } });
-  await held.page.goto(base + '/settings');
-  await held.page.locator('summary', { hasText: 'Wake & updates' }).click();
+  await held.page.goto(base + '/settings/pc#updates');
   await held.page.locator('summary', { hasText: 'Schedule and release notes' }).click();
   await held.page.getByText('After the stream', { exact: true }).waitFor();
   assert.equal(await held.page.getByText('Shortly').count(), 0);
   await shot(held.page, 'updates-panel-deferred.png');
   const overdue = await fixture(t, { updates: { ...scheduled, checked_at: now - 90000, next_check_at: now - 3600 } });
-  await overdue.page.goto(base + '/settings');
-  await overdue.page.locator('summary', { hasText: 'Wake & updates' }).click();
+  await overdue.page.goto(base + '/settings/pc#updates');
   await overdue.page.locator('summary', { hasText: 'Schedule and release notes' }).click();
   await overdue.page.getByText('Shortly', { exact: true }).waitFor();
 });
@@ -301,11 +311,11 @@ test('signing out respects unsaved settings and only logs out after confirmation
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings/pc');
   await page.getByLabel('PC name', { exact: true }).fill('Keep this draft');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
   await cancel(page);
   assert(!writes.includes('/api/auth/logout'));
   assert.equal(await page.getByLabel('PC name', { exact: true }).inputValue(), 'Keep this draft');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Leave', exact: true }).click();
   await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
   assert.equal(writes.filter(value => value === '/api/auth/logout').length, 1);
@@ -354,7 +364,7 @@ test('signing out never mounts the previous Devices page inside the sign-in scre
   await page.goto(base + '/devices');
   await page.getByRole('heading', { name: 'Devices', exact: true }).waitFor();
   await page.waitForLoadState('networkidle');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
   await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
   assert(signedOut);
   assert.deepEqual(unexpected, []);
@@ -372,7 +382,7 @@ test('a late pairing poll cannot refresh the session after Sign out', async t =>
   }, { times: 1 });
   await page.goto(base + '/devices');
   await pending;
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
   await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
   const late = page.waitForResponse(r => r.url().endsWith('/api/clients/pending') && r.status() === 401);
   release();
@@ -386,7 +396,7 @@ test('a failed sign out retains the draft and allows a retry', async t => {
   const { page } = await fixture(t, { logoutFailure: true });
   await page.goto(base + '/settings/pc');
   await page.getByLabel('PC name', { exact: true }).fill('Still editing');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
   await page.getByRole('dialog').getByRole('button', { name: 'Leave', exact: true }).click();
   await page.getByText(/Signing out failed: Host temporarily unavailable/).waitFor();
   assert.equal(await page.getByLabel('PC name', { exact: true }).inputValue(), 'Still editing');
@@ -443,7 +453,7 @@ test('the sidebar groups tools, names each theme choice and copies the host addr
   assert.deepEqual((await main.locator(':scope > .nav-group').getByRole('link').allInnerTexts()).map(text => text.trim()),
     ['Home', 'Games', 'Workstations', 'Devices', 'Settings', 'Help']);
   // A desktop window keeps the whole sidebar in view with Advanced open: the links are
-  // a calm 44-48 px apart and the footer (host, theme, sign out) is never pushed off.
+  // a calm 44-48 px apart and the PC's button is never pushed off. What it opens stays on screen too.
   await page.setViewportSize({ width: 1440, height: 900 });
   await main.locator('summary', { hasText: 'Advanced' }).click();
   await main.getByRole('link', { name: 'Webhooks', exact: true }).waitFor();
@@ -452,10 +462,13 @@ test('the sidebar groups tools, names each theme choice and copies the host addr
   assert(pitch.every(value => value >= 44 && value <= 48), `nav pitch ${pitch}`);
   for (const height of [900, 600]) {
     await page.setViewportSize({ width: 1440, height });
+    await openPc(page);
+    assert(await sidebar.locator('.pc-menu').evaluate(menu => menu.getBoundingClientRect().top >= 0));
     const signOut = await sidebar.getByRole('button', { name: 'Sign out', exact: true }).boundingBox();
     assert(signOut && signOut.y + signOut.height <= height, `Sign out ends at ${signOut?.y + signOut?.height}px in a ${height}px window`);
   }
   await page.setViewportSize({ width: 1280, height: 720 });
+  await openPc(page);
   await sidebar.getByText('Version 2.2.2', { exact: true }).waitFor();
   const dark = page.getByRole('group', { name: 'Theme', exact: true }).getByRole('button', { name: 'Dark theme', exact: true });
   assert.equal(await dark.getAttribute('title'), 'Theme: Dark');
@@ -473,7 +486,7 @@ test('the sidebar groups tools, names each theme choice and copies the host addr
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await nav(page, 'Settings');
-  await page.getByRole('heading', { name: 'Blanket host defaults', exact: true, level: 1 }).waitFor();
+  await page.getByLabel('PC name', { exact: true }).waitFor();
   await page.goto(base + '/tokens');
   await page.getByRole('heading', { name: 'API tokens', exact: true }).waitFor();
   const colours = await page.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor]);
@@ -484,7 +497,7 @@ test('the sidebar groups tools, names each theme choice and copies the host addr
 test('notice links stay in the sentence, disclosures share one chevron, header actions sit on the title line', async t => {
   const { page } = await fixture(t, { apps: [{ uuid: 'portal', name: 'Portal 2' }, { uuid: 'hades', name: 'Hades II' }] });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(base + '/devices');
+  await page.goto(base + '/devices?pair=qr');
   const summary = page.locator('summary', { hasText: 'Other ways to pair' });
   await summary.waitFor();
   assert.deepEqual(await summary.evaluate(element => [getComputedStyle(element).listStyleType, getComputedStyle(element, '::after').content]), ['none', '""']);
@@ -508,7 +521,7 @@ test('notice links stay in the sentence, disclosures share one chevron, header a
     await page.goto(base + '/library/portal');
     await page.getByRole('button', { name: 'Move later' }).waitFor();
   };
-  for (const [width, route] of [[1440, '/settings'], [1440, '/library']]) {
+  for (const [width, route] of [[1440, '/troubleshoot'], [1440, '/library']]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(base + route);
     const header = page.locator('.page-header');
@@ -517,11 +530,12 @@ test('notice links stay in the sentence, disclosures share one chevron, header a
   }
   // A phone puts them under the subtitle, or under the title when there is none.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(base + '/settings');
+  await page.goto(base + '/troubleshoot');
+  await page.locator('.page-header .actions').waitFor();
   const [subtitle, actions] = await Promise.all([page.locator('.page-header .subtitle').boundingBox(), page.locator('.page-header .actions').boundingBox()]);
   assert(actions.y >= subtitle.y + subtitle.height);
   await editor();
-  const [title, editorActions] = await Promise.all([page.locator('.studio h1').boundingBox(), page.locator('.studio .actions').boundingBox()]);
+  const [title, editorActions] = await Promise.all([page.locator('main header h1').boundingBox(), page.locator('main header .actions').boundingBox()]);
   assert(editorActions.y >= title.y + title.height, 'actions under the title on a phone');
   // Home has none: launchers add their games by themselves.
   await page.goto(base + '/');
@@ -619,7 +633,7 @@ test('on a phone a long game title in the editor keeps whole words above its act
     });
     assert.ok(fit.width > 300, `${app.name}: title ${fit.width}px wide`);
     assert.ok(fit.lines < fit.words, `${app.name}: ${fit.lines} lines for ${fit.words} words`);
-    const [box, actions] = await Promise.all([title.boundingBox(), page.locator('.studio .actions').boundingBox()]);
+    const [box, actions] = await Promise.all([title.boundingBox(), page.locator('main header .actions').boundingBox()]);
     assert.ok(actions.y >= box.y + box.height, `${app.name}: actions under the title`);
   }
 });
@@ -642,15 +656,20 @@ test('the first panel sits the same distance below the page header on every page
   assert.equal(await gap('/troubleshoot', 'Troubleshoot'), devices);
 });
 
-test('on a phone, webhook rows line up with their panel title and the header name stays whole', async t => {
+test('on a phone, the webhooks heading lines up with its surface, rows sit one inset inside it and the header name stays whole', async t => {
   const { page } = await fixture(t, { hooks: [{ url: 'https://home.example/hooks/rubylight', events: ['app.started'], last: null }] });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + '/webhooks');
   const row = page.locator('li', { hasText: 'home.example' });
   await row.waitFor();
-  const title = await page.getByRole('heading', { name: 'Webhooks', level: 2 }).evaluate(node => node.getBoundingClientRect().left);
+  const heading = page.getByRole('heading', { name: 'Webhooks', level: 2 });
+  const [title, surface, inset] = await heading.evaluate(node => {
+    const list = node.closest('section').querySelector('ul').getBoundingClientRect();
+    return [node.getBoundingClientRect().left, list.left, parseFloat(getComputedStyle(node).getPropertyValue('--inset'))];
+  });
+  assert.ok(Math.abs(title - surface) < 1, `title at ${title}, surface at ${surface}`);
   const content = await row.evaluate(node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft));
-  assert.ok(Math.abs(content - title) < 1, `row content at ${content}, title at ${title}`);
+  assert.ok(Math.abs(content - surface - inset) < 1, `row content at ${content}, surface at ${surface}`);
   const name = await page.locator('code', { hasText: 'X-Rubylight-Signature' }).evaluate(node =>
     [node.getClientRects().length, getComputedStyle(node).whiteSpace]);
   assert.deepEqual(name, [1, 'nowrap']);
@@ -714,15 +733,16 @@ test('Workstations follows host availability without offering to start sessions'
   const warning = page.getByRole('heading', { name: 'Set up Workstation Mode', exact: true });
   await warning.waitFor();
   await page.locator('summary', { hasText: 'Background games' }).click();
-  await page.getByText(/select Co-op helper and save/).waitFor();
+  await page.getByText(/choose Co-op helper and save/).waitFor();
   const helper = page.getByRole('link', { name: 'Background game mode' });
   assert.match(await helper.getAttribute('href'), /setting=background_mode$/);
   assert.equal(await page.getByRole('main').getByRole('link', { name: 'Pair a device' }).getAttribute('href'), '/devices?pair=qr');
   assert.equal(await page.getByRole('button', { name: /^Start/ }).count(), 0);
   status.enabled = true;
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await page.getByText(/Workstation mode requires an isolated Windows session/).waitFor();
-  assert.equal(await warning.count(), 0);
+  await warning.waitFor({ state: 'detached' });
+  // Turning it on makes no background game play yet.
+  await page.getByText(/choose Co-op helper and save/).waitFor();
   assert.equal(await page.getByRole('button', { name: /^Start/ }).count(), 0);
 });
 
@@ -779,12 +799,12 @@ test('Home keeps ordinary streaming separate from Work setup and protects edits 
     { id: 'windows', title: 'Windows edition', detail: 'Windows 11 Pro', state: 'pass' },
     { id: 'audio', title: 'Audio isolation', detail: 'Dedicated output not verified.', state: 'blocked' },
   ], access: { revision: 3, profile: 'balanced', devices: [device], activity: [] } };
-  let reads = 0;
+  let reads = 0, firstRead = 0;
   const requests = [];
   const { page, writes } = await fixture(t, { ...gameHost, page: { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' },
     api: (method, path, request) => {
       if (path !== '/api/workstations') return null;
-      if (method === 'GET') { reads++; return { json: status }; }
+      if (method === 'GET') { if (!reads++) firstRead = Date.now(); return { json: status }; }
       const payload = request.postDataJSON();
       requests.push(payload);
       if (payload.op === 'grant') device.grant = payload.grant;
@@ -801,8 +821,7 @@ test('Home keeps ordinary streaming separate from Work setup and protects edits 
   await work.press('Enter');
   await main.getByRole('heading', { name: 'Set up Workstation Mode' }).waitFor();
   await main.getByRole('heading', { name: 'Device access' }).waitFor();
-  const setupBtn = main.getByRole('button', { name: 'Configure setup' });
-  const button = await setupBtn.boundingBox();
+  const button = await main.getByRole('button', { name: 'Set up', exact: true }).boundingBox();
   assert(button && button.y + button.height < 844, 'setup begins in the first phone viewport');
   const edit = main.getByRole('button', { name: 'Edit access for Work tablet' });
   const checks = main.locator('summary', { hasText: 'PC checks' });
@@ -827,7 +846,7 @@ test('Home keeps ordinary streaming separate from Work setup and protects edits 
   await cancel(page);
   assert.deepEqual(writes, []);
   await allow.press('Space');
-  const home = main.getByRole('link', { name: 'Go to Home' });
+  const home = page.getByRole('navigation', { name: 'Tabs' }).getByRole('link', { name: 'Home', exact: true });
   await home.click();
   await dialog.getByText('Discard unsaved workstation changes?').waitFor();
   await cancel(page);
@@ -852,7 +871,8 @@ test('Home keeps ordinary streaming separate from Work setup and protects edits 
   assert.deepEqual(requests[2], { op: 'revoke_all', expected_revision: 5 });
   await home.click();
   await main.getByRole('heading', { name: 'Ready to play' }).waitFor();
-  assert.equal(reads, 1);
+  // The page asks again every 3 s at most; no save adds a request of its own.
+  assert(reads <= 1 + Math.floor((Date.now() - firstRead) / 3000), `${reads} reads`);
   assert.deepEqual(writes, Array(3).fill('/api/workstations'));
 });
 
@@ -955,17 +975,19 @@ test('Home shows optional wake setup alongside playable games and confirms adapt
   } });
   await page.goto(base + '/');
   const main = page.getByRole('main');
-  await main.getByRole('heading', { name: 'Ready while awake' }).waitFor();
+  await main.getByRole('heading', { name: 'Ready to play' }).waitFor();
+  await main.getByRole('heading', { name: 'Needs attention' }).waitFor();
   await main.getByText(/Open Nightjar or Moonlight on your device/).waitFor();
-  const wake = main.getByRole('button', { name: 'Turn on wake' });
+  const checks = main.getByRole('region', { name: 'Streaming checks' });
+  const wake = checks.getByRole('button', { name: /^Turn on/ });
   await wake.click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText(/network adapter will restart.*Test adapter can wake/).waitFor();
   await page.keyboard.press('Escape');
   assert.deepEqual(writes, []);
   await wake.press('Enter');
-  await dialog.getByRole('button', { name: 'Turn on wake' }).click();
-  await main.getByRole('heading', { name: 'Ready to play' }).waitFor();
+  await dialog.getByRole('button', { name: /^Turn on/ }).click();
+  await checks.waitFor({ state: 'detached' });
   assert.deepEqual(writes, [{ changes, fast_startup_off: false }]);
 });
 
@@ -999,7 +1021,7 @@ test('Workstations keeps disabled pairings read-only and the device route reacha
   });
   await page.goto(base + '/workstations');
   const main = page.getByRole('main');
-  await main.getByText(/Enable a trusted device in Devices/).waitFor();
+  await main.getByText(/All paired devices are switched off/).waitFor();
   assert.equal(await main.getByRole('button', { name: /^Edit access/ }).count(), 0);
   assert.equal(await main.getByRole('button', { name: /^Revoke/ }).count(), 0);
   await main.locator('summary', { hasText: 'PC checks' }).press('Enter');
@@ -1052,10 +1074,7 @@ test('the stream card shows present to sent across the metrics, also on a phone'
   const chart = page.getByRole('img', { name: /Bitrate over the last/ });
   await page.getByRole('button', { name: 'Resume game' }).waitFor();
   await showDetails.waitFor();
-  const actions = page.getByRole('button', { name: 'Session actions' });
-  await actions.click();
-  await page.getByRole('button', { name: 'Quit game' }).waitFor();
-  await actions.click();
+  await page.getByRole('group', { name: 'Session actions' }).getByRole('button', { name: 'Quit game' }).waitFor();
   assert.equal(await chart.count(), 0);
   await showDetails.click();
   await chart.waitFor();
@@ -1064,10 +1083,9 @@ test('the stream card shows present to sent across the metrics, also on a phone'
   assert.equal(await showDetails.getAttribute('aria-expanded'), 'true');
   assert.equal(await showDetails.getAttribute('aria-controls'), await details.getAttribute('id'));
   await page.setViewportSize({ width: 360, height: 800 });
-  const format = page.getByRole('list', { name: 'Stream format' });
-  await format.getByText('Packed 4:4:4 10-bit', { exact: true }).waitFor();
-  assert(await format.evaluate(list => Array.from(list.children).every(item =>
-    item.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1)));
+  const format = page.getByRole('region', { name: 'Live stream' }).locator('.format');
+  assert.match(await format.innerText(), /Packed 4:4:4 10-bit/);
+  assert(await format.evaluate(line => line.scrollWidth <= line.clientWidth && line.getBoundingClientRect().right <= innerWidth));
   await page.setViewportSize({ width: 1440, height: 900 });
   streams.unshift({ ...stream, uuid: 'second', device_name: 'Tablet', state: 'STOPPING', chroma: '420', bit_depth: 8, hdr: false });
   await page.reload();
@@ -1288,7 +1306,7 @@ test('the Devices PIN link guides a late request, rejection, retry and actual co
   clients.push({ uuid: 'confirmed', name: 'Desk phone', enabled: true, connected: false, perm: 0x03000000 });
   await main.getByRole('button', { name: 'Check again' }).tap();
   await main.getByText('Desk phone is paired.', { exact: true }).waitFor();
-  await main.getByText('This device can’t start games. To let it, choose Play games in its settings below.').waitFor();
+  await main.getByText('This device can’t start games. To let it, open its access below and choose Play games.').waitFor();
   assert.deepEqual(submissions.map(body => body.access), ['view', 'view', 'view']);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   clients.pop();
@@ -1685,7 +1703,7 @@ test('console journeys reflow across themes and screen sizes with usable buttons
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     for (const viewport of [{ width: 1440, height: 900 }, { width: 834, height: 1112 }, { width: 390, height: 844 }, { width: 720, height: 450 }]) {
       await page.setViewportSize(viewport);
-      for (const [route, heading] of [['/', 'Home'], ['/devices', 'Devices'], ['/settings/picture', 'All settings'], ['/settings/advanced', 'All settings'], ['/settings', 'Blanket host defaults'], ['/library/new', 'New app'], ['/help', 'Help'], ['/troubleshoot', 'Troubleshoot']]) {
+      for (const [route, heading] of [['/', 'Home'], ['/devices', 'Devices'], ['/devices?pair=qr', 'Devices'], ['/settings/picture', 'Settings'], ['/settings/advanced', 'Settings'], ['/settings', 'Settings'], ['/library/new', 'New app'], ['/help', 'Help'], ['/troubleshoot', 'Troubleshoot']]) {
         await page.goto(base + route);
         await page.getByRole('heading', { name: heading, exact: true, level: 1 }).waitFor();
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), colorScheme + ' ' + viewport.width + ' ' + route);
@@ -1695,7 +1713,7 @@ test('console journeys reflow across themes and screen sizes with usable buttons
         }).map(button => button.textContent.trim()));
         assert.deepEqual(small, [], 'Buttons need 44px targets on ' + route);
         if (process.env.BUTTERPOLLO_TEST_ARTIFACTS && viewport.width !== 720) {
-          await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, (route.replaceAll('/', '-') || 'home') + '-' + colorScheme + '-' + viewport.width + '.png'), fullPage: true });
+          await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, (route.replaceAll(/[/?]/g, '-') || 'home') + '-' + colorScheme + '-' + viewport.width + '.png'), fullPage: true });
         }
       }
     }
@@ -1879,42 +1897,45 @@ test('the game preset and permission details point separately to Work access', a
   assert.deepEqual(writes, []);
 });
 
-test('the command bar and canvas stay in place, and the compact menu can return to the current page', async t => {
+test('the rail and canvas stay in place, and the compact menu can return to the current page', async t => {
   const { page } = await fixture(t, { page: { reducedMotion: 'reduce' } });
   await page.goto(base + '/');
   const shell = () => page.evaluate(() => {
-    const bar = document.querySelector('.bar').getBoundingClientRect();
+    const rail = document.querySelector('aside').getBoundingClientRect();
     const canvas = getComputedStyle(document.documentElement);
-    const bg = canvas.getPropertyValue('--home-bg').trim();
-    return [bar.x, bar.width, canvas.backgroundColor, getComputedStyle(document.body).backgroundColor, bg, canvas.getPropertyValue('--bg').trim()];
+    return [rail.x, rail.width, canvas.backgroundColor, getComputedStyle(document.body).backgroundColor];
   });
   for (const theme of ['Dark', 'Light']) {
+    await openPc(page);
     await page.getByRole('button', { name: theme + ' theme' }).click();
+    await page.keyboard.press('Escape');
+    assert(await focused(page.locator('.pc-button')), 'Escape gives focus back to the PC button');
     await page.waitForFunction(() => {
       const { backgroundColor } = getComputedStyle(document.documentElement);
-      const hex = getComputedStyle(document.documentElement).getPropertyValue('--home-bg').trim();
+      const hex = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
       const rgb = hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ');
       return backgroundColor === 'rgb(' + rgb + ')';
     });
     const home = await shell();
     assert.equal(home[2], home[3]);
-    assert.equal(home[4], home[5]);
     for (const name of ['Settings', 'Logs', 'Home']) {
       if (name === 'Logs') await page.locator('#main-navigation summary').click();
       await nav(page, name);
-      await page.getByRole('heading', { level: 1, name: name === 'Settings' ? 'Blanket host defaults' : name, exact: true }).waitFor();
+      await page.getByRole('heading', { level: 1, name, exact: true }).waitFor();
       assert.deepEqual(await shell(), home);
       if (name === 'Home') await page.locator('#main-navigation details[open] > summary').click();
     }
   }
   await page.setViewportSize({ width: 640, height: 360 });
   const menu = page.getByRole('button', { name: 'Menu' });
-  await page.locator('aside .find').waitFor();
+  await page.locator('.topbar .find').waitFor();
   await menu.focus();
   await page.keyboard.press('Enter');
   await page.locator('#main-navigation').waitFor();
+  // The sheet takes focus, so the next Tab reaches its first link: the page shown.
+  assert(await focused(page.locator('aside')));
   await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-current')), 'page');
+  assert.equal(await page.evaluate(() => document.activeElement.closest('aside') && document.activeElement.getAttribute('aria-current')), 'page');
   await page.keyboard.press('Enter');
   assert.equal(await menu.getAttribute('aria-expanded'), 'false');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'main-content');
@@ -1923,16 +1944,16 @@ test('the command bar and canvas stay in place, and the compact menu can return 
   await consoleProof(page, 'shell-menu-light-640');
   assert((await menu.boundingBox()).y >= 0);
   await page.setViewportSize({ width: 980, height: 650 });
-  await page.locator('.bar > .find').waitFor();
-  await page.setViewportSize({ width: 320, height: 568 });
   await page.locator('aside .find').waitFor();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('.topbar .find').waitFor();
   await page.waitForFunction(() => document.querySelector('.menu').getAttribute('aria-expanded') === 'false');
   await menu.click();
   await consoleProof(page, 'shell-menu-light-320');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
-test('common settings review links to an edit, protects the draft on failure and asks before restart', async t => {
+test('Essentials reviews edits in place, protects the draft on failure and asks before restart', async t => {
   const config = { sunshine_name: 'Living room', stream_audio: true };
   const bodies = [];
   const { page, writes } = await fixture(t, {
@@ -1950,35 +1971,35 @@ test('common settings review links to an edit, protects the draft on failure and
   await page.goto(base + '/settings');
   const name = page.getByLabel('PC name', { exact: true });
   await name.fill('Studio');
-  await page.getByRole('link', { name: 'Jump to Audio' }).tap();
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'sound');
   await page.getByRole('switch', { name: 'Stream audio', exact: true }).tap();
   const review = page.getByRole('button', { name: 'Review changes', exact: true });
   await page.getByText('2 unsaved changes', { exact: true }).waitFor();
   await review.tap();
+  // The review lists only what changed, with the saved value, and each row can be corrected there.
   const dialog = page.getByRole('dialog');
-  const rename = dialog.getByRole('button', { name: /PC name/ });
-  assert.match(await rename.textContent(), /Living room.*Studio.*Applies after a restart/);
-  assert.match(await dialog.getByRole('button', { name: /Stream audio/ }).textContent(), /On.*Off/);
+  await page.getByRole('heading', { name: 'Review changes', level: 2 }).waitFor();
+  assert(await page.evaluate(() => document.activeElement.classList.contains('content')), 'focus moves to the list');
+  assert.deepEqual(await page.locator('main [data-setting]').evaluateAll(rows => rows.map(row => row.dataset.setting)), ['sunshine_name', 'stream_audio']);
+  const row = key => page.locator(`[data-setting=${key}]`);
+  assert.match(await row('sunshine_name').innerText(), /Applies after a restart[\s\S]*Saved Living room/);
+  assert.match(await row('stream_audio').innerText(), /Saved On/);
   await consoleProof(page, 'shell-review-dark-390');
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
-  assert.equal(await review.evaluate(el => el === document.activeElement), true);
-  await review.click();
-  await rename.click();
-  assert.equal(await name.evaluate(el => el === document.activeElement), true);
-  await page.getByRole('button', { name: 'Undo PC name' }).tap();
+  await page.getByRole('button', { name: 'Undo PC name' }).press('Enter');
   assert.equal(await name.inputValue(), 'Living room');
   await name.fill('Office');
-  await page.locator('summary', { hasText: 'Advanced settings' }).tap();
-  await page.getByRole('link', { name: 'All settings', exact: true }).tap();
+  await page.getByRole('button', { name: 'Close', exact: true }).tap();
+  // A category shares the edits; leaving Settings asks.
+  await page.getByRole('combobox', { name: 'Settings tab' }).selectOption({ label: 'This PC (1 unsaved)' });
+  await page.waitForURL(base + '/settings/pc');
+  assert.equal(await name.inputValue(), 'Office');
+  await page.getByRole('navigation', { name: 'Tabs' }).getByRole('link', { name: 'Home', exact: true }).tap();
   await cancel(page);
   assert.equal(await name.inputValue(), 'Office');
   assert.deepEqual(writes, []);
-  await review.tap();
-  await dialog.getByRole('button', { name: 'Save changes', exact: true }).tap();
+  await page.getByRole('button', { name: 'Save changes', exact: true }).tap();
   await page.getByText(/Saving settings failed.*The PC is busy.*Your edits are still here/).waitFor();
   assert.equal(await name.inputValue(), 'Office');
+  assert.equal(await page.getByRole('dialog').isVisible(), false);
   await consoleProof(page, 'shell-retry-dark-390');
   await page.getByRole('button', { name: 'Retry save' }).tap();
   await page.getByRole('button', { name: 'Restart now', exact: true }).tap();
@@ -1989,7 +2010,7 @@ test('common settings review links to an edit, protects the draft on failure and
   assert.equal(await page.getByRole('button', { name: 'Restart now' }).isVisible(), true);
 });
 
-test('common settings at keyboard zoom keep search, shortcuts, review and discard reachable', async t => {
+test('Essentials at keyboard zoom keeps search, review and discard reachable, and search results are edited in place', async t => {
   const { page, writes } = await fixture(t, { page: { reducedMotion: 'reduce' } });
   await page.goto(base + '/settings');
   const name = page.getByLabel('PC name', { exact: true });
@@ -1998,26 +2019,124 @@ test('common settings at keyboard zoom keep search, shortcuts, review and discar
   const review = page.getByRole('button', { name: 'Review changes', exact: true });
   await review.waitFor();
   await consoleProof(page, 'shell-settings-zoom-200');
-  const width = await page.getByRole('searchbox', { name: 'Search all settings' }).boundingBox();
+  const search = page.getByRole('searchbox', { name: 'Search settings' });
+  const width = await search.boundingBox();
   assert(width.width >= 300, 'the search remains usable at 200% zoom');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await review.focus();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog');
-  await dialog.getByText('A new name', { exact: false }).first().waitFor();
-  assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
-  await page.keyboard.press('Escape');
+  await page.getByRole('heading', { name: 'Review changes', level: 2 }).waitFor();
+  assert.equal(await name.inputValue(), 'A new name');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+  await name.waitFor();
   await page.getByRole('button', { name: 'Discard' }).click();
-  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
   assert.equal(await name.inputValue(), 'Fixture host');
-  const search = page.getByRole('searchbox', { name: 'Search all settings' });
-  await search.fill('sunshine_name');
-  await page.keyboard.press('ArrowDown');
-  assert.equal(await page.evaluate(() => document.activeElement.closest('a')?.getAttribute('href')), '/settings/pc?setting=sunshine_name');
-  await page.keyboard.press('Enter');
-  await page.getByRole('heading', { name: 'All settings' }).waitFor();
-  await page.waitForFunction(() => document.activeElement.closest('[data-setting]')?.dataset.setting === 'sunshine_name');
+  // A result is the setting itself, a Tab away from the search and ready to edit.
+  await search.fill('max_bitrate');
+  await page.getByRole('heading', { name: 'Search results', level: 2 }).waitFor();
+  let reached = '';
+  for (let i = 0; i < 12 && reached !== 'max_bitrate'; i++) {
+    await page.keyboard.press('Tab');
+    reached = await page.evaluate(() => document.activeElement.closest('[data-setting]')?.dataset.setting ?? '');
+  }
+  assert.equal(reached, 'max_bitrate');
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  await name.waitFor();
+  assert(await focused(search), 'emptying the search keeps it focused');
   assert.deepEqual(writes, []);
+});
+
+test('Undo and Reset to default never share a touch target when a setting is reviewed on a phone', async t => {
+  const { page } = await fixture(t, { page: { hasTouch: true, viewport: { width: 390, height: 844 } } });
+  await page.goto(base + '/settings');
+  await page.getByLabel('PC name', { exact: true }).fill('Studio');
+  await page.getByRole('button', { name: 'Review changes' }).tap();
+  const buttons = page.locator('[data-setting=sunshine_name] .meta button');
+  await buttons.first().waitFor();
+  assert.equal(await buttons.count(), 2);
+  const covered = await buttons.evaluateAll(nodes => nodes.filter(node => {
+    const box = node.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].some(y => !node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height * y)));
+  }).map(node => node.textContent.trim()));
+  assert.deepEqual(covered, []);
+});
+
+test('closing the review gives focus back to Review changes', async t => {
+  const { page } = await fixture(t);
+  await page.goto(base + '/settings');
+  await page.getByLabel('PC name', { exact: true }).fill('Studio');
+  const review = page.getByRole('button', { name: 'Review changes' });
+  await review.press('Enter');
+  await page.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+  await page.getByLabel('PC name', { exact: true }).waitFor();
+  assert(await focused(review), 'focus is on ' + await page.evaluate(() => document.activeElement.outerHTML.slice(0, 60)));
+});
+
+test('a button that disappears when it is pressed leaves the focus on the page', async t => {
+  const device = { id: 'a'.repeat(64), name: 'Tablet', enabled: true, grant: { ...workstationGrant, view: true, require_approval: true } };
+  const work = { enabled: false, checks: [], background_mode: 'workstation', access: { revision: 1, profile: 'balanced', devices: [device], activity: [] } };
+  const { page } = await fixture(t, { apps: [{ uuid: 'one', name: 'One' }, { uuid: 'two', name: 'Two' }], api: (method, path, request) => {
+    if (path === '/api/library/discovery') return { json: { status: true, sources: [{ source: 'steam', name: 'Steam', state: 'available', errors: [] }],
+      games: ['1', '2'].map(id => ({ source: 'steam', id, uuid: 'game-' + id, name: 'Game ' + id, install_dir: '', has_cover: false, already_added: false, unavailable_reason: null })) } };
+    if (path === '/api/library/import') return { json: { status: true, results: request.postDataJSON().games.map(game => ({ ...game, result: 'added', error: null })) } };
+    if (path !== '/api/workstations') return null;
+    if (method === 'GET') return { json: work };
+    const body = request.postDataJSON();
+    if (body.op === 'grant') device.grant = body.grant;
+    if (body.op === 'profile') work.access.profile = body.profile;
+    work.access.revision++;
+    return { json: work.access };
+  } });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const lost = [];
+  const press = async (where, target) => {
+    await target.press('Enter');
+    await target.waitFor({ state: 'detached' });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    if (await page.evaluate(() => document.activeElement === document.body)) lost.push(where);
+  };
+  await page.goto(base + '/library/import');
+  const game = page.getByRole('checkbox', { name: 'Add Game 1 from Steam' });
+  await game.press('Space');
+  await press('Add games: Clear', button('Clear'));
+  await game.press('Space');
+  await press('Add games: Add selected games', button('Add selected games'));
+  await page.goto(base + '/library');
+  await press('Games: Select', button('Select'));
+  await press('Games: Done', button('Done'));
+  await page.getByRole('searchbox', { name: 'Search games by name' }).fill('One');
+  await press('Games: Clear filters', button('Clear filters'));
+  await page.goto(base + '/settings');
+  const name = page.getByLabel('PC name', { exact: true });
+  await name.fill('Studio');
+  await press('Settings: Undo', button('Undo PC name'));
+  await name.fill('Studio');
+  await press('Settings: Save changes', button('Save changes'));
+  await press('Settings: Dismiss', button('Dismiss'));
+  await page.goto(base + '/workstations');
+  await button('Edit access for Tablet').press('Enter');
+  await page.getByRole('switch', { name: /^Control workstation/ }).press('Space');
+  await press('Workstations: Save access', button('Save access'));
+  await page.locator('summary', { hasText: 'Resource preference' }).press('Enter');
+  await page.getByRole('radio', { name: /^Protect local gaming/ }).press('Space');
+  await press('Workstations: Save preference', button('Save preference'));
+  assert.deepEqual(lost, []);
+});
+
+test('the PC menu is the next Tab stop after its button, and Escape returns there', async t => {
+  const { page } = await fixture(t);
+  await page.goto(base + '/devices');
+  await page.getByRole('button', { name: 'Settings Test device' }).waitFor();
+  const button = page.locator('.pc-button');
+  await button.press('Enter');
+  await page.keyboard.press('Tab');
+  assert(await page.evaluate(() => !!document.activeElement.closest('.pc-menu')), 'Tab reaches what the button opened');
+  await page.keyboard.press('Escape');
+  assert(await focused(button));
+  assert.equal(await button.getAttribute('aria-expanded'), 'false');
 });
 
 test('keyboard navigation keeps edited controls clear of the mobile header and save bar', async t => {
@@ -2036,7 +2155,7 @@ test('keyboard navigation keeps edited controls clear of the mobile header and s
       return {
         inSaveBar: !!target.closest('.save-bar'),
         label: target.getAttribute('aria-label') || target.innerText || target.id,
-        visible: rect.top >= document.querySelector('aside').getBoundingClientRect().bottom - 1
+        visible: rect.top >= document.querySelector('.topbar').getBoundingClientRect().bottom - 1
           && rect.bottom <= document.querySelector('.save-bar').getBoundingClientRect().top + 1,
       };
     });
@@ -2073,7 +2192,7 @@ test('one-time PIN masks the passphrase, sends one request, recovers from refusa
     if (attempts === 1) await held;
     return route.fallback();
   });
-  await page.goto(base + '/devices');
+  await page.goto(base + '/devices?pair=qr');
   await page.getByText('Other ways to pair', { exact: true }).tap();
   const passphrase = page.getByLabel('Passphrase', { exact: true });
   const create = page.getByRole('button', { name: 'Create PIN', exact: true });
@@ -2143,7 +2262,7 @@ test('one-time PIN uses selected access, hides replaced codes after edits, and e
     },
   });
   await page.clock.install();
-  await page.goto(base + '/devices');
+  await page.goto(base + '/devices?pair=qr');
   await page.locator('summary', { hasText: 'Pairing access' }).click();
   await page.getByRole('radio', { name: /^Watch only/ }).check();
   await page.getByText('Other ways to pair', { exact: true }).click();
@@ -2195,8 +2314,9 @@ test('Games filters by source and title and resets only game overrides through t
   await page.getByRole('button', { name: 'Clear filters' }).click();
   assert.equal(await list.getByRole('listitem').count(), 3);
   assert.equal(await search.inputValue(), '');
-  await list.getByRole('link', { name: /Uses blanket host defaults.*Horizon II/ }).waitFor();
-  await list.getByRole('link', { name: /2 custom overrides.*Horizon/ }).click();
+  // Only a game with settings of its own says so.
+  assert.equal(await list.getByRole('link', { name: /Edit stream overrides/ }).count(), 1);
+  await list.getByRole('link', { name: /^2 .*Edit stream overrides for Horizon$/ }).click();
   const panel = page.locator('#game-overrides');
   await panel.locator('summary').first().waitFor();
   assert(await focused(panel.locator('summary').first()));
@@ -2212,7 +2332,7 @@ test('Games filters by source and title and resets only game overrides through t
   await bitrate.waitFor();
   assert(await focused(bitrate));
   await panel.getByRole('button', { name: 'Reset game overrides' }).click();
-  await panel.getByText('Uses blanket host defaults', { exact: true }).waitFor();
+  await panel.getByText('Uses the default settings', { exact: true }).waitFor();
   assert(await focused(panel.locator('summary').first()));
   await page.waitForFunction(() => document.querySelector('footer.bar button[type="submit"]')?.disabled === false);
   assert.deepEqual(writes, []);
@@ -2231,8 +2351,8 @@ test('console motion is brief, turns off immediately, and Work stays opaque on n
   await page.goto(base + '/workstations');
   await page.getByRole('heading', { name: 'Set up Workstation Mode' }).waitFor();
   const current = page.locator('nav a[aria-current=page]');
-  const timings = () => current.evaluate(link => getComputedStyle(link, '::before').transitionDuration.split(',').map(parseFloat));
-  assert((await timings()).every(seconds => seconds >= 0.15 && seconds <= 0.22));
+  const timings = () => current.evaluate(link => getComputedStyle(link).transitionDuration.split(',').map(parseFloat));
+  assert((await timings()).every(seconds => seconds >= 0.1 && seconds <= 0.22), 'hover answers at once: ' + await timings());
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert((await timings()).every(seconds => seconds === 0));
   await page.setViewportSize({ width: 390, height: 844 });

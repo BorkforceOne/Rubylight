@@ -1,15 +1,16 @@
-// A fake host for the play and guest pages' screenshots (scripts/screenshots.cjs, SHOT_STREAM).
+// A fake host for the play and guest pages: their screenshots (scripts/screenshots.cjs, SHOT_STREAM) and
+// their browser tests (Players.browser.cjs).
 // `install` runs in the page before its scripts: it replaces WebSocket and RTCPeerConnection with
 // ones that answer as a host would, so each screen shows without a host, a stream or a network.
-// The picture is a canvas drawn in the page. Nothing here ships: only the screenshot script loads it.
+// The picture is a canvas drawn in the page. Nothing here ships: only those two load it.
 //
 // SHOT_STREAM for /play/: pair (the PIN waits), pair-failed, library, error, stream.
 // For /guest/#<token>: name, waiting, expired, stream.
 //
 // Both pages stop where a person acts, so a shot past that point needs the act:
-//   /play/   library and stream both open on the games. SHOT_KEYS=Enter,Enter plays the game in focus
-//            (the first press puts the keyboard on its tile, the second starts it); only then does
-//            `stream` show the picture. SHOT_SETTLE=3000 lets the stats capsule take its second look.
+//   /play/   library and stream both open on the games. SHOT_KEYS=Enter plays the game in focus; only
+//            then does `stream` show the picture. SHOT_SETTLE=3000 lets the stats capsule take its
+//            second look.
 //            For the dock, start a game by its tile instead, SHOT_CLICK="Hades II" SHOT_HOLD=Escape:
 //            the script clicks, then holds, then presses SHOT_KEYS, and a name with a comma in it
 //            ("Portal 2, running") cannot be clicked that way.

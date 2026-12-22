@@ -398,20 +398,19 @@ test('Background games explain a blocked launch and show the saved helper choice
       background_mode: mode,
       access: { revision: 1, profile: 'balanced', devices: [] },
     });
-    return render(BackgroundGames, { props: { enabled: status.enabled, mode: status.background_mode } }).body;
+    return render(BackgroundGames, { props: { mode: status.background_mode } }).body;
   };
-  const blocked = panel('workstation');
-  assert.match(blocked, /unavailable in this build/);
-  assert.match(blocked, /separate game audio and controllers/);
-  assert.match(blocked, /select Co-op helper and save/);
-  assert.match(blocked, /href="[^"]*background_mode"/);
-  assert.doesNotMatch(blocked, /You selected Co-op helper/);
-  const ready = panel('workstation', true);
-  assert.match(ready, /isolated Windows session/);
-  assert.doesNotMatch(ready, /unavailable in this build|select Co-op helper and save/);
+  // Turning Workstation Mode on doesn't change it: no Work provider can run these games yet.
+  for (const blocked of [panel('workstation'), panel('workstation', true)]) {
+    assert.match(blocked, /can’t play in the background in this mode/);
+    assert.match(blocked, /separate game audio and controllers/);
+    assert.match(blocked, /choose Co-op helper and save/);
+    assert.match(blocked, /href="[^"]*background_mode"/);
+    assert.doesNotMatch(blocked, /You selected Co-op helper/);
+  }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);
-  assert.doesNotMatch(selected, /unavailable in this build|select Co-op helper and save/);
+  assert.doesNotMatch(selected, /can’t play in the background in this mode|choose Co-op helper and save/);
   assert.match(panel('invalid'), /Choose a valid mode/);
   for (const mode of [undefined, 'auto', 'nucleus', 'unrecognized']) {
     assert.doesNotMatch(panel(mode), /Background game mode|You selected Co-op helper/);
