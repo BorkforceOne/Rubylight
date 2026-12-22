@@ -46,7 +46,7 @@ Two ignored tests in `rust/windows/io/src/input/xinput_pad_driver_tests.rs` read
 python tools\dev.py cargo -- test --locked -p butterpollo-win-io --lib four_pads_reach_games -- --ignored --nocapture
 ```
 
-`a_held_pad_comes_back_after_its_driver_was_replaced` holds a pad for `RUBYLIGHT_HOLD_PAD_SECONDS`. Start it, install a package with another version meanwhile (`build-package.ps1 -Version`), and it says how long the pad was away.
+`a_held_pad_comes_back_after_its_driver_was_replaced` holds a pad for `RUBYLIGHT_HOLD_PAD_SECONDS`. Start it, install a package with another version meanwhile (`build-package.ps1 -Version`), and it says how long the pad was away. It fails if the pad was never gone, so nothing was replaced. No automatic check runs these two tests, so run both by hand before a release that changes the driver or its host side. They don't show that a pad works without focus; that takes a game with another window in front.
 
 ## Local installation
 

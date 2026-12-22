@@ -163,11 +163,17 @@ impl Gamepads {
             self.send_steam_attributes(id);
         }
         self.restore_battery(id);
+        let started = self.backend.started(u32::from(global));
         tracing::info!(
             controller = id,
             slot = global,
             profile = profile_name(profile),
-            "virtual controller re-created after the gamepad driver's device was removed"
+            "{}",
+            if started {
+                "virtual controller re-created after the gamepad driver's device was removed"
+            } else {
+                "virtual controller starting again after its device was removed"
+            }
         );
         Ok(())
     }

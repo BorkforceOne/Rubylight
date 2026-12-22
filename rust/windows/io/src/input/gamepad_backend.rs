@@ -481,6 +481,21 @@ impl Backend {
 }
 
 impl Backend {
+    /// Whether games can see the slot's pad. Only the XInput pads start aside; every other one
+    /// is there when its plug returns.
+    pub(super) fn started(&self, slot: u32) -> bool {
+        match self {
+            Self::Xinput(client) => client.started(slot),
+            _ => true,
+        }
+    }
+    /// When a pad that starts aside last failed, and why, while it is not tried again.
+    pub(super) fn start_failure(&self) -> Option<(std::time::Instant, String)> {
+        match self {
+            Self::Xinput(client) => client.failure().map(|(at, why)| (at, why.to_owned())),
+            _ => None,
+        }
+    }
     /// The event a pad's pending feedback request signals; the VHF driver's
     /// pads have none and are polled.
     pub(super) fn wait_handle(&self, slot: u32) -> Option<HANDLE> {
