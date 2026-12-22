@@ -23,6 +23,8 @@ const MAX_ADAPTER_PNP_ID_BYTES: usize = 200;
 // Only tuning consumed by the worker's encoder belongs here. The host owns
 // NVIDIA application profiles and virtual display VSync. Preserve absence so
 // the selected preset can supply defaults without erasing explicit overrides.
+// Not `encoder_focus`: Work sends no focus maps, and the worker doesn't know when the host left
+// them out after a crash in the driver.
 const ENCODER_TUNING: &[&str] = &[
     "amd_usage",
     "amd_rc",
@@ -750,12 +752,24 @@ mod tests {
     }
 
     #[test]
+    fn worker_opens_no_encoder_for_focus_maps_whatever_the_setting() {
+        let stream = base_negotiated();
+        let config = Config::parse("encoder=nvenc\nencoder_focus=centre").unwrap();
+        assert!(nvenc::Tuning::new(&config, &stream).unwrap().qp_map);
+        let video = AppVideo::project(&stream, &config).unwrap();
+        let (stream, mut worker) = video.expand().unwrap();
+        stream_preset::fill(&mut worker);
+        assert!(!nvenc::Tuning::new(&worker, &stream).unwrap().qp_map);
+    }
+
+    #[test]
     fn worker_rejects_unlisted_or_malformed_encoder_tuning_before_expansion() {
         let stream = base_negotiated();
         let mut video =
             serde_json::to_value(AppVideo::project(&stream, &Config::default()).unwrap()).unwrap();
         for (key, value) in [
             ("prep_cmd", "something"),
+            ("encoder_focus", "centre"),
             ("nvenc_latency_over_power", "false"),
             ("nvidia_virtual_display_vsync", "true"),
             ("amd_ltr_frames", "5"),

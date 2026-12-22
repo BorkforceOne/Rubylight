@@ -512,6 +512,10 @@ impl Host {
                 Err(error) => {
                     tracing::warn!(error = %format!("{error:#}"), codec, hdr, "encoder focus check on the streams' D3D12 session failed");
                     if DeviceLost::from_error(&error).is_some() {
+                        tracing::warn!(
+                            ?gpu,
+                            "the GPU was lost in it, so this driver gets no more encoder rehearsals"
+                        );
                         return Ended::DeviceLost;
                     }
                 }
