@@ -1,1 +1,0 @@
-- **Xbox controls in older SDL games and menus.** In affected apps such as RetroBat only LT and RT worked. When Rubylight starts such an app with an Xbox One or Series controller already connected, buttons and sticks work too. If you connect the controller after launch, set **Xbox compatibility in SDL games** to **On** for that game and restart it.

@@ -68,7 +68,7 @@ impl VideoFrameWarp {
                 (edge(x), edge(y), edge(w), edge(h)),
             );
         }
-        if !s.frame_warp.enabled() || self.stopped {
+        if !s.frame_warp.measures() || self.stopped {
             // Turned off: the passes' buffers go; the worker stays to save at the end.
             self.passes = None;
             return;

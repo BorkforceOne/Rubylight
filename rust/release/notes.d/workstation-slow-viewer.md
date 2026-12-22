@@ -1,1 +1,0 @@
-- **A slow viewer no longer slows down your Workstation.** When someone watched over a slow or stalled connection, your own picture, sound and input could hang for up to two seconds or run at their speed. Your picture is now sent first. A viewer whose connection can't keep up is disconnected.

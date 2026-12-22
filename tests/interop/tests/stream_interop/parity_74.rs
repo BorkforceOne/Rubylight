@@ -15,7 +15,7 @@ use butterpollo_stream::stream::reconnect_harness::Harness;
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::wire::{Opener as ControlOpener, Sealer as ControlSealer},
-    http::{ClientIdentity, Error as HttpError, HostClient, PairResult},
+    http::{ClientIdentity, Error as HttpError, HostClient, PairFailure, PairResult, PairStep},
     sdp::VIDEO_FORMAT_H264,
     video::{FrameType, VideoConfig, VideoEvent, VideoReceiver, VideoSignal},
 };
@@ -553,12 +553,16 @@ async fn spake2_rejects_bogus_otp_and_locks_out_after_five_abandoned_starts() ->
         assert_eq!(res, PairResult::PinWrong);
     }
 
-    // 6th attempt with plain PIN (no PIN approver task spawned!): must immediately return
-    // PinWrong (HTTP 429 lockout) without creating a pending PIN entry or blocking!
+    // 6th attempt with plain PIN (no PIN approver task spawned!): the host's lockout (HTTP 429)
+    // must refuse it at once, before the PIN is looked at, without creating a pending PIN entry
+    // or blocking! It is no wrong PIN: the player must not be told to try again.
     let info_locked = info.clone();
     let locked_res =
         tokio::task::spawn_blocking(move || client.pair(&info_locked, "1234")).await??;
-    assert_eq!(locked_res, PairResult::PinWrong);
+    assert_eq!(
+        locked_res,
+        PairResult::Failed(PairFailure::Declined(PairStep::ServerCertificate))
+    );
     assert!(
         h.h.pins.lock().unwrap().is_empty(),
         "locked-out peer must be rejected before creating a pending PIN"

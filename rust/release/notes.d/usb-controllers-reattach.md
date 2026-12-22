@@ -1,1 +1,0 @@
-- **Steam Deck, DualSense and Switch 2 controllers recover faster when USB/IP drops them.** If the connection between Rubylight and usbip-win2 broke during a stream, the controller did nothing for about half a minute. Rubylight now notices within two seconds and attaches it again. With **Automatic**, you play on a virtual pad meanwhile.

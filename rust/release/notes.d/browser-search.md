@@ -1,1 +1,0 @@
-- **Find your game faster in browser play.** The play page shows the running game first, then the ones you last played in that browser, and has a search field once the library has nine games or more.

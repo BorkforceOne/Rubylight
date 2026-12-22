@@ -105,6 +105,28 @@ pub(super) fn handle_extension_packet(
                 None => tracing::debug!(len = payload.len(), "invalid frame warp request"),
             }
         }
+        // Motion cover (0x5559): how each picture moved, for a client that keeps its last
+        // whole one moving while pictures are missing. Measured with Frame Warp's passes.
+        rubylight_protocol::motion_cover::MOTION_COVER_MESSAGE_TYPE => {
+            if !crate::extensions::motion_cover_stream(&s.launch) {
+                tracing::debug!(len = payload.len(), "unoffered motion cover request");
+                return true;
+            }
+            let was = s.frame_warp.cover_enabled();
+            let wake = control_wake.clone();
+            s.frame_warp.set_wake(Arc::new(move || {
+                let _ = wake.send(&[1]);
+            }));
+            match s.frame_warp.on_cover_request(payload) {
+                Some(enabled) if enabled != was => tracing::info!(
+                    client = %s.launch.client.name,
+                    enabled,
+                    "motion cover"
+                ),
+                Some(_) => {}
+                None => tracing::debug!(len = payload.len(), "invalid motion cover request"),
+            }
+        }
         // The registry checks the setting and the device's permission and
         // queues the answer, which the pass below sends.
         rubylight_protocol::usb::USB_MESSAGE_TYPE if encrypted => {
@@ -275,7 +297,7 @@ pub(super) fn send_extension_updates(
     // mask reliably, then the frames' tags unreliably, as each tags
     // message repeats the three frames before it, and each frame's meta
     // (0x5549) unreliably after its tags. Nothing here waits for the host.
-    if s.frame_warp.enabled() {
+    if s.frame_warp.measures() {
         let outgoing = s.frame_warp.take_outgoing();
         let reliable = [
             outgoing.model.map(|model| {
@@ -315,6 +337,20 @@ pub(super) fn send_extension_updates(
                 s,
                 butterpollo_media_policy::frame_warp::FRAME_WARP_V2_META_MESSAGE_TYPE,
                 &meta,
+            ) {
+                let _ = host.peer_mut(peer_id).send(
+                    0,
+                    &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: false }),
+                );
+            }
+        }
+        // Motion cover for a client that asked (0x5559): each message repeats the moves of
+        // the pictures before it.
+        for moves in outgoing.covers {
+            if let Ok(message) = p.encrypt(
+                s,
+                rubylight_protocol::motion_cover::MOTION_COVER_MESSAGE_TYPE,
+                &moves,
             ) {
                 let _ = host.peer_mut(peer_id).send(
                     0,

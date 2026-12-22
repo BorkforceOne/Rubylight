@@ -45,6 +45,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
         party_audio_stream: party_audio_stream(launch),
+        motion_cover_stream: motion_cover_stream(launch),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
         hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::max_for_channels(
             channels,
@@ -57,6 +58,14 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
 /// with `rlPartyAudio=1` on a Stream launch so stock Moonlight clients never see `0x554C`.
 pub fn party_audio_stream(launch: &Launch) -> bool {
     use rubylight_protocol::party_audio::{LAUNCH_PARAMETER, requested};
+    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+        && launch.role == butterpollo_session::session::Role::Stream
+}
+
+/// Motion cover (`0x5559`): for a launch that asked with `rlMotionCover=1`, so that no other client
+/// sees the id.
+pub fn motion_cover_stream(launch: &Launch) -> bool {
+    use rubylight_protocol::motion_cover::{LAUNCH_PARAMETER, requested};
     requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
         && launch.role == butterpollo_session::session::Role::Stream
 }
@@ -141,6 +150,9 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         // `rlSecondScreen` is read on every launch.
         second_screen: true,
         frame_warp: frame_warp(config),
+        // Per launch: `stream_offered`. Any capture and encoder has it.
+        motion_cover: true,
+        motion_cover_stream: false,
         // The host reads controller identities and the C button whenever
         // controllers are on; a client sends them only to a host that says so.
         controller_identity: config.boolean("controller", true),

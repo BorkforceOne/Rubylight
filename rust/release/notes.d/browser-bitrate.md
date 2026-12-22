@@ -1,1 +1,0 @@
-- **Choose the bitrate in browser play.** The stream menu of the play page now has a bitrate from 10 to 100 Mbps besides resolution, frame rate and codec. Automatic stays the default, and the page remembers your choice.

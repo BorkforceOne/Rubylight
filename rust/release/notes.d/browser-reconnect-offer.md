@@ -1,1 +1,0 @@
-- **Browser play finds its way back after a longer outage.** When the PC had offered to reconnect twice, the page answered the older offer and the stream stayed down. It now answers the newest one.

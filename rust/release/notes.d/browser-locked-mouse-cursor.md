@@ -1,1 +1,0 @@
-- **A cursor in game menus with Lock mouse.** In the browser player, **Lock mouse** hid the PC's cursor everywhere, so menus had nothing to point with. The cursor now shows again whenever the game shows it, on the Play, Guest and console Stream pages.

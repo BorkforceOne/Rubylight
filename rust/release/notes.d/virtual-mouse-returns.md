@@ -1,1 +1,0 @@
-- **The virtual keyboard and mouse come back during a stream.** After the virtual controller driver restarted, keys and mouse input were injected for the rest of the stream, also with **Virtual mouse** chosen. Rubylight now opens both again a few seconds later.

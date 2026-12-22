@@ -255,6 +255,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PenBarrelRollVersion", Reading::Read),
     ("SecondScreenVersion", Reading::Read),
     ("FrameWarpProtocol", Reading::Read),
+    ("MotionCoverVersion", Reading::Read),
     ("ControllerIdentityVersion", Reading::Read),
     ("StreamDvrVersion", Reading::Read),
     ("HdrDynamicControl", Reading::Read),
@@ -390,6 +391,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::SecondScreen => Supported,
         // `frame_warp` is on by default.
         Feature::FrameWarp => Supported,
+        // Always listed; a stream gets it only when its launch asks (`rlMotionCover`).
+        Feature::MotionCover => Supported,
         // Keyboard follows focus, the device's layout and pen barrel roll are on by default.
         Feature::TextInput | Feature::ClientKeyboardLayout | Feature::PenBarrelRoll | Feature::ControllerIdentity => Supported,
         Feature::ServerCommands => Unsupported(Some(Reason::NoCommands)),

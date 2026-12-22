@@ -1,1 +1,0 @@
-- **Setup works on Windows 11 PCs where it refused the system drive (#331).** Windows 11 can add an app-container entry (`S-1-15-3-…`) to the permissions of `C:\`, and setup and the RTSS frame limiter check took it for an unsafe one. They now ignore such entries. Untrusted users, groups and owners are still refused.

@@ -1,1 +1,0 @@
-- **The console refuses oversized requests before sign-in.** Any device on your network could make the PC use a lot of memory by sending large requests to the sign-in page.

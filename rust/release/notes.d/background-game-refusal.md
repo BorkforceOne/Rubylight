@@ -1,1 +1,0 @@
-- **Background games say how to stream as usual.** With "Stream in the background" on for a device and the default mode, every start from it was refused, even the desktop. The message now names the switch to turn off.

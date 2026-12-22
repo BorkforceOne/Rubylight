@@ -180,6 +180,63 @@ fn tags_only_queue_and_wake_the_control_loop_once_until_it_takes_them() {
     assert_eq!(woken() - before, 2);
 }
 
+/// Motion cover runs without Frame Warp: the worker's captures become moves, a message goes out
+/// with each frame, and turning it off leaves nothing waiting.
+#[test]
+fn motion_cover_sends_the_pictures_moves_without_frame_warp() {
+    use rubylight_protocol::motion_cover::{Moves, Request, Step};
+    let (epoch, warp) = state();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counter = wakes.clone();
+    warp.set_wake(Arc::new(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }));
+    let at = |frame: u32| epoch + Duration::from_millis(u64::from(frame) * 16);
+    warp.set_picture((1920, 1080), (0, 0, 1920, 1080));
+    warp.tag(1, Some(at(1)));
+    assert!(!warp.measures());
+    assert!(warp.take_outgoing().is_empty());
+    assert_eq!(warp.on_cover_request(&[1, 9, 1, 0]), None);
+    assert_eq!(
+        warp.on_cover_request(&Request { enabled: true }.encode()),
+        Some(true)
+    );
+    assert!(warp.measures() && !warp.enabled());
+
+    let mut measurer = Measurer::default();
+    let (width, height) = warp.params().thumbnail;
+    // The camera turns by a thumbnail pixel and a half a capture.
+    let turn = 1.5;
+    let mut heard = Vec::new();
+    for frame in 2..12u32 {
+        warp.tag(frame, Some(at(frame)));
+        let sent = warp.take_outgoing();
+        assert!(sent.tags.is_empty() && sent.metas.is_empty() && sent.model.is_none());
+        heard.extend(sent.covers);
+        let shown = scene(width, height, turn * frame as f32, 0.0, warp.us(at(frame)));
+        warp.on_thumbnail(&mut measurer, shown, warp.us(at(frame)));
+    }
+    assert!(wakes.load(Ordering::Relaxed) > 0);
+    let last = Moves::decode(heard.last().unwrap()).unwrap();
+    assert_eq!((last.frame, last.skip), (11, 1));
+    assert_eq!(last.steps.len(), 6);
+    for step in &last.steps {
+        let Step::Moved(by) = step else {
+            panic!("{last:?}");
+        };
+        let moved = by.apply([0.0, 0.0])[0] * width as f32;
+        assert!((moved - turn).abs() < 0.2, "{moved}");
+    }
+
+    warp.tag(12, Some(at(12)));
+    assert_eq!(
+        warp.on_cover_request(&Request { enabled: false }.encode()),
+        Some(false)
+    );
+    warp.tag(13, Some(at(13)));
+    assert!(!warp.measures() && warp.take_outgoing().is_empty());
+}
+
 #[test]
 fn the_worker_learns_from_thumbnails_and_the_model_goes_out() {
     let (epoch, warp) = state();

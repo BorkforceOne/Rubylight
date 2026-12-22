@@ -1,1 +1,0 @@
-- **Right-click, scroll and aim with a finger in browser play.** On a phone or tablet a finger could only press the left button where it touched. **Trackpad** in the stream menu, and in the bar of guests with keyboard and mouse, turns the picture into a touchpad: one finger moves the pointer, a tap clicks, two fingers right-click and scroll.

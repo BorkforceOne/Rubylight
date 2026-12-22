@@ -1,1 +1,0 @@
-- **Sound comes back after a long network outage.** With lossless surround or Hi-Res sound in Nightjar, and both the host's Disconnect timeout and Nightjar's Network dropout timeout raised, the picture returned after an outage of half a minute or so while the sound could stay off for up to as long again. The sound now returns within about half a second.
