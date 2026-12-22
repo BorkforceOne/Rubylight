@@ -326,6 +326,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       # Exposed before Swatinem/rust-cache so the cache key matches build.ps1's lld linker flags.
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
+      # Clippy runs nothing, so it needs no compiled shaders (rust/windows/abi/build_shaders.rs).
+      BUTTERPOLLO_SHADER_PLACEHOLDERS: 1
     defaults:
       run:
         shell: pwsh
@@ -348,14 +350,6 @@ jobs:
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         with: *sdk-restore
-      - name: Compute shader cache key
-        id: shader-cache-key
-        run: python .github/actions/setup-windows-rust/cache_keys.py shaders
-      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        id: shader-cache
-        with:
-          path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
       # id); hash normalized [profile.*], [patch.*] and rust-toolchain.toml
       # (excluding workspace.package.version) so caches survive version bumps.
@@ -377,18 +371,6 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
-      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
-      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
-      # but only when every shader is there.
-      - name: Check for new compiled shaders
-        id: new-shaders
-        if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
-        run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
-      - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
-        with:
-          path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: ${{ steps.shader-cache.outputs.cache-primary-key }}
   # Web console typecheck, build check and unit tests (parallel with Windows lint).
   web-lint:
     needs: tag

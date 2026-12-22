@@ -69,6 +69,12 @@ class Filters(unittest.TestCase):
             self.assertNotIn("hashFiles('Cargo.toml')", rc_with['key'], job_name)
             self.assertIn('steps.rust-cache-key.outputs.key', rc_with['key'], job_name)
             self.assertEqual(key_step['run'], f'python {CACHE_KEYS} rust', job_name)
+            if job_name == 'lint':
+                # Clippy checks against stand-ins; only code that runs needs the compiled shaders.
+                self.assertEqual(job['env']['BUTTERPOLLO_SHADER_PLACEHOLDERS'], 1)
+                self.assertFalse(any(s.get('id') == 'shader-cache' for s in steps))
+                continue
+            self.assertNotIn('BUTTERPOLLO_SHADER_PLACEHOLDERS', str(job), job_name)
             sh_key_idx, sh_key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
             sh_idx, sh_restore = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
             self.assertLess(sh_key_idx, sh_idx, job_name)
@@ -341,7 +347,7 @@ class Filters(unittest.TestCase):
 
     def test_rust_windows_shader_cache_key_tracks_d3dcompiler_metadata(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        for job_name in ('test', 'lint', 'windows'):
+        for job_name in ('test', 'windows'):
             steps = rw['jobs'][job_name]['steps']
             key_idx, key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
             restore_idx, restore_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
