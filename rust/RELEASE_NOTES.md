@@ -8,24 +8,24 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## Unreleased
 
-<!-- DRAFT for 8.1. bump.py turns this heading into "New in 8.1.0". Every bullet is one line. Marks at the end of a line: NOT JOINED (delete the line if that part stays out), CHECK (settle before the release). List them: grep -n '<!--' rust/RELEASE_NOTES.md. No mark may be left at the release. -->
+<!-- DRAFT for 8.1. bump.py turns this heading into "New in 8.1.0". Every bullet is one line. CHECK at the end of a line: settle it before the release. List them: grep -n '<!--' rust/RELEASE_NOTES.md. No mark may be left at the release, this one included. -->
 
 **Rubylight 8.1 keeps your game on its display when the connection drops, starts Steam games with each player's own account, and helps with HDR in Elden Ring and similar games. Nightjar 8.1 has a new look on every device.** Update both: several of the new things need Rubylight and Nightjar 8.1.
 
 #### What's new
 
-- **Nightjar 8.1 looks new everywhere:** Home opens with the game you played last, and one button resumes or starts it. The menu over your game has the new look too. [All changes in Nightjar](https://github.com/RamazanKara/nightjar/releases/tag/v8.1.0).
+- **Nightjar 8.1 looks new everywhere:** Home opens with the game you played last, and one button resumes or starts it. The menu over your game has the new look too, and Nightjar's icon is now red. [All changes in Nightjar](https://github.com/RamazanKara/nightjar/releases/tag/v8.1.0).
 - **Your game keeps its display through a dropout:** When a device loses its connection, its virtual display now stays for up to a minute while Nightjar tries to come back. Before, it went after three seconds, and some games closed with it. Leaving a stream yourself works as before.
 - **Everyone plays with their own Steam account:** Choose one for a device or a game in the console, and the PC restarts Steam with it before the game starts. It uses accounts Steam already remembers, never sees a password, and never interrupts a running game, a download or someone using Steam at the PC. Two minutes after the stream, the earlier account comes back. Off until you choose one.
 - **HDR in Elden Ring and similar games:** Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall ask the graphics card, not Windows, for an HDR display, so their HDR option stays grey on a virtual one. Their page in the library now says what helps. With an HDR monitor, a TV or a dummy plug that reports HDR connected, one click streams the game from there, with Undo. If the colors look washed out, **HDR picture** can read the game's picture as HDR10.
 - **A controller that keeps working when the game isn't in front ([#224](https://github.com/RamazanKara/Rubylight/issues/224)):** Stream a game to a tablet while you work on the PC. Choose the controller type **Xbox 360 (works without focus)** for the game or device that needs it. Every open game on the PC that reads Xbox controllers then receives its input.
-- **A game in the background while you use the PC:** It runs in a Windows session of its own, with its own picture, sound and controller. Turn on **Isolated audio playback** and **Games in the background** under **Workstations → Set up → Port, sound and view**, then **Stream in the background** for the device or game. One device plays at a time, with one controller and stereo sound. The game doesn't start while a controller is connected to the PC or Workstation Mode is in use. Connecting or removing a controller, mouse or keyboard at the PC ends the game, and what it hasn't saved is lost. Off by default. <!-- CHECK: in round 6 the console still locks "Stream in the background" while the mode is Workstation (BackgroundGameHint.svelte), so nobody can turn this on; and the run on a real PC is still to come. Delete the line if either stays open -->
+- **A game in the background while you use the PC ([#335](https://github.com/RamazanKara/Rubylight/issues/335)):** It runs in a Windows session of its own, with its own picture, sound and controller, for one device at a time. Under **Workstations → Set up → Port, sound and view**, turn on **Isolated audio playback** and **Games in the background**, then **Stream in the background** for the device or game. It needs Windows Pro, Education or Enterprise. Save your game often: connecting or removing a controller, mouse or keyboard at the PC ends it. Off by default. [How it works](https://github.com/RamazanKara/Rubylight/blob/main/docs/workstation-mode.md#faq). <!-- CHECK: only the run on a real PC is open (t3/803-workstation-run on gaming-pc, steps 7 and 8). The console's lock is repaired. Passed: delete this mark. Failed or not run: delete the whole line -->
 - **The console in your language:** The console, the browser player and the guest page come in German, Spanish, French, Italian, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Turkish, Ukrainian, Vietnamese, and Simplified and Traditional Chinese. The translations are made with AI help, and corrections are welcome.
 
 #### Also new
 
 - **The PC's screen follows your foldable ([#275](https://github.com/RamazanKara/Rubylight/issues/275)):** Open or close it during a stream, and its virtual display changes to the other screen's size, without bars and without a reconnect. Choose **Screen size** as the resolution in Nightjar 8.1. If Windows or a game doesn't take the size, the picture is scaled as before.
-- **See a waiting update before you press Play:** Nightjar shows when a Steam game still has an update to download, how large it is and how far it is. **Update now** asks Steam to update it without starting a stream. <!-- CHECK: "Update now" was never seen starting a real update; drop that sentence if Steam doesn't -->
+- **See a waiting update before you press Play:** Nightjar shows when a Steam game still has an update to download, how large it is and how far it is. **Update now** asks Steam to update it without starting a stream. <!-- CHECK: press "Update now" once for a Steam game with a real update waiting. The code opens steam://install/<id>; nobody has seen Steam start the download. It starts: delete this mark. It doesn't: delete the "Update now" sentence here and in client/RELEASE_NOTES.md -->
 - **Find out why a stream stutters:** **Help → Graphics card check** tries a few made-up streams in about a minute and shows which codecs work and how long a picture takes; nothing is sent anywhere. When a device keeps losing pictures for a few evenings, the console suggests a lower bitrate for it, with the numbers and Undo.
 - **Let your AI assistant look at it ([#320](https://github.com/RamazanKara/Rubylight/issues/320)):** Turn on **AI troubleshooting** under **All settings → Advanced** and connect an assistant. It reads the measurements, not the screen, and you allow each access for one hour. Nothing changes until you press **Apply**. Off by default; what it reads usually goes to your assistant's provider. [How it works](https://github.com/RamazanKara/Rubylight/blob/main/docs/ai-troubleshooting.md).
 - **Better play in the browser:** On a phone or tablet, the play page and guest links have **On-screen controls**: sticks, D-pad, buttons and triggers over the picture. The page remembers the volume, can swap A and B, and X and Y, for Nintendo controllers, and says what a device may do.
@@ -42,17 +42,19 @@ These change without you choosing them.
 - **The fifth and later Xbox controllers are a DualShock 4 for the game.** The first four, and a controller type you chose, stay as they are.
 - **The console follows your browser's language.** Pick another, or English, under **Settings → This PC → Console language**.
 - **An invited friend sees only the game being played,** no longer the names and covers of all your games. This also holds with Nightjar 8.0.1.
+- **In Nightjar, Keep Wi-Fi awake is off,** also if you had turned it on in 8.0. [When to turn it on again](https://github.com/RamazanKara/nightjar/blob/main/docs/stream-health.md#frames-in-bursts).
 - **Wi-Fi streams remember their speed for seven days per device,** so that the next one gets going sooner. **Reset network history** forgets it.
 - **Tips about a device that keeps losing pictures are on.** Turn them off under **All settings → This PC › Stream tips**.
 
 #### Fixes
 
 ##### Connection and picture
-- **The first opening of the menu over your game could stop the picture for seconds:** What draws it is now ready about a second after the stream starts.
+- **The first opening of the menu over your game could stop the picture for seconds with some Intel graphics drivers:** What draws it is now ready about a second after the stream starts.
 - **One short Wi-Fi dropout slowed the next half minute:** After a single loss, the PC now returns to its packet speed much sooner.
 - **A frame limiter (RTSS) that doesn't answer** holds a stream up for less time.
 
 ##### NVIDIA
+- **Rubylight closed again and again when NVIDIA's driver crashed ([#340](https://github.com/RamazanKara/Rubylight/issues/340)):** One PC did this at the start of HEVC and AV1 streams with **Static area sharpening** on. Rubylight now sets that option up in another way. If a graphics driver's encoder still crashes as a stream starts, Rubylight comes back without that option or, if it was off, without that codec. The console says so and offers **Try again**.
 - **Very high bitrates could end the stream or close Rubylight:** HEVC now stops at 800 Mbps and H.264 at 1000, the most their standards allow. The console names the rate in use.
 - **Realtime GPU priority says what it costs:** It keeps pictures quick beside a demanding game, but the game can lose a few frames per second. A volunteer with an RTX 2070 SUPER reported 66 instead of 70 fps in one test, and about 2 instead of 7 to 9 ms to encode a picture. It stays on. If the game matters more, turn off **Realtime GPU priority (HAGS)** in the encoder settings; off now really means off.
 
@@ -66,17 +68,20 @@ These change without you choosing them.
 - **Sound, clipboard and file transfers stopped while a window opened or changed its size:** They go on now.
 - **Workstation refused to start without a useful reason ([#332](https://github.com/RamazanKara/Rubylight/issues/332)):** If Windows can't sign in, the message now says what helps: sign out of Windows and sign in again with your password instead of a PIN, face or fingerprint. The host log names the exact step that failed.
 - **Stream in the background could be turned on where it can't work ([#335](https://github.com/RamazanKara/Rubylight/issues/335)):** It would have kept normal streams from starting. It can now be turned on only where games can run, and says what is missing.
+- **After a failed check, the PC counted as busy for hours, and updates kept waiting:** Rubylight now notices when Windows has closed the check's empty session, and says what the check found.
 
 ##### Finding PCs, setup and updates
+- **The update to 8.1 waits although nothing is open:** After a failed Workstation check, 8.0 can report an open app by mistake, and restarting Windows doesn't always help. Save your work, then press **Install now** in the console or run the new installer. Both close whatever is still open.
 - **PCs with long names never appeared by themselves:** That happened with names of 32 or more Cyrillic letters or 22 or more Chinese characters.
 - **`--creds` after a new installation didn't reach the console:** The sign-in is now saved for the installed Rubylight even before any setting was.
-- **Drivers:** If Windows can't check who signed one because the PC is offline, setup says so and what to do. If an update fails and the previous version comes back, setup and the console say that the drivers may already be the newer ones.
+- **Drivers:** If an update couldn't replace the virtual display or gamepad driver, Home now names it, says whether the older one still works and which installer repairs it. Before, the console called the update a success. If Windows can't check who signed a driver because the PC is offline, setup says so and what to do. If an update fails and the previous version comes back, setup and the console say that the drivers may already be the newer ones.
 - **Leftovers:** An update cut off by a power loss no longer leaves a half-written file behind, and uninstalling removes the registry keys Rubylight created once they are empty.
 
 #### Please try again with 8.1
 
 - **Intel graphics that never showed a first picture ([#257](https://github.com/RamazanKara/Rubylight/issues/257)):** Intel's driver could need over ten seconds to get ready, longer than a device waits. The PC now begins with it while the game still starts. If the picture still doesn't come, please send the host log and your driver's version.
 - **A controller while you work in another window ([#224](https://github.com/RamazanKara/Rubylight/issues/224)):** Please tell us which games take the new controller type and which don't.
+- **HEVC and AV1 on NVIDIA with Static area sharpening ([#340](https://github.com/RamazanKara/Rubylight/issues/340)):** We think we know why the driver crashed, but it isn't proven. If it happened to you, please turn the option on once more and tell us whether the stream runs.
 
 <details>
 <summary>Under the hood</summary>
@@ -86,12 +91,13 @@ These change without you choosing them.
 - **Wi-Fi pace:** Only the spacing of packets is remembered, never a bitrate, and not for a device that roamed or uses a tunnel. If something is lost on the way up, the stream starts carefully again.
 - **HDR picture:** The PC suggests reading a game's picture as HDR10 when it looks like it, and never switches by itself.
 - **Controller that works without focus:** It is a device of its own in the gamepad driver and counts among Windows' four Xbox controllers.
+- **Static area sharpening on NVIDIA:** Turning it on during a stream starts a new encoder, which briefly stops the picture.
 - **Graphics reset on NVIDIA:** Rubylight gives a lost device no more work while it closes the encoder and starts again.
 - **Intel without AV1:** The note about missing codecs says when the chip has no AV1 encoder, instead of asking for a driver update.
 - **Large libraries:** When nothing changed, the PC answers Nightjar's regular question for the game list with a few bytes. For 3,000 games that saves about 1.3 MB every half minute.
 - **Going back to an older version:** Remove Rubylight in Windows Settings under Apps, without the factory reset, then run the older installer. Settings and paired devices stay. An installer that finds a newer Rubylight now says so.
-- **Setup for package managers:** `--replace-host` allows it to replace another streaming host, and the exit code says why it stopped.
-- **Workstation checks:** After a refused start, **Workstations** sends you to its setup only when something there has to change. The sound guidance names the device it uses, Steam Streaming Speakers.
+- **Setup for package managers:** `--replace-host` allows it to replace another streaming host, and the exit code says why it stopped. When a game or Work is still open, setup says that, and `--quiet` names `--end-streams`, which goes on and closes it.
+- **Workstation checks:** After a refused start, **Workstations** sends you to its setup only when something there has to change. The sound guidance names the device it uses, Steam Streaming Speakers, and **Isolated microphone** no longer shows as blocked because of the PC's own audio devices.
 - **Support bundles:** A user name with an apostrophe, such as O'Brien, is hidden completely.
 
 </details>
