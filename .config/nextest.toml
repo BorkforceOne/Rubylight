@@ -24,6 +24,17 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = 'test(=crash_dump::tests::a_stack_overflow_gets_its_dump_too)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# The longest tests start first: nextest otherwise runs them in name order, and the last one
+# held up the Windows job alone for 20 s.
+[[profile.default.overrides]]
+filter = '''
+    test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)
+    | test(=process::parity_tests::natural_exit_leaves_foreign_game_running_while_explicit_stop_closes_it)
+    | test(=install::tests::staging::legacy_migrations_keep_complete_profiles_and_own_configured_files_and_covers)
+    | test(=nvenc::overhaul_tests::d3d12_async_ring_reuses_slots_and_enforces_bounded_overlap_across_apis)
+'''
+priority = 100
+
 # Fast local inner-loop profile (`tools/dev.py check --local` / `tools/dev.ps1 check -Local`):
 # skips the slowest (>3s) full-window layout sweeps, fuzz loops, and heavy CPU simulation tests
 # while keeping 100% coverage in [profile.default] and [profile.ci].
