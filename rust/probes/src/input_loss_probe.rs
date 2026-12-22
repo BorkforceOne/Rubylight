@@ -1,33 +1,42 @@
 //! Counts what a bad network does to a player's input: one side plays a fixed pattern into the
 //! client's PC, the other writes down what Windows gets on the host's PC.
 //!
-//! `input_loss_probe play <seconds> <out.csv> [hold <from> <to>]` runs on the client's PC beside
-//! a streaming client that has the focus. It plugs one virtual Xbox controller in, with the host's
-//! own code and driver, holds its left trigger about halfway, moves its left stick and taps its
-//! buttons; between them it taps F13 to F20 and the two side buttons of the mouse. `hold` also
+//! `input_loss_probe play <seconds> <out.csv> <client's process> [hold <from> <to>]` runs on the
+//! client's PC beside a streaming client that has the focus, and ends as soon as it has not, or
+//! once this program's standard input closes. It plugs one virtual Xbox controller in, with the
+//! host's own code and driver, holds its left trigger about halfway, moves its left stick and taps
+//! its buttons; between them it taps F13 to F20 and the two side buttons of the mouse. `hold` also
 //! keeps F21 and the controller's Start pressed between those seconds, across an outage.
 //!
-//! `input_loss_probe watch <seconds> <out.csv>` runs on the host's PC in the user's session. It
-//! polls XInput every millisecond and hooks the keyboard and mouse. The keys and side buttons
-//! above stop at its hooks, so nothing else on that PC reacts to them.
+//! `input_loss_probe watch <seconds> <out.csv> <host's process>` runs on the host's PC in the
+//! user's session, for at most those seconds or until `<out.csv>.stop` appears. It polls XInput
+//! every millisecond and swallows the keyboard and mouse of that PC, whatever they do, so that no
+//! program there reacts to the test (see [`input_catch`]). The host ends with it.
 //!
 //! Each row is `unix_us,kind,code,down`: `key` with the virtual key, `mouse` with the side button,
-//! `pad` with the XInput button mask, and `trigger` with the left trigger's value, `pads` with the
-//! connected ones as a mask. Every tap uses the next key or button of its row, so a lost one shows
-//! as a hole in the order and `tools/hw/input_loss_report.py` can name it.
+//! `click` (left 1, right 2, middle 3), `wheel` and `move`, `pad` with the XInput button mask,
+//! `trigger` with the left trigger's value and `pads` with the connected ones as a mask. `reached`
+//! is a key or click that came through all the same, `front` another window in front. Every tap
+//! uses the next key or button of its row, so a lost one shows as a hole in the order and
+//! `tools/hw/input_loss_report.py` can name it.
 use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::input::Input;
 use butterpollo_win_io::input::Injector;
+use input_catch::{Catch, row, unix_us};
 use std::{
-    io::Write,
-    sync::Mutex,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    io::{Read, Write},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::{LPARAM, LRESULT, WPARAM},
     Media::{timeBeginPeriod, timeEndPeriod},
-    UI::WindowsAndMessaging::*,
+    UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
 };
+
+mod input_catch;
 
 /// F13 to F20: on hardly any keyboard, and bound to nothing in Windows.
 const KEYS: [u16; 8] = [0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83];
@@ -105,12 +114,6 @@ fn stick(ms: u64) -> [i16; 4] {
     [axis(angle.sin()), axis(angle.cos()), 0, 0]
 }
 
-fn unix_us() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |t| t.as_micros())
-}
-
 fn header(path: &str) -> Result<std::io::BufWriter<std::fs::File>> {
     let mut out = std::io::BufWriter::new(
         std::fs::File::create(path).with_context(|| format!("creating {path}"))?,
@@ -119,8 +122,26 @@ fn header(path: &str) -> Result<std::io::BufWriter<std::fs::File>> {
     Ok(out)
 }
 
-fn play(seconds: u64, path: &str, outage: Option<(u64, u64)>) -> Result<()> {
+/// Whether the window in front belongs to `client`.
+fn in_front(client: u32) -> bool {
+    let mut owner = 0;
+    // SAFETY: asks who owns the window in front.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner)) };
+    owner == client
+}
+
+/// Plays into `client` only: ends at once when another window comes in front, or when whoever
+/// started this closes its input, by intent or because it died.
+fn play(seconds: u64, path: &str, client: u32, outage: Option<(u64, u64)>) -> Result<()> {
     let mut out = header(path)?;
+    let left_alone = Arc::new(AtomicBool::new(false));
+    std::thread::spawn({
+        let left_alone = left_alone.clone();
+        move || {
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            left_alone.store(true, SeqCst);
+        }
+    });
     let mut injector = Injector::new("", "vhf_xbox")?;
     let pad = |buttons: u32, ms: u64| Input::Controller {
         id: 0,
@@ -153,6 +174,18 @@ fn play(seconds: u64, path: &str, outage: Option<(u64, u64)>) -> Result<()> {
         let ms = start.elapsed().as_millis() as u64;
         if ms >= end {
             break;
+        }
+        let why = if left_alone.load(SeqCst) {
+            Some("whoever started it is gone")
+        } else if !in_front(client) {
+            Some("the client is not in front")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            injector.release_all();
+            out.flush()?;
+            bail!("stopped at {ms} ms: {why}");
         }
         let now = held(ms, end, outage);
         let mut events = Vec::new();
@@ -196,49 +229,10 @@ fn play(seconds: u64, path: &str, outage: Option<(u64, u64)>) -> Result<()> {
     Ok(())
 }
 
-static ROWS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-fn row(kind: &str, code: u32, down: bool) {
-    let row = format!("{},{kind},{code},{}", unix_us(), u8::from(down));
-    ROWS.lock().unwrap().push(row);
-}
-
-fn ours(key: u32) -> bool {
-    key == u32::from(HELD_KEY) || KEYS.iter().any(|&k| u32::from(k) == key)
-}
-
-unsafe extern "system" fn key_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        // SAFETY: a low-level keyboard hook's lParam points at KBDLLHOOKSTRUCT.
-        let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        if ours(info.vkCode) {
-            row("key", info.vkCode, info.flags.0 & LLKHF_UP.0 == 0);
-            return LRESULT(1);
-        }
-    }
-    // SAFETY: passes the event on along the hook chain.
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
-}
-
-unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && matches!(wparam.0 as u32, WM_XBUTTONDOWN | WM_XBUTTONUP) {
-        // SAFETY: a low-level mouse hook's lParam points at MSLLHOOKSTRUCT.
-        let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        row(
-            "mouse",
-            info.mouseData >> 16,
-            wparam.0 as u32 == WM_XBUTTONDOWN,
-        );
-        return LRESULT(1);
-    }
-    // SAFETY: passes the event on along the hook chain.
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
-}
-
 type GetState = unsafe extern "system" fn(u32, *mut [u32; 4]) -> u32;
 
 /// Polls XInput until `end`: a controller that was there when the watch began is not the player's.
-fn poll_pads(end: Instant) -> Result<()> {
+fn poll_pads(end: Instant, over: &AtomicBool) -> Result<()> {
     let system = std::env::var("SystemRoot").context("SystemRoot is not set")?;
     // SAFETY: xinput1_4 from System32 has no loader requirements, the signature is
     // XInputGetState's (XINPUT_STATE is 16 bytes, 4-aligned), and the library outlives the pointer.
@@ -254,7 +248,7 @@ fn poll_pads(end: Instant) -> Result<()> {
     let mut last = [None; 4];
     // XInput asks Windows for absent controllers every time, which takes long: only now and then.
     let mut looked = Instant::now() - Duration::from_secs(1);
-    while Instant::now() < end {
+    while Instant::now() < end && !over.load(SeqCst) {
         let look = looked.elapsed() >= Duration::from_millis(500);
         if look {
             looked = Instant::now();
@@ -284,37 +278,42 @@ fn poll_pads(end: Instant) -> Result<()> {
     Ok(())
 }
 
-fn watch(seconds: u64, path: &str) -> Result<()> {
+/// Returns the process's exit code.
+fn watch(seconds: u64, path: &str, host: u32) -> Result<i32> {
     let mut out = header(path)?;
+    input_catch::last_resort(host, seconds + 15);
+    let mut catch = Catch::start(host, seconds, path)?;
     let end = Instant::now() + Duration::from_secs(seconds);
-    let pads = std::thread::spawn(move || poll_pads(end));
-    // SAFETY: the hooks are the probe's own, run on this thread's message loop and are removed
-    // before it returns.
-    unsafe {
-        let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_hook), None, 0)?;
-        let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0)?;
-        println!("WATCHING for {seconds} s");
-        let mut message = MSG::default();
-        while Instant::now() < end {
-            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                DispatchMessageW(&message);
-            }
-            let _ = MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
-            // Written as it goes: a run that is cut short keeps its rows.
-            for row in std::mem::take(&mut *ROWS.lock().unwrap()) {
-                writeln!(out, "{row}")?;
-            }
-            out.flush()?;
+    let over = Arc::new(AtomicBool::new(false));
+    let pads = std::thread::spawn({
+        let over = over.clone();
+        move || poll_pads(end, &over)
+    });
+    println!("CATCHING for at most {seconds} s");
+    let why = loop {
+        let why = catch.turn();
+        // Written as it goes: a run that is cut short keeps its rows.
+        for row in input_catch::take_rows() {
+            writeln!(out, "{row}")?;
         }
-        let _ = (UnhookWindowsHookEx(keys), UnhookWindowsHookEx(mouse));
-    }
+        out.flush()?;
+        if let Some(why) = why {
+            break why;
+        }
+    };
+    catch.finish();
+    over.store(true, SeqCst);
     pads.join().expect("the controller thread panicked")?;
-    for row in std::mem::take(&mut *ROWS.lock().unwrap()) {
+    for row in input_catch::take_rows() {
         writeln!(out, "{row}")?;
     }
     out.flush()?;
-    println!("WATCHED");
-    Ok(())
+    println!(
+        "CAUGHT end={why:?} reached={} pointer_moved={}",
+        catch.reached(),
+        catch.pointer_moved
+    );
+    Ok(why.exit_code())
 }
 
 fn main() -> Result<()> {
@@ -324,13 +323,22 @@ fn main() -> Result<()> {
     // SAFETY: paired with timeEndPeriod below; the taps and polls need 1 ms sleeps.
     unsafe { timeBeginPeriod(1) };
     let result = match args[..] {
-        ["play", seconds, path] => play(seconds.parse()?, path, None),
-        ["play", seconds, path, "hold", from, to] => {
-            play(seconds.parse()?, path, Some((ms(from)?, ms(to)?)))
+        ["play", seconds, path, client] => play(seconds.parse()?, path, client.parse()?, None),
+        ["play", seconds, path, client, "hold", from, to] => play(
+            seconds.parse()?,
+            path,
+            client.parse()?,
+            Some((ms(from)?, ms(to)?)),
+        ),
+        ["watch", seconds, path, host] => {
+            let code = watch(seconds.parse()?, path, host.parse()?)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
         }
-        ["watch", seconds, path] => watch(seconds.parse()?, path),
         _ => bail!(
-            "usage: input_loss_probe play <seconds> <out.csv> [hold <from> <to>] | watch <seconds> <out.csv>"
+            "usage: input_loss_probe play <seconds> <out.csv> <client's process> [hold <from> <to>] | watch <seconds> <out.csv> <host's process>"
         ),
     };
     // SAFETY: see timeBeginPeriod above.

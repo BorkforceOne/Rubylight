@@ -465,13 +465,11 @@ struct Relay {
     ports: Vec<(u16, bool, Arc<Counters>)>,
 }
 
+/// `bps` and `capacity` make the link, `loss` is the random loss in ppm and the window it keeps to.
 fn relay(
-    listen: IpAddr,
-    upstream: IpAddr,
-    bps: u64,
-    capacity: u64,
-    loss_ppm: u64,
-    loss_window: Option<Duration>,
+    (listen, upstream): (IpAddr, IpAddr),
+    (bps, capacity): (u64, u64),
+    (loss_ppm, loss_window): (u64, Option<Duration>),
     air: &Air,
     ports: &[String],
 ) -> Result<Relay> {
@@ -598,12 +596,9 @@ fn selftest(link_kbps: u64) -> Result<()> {
         let host = udp("127.0.0.1:0".parse()?)?;
         let host_port = host.local_addr()?.port();
         let relay = relay(
-            "127.0.0.2".parse()?,
-            "127.0.0.1".parse()?,
-            link_bps,
-            case.capacity,
-            0,
-            None,
+            ("127.0.0.2".parse()?, "127.0.0.1".parse()?),
+            (link_bps, case.capacity),
+            (0, None),
             &Air::quiet(),
             &[format!("{host_port}:shape")],
         )?;
@@ -793,12 +788,9 @@ fn main() -> Result<()> {
     );
     let stats = std::path::PathBuf::from(&args[4]);
     let relay = relay(
-        listen,
-        upstream,
-        bps,
-        capacity,
-        loss_ppm,
-        loss_window,
+        (listen, upstream),
+        (bps, capacity),
+        (loss_ppm, loss_window),
         &air,
         &args[5..],
     )?;
