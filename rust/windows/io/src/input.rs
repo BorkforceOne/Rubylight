@@ -40,6 +40,7 @@ mod vhf_input;
 mod vigem;
 mod virtual_hid;
 mod virtual_route;
+mod xinput_pad;
 
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
