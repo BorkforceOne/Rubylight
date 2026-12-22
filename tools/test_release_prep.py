@@ -253,6 +253,19 @@ class ReleasePrepUnitTests(unittest.TestCase):
         )
         self.assertEqual(res2["steps"]["notes"]["nightjar_status"], "skipped_already_assembled")
 
+    def test_a_pre_release_with_a_fragment_stays_out_of_the_linux_version_list(self):
+        self._add_commit("client/notes.d/a-ui.md", "## en\n- Faster game list.\n", "Speed up the game list")
+        metainfo = next(self.root.glob("client/protocol/desktop/packaging/linux/*.metainfo.xml"))
+        before = metainfo.read_bytes()
+        version = f"{self.next_ver}-rc.1"
+        res = release_prep.run_release_prep(
+            root=self.root, version=version, manifest_path=self.manifest, no_gh=True, gate_runner=_ok_gates
+        )
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertEqual(res["steps"]["notes"]["nightjar_status"], "assembled")
+        self.assertEqual(release_prep.read_gradle_version(self.root), (version, self.cur_code + 1))
+        self.assertEqual(metainfo.read_bytes(), before)
+
     def test_partial_failure_recovery_is_idempotent(self):
         self._add_commit(
             "rust/release/notes.d/a-feature.md",
