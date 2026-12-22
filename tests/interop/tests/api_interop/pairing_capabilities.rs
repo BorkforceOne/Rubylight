@@ -265,6 +265,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PairingPakeVersion", Reading::Read),
     ("SessionCiphers", Reading::Read),
     ("LtrAckVersion", Reading::Read),
+    ("InputRepeatVersion", Reading::Read),
     ("HdrCalibrationVersion", Reading::Read),
     ("GamepadOverrideVersion", Reading::Read),
     ("WifiKeepAwakeVersion", Reading::Read),
