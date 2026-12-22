@@ -17,9 +17,9 @@ Rubylight is licensed under GPL-3.0. It was called Butterpollo until October 202
 - 4K120 HDR streaming with PyroWave 4:4:4, Real VRR, Frame Warp 2 and Direct-UDP input.
 - Workstation Mode: runs approved apps or a full desktop in an isolated background session with pinned input, private clipboard, scoped files and timed audio.
 - MCP computer use: a standalone `rubylight-mcp` server with explicit local approval, a live audit feed and `Ctrl+Alt+Esc` panic takeover.
-- Browser streaming: zero-install `/play` and `/guest` pages, plus the isolated `/work/` client.
+- Browser streaming: `/play` and `/guest` pages with on-screen controls for touch screens, plus the isolated `/work/` client. The pages and the console come in 15 languages.
 - Host-drawn Couch Menu, Couch Party Audio, Quick Suspend, Instant Replay DVR and Away Wake Relay.
-- With Nightjar: clipboard sync, the device microphone on the PC, a phone as the controller's gyro, a controller-only mode and games on the Android home screen. Most are off until turned on ([Features](https://github.com/RamazanKara/Rubylight/blob/main/docs/features.md)).
+- With Nightjar: clipboard sync, the device microphone on the PC, a phone as the controller's gyro, a controller-only mode and games on the Android home screen, the Windows desktop or in the Linux app menu. Most are off until turned on ([Features](https://github.com/RamazanKara/Rubylight/blob/main/docs/features.md)).
 
 ## Documentation
 
