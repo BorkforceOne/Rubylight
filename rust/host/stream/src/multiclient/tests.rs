@@ -114,7 +114,7 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
     // A stream it runs as no guest goes on, and reconnects when its connection is lost.
     let mut client = f.client(0);
     client.uuid = "kicked".into();
-    let _remote_input = f.session(client, Role::InputOnly);
+    let remote_input = f.session(client.clone(), Role::InputOnly);
     f.host.clear_failure("kicked");
     let kicked = join("kicked", false);
     guests.kick(&f.host, kicked).unwrap();
@@ -125,6 +125,29 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
     };
     over.end(&f.host);
     assert_eq!(f.host.last_failure("kicked"), None);
+
+    // The same for one that is about to start.
+    remote_input.stop();
+    let starting = f.launch(client, Role::InputOnly);
+    let id = starting.id.clone();
+    drop(f.host.sessions.lock().unwrap().queue(starting).unwrap());
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(f.host.last_failure("kicked"), None);
+
+    // One that is ending, or whose client never came, does not go on: the reason stays.
+    {
+        let mut sessions = f.host.sessions.lock().unwrap();
+        let abandoned = sessions.pending.get_mut(&id).unwrap();
+        abandoned.created -= butterpollo_session::session::LAUNCH_WAIT;
+    }
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(
+        f.host.last_failure("kicked").as_deref(),
+        Some(policy::KICKED)
+    );
+    drop(f.host.sessions.lock().unwrap().pending.remove(&id));
 }
 
 #[test]

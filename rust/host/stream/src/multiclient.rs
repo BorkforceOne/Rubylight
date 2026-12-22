@@ -420,12 +420,17 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
 /// Keeps why `device`'s guest place ended for its `/serverinfo`. A guest whose connection was lost
 /// has no stream that could say it, and its Nightjar asks before it reconnects by itself. A stream
 /// the device runs as no guest, such as Remote Input, goes on: the reason would not be its own.
+/// One that is ending, or a launch its client never took, is no such stream.
 fn keep_reason(h: &Host, device: &str, ended: Ended) {
     let others =
         |launch: &Launch| launch.guest().is_none() && device_uuid(&launch.client.uuid) == device;
     let runs_another = {
         let sessions = locked(&h.sessions);
-        sessions.pending.values().any(others) || sessions.active.values().any(|s| others(&s.launch))
+        sessions.pending.values().any(|p| p.live() && others(p))
+            || sessions
+                .active
+                .values()
+                .any(|s| !s.stopping() && others(&s.launch))
     };
     if !runs_another {
         h.record_launch_failure(device, ended.message());
