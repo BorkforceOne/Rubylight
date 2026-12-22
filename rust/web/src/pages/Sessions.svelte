@@ -362,6 +362,15 @@
     font-size: var(--text-xs);
     line-height: var(--leading-snug);
   }
+  details p::first-letter {
+    text-transform: uppercase;
+  }
+  /* In a stacked row an open reason takes the whole line. */
+  @container (max-width: 860px) {
+    .ended:has(details[open]) {
+      grid-column: 1 / -1;
+    }
+  }
   .more {
     display: flex;
     justify-content: center;

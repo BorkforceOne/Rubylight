@@ -100,6 +100,10 @@ button.copy:has(+ [role='status']:not(:empty)) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+  /* Its chevron is drawn with a picture, which forced colours remove. */
+  .select {
+    appearance: auto;
+  }
   /* A switch: the knob, and the whole track while it is on. */
   .track > .thumb {
     background: ButtonText !important;

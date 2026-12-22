@@ -76,6 +76,15 @@
     transform-origin: left center;
     transition: transform var(--duration-base) var(--ease-standard);
   }
+  @media (forced-colors: active) {
+    .bar {
+      border: 1px solid CanvasText;
+    }
+    .bar .fill {
+      background: Highlight;
+      forced-color-adjust: none;
+    }
+  }
   .warn .fill {
     background: var(--warn);
   }

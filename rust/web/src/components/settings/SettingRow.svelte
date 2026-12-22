@@ -237,7 +237,7 @@
   }
   .layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 320px);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 332px);
     grid-template-areas: 'text control';
     align-items: start;
     gap: var(--space-1-5) var(--space-6);
@@ -263,11 +263,11 @@
     cursor: pointer;
   }
   .reset:hover { color: var(--ink); }
-  /* The link's 44 px target already leaves air under the last line. */
+  /* A link's 44 px target already leaves air around it. */
+  .layout:has(> .meta .link) { row-gap: 0; }
+  .layout:has(> .meta .link):not(:has(> .drawing)) { padding-block-end: var(--space-1); }
   .layout.has-meta {
     grid-template-rows: auto 1fr;
-    row-gap: 0;
-    padding-block-end: var(--space-1);
     grid-template-areas:
       'text control'
       'meta control';

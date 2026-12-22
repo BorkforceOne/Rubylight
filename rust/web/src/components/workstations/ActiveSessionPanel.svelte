@@ -436,7 +436,7 @@
   .telemetry-body {
     display: grid;
     gap: var(--space-3);
-    padding-bottom: var(--space-2);
+    padding-bottom: var(--space-4);
   }
   .throttle-note {
     font-size: var(--text-sm);
@@ -445,7 +445,7 @@
   .metric-grid {
     margin: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr));
     gap: var(--space-4) var(--space-5);
   }
   .metric {

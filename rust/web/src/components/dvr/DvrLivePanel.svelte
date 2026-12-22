@@ -143,6 +143,16 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
+  /* Both buttons stay on one line of a small phone. */
+  @media (max-width: 520px) {
+    .actions > :global(.button) {
+      flex: 1 1 auto;
+      padding-inline: var(--space-3);
+    }
+    .actions {
+      width: 100%;
+    }
+  }
   .buffer {
     flex: 1 0 100%;
   }

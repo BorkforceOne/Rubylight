@@ -122,6 +122,7 @@
       padding: 0;
       border: 0;
       text-align: start;
+      white-space: normal;
     }
     .stack .table :global(td:not([data-label])) {
       grid-column: 1 / -1;

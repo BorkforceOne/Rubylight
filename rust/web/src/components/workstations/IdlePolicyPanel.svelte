@@ -145,6 +145,10 @@
     gap: var(--space-3) var(--space-5);
     font-size: var(--text-sm);
   }
+  /* The switch stays beside its text on a phone. */
+  .row:has(> .lock-copy) {
+    flex-wrap: nowrap;
+  }
   .row > label {
     font-weight: var(--weight-semibold);
   }
