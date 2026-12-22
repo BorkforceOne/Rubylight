@@ -482,6 +482,16 @@
     min-width: 0;
     line-height: var(--leading-snug);
   }
+  /* Longer languages: the button goes under the words instead of squeezing them. */
+  :global(:root:not(:lang(en))) .source:has(> :global(.button)) {
+    flex-wrap: wrap;
+  }
+  :global(:root:not(:lang(en))) .source:has(> :global(.button)) .text {
+    flex-basis: 9rem;
+  }
+  :global(:root:not(:lang(en))) .source > :global(.button) {
+    margin-inline-start: auto;
+  }
   .text strong {
     font-weight: var(--weight-semibold);
   }

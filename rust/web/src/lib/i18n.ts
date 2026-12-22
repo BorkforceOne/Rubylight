@@ -246,8 +246,8 @@ const SAID = new Set([
   'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label',
 ]);
 
-/** What the host calls its own two sources in the list of launchers; any other name is somebody's own. */
-const HOST_NAMES = new Set(['Game folders', 'ROM folders']);
+/** Names in the host's list of launchers that hold words; any other name is somebody's own. */
+const HOST_NAMES = new Set(['Game folders', 'ROM folders', 'Microsoft Store and Xbox']);
 
 /** Translate the sentences in an answer from the host, in place, and return it. */
 export function hostWords<T>(reply: T): T {
