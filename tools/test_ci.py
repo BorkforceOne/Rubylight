@@ -1282,6 +1282,11 @@ mkdir -p pages-out/flatpak; echo new > pages-out/flatpak/repo
                          "${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || "
                          "(github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag') }}")
         self.assertNotIn('CARGO_PROFILE_RELEASE_CODEGEN_UNITS', jobs['windows']['env'])
+        # A profile-wide or "*" override also changes build scripts and proc macros, and then every cached
+        # dependency is compiled again; only this repository's packages may be named.
+        build = (ci.ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'profile\.release\.[^\s\'"]*codegen-units=\d+', build),
+                         ['profile.release.package.$($own.name).codegen-units=16'])
 
     def test_macos_universal_runs_in_parallel_and_uses_distinct_media_caches(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))

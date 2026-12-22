@@ -336,10 +336,15 @@ try {
     $profile = 'debug'
     if (!$DebugBuild) { $buildArgs += '--release'; $profile = 'release' }
     if ($ValidationBuild) {
-        # Keep main's cached dependencies reusable. Scope overrides to the host Cargo
-        # invocation so the service, drivers and shipping profile stay unchanged.
-        $buildArgs += @('--config', 'profile.release.codegen-units=16',
-                        '--config', 'profile.release.package."*".codegen-units=1')
+        # Only for this repository's own packages, each by name, so that main's cached
+        # dependencies fit. A wider override with the dependencies set back to 1 also
+        # changed build scripts and proc macros, whose default is not 1, and with them
+        # recompiled 244 cached crates. The service, drivers and shipping profile stay as they are.
+        $graph = & cargo $toolchain metadata --format-version 1 --locked
+        Assert-NativeExit 'Dependency graph'
+        foreach ($own in (($graph | ConvertFrom-Json).packages | Where-Object { !$_.source })) {
+            $buildArgs += @('--config', "profile.release.package.$($own.name).codegen-units=16")
+        }
     }
     & cargo $toolchain @buildArgs
     Assert-NativeExit 'Rust host build'
