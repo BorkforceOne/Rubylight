@@ -4,6 +4,8 @@
 // socket: the host answers with `authenticated` and `capabilities` at once, so
 // there is no pairing and no proof here.
 
+import { hostWords } from '../i18n';
+
 /** The subprotocol the host answers with. */
 export const PROTOCOL = 'rubylight.signal.v2';
 
@@ -99,7 +101,7 @@ export class Signalling {
       ws.onmessage = (event) => {
         let message: Message;
         try {
-          message = JSON.parse(String(event.data)) as Message;
+          message = hostWords(JSON.parse(String(event.data)) as Message);
         } catch {
           const text = String(event.data);
           const preview = text.slice(0, 200);

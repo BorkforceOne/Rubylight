@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { createTestServer } from './test-server.mjs';
+import { createTestServer, visible } from './test-server.mjs';
 
 // Rubylight 7.0's command palette (Ctrl+K): what quick-switch-70.ts lists and QuickSwitcher draws.
 globalThis.location = new URL('http://localhost/');
@@ -96,7 +96,7 @@ test('games carry their cover, devices their state, and Enter says what it does'
 });
 
 test('the palette draws its groups, the legend and nothing a mod is named by', () => {
-  const out = render(QuickSwitcher, { props: { open: true, theme: 'dark' } }).body;
+  const out = visible(render(QuickSwitcher, { props: { open: true, theme: 'dark' } }).body);
   for (const title of ['Pages', 'Host actions', 'Diagnostics']) assert.match(out, new RegExp(`class="group-title[^"]*"[^>]*>${title}<`));
   assert.equal((out.match(/role="option"/g) ?? []).length, 16);
   assert.match(out, /Use the light theme/);

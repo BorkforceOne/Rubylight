@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { hostText } from '../../lib/i18n';
   import type { PowerStatus } from '../../lib/api';
   import { confirm, notify } from '../../lib/feedback.svelte';
   import { applyFix, fixes } from '../../lib/host-fixes.svelte';
@@ -27,7 +28,7 @@
     const ok = await confirm({
       title: wake ? 'Turn on wake from a device?' : `${fix.label}?`,
       message: wake
-        ? `The network adapter will restart. This can briefly interrupt connections to this PC. ${fix.changes.join(' ')}`
+        ? `The network adapter will restart. This can briefly interrupt connections to this PC. ${fix.changes.map(hostText).join(' ')}`
         : `${fix.done} This changes the saved display setting for this PC.`,
       confirm: wake ? 'Turn on wake' : fix.label,
     });

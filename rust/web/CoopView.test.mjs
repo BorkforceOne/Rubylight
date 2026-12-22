@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { createTestServer } from './test-server.mjs';
+import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
@@ -91,7 +91,7 @@ const expected = {
   antiCheat: 'anti_cheat',
   taken: 'taken',
 };
-const html = (value, app = 'portal') => render(PlayTogether, { props: { uuid: app, draft: new AppDraft({ name: 'Portal 2', uuid: app }), initial: value } }).body;
+const html = (value, app = 'portal') => visible(render(PlayTogether, { props: { uuid: app, draft: new AppDraft({ name: 'Portal 2', uuid: app }), initial: value } }).body);
 
 test('each /api/coop fixture is one state of the Play together panel', () => {
   for (const [name, fixture] of Object.entries(fixtures)) assert.equal(playTogether(fixture, 'portal').kind, expected[name], name);

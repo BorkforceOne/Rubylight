@@ -1,0 +1,2 @@
+# Console languages
+- **The console in your language.** The PC's console, the browser player, the guest page and the browser desktop now show in your browser's language: German, Spanish, French, Italian, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Turkish, Ukrainian, Vietnamese, or Simplified or Traditional Chinese. To pick another, go to Settings, This PC, Console language. A text without a translation shows in English. The translations are made with AI help, and corrections are welcome.
