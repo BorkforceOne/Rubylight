@@ -68,9 +68,9 @@ test('log analysis escapes log text', () => {
 test('the device list names the client and warns only about listed builds', () => {
   const agent = (client) => render(ClientAgent, { props: { client } }).body;
   const plain = agent({ client_agent: 'Nightjar', client_warning: null });
-  assert.match(plain, /Client: <span class="mono">Nightjar<\/span>/);
+  assert.match(plain, /App: <span class="mono">Nightjar<\/span>/);
   assert.doesNotMatch(plain, /known problem/);
-  assert.doesNotMatch(agent({}), /Client:/);
+  assert.doesNotMatch(agent({}), /App:/);
   const warned = agent({
     client_agent: 'Nightjar/3.1.2 <b>',
     client_warning: { problem: 'freezes after a keyframe request', link: 'https://github.com/RamazanKara/Rubylight/issues/1' },
