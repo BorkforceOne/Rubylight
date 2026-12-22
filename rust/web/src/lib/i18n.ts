@@ -164,6 +164,13 @@ export function dec(value: string): string {
   return decimal !== '.' && /^-?\d+\.\d+$/.test(value) ? value.replace('.', decimal) : value;
 }
 
+/** A percentage as the language writes it: 5%, 5 %, %5. The space does not break. */
+export function percent(value: number | string): string {
+  const number = dec(String(value));
+  if (current === 'tr') return `%${number}`;
+  return ['de', 'es', 'fr'].includes(current) ? `${number}\u00a0%` : `${number}%`;
+}
+
 /** For dates and `Intl`: undefined is the browser's own, as before. */
 export const locale = (): string | undefined => dates;
 

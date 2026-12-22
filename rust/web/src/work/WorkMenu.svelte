@@ -7,6 +7,7 @@
   import WorkSegments from './WorkSegments.svelte';
   import WorkVolume from './WorkVolume.svelte';
   import WorkWhat from './WorkWhat.svelte';
+  import { percent } from '../lib/i18n';
   import type { WorkControls } from './WorkToolbar.svelte';
   import type { WorkTheme } from '../lib/webrtc/work';
 
@@ -49,7 +50,7 @@
       <div class="fields"><WorkWhat {...bar} wide onswitchpresentation={(next) => onpick(() => bar.onswitchpresentation(next))} /></div>
       {#if display && bar.ontoggledisplay}
         {@render row('monitor', 'Display', bar.ontoggledisplay, {
-          fact: `${display.width}×${display.height}${display.scalePercent ? ` · ${display.scalePercent}%` : ''}`,
+          fact: `${display.width}×${display.height}${display.scalePercent ? ` · ${percent(display.scalePercent)}` : ''}`,
           pressed: bar.displayOpen,
         })}
       {/if}

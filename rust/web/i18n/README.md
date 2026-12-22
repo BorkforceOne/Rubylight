@@ -18,6 +18,7 @@ Write English in components and TypeScript, as if there were no translations. A 
 - Names of games, devices and people are values. They are never looked up, so a game called "Control" keeps its name.
 - A new warning is read from the files in `WARNINGS` ([host.mjs](host.mjs)); `PARTS` names the halves a warning is put together from, `DRIVER_TALK` what stays English on purpose.
 - A written string that is compared, sent to the host or used as a key and also looks like a label belongs in `NOT_TEXT` ([words.mjs](words.mjs)).
+- A percentage that stands alone goes through `percent` ([i18n.ts](../src/lib/i18n.ts)): 5%, 5 %, %5.
 - A word with two meanings gets its senses in `AMBIGUOUS`, by file; its key is then `Open##verb`.
 
 ## Checks

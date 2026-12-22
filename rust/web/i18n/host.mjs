@@ -13,7 +13,7 @@ const PLACES = [
   'host/web/src/web.rs', 'host/web/src/web', 'host/stream/src/web_sessions.rs',
   'host/webrtc/src/guests.rs', 'host/webrtc/src/guests', 'host/webrtc/src/workstation.rs',
   'host/webrtc/src/session/actor.rs', 'host/webrtc/src/server',
-  'host/stream/src/nucleus', 'host/stream/src/steam.rs', 'host/stream/src/playnite.rs', 'host/stream/src/playnite',
+  'host/stream/src/nucleus', 'host/stream/src/steam.rs', 'host/stream/src/steam_account.rs', 'host/stream/src/playnite.rs', 'host/stream/src/playnite',
   'host/stream/src/updater.rs', 'host/stream/src/updater', 'host/stream/src/telemetry.rs', 'host/stream/src/stream/dvr.rs',
   'host/stream/src/stream/game_audio.rs', 'host/stream/src/display_session/mode_report.rs', 'host/stream/src/display_session/virtual_dd.rs',
   'core/session/src/multiclient.rs', 'core/session/src/session/link.rs', 'core/session/src/session/pacing.rs',
@@ -29,7 +29,7 @@ const PLACES = [
   'core/config/src', 'core/session/src/log_analysis.rs', 'core/session/src/usbip_doctor.rs', 'core/session/src/quick_suspend',
   'core/session/src/settings_backup.rs', 'core/session/src/settings_backup', 'core/session/src/device_overrides.rs',
   'core/session/src/library', 'core/session/src/invites.rs', 'core/session/src/nucleus', 'core/session/src/wake',
-  'core/session/src/workstation', 'core/session/src/session_state.rs', 'core/session/src/hub_sync.rs',
+  'core/session/src/steam/accounts/switch.rs', 'core/session/src/workstation', 'core/session/src/session_state.rs', 'core/session/src/hub_sync.rs',
   'core/media-policy/src/nvidia_component.rs', 'core/media-policy/src/encoder_gpu.rs', 'core/media-policy/src/radeon_profile.rs',
 ];
 /** Where the warnings under a stream and on the start page are raised, beside texts for logs and other apps. */
@@ -42,7 +42,7 @@ const WARNINGS = [
   'host/stream/src/stream/audio.rs', 'host/stream/src/stream/audio_haptics.rs', 'host/stream/src/stream/audio_sink.rs',
   'host/stream/src/stream/background.rs', 'host/stream/src/stream/capture.rs', 'host/stream/src/stream/capture_worker.rs',
   'host/stream/src/stream/clipboard_sync.rs', 'host/stream/src/stream/clipboard_sync/watch.rs', 'host/stream/src/stream/config.rs',
-  'host/stream/src/stream/control/audio.rs', 'host/stream/src/stream/control/input.rs', 'host/stream/src/stream/control/peer.rs',
+  'host/stream/src/stream/control/audio.rs', 'host/stream/src/stream/control/input.rs', 'host/stream/src/stream/control/isolated.rs', 'host/stream/src/stream/control/peer.rs',
   'host/stream/src/stream/hdr.rs', 'host/stream/src/stream/hdr_picture.rs', 'host/stream/src/stream/keyboard_layout.rs',
   'host/stream/src/stream/video.rs', 'host/stream/src/stream/video/run/encode.rs', 'host/stream/src/stream/video/setup.rs',
   'host/webrtc/src/input.rs', 'host/webrtc/src/input/sink.rs', 'host/webrtc/src/server.rs',

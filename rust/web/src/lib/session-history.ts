@@ -2,6 +2,7 @@
 // read them: `Sessions.test.mjs`.
 import type { SessionHistoryEntry, StreamSession } from './api';
 import { duration } from './format';
+import { percent } from './i18n';
 
 /** How a session ended, in the console's words, and how loudly to say it. */
 const REASONS: Record<string, { label: string; tone: 'neutral' | 'warn' | 'danger' }> = {
@@ -94,7 +95,7 @@ export function bitrateText(entry: SessionHistoryEntry): string {
 export function lossText(entry: SessionHistoryEntry): string {
   const value = entry.loss_percent;
   if (value == null) return '–';
-  return `${value.toFixed(value > 0 && value < 1 ? 2 : 1)}%`;
+  return percent(value.toFixed(value > 0 && value < 1 ? 2 : 1));
 }
 
 export function durationText(entry: SessionHistoryEntry): string {

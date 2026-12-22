@@ -102,6 +102,8 @@ export const AMBIGUOUS = {
   // Titles of the commands that run when a device connects or disconnects; elsewhere they are buttons.
   Connect: { event: ['components/devices/DeviceEditor.svelte'] },
   Disconnect: { event: ['components/devices/DeviceEditor.svelte'] },
+  // Forgets what an earlier change left behind; elsewhere it empties or deletes something.
+  Clear: { tidy: ['components/settings/SteamAccountSelect.svelte'] },
   // What kind of clip it is; as a `label` and in the browser desktop it says that something records now.
   Recording: { kind: [{ file: 'components/dvr/dvr-view.ts', place: '' }] },
 };

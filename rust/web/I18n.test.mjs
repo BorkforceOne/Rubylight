@@ -137,6 +137,19 @@ test('a language file is used text by text, and what it lacks stays English', ()
   }
 });
 
+test('a percentage stands as the language writes it', () => {
+  inEnglish();
+  assert.equal(i18n.percent('0.04'), '0.04%');
+  try {
+    for (const [language, text] of [['de', '0,04\u00a0%'], ['fr', '0,04\u00a0%'], ['es', '0,04\u00a0%'], ['tr', '%0,04'], ['ru', '0,04%'], ['ja', '0.04%']]) {
+      i18n.useLanguage(language, say('x', 'x'));
+      assert.equal(i18n.percent('0.04'), text, language);
+    }
+  } finally {
+    inEnglish();
+  }
+});
+
 test('the plural form comes from the language, not from English', () => {
   i18n.useLanguage('ru', say('{n} game || {n} games', { one: '{n} игра', few: '{n} игры', many: '{n} игр', other: '{n} игры' }));
   try {
@@ -261,6 +274,31 @@ test('warnings name settings as the console does today', () => {
   for (const label of ['Max encode resolution', 'Mouse driver mode', 'Windows injection', 'Motion server port', 'Windows HDR mode', 'Match stream', 'Audio output device', 'Keyboard layout']) {
     assert.ok(all.has(label), `${label} is a name in the console`);
     assert.ok(said.some((key) => key.includes(label)), `a warning names ${label}`);
+  }
+});
+
+test('why a game keeps another Steam account or stays closed is said in the language', () => {
+  const english = "The game was not started. Steam on the PC still uses the account of the device that played before, and that one goes first. Steam did not close when asked. Close it on the PC, then try again.";
+  const refused = 'Background games have stereo sound. Set the sound of this device to stereo, then start the game again.';
+  try {
+    for (const page of ['console', 'play']) {
+      i18n.useLanguage('de', languageFile('de', [], page));
+      const german = i18n.hostText(english);
+      assert.match(german, /^Das Spiel wurde nicht gestartet\. .*Schließe es am PC und versuche es dann erneut\.$/, page);
+      assert.notEqual(i18n.hostText(refused), refused, page);
+    }
+    i18n.useLanguage('de', languageFile('de', [], 'console'));
+    for (const text of ['Steam was not found on this PC.', "This game runs apart from the PC's desktop and takes one controller. Keyboard, mouse, touch and pen do nothing here."]) {
+      assert.notEqual(i18n.hostText(text), text);
+    }
+  } finally {
+    inEnglish();
+  }
+  // The refusal names the button as the settings page shows it, in every language.
+  const why = 'Steam on the PC does not say whether a game is running. If none is, open Rubylight on the PC under Settings, Games, and choose Clear at Steam account.';
+  for (const language of LANGUAGES) {
+    const texts = readLocale(language);
+    for (const name of ['Clear##tidy', 'Steam account']) assert.ok(texts[why].includes(texts[name]), `${language}: ${texts[name]}`);
   }
 });
 
