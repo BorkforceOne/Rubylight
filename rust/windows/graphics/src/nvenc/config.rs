@@ -298,7 +298,7 @@ impl Session {
             }
             _ => unreachable!(),
         }
-        *self.initialize = NV_ENC_INITIALIZE_PARAMS {
+        **self.initialize = NV_ENC_INITIALIZE_PARAMS {
             version: self.api.initialize(),
             encodeGUID: guid,
             presetGUID: preset_guid,
@@ -334,7 +334,7 @@ impl Session {
             self.api,
             self.stream.codec,
             &split_plan,
-            self.initialize.as_mut(),
+            &mut self.initialize,
         )?;
         if tuning.qp_map {
             self.config.rcParams.qpMapMode = _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA;
@@ -352,7 +352,7 @@ impl Session {
         // SAFETY: `validate` checked nvEncInitializeEncoder; `initialize` and the config it points
         // to are boxed in `self`, so both addresses stay valid for the session.
         let status = unsafe {
-            (self.functions.nvEncInitializeEncoder.unwrap())(self.raw, self.initialize.as_mut())
+            (self.functions.nvEncInitializeEncoder.unwrap())(self.raw, self.initialize.as_mut_ptr())
         };
         self.check(status, "initialize encoder")?;
         self.initialized = true;

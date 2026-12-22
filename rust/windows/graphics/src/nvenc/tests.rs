@@ -310,6 +310,7 @@ mod d3d12_focus_tests;
 mod d3d12_teardown;
 pub(super) mod fake_driver;
 mod hdr_tests;
+pub(super) mod layouts;
 mod lifecycle_tests;
 mod native_tests;
 mod opt_tests;

@@ -340,21 +340,25 @@ impl Session {
         qp_map_only: bool,
         operation: &'static str,
     ) -> Result<()> {
-        let mut reconfigure = NV_ENC_RECONFIGURE_PARAMS {
+        let mut reconfigure = Padded::new(NV_ENC_RECONFIGURE_PARAMS {
             version: self.api.reconfigure(),
-            reInitEncodeParams: *self.initialize,
+            reInitEncodeParams: **self.initialize,
             ..Default::default()
-        };
+        });
         reconfigure.reInitEncodeParams.encodeConfig = config.as_mut();
         reconfigure.set_resetEncoder(u32::from(reset));
         reconfigure.set_forceIDR(u32::from(reset));
         rate_control::audit_reconfigure(&reconfigure, &config, self.dynamic_bitrate, qp_map_only)?;
+        reconfigure.place_flags(self.api);
         self.check(
             // SAFETY: Callers check that nvEncReconfigureEncoder exists (`bitrate`,
             // `dynamic_bitrate` or `enable_qp_map`), and the boxed `config` is kept as
             // `self.config` after the call.
             unsafe {
-                (self.functions.nvEncReconfigureEncoder.unwrap())(self.raw, &mut reconfigure)
+                (self.functions.nvEncReconfigureEncoder.unwrap())(
+                    self.raw,
+                    reconfigure.as_mut_ptr(),
+                )
             },
             operation,
         )?;

@@ -6,6 +6,7 @@
 //! enum value, and call order is verified strictly against vendored
 //! `rust/windows/abi/include/nvEncodeAPI.h` (SDK 13.0) and fake driver tables.
 
+use super::tests::layouts;
 use super::*;
 use butterpollo_media_policy::RecordedWarnings;
 use std::cell::RefCell;
@@ -190,7 +191,11 @@ unsafe extern "C" fn initialize(
     params: *mut NV_ENC_INITIALIZE_PARAMS,
 ) -> NVENCSTATUS {
     // SAFETY: Live session handle, initialize params, and boxed `encodeConfig`.
-    let (api, p, cfg) = unsafe { (session_api(raw), *params, *(*params).encodeConfig) };
+    let (api, p, cfg) = unsafe {
+        let api = session_api(raw);
+        let p = layouts::initialize(params, api);
+        (api, p, *p.encodeConfig)
+    };
     assert_eq!(p.version, api.initialize());
     assert_eq!(cfg.version, api.config());
     with_state(|d| d.initialized = Some((p, cfg)));
@@ -300,7 +305,11 @@ unsafe extern "C" fn lock_bitstream(
     params: *mut NV_ENC_LOCK_BITSTREAM,
 ) -> NVENCSTATUS {
     // SAFETY: Live session handle and lock params.
-    let (api, p) = unsafe { (session_api(raw), &mut *params) };
+    let (api, p) = unsafe {
+        let api = session_api(raw);
+        layouts::lock(params, api);
+        (api, &mut *params)
+    };
     assert_eq!(p.version, api.lock());
     assert_eq!(p.doNotWait(), 1);
     with_state(|d| {
@@ -331,11 +340,9 @@ unsafe extern "C" fn reconfigure(
 ) -> NVENCSTATUS {
     // SAFETY: Live session handle, reconfigure params, and boxed `encodeConfig`.
     let (api, p, cfg) = unsafe {
-        (
-            session_api(raw),
-            *params,
-            *(*params).reInitEncodeParams.encodeConfig,
-        )
+        let api = session_api(raw);
+        let p = layouts::reconfigure(params, api);
+        (api, p, *p.reInitEncodeParams.encodeConfig)
     };
     assert_eq!(p.version, api.reconfigure());
     with_state(|d| d.reconfigured = Some((p, cfg)));
@@ -441,6 +448,38 @@ fn sdk_13_0_and_legacy_api_version_macros_and_abi_layouts() {
     }
     assert_eq!(rate_control::spatial_aq_strength(true, 99), 15);
     assert_eq!(rate_control::spatial_aq_strength(false, 9), 0);
+}
+
+#[test]
+fn every_api_finds_the_reset_flags_and_reserved_bytes_at_its_own_offsets() -> Result<()> {
+    use std::mem::{offset_of, size_of};
+    // The longest layout of each structure in the headers of API 11.0 to 13.0.
+    assert_eq!(size_of::<Padded<NV_ENC_INITIALIZE_PARAMS>>(), 1808);
+    assert_eq!(size_of::<Padded<NV_ENC_RECONFIGURE_PARAMS>>(), 1824);
+    assert_eq!(offset_of!(Padded<NV_ENC_RECONFIGURE_PARAMS>, tail), 1816);
+    assert_eq!(size_of::<Padded<NV_ENC_LOCK_BITSTREAM>>(), 1552);
+    assert_eq!(size_of::<NV_ENC_PIC_PARAMS>(), 3360);
+    for api in ALL_APIS {
+        for reset in [0, 1] {
+            reset_driver();
+            with_state(|d| d.no_dynamic_bitrate = reset == 1);
+            let mut s = open_session(&Negotiated::default(), api, "", None)?;
+            let slot = add_slot(&mut s, 0x601, false)?;
+            step(&mut s, slot, true)?;
+            assert!(matches!(
+                s.apply_bitrate(35_000, false)?,
+                BitrateOutcome::Applied
+            ));
+            let sent = with_state(|d| d.reconfigured.unwrap().0);
+            assert_eq!(
+                (sent.resetEncoder(), sent.forceIDR()),
+                (reset, reset),
+                "{api:?}"
+            );
+            step(&mut s, slot, false)?;
+        }
+    }
+    Ok(())
 }
 
 #[test]
