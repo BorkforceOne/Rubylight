@@ -55,13 +55,18 @@ pub fn amd_realtime(config: &butterpollo_config::config::Config) -> bool {
 /// (`amd_realtime_gpu_priority = true`, #256). NVIDIA adapters request realtime
 /// by default (including under Windows Hardware-Accelerated GPU Scheduling,
 /// where class 4 lets GPU-heavy games and frame generation stall NVENC on every
-/// other frame, #255). Setting `nvenc_realtime_hags = false` lowers NVIDIA+HAGS
-/// to high (class 4) for setups where realtime WDDM priority starves 3D game
-/// contexts (e.g. virtualized GPUs, #249). Unelevated processes fall back
-/// cleanly to high (4).
-fn priority(vendor: u32, hags: bool, realtime_hags: bool, amd_realtime: bool) -> i32 {
+/// other frame, #255: 7.8.0 had class 4 there and 7.8.1 took it back).
+///
+/// Realtime has a price beside a game that fills the GPU: the game loses some
+/// frames and other programs can stop drawing (docs/nvenc.md has the numbers).
+/// `nvenc_realtime_hags = false` lowers NVIDIA to high (class 4) for whom that
+/// matters more. It counts unless HAGS is known to be off: `hags` is `None`
+/// when Windows didn't say, and the user's choice stands then. Where realtime
+/// is refused, [`apply_priority`] falls back to high.
+fn priority(vendor: u32, hags: Option<bool>, realtime_hags: bool, amd_realtime: bool) -> i32 {
     if (butterpollo_media_policy::encoder_gpu::is_amd(vendor) && amd_realtime)
-        || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags))
+        || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor)
+            && (hags == Some(false) || realtime_hags))
     {
         REALTIME
     } else {
@@ -111,10 +116,11 @@ pub(crate) fn raise_new_device(device: &ID3D11Device, vendor: u32) {
 
 /// Default process GPU scheduling class for `vendor` and HAGS state.
 #[cfg(test)]
-fn default_priority(vendor: u32, hags: bool) -> i32 {
+fn default_priority(vendor: u32, hags: Option<bool>) -> i32 {
     priority(vendor, hags, true, false)
 }
-/// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`.
+/// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`, or `None` when
+/// Windows doesn't answer.
 ///
 /// # Safety
 /// The symbols are gdi32's D3DKMT exports with these signatures.
@@ -123,13 +129,13 @@ unsafe fn hags(
     open: unsafe extern "system" fn(*mut Open) -> i32,
     query: unsafe extern "system" fn(*mut Query) -> i32,
     close: unsafe extern "system" fn(*mut Close) -> i32,
-) -> bool {
+) -> Option<bool> {
     let mut adapter = Open { luid, adapter: 0 };
     // SAFETY: Per the contract; every pointer is a live local, and the adapter handle is closed
     // once after the query.
     unsafe {
         if open(&mut adapter) < 0 {
-            return false;
+            return None;
         }
         let mut caps = 0u32;
         let mut info = Query {
@@ -142,7 +148,7 @@ unsafe fn hags(
         close(&mut Close {
             adapter: adapter.adapter,
         });
-        result >= 0 && caps & 2 != 0
+        (result >= 0).then_some(caps & 2 != 0)
     }
 }
 struct ProcessPriority {
@@ -177,7 +183,7 @@ fn apply_priority(mut set: impl FnMut(i32) -> i32, wanted: i32, warned: &mut boo
     if !std::mem::replace(warned, true) {
         tracing::warn!(
             status = format!("{code:#x}"),
-            "realtime GPU scheduling was denied (it needs administrator rights), so the host runs at high, where encoding can fall behind a game that fills the GPU"
+            "Windows refused realtime GPU scheduling (it can need administrator rights), so the host runs at high, where encoding can fall behind a game that fills the GPU"
         );
     }
     Ok(HIGH)
@@ -272,13 +278,13 @@ pub fn configure(
                 device
                     .GetAdapter()
                     .and_then(|adapter| adapter.GetDesc())
-                    .map(|desc| hags(desc.AdapterLuid, *open, *query, *close))
-                    .unwrap_or(false)
+                    .ok()
+                    .and_then(|desc| hags(desc.AdapterLuid, *open, *query, *close))
             } else {
-                false
+                None
             }
         } else {
-            false
+            None
         };
         let mut state = PROCESS_PRIORITY.lock().unwrap();
         let mut original = 2;
@@ -302,6 +308,7 @@ pub fn configure(
         state.configured = Some(priority);
         tracing::info!(
             vendor = format!("{:#x}", gpu.vendor),
+            // Absent when Windows didn't say.
             hags,
             amd_realtime,
             realtime_hags,
@@ -325,14 +332,14 @@ mod tests {
             butterpollo_config::config::Config::parse("amd_realtime_gpu_priority = true\n")
                 .unwrap();
         assert!(amd_realtime(&opted_in));
-        for hags in [false, true] {
+        for hags in [None, Some(false), Some(true)] {
             for realtime_hags in [false, true] {
                 assert_eq!(priority(0x1002, hags, realtime_hags, false), HIGH);
                 assert_eq!(priority(0x1002, hags, realtime_hags, true), REALTIME);
             }
         }
         for vendor in [0x8086, 0] {
-            for hags in [false, true] {
+            for hags in [None, Some(false), Some(true)] {
                 for realtime_hags in [false, true] {
                     for amd_rt in [false, true] {
                         assert_eq!(priority(vendor, hags, realtime_hags, amd_rt), HIGH);
@@ -345,16 +352,48 @@ mod tests {
     fn nvidia_requests_realtime_under_hags_by_default_and_high_when_disabled() {
         assert_eq!(REALTIME, 5);
         assert!(butterpollo_config::config::Config::default().boolean("nvenc_realtime_hags", true));
-        assert_eq!(default_priority(0x10de, false), REALTIME);
-        assert_eq!(default_priority(0x10de, true), REALTIME);
-        assert_eq!(default_priority(0x1002, true), HIGH);
-        assert_eq!(default_priority(0x1002, false), HIGH);
-        for amd_rt in [false, true] {
-            assert_eq!(priority(0x10de, false, true, amd_rt), REALTIME);
-            assert_eq!(priority(0x10de, false, false, amd_rt), REALTIME);
-            assert_eq!(priority(0x10de, true, true, amd_rt), REALTIME);
-            assert_eq!(priority(0x10de, true, false, amd_rt), HIGH);
+        for hags in [None, Some(false), Some(true)] {
+            assert_eq!(default_priority(0x10de, hags), REALTIME);
+            assert_eq!(default_priority(0x1002, hags), HIGH);
         }
+        for amd_rt in [false, true] {
+            assert_eq!(priority(0x10de, Some(false), true, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, Some(false), false, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, Some(true), true, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, Some(true), false, amd_rt), HIGH);
+        }
+    }
+    #[test]
+    fn nvidia_stays_high_when_realtime_is_off_and_windows_does_not_say_whether_hags_is_on() {
+        unsafe extern "system" fn opened(_: *mut Open) -> i32 {
+            0
+        }
+        unsafe extern "system" fn refused_open(_: *mut Open) -> i32 {
+            -1
+        }
+        unsafe extern "system" fn refused(_: *mut Query) -> i32 {
+            -1
+        }
+        unsafe extern "system" fn off(_: *mut Query) -> i32 {
+            0
+        }
+        unsafe extern "system" fn on(query: *mut Query) -> i32 {
+            // SAFETY: `hags` passes a live query whose data is one u32.
+            unsafe { *(*query).data.cast::<u32>() = 2 };
+            0
+        }
+        unsafe extern "system" fn closed(_: *mut Close) -> i32 {
+            0
+        }
+        // SAFETY: the stand-ins have the exports' signatures.
+        let class = |open, query| unsafe {
+            let hags = hags(LUID::default(), open, query, closed);
+            (hags, priority(0x10de, hags, false, false))
+        };
+        assert_eq!(class(refused_open, on), (None, HIGH));
+        assert_eq!(class(opened, refused), (None, HIGH));
+        assert_eq!(class(opened, on), (Some(true), HIGH));
+        assert_eq!(class(opened, off), (Some(false), REALTIME));
     }
     #[test]
     fn capture_devices_are_raised_on_every_gpu_unless_the_setting_is_off() {
