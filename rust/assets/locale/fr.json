@@ -1425,7 +1425,7 @@
     "restore_radeon": "Restaurer les paramètres Radeon",
     "back": "Retour",
     "profile": "Profil : ",
-    "disconnect": "Déconnecter (jeu actif)",
+    "disconnect": "Se déconnecter (jeu actif)",
     "end_session": "Terminer la session",
     "close_game": "Quitter le jeu",
     "run": "Lancer",
@@ -1447,7 +1447,7 @@
     "fail_graphics_unavailable": "Paramètres graphiques hors menu",
     "items": {
       "audio_night_mode": "Mode nuit",
-      "audio_headphone_surround": "Son surround casque",
+      "audio_headphone_surround": "Surround au casque",
       "encoder_focus": "Priorité d'encodage",
       "sleep_after_idle_minutes": "Veille si inactif",
       "privacy_curtain": "Rideau de confidentialité",
