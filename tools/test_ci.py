@@ -707,6 +707,24 @@ class Watch(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn('Not started: Rubylight Windows', out)
 
+    def test_a_question_outlives_a_short_outage_and_a_start_is_never_repeated(self):
+        def answers(*items):
+            return mock.patch.object(ci.subprocess, 'run', side_effect=[
+                mock.Mock(returncode=code, stdout=out, stderr=err) for code, out, err in items])
+        away = (1, '', 'failed to get runs: HTTP 503: No server is currently available')
+        with mock.patch.object(ci.time, 'sleep') as sleep:
+            with answers(away, away, (0, '[]', '')):
+                self.assertEqual(ci.gh('run', 'list'), '[]')
+            self.assertEqual(sleep.call_count, 2)
+            sleep.reset_mock()
+            for args, answer in ((('run', 'list'), (1, '', 'HTTP 404: Not Found')), (('workflow', 'run', 'x.yml'), away)):
+                with answers(answer), self.assertRaises(SystemExit):
+                    ci.gh(*args)
+            with answers(*[away] * 6), self.assertRaises(SystemExit) as end:
+                ci.gh('run', 'list')
+            self.assertIn('503', str(end.exception))
+            self.assertEqual(sleep.call_count, 5)
+
     def test_an_unpushed_branch_pushes_nothing(self):
         out = io.StringIO()
         with mock.patch.object(ci, 'remote_head', return_value=None), mock.patch.object(ci, 'gh') as gh, \

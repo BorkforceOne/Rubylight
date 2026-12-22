@@ -226,6 +226,40 @@ test('what the co-op helper, Battle.net, the tips and the graphics card check an
   for (const key of ['Overwatch', 'World of Warcraft', 'You stopped it.']) assert.ok(!said.has(key), key);
 });
 
+test("warnings a player can act on are found, a driver's own words are not", () => {
+  const said = [...new Set(hostTexts().map(({ key }) => key))];
+  for (const start of ['This game only offers HDR on a real HDR display, not on a virtual one.', 'Audio capture interrupted ({error});', "Night mode doesn't apply:", 'a DualSense, which has a touchpad', 'There is no game to watch right now.']) {
+    assert.ok(said.some((key) => key.startsWith(start)), start);
+  }
+  assert.deepEqual(said.filter((key) => /\b(PyroWave|RTSP|WGC|FEC)\b.*\b(fell back|failed)\b/.test(key)), []);
+  const play = languageFile('de', [], 'play');
+  assert.ok(Object.hasOwn(play.texts, textId('The launch was stopped before the game started.')), 'why a launch in the browser was refused');
+});
+
+test('a warning put together from parts is shown whole in the language', () => {
+  const de = readLocale('de');
+  i18n.useLanguage('de', languageFile('de', null));
+  try {
+    const cases = {
+      "The PC's audio device took stereo instead of 7.1; the client hears stereo. Pick a device or driver that takes 7.1, or choose stereo.":
+        'Das Audiogerät des PCs hat stereo statt 7.1 übernommen; du hörst stereo. Nimm ein Gerät oder einen Treiber für 7.1 oder wähle stereo.',
+      "The PC's audio device took stereo instead of 5.1; the client hears stereo. Pick a device or driver that takes 5.1.":
+        'Das Audiogerät des PCs hat stereo statt 5.1 übernommen; du hörst stereo. Nimm ein Gerät oder einen Treiber für 5.1.',
+      'The gamepad driver has no Switch Pro profile, so the Nintendo controller plays as a DualSense, which keeps its gyro. Run Rubylight setup again to update the gamepad driver, then reconnect.':
+        'Der Gamepad-Treiber hat kein Profil für den Switch Pro, der Nintendo-Controller spielt deshalb als DualSense (mit Gyroskop). Führe das Setup von Rubylight erneut aus, um den Gamepad-Treiber zu aktualisieren, und verbinde dich dann neu.',
+      'The host stopped during a session ("Streaming"). The session was cleared; a game it started may still be running.':
+        'Der Host wurde während einer Sitzung beendet ("Streaming"). Die Sitzung wurde aufgeräumt; ein von ihr gestartetes Spiel läuft vielleicht noch.',
+      'The host stopped during a session of Portal 2 ("Streaming"). The session was cleared; a game it started may still be running.':
+        'Der Host wurde während einer Sitzung von Portal 2 beendet ("Streaming"). Die Sitzung wurde aufgeräumt; ein von ihr gestartetes Spiel läuft vielleicht noch.',
+    };
+    for (const [english, german] of Object.entries(cases)) assert.equal(i18n.hostText(english), german);
+    const interrupted = i18n.hostText('Audio capture interrupted (lost); sending silence until this display has a verified app again.');
+    assert.ok(interrupted.endsWith(de['sending silence until this display has a verified app again.']), interrupted);
+  } finally {
+    inEnglish();
+  }
+});
+
 test('every text has a name of its own, the same in the build and on the page', async () => {
   const { textId: onPage } = await server.ssrLoadModule('/src/lib/text-id.ts');
   const { all } = everything(); // throws when two texts share a name
