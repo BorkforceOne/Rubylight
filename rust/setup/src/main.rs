@@ -380,9 +380,10 @@ fn main() {
     // other setup is live to own one (see system::sweep_stale_setup_tasks).
     system::sweep_stale_setup_tasks();
     // Before the work, so the support bundle also has the log of a setup that crashes or loses
-    // power. A driver repair logs with the host already; an uninstall may delete that folder.
+    // power. A driver repair logs with the host already; an uninstall may delete that folder; an
+    // installer keeps it once its questions are answered (`run_install`).
     log::only_setup();
-    if !args.repair_drivers && !args.uninstall {
+    if args.update || args.repair {
         log::keep(&install::profile());
     }
     let code = if args.repair_drivers {
@@ -485,8 +486,9 @@ fn main() {
         run_install(&args)
     };
     log::line(format!("exit code {code}"));
-    // A driver repair logs with the host already; an uninstall leaves no console to read it.
-    if !args.repair_drivers && !args.uninstall {
+    // A driver repair logs with the host already; an uninstall leaves no console to read it. An
+    // installer opened and closed again would push out the log of the update that failed.
+    if !args.repair_drivers && !args.uninstall && code != CANCELLED {
         log::keep(&install::profile());
     }
     std::process::exit(code);
@@ -506,6 +508,9 @@ fn initial_driver_choices(
     let gamepad = !no_gamepad_driver && (!existing_install || !gamepad_declined);
     (display, gamepad)
 }
+
+/// The exit code of a setup its user closed before it changed anything.
+const CANCELLED: i32 = 1223;
 
 fn run_install(args: &Arguments) -> i32 {
     let found = detect::scan();
@@ -548,7 +553,7 @@ fn run_install(args: &Arguments) -> i32 {
             if choice.other {
                 side_by_side = true;
             } else if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
         }
         // Updating from inside a stream is fine: the stream ends while
@@ -618,7 +623,7 @@ fn run_install(args: &Arguments) -> i32 {
                 }
                 continue;
             } else if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
             end_streams |= streaming || previous_host;
             break;
@@ -637,7 +642,7 @@ fn run_install(args: &Arguments) -> i32 {
                 Some(("Install USB audio and haptics support", usbip_driver)),
             );
             if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
             usbip_driver = choice.checked;
         }
@@ -658,7 +663,7 @@ fn run_install(args: &Arguments) -> i32 {
                 Some(("Turn on Wake-on-LAN", wake_on_lan)),
             );
             if !choice.accepted {
-                return 1223;
+                return CANCELLED;
             }
             wake_on_lan = choice.checked;
         }
@@ -681,6 +686,7 @@ fn run_install(args: &Arguments) -> i32 {
     // A quiet run asks nothing: without an option it gives no answer to save.
     let usbip_answer = args.usbip_driver.or((!args.quiet).then_some(usbip_driver));
     let wake_answer = args.wake_on_lan.or((!args.quiet).then_some(wake_on_lan));
+    log::keep(&install::profile());
     let options = install::Options {
         install_dir: Some(folder),
         gamepad_driver,
@@ -791,7 +797,7 @@ fn run_uninstall(args: &Arguments) -> i32 {
             )),
         );
         if !choice.accepted {
-            return 1223;
+            return CANCELLED;
         }
         options.factory_reset = choice.checked;
     }
@@ -1200,6 +1206,18 @@ mod tests {
         let work = at("let code = if args.repair_drivers {");
         assert!(lock < alone && alone < work);
         assert!(main[alone..work].contains("log::keep(&install::profile());"));
+        // An installer that is opened and closed again leaves the logs before it alone.
+        assert!(main[alone..work].contains("if args.update || args.repair {"));
+        let installing = &main[at("fn run_install(")..];
+        let kept = installing
+            .find("log::keep(")
+            .expect("run_install keeps its log");
+        let last_question = installing
+            .find("wake::question(")
+            .expect("the last question");
+        let work = installing.find("install::install(").expect("the work");
+        assert!(last_question < kept && kept < work);
+        assert!(main.contains(concat!("&& code != ", "CANCELLED {")));
     }
     #[test]
     fn upgrades_preserve_declined_driver_choices_and_respect_cli_flags() {
