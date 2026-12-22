@@ -389,18 +389,10 @@ impl Host {
     }
 
     fn reap_idle_audio(&self) {
-        self.reap_idle_audio_at(
-            Instant::now(),
-            butterpollo_win_io::audio_app_route::players_on,
-        );
+        self.reap_idle_audio_at(Instant::now());
     }
 
-    /// `players` reads which programs have their sound open on a device.
-    pub(super) fn reap_idle_audio_at(
-        &self,
-        now: Instant,
-        players: impl FnOnce(&str) -> Result<Vec<butterpollo_win_io::audio_app_route::Player>>,
-    ) {
+    pub(super) fn reap_idle_audio_at(&self, now: Instant) {
         // With `hold_sink_while_paused` (on by default, nightjar#7) a game left
         // running keeps the virtual speakers as the default until a device
         // returns, End session or the game stops, avoiding Windows endpoint
@@ -438,7 +430,7 @@ impl Host {
                         }
                     };
                     let idle = now.saturating_duration_since(started);
-                    Some((Arc::downgrade(route), route.sink.clone(), idle))
+                    Some((Arc::downgrade(route), idle))
                 }
                 _ => {
                     *idle_since = None;
@@ -447,12 +439,11 @@ impl Host {
             }
         };
         let mut sound = self.desktop_sound.lock().unwrap();
-        let Some((idle_route, sink, idle)) = idle else {
+        let Some((idle_route, idle)) = idle else {
             *sound = Default::default();
             return;
         };
-        // Asks Windows about the speakers: never under the route's lock.
-        let held = on_desktop && sound.holds(now, idle, revert_delay, || players(&sink));
+        let held = on_desktop && sound.holds(now, idle, revert_delay);
         if held || idle < revert_delay {
             return;
         }
@@ -472,6 +463,72 @@ impl Host {
             }
         };
         drop(audio);
+    }
+
+    /// Looks which programs play on the virtual speakers after a disconnect from Desktop, for the
+    /// next [`Self::reap_paused_display`] (`desktop_sound`). It asks Windows, so housekeeping calls
+    /// it before it takes `launch_transition`, and no lock is held meanwhile.
+    pub fn listen_after_desktop(&self) {
+        self.listen_after_desktop_at(
+            Instant::now(),
+            butterpollo_win_io::audio_app_route::players_on,
+        );
+    }
+
+    /// `players` reads which programs have their sound open on a device.
+    pub(super) fn listen_after_desktop_at(
+        &self,
+        now: Instant,
+        players: impl FnOnce(&str) -> Result<Vec<butterpollo_win_io::audio_app_route::Player>>,
+    ) {
+        let delay = {
+            let config = self.config.read().unwrap();
+            if !config.boolean("hold_sink_while_paused", true) {
+                return;
+            }
+            config.dd_config_revert_delay()
+        };
+        if !self
+            .current_app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|app| app.is_desktop())
+        {
+            return;
+        }
+        // Only `reap_idle_audio` says since when they are idle: speakers a launch has just taken
+        // have no stream yet either.
+        let left = {
+            let audio = self.app_audio.lock().unwrap();
+            let idle_since = self.app_audio_idle_since.lock().unwrap();
+            match (audio.as_ref(), idle_since.as_ref()) {
+                (Some(route), Some((idle, since)))
+                    if Arc::strong_count(route) == 1
+                        && std::ptr::eq(idle.as_ptr(), Arc::as_ptr(route)) =>
+                {
+                    Some((route.sink.clone(), *since))
+                }
+                _ => None,
+            }
+        };
+        let Some((sink, since)) = left else {
+            return;
+        };
+        if !self.desktop_sound.lock().unwrap().due(now) {
+            return;
+        }
+        // Nothing is known to play on a device that cannot be read, such as one that is gone.
+        let players = players(&sink).unwrap_or_else(|error| {
+            tracing::debug!(error = %format!("{error:#}"), "could not read what plays on the virtual speakers");
+            vec![]
+        });
+        self.desktop_sound.lock().unwrap().note(
+            now,
+            now.saturating_duration_since(since),
+            delay,
+            &players,
+        );
     }
 
     fn reap_expired_displays(&self) {

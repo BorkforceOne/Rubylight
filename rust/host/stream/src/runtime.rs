@@ -730,6 +730,8 @@ pub async fn maintain(
             {
                 let h = h.clone();
                 housekeeping = Some(tokio::task::spawn_blocking(move || {
+                    // Before the lock: it asks Windows, and a launch must not wait for that.
+                    h.listen_after_desktop();
                     let Ok(_transition) = h.launch_transition.try_lock() else {
                         return;
                     };

@@ -4,8 +4,10 @@
 //! never ends, so kept for it they would leave the PC silent. They stay only for a program that
 //! really played while the last device left, so a game started by hand has its sound on reconnect
 //! (#226), and only until that program closed its sound.
+//!
+//! Housekeeping looks who plays before it takes `launch_transition` (`Host::listen_after_desktop`):
+//! Windows can take its time to answer, and a launch must not wait for that.
 
-use anyhow::Result;
 use butterpollo_win_io::audio_app_route::Player;
 use std::{
     collections::BTreeSet,
@@ -14,7 +16,9 @@ use std::{
 
 /// Listen at least this long, whatever the revert delay: a game can be silent for a moment.
 const LISTEN: Duration = Duration::from_secs(1);
+/// How often to look during [`LISTEN`], and for the rest of a longer revert delay.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+const LOOK_AGAIN_EVERY: Duration = Duration::from_secs(1);
 /// How often to look whether the program that played still has its sound open: that can take hours.
 const HOLD_LOOK_EVERY: Duration = Duration::from_secs(2);
 /// A program that opens its sound anew, for another device or a level, has it back by then.
@@ -31,40 +35,45 @@ pub(crate) struct DesktopSound {
 }
 
 impl DesktopSound {
-    /// Whether the speakers stay, `idle` after the last stream left them. `delay` is how long
-    /// they stay in any case (`dd_config_revert_delay`).
-    pub(super) fn holds(
+    /// Whether it is time to look who plays.
+    pub(super) fn due(&self, now: Instant) -> bool {
+        self.next_look.is_none_or(|at| now >= at)
+    }
+
+    /// Takes in the programs with their sound open on the speakers `idle` after the last stream
+    /// left them. `delay` as in [`Self::holds`].
+    pub(super) fn note(
         &mut self,
         now: Instant,
         idle: Duration,
         delay: Duration,
-        players: impl FnOnce() -> Result<Vec<Player>>,
-    ) -> bool {
+        players: &[Player],
+    ) {
         let listening = idle < delay.max(LISTEN);
-        if self.next_look.is_none_or(|at| now >= at) {
-            self.next_look = Some(
-                now + if listening {
-                    LOOK_EVERY
-                } else {
-                    HOLD_LOOK_EVERY
-                },
-            );
-            // Nothing is known to play on a device that cannot be read, such as one that is gone.
-            let players = players().unwrap_or_else(|error| {
-                tracing::debug!(error = %format!("{error:#}"), "could not read what plays on the virtual speakers");
-                vec![]
-            });
-            if listening {
-                self.heard
-                    .extend(players.iter().filter(|p| p.sounding).map(|p| p.pid));
-            }
-            if players.iter().any(|p| self.heard.contains(&p.pid)) {
-                self.closed_since = None;
+        self.next_look = Some(
+            now + if idle < LISTEN {
+                LOOK_EVERY
+            } else if listening {
+                LOOK_AGAIN_EVERY
             } else {
-                self.closed_since.get_or_insert(now);
-            }
-        }
+                HOLD_LOOK_EVERY
+            },
+        );
         if listening {
+            self.heard
+                .extend(players.iter().filter(|p| p.sounding).map(|p| p.pid));
+        }
+        if players.iter().any(|p| self.heard.contains(&p.pid)) {
+            self.closed_since = None;
+        } else {
+            self.closed_since.get_or_insert(now);
+        }
+    }
+
+    /// Whether the speakers stay, `idle` after the last stream left them. `delay` is how long
+    /// they stay in any case (`dd_config_revert_delay`).
+    pub(super) fn holds(&mut self, now: Instant, idle: Duration, delay: Duration) -> bool {
+        if idle < delay.max(LISTEN) {
             return true;
         }
         let holds = !self.heard.is_empty()
@@ -111,10 +120,10 @@ mod tests {
             assert!(desktop.is_desktop());
             *host.current_app.lock().unwrap() = Some(desktop);
             *host.app_audio.lock().unwrap() = Some(Arc::new(Route::detached(&host.directory)));
-            Self {
-                fixture,
-                start: Instant::now(),
-            }
+            let start = Instant::now();
+            // The first round only notices that nobody streams.
+            host.reap_idle_audio_at(start);
+            Self { fixture, start }
         }
         /// Whether the virtual speakers are still there `ms` after the device left, with
         /// `players` on them now: (pid, sounding).
@@ -123,10 +132,14 @@ mod tests {
                 .iter()
                 .map(|&(pid, sounding)| Player { pid, sounding })
                 .collect();
-            self.fixture
-                .host
-                .reap_idle_audio_at(self.start + Duration::from_millis(ms), |_| Ok(players));
+            self.round(ms, |_| Ok(players));
             self.fixture.host.app_audio.lock().unwrap().is_some()
+        }
+        /// One round of housekeeping.
+        fn round(&self, ms: u64, players: impl FnOnce(&str) -> anyhow::Result<Vec<Player>>) {
+            let now = self.start + Duration::from_millis(ms);
+            self.fixture.host.listen_after_desktop_at(now, players);
+            self.fixture.host.reap_idle_audio_at(now);
         }
     }
 
@@ -148,11 +161,7 @@ mod tests {
         // Speakers that cannot be read are not kept.
         let left = Left::desktop("");
         for ms in [0, 3000] {
-            left.fixture
-                .host
-                .reap_idle_audio_at(left.start + Duration::from_millis(ms), |_| {
-                    anyhow::bail!("the device is gone")
-                });
+            left.round(ms, |_| anyhow::bail!("the device is gone"));
         }
         assert!(left.fixture.host.app_audio.lock().unwrap().is_none());
     }
@@ -182,18 +191,57 @@ mod tests {
             looks.set(0);
             for ms in (from..to).step_by(100) {
                 let idle = Duration::from_millis(ms);
-                assert!(sound.holds(start + idle, idle, Duration::from_secs(3), || {
+                let (now, delay) = (start + idle, Duration::from_secs(3));
+                if sound.due(now) {
                     looks.set(looks.get() + 1);
-                    Ok(vec![Player {
+                    let playing = Player {
                         pid: 9,
                         sounding: true,
-                    }])
-                }));
+                    };
+                    sound.note(now, idle, delay, &[playing]);
+                }
+                assert!(sound.holds(now, idle, delay));
             }
             looks.get()
         };
-        assert_eq!(looks_until(0, 3000), 10);
+        assert_eq!(looks_until(0, 3000), 6);
         assert_eq!(looks_until(3000, 63_000), 30);
+    }
+
+    /// Windows can take its time to say who plays, and a launch must not wait for that.
+    #[test]
+    fn nothing_is_locked_while_windows_is_asked_who_plays() {
+        let left = Left::desktop("");
+        let host = &left.fixture.host;
+        let asked = std::cell::Cell::new(false);
+        // A launch is on its way, so housekeeping does not get past its lock.
+        let launching = host.launch_transition.lock().unwrap();
+        host.listen_after_desktop_at(left.start, |_| {
+            asked.set(true);
+            assert!(host.current_app.try_lock().is_ok());
+            assert!(host.app_audio.try_lock().is_ok());
+            assert!(host.app_audio_idle_since.try_lock().is_ok());
+            assert!(host.desktop_sound.try_lock().is_ok());
+            Ok(vec![Player {
+                pid: 9,
+                sounding: true,
+            }])
+        });
+        drop(launching);
+        assert!(asked.get());
+        assert!(left.held(4000, &[(9, false)]));
+    }
+
+    /// Speakers a launch has just taken are not idle: only housekeeping, which waits for the
+    /// launch, starts to count.
+    #[test]
+    fn a_look_during_a_launch_does_not_start_the_clock() {
+        let left = Left::desktop("");
+        let host = &left.fixture.host;
+        *host.app_audio.lock().unwrap() = Some(Arc::new(Route::detached(&host.directory)));
+        host.listen_after_desktop_at(left.start, |_| unreachable!("nobody left these speakers"));
+        assert!(left.held(60_000, &[]));
+        assert!(!left.held(63_000, &[]));
     }
 
     #[test]
