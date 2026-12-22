@@ -142,8 +142,7 @@ impl<P, A> Session<P, A> {
             .note_full(self.bitrate.load(Ordering::Acquire));
     }
     /// A frame the video sender sent: its wire frame number, packets (data and
-    /// parity) and wire bytes. Any sender path may call it: it takes no lock but the short
-    /// one over the average picture size.
+    /// parity) and wire bytes. Lock-free, so any sender path may call it.
     pub fn record_link_sent(&self, wire_frame: u32, packets: usize, wire_bytes: u64) {
         self.record_link_sent_at(wire_frame, packets, wire_bytes, Instant::now());
     }

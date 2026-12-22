@@ -526,7 +526,7 @@ impl Encoder {
     }
     /// Whether the driver takes a new bitrate without a reset, which forces a keyframe.
     pub fn changes_rate_in_place(&self) -> bool {
-        self.session.changes_rate_in_place()
+        self.session.dynamic_bitrate
     }
     /// Inter frames encoded again as keyframes since the encoder opened.
     pub fn reencoded_cuts(&self) -> u64 {

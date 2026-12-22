@@ -143,20 +143,6 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// Pictures sent too fast for a slow port are lost until the guard has slowed the pace. A
-    /// raise must not keep it from seeing them.
-    #[test]
-    fn a_slow_port_is_paced_as_early_with_raised_parity() {
-        let on = scenarios::shallow_port();
-        let mut off = on.clone();
-        off.stream.burst_parity = false;
-        let [without, with] = [&off, &on].map(super::super::simulate);
-        let slowed = without.paced_down_ms.expect("the port loses pictures");
-        assert!(slowed < 5_000, "{slowed} ms");
-        assert_eq!(with.paced_down_ms, Some(slowed));
-        assert_eq!(with.lost_frames, without.lost_frames);
-    }
-
     /// A stream over its path is held near the path and does not keep the queue full.
     #[test]
     fn a_wall_is_found_and_respected() {

@@ -149,7 +149,6 @@ impl Session {
             reset_refused: None,
             raised: false,
             raise_refused: false,
-            in_place_refused: false,
             bitrate_changed_at: None,
             frame_cap_target: None,
             frame_cap_floor: 0,

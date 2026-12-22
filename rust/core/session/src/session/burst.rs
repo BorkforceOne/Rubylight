@@ -1,8 +1,7 @@
 //! The session's raised parity while a burst of loss lasts
 //! ([`butterpollo_media_policy::burst_parity`]): on for a stream whose error correction is the
 //! host's, whose client reports what it could not rebuild and whose encoder takes a new rate
-//! without a keyframe. While the keyframe-loss guard still watches a fast send pace, nothing is
-//! raised: the pace may be the cause. [`Session::fec_percent`] stays the ordinary share throughout, which is
+//! without a keyframe. [`Session::fec_percent`] stays the ordinary share throughout, which is
 //! what pacing and the bitrate controllers budget with.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

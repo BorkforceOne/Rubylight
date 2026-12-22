@@ -33,7 +33,6 @@ use std::time::{Duration, Instant};
 use crate::adaptive_bitrate::WireBudget;
 use crate::burst_parity::{self, BurstParity};
 use crate::congestion::{self, Congestion, Feedback, PacketResult};
-use crate::keyframe_loss::KeyframeLoss;
 use crate::link_rate::{self, LinkRate};
 use crate::network_pacing;
 use crate::packet::VideoPacketizer;
@@ -127,10 +126,6 @@ struct StreamCfg {
     feedback_ms: u64,
     /// The host raises the parity while a burst of loss lasts ([`burst_parity`]).
     burst_parity: bool,
-    /// Every how many pictures one is large, and its size in percent of an ordinary one.
-    large: Option<(u32, u32)>,
-    /// The guard that slows the send pace after repeated losses ([`KeyframeLoss`]).
-    pace_guard: bool,
 }
 
 impl Default for StreamCfg {
@@ -149,8 +144,6 @@ impl Default for StreamCfg {
             repair_pct: 150,
             feedback_ms: 2,
             burst_parity: true,
-            large: None,
-            pace_guard: false,
         }
     }
 }
@@ -328,8 +321,6 @@ struct Trace {
     cuts: u32,
     probes: u32,
     failed_probes: u32,
-    /// When the guard slowed the send pace.
-    paced_down_ms: Option<u64>,
     decisions: Fnv,
 }
 
@@ -367,7 +358,6 @@ fn simulate(sc: &Scenario) -> Trace {
         cuts: 0,
         probes: 0,
         failed_probes: 0,
-        paced_down_ms: None,
         decisions: Fnv::new(),
     };
     let fps = u64::from(sc.stream.fps.max(1));
@@ -375,7 +365,6 @@ fn simulate(sc: &Scenario) -> Trace {
     let mut sender_free_us = 0u64;
     let mut burst = BurstParity::default();
     let mut average = burst_parity::Average::default();
-    let mut guard = KeyframeLoss::new(sc.stream.pace_guard);
     for now_ms in 0..sc.duration_ms {
         let now_us = now_ms * 1_000;
         let phase = *sc
@@ -411,10 +400,7 @@ fn simulate(sc: &Scenario) -> Trace {
             } else if repair {
                 sc.stream.repair_pct
             } else {
-                sc.stream
-                    .large
-                    .filter(|(every, _)| index.is_multiple_of(*every))
-                    .map_or(0, |(_, percent)| percent)
+                0
             };
             if big_pct > 0 {
                 let big = bytes.max(allowance) * u64::from(big_pct) / 100;
@@ -450,9 +436,7 @@ fn simulate(sc: &Scenario) -> Trace {
             let pace_bps = cc.as_ref().and_then(|c| c.pace_bps).unwrap_or_else(|| {
                 let needed =
                     network_pacing::video_wire_rate_bps(&steady, encoder_kbps, period, true);
-                let route =
-                    |wireless| network_pacing::rate_bps(0, encoder_kbps, 0, wireless, needed);
-                guard.bps(route(sc.stream.wireless), route(true))
+                network_pacing::rate_bps(0, encoder_kbps, 0, sc.stream.wireless, needed)
             });
             let gap_us = DATAGRAM * 8 * 1_000_000 / pace_bps.max(1);
             t.frames.push((frame_us / 1_000, encoder_kbps));
@@ -466,7 +450,6 @@ fn simulate(sc: &Scenario) -> Trace {
                 continue;
             }
             average.note(wire_frame, packets as usize);
-            guard.sending_at(wire_frame, idr, at(frame_us));
             lr.on_sent(
                 wire_frame,
                 packets as u32,
@@ -576,12 +559,7 @@ fn simulate(sc: &Scenario) -> Trace {
                     lr.on_status(&status, at(now_us));
                     if lost {
                         lr.on_unrecoverable(status.frame, false, at(now_us));
-                        let slowed = guard.unrecoverable(status.frame, index, period, at(now_us));
-                        if slowed.is_some() {
-                            t.paced_down_ms.get_or_insert(now_ms);
-                        }
-                        let guarding = guard.enabled() && !guard.latched();
-                        if sc.stream.burst_parity && !guarding {
+                        if sc.stream.burst_parity {
                             burst.on_lost(FEC, burst_parity::lost_share(&status), at(now_us));
                         }
                     }

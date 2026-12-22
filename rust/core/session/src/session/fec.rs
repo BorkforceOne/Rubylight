@@ -241,7 +241,7 @@ impl<P, A> Session<P, A> {
             let saved = !failed
                 && self.fec_raised()
                 && self.burst_saved(&status, self.link_reordered(), now);
-            let (keyframe, network_loss, outcome, guarding) = {
+            let (keyframe, network_loss, outcome) = {
                 let mut loss = self.keyframe_loss.lock().unwrap();
                 if loss.is_abandoned(frame) {
                     return;
@@ -252,10 +252,7 @@ impl<P, A> Session<P, A> {
                     let latched = loss.unrecoverable(frame, last_sent.unwrap(), period, now);
                     (latched, loss.take_ignored())
                 });
-                // A send pace the guard has not slowed yet may be what loses these pictures:
-                // a raise would hide the losses the guard counts and leave their cause.
-                let guarding = loss.enabled() && !loss.latched();
-                (keyframe, network_loss, outcome, guarding)
+                (keyframe, network_loss, outcome)
             };
             let status_received =
                 u32::from(status.received_data) + u32::from(status.received_parity);
@@ -273,7 +270,7 @@ impl<P, A> Session<P, A> {
             } else {
                 self.link_status_parsed(&status, network_loss, keyframe, now);
             }
-            if failed && network_loss && !guarding {
+            if failed && network_loss {
                 self.burst_lost(&status, now);
             }
             if let Some((latched, ignored)) = outcome {
@@ -742,8 +739,7 @@ impl<P, A> Session<P, A> {
             && (self.config.moonlight_features
                 & butterpollo_media_policy::rtsp::FEC_STATUS_FEATURE
                 != 0);
-        // The size limit of a raise counts packets in the GF(2^8) layout.
-        self.configure_burst(allow && !self.config.fec_gf16);
+        self.configure_burst(allow);
         let mut guard = self.host_fec.lock().unwrap();
         if allow {
             *guard =

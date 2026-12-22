@@ -137,22 +137,6 @@ fn a_block_only_the_raise_saved_still_counts_as_lost() {
     assert!(!s.burst_saved(&saved, 0.2, Instant::now()));
 }
 
-/// Three lost pictures slow a send pace that is too fast for the client's port, which ends that
-/// loss. A raise after the first would keep the second and third from being lost, not the cause.
-#[test]
-fn nothing_is_raised_before_the_send_pace_has_been_slowed() {
-    let s = burst_session(true);
-    s.configure_keyframe_loss(true);
-    s.record_fec_status(&report(90, 20, 70, 30));
-    s.record_fec_status(&report(91, 20, 70, 30));
-    assert!(!s.fec_raised());
-    assert!(!s.keyframe_loss.lock().unwrap().latched());
-    // The third slows the pace; from here on the raise is what helps.
-    s.record_fec_status(&report(92, 20, 70, 30));
-    assert!(s.keyframe_loss.lock().unwrap().latched());
-    assert!(s.fec_raised());
-}
-
 #[test]
 fn who_gets_no_raise() {
     use butterpollo_media_policy::extensions::FecChoice;
@@ -174,17 +158,6 @@ fn who_gets_no_raise() {
     assert!(!s.fec_raised());
     let s = burst_session(true);
     s.configure_host_adaptive_fec(false);
-    s.record_fec_status(&report(90, 20, 70, 30));
-    assert!(!s.fec_raised());
-    // Error correction whose packets the size limit does not count.
-    let s = burst_session(true);
-    let mut wide = s.config.clone();
-    wide.fec_gf16 = true;
-    let s = Session::new(launch("wide", Role::Stream), wide);
-    s.configure_fec(20);
-    s.configure_host_adaptive_fec(true);
-    s.set_rate_in_place(true);
-    s.stats.video_frame.store(100, Ordering::Release);
     s.record_fec_status(&report(90, 20, 70, 30));
     assert!(!s.fec_raised());
     // A picture the host itself gave up.
