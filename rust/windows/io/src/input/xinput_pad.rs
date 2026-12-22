@@ -454,3 +454,6 @@ impl Client {
 #[cfg(test)]
 #[path = "xinput_pad_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "xinput_pad_driver_tests.rs"]
+mod driver_tests;

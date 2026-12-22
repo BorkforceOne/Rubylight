@@ -36,6 +36,17 @@ Requires the MSVC Rust toolchain (`rust-toolchain.toml`), Visual Studio C++ x64 
 
 `-TestSign` signs the package with a throwaway test certificate under `target\signing` without adding anything to Windows certificate stores.
 
+### Testing the XInput pad with the driver
+
+Two ignored tests in `rust/windows/io/src/input/xinput_pad_driver_tests.rs` read real pads through every XInput library. They need the driver and administrator rights, and they plug controllers in, so run them on a PC that is thrown away afterwards, never on one with an installed Rubylight. With the package that `rust/build.ps1 -Package` lays out (its `drivers\rubylight-gamepad` holds `install-local.ps1` and `nefconc.exe`):
+
+```powershell
+& "$package\drivers\rubylight-gamepad\install-local.ps1"
+python tools\dev.py cargo -- test --locked -p butterpollo-win-io --lib four_pads_reach_games -- --ignored --nocapture
+```
+
+`a_held_pad_comes_back_after_its_driver_was_replaced` holds a pad for `RUBYLIGHT_HOLD_PAD_SECONDS`. Start it, install a package with another version meanwhile (`build-package.ps1 -Version`), and it says how long the pad was away.
+
 ## Local installation
 
 Elevated `install-local.ps1` (run automatically by `butterpollo-setup.exe`) installs the driver package onto `Root\RubylightVirtualGamepad`. XInput pads take the driver from the driver store when the host creates them. See `rust/drivers/rubylight-vdisplay/README.md` for details on self-signed local catalog trust vs release Authenticode catalogs.
