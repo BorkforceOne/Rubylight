@@ -3,6 +3,7 @@
   // revoke. A link's token is shown once, right after it is made: the host keeps only its hash.
   import { onDestroy, onMount } from 'svelte';
   import Badge from '../Badge.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Dialog from '../Dialog.svelte';
@@ -428,7 +429,7 @@
   {:else if !guests.length && !invites.length}
     <p class="muted row">{activeRoom ? 'No guests watching yet. Share an invite link to let them join.' : 'No guests'}</p>
   {:else}
-    <ul class="list" aria-label="Guests and links">
+    <ul class="list" aria-label="Guests and links" {@attach keepRowFocus}>
       {#each guests as guest (guest.id)}
         <li>
           <div class="who">

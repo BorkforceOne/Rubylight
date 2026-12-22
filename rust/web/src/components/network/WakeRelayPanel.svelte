@@ -11,6 +11,7 @@
   import StatusPill from '../StatusPill.svelte';
   import { api, type WakeRelayPeer, type WakeRelayStatus } from '../../lib/api';
   import { confirm } from '../../lib/feedback.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { poll } from '../../lib/format';
   import { link } from '../../lib/router.svelte';
   import { reason } from '../maintenance/util';
@@ -151,7 +152,7 @@
       <p class="pad off muted">Off. Turn on Play over the internet, then Remote wake relay, under Discovery and internet above.</p>
     {/if}
     {#if relays.length}
-      <ul>
+      <ul {@attach keepRowFocus}>
         {#each relays as relay (relay.id)}
           {@const stale = relayStale(relay, now)}
           <li>
@@ -164,9 +165,8 @@
                   <StatusPill status="ready" />
                 {/if}
               </div>
-              <div class="meta muted">
+              <div class="meta muted dots">
                 <span>{relaySeen(relay)}</span>
-                <span aria-hidden="true">·</span>
                 <span>Added {added(relay)}</span>
               </div>
               {#if stale && status.enabled}
@@ -206,10 +206,9 @@
     padding: 0;
   }
   ul > li {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
     gap: var(--space-3);
     padding: var(--space-3) var(--inset);
     border-bottom: 1px solid var(--line);
@@ -232,9 +231,6 @@
     overflow-wrap: anywhere;
   }
   .meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-1-5);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }

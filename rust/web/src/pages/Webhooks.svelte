@@ -10,6 +10,7 @@
   import { api, type WebhookEntry, type WebhookList, type WebhookStatus } from '../lib/api';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import { when } from '../lib/format';
+  import { keepRowFocus } from '../lib/design/focus';
 
   // What each event means, in the order the host lists them.
   const EVENT_LABELS: Record<string, string> = {
@@ -202,7 +203,7 @@
           <p>Add one to send events to a URL.</p>
         </EmptyState>
       {:else if list}
-        <ul aria-label="Webhooks">
+        <ul aria-label="Webhooks" {@attach keepRowFocus}>
           {#each list.hooks as hook (hook.url)}
             <li>
               <div class="info">

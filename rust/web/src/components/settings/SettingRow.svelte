@@ -309,6 +309,13 @@
   label.label {
     cursor: pointer;
   }
+  /* The label keeps room for its (i) after the last word and the (i) stands in it, so it never wraps alone. */
+  .label:has(+ :global(.info)) {
+    padding-inline-end: 30px;
+  }
+  .label + :global(.info) {
+    margin-inline-start: calc((24px - var(--control-height)) / 2 - 24px);
+  }
   .tag {
     max-width: 100%;
     color: var(--muted);
@@ -405,9 +412,6 @@
       'text'
       'control'
       'meta';
-  }
-  .full .control {
-    max-width: 760px;
   }
   @container setting (max-width: 620px) {
     .layout, .compact .layout {

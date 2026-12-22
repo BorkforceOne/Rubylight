@@ -2,6 +2,7 @@
   import { api, type App } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
   import Badge from '../Badge.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
@@ -632,7 +633,7 @@
           {/if}
 
           {#if draft.applications.length > 0}
-            <ol class="item-list rows" aria-label="Approved workstation applications">
+            <ol class="item-list rows" aria-label="Approved workstation applications" {@attach keepRowFocus}>
               {#each draft.applications as app, index (app.id)}
                 {@const err = appErrorFor(app.id)}
                 <li class="item">
@@ -726,7 +727,7 @@
           {/if}
 
           {#if draft.shared_folders.length > 0}
-            <ul class="item-list rows" aria-label="Approved workstation shared folders">
+            <ul class="item-list rows" aria-label="Approved workstation shared folders" {@attach keepRowFocus}>
               {#each draft.shared_folders as folder (folder.id)}
                 {@const err = folderErrorFor(folder.id)}
                 <li class="item">

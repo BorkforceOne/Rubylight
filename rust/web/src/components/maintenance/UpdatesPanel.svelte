@@ -194,6 +194,7 @@
   .release {
     display: inline-flex;
     align-items: center;
-    gap: calc(var(--space-1) + 1px);
+    min-height: var(--control-height);
+    gap: var(--space-1);
   }
 </style>

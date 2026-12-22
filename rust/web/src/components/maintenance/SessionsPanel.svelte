@@ -5,6 +5,7 @@
   import { api, type WebSession } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago } from '../../lib/format';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { signedOut } from '../../lib/session.svelte';
 
   let {
@@ -63,17 +64,16 @@
   {/if}
   {#if sessions}
     {#if sorted.length}
-      <ul>
+      <ul {@attach keepRowFocus}>
         {#each showAll ? sorted : sorted.slice(0, SHORT) as session (session.id)}
           <li>
             <div class="who">
               <div class="name">
                 <span>{label(session)}</span>
               </div>
-              <div class="meta muted">
-                {#if session.current}<strong>This browser</strong><span aria-hidden="true">·</span>{/if}
+              <div class="meta muted dots">
+                {#if session.current}<strong>This browser</strong>{/if}
                 <span class="mono">{session.remote_address || 'Unknown address'}</span>
-                <span aria-hidden="true">·</span>
                 <span>Last seen {session.last_seen ? ago(session.last_seen) : 'never'}</span>
               </div>
             </div>
@@ -115,8 +115,9 @@
   li:last-child {
     border-bottom: 0;
   }
+  /* The words of the button line up with the rows. */
   .more {
-    padding: var(--space-2) var(--inset);
+    padding: var(--space-2) calc(var(--inset) - var(--space-3) - 2px);
     border-top: 1px solid var(--line);
   }
   .who {
@@ -133,9 +134,6 @@
     font-weight: var(--weight-medium);
   }
   .meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-1-5);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }

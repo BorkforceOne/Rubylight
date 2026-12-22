@@ -7,6 +7,7 @@
   import Button from '../Button.svelte';
   import GameLabel from '../library/GameLabel.svelte';
   import Table from '../Table.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { clipDownloadUrl, type App, type ClipSummary } from '../../lib/api';
   import { clipLength, clipName, codecLabel, kindLabel, pictureText, savedAt, size } from './dvr-view';
 
@@ -45,7 +46,7 @@
       <th><span class="visually-hidden">Actions</span></th>
     </tr>
   </thead>
-  <tbody>
+  <tbody {@attach keepRowFocus}>
     {#each clips as clip (clip.id)}
       <tr>
         <td class="clip">

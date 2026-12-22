@@ -3,6 +3,7 @@
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
   import PathPicker from '../PathPicker.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { api, type ConfigValue } from '../../lib/api';
   import {
     formatExtensions,
@@ -93,7 +94,7 @@
   }
 </script>
 
-<div class="rows" {id} bind:this={rowsElement}>
+<div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
   {#if profileList.problem}
     <p class="error" id="{id}-unreadable">
       The saved list can’t be read, so no ROM folders are scanned: {profileList.problem}. Adding a profile here replaces it.

@@ -6,6 +6,7 @@
   import { api, type ApiToken } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { when } from '../../lib/format';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { methodWord, permissions, scopeLabel } from './scopes';
 
   let {
@@ -51,7 +52,7 @@
   {#if tokens === null}
     <div class="pad"><LoadState {error} what="the tokens" onretry={onchange} /></div>
   {:else}
-    <ul>
+    <ul {@attach keepRowFocus}>
       {#each tokens as token (token.hash)}
         {@const list = powers(token)}
         {@const open = expanded.has(token.hash)}

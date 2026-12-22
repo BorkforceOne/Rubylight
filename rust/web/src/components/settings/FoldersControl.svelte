@@ -3,6 +3,7 @@
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
   import PathPicker from '../PathPicker.svelte';
+  import { keepRowFocus } from '../../lib/design/focus';
   import type { ConfigValue } from '../../lib/api';
   import { folderErrors, hasFolderErrors, newFolder, readFolders, type SharedFolder } from '../../lib/shared-folders';
 
@@ -44,7 +45,7 @@
   }
 </script>
 
-<div class="rows" {id} bind:this={rowsElement}>
+<div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
   {#if folderList.problem}
     <p class="error" id="{id}-unreadable">
       The saved list can’t be read, so no folder is shared: {folderList.problem}. Adding a folder here replaces it.

@@ -143,6 +143,29 @@
   font-weight: inherit;
 }
 
+/* Short facts in one muted line, a dot between them. A dot that would start or end a line is cut off. */
+.dots {
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline-start: calc(-1 * var(--space-4));
+  clip-path: inset(0 0 0 var(--space-4));
+}
+.dots:dir(rtl) {
+  clip-path: inset(0 var(--space-4) 0 0);
+}
+.dots > * {
+  position: relative;
+  min-width: 0;
+  padding-inline-start: var(--space-4);
+}
+.dots > ::before {
+  position: absolute;
+  inset-inline-start: 6px;
+  font-family: var(--font);
+  font-weight: var(--weight-regular);
+  content: '·';
+}
+
 /* A short message in a panel. Its text flows like a paragraph, so inline links
    and code stay in the sentence. A notice laid out in parts (an icon or a
    <span> of text, then a button or link) lines them up in a row instead. */

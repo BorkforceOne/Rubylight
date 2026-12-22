@@ -3,6 +3,7 @@
   import Field from '../Field.svelte';
   import Icon from '../Icon.svelte';
   import type { Config } from '../../lib/api';
+  import { keepRowFocus } from '../../lib/design/focus';
   import { has, NOT_SETTINGS, toText, type Edits } from './values';
 
   let {
@@ -61,7 +62,7 @@
   }
 </script>
 
-<section class="unknown" aria-labelledby="{uid}-title">
+<section class="unknown" class:adding aria-labelledby="{uid}-title">
   <div class="intro">
     <!-- With the form, the fold around it already has this title. -->
     <h3 id="{uid}-title" class:visually-hidden={adding}>Custom settings</h3>
@@ -69,7 +70,7 @@
   </div>
 
   {#if keys.length}
-    <ul>
+    <ul {@attach keepRowFocus}>
       {#each keys as key, index (key)}
         {@const removed = edits[key] === null}
         {@const marked = has(changes, key)}
@@ -139,6 +140,10 @@
   }
   .unknown:first-child {
     border-top: 0;
+  }
+  /* Under the fold's own title, which has its room already. */
+  .adding {
+    padding-top: var(--space-1);
   }
   .intro {
     display: grid;
