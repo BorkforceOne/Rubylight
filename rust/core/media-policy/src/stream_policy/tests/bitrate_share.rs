@@ -124,7 +124,11 @@ fn the_bitrate_stays_while_a_steady_games_pictures_go_out_again() {
         let ready = steady(fps, 20_000.);
         let sent = run_with(true, stream_fps, &ready, KBPS, ROOM);
         bounded(stream_fps, &sent);
-        assert_eq!(changes(&sent, 0.), 0, "{fps} on {stream_fps}");
+        // The rhythm is known after 30 pictures. At 20 fps those take 1.5 s, in
+        // which the bits are raised first.
+        let before = if fps < 30. { 2 } else { 0 };
+        assert_eq!(changes(&sent, 0.), before, "{fps} on {stream_fps}");
+        assert_eq!(changes(&sent, 1700.), 0, "{fps} on {stream_fps}");
         assert!(used(stream_fps, &sent, 2000.) > 0.99);
     }
 }

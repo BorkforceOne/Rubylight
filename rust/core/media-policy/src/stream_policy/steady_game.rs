@@ -10,15 +10,21 @@ use std::time::{Duration, Instant};
 /// pictures between, sent again on the stream's beat (`StillRefresh`), keep the
 /// queue filled as a game at the full rate does.
 ///
-/// That only helps while the game's pictures come a whole number of periods
-/// apart on average. At 24, 40, 45 or 50 fps on 60, or while the rate swings,
-/// a repeat would take the place of a new picture.
+/// That only helps a game whose pictures lie on one beat. At 24, 40, 45 or 50
+/// fps on 60 a repeat would take the place of a new picture. And a game that
+/// runs unevenly around 30 fps means each picture for as long as it takes: from
+/// a filled queue each would be shown for two refreshes, and later. Both get
+/// their pictures once, as they come. An emulator that holds 30 fps, with
+/// pictures some milliseconds early or late, made each for an even beat, and
+/// two refreshes are right for it.
 ///
-/// A display a little slower than the stream (59.94 Hz for 60 fps) shows fewer
-/// pictures than arrive. With no gap left in them the queue would fill, and
-/// everything would be shown later and later. So one repeat is left out every
-/// [`Self::DRAIN`] periods: on an empty queue nobody sees that, the picture
-/// before is the same one, and a filled one gets shorter by one.
+/// More pictures than the display shows would fill the queue, and everything
+/// would be shown later and later. A 30.3 fps game with a repeat for each
+/// picture makes 60.6 a second, a 59.94 Hz display shows a little less than 60,
+/// and a few pictures that come early in a row do it too. So the pictures sent
+/// are counted against the time ([`Self::ahead`]), and once they are a whole
+/// one ahead, a repeat is left out: on an empty queue nobody sees that, the
+/// picture before is the same one, and a filled one gets shorter by one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SteadyGame {
     period: Duration,
@@ -28,28 +34,37 @@ pub(super) struct SteadyGame {
     known: usize,
     latest: Option<Instant>,
     every: Option<u32>,
-    /// Stream periods of the steady game since the last repeat left out, and
-    /// whether the latest picture gets one repeat fewer.
-    filled: u32,
+    /// How long a display with one picture per stream period would take to show
+    /// what was sent and not left out, beyond the time that passed; and whether
+    /// the latest picture gets one repeat fewer for it.
+    ahead: Duration,
     drains: bool,
 }
 impl SteadyGame {
-    /// Distances looked at: 0.4 s of a 30 fps game.
-    const LOOK: usize = 12;
+    /// Distances looked at: a second of a 30 fps game. Over fewer, an uneven
+    /// game passes for a steady one now and then.
+    const LOOK: usize = 30;
     /// The most stream periods from one picture to the next.
-    const MOST: u32 = 4;
-    /// How far the mean may be from a whole number of periods, in hundredths of
-    /// a period, for a game to count as steady and to go on doing so. An uneven
-    /// game that keeps its average stays within them.
-    const START: u32 = 6;
-    const STAY: u32 = 15;
-    /// One distance may be further off than this, in hundredths of a period,
-    /// and doesn't count then: a single picture the game dropped or showed late.
-    /// With a second one the game isn't steady.
-    const FAR: u32 = 75;
-    /// 2.5 seconds of a 60 fps stream: a display at 59.92 Hz falls behind by a
-    /// picture in 12.
-    const DRAIN: u32 = 150;
+    const MOST: f64 = 4.;
+    /// How far the mean distance may be from a whole number of periods, in
+    /// periods, for a game to count as steady and to go on doing so.
+    const START: f64 = 0.06;
+    const STAY: f64 = 0.15;
+    /// A distance further off than this is a stray: two of them are a picture
+    /// the game showed a refresh late, and the next one, on time again. With a
+    /// third one among those looked at the game isn't steady. In the mean each
+    /// counts as one period off at most.
+    const FAR: f64 = 0.9;
+    const STRAYS: usize = 2;
+    /// A game on a beat follows a late picture with a short distance, so its
+    /// pictures stray from the beat less than the distances between them
+    /// differ, also at the refreshes of any PC display. One that runs unevenly
+    /// wanders off. Within this, in periods, any game is on its beat.
+    const CLOSE: f64 = 0.15;
+    /// The display is taken to be slower than the stream by one part in this
+    /// many, which leaves out a repeat every 2.5 seconds at 60 fps. At 59.92 Hz
+    /// it falls behind by one picture every 12 seconds.
+    const SLOWER: u32 = 150;
 
     pub fn new(period: Duration) -> Self {
         Self {
@@ -59,7 +74,7 @@ impl SteadyGame {
             known: 0,
             latest: None,
             every: None,
-            filled: 0,
+            ahead: Duration::ZERO,
             drains: false,
         }
     }
@@ -68,40 +83,64 @@ impl SteadyGame {
         let Some(latest) = self.latest.replace(at) else {
             return;
         };
-        self.apart[self.next] = at.saturating_duration_since(latest);
+        let apart = at.saturating_duration_since(latest);
+        self.apart[self.next] = apart;
         self.next = (self.next + 1) % Self::LOOK;
         self.known = (self.known + 1).min(Self::LOOK);
         self.every = self.rhythm();
-        self.filled += self.every.unwrap_or(0);
-        self.drains = self.filled >= Self::DRAIN;
+        let shown = apart - apart / Self::SLOWER;
+        self.ahead = self.every.map_or(Duration::ZERO, |every| {
+            (self.ahead + self.period * every).saturating_sub(shown)
+        });
+        self.drains = self.ahead >= self.period;
         if self.drains {
-            self.filled = 0;
+            self.ahead -= self.period;
         }
     }
     fn rhythm(&self) -> Option<u32> {
         if self.known < Self::LOOK {
             return None;
         }
-        let mut apart = self.apart;
-        apart.sort_unstable();
-        let middle = apart[Self::LOOK / 2];
-        let every = (2..=Self::MOST).min_by_key(|every| middle.abs_diff(self.period * *every))?;
-        let whole = self.period * every;
-        let part = |hundredths: u32| self.period * hundredths / 100;
-        let (mut sum, mut near) = (Duration::ZERO, 0);
-        for apart in apart {
-            if apart.abs_diff(whole) <= part(Self::FAR) {
-                sum += apart;
-                near += 1;
-            }
-        }
-        let off = if self.every == Some(every) {
+        let period = self.period.as_secs_f64();
+        // In periods, oldest first.
+        let apart: [f64; Self::LOOK] = std::array::from_fn(|n| {
+            self.apart[(self.next + n) % Self::LOOK].as_secs_f64() / period
+        });
+        let mut sorted = apart;
+        sorted.sort_unstable_by(f64::total_cmp);
+        let every = sorted[Self::LOOK / 2].round().clamp(2., Self::MOST);
+        let off = apart.map(|apart| apart - every);
+        let mean = |values: [f64; Self::LOOK]| values.iter().sum::<f64>() / Self::LOOK as f64;
+        let limit = if self.every == Some(every as u32) {
             Self::STAY
         } else {
             Self::START
         };
-        (near + 1 >= Self::LOOK as u32 && (sum / near).abs_diff(whole) <= part(off))
-            .then_some(every)
+        if off.iter().filter(|off| off.abs() > Self::FAR).count() > Self::STRAYS
+            || mean(off.map(|off| off.clamp(-1., 1.))).abs() > limit
+        {
+            return None;
+        }
+        // Where the pictures lie on the beat of their own rate. A stray, whole
+        // periods late or missing, moves only by what it misses that by.
+        let off = off.map(|off| {
+            if off.abs() > Self::FAR {
+                off - off.round()
+            } else {
+                off
+            }
+        });
+        let spread = |values: [f64; Self::LOOK]| {
+            let middle = mean(values);
+            mean(values.map(|value| (value - middle).powi(2)))
+        };
+        let drift = mean(off);
+        let mut at = 0.;
+        let beat = off.map(|off| {
+            at += off - drift;
+            at
+        });
+        (spread(beat) <= spread(off).max(Self::CLOSE.powi(2))).then_some(every as u32)
     }
     /// When the latest picture is sent again as of `now`, while the game is
     /// steady: at the next of the stream periods from it to where the next new
@@ -115,7 +154,7 @@ impl SteadyGame {
         // In half periods, rounded down; long past all turns is all the same.
         let halves = |at: Instant| {
             let passed = at.saturating_duration_since(latest).as_nanos() * 2;
-            (passed / self.period.as_nanos()).min(u128::from(4 * Self::MOST)) as u32
+            (passed / self.period.as_nanos()).min(4 * Self::MOST as u128) as u32
         };
         let turn = (halves(sent).div_ceil(2) + 1).max(halves(now).div_ceil(2));
         (turn < every - u32::from(self.drains)).then(|| latest + self.period * turn)
