@@ -15,7 +15,7 @@
 </p>
 <p align="center">
   <a href="#get-started-in-three-steps">Get started</a> ·
-  <a href="#new-in-803">What's new</a> ·
+  <a href="#new-in-81">What's new</a> ·
   <a href="#play-on-any-screen">Play</a> ·
   <a href="#workstations">Work</a> ·
   <a href="client/README.md">Get Nightjar</a> ·
@@ -61,17 +61,18 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 </details>
 
-<a id="new-in-803"></a>
+<a id="new-in-81"></a>
 
-## New in 8.0.3
+## New in 8.1
 
 - **Your game survives a dropout.** When a device loses its connection, its virtual display stays for up to a minute while Nightjar tries to come back. Some games used to close with it.
 - **HDR in Elden Ring and similar games.** Some games keep their HDR option grey on a virtual display. Their page in the library now says what helps.
 - **A controller that works while you use the PC.** Stream a game to a tablet and keep working at the desk. Choose the controller type **Xbox 360 (works without focus)** for that game or device.
+- **Everyone with their own Steam account.** Choose an account for a device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before. [How it works](docs/configuration.md#steam-account-per-device)
 - **The console in your language.** It comes in 15 languages, and so do the browser player and the guest page.
 - **Play in the browser without a controller.** On a phone or tablet, **On-screen controls** puts sticks and buttons over the picture.
 - **Help when a stream stutters.** **Graphics card check** tries your card, **Stream tips** names a better bitrate for a weak connection, and **AI troubleshooting** lets your own assistant read the measurements if you turn it on.
-- **A new Nightjar.** It opens with your last game, and the menu over a running game is sorted anew. [See what changed there](client/README.md#new-in-803)
+- **A new Nightjar.** It opens with your last game, and the menu over a running game is sorted anew. [See what changed there](client/README.md#new-in-81)
 
 [All changes](rust/RELEASE_NOTES.md)
 
