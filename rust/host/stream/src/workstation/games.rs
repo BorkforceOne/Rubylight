@@ -15,7 +15,12 @@ use butterpollo_config::config::Config;
 use butterpollo_session::{
     nucleus::mode,
     state::{Client, SECOND_SCREEN_SUFFIX},
-    workstation::game::{Game, pad::Port, play::Status, refusal::Refusal},
+    workstation::game::{
+        Game,
+        pad::Port,
+        play::Status,
+        refusal::{End, Refusal},
+    },
 };
 use std::sync::Arc;
 
@@ -46,8 +51,13 @@ pub trait BackgroundGames: Send + Sync {
     fn quit(&self, _client: &str) -> bool {
         false
     }
-    /// The PC's owner or the stopping host ends whatever runs.
-    fn stop(&self) {}
+    /// The PC's owner or the stopping host ends whatever runs. `why` is what
+    /// its device is told.
+    fn stop(&self, _why: End) {}
+    /// A game that starts or closes right now has no status yet.
+    fn busy(&self) -> bool {
+        false
+    }
     fn status(&self) -> Option<Status> {
         None
     }
@@ -71,7 +81,7 @@ pub trait PrivateGames: Send + Sync {
     fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()>;
     fn port(&self) -> Port;
     fn quit(&self, client: &str) -> bool;
-    fn stop(&self);
+    fn stop(&self, why: End);
     fn status(&self) -> Option<Status>;
     /// Stop delivery at once, from any thread and without waiting.
     fn interrupt(&self);
@@ -191,8 +201,11 @@ impl BackgroundGames for Registered {
     fn quit(&self, client: &str) -> bool {
         self.with(|_, games| games.quit(client)).unwrap_or(false)
     }
-    fn stop(&self) {
-        self.with(|_, games| games.stop());
+    fn stop(&self, why: End) {
+        self.with(|_, games| games.stop(why));
+    }
+    fn busy(&self) -> bool {
+        self.with(|_, games| games.busy()).unwrap_or(false)
     }
     fn status(&self) -> Option<Status> {
         self.with(|_, games| games.status()).flatten()

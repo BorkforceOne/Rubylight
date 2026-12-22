@@ -178,7 +178,7 @@ fn the_same_device_never_streams_the_game_twice() {
     assert_ne!(first.id, second.id);
     assert_eq!(test.world.pc().started, 1);
     test.connect(&second).plays();
-    test.games.stop();
+    test.games.stop(End::HostStopping);
 }
 
 #[test]
@@ -193,6 +193,19 @@ fn a_game_that_closes_ends_its_stream_and_says_so() {
     assert!(!test.games.busy());
     let warnings = session.launch.warnings.snapshot();
     assert!(warnings.iter().any(|w| w.code == "background_game"));
+}
+
+#[test]
+fn the_pcs_owner_ends_the_game_and_its_device_hears_who_did() {
+    let test = Test::new();
+    let launch = test.open(test.launch()).unwrap();
+    let stream = test.connect(&launch);
+    stream.plays();
+    test.games.stop(End::Interrupted);
+    assert!(!test.games.busy());
+    assert!(test.games.status().is_none());
+    let told = stream.over(&test.fixture.host).unwrap_err();
+    assert_eq!(told.to_string(), End::Interrupted.text().unwrap());
 }
 
 #[test]

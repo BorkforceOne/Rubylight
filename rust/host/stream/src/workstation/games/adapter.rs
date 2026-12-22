@@ -390,10 +390,10 @@ where
         self.plays().quit(device_uuid(client))
     }
 
-    fn stop(&self) {
+    fn stop(&self, why: End) {
         // Delivery ends now, even if a start still holds the lock.
         self.gate.shut();
-        self.plays().stop(End::HostStopping);
+        self.plays().stop(why);
     }
 
     fn status(&self) -> Option<Status> {
