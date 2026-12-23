@@ -164,14 +164,14 @@ Feature `wake`. Any paired device with List, View or Launch can read it. Paired 
 ```json
 {
   "revision": 1,
-  "primary": "04:7C:16:B4:13:4F",
+  "primary": "00:00:5E:00:53:01",
   "targets": [
     {
-      "mac": "04:7C:16:B4:13:4F",
+      "mac": "00:00:5E:00:53:01",
       "kind": "ethernet",
       "connected": true,
       "route": true,
-      "broadcasts": ["192.168.4.255"],
+      "broadcasts": ["192.168.1.255"],
       "state": "ready",
       "checks": [
         { "id": "wake_enabled", "state": "ok" },

@@ -533,14 +533,14 @@ GET /api/native/v1/wake
 ```json
 {
   "revision": 1,
-  "primary": "02:7C:16:B4:13:4F",
+  "primary": "00:00:5E:00:53:01",
   "targets": [
     {
-      "mac": "02:7C:16:B4:13:4F",
+      "mac": "00:00:5E:00:53:01",
       "kind": "ethernet",
       "connected": true,
       "route": true,
-      "broadcasts": ["192.168.4.255"],
+      "broadcasts": ["192.168.1.255"],
       "state": "ready",
       "checks": [
         { "id": "wake_enabled", "state": "ok" },
@@ -599,8 +599,8 @@ POST /api/native/v1/wake/relay/enroll
 
 ```json
 { "assignment": { "target_id": "<the PC's uniqueid>", "target_name": "Desktop", "epoch": 1,
-                  "secret": "<64 hex digits>", "macs": ["10:7B:44:00:00:01"], "broadcasts": ["192.168.4.255"],
-                  "address": "192.168.4.20", "http_port": 47989,
+                  "secret": "<64 hex digits>", "macs": ["00:00:5E:00:53:01"], "broadcasts": ["192.168.1.255"],
+                  "address": "192.168.1.20", "http_port": 47989,
                   "devices": ["<device id>"], "refresh_seconds": 300 },
   "relays": [ ... ] }
 ```
@@ -910,7 +910,7 @@ Listed for paired devices with View, Launch, or Host control. Surfaces the host 
 A device with **Approve new devices** or Host control approves a new one from the couch: it reads the waiting devices and types the PIN the new device shows. The Moonlight key comes from the PIN, so the host needs it and one click cannot do; the protocol and `PROTOCOL_VERSION` stay as they are.
 
 ```json
-{ "requests": [ { "id": "a1f3", "name": "Living room TV", "address": "192.168.4.116", "age_seconds": 12 } ] }
+{ "requests": [ { "id": "a1f3", "name": "Living room TV", "address": "192.168.1.21", "age_seconds": 12 } ] }
 ```
 
 - `id` names the request, for the calls below. `name` is the device's own choice, so a client shows `address` beside it. A request lasts 300 s.
