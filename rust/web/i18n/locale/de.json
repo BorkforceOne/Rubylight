@@ -4103,7 +4103,7 @@
 "Sleeps in {left} if nothing changes{wait}.": "Wechselt in {left} in den Energiesparmodus, wenn sich nichts ändert{wait}.",
 "Small": "Klein",
 "Smooth Motion": "Smooth Motion",
-"Smoothness": "Flüssigkeit",
+"Smoothness": "Flüssige Bewegung",
 "Smooths jagged edges in the driver: Enhance adds to the game’s own anti-aliasing, Override replaces it. Both cost GPU time.": "Glättet Treppenkanten im Treiber: „Verbessern“ ergänzt das Anti-Aliasing des Spiels, „Ersetzen“ tritt an seine Stelle. Beides kostet GPU-Zeit.",
 "Some Wake-on-LAN changes failed. The wake status lists them.": "Einige Änderungen für Wake-on-LAN sind fehlgeschlagen. Der Aufweckstatus führt sie auf.",
 "Some devices can’t stream": "Einige Geräte können nicht streamen",
