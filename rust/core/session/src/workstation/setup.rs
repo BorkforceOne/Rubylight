@@ -193,6 +193,21 @@ pub struct WorkstationProvisioning {
     /// Background games in a Windows session of their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_games: bool,
+    /// Up to 60 pictures a second instead of 30. Left out of the file while it is as it comes.
+    #[serde(
+        default = "smooth_motion_as_it_comes",
+        skip_serializing_if = "is_smooth_motion_as_it_comes"
+    )]
+    pub smooth_motion: bool,
+}
+
+/// Whether Work shows up to 60 pictures a second where nobody chose.
+const SMOOTH_MOTION: bool = false;
+fn smooth_motion_as_it_comes() -> bool {
+    SMOOTH_MOTION
+}
+fn is_smooth_motion_as_it_comes(chosen: &bool) -> bool {
+    *chosen == SMOOTH_MOTION
 }
 
 impl Default for WorkstationProvisioning {
@@ -206,6 +221,7 @@ impl Default for WorkstationProvisioning {
             applications: Vec::new(),
             shared_folders: Vec::new(),
             background_games: false,
+            smooth_motion: SMOOTH_MOTION,
         }
     }
 }
@@ -835,6 +851,7 @@ mod tests {
             playback: true,
             microphone: true,
             background_games: true,
+            smooth_motion: !SMOOTH_MOTION,
             presentation_default: PresentationMode::Desktop,
             applications: vec![
                 ApprovedAppConfig {
@@ -1170,6 +1187,27 @@ mod tests {
         let action = SetupRepairAction::for_kind(SetupRepairKind::ConfigureApplications);
         assert_eq!(action.title, "Approve an application");
         assert!(!action.detail.contains("desktop"), "{}", action.detail);
+    }
+
+    #[test]
+    fn a_choice_about_smooth_motion_is_kept_and_none_is_left_out_of_the_file() {
+        let old: WorkstationProvisioning =
+            serde_json::from_value(serde_json::json!({ "enabled": true, "port": 55421 })).unwrap();
+        assert_eq!(old.smooth_motion, SMOOTH_MOTION);
+        for smooth_motion in [false, true] {
+            let chosen = WorkstationProvisioning {
+                smooth_motion,
+                ..old.clone()
+            };
+            let saved = serde_json::to_value(&chosen).unwrap();
+            // A host from before this choice refuses a file that names it.
+            assert_eq!(
+                saved.get("smooth_motion").is_some(),
+                smooth_motion != SMOOTH_MOTION
+            );
+            let read: WorkstationProvisioning = serde_json::from_value(saved).unwrap();
+            assert_eq!(read, chosen);
+        }
     }
 
     #[test]

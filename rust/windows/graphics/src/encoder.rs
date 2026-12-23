@@ -61,6 +61,15 @@ impl Encoder {
             Self::Pyrowave(_) => None,
         }
     }
+    /// Whether the encoder that `gpu` would get for this stream takes a new bitrate with the next
+    /// picture. The other one starts over with a keyframe.
+    pub fn changes_bitrate_in_place(
+        gpu: &crate::capture::Device,
+        tuning: &butterpollo_config::config::Config,
+        config: &Negotiated,
+    ) -> bool {
+        matches!(backend(gpu, tuning, config), Ok("amf" | "nvenc"))
+    }
     /// Whether a new bitrate opens the encoder again, which may leave it at another one: see
     /// [`Self::settled`]. The others take a bitrate with the next picture.
     pub fn settles_bitrates(&self) -> bool {

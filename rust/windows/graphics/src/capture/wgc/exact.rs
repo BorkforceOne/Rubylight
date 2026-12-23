@@ -3,9 +3,14 @@
 //! cached crop or held frame from an earlier poll.
 
 use super::*;
+use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
     os_gate::WGC_CURSOR_SWITCH,
-    workstation::window::{Bounds, ClientArea},
+    rtsp::Negotiated,
+    workstation::{
+        drawn::window_fps,
+        window::{Bounds, ClientArea},
+    },
 };
 use std::sync::{Arc, atomic::Ordering};
 use windows::{
@@ -13,7 +18,10 @@ use windows::{
     Win32::{
         Foundation::{E_NOINTERFACE, HWND, POINT, RECT},
         Graphics::{
-            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Dwm::{
+                DWM_TIMING_INFO, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+                DwmGetCompositionTimingInfo, DwmGetWindowAttribute,
+            },
             Gdi::{ClientToScreen, MONITOR_DEFAULTTONULL, MonitorFromWindow},
         },
         UI::{
@@ -27,6 +35,18 @@ use windows::{
 };
 
 const LOST: &str = "the selected window is no longer available";
+
+/// How often Windows draws this process's session. A session keeps this rate until it ends.
+fn drawn_per_second() -> Option<f64> {
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `cbSize` names the size of the live structure that Windows fills.
+    unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut timing) }.ok()?;
+    let rate = timing.rateRefresh;
+    (rate.uiDenominator != 0).then(|| f64::from(rate.uiNumerator) / f64::from(rate.uiDenominator))
+}
 
 /// What made the captured surface unusable, for a caller that reports it by number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,6 +392,16 @@ impl<'a> ExactWindow<'a> {
             Some(wgc) => wgc.frame_signal().map(crate::timing::Signal::is_set),
             None => Some(true),
         }
+    }
+
+    /// The rate for this window's encoder where the stream asks for `stream`'s: that, or 30 in a
+    /// session that Windows draws no faster. See
+    /// [`butterpollo_media_policy::workstation::drawn::window_fps`].
+    pub fn encoder_fps(&self, stream: &Negotiated, tuning: &Config) -> u32 {
+        let in_place = self.capture.as_ref().is_some_and(|wgc| {
+            crate::encoder::Encoder::changes_bitrate_in_place(&wgc.gpu, tuning, stream)
+        });
+        window_fps(stream.fps, drawn_per_second(), in_place)
     }
 
     /// WGC may stop publishing while an app is idle. After a late join, a

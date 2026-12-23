@@ -15,7 +15,10 @@ pub(crate) mod local;
 
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
+use butterpollo_media_policy::{
+    rtsp::Negotiated,
+    workstation::{app_video::AppVideo, drawn::PictureBits},
+};
 use butterpollo_session::workstation::{
     game::audio,
     presentation::{
@@ -474,8 +477,17 @@ impl WindowFactory for WindowOffers {
                 pin.check().context(RefusalStep::FeedWindow)
             })
             .map_err(failed(RefusalStep::FeedCapture))?;
+        let mut negotiated = negotiated;
+        // A game's rate is agreed with its device before its session is there.
+        if self.game.is_none() {
+            let fps = capture.encoder_fps(&negotiated, &config);
+            if fps < negotiated.fps {
+                (negotiated.fps, negotiated.rate_millihz) = (fps, 0);
+            }
+        }
         self.local.pictures.borrow_mut().insert(&target);
         Ok(WindowVideo {
+            bits: PictureBits::new(negotiated.fps_millihz()),
             pictures: self.local.pictures.clone(),
             sound,
             displays: None,
@@ -632,6 +644,7 @@ pub struct WindowVideo {
     negotiated: Negotiated,
     config: Config,
     capture: ExactWindow<'static>,
+    bits: PictureBits,
 }
 
 /// The step for the host's log. A more exact one inside the error wins.
@@ -867,8 +880,14 @@ impl WindowSource for WindowVideo {
             self.recheck()?;
         }
         let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
+        // The host counts bits by the second. A picture that comes late may have those of the
+        // time before it.
+        let kbps = self
+            .bits
+            .picture(image.captured, bitrate_kbps, encoder.raise_limit());
+        encoder.set_raised(kbps > bitrate_kbps);
         let units = encoder
-            .encode_gpu(&image, key, bitrate_kbps)
+            .encode_gpu(&image, key, kbps)
             .map_err(failed(RefusalStep::FeedEncode))?;
         completion(encoder, units)
     }

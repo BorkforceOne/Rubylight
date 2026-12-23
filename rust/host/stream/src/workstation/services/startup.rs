@@ -3,6 +3,7 @@
 use super::*;
 use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
 use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
+use butterpollo_media_policy::workstation::drawn::CALM_FPS;
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 use butterpollo_session::workstation::supervisor::{Refusal, RefusalReason, RefusalStep};
@@ -775,7 +776,7 @@ fn install(
         .map_err(|error| refused_check("child_parent_err", &error, PARENT))?;
     workstation::rdp::check().map_err(|error| refused_check("rdp_err", &error, LISTENER))?;
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
-    let video = Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2);
+    let video = work_video(policy.smooth_motion);
     let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
     let mut images = vec![];
@@ -798,10 +799,13 @@ fn install(
         apps,
         browser,
     );
-    services.worker = services.worker.with_video(
-        butterpollo_media_policy::workstation::app_video::AppVideo::project(&video, &config)
-            .map_err(|_| CONFIG)?,
-    );
+    services.worker = services
+        .worker
+        .with_video(
+            butterpollo_media_policy::workstation::app_video::AppVideo::project(&video, &config)
+                .map_err(|_| CONFIG)?,
+        )
+        .drawn_faster(policy.smooth_motion);
     h.work_setup.revision.fetch_max(1, Ordering::AcqRel);
     services.policy = Mutex::new((provisioning_revision(h), policy.clone()));
     if policy.presentation_default == setup::PresentationMode::Desktop {
@@ -1017,9 +1021,28 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
     .map_err(|_| step("session_mismatch2"))?;
     Ok(next)
 }
+/// What Work's windows may reach. Windows' own rate, the console's limit and the load only lower
+/// it, and each window brings its own size. The bitrate is a limit for a second at either rate.
+fn work_video(smooth: bool) -> Negotiated {
+    let fps = if smooth { 60 } else { CALM_FPS };
+    Negotiated::webrtc(1280, 720, fps, WebRtcCodec::H264, false, 8000, 2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_may_send_60_pictures_a_second_only_when_somebody_wants_it() {
+        use butterpollo_media_policy::workstation::app_video::AppVideo;
+        for (smooth, rate) in [(false, 30_000), (true, 60_000)] {
+            let video = AppVideo::project(&work_video(smooth), &Default::default()).unwrap();
+            let (worker, _) = video.expand().unwrap();
+            assert_eq!(worker.fps_millihz(), rate);
+            assert_eq!(worker.bitrate_kbps, work_video(false).bitrate_kbps);
+        }
+    }
+
     #[test]
     fn two_writers_of_one_setup_revision_have_exactly_one_winner() {
         let fixture = crate::state::test_support::Fixture::new();

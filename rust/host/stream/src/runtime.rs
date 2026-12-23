@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::Notify;
 
 /// Whether a client streams the running app.
-fn streaming(h: &Shared) -> bool {
+pub(crate) fn streaming(h: &Shared) -> bool {
     h.sessions
         .lock()
         .unwrap()

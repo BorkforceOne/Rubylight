@@ -7,7 +7,7 @@ use super::{
 };
 use butterpollo_media_policy::workstation::{
     Activity, CaptureAction, Decision, MAX_BITRATE_KBPS, MAX_FPS, MAX_SAMPLE_GAP, NegotiatedCaps,
-    Profile, Sample, UserChoices, WorkstationGovernor, cadence::Cadence,
+    Profile, Sample, UserChoices, WorkstationGovernor, cadence::Cadence, drawn::CALM_FPS,
 };
 use std::time::{Duration, Instant};
 
@@ -91,9 +91,35 @@ pub struct Tick {
 /// notices that the window is gone, and counts the time until it is idle.
 const QUIET_LOOK: Duration = Duration::from_millis(250);
 
+/// Whether 30 pictures a second are enough at the moment, whatever the window may reach.
+struct Calm {
+    ask: Box<dyn Fn() -> bool + Send>,
+    asked: Option<Instant>,
+    now: bool,
+}
+
+impl Calm {
+    const EVERY: Duration = Duration::from_secs(1);
+
+    /// Whether the answer changed.
+    fn changed(&mut self, now: Instant) -> bool {
+        if self
+            .asked
+            .is_some_and(|asked| now.saturating_duration_since(asked) < Self::EVERY)
+        {
+            return false;
+        }
+        self.asked = Some(now);
+        std::mem::replace(&mut self.now, (self.ask)()) != self.now
+    }
+}
+
 pub(super) struct Pacing {
     pub(super) format: StreamFormat,
     governor: WorkstationGovernor,
+    /// The user's own limits. The governor gets them with [`Calm`]'s.
+    choices: UserChoices,
+    calm: Option<Calm>,
     cadence: Cadence,
     origin: Instant,
     last_tick: Instant,
@@ -115,6 +141,8 @@ impl Pacing {
         Self {
             format,
             governor,
+            choices: UserChoices::default(),
+            calm: None,
             decision,
             origin,
             last_tick: origin,
@@ -131,6 +159,22 @@ impl Pacing {
     /// What this window may reach at the moment, by its limits and its load.
     pub(super) fn target_fps(&self) -> u32 {
         self.decision.target_fps
+    }
+
+    /// Asks once a second whether the window is to hold back.
+    fn hold_back(&mut self, now: Instant) {
+        if self.calm.as_mut().is_some_and(|calm| calm.changed(now)) {
+            self.apply_choices();
+        }
+    }
+
+    fn apply_choices(&mut self) {
+        let mut choices = self.choices;
+        if self.calm.as_ref().is_some_and(|calm| calm.now) {
+            choices.max_fps = Some(choices.max_fps.unwrap_or(CALM_FPS).min(CALM_FPS));
+        }
+        self.governor.set_choices(choices);
+        self.decision = self.governor.current_decision();
     }
 
     pub(super) fn completed(&mut self, time: Duration) {
@@ -285,8 +329,25 @@ impl<S: WindowSource> Feed<S> {
     /// Apply only this stream's explicit choices, preserving negotiated caps.
     pub fn set_choices(&mut self, choices: UserChoices) -> Result<(), CoordinatorError> {
         let pacing = self.pacing.as_mut().ok_or_else(stale)?;
-        pacing.governor.set_choices(choices);
-        pacing.decision = pacing.governor.current_decision();
+        pacing.choices = choices;
+        pacing.apply_choices();
+        Ok(())
+    }
+
+    /// While `calm` says so, the window sends no more than 30 pictures a second.
+    pub fn hold_back_while(
+        &mut self,
+        calm: impl Fn() -> bool + Send + 'static,
+    ) -> Result<(), CoordinatorError> {
+        let pacing = self.pacing.as_mut().ok_or_else(stale)?;
+        // A window that can't reach more needs nobody to ask.
+        if pacing.format.rate_millihz > CALM_FPS * 1000 {
+            pacing.calm = Some(Calm {
+                ask: Box::new(calm),
+                asked: None,
+                now: false,
+            });
+        }
         Ok(())
     }
 
@@ -339,7 +400,13 @@ impl<S: WindowSource> Feed<S> {
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
-        // Before the lock: the window's input may be using the same pipe.
+        // Before the lock, as the answer may take locks of its own.
+        if self.pending.is_none()
+            && let Some(pacing) = &mut self.pacing
+        {
+            pacing.hold_back(now);
+        }
+        // Also before it: the window's input may be using the same pipe.
         let arrived = match &mut self.source {
             Some(source) if self.pending.is_none() => {
                 source.arrived().map_err(CoordinatorError::Provider)?
@@ -466,6 +533,17 @@ mod tests {
     }
 
     #[test]
+    fn every_picture_that_windows_draws_goes_on_the_moment_it_comes() {
+        // Drawn a little more often than the limit, each would wait up to a whole turn, and
+        // some never go.
+        let drawn = Duration::from_millis(crate::workstation::session_rate::INTERVAL_MS.into());
+        let pictures: Vec<_> = (0..600).map(|n| drawn * n).collect();
+        let (looks, taken) = watch(true, &pictures, drawn * 600);
+        assert_eq!(taken, pictures);
+        assert_eq!(looks, taken);
+    }
+
+    #[test]
     fn a_window_that_changes_faster_than_its_limit_is_taken_at_an_even_rate() {
         let pictures: Vec<_> = (0..2_000).map(|n| MS * 5 * n).collect();
         let (looks, taken) = watch(true, &pictures, Duration::from_secs(10));
@@ -511,6 +589,40 @@ mod tests {
         let pictures: Vec<_> = (0..300).map(|n| MS * 17 * n).collect();
         let (looks, taken) = watch(false, &pictures, MS * 17 * 300);
         assert!(looks.len() >= 300 && taken.len() >= 290, "{}", taken.len());
+    }
+
+    #[test]
+    fn a_window_holds_back_at_30_as_long_as_it_is_told_to() {
+        let calm = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let told = calm.clone();
+        let origin = Instant::now();
+        let mut pacing = Pacing::new(StreamFormat::new(60_000, 5_000, false).unwrap(), origin);
+        pacing.calm = Some(Calm {
+            ask: Box::new(move || told.load(std::sync::atomic::Ordering::Relaxed)),
+            asked: None,
+            now: false,
+        });
+        let mut second = |from: u32, calm_now: bool| {
+            calm.store(calm_now, std::sync::atomic::Ordering::Relaxed);
+            (from * 1_000..(from + 2) * 1_000)
+                .filter(|ms| {
+                    let at = origin + MS * *ms;
+                    pacing.record(at, Sample::default()).unwrap();
+                    pacing.hold_back(at);
+                    pacing.hear(Some(true), false);
+                    let turn = pacing.begin(Sample::default()).unwrap();
+                    // The first second goes by until it is asked again.
+                    turn && *ms >= (from + 1) * 1_000
+                })
+                .count()
+        };
+        assert!((59..=61).contains(&second(0, false)));
+        assert!((29..=31).contains(&second(2, true)));
+        assert!((59..=61).contains(&second(4, false)));
+        // The user's own lower limit stays below it, and comes back as it was.
+        pacing.choices.max_fps = Some(15);
+        pacing.apply_choices();
+        assert_eq!(pacing.decision.target_fps, 15);
     }
 
     #[test]
