@@ -326,6 +326,18 @@ fn a_held_shift_or_alt_gr_types_its_characters() {
 }
 
 #[test]
+fn the_numeric_pad_types_digits() {
+    let (program, mut typist) = (Program::new(US, "", NO_PAUSE), Typist::default());
+    // 1 to 9, 0, the point, then the arrows beside the letters.
+    for code in 0x59..=0x63 {
+        typist.chord(&program, &[code]);
+    }
+    typist.chord(&program, &[LEFT]);
+    typist.chord(&program, &[A]);
+    assert_eq!(program.text(), "1234567890a.");
+}
+
+#[test]
 fn shortcuts_reach_the_program_as_shortcuts() {
     let (program, mut typist) = (Program::new(US, "one two", NO_PAUSE), Typist::default());
     typist.chord(&program, &[SHIFT, END]);

@@ -17,8 +17,9 @@ use windows::Win32::{
     UI::{
         Input::KeyboardAndMouse::{
             GetKeyboardLayout, GetKeyboardState, HKL, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW,
-            SetKeyboardState, ToUnicodeEx, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU,
-            VK_LSHIFT, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
+            SetKeyboardState, ToUnicodeEx, VIRTUAL_KEY, VK_CONTROL, VK_DECIMAL, VK_LCONTROL,
+            VK_LMENU, VK_LSHIFT, VK_MENU, VK_NUMPAD0, VK_NUMPAD1, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+            VK_SHIFT,
         },
         WindowsAndMessaging::{
             GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, SMTO_ABORTIFHUNG,
@@ -161,6 +162,10 @@ pub(super) fn key(
         VK_LSHIFT | VK_RSHIFT => VK_SHIFT,
         VK_LCONTROL | VK_RCONTROL => VK_CONTROL,
         VK_LMENU | VK_RMENU => VK_MENU,
+        // Without the lock, Windows takes the numeric pad for arrows, Home and End.
+        _ if (0x59..=0x61).contains(&code) => VIRTUAL_KEY(VK_NUMPAD1.0 + code - 0x59),
+        _ if code == 0x62 => VK_NUMPAD0,
+        _ if code == 0x63 => VK_DECIMAL,
         other => other,
     };
     let held = held.on(layout);
