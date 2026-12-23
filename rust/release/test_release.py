@@ -921,8 +921,13 @@ class Signing(unittest.TestCase):
         self.assertNotIn('secrets.', text)
         self.assertNotIn('environment:', text)
         stand_in = (ROOT / 'client/scripts/test-certum-login.ps1').read_text(encoding='utf-8')
-        for mode in ('longer once', 'longer', 'longer code', 'unreadable', 'other form', 'restless', 'refused', 'second window'):
+        for mode in ('longer once', 'longer', 'longer code', 'invisible', 'slow', 'wrong clock', 'unreadable', 'other form', 'restless',
+                     'covered', 'no stand-in', 'refused', 'fill zero', 'second window'):
             self.assertIn(f"@('{mode}', ", stand_in)
+        # Without a SHA-256 the script can't fetch the real SimplySign, should the stand-in ever sit at another path.
+        self.assertIn("'-MsiSha256', 'none')", stand_in)
+        login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
+        self.assertLess(login.index("if ($MsiSha256 -notmatch '^[0-9a-f]{64}$') { throw"), login.index('SimplySignDesktop/Windows/'))
 
     def test_certum_totp_matches_rfc_6238(self):
         if shutil.which('pwsh') is None and shutil.which('powershell') is None:
