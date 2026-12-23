@@ -557,6 +557,28 @@ impl WindowInput {
         self.shared.posted();
         Ok(())
     }
+    /// The control as it is now, if it still takes input and belongs to the approved window.
+    fn eligible(&self, handle: usize) -> Result<ObservedWindow> {
+        let now = observe_window_metadata(handle)?;
+        validate_eligible_window(&now, &self.window.evidence, "held control")?;
+        Ok(now)
+    }
+    /// The focus is at this control of the approved window. Held keys go on there and come up
+    /// there. The control that had them before gets its release, so nothing stays down in it.
+    /// Shift, Ctrl and Alt are held for the whole window and only move along.
+    fn follow_focus(&mut self, focus: &ObservedWindow) {
+        for held in &mut self.held {
+            let Control::Key(code) = held.control else {
+                continue;
+            };
+            let before = std::mem::replace(&mut held.target, focus.clone());
+            if before.handle != focus.handle && Modifiers::of([code]) == Modifiers::default() {
+                // It may be gone by now, and then nothing is held in it.
+                let _ = release_at_changed_window(&before, held.up);
+                self.shared.posted();
+            }
+        }
+    }
     fn is_held(&self, control: Control) -> bool {
         self.held.iter().any(|held| held.control == control)
     }
@@ -585,8 +607,8 @@ impl WindowInput {
         up: Message,
     ) -> Result<()> {
         let found = self.held.iter().position(|h| h.control == control);
-        if let Some(i) = found {
-            ensure!(self.held[i].target == target && (!down || matches!(control, Control::Key(_))));
+        if found.is_some() {
+            ensure!(!down || matches!(control, Control::Key(_)));
         } else {
             ensure!(down)
         }
@@ -619,9 +641,27 @@ impl WindowInput {
         Ok(p)
     }
 
-    fn point(&self, x: u32, y: u32) -> Result<(ObservedWindow, isize, isize)> {
+    /// The control that gets the mouse at this point: as Windows does it, the one that captured
+    /// it, else the one under it. A button comes up at the control that got its press.
+    fn point(
+        &self,
+        x: u32,
+        y: u32,
+        comes_up: Option<u16>,
+    ) -> Result<(ObservedWindow, isize, isize)> {
         let p = self.checked_pointer(x, y)?;
-        let hit = p.hit.context("pointer missed")?;
+        let pressed = self
+            .held
+            .iter()
+            .find(|held| comes_up.is_some_and(|code| held.control == Control::Button(code)))
+            .map(|held| self.eligible(held.target.handle))
+            .transpose()?;
+        let hit = p
+            .focus
+            .capture
+            .or(pressed)
+            .or(p.hit)
+            .context("pointer missed")?;
         let mut pt = POINT {
             x: p.screen_x,
             y: p.screen_y,
@@ -742,7 +782,7 @@ impl WindowInput {
         self.refresh_desktop()?;
         self.check()?;
         ensure!(delta != 0);
-        let (target, _, point) = self.point(x, y)?;
+        let (target, _, point) = self.point(x, y, None)?;
         self.post(
             &target,
             Message(
@@ -790,6 +830,7 @@ impl WindowInput {
                 let up = key(code, false, true, before.after(code, false), thread)?;
                 let pressed = key(code, true, repeat, now, thread)?;
                 self.check_target(&target)?;
+                self.follow_focus(&target);
                 if !self.shared.show(target.handle, thread, now) {
                     self.shared.mute(control);
                     return Ok(());
@@ -797,7 +838,7 @@ impl WindowInput {
                 self.apply(control, down, target, pressed, up)
             }
             Event::Move { x, y } => {
-                let (target, point, _) = self.point(x, y)?;
+                let (target, point, _) = self.point(x, y, None)?;
                 self.post(&target, Message(WM_MOUSEMOVE, self.held_mask(), point))
             }
             Event::Button {
@@ -811,7 +852,7 @@ impl WindowInput {
                 if self.shared.swallows(control, down, held) {
                     return Ok(());
                 }
-                let (target, point, _) = self.point(x, y)?;
+                let (target, point, _) = self.point(x, y, (!down).then_some(code))?;
                 let held = self.held_mask();
                 self.apply(
                     control,
@@ -842,16 +883,19 @@ impl WindowInput {
             Event::Release => self.release(),
         }
     }
-    pub fn current(&self) -> bool {
+    /// Whether the approved window still takes what is held. Held keys follow its focus.
+    pub fn current(&mut self) -> bool {
         if self.held.is_empty() && !self.pen_state.is_active() {
             return true;
         }
-        self.window.observe_checked_focus().is_ok_and(|f| {
-            self.held.iter().all(|h| match h.control {
-                Control::Key(_) => f.focus.as_ref() == Some(&h.target),
-                Control::Button(_) => f.capture.as_ref().is_none_or(|c| c == &h.target),
-            })
-        })
+        let Ok(FocusObservation {
+            focus: Some(focus), ..
+        }) = self.window.observe_checked_focus()
+        else {
+            return false;
+        };
+        self.follow_focus(&focus);
+        true
     }
     /// Release everything at the exact windows that got it. `Ok` means that nothing is held
     /// any more, also if such a window was closed or resized in the meantime.
@@ -1028,6 +1072,8 @@ impl Endpoint for WindowInput {
     }
 }
 
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

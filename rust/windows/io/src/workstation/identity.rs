@@ -246,7 +246,31 @@ enum Observer {
 }
 
 impl WorkerIdentity {
+    /// A worker whose program is this test, with real windows on the real desktop. Only its
+    /// session and account are taken as given: no test has a child session of its own.
+    #[cfg(test)]
+    fn of_this_test() -> Result<(Self, BoundProcess)> {
+        let pid = std::process::id();
+        let handle = open_process(pid)?;
+        let program = BoundProcess {
+            evidence: observe_handle_process(pid, &handle)?,
+            process: Arc::new(handle),
+        };
+        let worker = Self {
+            evidence: WorkerEvidence {
+                desktop: observe_desktop(),
+                ..tests::valid_worker()
+            },
+            relationship: supervised::Relationship::Test,
+        };
+        Ok((worker, program))
+    }
+
     pub(in crate::workstation) fn require_supervised_child(&self) -> Result<()> {
+        #[cfg(test)]
+        if matches!(self.relationship, supervised::Relationship::Test) {
+            return Ok(());
+        }
         ensure!(
             matches!(self.relationship, supervised::Relationship::Supervised(_))
                 && self.evidence.child > 1
@@ -316,6 +340,10 @@ impl WorkerIdentity {
     /// freshly opened process must still have the recorded PID, creation time,
     /// account, logon, session and non-elevated token evidence.
     pub fn recheck_process(&self, process: &BoundProcess) -> Result<()> {
+        #[cfg(test)]
+        if matches!(self.relationship, supervised::Relationship::Test) {
+            return Ok(());
+        }
         self.recheck()?;
         validate_bound_process_evidence(&process.evidence, &self.evidence)?;
         let pinned_token = token_evidence(raw(&process.process))?;

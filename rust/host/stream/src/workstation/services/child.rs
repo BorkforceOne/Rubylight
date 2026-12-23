@@ -532,7 +532,7 @@ impl WindowOffers {
             return Ok(());
         }
         self.local.checked = Some(Instant::now());
-        if let Some((_, pin, input)) = &self.local.input
+        if let Some((_, pin, input)) = &mut self.local.input
             && (pin.strong_count() == 0 || !input.current())
         {
             self.stop_routes(false)?;

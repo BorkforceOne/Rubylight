@@ -1,0 +1,396 @@
+//! Types into a real classic dialog, with the same checks around every event as in Work.
+
+use super::super::FocusPin;
+use super::*;
+use crate::workstation::identity::WorkerIdentity;
+use std::sync::mpsc;
+use windows::{
+    Win32::{
+        Foundation::{HWND, LRESULT, RECT},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{AttachThreadInput, GetCurrentThreadId},
+        },
+        UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
+    },
+    core::{HSTRING, PCWSTR, w},
+};
+
+const A: u16 = 0x04;
+const B: u16 = 0x05;
+const C: u16 = 0x06;
+const N: u16 = 0x11;
+const ENTER: u16 = 0x28;
+const TAB: u16 = 0x2b;
+const CTRL: u16 = 0xe0;
+const SHIFT: u16 = 0xe1;
+const ALT: u16 = 0xe2;
+
+const FOCUS: u32 = WM_APP;
+/// Longer than the host waits between two looks at what is held.
+const PAUSE: Duration = Duration::from_millis(60);
+
+/// A dialog with two fields and a default button that closes it.
+struct Form {
+    dialog: usize,
+    first: usize,
+    second: usize,
+    running: Option<std::thread::JoinHandle<()>>,
+}
+
+unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: windows of this very thread, and the parameters of this very call.
+    unsafe {
+        match message {
+            FOCUS => return LRESULT(GetFocus().0 as isize),
+            WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
+                let _ = DestroyWindow(dialog);
+                return LRESULT(0);
+            }
+            WM_DESTROY => PostQuitMessage(0),
+            _ => {}
+        }
+        DefDlgProcW(dialog, message, w, l)
+    }
+}
+
+impl Form {
+    fn open() -> Self {
+        let (ready, opened) = mpsc::channel();
+        let running = std::thread::spawn(move || {
+            // SAFETY: windows and messages of this thread alone, all with live locals.
+            unsafe {
+                let instance = GetModuleHandleW(None).unwrap().into();
+                let class = w!("RubylightFormTest");
+                RegisterClassW(&WNDCLASSW {
+                    lpfnWndProc: Some(answer),
+                    // What `DefDlgProcW` needs for itself.
+                    cbWndExtra: DLGWINDOWEXTRA as i32,
+                    hInstance: instance,
+                    lpszClassName: class,
+                    ..Default::default()
+                });
+                let make = |class: PCWSTR, text, style, [x, y, width, height]: [i32; 4], id, of| {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        class,
+                        &HSTRING::from(text),
+                        WS_VISIBLE | style,
+                        x,
+                        y,
+                        width,
+                        height,
+                        of,
+                        Some(HMENU(id as *mut _)),
+                        Some(instance),
+                        None,
+                    )
+                    .unwrap()
+                };
+                let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+                let dialog = make(class, "Form", style, [80, 80, 320, 200], 0usize, None);
+                let field = WS_CHILD | WS_TABSTOP | WS_BORDER;
+                let within = Some(dialog);
+                let first = make(w!("EDIT"), "", field, [10, 10, 200, 24], 10, within);
+                make(
+                    w!("STATIC"),
+                    "&Name",
+                    WS_CHILD,
+                    [10, 40, 60, 20],
+                    11,
+                    within,
+                );
+                let second = make(w!("EDIT"), "", field, [10, 60, 200, 24], 12, within);
+                let default = WS_CHILD | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32);
+                let ok = IDOK.0 as usize;
+                make(w!("BUTTON"), "OK", default, [10, 100, 80, 24], ok, within);
+                SendMessageW(dialog, DM_SETDEFID, Some(WPARAM(ok)), None);
+
+                // Only a thread that shares its input with the window in front may take over.
+                let own = GetCurrentThreadId();
+                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+                let joined = front != own && AttachThreadInput(own, front, true).as_bool();
+                let _ = BringWindowToTop(dialog);
+                let _ = SetForegroundWindow(dialog);
+                if joined {
+                    let _ = AttachThreadInput(own, front, false);
+                }
+                let _ = SetFocus(Some(first));
+                ready
+                    .send([dialog, first, second].map(|w| w.0 as usize))
+                    .unwrap();
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    if !IsDialogMessageW(dialog, &message).as_bool() {
+                        let _ = TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+            }
+        });
+        let [dialog, first, second] = opened.recv().unwrap();
+        std::thread::sleep(PAUSE);
+        // SAFETY: takes no arguments and only reads which window is in front.
+        let front = unsafe { GetForegroundWindow() }.0 as usize;
+        assert_eq!(front, dialog, "the form isn't in front");
+        Self {
+            dialog,
+            first,
+            second,
+            running: Some(running),
+        }
+    }
+
+    fn ask(&self, window: usize, message: u32, w: usize, l: isize) -> isize {
+        // SAFETY: a message with valid parameters to this test's own window.
+        unsafe { SendMessageW(hwnd_of(window), message, Some(WPARAM(w)), Some(LPARAM(l))) }.0
+    }
+
+    fn text(&self, field: usize) -> String {
+        let mut text = [0u16; 64];
+        let length = self.ask(field, WM_GETTEXT, text.len(), text.as_mut_ptr() as isize);
+        String::from_utf16_lossy(&text[..length as usize])
+    }
+
+    fn texts(&self) -> [String; 2] {
+        std::thread::sleep(PAUSE);
+        [self.text(self.first), self.text(self.second)]
+    }
+
+    fn has_focus(&self, field: usize) -> bool {
+        self.ask(self.dialog, FOCUS, 0, 0) == field as isize
+    }
+
+    fn exists(&self) -> bool {
+        // SAFETY: takes the handle by value and only looks it up.
+        unsafe { IsWindow(Some(hwnd_of(self.dialog))) }.as_bool()
+    }
+}
+
+impl Drop for Form {
+    fn drop(&mut self) {
+        if self.exists() && !std::thread::panicking() {
+            self.ask(self.dialog, WM_COMMAND, IDOK.0 as usize, 0);
+        }
+        if let Some(running) = self.running.take().filter(|_| !std::thread::panicking()) {
+            running.join().unwrap();
+        }
+    }
+}
+
+/// One input route, as the worker keeps it: a pin from the first press to the last release,
+/// checked before and after every event and in between.
+struct Work {
+    window: BoundWindow,
+    input: WindowInput,
+    keys: Vec<u16>,
+    keyboard: Option<FocusPin>,
+    pointer: Option<FocusPin>,
+}
+
+impl Work {
+    fn new(form: &Form) -> Self {
+        let (worker, program) = WorkerIdentity::of_this_test().unwrap();
+        let window = worker.bind_window(&program, form.dialog).unwrap();
+        let input = window.private_input().unwrap();
+        Self {
+            window,
+            input,
+            keys: vec![],
+            keyboard: None,
+            pointer: None,
+        }
+    }
+
+    fn pinned(&self, at: Option<(u32, u32)>) -> bool {
+        self.keyboard
+            .as_ref()
+            .is_none_or(|pin| pin.recheck().is_ok())
+            && self.pointer.as_ref().is_none_or(|pin| match at {
+                Some((x, y)) => pin.recheck_pointer(x, y).is_ok(),
+                None => pin.recheck().is_ok(),
+            })
+    }
+
+    /// Whether the event arrived and the route still stands.
+    fn send(&mut self, event: Event) -> bool {
+        let at = match event {
+            Event::Move { x, y } | Event::Button { x, y, .. } => Some((x, y)),
+            _ => None,
+        };
+        match at {
+            None if self.keyboard.is_none() => {
+                self.keyboard = self.window.pin_keyboard_target().ok();
+                if self.keyboard.is_none() {
+                    return false;
+                }
+            }
+            Some((x, y)) if self.pointer.is_none() => {
+                self.pointer = self.window.pin_pointer_target(x, y).ok();
+                if self.pointer.is_none() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        let sent = self.pinned(at) && self.input.deliver(event) == Ok(true) && self.pinned(at);
+        match event {
+            Event::Key { code, down: true } => self.keys.push(code),
+            Event::Key { code, .. } => self.keys.retain(|&held| held != code),
+            Event::Button { down: false, .. } => self.pointer = None,
+            _ => {}
+        }
+        if self.keys.is_empty() {
+            self.keyboard = None;
+        }
+        sent && self.stands()
+    }
+
+    /// The look at what is held, once the program had time for it.
+    fn stands(&mut self) -> bool {
+        std::thread::sleep(PAUSE);
+        self.pinned(None) && self.input.recheck_input() == Ok(true)
+    }
+
+    #[track_caller]
+    fn chord(&mut self, codes: &[u16]) {
+        for (codes, down) in [
+            (codes.to_vec(), true),
+            (codes.iter().rev().copied().collect(), false),
+        ] {
+            for code in codes {
+                assert!(
+                    self.send(Event::Key { code, down }),
+                    "key {code:#x}, {down}"
+                );
+            }
+        }
+    }
+
+    /// The middle of a control, as a point of the window.
+    fn middle(&self, control: usize) -> (u32, u32) {
+        let mut area = RECT::default();
+        // SAFETY: fills a live local with the place of this test's own window.
+        unsafe { GetWindowRect(hwnd_of(control), &mut area) }.unwrap();
+        let (left, top) = self.window.client_origin();
+        (
+            ((area.left + area.right) / 2 - left) as u32,
+            ((area.top + area.bottom) / 2 - top) as u32,
+        )
+    }
+
+    fn button(&mut self, (x, y): (u32, u32), down: bool) -> bool {
+        self.send(Event::Button {
+            x,
+            y,
+            button: 1,
+            down,
+        })
+    }
+}
+
+#[test]
+fn typing_goes_on_wherever_the_keyboard_moves_the_focus() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    work.chord(&[A]);
+    work.chord(&[TAB]);
+    assert!(form.has_focus(form.second));
+    work.chord(&[SHIFT, B]);
+    assert_eq!(form.texts(), ["a", "B"]);
+
+    // Back with Shift, which is still held for the letter.
+    for code in [TAB, C] {
+        assert!(work.send(Event::Key {
+            code: SHIFT,
+            down: true
+        }));
+        work.chord(&[code]);
+    }
+    assert!(work.send(Event::Key {
+        code: SHIFT,
+        down: false
+    }));
+    assert_eq!(form.texts(), ["C", "B"]);
+
+    // The label names a letter for its field.
+    work.chord(&[ALT, N]);
+    assert!(form.has_focus(form.second));
+    work.chord(&[A]);
+    assert_eq!(form.texts(), ["C", "a"]);
+
+    // Three presses of Tab with Shift held come around to the same place.
+    assert!(work.send(Event::Key {
+        code: SHIFT,
+        down: true
+    }));
+    for _ in 0..3 {
+        work.chord(&[TAB]);
+    }
+    assert!(work.send(Event::Key {
+        code: SHIFT,
+        down: false
+    }));
+    assert!(form.has_focus(form.second));
+
+    // Enter closes the form. That ends the route, and nothing is left behind.
+    let enter = Event::Key {
+        code: ENTER,
+        down: true,
+    };
+    assert!(!work.send(enter));
+    assert!(!form.exists());
+    work.input.release().unwrap();
+}
+
+#[test]
+fn typing_goes_on_in_the_field_that_was_clicked() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    work.chord(&[A]);
+    let second = work.middle(form.second);
+    assert!(
+        work.button(second, true),
+        "the field took the focus and the mouse"
+    );
+    // The pointer leaves the field while the button is held, as when text is selected.
+    let (x, y) = work.middle(form.first);
+    assert!(work.send(Event::Move { x, y }));
+    assert!(work.button((x, y), false));
+    assert!(form.has_focus(form.second));
+    work.chord(&[B]);
+    assert_eq!(form.texts(), ["a", "b"]);
+
+    // Ctrl stays held while a click moves the focus, and works in the other field.
+    assert!(work.send(Event::Key {
+        code: CTRL,
+        down: true
+    }));
+    let first = work.middle(form.first);
+    assert!(work.button(first, true) && work.button(first, false));
+    assert!(work.send(Event::Key {
+        code: CTRL,
+        down: false
+    }));
+    assert!(form.has_focus(form.first));
+    work.chord(&[C]);
+    assert!(["ca", "ac"].contains(&form.texts()[0].as_str()));
+}
+
+#[test]
+fn another_window_in_front_ends_the_route_and_gets_nothing() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    for code in [SHIFT, A] {
+        assert!(work.send(Event::Key { code, down: true }));
+    }
+    let other = Form::open();
+    assert!(!work.stands());
+    assert!(!work.send(Event::Key {
+        code: B,
+        down: true
+    }));
+    work.input.release().unwrap();
+    assert_eq!(form.texts(), ["A", ""]);
+    assert_eq!(other.texts(), ["", ""]);
+}

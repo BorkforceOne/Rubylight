@@ -6,11 +6,12 @@
 //! inject input, install hooks, read titles or content, log identifiers, or
 //! enumerate unrelated windows.
 //!
-//! [`FocusPin`] pins the exact verified foreground, active, focus, capture,
-//! owning thread, and optional pointer-hit control on a pinned [`BoundWindow`]
-//! and permanently refuses after any change or error, closing the gap where a
-//! held key or button could otherwise be released onto a different control
-//! inside the same approved app root or under a changed capture target.
+//! [`FocusPin`] pins the exact window, foreground, active window, owning thread
+//! and client geometry on a pinned [`BoundWindow`] and permanently refuses after
+//! any change or error. Within that window the focus, the mouse capture and the
+//! control under the pointer may change: Tab, a click in another field or a drag
+//! moves them while a key or button is held. Each of them must be an eligible
+//! control of the same window, process and thread in every look.
 //!
 //! These are point-in-time checks bracketed by fresh binding/process checks.
 //! They cannot close the race between a passing check and a later input action,
@@ -88,8 +89,6 @@ struct PinnedFocus {
     target: ObservedWindow,
     foreground: usize,
     active: usize,
-    focus: ObservedWindow,
-    capture: Option<ObservedWindow>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -100,7 +99,6 @@ struct PinnedPointer {
     client: ClientGeometry,
     screen_x: i32,
     screen_y: i32,
-    hit: ObservedWindow,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -114,15 +112,15 @@ struct PinGuard {
     retired: Cell<bool>,
 }
 
-/// Opaque read-only pin of one exact keyboard or pointer target on a pinned
+/// Opaque read-only pin of the keyboard or pointer target on a pinned
 /// [`BoundWindow`].
 ///
 /// Rechecking revalidates the pinned window binding together with the exact
-/// foreground, active, keyboard focus, mouse capture, owning thread, and (for
-/// pointer pins) client geometry and physical hit-test control across two
-/// identical observations. Any change or error permanently retires this pin so
-/// a held key or pointer button cannot be released onto a different control
-/// inside the same approved app root or a changed capture target.
+/// foreground, active window, owning thread, and (for pointer pins) client
+/// geometry across two identical observations. Focus, capture and the control
+/// under the pointer may move to another eligible control of the same window.
+/// Any other change or error permanently retires this pin, so a held key or
+/// pointer button never goes on in another window.
 pub struct FocusPin {
     window: BoundWindow,
     guard: PinGuard,
@@ -139,14 +137,13 @@ impl FocusPin {
     }
 
     /// Freshly revalidate the pinned [`BoundWindow`] and require the exact
-    /// pinned foreground, active, focus, capture, thread and optional
-    /// pointer-hit identity across two identical observations. Any change or
-    /// error permanently retires this pin.
+    /// pinned foreground, active window and thread across two identical
+    /// observations. Any change or error permanently retires this pin.
     pub fn recheck(&self) -> Result<()> {
         self.recheck_at(self.last_point.get())
     }
 
-    /// Movement within the same control is permitted. Idle checks then use
+    /// Movement within the same window is permitted. Idle checks then use
     /// the last verified position, never a new hit-test as the authority.
     pub fn recheck_pointer(&self, x: u32, y: u32) -> Result<()> {
         self.recheck_at(Some((x, y)))?;
@@ -219,16 +216,10 @@ impl PinnedTarget {
 impl PinnedFocus {
     fn from_observation(expected: &WindowEvidence, observation: &FocusObservation) -> Result<Self> {
         validate_focus_observation(expected, observation)?;
-        let focus = observation
-            .focus
-            .clone()
-            .context("workstation target keyboard focus is unavailable")?;
         Ok(Self {
             target: observation.target.clone(),
             foreground: observation.foreground,
             active: observation.active,
-            focus,
-            capture: observation.capture.clone(),
         })
     }
 }
@@ -253,10 +244,6 @@ impl PinnedPointer {
     ) -> Result<Self> {
         validate_pointer_observation(expected, x, y, observation)?;
         let focus = PinnedFocus::from_observation(expected, &observation.focus)?;
-        let hit = observation
-            .hit
-            .clone()
-            .context("workstation pointer hit-test is unavailable")?;
         Ok(Self {
             focus,
             x,
@@ -264,7 +251,6 @@ impl PinnedPointer {
             client: observation.client.clone(),
             screen_x: observation.screen_x,
             screen_y: observation.screen_y,
-            hit,
         })
     }
 }
@@ -279,19 +265,19 @@ impl BoundWindow {
         self.observe_checked_focus().map(|_| ())
     }
 
-    /// Pin the exact verified keyboard target so a held key can only continue
-    /// or release while the same [`BoundWindow`], foreground, active, focus,
-    /// capture, and GUI thread remain intact.
+    /// Pin the verified keyboard target so a held key can only continue
+    /// or release while the same [`BoundWindow`], foreground, active window
+    /// and GUI thread remain intact.
     pub fn pin_keyboard_target(&self) -> Result<FocusPin> {
         let observation = self.observe_checked_focus()?;
         let target = PinnedTarget::keyboard(&self.evidence, &observation)?;
         Ok(FocusPin::new(self.clone_pinned_window()?, target))
     }
 
-    /// Pin the exact verified pointer target at physical client coordinates
+    /// Pin the verified pointer target at physical client coordinates
     /// `(x, y)` so a held pointer button can only continue or release while the
-    /// same [`BoundWindow`], foreground, active, focus, capture, thread, client
-    /// geometry, and physical hit-test control remain intact.
+    /// same [`BoundWindow`], foreground, active window, thread and client
+    /// geometry remain intact.
     pub fn pin_pointer_target(&self, x: u32, y: u32) -> Result<FocusPin> {
         let observation = self.observe_checked_pointer(x, y)?;
         let target = PinnedTarget::pointer(&self.evidence, x, y, &observation)?;
@@ -628,16 +614,7 @@ fn validate_pointer_observation(
         .hit
         .as_ref()
         .context("workstation pointer hit-test is unavailable")?;
-    validate_eligible_window(hit, expected, "pointer target")?;
-    ensure!(
-        observation
-            .focus
-            .capture
-            .as_ref()
-            .is_none_or(|capture| capture == hit),
-        "workstation mouse capture differs from the pointer target"
-    );
-    Ok(())
+    validate_eligible_window(hit, expected, "pointer target")
 }
 
 fn validate_expected_window(expected: &WindowEvidence) -> Result<()> {
@@ -767,10 +744,6 @@ fn validate_pinned_focus(
         pinned.foreground == expected.handle && pinned.active == expected.handle,
         "workstation pinned foreground target is inconsistent"
     );
-    validate_eligible_window(&pinned.focus, expected, "pinned keyboard focus")?;
-    if let Some(capture) = &pinned.capture {
-        validate_eligible_window(capture, expected, "pinned mouse capture")?;
-    }
     ensure!(
         fresh.target == pinned.target,
         "workstation target window changed while pinned"
@@ -782,18 +755,6 @@ fn validate_pinned_focus(
     ensure!(
         fresh.active == pinned.active,
         "workstation active window changed while pinned"
-    );
-    let fresh_focus = fresh
-        .focus
-        .as_ref()
-        .context("workstation target keyboard focus is unavailable")?;
-    ensure!(
-        fresh_focus == &pinned.focus,
-        "workstation keyboard focus control changed while pinned"
-    );
-    ensure!(
-        fresh.capture == pinned.capture,
-        "workstation mouse capture target changed while pinned"
     );
     Ok(())
 }
@@ -816,15 +777,6 @@ fn validate_pinned_pointer(
         pinned.screen_x == expected_screen_x && pinned.screen_y == expected_screen_y,
         "workstation pinned pointer conversion is inconsistent"
     );
-    validate_eligible_window(&pinned.hit, expected, "pinned pointer target")?;
-    ensure!(
-        pinned
-            .focus
-            .capture
-            .as_ref()
-            .is_none_or(|capture| capture == &pinned.hit),
-        "workstation pinned mouse capture differs from the pointer target"
-    );
     ensure!(
         fresh.client == pinned.client,
         "workstation target client geometry changed while pinned"
@@ -833,27 +785,31 @@ fn validate_pinned_pointer(
         fresh.screen_x == pinned.screen_x && fresh.screen_y == pinned.screen_y,
         "workstation pointer conversion changed while pinned"
     );
-    let fresh_hit = fresh
-        .hit
-        .as_ref()
-        .context("workstation pointer hit-test is unavailable")?;
-    ensure!(
-        fresh_hit == &pinned.hit,
-        "workstation pointer target control changed while pinned"
-    );
     Ok(())
 }
 
+/// How often a target is looked at again if something moved between two looks, such as the focus
+/// after Tab.
+const LOOKS: usize = 8;
+
+/// Two looks in a row have to agree, and every single one has to pass.
 fn observe_stable_with<T: PartialEq>(
     mut observe: impl FnMut() -> Result<T>,
     mut validate: impl FnMut(&T) -> Result<()>,
 ) -> Result<T> {
-    let first = observe()?;
-    validate(&first)?;
-    let second = observe()?;
-    validate(&second)?;
-    ensure_observation_stable(&first, &second)?;
-    Ok(second)
+    let mut last = observe()?;
+    validate(&last)?;
+    let mut looks = 1;
+    loop {
+        let next = observe()?;
+        validate(&next)?;
+        looks += 1;
+        let stable = ensure_observation_stable(&last, &next);
+        if stable.is_ok() || looks == LOOKS {
+            return stable.map(|()| next);
+        }
+        last = next;
+    }
 }
 
 fn ensure_observation_stable<T: PartialEq>(first: &T, second: &T) -> Result<()> {
@@ -1230,8 +1186,11 @@ mod tests {
 
         let mut cases: Vec<(&str, PointerObservation)> = Vec::new();
         let mut observation = base.clone();
-        observation.focus.capture = Some(valid_child(CHILD));
-        cases.push(("an eligible sibling holds capture", observation));
+        observation.focus.capture = Some(ObservedWindow {
+            root: CHILD,
+            ..valid_child(CHILD)
+        });
+        cases.push(("another window holds capture", observation));
         let mut observation = base.clone();
         observation.screen_x += 1;
         cases.push(("changed converted screen x", observation));
@@ -1382,191 +1341,170 @@ mod tests {
         assert!(!error.contains("8888"));
     }
 
+    /// Controls that no key or button may move on to.
+    fn foreign_controls() -> [(&'static str, ObservedWindow); 6] {
+        let child = || valid_child(CHILD + 2);
+        [
+            (
+                "another window",
+                ObservedWindow {
+                    root: CHILD,
+                    ..child()
+                },
+            ),
+            (
+                "another process",
+                ObservedWindow {
+                    pid: PID + 1,
+                    ..child()
+                },
+            ),
+            (
+                "another thread",
+                ObservedWindow {
+                    thread_id: 0x23,
+                    ..child()
+                },
+            ),
+            (
+                "disabled",
+                ObservedWindow {
+                    enabled: false,
+                    ..child()
+                },
+            ),
+            (
+                "hidden",
+                ObservedWindow {
+                    visible: false,
+                    ..child()
+                },
+            ),
+            (
+                "cloaked",
+                ObservedWindow {
+                    cloaked: 1,
+                    ..child()
+                },
+            ),
+        ]
+    }
+
     #[test]
-    fn keyboard_pin_requires_exact_focus_and_capture_identity() {
+    fn a_held_key_goes_on_in_another_control_of_the_same_window_only() {
         let expected = valid_evidence();
-        let root_focus = valid_focus();
-        let pinned_root = PinnedFocus::from_observation(&expected, &root_focus).unwrap();
-        validate_pinned_focus(&expected, &pinned_root, &root_focus).unwrap();
+        let base = valid_focus();
+        let pinned = PinnedFocus::from_observation(&expected, &base).unwrap();
+        validate_pinned_focus(&expected, &pinned, &base).unwrap();
 
-        // Caret blinking (outside ACTIVE_GUI_FLAGS) must not break a held pin.
-        let mut caret_blink = root_focus.clone();
-        caret_blink.gui_flags = 1;
-        validate_pinned_focus(&expected, &pinned_root, &caret_blink).unwrap();
+        // Tab moves the focus, a click also the capture, and the caret blinks.
+        for focus in [valid_observed(HANDLE), valid_child(CHILD)] {
+            for capture in [
+                None,
+                Some(valid_observed(HANDLE)),
+                Some(valid_child(CHILD + 1)),
+            ] {
+                let mut fresh = base.clone();
+                fresh.focus = Some(focus.clone());
+                fresh.capture = capture;
+                fresh.gui_flags = 1;
+                validate_pinned_focus(&expected, &pinned, &fresh).unwrap();
+            }
+        }
 
-        let mut child_a_focus = valid_focus();
-        child_a_focus.focus = Some(valid_child(CHILD));
-        child_a_focus.capture = Some(valid_child(CHILD + 1));
-        let pinned_child = PinnedFocus::from_observation(&expected, &child_a_focus).unwrap();
-        validate_pinned_focus(&expected, &pinned_child, &child_a_focus).unwrap();
-
-        let mut root_cases: Vec<(&str, FocusObservation)> = Vec::new();
-        let mut moved_to_child = root_focus.clone();
-        moved_to_child.focus = Some(valid_child(CHILD));
-        root_cases.push(("focus moved from root to child control", moved_to_child));
-        let mut gained_root_capture = root_focus.clone();
-        gained_root_capture.capture = Some(valid_observed(HANDLE));
-        root_cases.push(("capture changed from none to root", gained_root_capture));
-        let mut gained_child_capture = root_focus.clone();
-        gained_child_capture.capture = Some(valid_child(CHILD));
-        root_cases.push(("capture changed from none to child", gained_child_capture));
-        let mut changed_thread = root_focus.clone();
+        let mut cases: Vec<(&str, FocusObservation)> = Vec::new();
+        for (label, control) in foreign_controls() {
+            let mut fresh = base.clone();
+            fresh.focus = Some(control.clone());
+            cases.push((label, fresh));
+            let mut fresh = base.clone();
+            fresh.capture = Some(control);
+            cases.push((label, fresh));
+        }
+        let mut nowhere = base.clone();
+        nowhere.focus = None;
+        cases.push(("no control has the focus", nowhere));
+        let mut changed_thread = base.clone();
         changed_thread.target.thread_id = 0x23;
-        root_cases.push(("target thread changed", changed_thread));
-        let mut changed_fg = root_focus.clone();
+        cases.push(("target thread changed", changed_thread));
+        let mut changed_fg = base.clone();
         changed_fg.foreground = CHILD;
-        root_cases.push(("foreground changed", changed_fg));
-        let mut menu_mode = root_focus.clone();
+        cases.push(("foreground changed", changed_fg));
+        let mut changed_active = base.clone();
+        changed_active.active = CHILD;
+        cases.push(("active window changed", changed_active));
+        let mut menu_mode = base.clone();
         menu_mode.gui_flags = GUI_INMENUMODE.0;
-        root_cases.push(("entered menu mode", menu_mode));
-        for (label, fresh) in root_cases {
+        cases.push(("entered menu mode", menu_mode));
+        for (label, fresh) in cases {
             assert!(
-                validate_pinned_focus(&expected, &pinned_root, &fresh).is_err(),
-                "{label}"
-            );
-        }
-
-        let mut child_cases: Vec<(&str, FocusObservation)> = Vec::new();
-        let mut moved_to_sibling = child_a_focus.clone();
-        moved_to_sibling.focus = Some(valid_child(CHILD + 2));
-        child_cases.push(("focus moved to sibling child control", moved_to_sibling));
-        let mut moved_to_root = child_a_focus.clone();
-        moved_to_root.focus = Some(valid_observed(HANDLE));
-        child_cases.push(("focus moved from child control to root", moved_to_root));
-        let mut focus_style_changed = child_a_focus.clone();
-        if let Some(window) = focus_style_changed.focus.as_mut() {
-            window.ex_style = 1;
-        }
-        child_cases.push(("focused child ex_style changed", focus_style_changed));
-        let mut lost_capture = child_a_focus.clone();
-        lost_capture.capture = None;
-        child_cases.push(("capture changed from child to none", lost_capture));
-        let mut capture_to_sibling = child_a_focus.clone();
-        capture_to_sibling.capture = Some(valid_child(CHILD + 3));
-        child_cases.push(("capture changed to sibling child", capture_to_sibling));
-        let mut capture_to_root = child_a_focus.clone();
-        capture_to_root.capture = Some(valid_observed(HANDLE));
-        child_cases.push(("capture changed from child to root", capture_to_root));
-        let mut capture_style_changed = child_a_focus.clone();
-        if let Some(window) = capture_style_changed.capture.as_mut() {
-            window.ex_style = 1;
-        }
-        child_cases.push(("captured child ex_style changed", capture_style_changed));
-        for (label, fresh) in child_cases {
-            assert!(
-                validate_pinned_focus(&expected, &pinned_child, &fresh).is_err(),
+                validate_pinned_focus(&expected, &pinned, &fresh).is_err(),
                 "{label}"
             );
         }
 
         // Corrupted pin evidence must also be rejected against expected window.
-        let mut bad_pinned = pinned_child.clone();
+        let mut bad_pinned = pinned.clone();
         bad_pinned.foreground = CHILD;
-        assert!(validate_pinned_focus(&expected, &bad_pinned, &child_a_focus).is_err());
+        assert!(validate_pinned_focus(&expected, &bad_pinned, &base).is_err());
 
         let mut bad_expected = expected.clone();
         bad_expected.thread_id = 0x23;
-        assert!(validate_pinned_focus(&bad_expected, &pinned_root, &root_focus).is_err());
+        assert!(validate_pinned_focus(&bad_expected, &pinned, &base).is_err());
     }
 
     #[test]
-    fn moving_pointer_keeps_the_original_control_and_capture() {
+    fn a_held_button_goes_on_in_another_control_of_the_same_window_only() {
         let expected = valid_evidence();
-        let mut sample = valid_pointer();
-        sample.hit = Some(valid_child(CHILD));
-        let original = PinnedPointer::from_observation(&expected, 10, 20, &sample).unwrap();
+        let base = valid_pointer();
+        let original = PinnedPointer::from_observation(&expected, 10, 20, &base).unwrap();
+        validate_pinned_pointer(&expected, &original, &base).unwrap();
+
+        // The pointer moves, over another control as well.
         let moved = original.at((11, 23)).unwrap();
+        let mut sample = base.clone();
         sample.screen_x += 1;
         sample.screen_y += 3;
         assert!(validate_pinned_pointer(&expected, &original, &sample).is_err());
         validate_pinned_pointer(&expected, &moved, &sample).unwrap();
-        sample.hit = Some(valid_child(CHILD + 1));
-        assert!(validate_pinned_pointer(&expected, &moved, &sample).is_err());
         sample.hit = Some(valid_child(CHILD));
-        sample.focus.capture = sample.hit.clone();
-        assert!(validate_pinned_pointer(&expected, &moved, &sample).is_err());
+        validate_pinned_pointer(&expected, &moved, &sample).unwrap();
         assert!(moved.at((u32::MAX, 23)).is_err());
-    }
 
-    #[test]
-    fn pointer_pin_requires_exact_hit_focus_and_capture_identity() {
-        let expected = valid_evidence();
-        let root_pointer = valid_pointer();
-        let pinned_root =
-            PinnedPointer::from_observation(&expected, 10, 20, &root_pointer).unwrap();
-        validate_pinned_pointer(&expected, &pinned_root, &root_pointer).unwrap();
-
-        let mut child_pointer = valid_pointer();
-        child_pointer.focus.focus = Some(valid_child(CHILD));
-        child_pointer.hit = Some(valid_child(CHILD + 1));
-        child_pointer.focus.capture = Some(valid_child(CHILD + 1));
-        let pinned_child =
-            PinnedPointer::from_observation(&expected, 10, 20, &child_pointer).unwrap();
-        validate_pinned_pointer(&expected, &pinned_child, &child_pointer).unwrap();
-
-        let mut root_cases: Vec<(&str, PointerObservation)> = Vec::new();
-        let mut hit_child = root_pointer.clone();
-        hit_child.hit = Some(valid_child(CHILD));
-        root_cases.push(("pointer hit moved from root to child", hit_child));
-        let mut gained_same_capture = root_pointer.clone();
-        gained_same_capture.focus.capture = Some(valid_observed(HANDLE));
-        root_cases.push(("capture changed from none to hit root", gained_same_capture));
-        let mut focus_to_child = root_pointer.clone();
-        focus_to_child.focus.focus = Some(valid_child(CHILD));
-        root_cases.push(("focus moved to child while pointer pinned", focus_to_child));
-        for (label, fresh) in root_cases {
-            assert!(
-                validate_pinned_pointer(&expected, &pinned_root, &fresh).is_err(),
-                "{label}"
-            );
+        // The press gives a field the focus and the mouse, also while the pointer leaves it.
+        for hit in [valid_child(CHILD), valid_child(CHILD + 1)] {
+            let mut pressed = base.clone();
+            pressed.hit = Some(hit);
+            pressed.focus.focus = Some(valid_child(CHILD));
+            pressed.focus.capture = Some(valid_child(CHILD));
+            validate_pinned_pointer(&expected, &original, &pressed).unwrap();
         }
 
-        let mut child_cases: Vec<(&str, PointerObservation)> = Vec::new();
-        let mut hit_sibling = child_pointer.clone();
-        hit_sibling.hit = Some(valid_child(CHILD + 2));
-        hit_sibling.focus.capture = Some(valid_child(CHILD + 2));
-        child_cases.push((
-            "pointer hit and capture moved to sibling child",
-            hit_sibling,
-        ));
-        let mut hit_root = child_pointer.clone();
-        hit_root.hit = Some(valid_observed(HANDLE));
-        hit_root.focus.capture = Some(valid_observed(HANDLE));
-        child_cases.push(("pointer hit and capture moved to root", hit_root));
-        let mut hit_style_changed = child_pointer.clone();
-        if let Some(window) = hit_style_changed.hit.as_mut() {
-            window.ex_style = 1;
+        let mut cases: Vec<(&str, PointerObservation)> = Vec::new();
+        for (label, control) in foreign_controls() {
+            let mut fresh = base.clone();
+            fresh.hit = Some(control.clone());
+            cases.push((label, fresh));
+            let mut fresh = base.clone();
+            fresh.focus.focus = Some(control.clone());
+            cases.push((label, fresh));
+            let mut fresh = base.clone();
+            fresh.focus.capture = Some(control);
+            cases.push((label, fresh));
         }
-        if let Some(window) = hit_style_changed.focus.capture.as_mut() {
-            window.ex_style = 1;
-        }
-        child_cases.push(("pointer hit control ex_style changed", hit_style_changed));
-        let mut lost_capture = child_pointer.clone();
-        lost_capture.focus.capture = None;
-        child_cases.push(("capture released while pointer pinned", lost_capture));
-        let mut focus_changed = child_pointer.clone();
-        focus_changed.focus.focus = Some(valid_child(CHILD + 3));
-        child_cases.push((
-            "focus moved to sibling child during pointer pin",
-            focus_changed,
-        ));
-        let mut moved_client = child_pointer.clone();
+        let mut moved_client = base.clone();
         moved_client.client.origin_x += 1;
         moved_client.screen_x += 1;
-        child_cases.push(("client origin changed while pointer pinned", moved_client));
-        let mut missing_hit = child_pointer.clone();
+        cases.push(("client origin changed while pointer pinned", moved_client));
+        let mut missing_hit = base.clone();
         missing_hit.hit = None;
-        child_cases.push(("pointer hit disappeared while pinned", missing_hit));
-        for (label, fresh) in child_cases {
+        cases.push(("pointer hit disappeared while pinned", missing_hit));
+        for (label, fresh) in cases {
             assert!(
-                validate_pinned_pointer(&expected, &pinned_child, &fresh).is_err(),
+                validate_pinned_pointer(&expected, &original, &fresh).is_err(),
                 "{label}"
             );
         }
-
-        let mut bad_pinned = pinned_child.clone();
-        bad_pinned.focus.capture = Some(valid_child(CHILD + 4));
-        assert!(validate_pinned_pointer(&expected, &bad_pinned, &child_pointer).is_err());
     }
 
     #[test]
@@ -1589,9 +1527,9 @@ mod tests {
                 .unwrap();
         }
 
-        // Moving focus to a child inside the same root fails and permanently retires the pin.
+        // Another window in front fails and permanently retires the pin.
         let mut moved = focus.clone();
-        moved.focus = Some(valid_child(CHILD));
+        moved.foreground = CHILD;
         assert!(
             guard
                 .recheck_with(|target| match target {
@@ -1603,7 +1541,7 @@ mod tests {
                 .is_err()
         );
 
-        // Even after focus returns to the original control, the retired pin refuses
+        // Even after the window is in front again, the retired pin refuses
         // permanently without running another observation.
         let mut ran = false;
         let retired = guard.recheck_with(|_| {
@@ -1618,7 +1556,7 @@ mod tests {
         let pointer_guard =
             PinGuard::new(PinnedTarget::pointer(&expected, 10, 20, &pointer).unwrap());
         let mut changed_hit = pointer.clone();
-        changed_hit.hit = Some(valid_child(CHILD));
+        changed_hit.hit = Some(foreign_controls()[0].1.clone());
         let mut step = 0usize;
         let second_changed = pointer_guard.recheck_with(|target| match target {
             PinnedTarget::Pointer(pinned) => observe_stable_with(
@@ -1638,7 +1576,36 @@ mod tests {
         assert!(second_changed.is_err());
         assert!(pointer_guard.recheck_with(|_| Ok(())).is_err());
 
-        // Pin permanently retires if two otherwise-valid observations disagree.
+        // A focus that moves between two looks is looked at again.
+        let mut child = focus.clone();
+        child.focus = Some(valid_child(CHILD));
+        let mut sample = 0usize;
+        let settled = observe_stable_with(
+            || {
+                sample += 1;
+                Ok(if sample < 3 {
+                    focus.clone()
+                } else {
+                    child.clone()
+                })
+            },
+            |_| Ok(()),
+        );
+        assert!(settled.unwrap() == focus);
+        let settled = observe_stable_with(
+            || {
+                sample += 1;
+                Ok(if sample % 5 == 4 {
+                    focus.clone()
+                } else {
+                    child.clone()
+                })
+            },
+            |_| Ok(()),
+        );
+        assert!(settled.unwrap() == child);
+
+        // Pin permanently retires if the observations never agree.
         let unstable_guard = PinGuard::new(PinnedTarget::keyboard(&expected, &focus).unwrap());
         let mut caret_blink = focus.clone();
         caret_blink.gui_flags = 1;
@@ -1647,7 +1614,7 @@ mod tests {
             PinnedTarget::Keyboard(pinned) => observe_stable_with(
                 || {
                     sample += 1;
-                    Ok(if sample == 1 {
+                    Ok(if sample % 2 == 1 {
                         focus.clone()
                     } else {
                         caret_blink.clone()
@@ -1694,7 +1661,7 @@ mod tests {
         let mut child = valid_child(0x9999_8888);
         child.root = expected.handle;
         child.pid = expected.process.pid;
-        child.thread_id = expected.thread_id;
+        child.thread_id = expected.thread_id + 1;
         moved.focus = Some(child.clone());
 
         let mut captured = base.clone();

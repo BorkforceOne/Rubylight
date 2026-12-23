@@ -54,6 +54,9 @@ pub(super) enum Relationship {
     // Every bound app and device watch shares the same sequence and
     // invalidation. Losing the console can never select Direct.
     Supervised(Arc<Standing<ConsolePipe>>),
+    /// A test that is its own worker, see `WorkerIdentity::of_this_test`.
+    #[cfg(test)]
+    Test,
 }
 
 /// The part that every single check repeats, many times for one picture. Both sign-ins
@@ -174,6 +177,10 @@ impl WorkerIdentity {
 
 impl Relationship {
     pub(super) fn recheck(&self, expected: &WorkerEvidence) -> Result<()> {
+        #[cfg(test)]
+        if matches!(self, Self::Test) {
+            return Ok(());
+        }
         let Self::Supervised(shared) = self else {
             let fresh = observe_worker(expected.parent, expected.child, Observer::Worker)?;
             return validate_worker_recheck(expected, &fresh);
