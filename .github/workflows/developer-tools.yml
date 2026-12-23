@@ -39,6 +39,20 @@ jobs:
         run: |
           python tools/dev.py test-suite tools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  login:
+    # The signing login against a stand-in for SimplySign: no secrets, nothing sent. On the image of each repository's signing job.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./client/scripts/test-certum-login.ps1
   linux:
     # The release scripts that need Linux: the Wayland start check and the Flatpak feed skip on Windows.
     runs-on: ubuntu-24.04

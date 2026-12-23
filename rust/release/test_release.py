@@ -896,14 +896,33 @@ class Signing(unittest.TestCase):
         test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
         self.assertIn('-n not-a-release-signed-test-files ', test)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
-        # Wrong codes lock the account: one code is sent, outside any loop, and no caller can ask for more.
-        self.assertEqual(login.count('Send-Text (Get-Totp $key'), 1)
-        self.assertIn("\n$shell.SendKeys('{ENTER}')\n", login)
+        # Wrong codes lock the account: Enter is the only key ever pressed, once, outside any loop, right after
+        # both fields read back right, and never on the way of -FillOnly. No caller can ask for more.
+        self.assertEqual(re.findall(r'SendKeys\b.*', login), ["SendKeys('{ENTER}')"])
+        self.assertIn("\ntry { Set-Login } catch { Write-Screen; throw }\n$shell.SendKeys('{ENTER}')\n", login)
+        fill_only = re.search(r'(?ms)^if \(\$FillOnly\) \{\n    # Any other window.*?^\}\n', login)
+        self.assertTrue(fill_only[0].endswith('    return\n}\n'))
+        self.assertLess(fill_only.end(), login.index("SendKeys('{ENTER}')"))
+        # Made-up values never meet SimplySign with a network, nor the account's secrets.
+        self.assertLess(login.index('\nif ($FillOnly) { Block-Network }\n'), login.index('msiexec.exe'))
+        self.assertIn("throw '-FillOnly takes made-up values only: run it without the account'", login)
         nightjar = (ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
         for text in (login, self.workflow, check, nightjar):
             self.assertNotRegex(text, r'\$?Attempts\b')
         self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
+
+    def test_the_certum_login_is_tried_on_a_stand_in(self):
+        # The stand-in takes SimplySign's place on a runner of its own: no secrets there, nor in the job of the checks.
+        text = (ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8')
+        job = re.search(r'(?ms)^  login:\n(.*?)(?=^  \S)', text)[1]
+        self.assertIn('run: ./client/scripts/test-certum-login.ps1\n', job)
+        self.assertIn('os: [windows-2022, windows-latest]\n', job)
+        self.assertNotIn('secrets.', text)
+        self.assertNotIn('environment:', text)
+        stand_in = (ROOT / 'client/scripts/test-certum-login.ps1').read_text(encoding='utf-8')
+        for mode in ('longer once', 'longer', 'longer code', 'unreadable', 'other form', 'restless', 'refused', 'second window'):
+            self.assertIn(f"@('{mode}', ", stand_in)
 
     def test_certum_totp_matches_rfc_6238(self):
         if shutil.which('pwsh') is None and shutil.which('powershell') is None:
