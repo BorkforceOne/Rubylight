@@ -27,7 +27,7 @@ export function readBackgroundStart(answer: unknown): BackgroundStart | undefine
 /** Where a person changes what keeps the background closed. */
 export function backgroundPlace(closed: BackgroundStart['closed']): { href: string; label: string } {
   if (closed === 'no_helper') return { href: settingLink('nucleus_path'), label: 'Co-op helper folder' };
-  if (closed === 'invalid_mode' || closed === 'helper_cant_run' || closed === 'windows_home') return { href: settingLink('background_mode'), label: 'Background game mode' };
+  if (closed === 'invalid_mode' || closed === 'helper_cant_run' || closed === 'windows_home' || closed === 'no_workstation' || closed === 'games_off') return { href: settingLink('background_mode'), label: 'Background game mode' };
   return { href: '/workstations', label: 'Workstations' };
 }
 
