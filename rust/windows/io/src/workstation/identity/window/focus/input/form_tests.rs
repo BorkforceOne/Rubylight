@@ -11,7 +11,7 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
             Threading::{AttachThreadInput, GetCurrentThreadId},
         },
-        UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
+        UI::Input::KeyboardAndMouse::{GetFocus, SetCapture, SetFocus},
     },
     core::{HSTRING, PCWSTR, w},
 };
@@ -26,6 +26,7 @@ const ALT: u16 = 0xe2;
 
 const FOCUS: u32 = WM_APP;
 const BUSY: u32 = WM_APP + 1;
+const REPLACE: u32 = WM_APP + 2;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
 
@@ -43,6 +44,14 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
         match message {
             FOCUS => return LRESULT(GetFocus().0 as isize),
             BUSY => std::thread::sleep(Duration::from_millis(w.0 as u64)),
+            // One control goes, and another one takes the mouse and the focus.
+            REPLACE => {
+                let next = hwnd_of(l.0 as usize);
+                let _ = SetFocus(Some(next));
+                SetCapture(next);
+                let _ = DestroyWindow(hwnd_of(w.0));
+                return LRESULT(0);
+            }
             WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
@@ -432,4 +441,16 @@ fn what_comes_right_behind_a_tab_or_a_click_goes_where_they_lead() {
     }
     press(&mut work, C);
     assert_eq!(form.texts(), ["", "bc"]);
+}
+
+#[test]
+fn a_button_comes_up_when_the_control_it_was_pressed_on_is_gone() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    let at = work.middle(form.first);
+    assert!(work.button(at, true));
+    form.ask(form.dialog, REPLACE, form.first, form.second as isize);
+    assert!(work.button(at, false));
+    work.chord(&[A]);
+    assert_eq!(form.texts()[1], "a");
 }

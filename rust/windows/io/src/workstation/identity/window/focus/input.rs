@@ -655,23 +655,22 @@ impl WindowInput {
         comes_up: Option<u16>,
     ) -> Result<(ObservedWindow, isize, isize)> {
         let p = self.checked_pointer(x, y)?;
-        let pressed = self
-            .held
-            .iter()
-            .find(|held| comes_up.is_some_and(|code| held.control == Control::Button(code)))
-            .map(|held| self.eligible(held.target.handle))
-            .transpose()?;
-        let hit = p
-            .focus
-            .capture
-            .or(pressed)
-            .or(p.hit)
-            .context("pointer missed")?;
+        let pressed = || {
+            (self.held.iter())
+                .find(|held| comes_up.is_some_and(|code| held.control == Control::Button(code)))
+                .map(|held| self.eligible(held.target.handle))
+                .transpose()
+        };
+        // Only without a capture: the control that got the press may be gone by now.
+        let hit = match p.focus.capture {
+            Some(capture) => capture,
+            None => pressed()?.or(p.hit).context("pointer missed")?,
+        };
         let mut pt = POINT {
             x: p.screen_x,
             y: p.screen_y,
         };
-        // SAFETY: this is a live local point and the exact verified hit.
+        // SAFETY: this is a live local point and a control checked just now.
         ensure!(unsafe { ScreenToClient(hwnd_of(hit.handle), &mut pt) }.as_bool());
         Ok((hit, packed(pt.x, pt.y)?, packed(p.screen_x, p.screen_y)?))
     }
