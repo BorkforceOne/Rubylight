@@ -1,10 +1,10 @@
 //! The open list of a classic drop-down field in the bound window.
 //!
-//! Windows makes this list a window of its own on the desktop and gives it the mouse until it
-//! closes. The keyboard stays in the field, which hands the keys on to its list. So an open list
-//! is no reason to refuse the window. Any other window with the mouse still is, and only the
-//! field with the keyboard can tell them apart: it is asked for its list once, and the class or
-//! the place of the window alone says nothing.
+//! Windows makes this list a window of its own on the desktop, lets it slide open and gives it the
+//! mouse until it closes. The keyboard stays in the field, which hands the keys on to its list. So
+//! an open list is no reason to refuse the window. Any other window with the mouse still is, and
+//! only the field with the keyboard can tell them apart: it is asked for its list once, and the
+//! class or the place of the window alone says nothing.
 
 use super::{
     input::{KEYBOARD_LIMIT, wait_until},
@@ -166,8 +166,15 @@ impl DropDown {
 
 impl BoundWindow {
     /// Whether this is the open list of the field with the keyboard, looked at anew.
+    ///
+    /// Nobody has the mouse while the list slides open. Windows also takes it from an open list for
+    /// a moment whenever a button goes down on the list's scroll bar or comes up there: less than
+    /// 1 ms as a rule, but 28 ms have been measured.
     pub(super) fn has_open_list(&self, list: &ObservedWindow) -> Result<bool> {
-        let open = self.observe_checked_focus()?.drop_down;
+        let now = self.observe_checked_focus()?;
+        let open = now
+            .drop_down
+            .or_else(|| DropDown::of(list, now.focus.as_ref(), &self.evidence));
         Ok(open.is_some_and(|open| open.is_list(Some(list))))
     }
 }

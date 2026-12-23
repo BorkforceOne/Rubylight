@@ -246,6 +246,29 @@ impl Lists {
         ((at.x - left) as u32, (at.y - top) as u32)
     }
 
+    /// The list is there, and nobody has the mouse: as while it slides open, but it stays so. A list
+    /// that is really open would close without the mouse.
+    #[track_caller]
+    fn is_there_without_the_mouse(&self) {
+        self.form.ask(self.form.dialog, CAPTURE, 0, 0);
+        // SAFETY: shows this test's own window where it was open last.
+        let _ = unsafe { ShowWindow(hwnd_of(self.list), SW_SHOWNA) };
+        assert_eq!(self.has_mouse(), 0);
+    }
+
+    /// Put the list away again, whether its field knows that it was there or not.
+    fn hide(&self) {
+        self.form.ask(self.field, CB_SHOWDROPDOWN, 0, 0);
+        // SAFETY: hides this test's own window.
+        let _ = unsafe { ShowWindow(hwnd_of(self.list), SW_HIDE) };
+    }
+
+    /// Whether an event may go to this window as the open list of the field with the keyboard.
+    fn counts_as_open(&self, work: &Work, window: usize) -> bool {
+        let window = observe_window_metadata(window).unwrap();
+        work.window.has_open_list(&window).unwrap()
+    }
+
     /// Whether the open list lies over this point of the form.
     fn covers(&self, work: &Work, (x, y): (u32, u32)) -> bool {
         let (left, top) = work.window.client_origin();
@@ -414,6 +437,39 @@ fn on_the_full_desktop_the_scroll_bar_of_a_long_list_works() {
 }
 
 #[test]
+fn on_the_full_desktop_the_mouse_reaches_a_list_while_nobody_has_it() {
+    with_each_kind(|_, lists| {
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let ((x, y), button) = (lists.line(&work, 1), 1);
+        lists.hide();
+        // First a list that has just been open, then one that nobody knows.
+        for known in [true, false] {
+            let [press, release] = [true, false].map(|down| Event::Button { x, y, button, down });
+            for (what, event) in [
+                ("move", Event::Move { x, y }),
+                ("press", press),
+                ("release", release),
+            ] {
+                if !known {
+                    forget();
+                }
+                lists.is_there_without_the_mouse();
+                assert!(lists.covers(&work, (x, y)));
+                assert!(work.send_at_once(event), "{what}, known {known}");
+            }
+        }
+        // Another window of the program still counts for nothing.
+        lists.is_there_without_the_mouse();
+        assert!(lists.counts_as_open(&work, lists.list));
+        assert!(!lists.counts_as_open(&work, lists.stranger));
+        lists.hide();
+    });
+}
+
+#[test]
 fn on_the_full_desktop_the_button_can_stay_down_from_the_arrow_to_a_line() {
     with_each_kind(|(_, themed), lists| {
         let mut work = Work::on_the_desktop(&lists.form);
@@ -577,7 +633,9 @@ fn the_list_of_a_field_without_the_keyboard_ends_the_input() {
             assert!(form.has_focus(form.first));
             let refused = work.window.check_input_target().unwrap_err();
             assert_eq!(stop_of(&refused), Some(InputStop::PointerCovered));
-            form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+            lists.is_there_without_the_mouse();
+            assert!(!lists.counts_as_open(&work, lists.list));
+            lists.hide();
         }
     });
 }
@@ -587,24 +645,29 @@ fn a_program_that_answers_a_little_late_about_its_list_keeps_its_input() {
     let pictures: [fn(&Form) -> Work; 2] = [Work::new, Work::on_the_desktop];
     with_each_kind(|_, lists| {
         for picture in pictures {
-            forget();
-            let mut work = picture(&lists.form);
-            // The pointer is on the list while it slides open.
-            let (x, y) = lists.arrow(&work);
-            for down in [true, false] {
-                let button = 1;
-                assert!(work.send_at_once(Event::Button { x, y, button, down }));
+            // The first time nobody knows the list, and then it opens again.
+            for known in [false, true] {
+                if !known {
+                    forget();
+                }
+                let mut work = picture(&lists.form);
+                // The pointer is on the list while it slides open.
+                let (x, y) = lists.arrow(&work);
+                for down in [true, false] {
+                    let button = 1;
+                    assert!(work.send_at_once(Event::Button { x, y, button, down }));
+                }
+                let (x, y) = work.middle(lists.covered);
+                lists.wait_until("the list is there", || lists.covers(&work, (x, y)));
+                assert!(work.send_at_once(Event::Move { x, y }));
+                lists.is_open_with_the_mouse();
+                // The program is busy for a moment, as some are with every choice.
+                forget();
+                lists.form.keep_busy(180);
+                assert!(work.send(Event::Move { x, y }));
+                lists.is_open_with_the_mouse();
+                lists.form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
             }
-            let (x, y) = work.middle(lists.covered);
-            lists.wait_until("the list is there", || lists.covers(&work, (x, y)));
-            assert!(work.send_at_once(Event::Move { x, y }));
-            lists.is_open_with_the_mouse();
-            // The program is busy for a moment, as some are with every choice.
-            forget();
-            lists.form.keep_busy(180);
-            assert!(work.send(Event::Move { x, y }));
-            lists.is_open_with_the_mouse();
-            lists.form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
         }
     });
 }
