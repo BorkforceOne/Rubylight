@@ -30,6 +30,7 @@ const REPLACE: u32 = WM_APP + 2;
 const CAPTURE: u32 = WM_APP + 3;
 const HANG: u32 = WM_APP + 4;
 const LEAVE: u32 = WM_APP + 5;
+const ACTIVATE: u32 = WM_APP + 6;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
 
@@ -72,6 +73,7 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
             HANG => loop {
                 std::thread::park();
             },
+            ACTIVATE => return LRESULT(SetForegroundWindow(hwnd_of(w.0)).as_bool() as isize),
             WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
@@ -380,6 +382,7 @@ impl Work {
 }
 
 mod lists;
+mod owned;
 
 #[test]
 fn typing_goes_on_wherever_the_keyboard_moves_the_focus() {

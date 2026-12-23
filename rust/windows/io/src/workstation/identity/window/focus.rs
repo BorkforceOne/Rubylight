@@ -41,9 +41,9 @@ use windows::Win32::{
         Input::KeyboardAndMouse::IsWindowEnabled,
         WindowsAndMessaging::{
             GA_ROOT, GUI_INMENUMODE, GUI_INMOVESIZE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
-            GUITHREADINFO, GW_ENABLEDPOPUP, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
-            GetLastActivePopup, GetWindow, GetWindowInfo, GetWindowThreadProcessId, IsIconic,
-            IsWindow, IsWindowVisible, WINDOWINFO, WS_CHILD, WS_DISABLED, WS_VISIBLE,
+            GUITHREADINFO, GetAncestor, GetForegroundWindow, GetGUIThreadInfo, GetLastActivePopup,
+            GetWindowInfo, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+            WINDOWINFO, WS_CHILD, WS_DISABLED, WS_VISIBLE,
         },
     },
 };
@@ -77,7 +77,6 @@ struct FocusObservation {
     move_size: usize,
     gui_flags: u32,
     last_active_popup: usize,
-    enabled_popup: usize,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -263,9 +262,11 @@ impl PinnedPointer {
 impl BoundWindow {
     /// Require the exact bound window to be the enabled, active, visible
     /// foreground window with eligible focus on its GUI thread, no active
-    /// menu/move-size loop, trusted or absent capture, and no active or enabled
-    /// owned modal/popup. The binding, worker and process are rechecked before
-    /// and after two identical observations. A focus mismatch denies input.
+    /// menu/move-size loop, trusted or absent capture, and no active owned
+    /// window. A dialog disables this window or is the active one. A completion
+    /// list, a tool tip or a palette beside it does neither, and typing goes on.
+    /// The binding, worker and process are rechecked before and after two
+    /// identical observations. A focus mismatch denies input.
     pub fn check_keyboard_target(&self) -> Result<()> {
         self.observe_checked_focus().map(|_| ())
     }
@@ -344,15 +345,6 @@ impl BoundWindow {
         // SAFETY: GetLastActivePopup is a read-only owned-popup query on the
         // validated target handle; it sends no messages.
         let last_active_popup = handle_usize(unsafe { GetLastActivePopup(target_handle) });
-        // SAFETY: GetWindow is a read-only relationship query on the validated
-        // target handle; it sends no messages.
-        let enabled_popup = match unsafe { GetWindow(target_handle, GW_ENABLEDPOPUP) } {
-            Ok(popup) if !popup.is_invalid() => popup,
-            // Some RDP desktops return NULL even for a focused, unowned
-            // top-level window. Absence requires an independent complete
-            // scan of the pinned GUI thread, never the null result alone.
-            _ => verify_no_enabled_popup(target_handle, expected.thread_id)?,
-        };
         Ok(FocusObservation {
             target,
             foreground,
@@ -364,7 +356,6 @@ impl BoundWindow {
             move_size: handle_usize(info.hwndMoveSize),
             gui_flags: info.flags.0,
             last_active_popup,
-            enabled_popup: handle_usize(enabled_popup),
         })
     }
 
@@ -395,54 +386,6 @@ impl BoundWindow {
             hit,
         })
     }
-}
-
-fn verify_no_enabled_popup(target: HWND, thread: u32) -> Result<HWND> {
-    use windows::Win32::{
-        Foundation::LPARAM,
-        UI::WindowsAndMessaging::{EnumThreadWindows, GA_ROOTOWNER},
-    };
-    struct Scan {
-        target: HWND,
-        seen: bool,
-    }
-    unsafe extern "system" fn visit(window: HWND, context: LPARAM) -> windows::core::BOOL {
-        // SAFETY: EnumThreadWindows runs synchronously on the calling thread.
-        // The stack-local scan remains exclusively borrowed until it returns.
-        let scan = unsafe { &mut *(context.0 as *mut Scan) };
-        if window == scan.target {
-            scan.seen = true;
-            return true.into();
-        }
-        // SAFETY: both calls query window metadata only. An unknown
-        // relationship or an enabled owned window aborts the enumeration.
-        unsafe {
-            let root = GetAncestor(window, GA_ROOTOWNER);
-            (!root.is_invalid()
-                && (root != scan.target || !IsWindowEnabled(window).as_bool())
-                && IsWindow(Some(window)).as_bool())
-            .into()
-        }
-    }
-    let mut scan = Scan {
-        target,
-        seen: false,
-    };
-    ensure!(thread != 0, "workstation target popup enumeration refused");
-    // SAFETY: visit keeps no references after this synchronous enumeration.
-    let enumerated = unsafe {
-        EnumThreadWindows(
-            thread,
-            Some(visit),
-            LPARAM((&mut scan as *mut Scan) as isize),
-        )
-    };
-    ensure!(
-        enumerated.as_bool(),
-        "workstation target popup enumeration refused"
-    );
-    ensure!(scan.seen, "workstation target missing from desktop");
-    Ok(target)
 }
 
 fn observe_optional_window(handle: HWND) -> Result<Option<ObservedWindow>> {
@@ -561,11 +504,6 @@ fn validate_focus_observation(
     ensure!(
         valid_window_handle(observation.last_active_popup)
             && observation.last_active_popup == expected.handle,
-        InputStop::DialogOpen
-    );
-    ensure!(
-        valid_window_handle(observation.enabled_popup)
-            && observation.enabled_popup == expected.handle,
         InputStop::DialogOpen
     );
     let focus = observation
@@ -829,52 +767,6 @@ mod tests {
     const HANDLE: usize = 0x1000;
     const CHILD: usize = 0x1100;
 
-    #[test]
-    fn fallback_requires_the_exact_root_and_refuses_an_enabled_owned_window() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_POPUP,
-        };
-        struct Hidden(HWND);
-        impl Drop for Hidden {
-            fn drop(&mut self) {
-                // SAFETY: this test owns both windows on the creating thread.
-                unsafe {
-                    let _ = DestroyWindow(self.0);
-                }
-            }
-        }
-        let create = |owner: Option<HWND>| {
-            // SAFETY: neither static window is shown or activated. The owner
-            // stays alive until after the popup has been destroyed.
-            Hidden(unsafe {
-                CreateWindowExW(
-                    WS_EX_NOACTIVATE,
-                    windows::core::w!("STATIC"),
-                    None,
-                    WS_POPUP,
-                    0,
-                    0,
-                    8,
-                    8,
-                    owner,
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap()
-            })
-        };
-        // SAFETY: no inputs or resource ownership.
-        let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        let root = create(None);
-        assert!(verify_no_enabled_popup(HWND::default(), thread).is_err());
-        assert_eq!(verify_no_enabled_popup(root.0, thread).unwrap(), root.0);
-        let popup = create(Some(root.0));
-        assert!(verify_no_enabled_popup(root.0, thread).is_err());
-        drop(popup);
-        assert_eq!(verify_no_enabled_popup(root.0, thread).unwrap(), root.0);
-    }
-
     pub(super) fn valid_evidence() -> WindowEvidence {
         WindowEvidence {
             handle: HANDLE,
@@ -958,7 +850,6 @@ mod tests {
             move_size: 0,
             gui_flags: 0,
             last_active_popup: HANDLE,
-            enabled_popup: HANDLE,
         }
     }
 
@@ -1081,9 +972,6 @@ mod tests {
         let mut observation = base.clone();
         observation.last_active_popup = CHILD;
         cases.push(("active owned popup", observation));
-        let mut observation = base.clone();
-        observation.enabled_popup = CHILD;
-        cases.push(("enabled owned popup", observation));
         let mut observation = base.clone();
         observation.last_active_popup = 0;
         cases.push(("missing active popup identity", observation));
@@ -1652,7 +1540,6 @@ mod tests {
         base.foreground = expected.handle;
         base.active = expected.handle;
         base.last_active_popup = expected.handle;
-        base.enabled_popup = expected.handle;
         base.focus = Some(base.target.clone());
 
         let pinned = PinnedFocus::from_observation(&expected, &base).unwrap();
