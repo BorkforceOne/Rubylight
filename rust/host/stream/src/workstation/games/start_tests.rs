@@ -1,7 +1,7 @@
 //! A background game's whole start, from the private pad to the first sound of its stream. The
 //! state machine, the pad's proof and every check that the game's worker makes are the real ones.
 //! Only Windows, the game and the virtual speakers are stand-ins.
-use crate::workstation::game_audio::{Playback, Route};
+use crate::workstation::game_audio::{Playback, Route, Speakers};
 use butterpollo_session::workstation::game::{
     controllers::Owner,
     pad::{Maker, PrivatePad, Rumble, Seat, State, Witness},
@@ -13,7 +13,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const SESSION: u32 = 7;
@@ -74,6 +74,25 @@ impl Witness for Seen {
     }
 }
 
+/// What Windows says about the session's speakers, and how often it was asked in full.
+#[derive(Clone, Default)]
+struct Windows {
+    reads: Rc<Cell<u32>>,
+    reported: Rc<Cell<bool>>,
+    gone: Rc<Cell<bool>>,
+}
+
+impl Speakers for Windows {
+    fn read(&self) -> anyhow::Result<()> {
+        self.reads.set(self.reads.get() + 1);
+        anyhow::ensure!(!self.gone.get() && !self.reported.get(), "other speakers");
+        Ok(())
+    }
+    fn unchanged(&self) -> bool {
+        !self.reported.get()
+    }
+}
+
 type Up = (Rc<WorkerDevices>, Rc<Route>);
 
 /// The game's worker, as `supervisor::helper` puts it together: one look at the controllers,
@@ -83,6 +102,7 @@ struct Worker {
     seen: Seen,
     up: Rc<RefCell<Option<Up>>>,
     speakers: Rc<Cell<bool>>,
+    windows: Windows,
     started: Rc<Cell<bool>>,
 }
 
@@ -96,7 +116,7 @@ impl Worker {
         let route = Route::over(
             APP,
             devices.clone(),
-            Box::new(|| Ok(())),
+            Box::new(self.windows.clone()),
             Box::new(move || speakers.get()),
         )?;
         *self.up.borrow_mut() = Some((devices, Rc::new(route)));
@@ -218,4 +238,47 @@ fn a_controller_that_arrives_later_silences_the_game() {
     assert!(Playback::new(worker.route()).is_err());
     plays.tick();
     assert!(!worker.started.get() && !plays.busy());
+}
+
+/// A picture and its sound make a dozen checks. Asking Windows in full each time took longer than
+/// the picture has.
+#[test]
+fn many_checks_ask_windows_once_in_100_ms_and_lost_speakers_end_the_sound_for_good() {
+    let started = || {
+        let (worker, mut plays) = pc(&[]);
+        launch(&mut plays).unwrap();
+        plays.attach("one").unwrap();
+        let sound = Playback::new(worker.route()).unwrap();
+        (worker, plays, sound)
+    };
+    let (worker, _plays, sound) = started();
+    let (began, before, mut checks) = (Instant::now(), worker.windows.reads.get(), 0);
+    while began.elapsed() < Duration::from_millis(450) {
+        sound.recheck().unwrap();
+        checks += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let reads = u128::from(worker.windows.reads.get() - before);
+    let due = began.elapsed().as_millis() / 100 + 1;
+    assert!(
+        checks > 20 && (2..=due).contains(&reads),
+        "{checks} {reads}"
+    );
+
+    // A change Windows reports counts at once.
+    worker.windows.reported.set(true);
+    assert!(sound.recheck().is_err());
+    worker.windows.reported.set(false);
+    assert!(sound.recheck().is_err(), "a lost route came back");
+
+    // One that Windows doesn't report counts at the next full look.
+    let (worker, _plays, sound) = started();
+    worker.windows.gone.set(true);
+    let gone = Instant::now();
+    while sound.recheck().is_ok() {
+        assert!(gone.elapsed() < Duration::from_secs(5), "never noticed");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    worker.windows.gone.set(false);
+    assert!(sound.recheck().is_err(), "a lost route came back");
 }

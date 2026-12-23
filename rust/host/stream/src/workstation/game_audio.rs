@@ -14,12 +14,12 @@ use butterpollo_session::{
         supervisor::{Refusal, RefusalReason, RefusalStep},
     },
 };
-use butterpollo_win_graphics::capture::ComGuard;
+use butterpollo_win_graphics::capture::{ComGuard, Priority};
 use butterpollo_win_io::{
     audio::{Loopback, Opus, ProcessActivation},
     audio_route::workstation::ChildPlaybackPin,
     process::AudioProcess,
-    workstation::{controllers::WorkerDevices, refusal::classify},
+    workstation::{controllers::WorkerDevices, readback_due, refusal::classify},
 };
 use std::{
     cell::Cell,
@@ -33,11 +33,31 @@ use zeroize::Zeroizing;
 /// sound itself, and giving up early would only start the same wait again.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// The session's speakers, which have to stay the virtual ones.
+pub(super) trait Speakers {
+    /// Asks Windows for all of it.
+    fn read(&self) -> Result<()>;
+    /// Whether Windows has reported no change since the start. Costs nothing, proves nothing alone.
+    fn unchanged(&self) -> bool;
+}
+
+impl Speakers for ChildPlaybackPin {
+    fn read(&self) -> Result<()> {
+        self.recheck()
+    }
+    fn unchanged(&self) -> bool {
+        ChildPlaybackPin::unchanged(self)
+    }
+}
+
 pub(super) struct Route {
     game: u32,
     /// The worker's own look at its controllers, which knows the game's private pad.
     controllers: Rc<WorkerDevices>,
-    endpoint: Box<dyn Fn() -> Result<()>>,
+    speakers: Box<dyn Speakers>,
+    /// When the last full look at them began. It takes milliseconds, and the route is checked
+    /// around every picture and sound packet, so it is due as often as Work's own.
+    read: Cell<Option<Instant>>,
     private: Box<dyn Fn() -> bool>,
     lost: Cell<bool>,
 }
@@ -54,20 +74,20 @@ impl Route {
     ) -> Result<Self> {
         ensure!(game != 0 && private(), "private game output unavailable");
         let pin = ChildPlaybackPin::acquire(worker)?;
-        Self::over(game, controllers, Box::new(move || pin.recheck()), private)
+        Self::over(game, controllers, Box::new(pin), private)
     }
 
-    /// `endpoint` says whether the session's speakers are still the virtual ones.
     pub(super) fn over(
         game: u32,
         controllers: Rc<WorkerDevices>,
-        endpoint: Box<dyn Fn() -> Result<()>>,
+        speakers: Box<dyn Speakers>,
         private: Box<dyn Fn() -> bool>,
     ) -> Result<Self> {
         let route = Self {
             game,
             controllers,
-            endpoint,
+            speakers,
+            read: Cell::new(None),
             private,
             lost: Cell::new(false),
         };
@@ -90,7 +110,7 @@ impl Route {
         ensure!(id == u64::from(self.game), "different game");
         ensure!(!self.lost.replace(true), "game route retired");
         self.controllers.check()?;
-        (self.endpoint)().map_err(|error| {
+        self.check_speakers().map_err(|error| {
             match classify(&error, RefusalReason::Application).step {
                 Some(_) => error,
                 None => error.context(RefusalStep::FeedSpeakers),
@@ -99,6 +119,18 @@ impl Route {
         ensure!((self.private)(), RefusalStep::FeedPrivacy);
         self.controllers.check()?;
         self.lost.set(false);
+        Ok(())
+    }
+
+    fn check_speakers(&self) -> Result<()> {
+        let now = Instant::now();
+        if !readback_due(self.read.get(), now) && self.speakers.unchanged() {
+            return Ok(());
+        }
+        // Also after a change Windows reported: this read says what is wrong.
+        self.speakers.read()?;
+        ensure!(self.speakers.unchanged(), "the session's speakers changed");
+        self.read.set(Some(now));
         Ok(())
     }
 }
@@ -162,6 +194,7 @@ struct Stream {
     samples: Zeroizing<Vec<f32>>,
     /// How old the sound was that the capture dropped since the last packet.
     skipped: Duration,
+    _priority: Priority,
     // Last, so that COM outlives the capture.
     _com: ComGuard,
 }
@@ -191,6 +224,7 @@ impl Stream {
             format,
             samples: Zeroizing::new(Vec::with_capacity(format.frames() * 2)),
             skipped: Duration::ZERO,
+            _priority: Priority::input(),
             _com: com,
         })
     }

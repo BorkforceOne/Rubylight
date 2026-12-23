@@ -325,7 +325,7 @@ impl ChildPlaybackPin {
 
     /// Fast rejection between full heartbeat checks on the worker thread.
     /// A quiet notification counter alone cannot prove a safe endpoint.
-    pub(crate) fn unchanged(&self) -> bool {
+    pub fn unchanged(&self) -> bool {
         pin_unchanged(
             self.worker.role(),
             WatchRole::VerifiedFeed,

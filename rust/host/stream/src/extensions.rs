@@ -94,7 +94,6 @@ fn only_the_games_own(offered: Offered) -> Offered {
         screen_change_stream: false,
         hdr_formats: offered.hdr_formats & rubylight_protocol::hdr::PQ,
         audio_codecs: 0,
-        hires_pcm: None,
         ..offered
     }
 }

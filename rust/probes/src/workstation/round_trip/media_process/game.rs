@@ -179,7 +179,6 @@ fn receive(wire: &mut Loopback, packets: &[Vec<u8>], number: u32, idr: bool) -> 
     frame.data().to_owned()
 }
 
-// A pre-join capture, or a worker still encoding, must emit no packets.
 /// The worker takes every codec and depth a background game is offered. A device that would
 /// rather have Dolby Vision, HLG or PyroWave gets standard HDR in HEVC, and none is refused.
 #[test]
@@ -224,6 +223,7 @@ fn background_game_worker_takes_whatever_a_device_makes_of_the_offer() {
     assert_eq!(picks(false), sdp::VIDEO_FORMAT_H265_MAIN10);
 }
 
+// A pre-join capture, or a worker still encoding, must emit no packets.
 fn expect_wait(
     window: &mut host::game::GameWindow<
         impl WindowSource<Encoded = host::presentation::bridge::AccessUnit>,

@@ -466,7 +466,7 @@ pub(crate) fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String
 // Neither a packet nor an identity check can extend the readback interval.
 const ROUTE_READBACK: Duration = Duration::from_millis(100);
 
-fn readback_due(last: Option<Instant>, now: Instant) -> bool {
+pub fn readback_due(last: Option<Instant>, now: Instant) -> bool {
     last.and_then(|at| now.checked_duration_since(at))
         .is_none_or(|age| age >= ROUTE_READBACK)
 }

@@ -312,11 +312,13 @@ mod tests {
         };
         let usual = offered(&launch);
         assert_ne!(usual.hdr_formats & !hdr::PQ, 0);
-        assert!(usual.audio_codecs != 0 && usual.hires_pcm.is_some());
+        assert_ne!(usual.audio_codecs, 0);
         launch.isolated = true;
         let game = offered(&launch);
         assert_eq!(game.hdr_formats, usual.hdr_formats & hdr::PQ);
-        assert!(game.audio_codecs == 0 && game.hires_pcm.is_none());
+        assert_eq!(game.audio_codecs, 0);
+        // The same field offers repeated packets on a bad connection, which Opus can use.
+        assert!(game.hires_pcm.is_some());
     }
 
     /// The first controller's packet, as a device sends it.
