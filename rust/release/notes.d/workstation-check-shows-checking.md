@@ -1,0 +1,1 @@
+- While Rubylight checks Workstation, the console now says so. It showed "Work cleanup is pending" and offered **Retry cleanup** during every check, although nothing was wrong.

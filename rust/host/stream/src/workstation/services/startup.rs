@@ -175,8 +175,10 @@ pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
     }
 }
 
+/// What the console offers to retry. A check that is under way has its note too, from before it
+/// opens its session, and nothing is left behind yet.
 pub fn cleanup_pending(h: &Shared) -> bool {
-    cleanup_pending_at(&h.directory)
+    !checking(&h.directory) && cleanup_pending_at(&h.directory)
 }
 
 #[cfg(test)]
@@ -1458,6 +1460,21 @@ mod tests {
         let dir = &fixture.host.directory;
         assert!(clear_note(dir, &slow_pc(2)).is_err());
         assert!(clear_note(dir, &slow_pc(1)).is_ok());
+    }
+
+    #[test]
+    fn a_check_under_way_has_nothing_to_clean_up_yet() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        report(&host.directory, CHECKING);
+        leave_note(host);
+        assert!(!cleanup_pending(host));
+        assert_eq!(setup_state(host).0, "checking");
+        assert!(host.workstation_busy(), "updates still wait for it");
+        for over in [RECOVER, DISABLED] {
+            report(&host.directory, over);
+            assert!(cleanup_pending(host));
+        }
     }
 
     #[test]
