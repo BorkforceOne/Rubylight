@@ -1303,8 +1303,10 @@ mod tests {
 
     #[test]
     fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
+        use butterpollo_stream::state::test_support::Fixture;
         use butterpollo_stream::workstation::recovery::{Mutation, RecoveryJournalV2, Step};
-        let f = butterpollo_stream::state::test_support::Fixture::new();
+        // By its real name: Work takes no short one ("RUNNER~1") for its settings.
+        let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
         let note = Mutation {
             owner: "test".into(),
             generation: 1,
