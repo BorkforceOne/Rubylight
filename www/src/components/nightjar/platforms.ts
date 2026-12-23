@@ -299,11 +299,8 @@ export const platforms: Platform[] = [
         steps: [
           {
             title: { en: 'Open Settings, then Repositories', de: 'Öffne „Settings“ und dann „Repositories“' },
-            text: { en: 'Add the address that fits your TV.', de: 'Füge die Adresse hinzu, die zu deinem Fernseher passt.' },
-            lines: [
-              { label: { en: 'TVs from 2020 or later', de: 'Fernseher ab 2020' }, command: 'https://ramazankara.github.io/nightjar/webos/repo.json' },
-              { label: { en: 'TVs from 2018 and 2019', de: 'Fernseher von 2018 und 2019' }, command: 'https://ramazankara.github.io/nightjar/webos44/repo.json' },
-            ],
+            text: { en: 'Add this address. It is the same for every TV.', de: 'Füge diese Adresse hinzu. Sie ist für jeden Fernseher dieselbe.' },
+            lines: [{ label: { en: 'Address', de: 'Adresse' }, command: 'https://ramazankara.github.io/nightjar/webos/repo.json' }],
           },
           {
             title: { en: 'Install Nightjar from the list', de: 'Installiere Nightjar aus der Liste' },
@@ -312,10 +309,7 @@ export const platforms: Platform[] = [
         ],
       },
     ],
-    files: [
-      { key: 'webos', label: { en: '.ipk for TVs from 2020 or later', de: '.ipk für Fernseher ab 2020' } },
-      { key: 'webos44', label: { en: '.ipk for 2018 and 2019', de: '.ipk für 2018 und 2019' } },
-    ],
+    files: [{ key: 'webos', label: { en: '.ipk for every LG TV from 2018 on', de: '.ipk für jeden LG-Fernseher ab 2018' } }],
     updates: {
       en: 'With Dev Manager, you install the new file like the first one. Homebrew Channel lists each new version.',
       de: 'Mit Dev Manager installierst du die neue Datei wie die erste. Homebrew Channel zeigt jede neue Version an.',

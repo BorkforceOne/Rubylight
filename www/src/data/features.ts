@@ -196,6 +196,19 @@ export const features: Feature[] = [
     guide: 'picture-and-smoothness/#smooth-motion',
   },
   {
+    id: 'busy-card',
+    area: 'picture',
+    name: { en: 'Smooth beside a heavy game', de: 'Flüssig neben einem hungrigen Spiel' },
+    text: {
+      en: 'The game may use all of your Radeon RX 7000: the stream has a lane of its own on the card, and its pictures no longer wait behind the game.',
+      de: 'Das Spiel darf deine Radeon RX 7000 ganz auslasten: Der Stream hat auf der Karte eine eigene Spur, und seine Bilder warten nicht mehr hinter dem Spiel.',
+    },
+    on: 'any',
+    guide: 'configuration/#graphics-card-and-capture-method',
+    pc: 'windows11',
+    since: '8.1',
+  },
+  {
     id: 'tv-wifi',
     area: 'picture',
     name: { en: 'Smooth over Wi-Fi on your TV', de: 'Flüssig im WLAN am Fernseher' },
@@ -822,6 +835,18 @@ export const features: Feature[] = [
     guide: 'configuration/#launch-curtain',
   },
   {
+    id: 'choose-cover',
+    area: 'games',
+    name: { en: 'The cover you like best', de: 'Das Cover, das dir am besten gefällt' },
+    text: {
+      en: 'Give any game another picture: one of the many on SteamGridDB, with your own free key, or one of your own photos.',
+      de: 'Gib jedem Spiel ein anderes Bild: eins der vielen von SteamGridDB, mit deinem eigenen kostenlosen Schlüssel, oder eins deiner Fotos.',
+    },
+    on: [...both, 'ios'],
+    guide: 'nightjar/console/#artwork-and-game-info',
+    since: '8.1',
+  },
+  {
     id: 'shortcuts',
     area: 'games',
     name: { en: 'Straight from the home screen', de: 'Direkt vom Startbildschirm' },
@@ -1017,6 +1042,18 @@ export const features: Feature[] = [
     guide: 'nightjar/recovery-and-quality/#choosing-automatic-quality',
   },
   {
+    id: 'more-frames',
+    area: 'playing',
+    name: { en: 'More frames than the game draws', de: 'Mehr Bilder, als das Spiel zeichnet' },
+    text: {
+      en: 'Lossless Scaling on your PC fills in the frames between. Switch it on in Nightjar while you play, and the PC remembers it for each game.',
+      de: 'Lossless Scaling auf deinem PC ergänzt die Bilder dazwischen. Schalte es beim Spielen in Nightjar ein, und der PC merkt es sich für jedes Spiel.',
+    },
+    on: 'any',
+    guide: 'picture-and-smoothness/#smooth-motion',
+    since: '8.1',
+  },
+  {
     id: 'driver-live',
     area: 'playing',
     name: { en: 'The graphics driver, from the couch', de: 'Der Grafiktreiber vom Sofa aus' },
@@ -1116,6 +1153,18 @@ export const features: Feature[] = [
     },
     on: 'any',
     guide: 'nucleus-coop/',
+  },
+  {
+    id: 'two-pcs',
+    area: 'together',
+    name: { en: 'Two PCs, one screen', de: 'Zwei PCs, ein Bildschirm' },
+    text: {
+      en: 'A friend’s PC joins yours, and you play side by side: each with your own game, your own controllers and your own sound.',
+      de: 'Der PC eines Freundes kommt dazu, und ihr spielt nebeneinander: jeder sein eigenes Spiel, mit eigenen Controllern und eigenem Ton.',
+    },
+    on: both,
+    guide: 'play-together/#split-screen-with-two-pcs',
+    since: '8.1',
   },
   {
     id: 'guest-rights',
@@ -1235,8 +1284,8 @@ export const features: Feature[] = [
     area: 'work',
     name: { en: 'Single programs, as windows', de: 'Einzelne Programme als Fenster' },
     text: {
-      en: 'Open the PC’s editor or terminal beside your laptop’s own windows, or use the whole desktop.',
-      de: 'Öffne Editor oder Terminal des PCs neben den Fenstern deines Laptops, oder nimm den ganzen Desktop.',
+      en: 'Open the PC’s editor or terminal beside your laptop’s own windows. They move smoothly and stay where you put them. Or use the whole desktop.',
+      de: 'Öffne Editor oder Terminal des PCs neben den Fenstern deines Laptops. Sie laufen flüssig und bleiben, wo du sie hinlegst. Oder nimm den ganzen Desktop.',
     },
     on: both,
     guide: 'workstation-mode/#manage-access-and-sessions',

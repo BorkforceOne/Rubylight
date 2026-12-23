@@ -13,7 +13,7 @@ import { type FileKey, type Found, checksums, forApple, pick, productOf, release
 import { type Lang, to } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
 import Code from './Code.astro'
-import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, lgLists } from './download-text.ts'
+import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, lgList } from './download-text.ts'
 import Entry from './Entry.astro'
 import Facts from './Facts.astro'
 import Files from './Files.astro'
@@ -109,22 +109,14 @@ const lists = [list('setup'), list('android'), list('mac')]
               <dt>{t.labels.install}</dt>
               <dd>
                 <p set:html={t.lg.install} />
-                <Files lang={lang} rows={[
-                  { title: t.lg.from2020, text: t.lg.webos5, files: [{ key: 'webos', label: '.ipk' }] },
-                  { title: t.lg.from2018, text: 'webOS 4', files: [{ key: 'webos44', label: '.ipk' }] },
-                ]} />
+                <Files lang={lang} rows={[{ ...t.lg.file, files: [{ key: 'webos', label: '.ipk' }] }]} />
               </dd>
             </div>
             <div>
               <dt>Homebrew Channel</dt>
               <dd>
                 <p set:html={t.lg.channel} />
-                {[t.lg.from2020, t.lg.from2018].map((years, i) => (
-                  <div>
-                    <p class="over-line">{years}</p>
-                    <Command text={lgLists[i] ?? ''} lang={lang} />
-                  </div>
-                ))}
+                <Command text={lgList} lang={lang} />
               </dd>
             </div>
             <div><dt>{t.labels.updates}</dt><dd><p>{t.lg.updates}</p></dd></div>

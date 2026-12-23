@@ -13,7 +13,7 @@ export const flatpak = 'flatpak install --user --from https://ramazankara.github
 export const homebrew = 'brew install --cask ramazankara/tap/nightjar'
 export const deckyUrl = `${links.clientReleases}/latest/download/nightjar-decky.zip`
 /** What Homebrew Channel wants, for TVs from 2020 and for those from 2018 and 2019. */
-export const lgLists = ['https://ramazankara.github.io/nightjar/webos/repo.json', 'https://ramazankara.github.io/nightjar/webos44/repo.json'] as const
+export const lgList = 'https://ramazankara.github.io/nightjar/webos/repo.json'
 
 /** What stands on the slip for one kind of device. `phone` and `getPhone` are for a narrow screen. */
 export interface HereText {
@@ -255,10 +255,8 @@ const en = {
   lg: {
     name: 'LG TV',
     needs: 'TVs from 2018 or later, with webOS 4 or newer',
-    channel: 'Is it on your TV already? Open <b>Settings → Repositories</b> there, add the address for your TV and install Nightjar from the list.',
-    from2020: 'TVs from 2020 or later',
-    from2018: 'TVs from 2018 and 2019',
-    webos5: 'webOS 5 or newer',
+    channel: 'Is it on your TV already? Open <b>Settings → Repositories</b> there, add this address and install Nightjar from the list.',
+    file: { title: 'For every LG TV from 2018 on', text: 'webOS 4 or newer' },
     install:
       'Install the .ipk from a computer, with LG’s Developer Mode and webOS Dev Manager. Every 50 hours, one click on <b>Renew session</b> there keeps the mode going.',
     updates: 'With Dev Manager, you install the new file like the first one. Homebrew Channel lists each new version.',
@@ -472,7 +470,10 @@ const de: DownloadText = {
         get: 'Nightjar für LG-Fernseher',
         line: 'Für Fernseher ab 2018.',
         steps: [
-          { title: 'Schalte den Entwicklermodus ein', text: 'Installiere <b>Developer Mode</b> aus dem LG Content Store und schalte <b>Dev Mode Status</b> und <b>Key Server</b> ein.' },
+          {
+            title: 'Schalte den Entwicklermodus ein',
+            text: 'Installiere <b>Developer Mode</b> aus dem LG Content Store und schalte <b>Dev Mode Status</b> und <b>Key Server</b> ein.',
+          },
           { title: 'Schick Nightjar vom Computer herüber', text: 'webOS Dev Manager bringt die .ipk auf den Fernseher, unter <b>Apps → Install</b>.' },
           { title: 'Kopple deinen PC', text: 'Nightjar findet ihn in deinem Heimnetz und zeigt eine PIN. Gib sie am PC ein.' },
         ],
@@ -568,11 +569,8 @@ const de: DownloadText = {
   lg: {
     name: 'LG-Fernseher',
     needs: 'Fernseher ab 2018, mit webOS 4 oder neuer',
-    channel:
-      'Ist er schon auf deinem Fernseher? Öffne dort <b>Settings → Repositories</b>, füge die Adresse für deinen Fernseher hinzu und installiere Nightjar aus der Liste.',
-    from2020: 'Fernseher ab 2020',
-    from2018: 'Fernseher von 2018 und 2019',
-    webos5: 'webOS 5 oder neuer',
+    channel: 'Ist er schon auf deinem Fernseher? Öffne dort <b>Settings → Repositories</b>, füge diese Adresse hinzu und installiere Nightjar aus der Liste.',
+    file: { title: 'Für jeden LG-Fernseher ab 2018', text: 'webOS 4 oder neuer' },
     install:
       'Installiere die .ipk von einem Computer aus, mit LGs Entwicklermodus und webOS Dev Manager. Alle 50 Stunden hält ein Klick auf <b lang="en">Renew session</b> dort den Modus am Laufen.',
     updates: 'Mit Dev Manager installierst du die neue Datei wie die erste. Homebrew Channel zeigt jede neue Version an.',

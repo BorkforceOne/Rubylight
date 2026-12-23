@@ -513,8 +513,8 @@ export const devices: Device[] = [
     result: 'yes',
     get: t('Up to 4K and HDR', 'Bis zu 4K und HDR'),
     short: t(
-      'Nightjar runs right on LG TVs from 2018 or later, and in up to 4K and HDR on those from 2020 or later. One press wakes the PC.',
-      'Nightjar läuft direkt auf LG-Fernsehern ab 2018, ab 2020 in bis zu 4K und HDR. Ein Knopfdruck weckt den PC.',
+      'Nightjar runs right on LG TVs from 2018 or later, in up to 4K, and in HDR on those from 2020 or later. One press wakes the PC.',
+      'Nightjar läuft direkt auf LG-Fernsehern ab 2018 in bis zu 4K, ab 2020 auch in HDR. Ein Knopfdruck weckt den PC.',
     ),
     steps: [
       ...onThePc,
@@ -528,8 +528,8 @@ export const devices: Device[] = [
         { link: site('https://github.com/webosbrew/dev-manager-desktop/releases', 'webOS Dev Manager', 'webOS Dev Manager') },
       ),
       step(
-        'Download Nightjar for LG and choose the file in Dev Manager under *Apps → Install*: *_arm.ipk* for TVs from 2020 or later, *_arm-webos44.ipk* for 2018 and 2019.',
-        'Lade Nightjar für LG herunter und wähl die Datei im Dev Manager unter *Apps → Install*: *_arm.ipk* für Fernseher ab 2020, *_arm-webos44.ipk* für 2018 und 2019.',
+        'Download Nightjar for LG and choose the file in Dev Manager under *Apps → Install*. One file is for every TV.',
+        'Lade Nightjar für LG herunter und wähl die Datei im Dev Manager unter *Apps → Install*. Eine Datei passt für jeden Fernseher.',
         { link: downloads },
       ),
       pair,

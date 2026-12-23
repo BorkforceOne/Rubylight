@@ -92,7 +92,6 @@ export const names = {
   ios: 'nightjar-ios-{version}-arm64.ipa',
   tvos: 'nightjar-tvos-{version}-arm64.ipa',
   webos: 'com.butterpollo.nightjar_{version}_arm.ipk',
-  webos44: 'com.butterpollo.nightjar_{version}_arm-webos44.ipk',
   decky: 'nightjar-decky.zip',
 } as const
 
