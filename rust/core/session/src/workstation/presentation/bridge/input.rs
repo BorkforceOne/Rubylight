@@ -401,11 +401,12 @@ impl Route {
         let mut press = false;
         let target = match event {
             Event::Key { code, down } => {
-                // A repeated key down is valid. An unmatched key up must
-                // never clear a modifier held outside this route.
+                // A repeated key down is valid. An unmatched key up must never clear a
+                // modifier held outside this route. Its press can get lost while the device
+                // opens a new route, so it ends nothing.
                 let held = &mut self.keys[usize::from(code)];
                 if !down && !*held {
-                    return Ok(false);
+                    return Ok(true);
                 }
                 press = down && !*held;
                 *held = down;
@@ -414,7 +415,8 @@ impl Route {
             Event::Button { x, y, button, down } => {
                 let held = &mut self.buttons[usize::from(button)];
                 if *held == down {
-                    return Ok(false);
+                    // The same goes for a button. Pressed twice is no gap.
+                    return Ok(!down);
                 }
                 press = down;
                 *held = down;

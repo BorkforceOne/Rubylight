@@ -825,7 +825,8 @@ impl WindowInput {
             Event::Key { code, down } => {
                 let control = Control::Key(code);
                 let repeat = self.is_held(control);
-                if self.shared.swallows(control, down, repeat) {
+                // The press may have been lost on the way, and then nothing is held here.
+                if self.shared.swallows(control, down, repeat) || !down && !repeat {
                     return Ok(());
                 }
                 if down && !repeat {
@@ -866,7 +867,7 @@ impl WindowInput {
             } => {
                 let control = Control::Button(code);
                 let held = self.is_held(control);
-                if self.shared.swallows(control, down, held) {
+                if self.shared.swallows(control, down, held) || !down && !held {
                     return Ok(());
                 }
                 if down {

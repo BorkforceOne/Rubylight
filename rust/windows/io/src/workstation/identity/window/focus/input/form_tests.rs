@@ -471,3 +471,57 @@ fn quick_clicks_into_a_window_without_controls_never_wait() {
     let took = began.elapsed();
     assert!(took < Duration::from_millis(70), "{took:?}");
 }
+
+#[test]
+fn a_release_without_its_press_leaves_the_input_as_it_is() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    // Straight into the endpoint, as from a browser. The worker's route has its own test.
+    let (x, y) = work.middle(form.second);
+    let button = 1;
+    for (code, lost) in [
+        (
+            A,
+            Event::Key {
+                code: A,
+                down: false,
+            },
+        ),
+        (
+            SHIFT,
+            Event::Key {
+                code: SHIFT,
+                down: false,
+            },
+        ),
+        (
+            B,
+            Event::Button {
+                x,
+                y,
+                button,
+                down: false,
+            },
+        ),
+    ] {
+        assert_eq!(work.input.deliver(lost), Ok(true));
+        work.chord(&[code]);
+    }
+    assert!(form.has_focus(form.first), "nothing was clicked");
+    assert_eq!(form.texts(), ["ab", ""]);
+}
+
+#[test]
+fn the_mouse_moves_first_and_then_clicks() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    work.chord(&[A]);
+    let at = work.middle(form.second);
+    for (x, y) in [work.middle(form.first), at] {
+        assert!(work.send(Event::Move { x, y }));
+        work.pointer = None;
+    }
+    assert!(work.button(at, true) && work.button(at, false));
+    work.chord(&[B]);
+    assert_eq!(form.texts(), ["a", "b"]);
+}

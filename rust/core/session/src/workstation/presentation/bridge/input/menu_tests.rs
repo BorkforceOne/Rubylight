@@ -1,4 +1,5 @@
-//! Input while a program has a classic menu open, which takes the keyboard and mouse.
+//! Input while a program has a classic menu open, which takes the keyboard and mouse, and
+//! releases whose press never came.
 
 use super::*;
 use crate::workstation::presentation::feed::Output;
@@ -365,4 +366,30 @@ fn another_window_in_front_ends_the_route() {
         assert_eq!(route.status(9), Ok(false));
         assert_eq!(program.state().closed, 1);
     }
+}
+
+#[test]
+fn a_release_without_its_press_reaches_nobody_and_ends_nothing() {
+    let mut program = Program::default();
+    let mut route = program.route();
+    // The press got lost while the device opened this route.
+    for release in [key(KEY, false), key(SHIFT, false), button(1, false)] {
+        send(&mut route, &mut program, release);
+    }
+    assert!(program.state().got.is_empty());
+    assert_eq!(program.state().closed, 0);
+
+    // What is held here stays held, and everything after it arrives.
+    let typed = [key(SHIFT, true), key(KEY, true)];
+    for event in typed {
+        send(&mut route, &mut program, event);
+    }
+    send(&mut route, &mut program, key(KEY + 1, false));
+    let last = [key(KEY, false), key(SHIFT, false), MOVE];
+    for event in last {
+        send(&mut route, &mut program, event);
+    }
+    let [a, b] = typed;
+    let [c, d, e] = last;
+    assert_eq!(program.state().got, sent([a, b, c, d, e]));
 }
