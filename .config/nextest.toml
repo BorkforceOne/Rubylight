@@ -198,8 +198,9 @@ success-output = "immediate"
 filter = 'test(=system::setup_lock::tests::one_setup_at_a_time_also_beside_an_earlier_version) | test(=state::private::tests::a_file_kept_private_is_for_administrators_after_every_save)'
 success-output = "immediate"
 
-# They bring windows to the front, and they load and unload keyboard layouts, which all programs
-# of the session share. Beside each other they would take both away from one another.
+# They bring windows to the front or watch which one is there, and they load and unload keyboard
+# layouts, which all programs of the session share. Beside each other they would take both away
+# from one another.
 [[profile.default.overrides]]
-filter = 'test(/^workstation::identity::window::focus::(keys::tests|input::form_tests)::/)'
+filter = 'test(/^workstation::identity::window::focus::(keys::tests|input::form_tests)::/) | test(/^text_focus::tests::/)'
 threads-required = "num-test-threads"

@@ -226,8 +226,11 @@ impl Program {
 
 impl Drop for Program {
     fn drop(&mut self) {
-        if self.running.is_some() && !std::thread::panicking() {
-            self.close();
+        // Also after a failure: it takes back the layout that it loaded into the session.
+        if let Some(running) = self.running.take() {
+            // SAFETY: ends the message loop of this test's own thread.
+            let _ = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            let _ = running.join();
         }
     }
 }
