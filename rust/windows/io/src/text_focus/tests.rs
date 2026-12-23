@@ -475,6 +475,52 @@ fn a_tap_on_a_field_that_moved_tells_its_place_at_once() {
     });
 }
 
+thread_local! {
+    /// The window that has the focus for a watcher's test, or none.
+    static FOCUSED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// A program whose text field had the focus before its window came to the front: no event tells of
+/// it, and a tap on it moves no focus. It is told when the finger is on it, and only then.
+#[test]
+fn a_tap_on_a_focused_field_nobody_told_of_tells_it() {
+    let _serial = serial();
+    let window = EditWindow::new(200);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            watcher.focused = |automation, cache| {
+                automation.ElementFromHandleBuildCache(HWND(FOCUSED.get() as _), cache)
+            };
+            // The test's windows are of this process, which the watcher passes over.
+            watcher.process = 0;
+            FOCUSED.set(window.window);
+            watcher.focus_moved(report);
+            assert_eq!(told(), [NO_FIELD], "the window itself is no text field");
+            let [left, top, ..] = window.at().unwrap().1;
+            let (field, elsewhere) = ([left + 60, top + 30], [left + 300, top + 150]);
+            FOCUSED.set(window.edit);
+            watcher.tapped(field, window.at(), report);
+            assert_eq!(told(), [], "no touch device wants it");
+            watcher.listening = Some(Listening::new(watcher.thread));
+            watcher.tapped(elsewhere, window.at(), report);
+            assert_eq!(told(), [], "the finger was not on the field");
+            EditWindow::place(window.edit, [10, 20, 0, 30]);
+            watcher.tapped(field, window.at(), report);
+            assert_eq!(told(), [], "a field without a place is under every finger");
+            EditWindow::place(window.edit, [10, 20, 200, 30]);
+            FOCUSED.set(window.window);
+            watcher.tapped(field, window.at(), report);
+            assert_eq!(told(), [], "a tap on a field without the focus");
+            FOCUSED.set(window.edit);
+            watcher.tapped(field, window.at(), report);
+            assert!(matches!(told()[..], [Some(_)]), "the field was not told");
+            watcher.tapped(field, window.at(), report);
+            assert_eq!(told(), [], "told twice");
+        }
+    });
+}
+
 /// Taps reach a watcher only while a touch device wants its fields: not one that is off, and not
 /// a desktop's, whose request can take the place of a phone's on the same watcher.
 #[test]
@@ -722,5 +768,36 @@ fn a_page_that_hangs_is_left_alone() {
         assert!(first < Duration::from_secs(5), "no limit: {first:?}");
         let second = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
         assert!(second < Duration::from_millis(500), "again: {second:?}");
+    });
+}
+
+/// The same for a program that hangs as its window is tapped: taps on it cost the watcher one
+/// wait, and not a long one.
+#[test]
+fn a_tapped_program_that_hangs_is_left_alone() {
+    let _serial = serial();
+    let window = EditWindow::new(200);
+    let page = TestPage::new(window.window);
+    watching(window.edit, |watcher, report, told| {
+        watcher.focused = |automation, cache| {
+            // SAFETY: on the watcher's own thread, with COM initialized; a window of the test.
+            unsafe { automation.ElementFromHandleBuildCache(HWND(FOCUSED.get() as _), cache) }
+        };
+        watcher.held = None;
+        watcher.listening = Some(Listening::new(watcher.thread));
+        FOCUSED.set(page.window);
+        page.tell(TestPage::HANG);
+        let mut tap = || {
+            let began = Instant::now();
+            // SAFETY: on the watcher's own thread, with COM initialized.
+            unsafe { watcher.tapped([-30_000; 2], window.at(), report) };
+            began.elapsed()
+        };
+        let first = tap();
+        assert!(first > Duration::from_secs(1), "it did not hang: {first:?}");
+        assert!(first < Duration::from_secs(5), "no limit: {first:?}");
+        let second = tap();
+        assert!(second < Duration::from_millis(500), "again: {second:?}");
+        assert_eq!(told(), []);
     });
 }

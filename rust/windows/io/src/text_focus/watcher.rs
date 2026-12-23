@@ -1,8 +1,10 @@
 //! UI Automation event handler and focus/text watcher state machine.
 use super::{
     Listening, Place, WAKE_FOCUS, WAKE_TEXT,
-    element::{bounding_rect, bounding_rect_now, describe, off_screen, read_text, runtime_id},
-    page::Pages,
+    element::{
+        bounding_rect, bounding_rect_now, cache, describe, off_screen, read_text, runtime_id,
+    },
+    page::{Focus, Pages},
     post,
 };
 use anyhow::{Context, Result};
@@ -16,13 +18,8 @@ use windows::{
             CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
             IUIAutomationEventHandler, IUIAutomationEventHandler_Impl,
             IUIAutomationFocusChangedEventHandler, IUIAutomationFocusChangedEventHandler_Impl,
-            TreeScope_Element, UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId,
-            UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
-            UIA_EVENT_ID, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId,
-            UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
-            UIA_RuntimeIdPropertyId, UIA_Text_TextChangedEventId,
-            UIA_Text_TextSelectionChangedEventId, UIA_TextPatternId, UIA_ValueIsReadOnlyPropertyId,
-            UIA_ValuePatternId,
+            TreeScope_Element, UIA_EVENT_ID, UIA_Text_TextChangedEventId,
+            UIA_Text_TextSelectionChangedEventId,
         },
         UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, KillTimer, SetTimer},
     },
@@ -117,6 +114,9 @@ pub(super) struct Watcher {
     /// The focused field is not on the screen, and the client was told that there is none.
     hidden: bool,
     pub(super) off_screen: fn(&IUIAutomationElement) -> bool,
+    pub(super) focused: Focus,
+    /// The host's own process, whose windows are not the user's app ([`text_input::passes_over`]).
+    pub(super) process: u32,
     /// The window in front as the field's place was read.
     window: Window,
     /// Another one, or the same elsewhere, and since when it has been there.
@@ -133,25 +133,7 @@ impl Watcher {
             let automation: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
                     .context("UI Automation is not available")?;
-            let cache = automation.CreateCacheRequest()?;
-            for property in [
-                UIA_ControlTypePropertyId,
-                UIA_IsEnabledPropertyId,
-                UIA_IsPasswordPropertyId,
-                UIA_ValueIsReadOnlyPropertyId,
-                UIA_AriaRolePropertyId,
-                UIA_NamePropertyId,
-                UIA_AutomationIdPropertyId,
-                UIA_ClassNamePropertyId,
-                UIA_LocalizedControlTypePropertyId,
-                UIA_RuntimeIdPropertyId,
-                UIA_ProcessIdPropertyId,
-                UIA_BoundingRectanglePropertyId,
-            ] {
-                cache.AddProperty(property)?;
-            }
-            cache.AddPattern(UIA_ValuePatternId)?;
-            cache.AddPattern(UIA_TextPatternId)?;
+            let cache = cache(&automation)?;
             let wake = Wake(thread);
             let focus_handler: IUIAutomationFocusChangedEventHandler = wake.into();
             let text_handler: IUIAutomationEventHandler =
@@ -171,6 +153,8 @@ impl Watcher {
                 held: None,
                 hidden: false,
                 off_screen,
+                focused: |automation, cache| automation.GetFocusedElementBuildCache(cache),
+                process: std::process::id(),
                 window: None,
                 moved: None,
                 timer: None,
@@ -254,7 +238,7 @@ impl Watcher {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
             let window = window_in_front();
-            let focused = match self.automation.GetFocusedElementBuildCache(&self.cache) {
+            let focused = match (self.focused)(&self.automation, &self.cache) {
                 Ok(element) => {
                     let mut described = describe(&element);
                     if described.control_type == text_input::control_type::EDIT {
@@ -262,7 +246,7 @@ impl Watcher {
                     }
                     let own = element
                         .CachedProcessId()
-                        .is_ok_and(|process| u32::try_from(process) == Ok(std::process::id()));
+                        .is_ok_and(|process| u32::try_from(process) == Ok(self.process));
                     if text_input::passes_over(&described, own) {
                         tracing::debug!(
                             control_type = described.control_type,
@@ -391,15 +375,28 @@ impl Watcher {
     /// at once: the device keeps the tap for half a second, and the place it knows is the one
     /// before the window was dragged or the page scrolled (Rubylight#338). A tap anywhere else
     /// changes nothing, so that a field which only moved never opens a keyboard.
+    ///
+    /// No event told of the field of a program that opened without coming to the front, and a tap
+    /// on it moves no focus: with the finger on it, it is told now. Only for a touch device, and
+    /// asked with a time limit, see [`Pages::field_at`].
     pub(super) unsafe fn tapped(&mut self, point: [i32; 2], window: Window, report: &Report<'_>) {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
-            let Some((element, _, _)) = self.field.as_ref().filter(|_| self.held.is_none()) else {
+            if self.held.is_some() {
                 return;
-            };
-            let at = bounding_rect_now(element);
-            if at.is_some_and(|at| text_input::holds(at, point)) {
-                self.moved_to(at, window, report);
+            }
+            let on = |at: Option<[i32; 4]>| at.is_some_and(|at| text_input::holds(at, point));
+            if let Some((element, _, _)) = &self.field {
+                let at = bounding_rect_now(element);
+                if on(at) {
+                    self.moved_to(at, window, report);
+                    return;
+                }
+            }
+            if let Some((window, _)) = window.filter(|_| self.listening.is_some())
+                && self.pages.field_at(self.focused, window, point)
+            {
+                self.focus_moved(report);
             }
         }
     }

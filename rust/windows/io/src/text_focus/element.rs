@@ -9,12 +9,17 @@ use windows::{
         Foundation::RECT,
         System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayUnaccessData},
         UI::Accessibility::{
-            IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern,
-            TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
-            UIA_TextPatternId, UIA_ValuePatternId,
+            IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+            IUIAutomationTextPattern, IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
+            TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_AriaRolePropertyId,
+            UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId,
+            UIA_ControlTypePropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId,
+            UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
+            UIA_RuntimeIdPropertyId, UIA_TextPatternId, UIA_ValueIsReadOnlyPropertyId,
+            UIA_ValuePatternId,
         },
     },
-    core::BSTR,
+    core::{BSTR, Result},
 };
 
 /// What the focus watcher needs to know about `element`, from its cached properties.
@@ -51,6 +56,33 @@ pub(super) unsafe fn describe(element: &IUIAutomationElement) -> FocusedElement 
             localized_type: string(element.CachedLocalizedControlType()),
             in_spinner: false,
         }
+    }
+}
+
+/// What is read of the focused element, all in one question.
+pub(super) unsafe fn cache(automation: &IUIAutomation) -> Result<IUIAutomationCacheRequest> {
+    // SAFETY: the caller made `automation` on this COM thread.
+    unsafe {
+        let cache = automation.CreateCacheRequest()?;
+        for property in [
+            UIA_ControlTypePropertyId,
+            UIA_IsEnabledPropertyId,
+            UIA_IsPasswordPropertyId,
+            UIA_ValueIsReadOnlyPropertyId,
+            UIA_AriaRolePropertyId,
+            UIA_NamePropertyId,
+            UIA_AutomationIdPropertyId,
+            UIA_ClassNamePropertyId,
+            UIA_LocalizedControlTypePropertyId,
+            UIA_RuntimeIdPropertyId,
+            UIA_ProcessIdPropertyId,
+            UIA_BoundingRectanglePropertyId,
+        ] {
+            cache.AddProperty(property)?;
+        }
+        cache.AddPattern(UIA_ValuePatternId)?;
+        cache.AddPattern(UIA_TextPatternId)?;
+        Ok(cache)
     }
 }
 
