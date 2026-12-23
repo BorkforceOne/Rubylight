@@ -1,0 +1,324 @@
+//! How often Windows draws a hidden session, without a lasting change to the PC.
+//!
+//! Windows draws a remote session about 30 times a second, unless a value in its registry asks
+//! for more. It reads that value while a session is opened, and the session keeps its rate until
+//! it ends. So the value stands there only for the seconds of an opening: note on disk, set, open,
+//! put back. "Connected" is too early for that: Windows may make the session's display a moment
+//! later. Its first program is the proof. A host that ends in between puts it back when it starts again, or the uninstaller
+//! does, by the same note.
+//!
+//! A value that somebody else set is used as it is and never touched, also when it appears while
+//! ours stands there. Every opening goes through one [`SessionRate`], so that two at once don't
+//! take each other's value for the PC's own.
+
+use std::{
+    fs::OpenOptions,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+/// Where Windows looks, below `HKEY_LOCAL_MACHINE`, and the number that asks for more: the
+/// milliseconds between two pictures. Microsoft's own page names 15 for "60 frames a second", but
+/// Windows then draws 66. Every picture would wait for its turn below the limit of 60, and each
+/// eleventh would be left out. 17 gives 58, and each goes on as it comes.
+pub const KEY: &str = r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations";
+pub const NAME: &str = "DWMFRAMEINTERVAL";
+pub const INTERVAL_MS: u32 = 17;
+
+/// The note's name in the host's folder. It stands there as long as the value may be ours.
+pub const NOTE: &str = "session-rate-recovery.json";
+
+/// What stands in the registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Nothing,
+    Ours,
+    /// Another number, or something that is no number.
+    Theirs,
+}
+
+/// The one value in the registry.
+pub trait Value {
+    fn stands(&self) -> io::Result<Stands>;
+    fn set(&self) -> io::Result<()>;
+    fn remove(&self) -> io::Result<()>;
+}
+
+pub struct SessionRate<V: Value> {
+    value: V,
+    note: PathBuf,
+    /// How many sessions are being opened with our value.
+    openings: Mutex<usize>,
+}
+
+impl<V: Value> SessionRate<V> {
+    pub fn new(value: V, directory: &Path) -> Self {
+        Self {
+            value,
+            note: directory.join(NOTE),
+            openings: Mutex::new(0),
+        }
+    }
+
+    fn openings(&self) -> MutexGuard<'_, usize> {
+        self.openings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Puts back what a host left that ended while it opened a session.
+    pub fn recover(&self) -> io::Result<()> {
+        let openings = self.openings();
+        if *openings == 0 {
+            self.put_back()?;
+        }
+        Ok(())
+    }
+
+    /// Lets the session that is opened next be drawn faster, until the answer is dropped. After an
+    /// error nothing of ours stands there, and the session opens as Windows draws it by itself.
+    pub fn raise(&self) -> io::Result<Raised<'_, V>> {
+        let mut openings = self.openings();
+        if *openings == 0 {
+            self.put_back()?;
+            if self.value.stands()? != Stands::Nothing {
+                return Ok(Raised(None));
+            }
+            self.write_note()?;
+            if let Err(error) = self.value.set() {
+                let _ = self.put_back();
+                return Err(error);
+            }
+        }
+        *openings += 1;
+        Ok(Raised(Some(self)))
+    }
+
+    fn write_note(&self) -> io::Result<()> {
+        let mut note = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&self.note)?;
+        // Ours is only ever set where nothing stood, so that is what goes back.
+        note.write_all(b"{\"before\":null}\n")?;
+        note.sync_all()
+    }
+
+    fn put_back(&self) -> io::Result<()> {
+        if !self.note.try_exists()? {
+            return Ok(());
+        }
+        if self.value.stands()? == Stands::Ours {
+            self.value.remove()?;
+        }
+        std::fs::remove_file(&self.note)
+    }
+}
+
+/// Our value stands there, if nobody else's did.
+#[must_use = "the value goes back as soon as this is dropped"]
+pub struct Raised<'a, V: Value>(Option<&'a SessionRate<V>>);
+
+impl<V: Value> Drop for Raised<'_, V> {
+    fn drop(&mut self) {
+        let Some(rate) = self.0 else {
+            return;
+        };
+        let mut openings = rate.openings();
+        *openings -= 1;
+        if *openings == 0
+            && let Err(error) = rate.put_back()
+        {
+            // The note stays: the next opening or the next start tries again.
+            tracing::warn!(%error, "Windows' drawing rate for new remote sessions could not be put back yet");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    #[derive(Default)]
+    struct Registry {
+        stands: Option<u32>,
+        locked: bool,
+        /// Whether the note was on disk each time the value was set.
+        noted: Vec<bool>,
+    }
+    const OURS: u32 = 1;
+    const GUIDE: u32 = 2;
+
+    struct Fake(Arc<Mutex<Registry>>, PathBuf);
+    impl Fake {
+        fn change(&self, to: Option<u32>) -> io::Result<()> {
+            let mut registry = self.0.lock().unwrap();
+            if registry.locked {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            if to.is_some() {
+                registry.noted.push(self.1.exists());
+            }
+            registry.stands = to;
+            Ok(())
+        }
+    }
+    impl Value for Fake {
+        fn stands(&self) -> io::Result<Stands> {
+            Ok(match self.0.lock().unwrap().stands {
+                None => Stands::Nothing,
+                Some(OURS) => Stands::Ours,
+                Some(_) => Stands::Theirs,
+            })
+        }
+        fn set(&self) -> io::Result<()> {
+            self.change(Some(OURS))
+        }
+        fn remove(&self) -> io::Result<()> {
+            self.change(None)
+        }
+    }
+
+    struct Pc {
+        directory: tempfile::TempDir,
+        registry: Arc<Mutex<Registry>>,
+    }
+    impl Pc {
+        fn new(stands: Option<u32>) -> Self {
+            Self {
+                directory: tempfile::tempdir().unwrap(),
+                registry: Arc::new(Mutex::new(Registry {
+                    stands,
+                    ..Default::default()
+                })),
+            }
+        }
+        /// The host as it starts.
+        fn host(&self) -> SessionRate<Fake> {
+            let fake = Fake(self.registry.clone(), self.directory.path().join(NOTE));
+            SessionRate::new(fake, self.directory.path())
+        }
+        fn stands(&self) -> Option<u32> {
+            self.registry.lock().unwrap().stands
+        }
+        fn set(&self, stands: Option<u32>) {
+            self.registry.lock().unwrap().stands = stands;
+        }
+        fn lock(&self, locked: bool) {
+            self.registry.lock().unwrap().locked = locked;
+        }
+        fn noted(&self) -> bool {
+            self.directory.path().join(NOTE).exists()
+        }
+    }
+
+    #[test]
+    fn the_value_stands_there_only_while_a_session_is_opened() {
+        let pc = Pc::new(None);
+        let host = pc.host();
+        for _ in 0..2 {
+            let raised = host.raise().unwrap();
+            assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
+            // The same when the opening fails or runs out of time.
+            drop(raised);
+            assert_eq!((pc.stands(), pc.noted()), (None, false));
+        }
+        assert_eq!(pc.registry.lock().unwrap().noted, [true, true]);
+    }
+
+    #[test]
+    fn a_value_somebody_else_set_is_used_and_left_alone() {
+        // Our own number without our note is somebody else's as well.
+        for theirs in [GUIDE, OURS] {
+            let pc = Pc::new(Some(theirs));
+            let host = pc.host();
+            drop(host.raise().unwrap());
+            host.recover().unwrap();
+            assert_eq!((pc.stands(), pc.noted()), (Some(theirs), false));
+            assert!(pc.registry.lock().unwrap().noted.is_empty());
+        }
+        // It came, or ours went, while a session was opened.
+        for theirs in [Some(GUIDE), None] {
+            let pc = Pc::new(None);
+            let host = pc.host();
+            let raised = host.raise().unwrap();
+            pc.set(theirs);
+            drop(raised);
+            assert_eq!((pc.stands(), pc.noted()), (theirs, false));
+        }
+    }
+
+    #[test]
+    fn two_sessions_opened_at_once_leave_nothing_behind() {
+        let pc = Pc::new(None);
+        let host = pc.host();
+        let first = host.raise().unwrap();
+        let second = host.raise().unwrap();
+        drop(first);
+        assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
+        host.recover().unwrap();
+        assert_eq!(pc.stands(), Some(OURS), "the second one still opens");
+        drop(second);
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+
+        let together = Barrier::new(8);
+        std::thread::scope(|threads| {
+            for _ in 0..8 {
+                threads.spawn(|| {
+                    together.wait();
+                    for _ in 0..50 {
+                        let raised = host.raise().unwrap();
+                        assert_eq!(pc.stands(), Some(OURS));
+                        drop(raised);
+                    }
+                });
+            }
+        });
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+    }
+
+    #[test]
+    fn the_next_start_puts_back_what_a_crash_left() {
+        for (since, after) in [(Some(OURS), None), (Some(GUIDE), Some(GUIDE)), (None, None)] {
+            let pc = Pc::new(None);
+            let host = pc.host();
+            std::mem::forget(host.raise().unwrap());
+            pc.set(since);
+            pc.host().recover().unwrap();
+            assert_eq!((pc.stands(), pc.noted()), (after, false));
+        }
+        // Without a start in between, the next opening does it, and its own value goes as well.
+        let pc = Pc::new(None);
+        std::mem::forget(pc.host().raise().unwrap());
+        let host = pc.host();
+        drop(host.raise().unwrap());
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+    }
+
+    #[test]
+    fn a_registry_that_refuses_leaves_no_trace_and_is_asked_again() {
+        let pc = Pc::new(None);
+        let host = pc.host();
+        pc.lock(true);
+        assert!(host.raise().is_err());
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+        pc.lock(false);
+        let raised = host.raise().unwrap();
+        pc.lock(true);
+        drop(raised);
+        assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
+        pc.lock(false);
+        host.recover().unwrap();
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+    }
+
+    #[test]
+    fn nothing_is_set_that_could_not_be_noted() {
+        let pc = Pc::new(None);
+        std::fs::create_dir(pc.directory.path().join(NOTE)).unwrap();
+        assert!(pc.host().raise().is_err());
+        assert_eq!(pc.stands(), None);
+        assert!(pc.registry.lock().unwrap().noted.is_empty());
+    }
+}

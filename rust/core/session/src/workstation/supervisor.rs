@@ -399,6 +399,11 @@ impl AccountKey {
 /// stamp and parent login, including before and after each live recheck.
 pub trait Launcher {
     type Handle: Channel;
+    /// Asked for right before Windows opens the session. Dropped once its first program has the
+    /// desktop, or when nothing came of it.
+    fn opening(&self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
     fn owner(&mut self) -> Result<(Self::Handle, u32)>;
     fn worker(
         &mut self,
@@ -702,6 +707,8 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
         let (handle, parent) = self.launcher.owner()?;
         require(!matches!(parent, 0 | u32::MAX))?;
         let owner = self.owner.insert(Link::new(handle, generation));
+        // Windows says "connected" before it has made the session's display.
+        let opening = self.launcher.opening();
         let Status::Connected { child } = owner.call(Command::Open {
             parent,
             prompt: self.prompt,
@@ -723,6 +730,7 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
         // may initialize routes, including during delayed desktop startup.
         require(owner.call(Command::Pin { pid, created })? == Status::Pinned { logon })?;
         require(worker.call(Command::Enter { parent, child })? == Status::Ready {})?;
+        drop(opening);
         let verified = self.check_pair(pair, stamp)?;
         self.provision_applications(pair, stamp, &verified)?;
         let account = verified.0;

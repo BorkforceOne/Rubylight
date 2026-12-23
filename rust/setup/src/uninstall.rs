@@ -27,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+use windows::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
 
 pub struct Options {
     pub factory_reset: bool,
@@ -94,6 +94,27 @@ fn inside_canonical(path: &Path, folder: &Path) -> bool {
     }
     inside(path, folder)
 }
+/// How often Windows draws remote sessions, as the host sets it for the seconds in which it opens
+/// a hidden one (`butterpollo_session::workstation::session_rate`): the note, the key, the value's
+/// name and the host's number.
+const SESSION_RATE: (&str, &str, &str, u32) = (
+    "session-rate-recovery.json",
+    "SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations",
+    "DWMFRAMEINTERVAL",
+    17,
+);
+/// A host that ended in those seconds puts the value back when it starts again, and now it won't.
+/// Without the host's note, or with another number, the value is somebody else's.
+fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
+    let (note, _, name, ours) = SESSION_RATE;
+    let note = profile.join(note);
+    if note.is_file() {
+        if system::registry_dword(root, key, name, KEY_WOW64_64KEY) == Some(ours) {
+            system::delete_value(root, key, name, KEY_WOW64_64KEY);
+        }
+        let _ = std::fs::remove_file(note);
+    }
+}
 /// Remove Rubylight; the notes are problems the user must see, though the
 /// removal itself went through.
 pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
@@ -116,6 +137,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     if delete {
         system::delete_service(service)?;
     }
+    put_back_session_rate(HKEY_LOCAL_MACHINE, SESSION_RATE.1, &profile());
     system::firewall_remove(FIREWALL_RULE);
     system::firewall_remove(LEGACY_FIREWALL_RULE);
     crate::install::untrust_console();

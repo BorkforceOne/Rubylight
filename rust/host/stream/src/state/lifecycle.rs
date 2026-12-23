@@ -808,6 +808,7 @@ impl Host {
         if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
             tracing::warn!(%error, "party-audio startup speaker recovery failed");
         }
+        butterpollo_win_io::workstation::session_rate::recover(&directory);
         if let Some(journal) = butterpollo_session::steam_big_picture::Journal::read(&directory) {
             let _ = butterpollo_session::steam_big_picture::Journal::clear(&directory);
             let steam_running = butterpollo_win_io::steam::is_running();

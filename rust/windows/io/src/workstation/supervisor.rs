@@ -691,6 +691,10 @@ impl VideoLauncher for Installed {
 
 impl Launcher for Installed {
     type Handle = Helper;
+    fn opening(&self) -> Option<Box<dyn std::any::Any>> {
+        let raised = self.link.5.then(super::session_rate::raise)??;
+        Some(Box::new(raised))
+    }
     fn owner(&mut self) -> ProviderResult<(Helper, u32)> {
         let started = Instant::now();
         let target = private_stage("owner_target_err", started, LaunchTarget::owner())?;

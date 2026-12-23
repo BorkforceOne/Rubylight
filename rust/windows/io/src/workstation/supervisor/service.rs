@@ -475,6 +475,8 @@ pub struct WorkerLink(
     pub(super) Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
     pub(super) Option<u32>,
     Arc<Mutex<Vec<u64>>>,
+    /// Its session is opened to be drawn 60 times a second.
+    pub(super) bool,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -489,6 +491,11 @@ impl WorkerLink {
         video: butterpollo_media_policy::workstation::app_video::AppVideo,
     ) -> Self {
         self.2 = Some(video);
+        self
+    }
+    /// Let Windows draw the session behind this link about 60 times a second, not 30.
+    pub fn drawn_faster(mut self, faster: bool) -> Self {
+        self.5 = faster;
         self
     }
     /// Make the worker behind this link one game's. It refuses all of Work.

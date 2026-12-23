@@ -301,14 +301,26 @@ struct State {
     account: Cell<Option<&'static str>>,
     /// The session that is due.
     generation: Cell<u64>,
+    /// What the launcher gave for the opening still lives.
+    opening: Cell<bool>,
+    while_opening: RefCell<Vec<&'static str>>,
 }
 impl State {
     fn event(&self, event: &'static str) -> Result<()> {
         self.events.borrow_mut().push(event);
+        if self.opening.get() {
+            self.while_opening.borrow_mut().push(event);
+        }
         require(self.fail.get() != event)
     }
 }
 struct Fake(Rc<State>);
+struct Opening(Rc<State>);
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.0.opening.set(false);
+    }
+}
 struct Handle(Role, Responder, Rc<State>);
 impl Channel for Handle {
     fn exchange(&mut self, request: Request) -> Result<Reply> {
@@ -406,6 +418,10 @@ const PAIR: ChildSessions = ChildSessions {
 };
 impl Launcher for Fake {
     type Handle = Handle;
+    fn opening(&self) -> Option<Box<dyn std::any::Any>> {
+        self.0.opening.set(true);
+        Some(Box::new(Opening(self.0.clone())))
+    }
     fn owner(&mut self) -> Result<(Handle, u32)> {
         self.0.event("owner")?;
         Ok((
@@ -613,6 +629,17 @@ fn startup_checks_both_helpers_and_survives_repeated_observations() {
 }
 
 #[test]
+fn what_an_opening_needs_stays_until_the_first_program_has_the_desktop() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    assert_eq!(
+        *s.while_opening.borrow(),
+        ["open", "worker", "pin", "enter"]
+    );
+    assert!(!s.opening.get());
+}
+
+#[test]
 fn partial_start_can_only_roll_back_owned_resources() {
     for fail in [
         "owner",
@@ -629,6 +656,7 @@ fn partial_start_can_only_roll_back_owned_resources() {
         let (mut d, s) = fixture();
         s.fail.set(fail);
         assert!(d.connect(4).is_err(), "{fail}");
+        assert!(!s.opening.get(), "{fail}");
         s.fail.set("");
         assert!(d.recheck(4).is_err() && d.end(5).is_err());
         d.end(4).unwrap();

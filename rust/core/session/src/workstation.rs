@@ -27,6 +27,7 @@ pub mod native;
 pub mod presentation;
 pub mod provider;
 pub mod retained;
+pub mod session_rate;
 pub mod setup;
 pub mod supervisor;
 #[cfg(test)]

@@ -28,6 +28,7 @@ pub mod identity;
 pub mod microphone;
 pub mod rdp;
 pub mod refusal;
+pub mod session_rate;
 pub mod supervisor;
 pub mod webauthn;
 

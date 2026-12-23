@@ -29,6 +29,36 @@ fn only_rubylights_own_service_is_stopped_or_deleted() {
     assert_eq!(service_steps(None, install), (false, false));
 }
 #[test]
+fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
+    use butterpollo_session::workstation::session_rate as host;
+    let (note, key, name, ours) = SESSION_RATE;
+    assert_eq!(
+        SESSION_RATE,
+        (host::NOTE, host::KEY, host::NAME, host::INTERVAL_MS)
+    );
+    assert!(key.ends_with("WinStations"));
+    let profile = tempfile::tempdir().unwrap();
+    let scratch = format!("Software\\RubylightUninstallRate-{}", std::process::id());
+    let root = windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    for (stands, noted, after) in [
+        (ours, true, None),
+        (ours, false, Some(ours)),
+        (ours + 1, true, Some(ours + 1)),
+    ] {
+        system::write_key(root, &scratch, &[(name, system::Value::Number(stands))]).unwrap();
+        if noted {
+            std::fs::write(profile.path().join(note), "{}").unwrap();
+        }
+        put_back_session_rate(root, &scratch, profile.path());
+        assert_eq!(
+            system::registry_dword(root, &scratch, name, KEY_WOW64_64KEY),
+            after
+        );
+        assert!(!profile.path().join(note).exists());
+    }
+    system::delete_key(root, &scratch);
+}
+#[test]
 fn side_by_side_removing_drivers_keeps_what_another_host_may_use() {
     assert!(SHARED_DRIVERS_KEPT.contains("gamepad"));
     assert!(SHARED_DRIVERS_KEPT.contains("libvirtualdisplay"));

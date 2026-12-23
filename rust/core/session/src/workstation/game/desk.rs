@@ -113,6 +113,9 @@ struct Seated<L> {
 
 impl<L: Launcher> Launcher for Seated<L> {
     type Handle = L::Handle;
+    fn opening(&self) -> Option<Box<dyn std::any::Any>> {
+        self.launcher.opening()
+    }
     fn owner(&mut self) -> Result<(L::Handle, u32), ProviderError> {
         self.launcher.owner()
     }
