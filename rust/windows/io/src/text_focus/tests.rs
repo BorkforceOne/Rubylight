@@ -687,18 +687,19 @@ fn a_browsers_page_is_asked_once_it_has_a_document() {
                 None => a_tap_elsewhere(),
             };
             asking(watcher, wakes, front, &control, report);
-            let answered = watcher.pages.asked.iter();
-            answered.map(|&(page, _)| page).collect::<Vec<_>>()
+            watcher.pages.asked.clone()
         };
-        let none: [isize; 0] = [];
+        let none: [(isize, Option<Instant>); 0] = [];
+        // With a time it would be a page that hung.
+        let answered = |page: &TestPage| (page.window, None::<Instant>);
         assert_eq!(asked(Some(Watch::Off), top), none, "the watch is off");
         assert_eq!(asked(Some(on(0, false)), top), none, "a desktop's Nightjar");
         assert_eq!(asked(None, top), none, "nor at a tap");
         assert_eq!(asked(Some(on(0, true)), window.edit), none, "no page in it");
-        let first = [page.window];
+        let first = [answered(&page)];
         assert_eq!(asked(Some(on(0, true)), top), first, "it has a document");
         later.tell(TestPage::DOCUMENT);
-        let both = [page.window, later.window];
+        let both = [answered(&page), answered(&later)];
         assert_eq!(asked(None, top), both, "and the other has one now");
         assert_eq!(asked(Some(on(0, true)), top), both, "one asked twice");
     });
