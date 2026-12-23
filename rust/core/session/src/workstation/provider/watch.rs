@@ -33,8 +33,8 @@ fn locked<T: ?Sized>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The provider, which the coordinator and its watch use in turns. The watch never waits
-/// for the coordinator while it has the provider.
+/// The provider, which the coordinator, its watch and a window that opens beside it use in
+/// turns. The watch and the window never wait for the coordinator while they have it.
 pub(super) struct Shared<P>(Arc<Mutex<P>>);
 
 impl<P> Clone for Shared<P> {
@@ -52,7 +52,8 @@ impl<P> Shared<P> {
         locked(&self.0)
     }
 
-    /// None while the watch has it, which then takes a full check at this very moment.
+    /// None while somebody else has it: the watch, for a full check, or a window that opens,
+    /// which ends with one. A check that fails closes the gate before the provider is free again.
     pub(super) fn get_now(&self) -> Option<MutexGuard<'_, P>> {
         match self.0.try_lock() {
             Ok(provider) => Some(provider),

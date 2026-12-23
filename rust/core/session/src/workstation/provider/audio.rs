@@ -208,9 +208,10 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
         )()
     }
 
-    /// Whether the provider still has its worker. Sound comes every 5 ms and doesn't wait
-    /// for a full check that runs right now: the gate says whether the last one is good,
-    /// and a failed one closes it before anybody else gets the provider.
+    /// Whether the provider still has its worker. Sound comes every 5 ms and waits neither
+    /// for a full check nor for a window that opens: the gate says whether the last check
+    /// was good and is recent, and a failed one closes it before anybody else gets the
+    /// provider.
     fn worker_pinned(&self, session: &ProviderSession) -> bool {
         self.provider
             .get_now()
