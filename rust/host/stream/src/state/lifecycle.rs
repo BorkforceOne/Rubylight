@@ -972,6 +972,7 @@ impl Host {
             encoder_starts,
             session_return,
             codec_missing: Mutex::new(Vec::new()),
+            cards: Default::default(),
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),
             notes: crate::session_notes::SessionNotes::default(),

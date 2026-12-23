@@ -163,6 +163,37 @@ async fn a_host_without_radeon_controls_or_a_driver_says_so() {
     rig.host().radeon.forget();
     assert_eq!(rig.panel().await.state, ControlState::Configurable);
 }
+
+#[tokio::test]
+async fn a_driver_that_does_not_answer_is_not_asked_for_its_settings() {
+    let rig = Rig::new();
+    let _stream = rig.owner();
+    let hung = rig
+        .host()
+        .cards
+        .silent_card(std::time::Duration::from_secs(2));
+    rig.host().radeon.forget();
+    let reads = rig.fake.reads();
+    let panel = rig.panel().await;
+    assert_eq!(panel.state, ControlState::TemporarilyUnavailable);
+    assert_eq!(panel.reason.as_deref(), Some("driver_not_responding"));
+    let message = panel.message.unwrap();
+    assert!(message.contains("isn't responding"), "{message}");
+    assert!(panel.gpus.is_empty());
+    // A write reads first, so it does not reach the driver either.
+    let reply = rig
+        .write(json!([{"id": "pacing.limit", "value": 200}]))
+        .await;
+    reply.assert_error(503, "temporarily_unavailable");
+    assert_eq!(rig.fake.reads(), reads);
+    assert_eq!(rig.fake.writes(), Vec::<String>::new());
+    // It comes back with the card, without a restart.
+    drop(hung);
+    rig.host().radeon.forget();
+    assert_eq!(rig.panel().await.state, ControlState::Configurable);
+    assert!(rig.fake.reads() > reads);
+}
+
 fn panel_fake_without_gpu() -> Fake {
     let fake = driver();
     fake.with(|d| d.gpus.clear());

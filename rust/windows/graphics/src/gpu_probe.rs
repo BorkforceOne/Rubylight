@@ -10,12 +10,11 @@ pub struct Probe {
     query: ID3D11Query,
 }
 impl Probe {
-    /// On the adapter showing `display` (the primary's if it is gone), or on
-    /// the AMD adapter when `display` is on another vendor's GPU of a PC that
-    /// has one: the stall to detect is the AMD encoder's, and a stream
-    /// captures and encodes there.
-    pub fn new(display: &str) -> Result<Self> {
-        let gpu = Device::new(display)?;
+    /// On the GPU with `luid`, the one the stream captures and encodes on
+    /// ([`Device::luid`]): on a PC with several, the answer of another one
+    /// says nothing about the stream.
+    pub fn new(luid: (u32, i32)) -> Result<Self> {
+        let gpu = Device::on_gpu(luid)?;
         let desc = D3D11_QUERY_DESC {
             Query: D3D11_QUERY_EVENT,
             MiscFlags: 0,

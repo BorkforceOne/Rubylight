@@ -504,6 +504,9 @@ fn empty(state: ControlState, reason: &str, message: impl Into<String>) -> View 
     }
 }
 
+/// The panel's reason while the graphics card answers nothing: its driver would keep the worker.
+pub const CARD_HUNG: &str = "driver_not_responding";
+
 fn read_view(h: &crate::state::Host) -> View {
     let Some(worker) = h.radeon.worker() else {
         return empty(
@@ -519,6 +522,16 @@ fn read_view(h: &crate::state::Host) -> View {
             "recovering",
             format!(
                 "The host is putting back {} settings from an earlier run. Try again in a moment.",
+                h.radeon.driver().name()
+            ),
+        );
+    }
+    if h.cards.answers_nothing() {
+        return empty(
+            ControlState::TemporarilyUnavailable,
+            CARD_HUNG,
+            format!(
+                "The {} driver isn't responding, so its settings are not read now. Try again in a moment.",
                 h.radeon.driver().name()
             ),
         );

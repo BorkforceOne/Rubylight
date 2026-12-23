@@ -132,6 +132,8 @@ fn pending_of(h: &Harness, client: usize) -> Option<Launch> {
 mod background_tests;
 #[path = "reconnect_tests/coop_tests.rs"]
 mod coop_tests;
+#[path = "reconnect_tests/hung_card_tests.rs"]
+mod hung_card_tests;
 #[path = "reconnect_tests/input_notices_tests.rs"]
 mod input_notices_tests;
 #[path = "reconnect_tests/join_resume_tests.rs"]

@@ -454,6 +454,7 @@ fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
+    card_answers(h, role)?;
     // Before anything of this launch reaches Windows as input.
     h.steam_account.launching();
     // Select before supersede, display preparation, controller parking
@@ -1041,7 +1042,8 @@ pub fn launch_webrtc(
         Some(LaunchFailure(409, message)) => WebRtcLaunchError::SessionActive((*message).into()),
         Some(LaunchFailure(503, message))
             if butterpollo_session::nucleus::mode::Closed::refused_with(message)
-                || *message == crate::workstation::games::MAIN_SCREEN =>
+                || *message == crate::workstation::games::MAIN_SCREEN
+                || *message == CARD_HUNG =>
         {
             WebRtcLaunchError::Failed((*message).into())
         }

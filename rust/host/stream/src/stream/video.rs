@@ -148,6 +148,26 @@ impl AdmissionTrace {
 /// stream. Moonlight keeps waiting with a frozen picture meanwhile.
 pub(super) const ENCODER_RECOVERY: Duration = Duration::from_secs(20);
 
+/// How soon a stream looks again whether its graphics card answers.
+pub(super) const HELD_WAIT: Duration = Duration::from_millis(20);
+
+/// What a player reads when the stream ends because the graphics card hangs, in Nightjar and in
+/// the console. Moonlight says that something went wrong on the PC.
+pub(super) const CARD_HUNG_END: &str = "The PC's graphics driver stopped responding, so Rubylight ended the stream. Restart the game, or the PC if it happens again.";
+
+/// Ends a stream whose graphics card has answered nothing for too long, from the stall watch's
+/// thread: the stream's own may be kept in the driver. The control stream tells the device at
+/// once, whatever the teardown still waits for.
+pub(super) fn end_on_hung_card(s: &Session) {
+    if s.stopping() {
+        return;
+    }
+    s.launch
+        .warnings
+        .set("stream_failure", format!("Stream ended: {CARD_HUNG_END}"));
+    s.fail(CARD_HUNG_END);
+}
+
 /// Two encoder failures this close together, while compute was converting,
 /// move the session's conversion to the graphics queue.
 pub(super) const COMPUTE_FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -369,6 +389,10 @@ pub(super) struct EncoderRecovery {
     /// from NVENC's D3D12 compute path before `*encoder = None` dropped it.
     pub(super) compute_fell_back: bool,
     pub(super) progress: Option<Arc<crate::stall_watch::Progress>>,
+    /// Since when the encoder is left alone: it stopped or has to be replaced, and the graphics
+    /// card answers nothing. Closing it now would keep this thread in the driver, 50 s on an
+    /// RX 7900 XT, where the card may answer again after 10.
+    pub(super) held: Option<Instant>,
     /// TRACE only: when each output poll since the last claim began and
     /// ended ([`QueryTrace`]).
     pub(super) queries: Option<Vec<(Instant, Instant)>>,
@@ -429,10 +453,68 @@ impl EncoderRecovery {
     pub(super) fn take_device_loss(&mut self) -> Option<DeviceLost> {
         let loss = self.device_loss.take()?;
         self.failing = None;
+        self.card_reset();
         Some(loss)
     }
+    /// Windows has reset the graphics card: no hang is left to wait for.
+    pub(super) fn card_reset(&mut self) {
+        self.held = None;
+        if let Some(progress) = &self.progress {
+            progress.card_lost();
+        }
+    }
+    fn card_silent(&self) -> bool {
+        self.progress
+            .as_ref()
+            .is_some_and(|progress| progress.card_silent())
+    }
+    /// Whether the encoder is left alone at `now`. Once the card answers again it has the time of
+    /// any other encoder to return its pictures.
+    fn holds(&mut self, now: Instant) -> bool {
+        let Some(since) = self.held else {
+            return false;
+        };
+        if self.card_silent() {
+            return true;
+        }
+        self.held = None;
+        self.full_backlog = None;
+        tracing::warn!(
+            held_ms = now.duration_since(since).as_millis() as u64,
+            "the graphics card answers again; the stream goes on with its encoder"
+        );
+        false
+    }
+    fn hold(&mut self, now: Instant) {
+        if self.held.is_none() {
+            self.held = Some(now);
+            tracing::warn!(
+                "the graphics card answers nothing; the stream's encoder is left alone until it does"
+            );
+        }
+    }
+    /// Whether an encoder that stopped, or has to be closed or made anew, waits at `now` because
+    /// the graphics card answers nothing. `lost` asks whether Windows has taken the stream's
+    /// device away: that ends the wait, and the recovery from it begins.
+    pub(super) fn waits_for_card(
+        &mut self,
+        lost: impl FnOnce() -> Option<DeviceLost>,
+        now: Instant,
+    ) -> bool {
+        if !self.card_silent() {
+            self.holds(now);
+            return false;
+        }
+        if let Some(loss) = lost() {
+            self.device_loss = Some(loss);
+            self.record_failure(now);
+        } else {
+            self.hold(now);
+        }
+        true
+    }
     pub(super) fn pending(&self, encoder: &impl EncoderOutput) -> bool {
-        if self.device_loss.is_some() {
+        if self.device_loss.is_some() || self.held.is_some() {
             return false;
         }
         #[cfg(any(debug_assertions, test))]
@@ -476,6 +558,9 @@ impl EncoderRecovery {
         warnings: &butterpollo_session::session::Warnings,
         now: impl Fn() -> Instant,
     ) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
+        if self.holds(now()) {
+            return Ok(vec![]);
+        }
         let Some(active) = encoder.as_mut() else {
             return Ok(vec![]);
         };
@@ -501,6 +586,10 @@ impl EncoderRecovery {
                     self.record_failure(now());
                     return Ok(vec![]);
                 }
+                if self.card_silent() {
+                    self.hold(now());
+                    return Ok(vec![]);
+                }
                 let since = self.record_failure(now());
                 if now().duration_since(since) >= ENCODER_RECOVERY {
                     return Err(error.context(EncoderFailure("the encoder kept failing")));
@@ -521,6 +610,7 @@ impl EncoderRecovery {
         if self.failing.is_none() {
             self.recreations = 0;
         }
+        self.holds(now());
         let mut timer = self
             .full_backlog
             .take()
@@ -550,6 +640,11 @@ impl EncoderRecovery {
             return Ok(None);
         }
         if timer.expired(at, self.recreations, || active.input_pending()) {
+            if self.card_silent() {
+                active.log_stall();
+                self.hold(at);
+                return Ok(Some(output));
+            }
             self.compute_fell_back |= active.compute_fell_back();
             let since = self.record_failure(now());
             if now().duration_since(since) >= ENCODER_RECOVERY {

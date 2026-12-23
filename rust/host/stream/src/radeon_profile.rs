@@ -335,7 +335,7 @@ fn apply(h: &Shared, device: &str, items: Vec<Item>) -> Result<(), String> {
             .id
     } else if matches!(
         view.reason.as_deref(),
-        Some("adlx_unavailable" | "nvapi_unavailable")
+        Some("adlx_unavailable" | "nvapi_unavailable" | crate::radeon_session::CARD_HUNG)
     ) {
         return Err(view.message.clone().unwrap_or_else(|| {
             format!("the {} driver could not be read", h.radeon.driver().name())

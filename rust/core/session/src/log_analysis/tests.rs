@@ -20,6 +20,10 @@ const LINES: &[(&str, &str)] = &[
         "2026-10-26T23:32:24.097971Z  WARN butterpollo::stall_watch: stream thread resumed after a stall thread=\"session\" stream_id=9f986184-4b55-405e-8ead-be60f61e6943 phase=\"encoding\" stalled_ms=3377 gpu_query_last_ms=1",
     ),
     (
+        "graphics_card_hung",
+        "2026-12-23T21:30:37.110000Z ERROR butterpollo_stream::stall_watch::gpu: the graphics card has answered nothing for too long; ending the stream stream_id=9f986184-4b55-405e-8ead-be60f61e6943 silent_ms=15012",
+    ),
+    (
         "gpu_reset",
         "2026-10-10T12:00:47.150002Z  WARN butterpollo_core::session: GPU device lost: DXGI_ERROR_DEVICE_RESET (0x887A0007). Rebuilding capture and encoder; the picture may freeze for up to 30 seconds.",
     ),

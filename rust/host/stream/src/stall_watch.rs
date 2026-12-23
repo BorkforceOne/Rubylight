@@ -1,9 +1,14 @@
 //! Logs where a stream thread is when it stops making progress
 //! (`butterpollo_media_policy::stall_watch`), with how long a trivial query on the
 //! stream's GPU has been outstanding. A stalled GPU holds both; a thread stuck
-//! on the host's own work (a lock, a fence, the network) only the thread.
-//! Observation only: nothing in the stream changes.
-use butterpollo_media_policy::stall_watch::{Event, Watch};
+//! on the host's own work (a lock, a fence, the network) only the thread. The
+//! threads' marks change nothing in a stream; what follows from a card that
+//! stopped answering is in [`gpu`].
+pub(crate) mod gpu;
+
+use butterpollo_media_policy::stall_watch::{Event, Silence, Watch};
+use gpu::{Card, Gpu};
+pub use gpu::{Cards, GpuProbe};
 use std::{
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
@@ -23,9 +28,6 @@ const LIMIT: Duration = Duration::from_millis(500);
 /// is not reported every frame.
 const CLAIM_LIMIT: Duration = Duration::from_millis(150);
 const TICK: Duration = Duration::from_millis(50);
-const PROBE_EVERY: Duration = Duration::from_millis(100);
-/// A probe query slower than this is logged even without a thread stall.
-const PROBE_LATE: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -76,8 +78,13 @@ impl Phase {
 }
 
 fn now() -> u64 {
+    stamp(Instant::now())
+}
+/// `at` on the clock of [`now`].
+fn stamp(at: Instant) -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    ORIGIN.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
+    let origin = *ORIGIN.get_or_init(Instant::now);
+    at.saturating_duration_since(origin).as_nanos() as u64 + 1
 }
 
 pub struct Progress {
@@ -100,27 +107,59 @@ impl Progress {
         self.period
             .store(period.as_nanos() as u64, Ordering::Relaxed);
     }
+    /// Whether the stream's graphics card answers nothing: whatever its driver is asked now
+    /// waits inside it.
+    pub(crate) fn card_silent(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.silent())
+    }
+    /// Windows has reset the card and taken the stream's devices away.
+    pub(crate) fn card_lost(&self) {
+        if let Some(gpu) = &self.gpu {
+            gpu.lost();
+        }
+    }
+    /// The stream encodes on `gpu` from now on.
+    pub(crate) fn follow_card(&self, card: anyhow::Result<Gpu>) {
+        match (&self.gpu, card) {
+            (Some(gpu), Ok(card)) => gpu.follow(card),
+            (Some(_), Err(error)) => {
+                tracing::info!(error = %format!("{error:#}"), stream_id = %self.stream, "GPU stall probe unavailable");
+            }
+            (None, _) => {}
+        }
+    }
+    /// Windows composed a new picture at `captured`, which a hung card cannot do.
+    pub(crate) fn picture(&self, captured: Instant) {
+        if let Some(gpu) = &self.gpu {
+            gpu.picture(stamp(captured));
+        }
+    }
 }
 
 #[derive(Default)]
+struct Lists {
+    streams: Vec<(Weak<Progress>, Watch)>,
+    cards: Vec<(Weak<Card>, Silence)>,
+}
+impl Lists {
+    /// Forgets what has ended, and whether nothing is left to watch.
+    fn none_left(&mut self) -> bool {
+        self.streams
+            .retain(|(progress, _)| progress.strong_count() > 0);
+        self.cards.retain(|(card, _)| card.strong_count() > 0);
+        self.streams.is_empty() && self.cards.is_empty()
+    }
+}
+#[derive(Default)]
 struct Watched {
-    streams: Mutex<Vec<(Weak<Progress>, Watch)>>,
+    lists: Mutex<Lists>,
     wake: Condvar,
 }
 
-/// Watched until the returned handle is dropped.
-/// The thread starts in `Phase::Setup`.
-pub fn register(thread: &'static str, stream: &str, gpu: Option<Arc<GpuProbe>>) -> Arc<Progress> {
+/// The lists the watcher goes through, and the watcher itself from the first use on.
+fn watched() -> &'static Watched {
     static WATCHED: OnceLock<Arc<Watched>> = OnceLock::new();
-    let progress = Arc::new(Progress {
-        thread,
-        stream: stream.to_owned(),
-        phase: AtomicU8::new(Phase::Setup as u8),
-        at: AtomicU64::new(now()),
-        period: AtomicU64::new(0),
-        gpu,
-    });
-    let watched = WATCHED.get_or_init(|| {
+    WATCHED.get_or_init(|| {
         let watched = Arc::new(Watched::default());
         let watcher = watched.clone();
         if let Err(error) = thread::Builder::new()
@@ -130,12 +169,31 @@ pub fn register(thread: &'static str, stream: &str, gpu: Option<Arc<GpuProbe>>) 
             tracing::warn!(%error, "stream stalls are not reported");
         }
         watched
+    })
+}
+
+/// Watched until its probe's thread lets go of it.
+fn look_at(card: &Arc<Card>) {
+    let watched = watched();
+    let entry = (Arc::downgrade(card), Silence::default());
+    watched.lists.lock().unwrap().cards.push(entry);
+    watched.wake.notify_one();
+}
+
+/// Watched until the returned handle is dropped.
+/// The thread starts in `Phase::Setup`.
+pub fn register(thread: &'static str, stream: &str, gpu: Option<Arc<GpuProbe>>) -> Arc<Progress> {
+    let progress = Arc::new(Progress {
+        thread,
+        stream: stream.to_owned(),
+        phase: AtomicU8::new(Phase::Setup as u8),
+        at: AtomicU64::new(now()),
+        period: AtomicU64::new(0),
+        gpu,
     });
-    watched
-        .streams
-        .lock()
-        .unwrap()
-        .push((Arc::downgrade(&progress), Watch::default()));
+    let watched = watched();
+    let entry = (Arc::downgrade(&progress), Watch::default());
+    watched.lists.lock().unwrap().streams.push(entry);
     watched.wake.notify_one();
     progress
 }
@@ -143,13 +201,16 @@ pub fn register(thread: &'static str, stream: &str, gpu: Option<Arc<GpuProbe>>) 
 fn watch(watched: &Watched) {
     loop {
         thread::sleep(TICK);
-        let mut streams = watched.streams.lock().unwrap();
-        streams.retain(|(progress, _)| progress.strong_count() > 0);
-        while streams.is_empty() {
-            streams = watched.wake.wait(streams).unwrap();
-            streams.retain(|(progress, _)| progress.strong_count() > 0);
+        let mut lists = watched.lists.lock().unwrap();
+        while lists.none_left() {
+            lists = watched.wake.wait(lists).unwrap();
         }
-        for (progress, watch) in streams.iter_mut() {
+        for (card, silence) in &mut lists.cards {
+            if let Some(card) = card.upgrade() {
+                card.look(silence, now());
+            }
+        }
+        for (progress, watch) in &mut lists.streams {
             let Some(progress) = progress.upgrade() else {
                 continue;
             };
@@ -184,88 +245,6 @@ fn watch(watched: &Watched) {
                 None => {}
             }
         }
-    }
-}
-
-/// Times an event query on the stream's GPU every 100 ms, on a thread and
-/// device of its own, until the last handle is dropped.
-pub struct GpuProbe {
-    /// When the outstanding query was issued (`now()`); 0 when none is.
-    issued: AtomicU64,
-    last_us: AtomicU64,
-}
-impl GpuProbe {
-    pub fn start(display: &str, stream: &str) -> Arc<Self> {
-        let probe = Arc::new(Self {
-            issued: AtomicU64::new(0),
-            last_us: AtomicU64::new(0),
-        });
-        let weak = Arc::downgrade(&probe);
-        let (display, stream) = (display.to_owned(), stream.to_owned());
-        let started = thread::Builder::new().name("gpu probe".into()).spawn(move || {
-            let query = match butterpollo_win_graphics::gpu_probe::Probe::new(&display) {
-                Ok(query) => query,
-                Err(error) => {
-                    let output = &display;
-                    tracing::info!(error = %format!("{error:#}"), display = %output, "GPU stall probe unavailable");
-                    return;
-                }
-            };
-            let output = &display;
-            tracing::info!(display = %output, stream_id = %stream, "GPU stall probe opened");
-            loop {
-                thread::sleep(PROBE_EVERY);
-                let Some(probe) = weak.upgrade() else { return };
-                let issued = now();
-                probe.issued.store(issued, Ordering::Release);
-                // The probe holds no handle while it waits: the stream can end.
-                drop(probe);
-                query.issue();
-                let mut reported = false;
-                let done = loop {
-                    match query.done() {
-                        Ok(true) => break true,
-                        Ok(false) => {}
-                        Err(error) => {
-                            tracing::info!(error = %format!("{error:#}"), %stream, "GPU stall probe stopped");
-                            break false;
-                        }
-                    }
-                    let waited = Duration::from_nanos(now() - issued);
-                    if !reported && waited >= LIMIT {
-                        reported = true;
-                        tracing::warn!(stream_id = %stream, waited_ms = waited.as_millis(), "the GPU has not finished a trivial query");
-                    }
-                    if weak.strong_count() == 0 {
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(1));
-                };
-                let took = Duration::from_nanos(now() - issued);
-                let Some(probe) = weak.upgrade() else { return };
-                probe.issued.store(0, Ordering::Release);
-                probe.last_us.store(took.as_micros() as u64, Ordering::Relaxed);
-                if !done {
-                    return;
-                }
-                if took >= PROBE_LATE {
-                    tracing::warn!(stream_id = %stream, gpu_query_ms = took.as_millis(), "a trivial GPU query finished late");
-                }
-            }
-        });
-        if let Err(error) = started {
-            tracing::warn!(%error, "GPU stall probe not started");
-        }
-        probe
-    }
-    /// Milliseconds the outstanding query has waited, and the last one took.
-    fn state(&self) -> (Option<u64>, Option<u64>) {
-        let issued = self.issued.load(Ordering::Acquire);
-        let last = self.last_us.load(Ordering::Relaxed);
-        (
-            (issued != 0).then(|| now().saturating_sub(issued) / 1_000_000),
-            (last != 0).then_some(last / 1000),
-        )
     }
 }
 

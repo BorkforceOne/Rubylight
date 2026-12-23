@@ -24,6 +24,8 @@ pub(super) struct StreamDisplay {
 /// [`Configured`].
 pub(super) struct Captured<'a> {
     pub(super) gpu_adapter: String,
+    /// The GPU the stream captures and encodes on, by its LUID.
+    pub(super) gpu: Result<(u32, i32)>,
     pub(super) focus_verify: Option<u32>,
     pub(super) focus: crate::stream_focus::Focus,
     pub(super) enhancer: crate::nvidia_enhance::Enhancer,
@@ -380,6 +382,7 @@ impl SessionThread<'_> {
         }
         s.source_checked.store(true, Ordering::Release);
         let gpu_adapter = first.gpu.display.adapter.clone();
+        let gpu_luid = first.gpu.luid();
         // Apply initial RTX HDR / RTX Video enhancement before creating the encoder so
         // one-time NGX model/shader init happens during startup rather than stalling
         // frame 1 in Phase::Picture and rebuilding the brand-new encoder.
@@ -413,7 +416,7 @@ impl SessionThread<'_> {
         // One frame a second gets QP feedback for `qp_delta`.
         let focus_verify =
             crate::stream::config::encoder_focus_verify(&c).then(|| s.config.fps.max(1));
-        Ok(Some(Captured { gpu_adapter, focus_verify, focus, enhancer, capture_wake, latest }))
+        Ok(Some(Captured { gpu_adapter, gpu: gpu_luid, focus_verify, focus, enhancer, capture_wake, latest }))
     }
 
     /// Starts the client commands and audio, applies the FEC, bitrate and pacing settings,

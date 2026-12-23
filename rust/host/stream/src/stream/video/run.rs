@@ -57,6 +57,7 @@ impl SessionThread<'_> {
             mut focus,
             focus_verify,
             gpu_adapter,
+            gpu,
         } = capture;
         let trace_send = tracing::enabled!(target: "pacing", tracing::Level::TRACE);
         let Started {
@@ -184,11 +185,14 @@ impl SessionThread<'_> {
             hdr_fallback.note_hdr_active();
         }
         // Where this thread is, should it stop making progress.
-        let progress = crate::stall_watch::register(
-            "session",
-            &s.launch.id,
-            Some(crate::stall_watch::GpuProbe::start(&output, &s.launch.id)),
-        );
+        let ended = Arc::downgrade(s);
+        let probe = crate::stall_watch::GpuProbe::new(&h.cards, &s.launch.id, move || {
+            if let Some(s) = ended.upgrade() {
+                end_on_hung_card(&s);
+            }
+        });
+        let progress = crate::stall_watch::register("session", &s.launch.id, Some(probe));
+        progress.follow_card(gpu);
         progress.set_period(stream_period);
         // Since when encoding has failed without a frame getting through.
         let mut recovery = EncoderRecovery {
@@ -432,6 +436,10 @@ impl SessionThread<'_> {
             }
             let period = stream_period;
             if latest.check_and_release_needed(&capture_wake)? {
+                if release_waits(latest, &mut recovery, encoder) {
+                    timer.until(Instant::now() + HELD_WAIT);
+                    continue;
+                }
                 release_capture_resources(
                     encoder,
                     &mut last_image,
@@ -546,6 +554,10 @@ impl SessionThread<'_> {
             // pair so a recovery clearing `latest` in between can never keep a GPU
             // image alive when `release_capture_resources` acknowledges the reset.
             let Some((mut raw_image, mut pacing)) = pair_waited_capture(latest, image)? else {
+                if release_waits(latest, &mut recovery, encoder) {
+                    timer.until(Instant::now() + HELD_WAIT);
+                    continue;
+                }
                 release_capture_resources(
                     encoder,
                     &mut last_image,
@@ -560,6 +572,9 @@ impl SessionThread<'_> {
                 );
                 continue;
             };
+            if raw_image.desktop_updated {
+                progress.picture(raw_image.captured);
+            }
             if backend_due {
                 // The capture reopened: the worker has named the
                 // backend it opened before this, its first new picture.
@@ -613,6 +628,20 @@ impl SessionThread<'_> {
             }
             if rebuild_encoder {
                 pacer.reset_source_phase();
+            }
+            if (rebuild_encoder || recovery.held.is_some())
+                && recovery.waits_for_card(
+                    || {
+                        encoder
+                            .as_ref()
+                            .and_then(EncoderOutput::device_removed)
+                            .or_else(|| DeviceLost::d3d11(&raw_image.gpu.device))
+                    },
+                    Instant::now(),
+                )
+            {
+                timer.until(Instant::now() + HELD_WAIT);
+                continue;
             }
             // A reopen can change the backend, e.g. to WGC after the
             // driver's frame push failed; the cached value is read again
@@ -1009,6 +1038,21 @@ impl SessionThread<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether a capture that wants to open again waits for this stream's encoder, because closing
+/// that would only wait in the driver of a card that answers nothing.
+fn release_waits<T>(
+    latest: &capture::Latest<T>,
+    recovery: &mut EncoderRecovery,
+    encoder: &Option<impl EncoderOutput>,
+) -> bool {
+    if latest.recovering() {
+        recovery.card_reset();
+    }
+    encoder
+        .as_ref()
+        .is_some_and(|active| recovery.waits_for_card(|| active.device_removed(), Instant::now()))
 }
 
 /// Releases the encoder, held GPU frames/passes, and capture generation so Windows can recreate

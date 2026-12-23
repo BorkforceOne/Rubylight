@@ -45,6 +45,7 @@ pub struct Rule {
 }
 
 const GPU_RESET: &str = "the-picture-freezes-and-the-gpu-resets-during-a-stream";
+const CARD_HUNG: &str = "the-pcs-graphics-driver-stopped-responding";
 const NO_AMD: &str = "setup-or-the-host-says-this-pc-cannot-run-rubylight";
 const CODEC: &str = "the-client-asks-for-a-codec-this-gpu-cannot-encode";
 const BLACK: &str = "black-picture-no-display-or-wgc-fails";
@@ -95,6 +96,20 @@ pub const RULES: &[Rule] = &[
         explanation: "The stream's encoder thread waited on the graphics driver for seconds. This is how an encoder hang starts.",
         fix: "If the picture froze and the GPU reset, restart Windows when Device Manager shows the graphics card with Code 31, and report the driver version and the time to the graphics card's maker.",
         anchor: GPU_RESET,
+        setting: None,
+    },
+    Rule {
+        id: "graphics_card_hung",
+        category: Category::Driver,
+        // Not the words of a refused start (`CARD_HUNG` in nvhttp/launch_steps.rs): they say
+        // all of this to the player, and clients get them as they are.
+        all: &["the graphics card has answered nothing for too long"],
+        any: &[],
+        at_least: None,
+        title: "The graphics card stopped answering",
+        explanation: "The graphics card answered nothing for seconds, often because a game hung it for the whole PC. Rubylight waits up to 15 seconds, then ends the stream. A new one starts once the card answers again.",
+        fix: "Restart the game, or the PC if its own screen stays frozen. If it happens again, undo any overclocking and install the graphics card maker's current recommended driver.",
+        anchor: CARD_HUNG,
         setting: None,
     },
     Rule {

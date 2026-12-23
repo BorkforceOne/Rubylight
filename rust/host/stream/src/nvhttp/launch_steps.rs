@@ -128,6 +128,21 @@ pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
     *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
     LaunchFailure(503, STILL_CLOSING).into()
 }
+/// A launch refused because the graphics card answers nothing
+/// ([`crate::stall_watch::Cards::answers_nothing`]).
+/// Not the words of [`STILL_CLOSING`], after which Nightjar tries again by itself: here the player
+/// has to look at the PC. Every client shows them as they are.
+pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.";
+/// Refuses a launch that would put new work on a graphics card that answers nothing, before it
+/// ends or prepares anything. The open query of a stream that was on it says so; its answer, or one
+/// on a new device, lets the next launch through.
+pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
+    if role == Role::InputOnly || !h.cards.answers_nothing() {
+        return Ok(());
+    }
+    *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
+    Err(LaunchFailure(503, CARD_HUNG).into())
+}
 /// Whether `device` started or took over the running game, also a background one.
 pub(super) fn plays_game(h: &Shared, device: &str) -> bool {
     h.current_app
@@ -1044,6 +1059,7 @@ mod launch_failure_text_tests {
             RESUME_GAME_CHANGED,
             WEBRTC_HELD_BY_OTHER,
             STILL_CLOSING,
+            CARD_HUNG,
         ] {
             assert_eq!(launch_failure_text(&anyhow::anyhow!(text)), text);
             assert_eq!(launch_failure_text(&LaunchFailure(503, text).into()), text);
@@ -1061,6 +1077,35 @@ mod launch_failure_text_tests {
             STILL_CLOSING,
             "The previous stream is still closing. Try again in a few seconds."
         );
+    }
+}
+
+#[cfg(test)]
+mod hung_card_tests {
+    use super::{CARD_HUNG, LaunchFailure, card_answers};
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+    use std::time::Duration;
+
+    #[test]
+    fn a_hung_card_refuses_every_start_that_needs_it_and_no_other() {
+        let f = Fixture::new();
+        let host = &f.host;
+        let streams = [Role::Stream, Role::RemoteMonitor];
+        for role in streams.into_iter().chain([Role::InputOnly]) {
+            assert!(card_answers(host, role).is_ok());
+        }
+        assert!(host.retry_until.lock().unwrap().is_none());
+        let hung = host.cards.silent_card(Duration::from_secs(2));
+        for role in streams {
+            let refused = card_answers(host, role).unwrap_err();
+            let LaunchFailure(status, words) = refused.downcast_ref().unwrap();
+            assert_eq!((*status, *words), (503, CARD_HUNG));
+        }
+        assert!(card_answers(host, Role::InputOnly).is_ok());
+        assert!(host.retry_until.lock().unwrap().is_some());
+        drop(hung);
+        assert!(card_answers(host, Role::Stream).is_ok());
     }
 }
 

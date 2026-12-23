@@ -400,6 +400,17 @@ pub(super) fn rebuild_encoder_now(
     image: &Arc<GpuImage>,
 ) -> Result<RebuildOutcome> {
     let s = thread.s;
+    if recovery.waits_for_card(
+        || {
+            encoder
+                .as_ref()
+                .and_then(EncoderOutput::device_removed)
+                .or_else(|| DeviceLost::d3d11(&image.gpu.device))
+        },
+        Instant::now(),
+    ) {
+        return Ok(RebuildOutcome::Continue);
+    }
     let fell_back_from_compute = recovery.take_compute_fell_back()
         || encoder.as_ref().is_some_and(Encoder::compute_fell_back);
     *encoder = None;
@@ -484,6 +495,7 @@ pub(super) fn rebuild_encoder_now(
                 sender.follow_slice_blocks(inline_sender.delivery.blocks());
             }
             *encoder = Some(created);
+            progress.follow_card(image.gpu.luid());
             focus.encoder_recreated();
         }
         Err(error) => {

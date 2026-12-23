@@ -7,11 +7,16 @@ use std::sync::PoisonError;
 /// How long the lines of one ending may wait for the disk in all: a slow one does not hold up the
 /// device that wants to come back.
 const DISK_WAIT: Duration = Duration::from_millis(250);
+/// How long a step of a stream's end may take before the log names it.
+const SLOW_STEP: Duration = Duration::from_secs(1);
 
-/// The steps that give the graphics card and the displays back. A driver can take the whole PC
-/// down in one of them, and then only what is on the disk says in which.
+/// The steps that give the graphics card and the displays back. Each can wait in a driver or in
+/// Windows for tens of seconds, or take the whole PC down, and then it has to be known in which.
 struct Ending<'a> {
     client: &'a str,
+    /// The card hung as the stream ended: every step is logged, also as it begins, so that one
+    /// that never returns is known too.
+    card_hung: bool,
     /// Set as the PC's last stream ends: writes a line that is on the disk before the step begins.
     on_disk: Option<fn(&str)>,
     waited: std::cell::Cell<Duration>,
@@ -27,8 +32,15 @@ impl Ending<'_> {
                 self.client
             ));
             self.waited.set(self.waited.get() + began.elapsed());
+        } else if self.card_hung {
+            tracing::info!(client = %self.client, step, "stream teardown step begins on a graphics card that does not answer");
         }
+        let began = Instant::now();
         work();
+        let took = began.elapsed();
+        if self.card_hung || took >= SLOW_STEP {
+            tracing::warn!(client = %self.client, step, ms = took.as_millis() as u64, "stream teardown step timing");
+        }
     }
 }
 
@@ -130,6 +142,7 @@ impl SessionThread<'_> {
         drop(client_commands);
         let ending = Ending {
             client: &s.launch.client.name,
+            card_hung: h.cards.hung(),
             on_disk: last_stream.then_some(butterpollo_session::logfile::on_disk as fn(&str)),
             waited: Default::default(),
         };
@@ -229,6 +242,7 @@ mod tests {
         LINES.with(|lines| lines.borrow_mut().clear());
         let ending = Ending {
             client: "fixture",
+            card_hung: false,
             on_disk: last_stream.then_some(on_disk),
             waited: Default::default(),
         };
@@ -506,6 +520,80 @@ mod tests {
         assert!(!newer.stopping());
         assert!(f.host.monitors.lock().unwrap().contains_key(&client.uuid));
         Ok(())
+    }
+
+    /// What the steps of a stream's end write to the log.
+    fn logged(card_hung: bool, on_disk: Option<fn(&str)>, steps: impl FnOnce(&Ending)) -> String {
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            steps(&Ending {
+                client: "fixture",
+                card_hung,
+                on_disk,
+                waited: Default::default(),
+            });
+        });
+        let bytes = log.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn a_stream_that_ends_on_a_hung_card_logs_each_step_as_it_begins_and_ends() {
+        let mut order = vec![];
+        let log = logged(true, None, |ending| {
+            ending.step("encoder", || order.push("encoder"));
+            ending.step("displays", || order.push("displays"));
+        });
+        assert_eq!(order, ["encoder", "displays"]);
+        let lines: Vec<_> = log.lines().collect();
+        assert_eq!(lines.len(), 4, "{log}");
+        for (line, step, end) in [
+            (0, "encoder", false),
+            (1, "encoder", true),
+            (2, "displays", false),
+            (3, "displays", true),
+        ] {
+            assert!(lines[line].contains(&format!("step=\"{step}\"")), "{log}");
+            assert_eq!(lines[line].contains(" ms="), end, "{log}");
+        }
+    }
+
+    #[test]
+    fn the_last_stream_on_a_hung_card_says_once_that_a_step_begins() {
+        LINES.with(|lines| lines.borrow_mut().clear());
+        let log = logged(true, Some(push), |ending| ending.step("encoder", || ()));
+        assert_eq!(
+            LINES.with(|lines| lines.take()),
+            ["the last stream ends: encoder client=\"fixture\""]
+        );
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("step=\"encoder\" ms="), "{log}");
+    }
+
+    #[test]
+    fn any_other_stream_logs_only_the_step_that_took_a_second() {
+        let log = logged(false, None, |ending| {
+            ending.step("encoder", || ());
+            ending.step("displays", || thread::sleep(SLOW_STEP));
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("step=\"displays\""), "{log}");
     }
 
     #[test]

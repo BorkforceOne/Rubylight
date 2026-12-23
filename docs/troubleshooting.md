@@ -253,6 +253,20 @@ If it happens on your PC:
 - Keep the bitrate at what the link can carry, so the client needs fewer recovery keyframes. On Wi-Fi, use AV1 when the client decodes it: it recovers from loss with a small frame instead of a keyframe.
 - Try AMD's current Recommended driver and report the driver version, the time of the `LiveKernelEvent` and the host log around it.
 
+## The PC's graphics driver stopped responding
+
+A game can hang the graphics card for the whole PC. The stream then shows its last picture, and so does the PC's own screen.
+
+- **For up to 15 seconds Rubylight waits.** Windows often gets the card going again after about 10 seconds. The stream then usually continues by itself.
+- **After 15 seconds the stream ends** and Nightjar shows "The PC's graphics driver stopped responding, so Rubylight ended the stream." Moonlight shows its general error for a problem on the PC.
+- **A new stream starts once the card answers again.** Until then Nightjar and Moonlight show "The PC's graphics driver isn't responding." You don't have to restart Rubylight.
+
+What to do:
+
+1. Restart the game. If the PC's own screen stays frozen, restart the PC.
+2. If it keeps happening in one game, look for a game update, take back any overclocking or undervolting of the graphics card, and install the card maker's current recommended driver.
+3. For a report, send the host log from that stream. It has the lines `the GPU has not finished a trivial query`, `the graphics card answers nothing; the stream's encoder is left alone until it does` and, if the stream ended, `the graphics card has answered nothing for too long; ending the stream`. `stream teardown step timing` says which part of the stream's end had to wait for the driver.
+
 ## Monitors stay on, or the display layout does not return
 
 Check **Settings → Picture → Streamed display → Monitor layout while streaming** and any app or device overrides. The **Extend** layouts keep physical displays on. A client can also request its own layout.

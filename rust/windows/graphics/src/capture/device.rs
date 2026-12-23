@@ -100,6 +100,13 @@ impl Device {
     pub fn key(&self) -> usize {
         self.device.as_raw() as usize
     }
+    /// The GPU this device is on. Another one has another LUID, and so has the same card once its
+    /// driver was replaced.
+    pub fn luid(&self) -> Result<(u32, i32)> {
+        // SAFETY: the device is live, and each call returns an owned adapter or descriptor.
+        let desc = unsafe { self.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
+        Ok((desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart))
+    }
     /// The monitor this device captures.
     pub fn output(&self) -> Result<&IDXGIOutput1> {
         self.output
@@ -254,6 +261,29 @@ impl Device {
                 .with_context(|| format!("the GPU {:08x}:{:08x} is not listed", luid.1, luid.0))?;
             display.adapter = from_wide(&adapter.GetDesc1()?.Description);
             Self::create(&adapter, output, display)
+        }
+    }
+    /// A device on the GPU with `luid` that shows no monitor.
+    pub(crate) fn on_gpu(luid: (u32, i32)) -> Result<Self> {
+        // SAFETY: The factory and adapter are live COM objects returned by these calls, and
+        // GetDesc1 returns an owned struct.
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+            let adapter: IDXGIAdapter1 = factory
+                .EnumAdapterByLuid(windows::Win32::Foundation::LUID {
+                    LowPart: luid.0,
+                    HighPart: luid.1,
+                })
+                .with_context(|| format!("the GPU {:08x}:{:08x} is not listed", luid.1, luid.0))?;
+            let (device, context) = create_d3d11(&adapter)?;
+            let vendor = adapter.GetDesc1()?.VendorId;
+            crate::gpu_priority::raise_new_device(&device, vendor);
+            Ok(Self::converting(
+                device,
+                context,
+                vendor,
+                Default::default(),
+            ))
         }
     }
     fn with_display(display: Option<Display>, adapter_name: &str, pnp_id: &str) -> Result<Self> {

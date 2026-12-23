@@ -69,7 +69,7 @@ pub use launch::{keep_background_sound_off_the_pc, start};
 pub(crate) use launch_steps::still_closing;
 use launch_steps::*;
 pub use launch_steps::{
-    NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
+    CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
     check_background_mode,
 };
 #[cfg(any(test, feature = "test-support"))]

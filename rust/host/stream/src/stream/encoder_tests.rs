@@ -1,5 +1,6 @@
 //! Unit tests for encoder device removal, stall recreation backoff, and recovery harness.
 
+mod hung_card;
 mod polling_and_demotion;
 
 use super::*;
@@ -167,6 +168,21 @@ impl Stream {
         result
     }
     fn drive(&mut self, now: Instant) -> Result<()> {
+        if (self.encoder.is_none() || self.recovery.held.is_some())
+            && self.recovery.waits_for_card(
+                || {
+                    self.encoder
+                        .as_ref()
+                        .and_then(EncoderOutput::device_removed)
+                },
+                now,
+            )
+        {
+            return Ok(());
+        }
+        if self.recovery.device_loss.is_some() {
+            return Ok(());
+        }
         let output = if self
             .encoder
             .as_ref()
@@ -593,6 +609,7 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         device_loss: None,
         compute_fell_back: false,
         progress: None,
+        held: None,
         queries: None,
         stall: crate::soak_fault::EncoderStall::new(None),
     };

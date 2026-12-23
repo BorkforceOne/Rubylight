@@ -279,6 +279,8 @@ pub struct Host {
     pub session_return: crate::session_return::Returns,
     /// Why each codec the last probe pass did not advertise is missing.
     pub codec_missing: Mutex<Vec<butterpollo_media_policy::codec_support::Unavailable>>,
+    /// Whether the graphics cards the streams run on still answer.
+    pub cards: crate::stall_watch::Cards,
     /// Which session changed Radeon settings, and when they go back.
     pub radeon: crate::radeon_session::Radeon,
     /// Which session changed keys in games' settings files, and when they go back.
