@@ -694,10 +694,10 @@ fn enrich(
                         row["detail"] = json!(message);
                     }
                     match next {
-                        // The refused setup is named on the row of the independent desktop.
-                        Some(ConfigureApplications) if blocker.is_some() => continue,
+                        // The setup is no matter of this row: its own step asks for an
+                        // application, and the row of the independent desktop names a refused one.
+                        Some(ConfigureApplications) | None => continue,
                         Some(kind) => kind,
-                        None => continue,
                     }
                 }
                 Some("encoder") if row["state"] != json!("pass") => RevalidatePolicy,
@@ -1469,10 +1469,20 @@ mod tests {
 
     #[test]
     fn approving_an_application_is_offered_only_while_none_is_approved() {
+        let unanswered = Discovery {
+            children: None,
+            ..prepared()
+        };
         let f = with_setup(&WorkstationProvisioning::default());
+        // With nothing else to do, only the setup's own step asks for one.
         let page = setup_page(&f.host, &prepared(), Value::Null);
+        for row in page["checks"].as_array().unwrap() {
+            assert_eq!(row.get("repair"), None, "{row}");
+        }
+        let page = setup_page(&f.host, &unanswered, Value::Null);
         assert_eq!(page["capabilities"]["desktop_presentation"], false);
-        let offered = &check(&page, "isolation")["repair"];
+        assert_eq!(check(&page, "isolation").get("repair"), None);
+        let offered = &check(&page, "provider")["repair"];
         assert_eq!(offered["id"], "configure_applications");
         for text in ["label", "summary"] {
             let said = offered[text].as_str().unwrap();
@@ -1481,9 +1491,11 @@ mod tests {
         }
 
         let f = with_setup(&one_application());
-        let page = setup_page(&f.host, &prepared(), Value::Null);
-        for row in page["checks"].as_array().unwrap() {
-            assert_ne!(row["repair"]["id"], "configure_applications", "{row}");
+        for found in [prepared(), unanswered] {
+            let page = setup_page(&f.host, &found, Value::Null);
+            for row in page["checks"].as_array().unwrap() {
+                assert_ne!(row["repair"]["id"], "configure_applications", "{row}");
+            }
         }
     }
 
