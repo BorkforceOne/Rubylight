@@ -294,6 +294,8 @@ struct State {
     left_out: RefCell<Vec<u64>>,
     events: RefCell<Vec<&'static str>>,
     fail: Cell<&'static str>,
+    /// The helper repeats a refused End for good, as the real one does.
+    end_refused: Cell<bool>,
     open_error: Cell<Option<ProviderError>>,
     verifies: Cell<usize>,
     account: Cell<Option<&'static str>>,
@@ -360,7 +362,15 @@ impl Channel for Handle {
                 Command::End {} => ("end", Status::Ended {}),
                 _ => panic!("unexpected operation"),
             };
-            state.event(step)?;
+            state
+                .event(step)
+                .inspect_err(|_| state.end_refused.set(step == "end"))?;
+            if step == "end" {
+                if state.fail.get() == "late_end" {
+                    state.end_refused.set(true);
+                }
+                require(!state.end_refused.get())?;
+            }
             if step == "open"
                 && let Some(error) = state.open_error.take()
             {
@@ -458,6 +468,7 @@ impl Launcher for Fake {
         self.0.apps.borrow_mut().retain(|other| *other != id);
     }
     fn verify_closed(&self, _: &Handle) -> Result<()> {
+        require(self.0.fail.get() != "late_end")?;
         self.0.event("closed")
     }
 }
@@ -686,6 +697,24 @@ fn only_explicit_cleanup_sends_end_and_lost_acknowledgement_is_never_replayed() 
             assert!(d.connect(5).is_err());
         }
         assert_eq!(s.events.borrow().iter().filter(|e| **e == "end").count(), 1);
+    }
+}
+
+#[test]
+fn a_sign_out_that_windows_finishes_late_still_ends_work() {
+    // Closed by the time the host looks itself, or only at a later try.
+    for (fail, first_try) in [("end", true), ("late_end", false)] {
+        let (mut d, s) = fixture();
+        d.connect(4).unwrap();
+        s.fail.set(fail);
+        assert_eq!(d.end(4).is_ok(), first_try, "{fail}");
+        if !first_try {
+            assert!(d.end(4).is_err(), "still open");
+            s.fail.set("");
+            d.end(4).unwrap();
+        }
+        assert!(d.owner.is_none() && d.recheck(4).is_err());
+        assert_eq!(s.events.borrow().last(), Some(&"closed"));
     }
 }
 

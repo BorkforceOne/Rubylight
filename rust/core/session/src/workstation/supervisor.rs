@@ -814,10 +814,16 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
                     // until local recovery rather than adopting a new child.
                     self.cleanup_uncertain = true;
                     self.owner = None;
+                    return Err(error);
                 }
-                return Err(error);
+                // Windows can close the session later than the helper waits for it, and the
+                // helper then repeats its refusal for good. Only look, never sign out again.
+                if owner.acknowledged || self.launcher.verify_closed(&owner.handle).is_err() {
+                    return Err(error);
+                }
+            } else {
+                self.launcher.verify_closed(&owner.handle)?;
             }
-            self.launcher.verify_closed(&owner.handle)?;
             self.owner = None;
         }
         Ok(())
