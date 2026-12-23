@@ -70,8 +70,14 @@ fn acquire_for_checked(
             butterpollo_session::session::Role::Stream
         ));
     }
-    h.controller_sessions
-        .acquire_keeping_checked(launch, config, steam_app, &kept)
+    let taken = h
+        .controller_sessions
+        .acquire_keeping_checked(launch, config, steam_app, &kept);
+    // Somebody is about to play with a controller: the console tells of a driver that is gone.
+    if matches!(taken, Ok((_, true))) {
+        crate::gamepad_driver::look_beside(h);
+    }
+    taken
 }
 impl Pool {
     /// Registers the control worker's wake socket so preparing or acquiring a

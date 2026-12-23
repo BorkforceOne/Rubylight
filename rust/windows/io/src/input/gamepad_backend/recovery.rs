@@ -535,6 +535,23 @@ mod tests {
     }
 
     #[test]
+    fn the_console_hears_only_what_windows_is_sure_of() {
+        use super::super::{GamepadDriver, without_interface};
+        for (device, told) in [
+            (DevnodeState::Missing, GamepadDriver::Missing),
+            (DevnodeState::Disabled(22), GamepadDriver::Off),
+            (DevnodeState::RestartRequired, GamepadDriver::NeedsRestart),
+            (DevnodeState::Failed(43), GamepadDriver::Broken(43)),
+            (DevnodeState::OtherProblem(52), GamepadDriver::Broken(52)),
+            // It runs and its interface isn't up yet: nothing is wrong.
+            (DevnodeState::Started, GamepadDriver::Unknown),
+            (DevnodeState::Unknown, GamepadDriver::Unknown),
+        ] {
+            assert_eq!(without_interface(device), told, "{device:?}");
+        }
+    }
+
+    #[test]
     fn restarts_respect_cooldown_attempt_cap_and_restart_required() {
         let mut budget = Budget::default();
         let start = Instant::now();

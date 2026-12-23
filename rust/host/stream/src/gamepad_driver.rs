@@ -1,0 +1,356 @@
+//! Rubylight's virtual gamepad driver when it is gone or doesn't start: Home, the tray and the
+//! log say so, and a person sets it up again with one click.
+//!
+//! The service sets up a missing driver by itself, once a day (rust/service/src/driver_watch.rs).
+//! This is for when that didn't help, and for a driver that is there and doesn't run. The host
+//! only looks: nothing is set up without the click, and then by setup's own
+//! `--repair-drivers --now`, which refuses while something streams.
+
+use crate::state::Shared;
+use butterpollo_session::session::Warnings;
+use butterpollo_win_io::input::GamepadDriver;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+/// Gone or not running. The console offers to set it up again.
+pub const BROKEN: &str = "gamepad_driver_broken";
+/// Switched off, or Windows must restart: setup can't help with either.
+pub const WAITS: &str = "gamepad_driver_waits";
+/// How long it has to be so before anybody is told, and how often the host looks again. The
+/// service waits as long before it sets up a missing driver.
+const AGAIN: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct Driver {
+    /// A thread looks every [`AGAIN`] until the driver works.
+    watching: AtomicBool,
+    repairing: AtomicBool,
+    last: Mutex<Option<Repair>>,
+}
+
+/// How a repair somebody asked for ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Repair {
+    /// Unix time in milliseconds.
+    at: u64,
+    /// Windows must restart to finish.
+    restart: bool,
+    /// Why it failed.
+    error: Option<String>,
+}
+
+/// Clears its flag on the way out, also after a panic.
+struct Running(Shared, fn(&Driver) -> &AtomicBool);
+impl Running {
+    /// None: it runs already.
+    fn start(h: &Shared, flag: fn(&Driver) -> &AtomicBool) -> Option<Self> {
+        (!flag(&h.gamepad_driver).swap(true, Ordering::AcqRel)).then(|| Self(h.clone(), flag))
+    }
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.1(&self.0.gamepad_driver).store(false, Ordering::Release);
+    }
+}
+
+/// Looks at the driver, and follows it for as long as it doesn't work. Costs a moment while it
+/// does. Only for the installed host whose settings need this driver.
+pub fn look(h: &Shared) {
+    if !concerns(h) {
+        clear(&h.warnings);
+        return;
+    }
+    if butterpollo_win_io::input::gamepad_driver() == GamepadDriver::Works {
+        works(&h.warnings);
+        return;
+    }
+    let Some(watching) = Running::start(h, |driver| &driver.watching) else {
+        return;
+    };
+    let h = h.clone();
+    let started = std::thread::Builder::new()
+        .name("gamepad-driver".into())
+        .spawn(move || {
+            let _watching = watching;
+            follow(
+                &h.warnings,
+                butterpollo_win_io::input::gamepad_driver,
+                || why(&h),
+                || {
+                    std::thread::sleep(AGAIN);
+                    !h.stop.load(Ordering::Acquire) && concerns(&h)
+                },
+            );
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "the virtual gamepad driver can't be watched");
+    }
+}
+
+/// [`look`] beside a launch, which doesn't wait for it.
+pub fn look_beside(h: &Shared) {
+    let h = h.clone();
+    std::thread::spawn(move || look(&h));
+}
+
+/// Whether this host's controllers need the driver, and nobody left it out at install.
+fn concerns(h: &Shared) -> bool {
+    if !butterpollo_win_io::service::is_installed_host(&h.directory) {
+        return false;
+    }
+    let config = h.config.read().unwrap();
+    needed(
+        config.boolean("controller", true),
+        config.get("gamepad", "auto"),
+    ) && !left_out(&h.directory)
+}
+fn needed(controllers: bool, pad: &str) -> bool {
+    use butterpollo_input_policy::input_policy::{
+        USBIP_DUALSENSE, USBIP_SWITCH2, VIGEM_DS4, VIGEM_X360, gamepad_profile,
+    };
+    // These come from ViGEmBus and usbip-win2, whatever happens to this driver.
+    let others = [VIGEM_X360, VIGEM_DS4, USBIP_DUALSENSE, USBIP_SWITCH2];
+    controllers && !others.contains(&gamepad_profile(pad))
+}
+/// Setup's record of a driver somebody left out (rust/setup/src/install/driver_repair.rs).
+fn left_out(directory: &Path) -> bool {
+    butterpollo_session::state::load_json(&directory.join("driver-repair.json"), Value::Null)
+        .is_ok_and(|record| record["gamepad"]["declined"] == true)
+}
+
+/// Why the last repair failed, else what setup noted when it installed the driver.
+fn why(h: &Shared) -> Option<String> {
+    let last = h.gamepad_driver.last.lock().unwrap().clone();
+    last.and_then(|repair| repair.error)
+        .or_else(butterpollo_win_io::input::gamepad_driver_problem)
+}
+
+/// Tells of a driver that still doesn't work at the second look, and follows it until it does.
+/// `again` waits for the next look, false once the host stops.
+fn follow(
+    warnings: &Warnings,
+    mut read: impl FnMut() -> GamepadDriver,
+    why: impl Fn() -> Option<String>,
+    mut again: impl FnMut() -> bool,
+) {
+    let mut seen = None;
+    loop {
+        let now = read();
+        match now {
+            GamepadDriver::Works => {
+                works(warnings);
+                return;
+            }
+            // Nothing to follow, or no news.
+            GamepadDriver::Unknown if seen.is_none() => return,
+            GamepadDriver::Unknown => {}
+            _ if seen.is_some() => tell(warnings, now, why().as_deref()),
+            _ => {}
+        }
+        if now != GamepadDriver::Unknown {
+            seen = Some(now);
+        }
+        if !again() {
+            return;
+        }
+    }
+}
+
+/// Whether it said anything until now.
+fn clear(warnings: &Warnings) -> bool {
+    let told = (warnings.snapshot().iter())
+        .any(|warning| [BROKEN, WAITS].contains(&warning.code.as_str()));
+    warnings.clear(BROKEN);
+    warnings.clear(WAITS);
+    told
+}
+fn works(warnings: &Warnings) {
+    if clear(warnings) {
+        tracing::info!("the virtual gamepad driver works again");
+    }
+}
+/// Says it on Home, which also writes it into the log, once until it changes.
+fn tell(warnings: &Warnings, state: GamepadDriver, why: Option<&str>) {
+    if let Some((code, message)) = warning(state, why) {
+        warnings.clear(if code == BROKEN { WAITS } else { BROKEN });
+        warnings.set(code, message);
+    }
+}
+
+fn warning(state: GamepadDriver, why: Option<&str>) -> Option<(&'static str, String)> {
+    let message = match state {
+        GamepadDriver::Works | GamepadDriver::Unknown => return None,
+        GamepadDriver::Off => {
+            return Some((
+                WAITS,
+                "Rubylight Virtual Gamepad is switched off in Windows, so controllers don't work in games. Enable it in Device Manager under System devices.".into(),
+            ));
+        }
+        GamepadDriver::NeedsRestart => {
+            return Some((
+                WAITS,
+                "Controllers don't work in games until Windows has restarted: it has to finish setting up the virtual gamepad driver.".into(),
+            ));
+        }
+        GamepadDriver::Missing => match why {
+            Some(why) => format!(
+                "The virtual gamepad driver is missing on this PC, so controllers don't work in games. Setup said: {why}"
+            ),
+            None => "The virtual gamepad driver is missing on this PC, so controllers don't work in games.".into(),
+        },
+        GamepadDriver::Broken(code) => match why {
+            Some(why) => format!(
+                "Windows can't start the virtual gamepad driver (code {code}), so controllers don't work in games. Setup said: {why}"
+            ),
+            None => format!(
+                "Windows can't start the virtual gamepad driver (code {code}), so controllers don't work in games."
+            ),
+        },
+    };
+    Some((BROKEN, message))
+}
+
+/// The driver's state and the last repair, for the console.
+pub fn status(h: &Shared) -> Value {
+    json!({
+        "status": true,
+        "repairing": h.gamepad_driver.repairing.load(Ordering::Acquire),
+        "works": butterpollo_win_io::input::gamepad_driver() == GamepadDriver::Works,
+        "last": *h.gamepad_driver.last.lock().unwrap(),
+    })
+}
+
+/// Has setup set the driver up again, because somebody asked. Returns at once; [`status`] says how
+/// it went.
+pub fn repair(h: &Shared) -> Result<(), String> {
+    if !butterpollo_win_io::service::is_installed_host(&h.directory) {
+        return Err("Only the installed Rubylight can set up its drivers.".into());
+    }
+    let setup = std::env::current_exe()
+        .ok()
+        .and_then(|host| Some(host.parent()?.join("uninstall.exe")))
+        .filter(|setup| setup.is_file())
+        .ok_or("Rubylight's setup is missing in its folder. Run the Rubylight installer again.")?;
+    repair_with(
+        h,
+        move || run_setup(&setup),
+        butterpollo_win_io::input::gamepad_driver,
+    )
+}
+
+fn repair_with(
+    h: &Shared,
+    setup: impl FnOnce() -> Repair + Send + 'static,
+    read: impl Fn() -> GamepadDriver + Send + 'static,
+) -> Result<(), String> {
+    // Setup asks the host once more before it touches the driver.
+    if let Err(busy) = crate::power_action::idle_or_busy(h) {
+        let busy = busy.message();
+        return Err(format!(
+            "{busy} The driver can be set up once nothing runs."
+        ));
+    }
+    let running = Running::start(h, |driver| &driver.repairing)
+        .ok_or("The gamepad driver is already being set up.")?;
+    let h = h.clone();
+    std::thread::spawn(move || {
+        let _running = running;
+        tracing::info!("setting up the virtual gamepad driver again, as asked on the console");
+        let mut done = setup();
+        let state = read();
+        let broken = matches!(state, GamepadDriver::Missing | GamepadDriver::Broken(_));
+        if broken && done.error.is_none() && !done.restart {
+            done.error = Some("Windows still doesn't start the driver.".into());
+        }
+        match &done.error {
+            Some(error) => tracing::warn!(%error, "the virtual gamepad driver was not set up"),
+            None => tracing::info!(
+                restart = done.restart,
+                "the virtual gamepad driver was set up"
+            ),
+        }
+        let why = done.error.clone();
+        *h.gamepad_driver.last.lock().unwrap() = Some(done);
+        // Somebody is waiting for it: no second look first.
+        if state == GamepadDriver::Works {
+            works(&h.warnings);
+        } else {
+            tell(&h.warnings, state, why.as_deref());
+        }
+        h.wake_maintenance();
+        look(&h);
+    });
+    Ok(())
+}
+
+/// `uninstall.exe` is setup itself. It has no window here: the console shows how it went.
+fn run_setup(setup: &Path) -> Repair {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let output = Command::new(setup)
+        // Setup outlives a host that ends meanwhile.
+        .creation_flags(0x0100_0000 | 0x0800_0000)
+        .args([
+            "--repair-drivers",
+            "--driver",
+            "gamepad",
+            "--now",
+            "--quiet",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    match output {
+        Ok(output) => ended(output.status.code(), &output.stdout),
+        Err(error) => failed(format!("Setup could not start ({error}).")),
+    }
+}
+/// How setup starts and ends what it says of a driver that failed (rust/setup/src/install/drivers.rs).
+const SETUP_FAILED: &str = "The virtual gamepad driver could not be set up: ";
+const SETUP_ADVICE: &str = "The Rubylight service tries again within a day";
+/// What setup's exit code and its answer mean.
+fn ended(code: Option<i32>, said: &[u8]) -> Repair {
+    /// ERROR_SUCCESS_REBOOT_REQUIRED
+    const RESTART: i32 = 3010;
+    let said = String::from_utf8_lossy(said);
+    // Only the reason: that the driver failed and how to try again, the console says itself.
+    let said = said.trim();
+    let said = said.strip_prefix(SETUP_FAILED).unwrap_or(said);
+    let said = said.split(SETUP_ADVICE).next().unwrap_or(said).trim();
+    match code {
+        Some(0 | RESTART) => Repair {
+            at: now(),
+            restart: code == Some(RESTART),
+            error: None,
+        },
+        _ if !said.is_empty() => failed(said.to_owned()),
+        code => failed(format!(
+            "Setup ended with exit code {}.",
+            code.unwrap_or(-1)
+        )),
+    }
+}
+fn failed(error: String) -> Repair {
+    Repair {
+        at: now(),
+        restart: false,
+        error: Some(error),
+    }
+}
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests;

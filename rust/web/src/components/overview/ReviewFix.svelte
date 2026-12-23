@@ -31,7 +31,9 @@
         ? `The network adapter will restart. This can briefly interrupt connections to this PC. ${fix.changes.map(hostText).join(' ')}`
         : fix.kind === 'retry'
           ? 'Rubylight checks the graphics driver once no stream runs. If the driver crashes again, Rubylight restarts and leaves this out again.'
-          : `${fix.done} This changes the saved display setting for this PC.`,
+          : fix.kind === 'driver'
+            ? 'Rubylight’s setup sets up the virtual gamepad driver again from this installation. It takes up to a minute, and no stream may run.'
+            : `${fix.done} This changes the saved display setting for this PC.`,
       confirm: wake ? 'Turn on wake' : fix.label,
     });
     if (!ok) return;

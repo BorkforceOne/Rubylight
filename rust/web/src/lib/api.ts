@@ -10,6 +10,7 @@ import type {
   BackupInspection,
   Client,
   Config,
+  GamepadDriverStatus,
   IssuedSession,
   LibraryDiscovery,
   LibraryImportResult,
@@ -625,6 +626,11 @@ export const api = {
     /** Removes a paired device's saved per-device game settings copies (files and registry snapshots). */
     clear: (uuid: string, device: string) =>
       post<Ok>('/api/game-settings/clear', { uuid, device }, ACTION_TIMEOUT_MS),
+  },
+  gamepadDriver: {
+    status: () => get<GamepadDriverStatus>('/api/gamepad-driver'),
+    /** Setup sets the driver up again; `status` says how it went. */
+    repair: () => post<Ok>('/api/gamepad-driver/repair', {}),
   },
   nvidiaComponent: {
     status: () => get<NvidiaComponent>('/api/nvidia-component'),

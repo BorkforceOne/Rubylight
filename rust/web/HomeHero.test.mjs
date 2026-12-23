@@ -175,6 +175,45 @@ test('a settings fix saves exactly its keys on the click, silently', async () =>
   assert.equal(toasts.length, toastCount);
 });
 
+test('the driver fix asks setup once, waits for its result and says only what is left to do', async () => {
+  const gone = { code: 'gamepad_driver_broken', message: 'The virtual gamepad driver is missing.' };
+  const running = { status: true, repairing: true, works: false, last: null };
+  const ended = (last) => ({ status: true, repairing: false, works: !last?.error, last });
+  const fixing = { ...metadata, warnings: [gone], capture_status: { ...metadata.capture_status, displays: [{ name: 'D1' }] } };
+  const [check] = problems(fixing);
+  assert.equal(check.fix.kind, 'driver');
+  const realSetTimeout = globalThis.setTimeout;
+  const run = async (answers) => {
+    const { sent, restore } = serve(answers);
+    const count = toasts.length;
+    globalThis.setTimeout = (cb, ms, ...args) => realSetTimeout(cb, ms === 2000 ? 0 : ms, ...args);
+    try {
+      await applyFix(check);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      restore();
+    }
+    assert.equal(fixes.running, '');
+    return { sent, said: toasts.slice(count).map((toast) => JSON.stringify(toast)).join() };
+  };
+  const repair = ['/api/gamepad-driver/repair', { status: true }, 202];
+  const done = await run([repair, ['/api/gamepad-driver', running], ['/api/gamepad-driver', ended({ at: 1, restart: false, error: null })], ['/api/metadata', { ...fixing, warnings: [] }]]);
+  assert.deepEqual(done.sent.map(([method, url]) => `${method} ${url}`), [
+    'POST /api/gamepad-driver/repair', 'GET /api/gamepad-driver', 'GET /api/gamepad-driver', 'GET /api/metadata',
+  ]);
+  assert.equal(done.said, '', 'the notice is gone: that says it');
+  assert.equal(session.metadata.warnings.length, 0);
+  const failed = await run([repair, ['/api/gamepad-driver', ended({ at: 2, restart: false, error: 'Signature refused.' })], ['/api/metadata', fixing]]);
+  assert.match(failed.said, /could not be set up: Signature refused\./);
+  const restart = await run([repair, ['/api/gamepad-driver', ended({ at: 3, restart: true, error: null })], ['/api/metadata', fixing]]);
+  assert.match(restart.said, /Restart Windows to finish/);
+  // Refused, as while something streams: the host's reason, and nothing is waited for.
+  const refused = await run([['/api/gamepad-driver/repair', { status: false, error: 'Phone is streaming from this PC.' }, 409]]);
+  assert.equal(refused.sent.length, 1);
+  assert.match(refused.said, /was not set up/);
+  assert.match(refused.said, /Phone is streaming from this PC\./);
+});
+
 test('the wake fix applies the listed changes, waits for the host’s result and hands back the new status', async () => {
   const status = (running, last, state = 'needs_setup') => ({
     status: true,

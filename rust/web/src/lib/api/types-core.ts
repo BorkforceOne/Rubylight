@@ -111,6 +111,13 @@ export interface Gpu {
   luid: [number, number];
   pnp_id: string | null;
 }
+/** `GET /api/gamepad-driver`: the virtual gamepad driver, and how its last setup from the console went. */
+export interface GamepadDriverStatus {
+  repairing: boolean;
+  works: boolean;
+  /** Null until somebody asked, and after the host restarted. */
+  last: { at: number; restart: boolean; error: string | null } | null;
+}
 /** `GET /api/nvidia-component`: the NVIDIA components RTX HDR and RTX Video enhancement need. */
 export interface NvidiaComponent {
   /**

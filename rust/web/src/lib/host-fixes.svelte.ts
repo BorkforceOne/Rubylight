@@ -1,6 +1,6 @@
 // The one-click fixes of Home's checks (host-readiness.ts): the hero and the checks list
 // share what runs, so a fix started in one shows busy in the other.
-import { api, ApiError, type PowerStatus } from './api';
+import { api, ApiError, type GamepadDriverStatus, type PowerStatus } from './api';
 import { failed, notify } from './feedback.svelte';
 import { marked } from './format';
 import { warningKey, type Check } from './host-readiness';
@@ -53,6 +53,25 @@ async function wake(changes: string[], previous: number | null): Promise<PowerSt
 }
 
 /**
+ * Has setup set the gamepad driver up again and waits for how it went. The connection may drop
+ * for a moment: the driver's devices come and go.
+ */
+async function driver(): Promise<void> {
+  await api.gamepadDriver.repair();
+  const started = Date.now();
+  let status: GamepadDriverStatus | null = null;
+  while (Date.now() - started < 180_000) {
+    await wait(2000);
+    status = await marked(() => api.gamepadDriver.status()).catch(() => null);
+    if (status && !status.repairing) break;
+  }
+  if (!status || status.repairing) notify('The gamepad driver is still being set up. Check again in a minute.', 'info');
+  else if (!status.last) notify('Rubylight restarted before it reported how the setup went. The checks on Home show it now.', 'info');
+  else if (status.last.error) notify(`The gamepad driver could not be set up: ${status.last.error}`, 'danger');
+  else if (status.last.restart) notify('The gamepad driver is set up. Restart Windows to finish.', 'warn');
+}
+
+/**
  * Runs a check's fix on a click; never on its own. `after` gets the new wake status when
  * the fix changed it, so the page shows it without polling.
  */
@@ -66,7 +85,9 @@ export async function applyFix(check: Check, after?: (power: PowerStatus | null)
       after?.(power);
       return;
     }
-    if (fix.kind === 'retry') {
+    if (fix.kind === 'driver') {
+      await driver();
+    } else if (fix.kind === 'retry') {
       await api.retryWarning(fix.code);
     } else {
       await api.config.patch(fix.values);
@@ -74,7 +95,7 @@ export async function applyFix(check: Check, after?: (power: PowerStatus | null)
     await refreshMetadata().catch(() => {});
     after?.(null);
   } catch (error) {
-    failed('Changing the setting failed', error, 'danger');
+    failed(fix.kind === 'driver' ? 'The gamepad driver was not set up' : 'Changing the setting failed', error, 'danger');
   } finally {
     fixes.running = '';
   }

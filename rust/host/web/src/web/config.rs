@@ -416,6 +416,8 @@ fn hardware_inventory(
     let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
     let mut virtual_display = butterpollo_win_display::display::virtual_display_status();
     let audio = butterpollo_win_io::audio_route::endpoints();
+    // Whoever looks at Home learns of a driver another program removed meanwhile.
+    butterpollo_stream::gamepad_driver::look(shared);
     let gpus = gpu_inventory();
     let displays = display_inventory();
     let config = shared.config.read().unwrap().clone();

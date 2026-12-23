@@ -201,6 +201,7 @@ function Install-Package {
             }
         }
         $device = @(Get-Device)[0]
+        $restartBefore = $script:restart
         if (-not $addRestart -and $device -and $device.Status -ne 'OK' -and $device.Problem -notin 'CM_PROB_DISABLED', 'CM_PROB_DISABLED_SERVICE') {
             & pnputil /restart-device $device.InstanceId | Out-Host
             if ($LASTEXITCODE -eq 3010) { $script:restart = $true }
@@ -214,6 +215,9 @@ function Install-Package {
             Add-Package $inf
             $addRestart = ($LASTEXITCODE -eq 3010)
             $device = @(Get-Device | Sort-Object { $_.Status -eq 'OK' } -Descending)[0]
+            # A program that kept a lost pad open holds the old device, which Windows then wants to
+            # restart for. The new one runs already.
+            if (-not $addRestart -and $device -and $device.Status -eq 'OK') { $script:restart = $restartBefore }
         }
         $device | Format-List InstanceId, Status, Problem | Out-Host
         if (-not $addRestart -and (-not $device -or $device.Status -ne 'OK')) {

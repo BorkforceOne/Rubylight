@@ -1,0 +1,226 @@
+use super::*;
+use crate::state::test_support::Fixture;
+use butterpollo_session::session::Role;
+use std::{sync::mpsc, time::Instant};
+
+fn told(warnings: &Warnings) -> Vec<(String, String)> {
+    (warnings.snapshot().into_iter())
+        .map(|warning| (warning.code, warning.message))
+        .collect()
+}
+/// Follows `states` one look after the other; what Home said after each of them.
+fn followed(states: &[GamepadDriver]) -> Vec<Option<String>> {
+    let warnings = Warnings::default();
+    let mut said = Vec::new();
+    let mut left = states.iter().copied();
+    let mut looks = 0;
+    let code = |warnings: &Warnings| told(warnings).pop().map(|(code, _)| code);
+    follow(
+        &warnings,
+        || {
+            looks += 1;
+            left.next().unwrap()
+        },
+        || None,
+        || {
+            said.push(code(&warnings));
+            said.len() < states.len()
+        },
+    );
+    if looks > said.len() {
+        said.push(code(&warnings));
+    }
+    said
+}
+/// Waits for the repair's thread.
+fn ended_repair(h: &Shared) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    while h.gamepad_driver.repairing.load(Ordering::Acquire) {
+        assert!(Instant::now() < end, "the repair never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    json!(*h.gamepad_driver.last.lock().unwrap())
+}
+fn done(restart: bool) -> Repair {
+    Repair {
+        at: 1,
+        restart,
+        error: None,
+    }
+}
+
+#[test]
+fn a_driver_that_is_gone_is_told_at_the_second_look_and_until_it_works() {
+    use GamepadDriver::{Broken, Missing, NeedsRestart, Off, Unknown, Works};
+    let broken = Some(BROKEN.to_owned());
+    let waits = Some(WAITS.to_owned());
+    // Windows replaces a driver by removing it first: one look says nothing.
+    assert_eq!(followed(&[Missing, Works]), [None, None]);
+    assert_eq!(
+        followed(&[Missing, Missing, Broken(43), Works]),
+        [None, broken.clone(), broken.clone(), None]
+    );
+    // One notice about it, whichever it is.
+    assert_eq!(
+        followed(&[Off, Off, Missing, NeedsRestart]),
+        [None, waits.clone(), broken.clone(), waits]
+    );
+    // Windows' silence is no news, neither at first nor later.
+    assert_eq!(followed(&[Unknown]), [None]);
+    assert_eq!(
+        followed(&[Missing, Missing, Unknown, Works]),
+        [None, broken.clone(), broken, None]
+    );
+}
+
+#[test]
+fn what_is_wrong_is_said_with_setups_own_words() {
+    let (code, message) = warning(GamepadDriver::Broken(31), Some("Signature refused.")).unwrap();
+    assert_eq!(code, BROKEN);
+    assert_eq!(
+        message,
+        "Windows can't start the virtual gamepad driver (code 31), so controllers don't work in games. Setup said: Signature refused."
+    );
+    // Setup can't switch it on, nor restart Windows: no button, and none of its words.
+    for state in [GamepadDriver::Off, GamepadDriver::NeedsRestart] {
+        let (code, message) = warning(state, Some("Signature refused.")).unwrap();
+        assert_eq!(code, WAITS);
+        assert!(!message.contains("Signature"), "{message}");
+    }
+    assert!(warning(GamepadDriver::Works, None).is_none());
+    assert!(warning(GamepadDriver::Unknown, None).is_none());
+}
+
+#[test]
+fn only_a_host_whose_controllers_need_the_driver_looks() {
+    for pad in ["auto", "vhf", "vhf_ds5", "vhf_xbox", "xinput_x360"] {
+        assert!(needed(true, pad), "{pad}");
+        assert!(!needed(false, pad), "{pad}");
+    }
+    for pad in ["vigem_x360", "vigem_ds4", "usbip_ds5", "usbip_switch2"] {
+        assert!(!needed(true, pad), "{pad}");
+    }
+    let directory =
+        std::env::temp_dir().join(format!("rubylight-gamepad-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let record = directory.join("driver-repair.json");
+    assert!(!left_out(&directory));
+    std::fs::write(&record, r#"{"gamepad":{"attempts":1}}"#).unwrap();
+    assert!(!left_out(&directory));
+    std::fs::write(&record, r#"{"gamepad":{"declined":true}}"#).unwrap();
+    assert!(left_out(&directory));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn setups_answer_is_read_from_its_exit_code_and_its_words() {
+    let read = |code, said: &str| {
+        let repair = ended(code, said.as_bytes());
+        (repair.restart, repair.error)
+    };
+    assert_eq!(read(Some(0), ""), (false, None));
+    assert_eq!(read(Some(3010), ""), (true, None));
+    assert_eq!(
+        read(Some(5), "Rubylight is streaming.\r\n"),
+        (false, Some("Rubylight is streaming.".into()))
+    );
+    // As setup puts it for its own window: the console needs only the reason.
+    assert_eq!(
+        read(
+            Some(1),
+            "The virtual gamepad driver could not be set up: pnputil failed The Rubylight service tries again within a day, or run this."
+        ),
+        (false, Some("pnputil failed".into()))
+    );
+    let setup = include_str!("../../../../setup/src/install/drivers.rs");
+    assert!(setup.contains("The {name} driver could not be set up: {reason} {retry}"));
+    assert!(setup.contains(&format!("\"{SETUP_ADVICE}")));
+    assert_eq!(
+        read(Some(1), " "),
+        (false, Some("Setup ended with exit code 1.".into()))
+    );
+    assert_eq!(
+        read(None, ""),
+        (false, Some("Setup ended with exit code -1.".into()))
+    );
+}
+
+#[test]
+fn a_repair_runs_once_at_a_time_and_clears_the_warning() {
+    let f = Fixture::new();
+    let h = &f.host;
+    h.warnings.set(BROKEN, "gone");
+    let (go, wait) = mpsc::channel::<()>();
+    repair_with(
+        h,
+        move || {
+            wait.recv().unwrap();
+            done(false)
+        },
+        || GamepadDriver::Works,
+    )
+    .unwrap();
+    assert_eq!(status(h)["repairing"], true);
+    let second = repair_with(h, || panic!("two at once"), || GamepadDriver::Works);
+    assert_eq!(
+        second,
+        Err("The gamepad driver is already being set up.".into())
+    );
+    go.send(()).unwrap();
+    assert_eq!(ended_repair(h), json!(done(false)));
+    assert!(told(&h.warnings).is_empty());
+}
+
+#[test]
+fn a_repair_that_did_not_help_says_why() {
+    let f = Fixture::new();
+    let h = &f.host;
+    // Setup's own reason stays, for the button and for the warning.
+    repair_with(
+        h,
+        || failed("Signature refused.".into()),
+        || GamepadDriver::Missing,
+    )
+    .unwrap();
+    assert_eq!(ended_repair(h)["error"], "Signature refused.");
+    assert_eq!(why(h).as_deref(), Some("Signature refused."));
+    // Setup is content and the driver still doesn't run: that is no success.
+    repair_with(h, || done(false), || GamepadDriver::Broken(10)).unwrap();
+    assert_eq!(
+        ended_repair(h)["error"],
+        "Windows still doesn't start the driver."
+    );
+    // After a restart it may.
+    repair_with(h, || done(true), || GamepadDriver::Broken(14)).unwrap();
+    assert_eq!(ended_repair(h), json!(done(true)));
+}
+
+#[test]
+fn a_stream_keeps_the_driver_as_it_is() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let _session = f.session(client, Role::Stream);
+    let refused = repair_with(
+        &f.host,
+        || panic!("the driver was touched while something streams"),
+        || GamepadDriver::Missing,
+    )
+    .unwrap_err();
+    assert!(
+        refused.ends_with(" The driver can be set up once nothing runs."),
+        "{refused}"
+    );
+    assert_eq!(status(&f.host)["repairing"], false);
+}
+
+#[test]
+fn only_the_installed_host_sets_up_a_driver_or_speaks_of_it() {
+    let f = Fixture::new();
+    assert_eq!(
+        repair(&f.host),
+        Err("Only the installed Rubylight can set up its drivers.".into())
+    );
+    f.host.warnings.set(BROKEN, "gone");
+    look(&f.host);
+    assert!(told(&f.host.warnings).is_empty());
+}

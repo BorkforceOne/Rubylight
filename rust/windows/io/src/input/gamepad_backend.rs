@@ -17,6 +17,48 @@ use windows::{
 
 pub(super) mod recovery;
 
+/// What Windows says of the virtual gamepad driver, for the host's console and log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GamepadDriver {
+    Works,
+    Missing,
+    /// Switched off in Device Manager or by a policy.
+    Off,
+    NeedsRestart,
+    /// Its device is there and doesn't run: Windows' problem code.
+    Broken(u32),
+    /// Windows can't say, or the driver is just starting.
+    Unknown,
+}
+/// Asks Plug and Play, which changes nothing.
+pub fn gamepad_driver() -> GamepadDriver {
+    if super::gamepads::interface_present(VHF_INTERFACE) {
+        return GamepadDriver::Works;
+    }
+    without_interface(recovery::inspect())
+}
+fn without_interface(device: recovery::DevnodeState) -> GamepadDriver {
+    use recovery::DevnodeState;
+    match device {
+        DevnodeState::Missing => GamepadDriver::Missing,
+        DevnodeState::Disabled(_) => GamepadDriver::Off,
+        DevnodeState::RestartRequired => GamepadDriver::NeedsRestart,
+        DevnodeState::Failed(code) | DevnodeState::OtherProblem(code) => {
+            GamepadDriver::Broken(code)
+        }
+        DevnodeState::Started | DevnodeState::Unknown => GamepadDriver::Unknown,
+    }
+}
+/// Why setup could not install the driver, as its script noted.
+pub fn gamepad_driver_problem() -> Option<String> {
+    crate::steam::registry_string(
+        windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+        "SOFTWARE\\Rubylight\\VirtualGamepad",
+        "Problem",
+    )
+    .filter(|problem| !problem.trim().is_empty())
+}
+
 /// Starts bounded off-thread PnP recovery for a stopped, failed VHF devnode (#138).
 pub(super) fn recover_driver() -> bool {
     recovery::request() == recovery::RecoveryState::InProgress
@@ -63,12 +105,12 @@ pub(super) fn unavailable(error: &anyhow::Error) -> String {
     if administrator::explains(error) {
         return administrator::CONTROLLERS.into();
     }
-    let recorded = crate::steam::registry_string(
-        windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
-        "SOFTWARE\\Rubylight\\VirtualGamepad",
-        "Problem",
-    );
-    unavailable_detail(error, recorded, recovery::inspect(), recovery::state())
+    unavailable_detail(
+        error,
+        gamepad_driver_problem(),
+        recovery::inspect(),
+        recovery::state(),
+    )
 }
 #[cfg(test)]
 fn unavailable_text(error: &anyhow::Error, recorded: Option<String>) -> String {

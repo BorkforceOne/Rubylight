@@ -12,6 +12,7 @@ pub use clients::handle as update_clients;
 pub use clients::pairing_qr;
 mod config;
 mod displays;
+mod gamepad_driver;
 pub(crate) mod dvr;
 mod graphics_check;
 mod guests;
@@ -437,6 +438,9 @@ pub(crate) async fn api(
     }
     if path == "/api/nvidia-component" || path.starts_with("/api/nvidia-component/") {
         return nvidia_component::handle(&h, &method, path).await;
+    }
+    if path == "/api/gamepad-driver" || path == "/api/gamepad-driver/repair" {
+        return gamepad_driver::handle(&h, &method, path).await;
     }
     // The app editor's game settings files: which devices have a saved copy. Console-only.
     if method == Method::GET && path == "/api/game-settings" {

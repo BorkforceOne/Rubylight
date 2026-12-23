@@ -254,6 +254,13 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
             message,
         });
     }
+    // The same driver once: this one says what is wrong now and has the button.
+    if entries
+        .iter()
+        .any(|w| w.code == crate::gamepad_driver::BROKEN)
+    {
+        entries.retain(|w| w.code != crate::updater::GAMEPAD_DRIVER);
+    }
     entries
         .into_iter()
         .filter(|warning| dismissed.get(&warning.code) != Some(&warning.message))
@@ -300,6 +307,9 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
         }
         crate::updater::GAMEPAD_DRIVER => {
             "the virtual gamepad driver is not set up for this version"
+        }
+        crate::gamepad_driver::BROKEN | crate::gamepad_driver::WAITS => {
+            "the virtual gamepad driver doesn't work"
         }
         "video_encoder" => "the video encoder can't start",
         "webrtc_server" => "browser streaming can't start",
@@ -628,6 +638,16 @@ mod tests {
                 PAGE_HOME
             ))
         );
+        // One notice about one driver: what is wrong now goes before what an update left.
+        warnings.set(crate::gamepad_driver::BROKEN, "Windows can't start it.");
+        assert_eq!(
+            now(),
+            Some((
+                "Needs a look: the virtual gamepad driver doesn't work".into(),
+                PAGE_HOME
+            ))
+        );
+        warnings.clear(crate::gamepad_driver::BROKEN);
         warnings.clear(crate::updater::GAMEPAD_DRIVER);
         warnings.set("microphone", "It is in use.");
         assert_eq!(now(), Some(("Something needs a look".into(), PAGE_HOME)));

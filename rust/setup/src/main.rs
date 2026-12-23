@@ -9,7 +9,7 @@
 //!                       [--wake-on-lan | --no-wake-on-lan] [--no-start] [--end-streams]
 //!                       [--side-by-side | --replace-host] [--installed-by winget|chocolatey]
 //! rubylight-setup.exe --uninstall [--quiet] [--factory-reset] [--remove-drivers]
-//! rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now]
+//! rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now [--quiet]]
 //!                       (the service runs it without --now)
 //! rubylight-setup.exe --repair [--quiet]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -70,6 +70,7 @@ mod wmi;
 
 use install::Activity;
 use std::{
+    io::Write,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -110,7 +111,8 @@ struct Arguments {
     drivers: Vec<install::Driver>,
     /// With --repair-drivers: a person asks. The repair shows its progress and
     /// result and ignores the once-a-day limit and the --no-display-driver
-    /// choice, which bind the service's plain `--repair-drivers`.
+    /// choice, which bind the service's plain `--repair-drivers`. With --quiet
+    /// it has no window: the host's console asked and shows how it went.
     now: bool,
     /// Repair the installation once: the service, both drivers, the firewall
     /// rule and the Start menu shortcut (crate::repair).
@@ -211,9 +213,9 @@ fn parse_arguments(mut args: impl Iterator<Item = String>) -> Result<Arguments, 
 }
 const USAGE: &str = "rubylight-setup.exe [--quiet] [--install-dir <folder>] [--no-gamepad-driver] [--no-display-driver] [--usbip-driver | --no-usbip-driver] [--wake-on-lan | --no-wake-on-lan] [--no-start] [--end-streams] [--side-by-side | --replace-host] [--installed-by winget|chocolatey]\n\
 rubylight-setup.exe --uninstall [--quiet] [--factory-reset] [--remove-drivers]\n\
-rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now]\n\
+rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now [--quiet]]\n\
 rubylight-setup.exe --repair [--quiet]\n\n\
---repair-drivers sets the virtual display and gamepad drivers up again from this installation, or only those --driver names. The Rubylight service runs it by itself for a driver that went missing, at most once a day per driver and version, never during a stream and never for a driver left out with --no-display-driver or --no-gamepad-driver. --now is for a person: it shows progress and the result and ignores those limits, though it still refuses while a stream runs.\n\n\
+--repair-drivers sets the virtual display and gamepad drivers up again from this installation, or only those --driver names. The Rubylight service runs it by itself for a driver that went missing, at most once a day per driver and version, never during a stream and never for a driver left out with --no-display-driver or --no-gamepad-driver. --now is for a person: it shows progress and the result (with --quiet only its log and exit code do) and ignores those limits, though it still refuses while a stream runs.\n\n\
 --repair repairs the installed Rubylight once: it starts the service again when it is stopped or does not answer (or puts the service back when only the Apps entry and package remain), sets both drivers up again (without the daily limit, but never one left out at install) and puts back the Windows Firewall rule, the Start menu shortcut, the console certificate trust and the Apps entry.\n\n\
 A quiet setup refuses to install while Rubylight is streaming or a game or Work is still open; --end-streams ends that instead, and the client can reconnect once setup has finished.\n\n\
 --usbip-driver installs the bundled Steam Deck and DualSense USB audio and haptics driver. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
@@ -423,19 +425,20 @@ fn main() {
     }
     let code = if args.repair_drivers {
         // The service runs it unattended and quiet; a person sees progress
-        // and the result.
+        // and the result, here or in the host's console.
         let by_hand = args.now;
+        let quiet = args.quiet || !by_hand;
         let run = if by_hand {
             install::RepairRun::ByHand
         } else {
             install::RepairRun::Service
         };
         let drivers = args.drivers.clone();
-        match ui::progress(TITLE, "Repairing the drivers", !by_hand, move |progress| {
+        match ui::progress(TITLE, "Repairing the drivers", quiet, move |progress| {
             install::repair_drivers(&progress, run, &drivers)
         }) {
             Ok(repair) => {
-                if by_hand {
+                if !quiet {
                     let text = repair.text();
                     let skipped = !repair.skipped.is_empty() || !repair.turned_off.is_empty();
                     let heading = if repair.repaired.is_empty() && skipped {
@@ -447,7 +450,7 @@ fn main() {
                 }
                 if repair.restart { 3010 } else { 0 }
             }
-            Err(error) => failed(!by_hand, "The drivers could not be repaired", &error),
+            Err(error) => failed(quiet, "The drivers could not be repaired", &error),
         }
     } else if args.update {
         match args.install_dir.as_ref() {
@@ -917,7 +920,10 @@ fn refused(args: &Arguments, heading: &str, error: &anyhow::Error) -> i32 {
 }
 fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     log::line(format!("error: {error:#}"));
-    if !quiet {
+    if quiet {
+        // For whoever started setup and reads its answer, as the host does. Nobody may.
+        let _ = writeln!(std::io::stdout(), "{error:#}");
+    } else {
         show_problem(heading, &format!("{error:#}"));
     }
     1
@@ -1132,7 +1138,27 @@ mod tests {
             assert!(parse(wrong).is_err(), "{wrong:?}");
         }
         assert!(parse(&[]).unwrap().drivers.is_empty());
-        assert!(USAGE.contains("--repair-drivers [--driver display|gamepad]... [--now]"));
+        // As the host's console asks for it (rust/host/stream/src/gamepad_driver.rs).
+        let asked = [
+            "--repair-drivers",
+            "--driver",
+            "gamepad",
+            "--now",
+            "--quiet",
+        ];
+        let asked = parse(&asked).unwrap();
+        assert!(asked.now && asked.quiet && asked.drivers == [Gamepad]);
+        // No window then: what went wrong goes to the host, which reads it.
+        let failed = include_str!("main.rs")
+            .split("\nfn failed(")
+            .nth(1)
+            .unwrap();
+        let answer = failed
+            .find("writeln!(std::io::stdout(), \"{error:#}\")")
+            .unwrap();
+        assert!(failed.find("if quiet {").unwrap() < answer);
+        assert!(answer < failed.find("show_problem(").unwrap());
+        assert!(USAGE.contains("--repair-drivers [--driver display|gamepad]... [--now [--quiet]]"));
     }
     #[test]
     fn repair_runs_on_its_own() {

@@ -709,6 +709,17 @@ fn vdisplay_and_vgamepad_driver_contracts_stay_enforced() {
             .contains("Remove-ItemProperty $state Problem -ErrorAction SilentlyContinue")
     );
 
+    // A lost pad's program keeps the old device open: that asks for a restart, which the new
+    // device doesn't need once it runs.
+    let vgamepad_script = include_str!("../../../../drivers/rubylight-vgamepad/install-local.ps1");
+    let before = "$restartBefore = $script:restart";
+    let restarts = (vgamepad_script.split(before).nth(1)).expect("the state before the restart");
+    let created = restarts.find("--create-device-node").unwrap();
+    let taken_back = restarts
+        .find("if (-not $addRestart -and $device -and $device.Status -eq 'OK') { $script:restart = $restartBefore }")
+        .expect("no restart for a device that runs");
+    assert!(restarts.find("/restart-device").unwrap() < created && created < taken_back);
+
     let callbacks = include_str!("../../../../drivers/rubylight-vdisplay/driver/src/callbacks.rs");
     let target_modes = callbacks
         .split("unsafe fn fill_target_modes")

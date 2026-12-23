@@ -136,6 +136,22 @@ test('a crash of an earlier run is named, leads to its report and can be dismiss
   for (const field of ['place?.module', 'place.offset', 'place.module_version', 'place?.code']) assert.ok(panel.includes(`crash.${field}`), field);
 });
 
+test('a gamepad driver that is gone is set up again by a click, one that waits for Windows is not', () => {
+  const gone = { code: 'gamepad_driver_broken', message: "The virtual gamepad driver is missing on this PC, so controllers don't work in games." };
+  const [found] = problems({ ...ready, warnings: [gone] });
+  assert.equal(found.headline, 'Controllers don’t work in games');
+  assert.deepEqual(found.fix, { kind: 'driver', label: 'Set up again' });
+  // Who plays with mouse and keyboard may hide it.
+  assert.equal(found.warning, 'gamepad_driver_broken');
+  const shown = html({ ...ready, warnings: [gone] });
+  assert.match(shown, /is missing on this PC/);
+  assert.match(shown, /Set up again/);
+  assert.match(shown, />Dismiss</);
+  const [waits] = problems({ ...ready, warnings: [{ code: 'gamepad_driver_waits', message: 'Windows has to restart.' }] });
+  assert.equal(waits.headline, 'Controllers don’t work in games');
+  assert.equal(waits.fix, undefined);
+});
+
 test('a driver that stayed behind after an update has its own title, and Updates claims no plain success', async () => {
   const { hostWarnings } = await server.ssrLoadModule('/src/lib/host-readiness.ts');
   const warnings = ['display_driver_not_updated', 'gamepad_driver_not_updated'].map((code) => ({ code, message: 'Run setup again.' }));

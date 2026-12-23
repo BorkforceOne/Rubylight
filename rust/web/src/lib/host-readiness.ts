@@ -9,7 +9,9 @@ export type Fix =
   /** Saves settings that apply at once. */
   | { kind: 'settings'; label: string; values: Record<string, string | boolean>; done: string }
   /** Uses again what a warning says is left out since the graphics driver crashed. */
-  | { kind: 'retry'; label: string; code: string };
+  | { kind: 'retry'; label: string; code: string }
+  /** Has setup set the virtual gamepad driver up again. */
+  | { kind: 'driver'; label: string };
 
 export interface Check {
   /** Stable: the key of its row and of its fix while that runs. */
@@ -239,6 +241,8 @@ const WARNING_TITLES: Record<string, string> = {
   update_failed: 'The automatic update failed',
   display_driver_not_updated: 'The virtual display driver is not set up for this version',
   gamepad_driver_not_updated: 'The virtual gamepad driver is not set up for this version',
+  gamepad_driver_broken: 'Controllers don’t work in games',
+  gamepad_driver_waits: 'Controllers don’t work in games',
   service_restart_limit: 'Rubylight had stopped',
   host_crashed: 'Rubylight had crashed',
   guest_port: 'Guest links don’t work',
@@ -289,6 +293,7 @@ export function problems(metadata: Metadata, power?: PowerStatus | null, dismiss
       ...(warning.code.startsWith('encoder_crash_')
         ? { fix: { kind: 'retry', label: 'Try again', code: warning.code } satisfies Fix }
         : { warning: warning.code }),
+      ...(warning.code === 'gamepad_driver_broken' ? { fix: { kind: 'driver', label: 'Set up again' } satisfies Fix } : {}),
       ...WARNING_LINKS[warning.code],
     }));
   // Array sort is stable: equal ranks keep the checks' order.

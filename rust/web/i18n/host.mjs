@@ -19,7 +19,7 @@ const PLACES = [
   'core/session/src/multiclient.rs', 'core/session/src/session/link.rs', 'core/session/src/session/pacing.rs',
   'core/session/src/native/doctor.rs', 'core/media-policy/src/nvidia_enhance.rs',
   'host/stream/src/host_warnings.rs', 'host/stream/src/internet_play.rs', 'host/stream/src/internet_play', 'host/stream/src/steamgriddb/choices.rs',
-  'host/stream/src/invites.rs', 'host/stream/src/session_actions.rs', 'host/stream/src/nvidia_component.rs',
+  'host/stream/src/invites.rs', 'host/stream/src/session_actions.rs', 'host/stream/src/nvidia_component.rs', 'host/stream/src/gamepad_driver.rs',
   'host/stream/src/radeon_session.rs', 'host/stream/src/settings_backup.rs', 'host/stream/src/wake_relay.rs',
   'host/stream/src/webhooks.rs', 'host/stream/src/dvr_store.rs', 'host/stream/src/dvr_store', 'host/stream/src/quick_suspend.rs',
   'host/stream/src/workstation',
@@ -63,8 +63,8 @@ const PARTS = new RegExp(`^(${[
 const SKIP = /nucleus\/fake\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */
 const NAMES = /library\/battlenet\.rs$/;
-/** Written into the co-op helper's own files or searched in its answers, or into the graphics card check's report, which is English for whoever reads it. */
-const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*|You stopped it\.|It made way for a stream\..*|Rubylight was checking this PC's encoders\..*|Mandatory ASLR|Player \{value\}'s game instance)$/;
+/** Written into the co-op helper's own files or searched in its answers, or into the graphics card check's report, which is English for whoever reads it, or cut out of setup's answer. */
+const NOT_SHOWN = /^(Use XInput Index|ProtoInput failed to \w+ inject|Written by Rubylight for streaming.*|\{MARKER\} .*|You stopped it\.|It made way for a stream\..*|Rubylight was checking this PC's encoders\..*|Mandatory ASLR|The virtual gamepad driver could not be set up:|The Rubylight service tries again within a day|Player \{value\}'s game instance)$/;
 /** Answers no page shows: to a request none of them makes, to an API token, and the refusals of a start that only Nightjar and Moonlight get. */
 const FOR_CLIENTS = new RegExp(`^(${[
   /CSRF token required|(POST|GET) required|Use GET or POST\.|Messages must be text|Unknown assistant action\./,

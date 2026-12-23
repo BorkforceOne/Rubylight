@@ -973,6 +973,7 @@ impl Host {
             webhooks: crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?,
             nucleus: crate::nucleus::Registry::on_pc(),
             nvidia_component: Default::default(),
+            gamepad_driver: Default::default(),
             device_guests,
         });
         Self::register_legacy_cleanup_retry(&host);

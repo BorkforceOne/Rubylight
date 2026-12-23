@@ -725,6 +725,7 @@ async fn run_logged(
             if installed {
                 butterpollo_win_io::input::limit_gamepad();
             }
+            butterpollo_stream::gamepad_driver::look(&h);
             butterpollo_stream::usb_doctor::check_driver(&h);
         });
     }
