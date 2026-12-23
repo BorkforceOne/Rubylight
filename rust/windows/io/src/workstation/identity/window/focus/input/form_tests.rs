@@ -162,10 +162,10 @@ impl Form {
     }
 
     /// It reads nothing for a moment, from now on.
-    fn keep_busy(&self) {
+    fn keep_busy(&self, milliseconds: usize) {
         let form = Some(hwnd_of(self.dialog));
         // SAFETY: a message without pointers to this test's own window.
-        unsafe { PostMessageW(form, BUSY, WPARAM(50), LPARAM(0)) }.unwrap();
+        unsafe { PostMessageW(form, BUSY, WPARAM(milliseconds), LPARAM(0)) }.unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
 
@@ -426,7 +426,7 @@ fn what_comes_right_behind_a_tab_or_a_click_goes_where_they_lead() {
             assert!(work.send_at_once(Event::Key { code, down }));
         }
     };
-    form.keep_busy();
+    form.keep_busy(50);
     press(&mut work, TAB);
     press(&mut work, B);
     assert_eq!(form.texts(), ["", "b"]);
@@ -434,7 +434,7 @@ fn what_comes_right_behind_a_tab_or_a_click_goes_where_they_lead() {
     // One click right behind another: the first field has the mouse until it reads the release.
     let [first, second] = [form.first, form.second].map(|field| work.middle(field));
     assert!(work.button(first, true));
-    form.keep_busy();
+    form.keep_busy(50);
     for ((x, y), down) in [(first, false), (second, true), (second, false)] {
         let button = 1;
         assert!(work.send_at_once(Event::Button { x, y, button, down }));
@@ -453,4 +453,20 @@ fn a_button_comes_up_when_the_control_it_was_pressed_on_is_gone() {
     assert!(work.button(at, false));
     work.chord(&[A]);
     assert_eq!(form.texts()[1], "a");
+}
+
+#[test]
+fn quick_clicks_into_a_window_without_controls_never_wait() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    // Right of the button, where the form itself gets the mouse.
+    let (x, y) = (280, 120);
+    form.keep_busy(90);
+    let began = Instant::now();
+    for down in [true, false, true, false] {
+        let button = 1;
+        assert!(work.send_at_once(Event::Button { x, y, button, down }));
+    }
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(45), "{took:?}");
 }

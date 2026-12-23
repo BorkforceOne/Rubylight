@@ -584,6 +584,11 @@ impl WindowInput {
             }
         }
     }
+    /// Whether this is a control and not the window itself. A program that draws everything
+    /// itself, as games do, has no other control to move to, so nothing waits for it.
+    fn is_within(&self, target: &ObservedWindow) -> bool {
+        target.handle != self.window.handle()
+    }
     fn is_held(&self, control: Control) -> bool {
         self.held.iter().any(|held| held.control == control)
     }
@@ -842,8 +847,9 @@ impl WindowInput {
                     self.shared.mute(control);
                     return Ok(());
                 }
+                let within = self.is_within(&target);
                 self.apply(control, down, target, pressed, up)?;
-                if down && (matches!(code, TAB | ENTER | KEYPAD_ENTER) || now.alt()) {
+                if within && down && (matches!(code, TAB | ENTER | KEYPAD_ENTER) || now.alt()) {
                     self.shared.may_move();
                 }
                 Ok(())
@@ -868,6 +874,7 @@ impl WindowInput {
                 }
                 let (target, point, _) = self.point(x, y, (!down).then_some(code))?;
                 let held = self.held_mask();
+                let within = self.is_within(&target);
                 self.apply(
                     control,
                     down,
@@ -875,7 +882,9 @@ impl WindowInput {
                     button(code, true, point, held | mask(code))?,
                     button(code, false, point, held & !mask(code))?,
                 )?;
-                self.shared.may_move();
+                if within {
+                    self.shared.may_move();
+                }
                 Ok(())
             }
             Event::Wheel { x, y, dx, dy } => {
