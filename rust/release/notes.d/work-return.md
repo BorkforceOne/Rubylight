@@ -1,2 +1,2 @@
 # Workstation
-- **Come back to Work even if no window can be shown.** If you left Work and its only program was minimized or had no window, for example, Work was blocked when you came back and somebody had to end it at the PC. Now you get in, and the window appears as soon as it's there.
+- **Come back to Work while its program is minimized.** If you left Work and no window could be shown when you came back, you stayed locked out until somebody ended Work at the PC. Now you get in, and a window appears as soon as there is one to show.

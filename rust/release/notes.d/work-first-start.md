@@ -1,2 +1,2 @@
 # Workstation
-- **Work starts at the first try.** If the first program's window changed in the moment Rubylight looked at it, Work refused to start and had to be started again. Rubylight now looks again for up to five seconds.
+- **Work starts at the first try.** If a program changed its window while it opened, Work could refuse to start, and only another try worked. Rubylight now keeps looking for up to five seconds.
