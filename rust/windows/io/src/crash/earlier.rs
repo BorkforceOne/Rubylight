@@ -39,10 +39,12 @@ fn log_new(crashes: &Path) {
     if dumps.is_empty() {
         return;
     }
-    // Before a dump is read: whatever that does to this host, the next start does not repeat it. A
-    // new file each time: nothing else that has the note's name is written to.
-    let _ = std::fs::remove_file(&note);
-    let noted = File::create_new(&note).and_then(|mut file| file.write_all(present.as_bytes()));
+    // Before a dump is read: whatever that does to this host, the next start does not repeat it.
+    // Removed, not written over: a link of that name must not lead the host to another file.
+    let noted = match std::fs::remove_file(&note) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => File::create_new(&note).and_then(|mut file| file.write_all(present.as_bytes())),
+    };
     if let Err(error) = noted {
         tracing::debug!(%error, "the next start logs the earlier crashes again");
     }
