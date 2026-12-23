@@ -98,8 +98,21 @@ struct SoftwareDevice {
 // SAFETY: the handle names a device, not a thread's state, and only its owner closes it.
 unsafe impl Send for SoftwareDevice {}
 
+/// What Windows is told about a pad's device. An ordinary pad is one somebody plugged in. A pad
+/// for one session alone (`private`) belongs to a game that nobody at the PC sees, so it isn't
+/// announced there as something to plug in and pull out.
+fn capabilities(private: bool) -> u32 {
+    let own = SWDeviceCapabilitiesSilentInstall.0 | SWDeviceCapabilitiesDriverRequired.0;
+    let pulled_out = if private {
+        0
+    } else {
+        SWDeviceCapabilitiesRemovable.0
+    };
+    (own | pulled_out) as u32
+}
+
 impl SoftwareDevice {
-    fn create(name: &str, player: u8) -> Result<Self> {
+    fn create(name: &str, player: u8, private: bool) -> Result<Self> {
         let name = wide(name);
         // A list of strings ends with an empty one.
         let hardware_ids = wide(&format!("{HARDWARE_ID}\0"));
@@ -109,9 +122,7 @@ impl SoftwareDevice {
             pszInstanceId: PCWSTR(name.as_ptr()),
             pszzHardwareIds: PCWSTR(hardware_ids.as_ptr()),
             pContainerId: &container,
-            CapabilityFlags: (SWDeviceCapabilitiesRemovable.0
-                | SWDeviceCapabilitiesSilentInstall.0
-                | SWDeviceCapabilitiesDriverRequired.0) as u32,
+            CapabilityFlags: capabilities(private),
             pszDeviceDescription: w!("Rubylight Xbox 360 Controller"),
             ..Default::default()
         };
@@ -287,10 +298,11 @@ fn problem(instance: &[u16]) -> Option<u32> {
 fn start(
     name: &str,
     player: u8,
+    private: bool,
     until: Instant,
     cancelled: &AtomicBool,
 ) -> Result<(OwnedHandle, SoftwareDevice)> {
-    let device = SoftwareDevice::create(name, player)?;
+    let device = SoftwareDevice::create(name, player, private)?;
     let instance = wide(&device.instance(until, cancelled)?);
     let Some(path) = wait_unless(cancelled, until, || host_interface(&instance)) else {
         match problem(&instance) {
@@ -393,7 +405,8 @@ impl DriverPad {
         let until = Instant::now() + START_TIMEOUT;
         let mut name = 0;
         let (handle, device) = loop {
-            match start(&device_name(player, name), player, until, cancelled) {
+            let name_now = device_name(player, name);
+            match start(&name_now, player, session.is_some(), until, cancelled) {
                 Ok(started) => break started,
                 Err(error) => {
                     name += 1;

@@ -487,6 +487,21 @@ fn devices_of_different_pads_never_share_a_name() {
 }
 
 #[test]
+fn only_an_ordinary_pad_is_announced_as_something_to_pull_out() {
+    let has = |private, flag: i32| capabilities(private) & flag as u32 != 0;
+    assert!(has(false, SWDeviceCapabilitiesRemovable.0));
+    assert!(
+        !has(true, SWDeviceCapabilitiesRemovable.0),
+        "nobody at the PC plugged in a background game's pad"
+    );
+    for private in [false, true] {
+        // Windows installs our driver without asking, and starts no pad without it.
+        assert!(has(private, SWDeviceCapabilitiesSilentInstall.0));
+        assert!(has(private, SWDeviceCapabilitiesDriverRequired.0));
+    }
+}
+
+#[test]
 fn waiting_ends_with_the_answer_or_with_the_time() {
     let mut asked = 0;
     let until = Instant::now() + Duration::from_secs(5);
