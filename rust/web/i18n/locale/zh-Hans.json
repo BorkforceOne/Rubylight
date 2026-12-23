@@ -5261,7 +5261,7 @@
 "Unsaved change": "未保存的更改",
 "Unsaved changes": "未保存的更改",
 "Unsaved game progress may be lost when the last device disconnects.": "最后一台设备断开时，未保存的游戏进度可能会丢失。",
-"Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it.": "不支持的显示器会忽略它。在 HEVC 和 AV1 串流中发送；HEVC 串流还带有 HDR Vivid（CUVA 005.1）元数据。Moonlight 会在解码前从 HEVC 中丢弃它们；Nightjar 会保留。Packed 4:4:4 串流会为请求 HDR10+ 的设备提供该数据。",
+"Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it.": "不支持的显示器会忽略它。在 HEVC 和 AV1 串流中发送；HEVC 串流还带有 HDR Vivid（CUVA 005.1）元数据。Moonlight 会在解码前从 HEVC 中丢弃它们；Nightjar 会保留。打包的 4:4:4 串流会为请求 HDR10+ 的设备提供该数据。",
 "Unsupported drivers can refuse the stream. Pre-analysis can improve bitrate allocation but adds delay on 8-bit SDR streams.": "不支持的驱动程序可能会拒绝串流。预分析可以改善码率分配，但会增加 8 位 SDR 串流的延迟。",
 "Unsupported modes can prevent a stream from starting. Leave this on Latency-constrained VBR for low delay.": "不支持的模式可能导致串流无法启动。如需低延迟，请保持“延迟受限 VBR”。",
 "Unsupported upscaling value '{upscaling}'.": "不支持的画面放大值“{upscaling}”。",
