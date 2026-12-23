@@ -101,7 +101,7 @@ WATCHED = (
     # Compiled into setup or the service by #[path].
     'rust/core/src/update_recovery.rs', 'rust/core/src/state/file.rs',
     'rust/core/session/src/acl.rs', 'rust/core/session/src/host_service.rs',
-    'rust/core/session/src/installed_by.rs', 'rust/core/session/src/version.rs',
+    'rust/core/session/src/installed_by.rs', 'rust/core/session/src/private_files.rs', 'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs', 'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/windows/io/src/net_adapter.rs', 'rust/windows/io/src/wmi.rs',
     'rust/build.ps1', 'rust/release/package.ps1',

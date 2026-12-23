@@ -9,7 +9,8 @@ fn the_start_hook_runs_first_on_both_server_threads() {
         STARTED.lock().unwrap().push(name);
         Box::new(())
     }
-    let export = Export::listen_started(SteamDeck::new("TEST"), REPORT_PERIOD, record).unwrap();
+    let export =
+        Export::listen_started(SteamDeck::new("TEST"), REPORT_PERIOD, record, |_, _| true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while STARTED.lock().unwrap().len() < 2 {
         assert!(
@@ -22,6 +23,28 @@ fn the_start_hook_runs_first_on_both_server_threads() {
     let mut started = STARTED.lock().unwrap().clone();
     started.sort();
     assert_eq!(started, ["usbip-accept", "usbip-reports"]);
+}
+
+#[test]
+fn only_the_drivers_connection_is_served() {
+    static IS_DRIVER: AtomicBool = AtomicBool::new(false);
+    let export = Export::listen_started(
+        SteamDeck::new("TEST"),
+        REPORT_PERIOD,
+        || Box::new(()),
+        |peer, server| peer != server && IS_DRIVER.load(Ordering::SeqCst),
+    )
+    .unwrap();
+    // Another connection is closed without an answer.
+    let mut other = TcpStream::connect((Ipv4Addr::LOCALHOST, export.port())).unwrap();
+    other
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    assert_eq!(other.read(&mut [0; 8]).unwrap(), 0);
+    assert!(!export.imported());
+    // It doesn't keep the driver from attaching the device.
+    IS_DRIVER.store(true, Ordering::SeqCst);
+    let _driver = import(export.port());
 }
 
 #[test]

@@ -112,6 +112,7 @@ pub fn run(
             system::stop_service(service)
         },
         || {
+            install::share_settings(&profile);
             // A disabled service was never running; the files are restored.
             if system::start_service_unless_disabled(service)? {
                 install::wait_ready(install::probe(&profile), None)?;

@@ -37,7 +37,8 @@ pub enum Step {
     StartService,
     /// Stop the service whose host does not answer, then start it again.
     RestartService,
-    /// Set the drivers up again ([`install::repair_drivers_in`]).
+    /// Set the drivers up again ([`install::repair_drivers_in`]). The USB driver isn't installed
+    /// again, only limited.
     Drivers,
     /// The firewall rule and the Start menu shortcut
     /// ([`install::refresh_entries`]).

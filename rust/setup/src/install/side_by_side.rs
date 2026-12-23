@@ -1,6 +1,6 @@
 //! Side-by-side port allocation, profile creation and host health probing.
 use super::profile::profile_empty;
-use crate::{detect, host_service, log::line};
+use crate::{detect, host_service, log::line, private_files::PREVIOUS};
 use anyhow::{Context, Result, bail};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -432,7 +432,7 @@ pub(super) fn move_profile_aside(profile: &Path) -> Result<PathBuf> {
         .map_or(0, |d| d.as_secs());
     let name = profile.file_name().context("profile has no name")?;
     let aside = (0..100)
-        .map(|n| profile.with_file_name(format!("{}.previous-{seconds}-{n}", name.display())))
+        .map(|n| profile.with_file_name(format!("{}{PREVIOUS}{seconds}-{n}", name.display())))
         .find(|aside| std::fs::symlink_metadata(aside).is_err())
         .context("no free name to move the earlier settings to")?;
     std::fs::rename(profile, &aside)

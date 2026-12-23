@@ -11,12 +11,18 @@ use std::{
 };
 
 mod client;
+mod private;
 mod profile;
 
 pub use client::Client;
+pub(crate) use private::create_for;
 pub use profile::{App, Credentials, PrepCommand, ProfileFiles};
 
-// Shared with the Windows service, which compiles the file itself.
+// Shared with the Windows service, which compiles the file itself and writes with it.
+#[allow(
+    dead_code,
+    reason = "shared module via #[path]; the host uses a subset"
+)]
 #[path = "../../src/state/file.rs"]
 mod file;
 pub use file::{json_bytes, load_json};
@@ -30,7 +36,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
             path.file_name().unwrap().to_string_lossy(),
             uuid::Uuid::new_v4()
         ));
-        file::write_through(&tmp, path, bytes)
+        write_through(&tmp, path, bytes)
     };
     #[cfg(windows)]
     for wait in [10, 20, 40, 80] {
@@ -55,6 +61,33 @@ fn in_use(error: &anyhow::Error, path: &Path) -> bool {
             Some(5) => path.is_file(),
             _ => false,
         })
+}
+/// Write `bytes` to `tmp`, a new file beside `path`, flush it to disk and put it in `path`'s place;
+/// `tmp` is removed when that fails.
+fn write_through(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let result = (|| -> Result<()> {
+        let mut file = create_for(tmp, path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        publish(tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+/// Move the finished file `tmp` over `path`, through to disk.
+pub(crate) fn publish(tmp: &Path, path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    crate::update_files::publish(tmp, path)?;
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(tmp, path)?;
+        std::fs::File::open(path.parent().context("state path has no parent")?)?.sync_all()?;
+    }
+    Ok(())
 }
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_write(path, &serde_json::to_vec_pretty(value)?)
@@ -229,7 +262,10 @@ fn quarantine_corrupt_file(
     mut move_file: impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<()> {
     if move_file(path, backup).is_err() {
-        std::fs::copy(path, backup).with_context(|| {
+        let copied = std::fs::read(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| atomic_write(backup, &bytes));
+        copied.with_context(|| {
             format!(
                 "paired state {} is corrupt and could not be kept as {}",
                 path.display(),

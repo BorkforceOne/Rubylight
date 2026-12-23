@@ -1,9 +1,16 @@
 //! Installation targeting, profile trust repair, migration checks and console CA trust.
 use super::{
     moved_aside,
+    named_files::named_files,
     staging::{own_entries, secure_install},
 };
-use crate::{detect, host_service, log::line, payload, system};
+use crate::{
+    detect, host_service,
+    log::line,
+    payload,
+    private_files::{PORT_FILE, Private},
+    system,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::json;
 use std::{
@@ -359,6 +366,55 @@ pub(super) fn begin_import(profile: &Path, source: &Path) -> Result<()> {
     written.with_context(|| format!("recording the settings import in {}", path.display()))?;
     Ok(())
 }
+/// Runs `import`, which puts a profile together beside its place and then moves
+/// it there. The folder both are in is for administrators until what is
+/// private in the profile has rights of its own.
+pub(super) fn import_privately(profile: &Path, import: impl FnOnce() -> Result<()>) -> Result<()> {
+    import_privately_with(
+        profile,
+        |path, users_read| {
+            let path = real_place(path, path.is_file())?;
+            system::restrict_except(&path, users_read, &[nucleus_user_root(&path)])
+        },
+        secure_profile,
+        import,
+    )
+}
+pub(super) fn import_privately_with(
+    profile: &Path,
+    mut restrict: impl FnMut(&Path, bool) -> Result<()>,
+    secure: impl FnOnce(&Path) -> Result<()>,
+    import: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let root = profile.parent().context("profile has no parent")?;
+    if let Err(error) = restrict(root, false) {
+        line(format!(
+            "warning: the settings are imported with the folder's earlier permissions: {error:#}"
+        ));
+    }
+    let imported = import();
+    let opened = if imported.is_ok() {
+        // Before the folder is opened again.
+        let private = private_in(profile);
+        for path in private.folders.iter().chain(&private.files) {
+            if path.exists()
+                && let Err(error) = restrict(path, false)
+            {
+                line(format!("warning: importing the settings: {error:#}"));
+            }
+        }
+        secure(profile)
+    } else {
+        restrict(root, true)
+    };
+    // Setup secures the profile again later.
+    if let Err(error) = opened {
+        line(format!(
+            "warning: the permissions of the imported settings are not complete yet: {error:#}"
+        ));
+    }
+    imported
+}
 /// Forget an import once it has committed or been undone.
 pub(super) fn clear_import_marker(profile: &Path) {
     match std::fs::remove_file(import_marker_path(profile)) {
@@ -561,25 +617,28 @@ pub(super) fn import_error(output: &str) -> Option<String> {
     Some(error["Error: ".len()..].trim().to_owned())
 }
 /// SYSTEM and Administrators control the service profile, users may read
-/// it (the launcher reads the port); credentials are not readable by users.
-/// The users' Nucleus copies keep the permissions the host gave them, which
-/// let each user write in their own.
+/// it (the launcher takes the port from it); its settings, keys, backups,
+/// state and crash dumps ([`Private`]) are not readable by users, nor are
+/// older profiles moved aside. The users' Nucleus copies keep the
+/// permissions the host gave them, which let each user write in their own.
 pub(super) fn secure_profile(profile: &Path) -> Result<()> {
     let root = profile.parent().context("profile has no parent")?;
-    let kept = |folder: &Path| -> Vec<PathBuf> {
+    let private = private_in(profile);
+    let [root_kept, profile_kept] = opaque_in(profile, root, &private);
+    let kept = |folder: &Path| -> &[PathBuf] {
         if folder == root {
-            vec![nucleus_user_root(root), profile.to_path_buf()]
+            &root_kept
         } else if folder == profile {
-            vec![profile.join("credentials"), profile.join("backups")]
+            &profile_kept
         } else {
-            Vec::new()
+            &[]
         }
     };
+    let is_file = |path: &Path| private.files.iter().any(|file| file == path);
     // Where an administrator moved a folder by a link, that is the one.
     let real = |folder: &Path| -> Result<(PathBuf, Vec<PathBuf>)> {
-        let real = system::followed(folder)?;
-        let kept = kept(folder);
-        let kept = kept
+        let real = real_place(folder, is_file(folder))?;
+        let kept = kept(folder)
             .iter()
             .filter_map(|kept| kept.strip_prefix(folder).ok());
         let kept = kept.map(|kept| real.join(kept)).collect();
@@ -587,42 +646,148 @@ pub(super) fn secure_profile(profile: &Path) -> Result<()> {
     };
     secure_profile_with(
         profile,
+        &private,
         |folder, users_read| {
-            let (folder, kept) = real(folder)?;
-            if std::fs::symlink_metadata(&folder).is_err() {
-                system::create_restricted(&folder, users_read)
+            let (path, kept) = real(folder)?;
+            if std::fs::symlink_metadata(&path).is_ok() {
+                system::restrict_except(&path, users_read, &kept)
+            } else if is_file(folder) {
+                // One being written, in the state's place by now.
+                Ok(())
             } else {
-                system::restrict_except(&folder, users_read, &kept)
+                system::create_restricted(&path, users_read)
             }
         },
-        |folder| real(folder).and_then(|(folder, kept)| system::inherit_contents(&folder, &kept)),
-    )
+        |folder| {
+            let (path, kept) = real(folder)?;
+            // By name, not only those found above: the host may run and save meanwhile.
+            system::inherit_contents_except(&path, &kept, |entry| {
+                let below = entry.strip_prefix(&path);
+                below.is_ok_and(|below| private.keeps(&folder.join(below)))
+            })
+        },
+    )?;
+    for file in appeared(profile, &private) {
+        // Gone again: one being written, in the state's place by now.
+        if let Err(error) = real_place(&file, true).and_then(|file| system::restrict(&file, false))
+            && file.exists()
+        {
+            line(format!("warning: securing the profile: {error:#}"));
+        }
+    }
+    Ok(())
 }
+/// `path` once an administrator's links on the way are followed. A file is not
+/// followed itself: what it leads to isn't Rubylight's.
+fn real_place(path: &Path, is_file: bool) -> Result<PathBuf> {
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) if is_file => Ok(system::followed(folder)?.join(name)),
+        _ => system::followed(path),
+    }
+}
+/// What of `profile` is private, also under the names its settings give.
+pub(super) fn private_in(profile: &Path) -> Private {
+    Private::of(profile, named_files(profile))
+}
+/// What in the profile's folder `root`, and what in `profile`, doesn't inherit
+/// their permissions.
+pub(super) fn opaque_in(profile: &Path, root: &Path, private: &Private) -> [Vec<PathBuf>; 2] {
+    let mut in_root = vec![nucleus_user_root(root), profile.to_path_buf()];
+    in_root.extend(private.previous.iter().cloned());
+    let mut in_profile = private.folders.clone();
+    // Also one that isn't there yet, so that its folder is never reset as a whole.
+    for file in private.files.iter().chain(&private.named) {
+        if file.starts_with(profile) {
+            in_profile.push(file.clone());
+        } else {
+            in_root.push(file.clone());
+        }
+    }
+    [in_root, in_profile]
+}
+/// The private files of `profile` that are not among those of `before`.
+pub(super) fn appeared(profile: &Path, before: &Private) -> Vec<PathBuf> {
+    let mut files = private_in(profile).files;
+    files.retain(|file| !before.files.contains(file));
+    files
+}
+/// Gives the settings the rights of their folder, before an earlier version is
+/// put back: its launcher takes the port from them, and it would not keep
+/// [`PORT_FILE`] up to date. A version that keeps them to administrators does both again as its
+/// host starts.
+pub(crate) fn share_settings(profile: &Path) {
+    let port = profile.join(PORT_FILE);
+    if let Err(error) = std::fs::remove_file(&port)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        line(format!(
+            "note: {} could not be removed: {error}",
+            port.display()
+        ));
+    }
+    let settings = profile.join("sunshine.conf");
+    if !settings.is_file() {
+        return;
+    }
+    let settings = settings.display().to_string();
+    let reset = system::run(
+        &system::system32("icacls.exe"),
+        &[&settings, "/reset", "/L", "/Q"],
+        Duration::from_secs(30),
+    );
+    if !matches!(reset, Ok((0, _))) {
+        line(format!(
+            "note: Start Rubylight may not find the port until settings are saved in the console: the permissions of {settings} could not be reset"
+        ));
+    }
+}
+/// Goes on past what can't be restricted, so that the rest is, but not past somebody
+/// else's link at or in the profile or its folder. Of what is in the profile, only its
+/// keys and backups count for the result; the log has the rest.
 pub(super) fn secure_profile_with(
     profile: &Path,
+    private: &Private,
     mut restrict: impl FnMut(&Path, bool) -> Result<()>,
     mut inherit: impl FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
     let root = profile.parent().context("profile has no parent")?;
     std::fs::create_dir_all(root)?;
-    let (credentials, backups) = (profile.join("credentials"), profile.join("backups"));
-    let (credentials, backups) = (credentials.as_path(), backups.as_path());
-    // The keys get their protection even if a step before fails.
-    let mut failed = None;
-    // Lock private folders directly without ever resetting their ACLs to
+    // Lock what is private directly, without ever resetting its ACL to
     // inherit users' read access from `profile` or `root`.
-    for (folder, users_read) in [
-        (root, true),
-        (profile, true),
-        (credentials, false),
-        (backups, false),
-    ] {
-        system::go_on(&mut failed, restrict(folder, users_read))?;
+    let folders = || private.folders.iter().chain(&private.previous);
+    let counted = ["credentials", "backups"].map(|folder| profile.join(folder));
+    let mut first = None;
+    let mut failed = |path: &Path, error: anyhow::Error| {
+        line(format!("warning: securing the profile: {error:#}"));
+        let counts = path == root || path == profile || counted.iter().any(|it| it == path);
+        if counts {
+            system::go_on(&mut first, Err(error))
+        } else {
+            Ok(())
+        }
+    };
+    let mut kept = Vec::new();
+    for path in [root, profile] {
+        if let Err(error) = restrict(path, true) {
+            failed(path, error)?;
+            kept.push(path);
+        }
     }
-    for folder in [credentials, backups, profile, root] {
-        system::go_on(&mut failed, inherit(folder))?;
+    for path in folders().chain(&private.files) {
+        if let Err(error) = restrict(path, false) {
+            failed(path, error)?;
+            kept.push(path);
+        }
     }
-    failed.map_or(Ok(()), Err)
+    for folder in folders().map(PathBuf::as_path).chain([profile, root]) {
+        // What is in a folder that kept its rights doesn't take those.
+        if !kept.contains(&folder)
+            && let Err(error) = inherit(folder)
+        {
+            failed(folder, error)?;
+        }
+    }
+    first.map_or(Ok(()), Err)
 }
 /// The name of the root the host makes for the console's certificate
 /// (`butterpollo_crypto::crypto::CONSOLE_ROOT_NAME`). certutil's `-delstore`
@@ -791,8 +956,11 @@ pub(super) fn repair_profile(profile: &Path) -> Result<()> {
     line(format!("repairing {}: {error:#}", root.display()));
     // The repair leaves the Nucleus copies' folder as it is: it doesn't adopt
     // what may be a user's, and the host checks it itself.
-    system::unless_linked(
-        root,
-        secure_profile(profile).and_then(|()| trusted_settings(profile)),
-    )
+    system::unless_linked(root, secure_profile(profile))?;
+    // The installed version still takes the port from the settings, and stays
+    // if this setup goes no further.
+    if !profile.join(PORT_FILE).is_file() {
+        share_settings(profile);
+    }
+    system::unless_linked(root, trusted_settings(profile))
 }

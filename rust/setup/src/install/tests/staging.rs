@@ -538,6 +538,14 @@ fn legacy_migrations_keep_complete_profiles_and_own_configured_files_and_covers(
                     config.values.insert(key.into(), name.into());
                 }
             }
+            // Sunshine's are in the profile too: private files only under the standard names.
+            for name in [
+                "sunshine_state.json",
+                "sunshine_credentials.json",
+                "credentials/cakey.pem",
+            ] {
+                expected.remove(&Path::new("shared files").join(name));
+            }
             config
                 .values
                 .insert("log_path".into(), "butterpollo.log".into());

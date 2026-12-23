@@ -90,7 +90,7 @@ This table has the areas whose files are named differently, and what their heade
 | Browser play | `rust/core/session/src/webrtc/`, `rust/host/webrtc/src/` | The three players share `rust/web/src/lib/webrtc/`. |
 | Console, API | `rust/host/web/src/web.rs`, `rust/web/src/lib/navigation.ts` | Sign-in and API tokens: `rust/core/crypto/src/auth.rs`. |
 | Updates, service | `rust/host/stream/src/updater.rs`, `rust/service/src/` | The service changes as rarely as possible; duties that change with the host are `rust/host/src/service_tasks.rs`. |
-| Setup, drivers | `rust/setup/src/`, `rust/drivers/` | Repair: `rust/setup/src/repair.rs`; a missing driver comes back through `rust/service/src/driver_watch.rs` and `rust/setup/src/install/driver_repair.rs`. |
+| Setup, drivers | `rust/setup/src/`, `rust/drivers/` | Repair: `rust/setup/src/repair.rs`; a missing driver comes back through `rust/service/src/driver_watch.rs` and `rust/setup/src/install/driver_repair.rs`. Who may use a driver: `rust/setup/src/install/gamepad_access.rs` and `rust/windows/pnp/src/usb_driver.rs`, which the host has too. |
 | Tray, warnings | `rust/windows/io/src/tray/status.rs`, `rust/host/stream/src/runtime.rs` (`user_action`), `rust/host/stream/src/host_warnings.rs` (`problem`) | Warnings for the player's own device: `rust/core/session/src/native/doctor.rs`, shown by `client/protocol/policy/src/stream_problems.rs`. |
 | Probes | `rust/probes/src/` | Several change real settings and say so in their header. The six without tests need `--features dev-probes`: `python tools/dev.py cargo -- run -p butterpollo-probes --features dev-probes --bin <name>`. |
 

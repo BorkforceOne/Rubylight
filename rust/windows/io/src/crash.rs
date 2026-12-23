@@ -153,8 +153,16 @@ pub fn initialize(directory: &Path) -> Result<()> {
         REPORTER.get().is_none(),
         "crash reporting already initialized"
     );
+    let installed = crate::service::is_installed_host(directory);
     let directory = directory.join("crashes");
     std::fs::create_dir_all(&directory)?;
+    // Before the first dump.
+    if installed && let Err(error) = crate::process::restrict_to_administrators(&directory) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "the permissions of the crash dumps could not be limited"
+        );
+    }
     prune_dumps(&directory);
     // SAFETY: CreateEventW returns a new event handle that nothing else owns.
     let completed =

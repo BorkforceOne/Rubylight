@@ -488,6 +488,29 @@ fn only_a_drivers_own_notes_fail_the_repair() {
     assert!(step_notes(&notes, 5, 2).is_empty());
 }
 #[test]
+fn a_repair_limits_the_usb_driver_also_after_a_driver_that_failed() {
+    let run = |run, repaired| {
+        let limited = std::cell::Cell::new(false);
+        let result = limit_after(run, repaired, || {
+            limited.set(true);
+            true
+        });
+        let result = result.map(|repair| repair.restart);
+        (result.map_err(|error| error.to_string()), limited.get())
+    };
+    let done = || Ok(DriverRepair::default());
+    assert_eq!(run(RepairRun::Repair, done()), (Ok(true), true));
+    // It says that Windows must restart then, too, once.
+    let said = "pnputil failed\nWindows must restart to finish.";
+    for failed in ["pnputil failed", said] {
+        let failed = Err(anyhow::anyhow!(failed));
+        assert_eq!(run(RepairRun::Repair, failed), (Err(said.into()), true));
+    }
+    for other in [RepairRun::Service, RepairRun::ByHand] {
+        assert_eq!(run(other, done()), (Ok(false), false));
+    }
+}
+#[test]
 fn a_person_is_told_which_drivers_were_set_up_again() {
     use Driver::*;
     let told = |repaired: Vec<Driver>, restart| {
@@ -598,6 +621,9 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let prepare_install = repair_fn.find("super::prepare_install(install)").unwrap();
     let verify_tree = repair_fn.find("verify_drivers_tree(install)").unwrap();
     let display_call = repair_fn.find("display_step_outcome(install").unwrap();
+    // The stream check, too, and it comes before the USB driver's device may restart.
+    assert!(repair_fn.find("ensure_idle_positive(").unwrap() < display_call);
+    assert!(display_call < repair_fn.find("limit_usb_driver)").unwrap());
     assert!(prepare_install < display_call);
     assert!(verify_tree < display_call);
     Ok(())

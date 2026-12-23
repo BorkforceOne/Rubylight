@@ -19,6 +19,9 @@
 #[path = "../../core/session/src/acl.rs"]
 mod acl;
 mod detect;
+// Shared with the host's butterpollo-win-pnp, as is usb_driver.
+#[path = "../../windows/pnp/src/device_access.rs"]
+mod device_access;
 mod exit;
 // Shared with butterpollo-media-policy, which uses more of this module.
 #[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
@@ -40,6 +43,9 @@ mod log;
 #[path = "../../windows/io/src/net_adapter.rs"]
 mod net_adapter;
 mod payload;
+// Shared with butterpollo-session.
+#[path = "../../core/session/src/private_files.rs"]
+mod private_files;
 #[cfg(test)]
 mod profile_tests;
 mod questions;
@@ -51,6 +57,8 @@ mod uninstall;
 mod update;
 #[path = "../../core/src/update_files.rs"]
 mod update_files;
+#[path = "../../windows/pnp/src/usb_driver.rs"]
+mod usb_driver;
 mod usbip;
 #[path = "../../core/session/src/version.rs"]
 mod version;

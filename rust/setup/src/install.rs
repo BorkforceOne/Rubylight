@@ -1,6 +1,8 @@
 //! Installing, upgrading and replacing a previous Vibepollo-family host.
 mod driver_repair;
 mod drivers;
+mod gamepad_access;
+mod named_files;
 mod profile;
 mod side_by_side;
 mod staging;
@@ -14,8 +16,8 @@ pub(crate) use drivers::{
     RUBYLIGHT_GAMEPAD_SCRIPT, forget_turned_off_told, install_drivers, notes_to_show,
 };
 pub(crate) use profile::{
-    lock_down, prepare_install, prepare_profile, refuse_closed, reopen, trust_console,
-    trust_console_or_warn, unrepairable, untrust_console, updates_in_place,
+    lock_down, prepare_install, prepare_profile, refuse_closed, reopen, share_settings,
+    trust_console, trust_console_or_warn, unrepairable, untrust_console, updates_in_place,
 };
 pub(crate) use side_by_side::{
     Activity, SIDE_BY_SIDE_MARK, activity, ensure_idle, probe, rust_host_version, wait_ready,
@@ -28,7 +30,7 @@ pub(crate) use staging::{
 
 use driver_repair::remember_driver_choice;
 use profile::{
-    Target, begin_import, clear_import_marker, import_error, migration_source,
+    Target, begin_import, clear_import_marker, import_error, import_privately, migration_source,
     nvprefs_undo_pending, outside_other_hosts, recover_interrupted_import, refuse_foreign_service,
     secure_profile, stop_running, target, undo_profile_on_error, way_out,
 };
@@ -469,26 +471,30 @@ fn install_with(
                     root.clone()
                 };
                 begin_import(&profile, &source)?;
-                let (code, output) = system::run(
-                    &staging.path().join("butterpollo.exe").display().to_string(),
-                    &[
-                        "--config-dir",
-                        &profile.display().to_string(),
-                        "--import-config",
-                        &source.display().to_string(),
-                    ],
-                    Duration::from_secs(300),
-                )?;
-                if code != 0 {
-                    // Nothing has been removed yet: the services that were running
-                    // start again when this error returns.
-                    bail!(
-                        "importing the settings from {} failed:\n\n{}",
-                        source.display(),
-                        import_error(&output)
-                            .unwrap_or_else(|| format!("butterpollo.exe exited with code {code}"))
-                    );
-                }
+                import_privately(&profile, || {
+                    let (code, output) = system::run(
+                        &staging.path().join("butterpollo.exe").display().to_string(),
+                        &[
+                            "--config-dir",
+                            &profile.display().to_string(),
+                            "--import-config",
+                            &source.display().to_string(),
+                        ],
+                        Duration::from_secs(300),
+                    )?;
+                    if code != 0 {
+                        // Nothing has been removed yet: the services that were running
+                        // start again when this error returns.
+                        bail!(
+                            "importing the settings from {} failed:\n\n{}",
+                            source.display(),
+                            import_error(&output).unwrap_or_else(|| format!(
+                                "butterpollo.exe exited with code {code}"
+                            ))
+                        );
+                    }
+                    Ok(())
+                })?;
                 notes.push(format!(
                 "Settings, paired devices and apps were imported from {}. The console keeps that host's sign-in: use its username and password.",
                 source.display()
@@ -548,9 +554,8 @@ fn install_with(
     for rule in plan.firewall_rules {
         system::firewall_remove(rule);
     }
-    // Security-relevant, unlike the firewall/register notes around it: a
-    // failure retries once after the service starts (below); still failing
-    // then warns prominently instead of sitting among the cosmetic notes.
+    // What fails is tried once more after the service starts (below); setup's
+    // log has what still fails then.
     let mut profile_permissions = secure_profile(&profile).err();
 
     remember_driver_choice(&profile, options.display_driver, options.gamepad_driver);
@@ -859,6 +864,7 @@ fn move_install(
         || {
             progress.set("Returning to the previous installation…");
             system::stop_service(service)?;
+            share_settings(profile);
             point_at(old)
         },
     );

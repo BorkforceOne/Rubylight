@@ -6,6 +6,7 @@
 
 use anyhow::Result;
 use butterpollo_session::installed_by::{self, PackageManager};
+use std::path::{Path, PathBuf};
 
 /// The service's name in a normal installation, as in
 /// rust/service/src/supervisor.rs.
@@ -22,10 +23,11 @@ pub fn name() -> &'static str {
     )
 }
 /// What a service runs, as Windows has it registered.
-fn program(service: &str) -> Option<std::path::PathBuf> {
+fn program(service: &str) -> Option<PathBuf> {
     use butterpollo_session::host_service;
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
     crate::steam::registry_string(
-        windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+        HKEY_LOCAL_MACHINE,
         &host_service::service_key(service),
         host_service::IMAGE_PATH,
     )
@@ -34,19 +36,24 @@ fn program(service: &str) -> Option<std::path::PathBuf> {
 /// Whether the Rubylight in `package` is the installed one, which keeps its
 /// settings in the service's profile, and not a portable copy: Windows starts
 /// the service from there, or setup put its uninstaller there.
-pub fn installed_in(package: &std::path::Path) -> bool {
+pub fn installed_in(package: &Path) -> bool {
     installed_with(package, program(name()).as_deref())
 }
-fn installed_with(package: &std::path::Path, service: Option<&std::path::Path>) -> bool {
-    let runs_here = service.is_some_and(|service| {
-        butterpollo_session::host_service::our_service(service)
-            && service
-                .parent()
-                .and_then(|folder| std::fs::canonicalize(folder).ok())
-                .zip(std::fs::canonicalize(package).ok())
-                .is_some_and(|(service, package)| service == package)
-    });
-    runs_here || package.join("uninstall.exe").is_file()
+fn installed_with(package: &Path, service: Option<&Path>) -> bool {
+    holds_service(package, service) || package.join("uninstall.exe").is_file()
+}
+/// Whether the program of the installed `service` lies in `folder`.
+fn holds_service(folder: &Path, service: Option<&Path>) -> bool {
+    service
+        .filter(|service| butterpollo_session::host_service::our_service(service))
+        .and_then(Path::parent)
+        .is_some_and(|service| same_folder(service, folder))
+}
+fn same_folder(a: &Path, b: &Path) -> bool {
+    std::fs::canonicalize(a)
+        .ok()
+        .zip(std::fs::canonicalize(b).ok())
+        .is_some_and(|(a, b)| a == b)
 }
 /// The package manager that installed this copy. `installed`: it runs from the installation setup
 /// recorded; a portable copy may only be Scoop's, whatever else is on the PC.
@@ -62,6 +69,26 @@ pub fn package_manager(installed: bool) -> Option<PackageManager> {
     }
     let program = std::env::current_exe().ok()?;
     installed_by::scoop(program.parent()?).then_some(PackageManager::Scoop)
+}
+/// Whether this process, working on `profile`, is the installed service's own host. Beside setup
+/// only that host may change what belongs to the whole PC, such as a driver's settings: a test host
+/// may run as SYSTEM too, but from another folder or with another profile. In doubt it is not.
+pub fn is_installed_host(profile: &Path) -> bool {
+    crate::process::is_system()
+        && std::env::current_exe().is_ok_and(|host| {
+            runs_for_service(
+                &host,
+                program(name()).as_deref(),
+                profile,
+                &butterpollo_session::paths::installed_profile(),
+            )
+        })
+}
+/// `host` lies beside the program of the installed `service` and works on the `installed` profile.
+fn runs_for_service(host: &Path, service: Option<&Path>, profile: &Path, installed: &Path) -> bool {
+    host.parent()
+        .is_some_and(|folder| holds_service(folder, service))
+        && same_folder(profile, installed)
 }
 /// The exit code with which the host asks the service to start it again at
 /// once, as in rust/service/src/supervisor.rs.
@@ -221,6 +248,41 @@ mod tests {
             .unwrap();
         assert!(code.contains("host_service::service_named("));
         assert!(!code.contains("host_service::from_record("));
+    }
+    /// Only folders of its own: no service, no registry.
+    #[test]
+    fn only_the_installed_services_host_counts_as_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = root.path().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            folder
+        };
+        let (program_files, package) = (folder("Rubylight"), folder("package"));
+        let (installed, test) = (folder("data/config"), folder("test/config"));
+        let service = program_files.join("butterpollo-service.exe");
+        let decide = |folder: &Path, service: Option<&Path>, profile: &Path| {
+            runs_for_service(
+                &folder.join("butterpollo.exe"),
+                service,
+                profile,
+                &installed,
+            )
+        };
+        assert!(decide(&program_files, Some(&service), &installed));
+        // A test host: an unpacked package, a profile of its own, or both.
+        assert!(!decide(&package, Some(&service), &installed));
+        assert!(!decide(&program_files, Some(&service), &test));
+        assert!(!decide(&package, Some(&service), &test));
+        // No service, another program's service, and a profile that isn't there.
+        assert!(!decide(&program_files, None, &installed));
+        let other = program_files.join("sunshinesvc.exe");
+        assert!(!decide(&program_files, Some(&other), &installed));
+        assert!(!decide(
+            &program_files,
+            Some(&service),
+            &root.path().join("none")
+        ));
     }
     #[test]
     fn nucleus_settings_are_put_back_only_with_neither_nucleus_nor_a_session() {

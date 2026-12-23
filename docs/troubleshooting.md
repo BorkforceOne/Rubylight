@@ -32,7 +32,7 @@ A Moonlight client that cannot start a stream on such a PC shows "No video encod
 
 ## The console will not open, or a port is occupied
 
-The default base port is `47989`; the console uses `47990`. A changed **Base port** moves the console to the next port up. Check the active profile's `sunshine.conf` if the launcher reports another address.
+The default base port is `47989`; the console uses `47990`. A changed **Base port** moves the console to the next port up. Check the active profile's `sunshine.conf` if the launcher reports another address; an installed Rubylight's opens only as administrator.
 
 **Start Rubylight.exe** reopens the correct console when that profile is already running. If it reports another streaming host on the port, close that host or the second Rubylight instance, or give each instance [its own profile and ports](configuration.md#multiple-instances). Restarting another copy on the same port does not solve the conflict.
 
@@ -284,6 +284,7 @@ Check the stream card in the console first.
 
 - **"…its device permissions do not allow it"**: the device lacks that input permission. Devices paired after the first get the permissions chosen at pairing (**Watch only** has no input), or view-only permissions when no choice was made. On **Devices**, select **Settings** beside the device, tick **Controllers** (or Touch, Pen, Mouse, Keyboard) under **Custom permissions**, select **Save** and reconnect.
 - **"Virtual gamepad driver unavailable"**: the virtual gamepad driver could not be opened. Run the installer again with the gamepad driver selected.
+- **"Virtual controllers need administrator rights…"**: a portable host was started without them. Close it and start it with **Run as administrator**. An installed Rubylight needs nothing.
 - **"Xbox 360 (ViGEmBus) controller unavailable"** or **"DualShock 4 (ViGEmBus) controller unavailable"**: that controller type is chosen and ViGEmBus could not be opened. The installer doesn't bring it: install [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), or choose another controller type.
 - **"Xbox 360 (works without focus) controller unavailable"**: that controller type is chosen, but the installed gamepad driver is older and doesn't have it. Run the installer again with the gamepad driver selected, or choose another controller type.
 - **The controller works only while the game is the window in front**: Windows' Xbox drivers can limit controllers to that window. Choose **Xbox 360 (works without focus)** for that game or device ([Controllers](configuration.md#controllers)). If it still stops, the game itself pauses or ignores input in the background.

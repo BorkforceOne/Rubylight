@@ -88,6 +88,7 @@ impl Injector {
         use butterpollo_input_policy::input_policy::MouseMode;
         use virtual_hid::Availability;
         let asked = self.policy.mouse_mode == MouseMode::VirtualMouse;
+        let mut advice = None;
         let why = match availability {
             Availability::Ready | Availability::Plugging => {
                 tracing::info!(
@@ -97,6 +98,9 @@ impl Injector {
                 return;
             }
             Availability::NoDriver => {
+                if asked && administrator::administrator_needed() {
+                    advice = Some(administrator::MOUSE);
+                }
                 "neither the Rubylight VHF input driver nor usbip-win2 is available".to_owned()
             }
             Availability::Failed(error) => format!("it could not be plugged in: {error}"),
@@ -108,9 +112,12 @@ impl Injector {
             );
             self.warnings.set(
                 "mouse_virtual_unavailable",
-                format!(
-                    "Mouse input uses Windows injection instead of the virtual mouse: {why}. Install the USB audio and haptics driver with the setup, or set Mouse driver mode to Windows injection."
-                ),
+                match advice {
+                    Some(advice) => advice.into(),
+                    None => format!(
+                        "Mouse input uses Windows injection instead of the virtual mouse: {why}. Install the USB audio and haptics driver with the setup, or set Mouse driver mode to Windows injection."
+                    ),
+                },
             );
         } else {
             tracing::info!(

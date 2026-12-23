@@ -255,6 +255,7 @@ class ReleaseVersions(unittest.TestCase):
             [[ " $* " == *" --event push "* ]] || return 1
             printf '%s' "$MOCK_RUN"
           elif [[ "$2" == */jobs\\?* ]]; then
+            [ "$MOCK_JOBS" != error ] || return 1
             printf '%s' "$MOCK_JOBS"
           else
             [ "$MOCK_ARTIFACT" != error ] || return 1
@@ -264,13 +265,15 @@ class ReleaseVersions(unittest.TestCase):
         '''
         # A configured SignPath project signs the release, so it never reuses
         # main's unsigned build.
-        # Nor does it reuse a green run in which the tests or the package were skipped.
-        both = 'checks windows'
-        for candidate, artifact, project, jobs, expected in [('', '', '', both, 'run=\n'), ('123', '456', '', both, 'run=123\n'),
-                                                              ('123', '', '', both, 'run=\n'), ('123', 'error', '', both, 'run=\n'),
-                                                              ('123', '456', '', 'windows', 'run=\n'), ('123', '456', '', '', 'run=\n'),
-                                                              ('123', '456', '', 'checks', 'run=\n'),
-                                                              ('123', '456', 'rubylight', both, 'sign=true\n')]:
+        # Nor does it reuse a green run in which the tests, the package or the check of the
+        # installed package were skipped or can't be told.
+        every = 'checks installed windows'
+        for candidate, artifact, project, jobs, expected in [('', '', '', every, 'run=\n'), ('123', '456', '', every, 'run=123\n'),
+                                                              ('123', '', '', every, 'run=\n'), ('123', 'error', '', every, 'run=\n'),
+                                                              ('123', '456', '', 'installed windows', 'run=\n'), ('123', '456', '', '', 'run=\n'),
+                                                              ('123', '456', '', 'checks installed', 'run=\n'),
+                                                              ('123', '456', '', 'checks windows', 'run=\n'), ('123', '456', '', 'error', 'run=\n'),
+                                                              ('123', '456', 'rubylight', every, 'sign=true\n')]:
             with self.subTest(candidate=candidate, artifact=artifact, project=project, jobs=jobs):
                 env = dict(os.environ, MOCK_RUN=candidate, MOCK_ARTIFACT=artifact, SIGNPATH_PROJECT=project, MOCK_JOBS=jobs,
                            GITHUB_OUTPUT='output.txt', GITHUB_REPOSITORY='owner/repo',
@@ -812,7 +815,7 @@ class Signing(unittest.TestCase):
         # the release publish made, without signing anything.
         job = lambda name: re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         publish = job('publish')
-        self.assertIn('    needs: [tag, checks, windows, certum]\n', publish)
+        self.assertIn('    needs: [tag, checks, windows, installed, certum]\n', publish)
         self.assertNotIn('nvidia', publish)
         self.assertNotIn('nvidia', job('certum').split('steps:')[0])
         assets = job('nvidia-assets')
@@ -871,7 +874,7 @@ class Signing(unittest.TestCase):
         for other in ('tag', 'test', 'lint', 'web-lint', 'windows', 'nvidia', 'publish', 'nvidia-assets'):
             self.assertNotIn('CERTUM_TOTP_SECRET', job(other), other)
         publish = job('publish')
-        self.assertIn('needs: [tag, checks, windows, certum]', publish)
+        self.assertIn('needs: [tag, checks, windows, installed, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
         self.assertIn("CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}", publish)
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
@@ -987,6 +990,49 @@ class Signing(unittest.TestCase):
         script = (ROOT / 'rust/tools/build_ffmpeg.sh').read_text(encoding='utf-8')
         self.assertIn('SOURCE_SHA256=${FFMPEG_SOURCE_SHA256:-', script)
 
+    def test_the_installed_drivers_are_checked_on_a_throw_away_machine_only(self):
+        # It adds an account, trusts a certificate and installs drivers: not on the machine that
+        # builds what is released, and never on a person's PC.
+        workflow = (ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8')
+        jobs = dict(re.findall(r'(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)', workflow.split('\njobs:\n', 1)[1]))
+        users = [name for name, job in jobs.items() if 'check-installed.ps1' in job]
+        self.assertEqual(users, ['installed'])
+        self.assertIn('needs: windows\n', jobs['installed'])
+        self.assertIn('runs-on: windows-2025\n', jobs['installed'])
+        self.assertIn('contents: read\n', jobs['installed'])
+        self.assertIn('gh release download v8.0.1 ', jobs['installed'])
+        # A release waits for it, in its own run or in the main run whose build it takes.
+        self.assertIn("needs.windows.result == 'success' && needs.installed.result == 'success'))", jobs['publish'])
+        self.assertIn('.name == "installed") and .conclusion == "success"', jobs['tag'])
+        self.assertIn("!= 'checks installed windows' ]", jobs['tag'])
+        script = (ROOT / 'rust/release/check-installed.ps1').read_text(encoding='utf-8')
+        guard = script.index("$env:RUNNER_ENVIRONMENT -ne 'github-hosted'")
+        self.assertIn("$env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT", script)
+        for change in ('net user ', "@('--extract'", '\nInstall-Package $(', '\nInstall-UsbDriver\n',
+                       '\nInstall-Package $Setup\n', '[DeviceAccess]::SetList(', 'Set-ItemProperty '):
+            self.assertLess(guard, script.index(change), change)
+        # Its last part starts the service alone: no setup runs that could limit the driver instead.
+        alone = script[script.index("Assert-Access 'after a repair'"):]
+        self.assertLess(alone.index('Grant-Standard $devices[1]'), alone.index('Start-Service '))
+        self.assertLess(alone.index('Start-Service '), alone.index('Assert-Access '
+                                                                   "'after a start of the service'"))
+        self.assertNotIn('Invoke-Setup', alone)
+        self.assertNotIn('Repair-Install', alone)
+        # The devices, and the list its last part starts from, are the ones setup uses.
+        gamepad = (ROOT / 'rust/setup/src/install/drivers.rs').read_text(encoding='utf-8')
+        interface = re.search(r'RUBYLIGHT_GAMEPAD_INTERFACE: [\w:]+ =\s+[\w:]+\(0x([0-9a-f_]+)\)', gamepad)[1]
+        self.assertIn(f"[guid]'{interface.replace('_', '-')}'", script)
+        access = (ROOT / 'rust/windows/pnp/src/device_access.rs').read_text(encoding='utf-8')
+        self.assertIn(re.search(r'ACCESS: &str = "([^"]+)"', access)[1], script)
+        usb = (ROOT / 'rust/windows/pnp/src/usb_driver.rs').read_text(encoding='utf-8')
+        interface = re.search(r'INTERFACE: GUID = GUID::from_u128\(0x([0-9a-f_]+)\)', usb)[1]
+        self.assertIn(f"[guid]'{interface.replace('_', '-')}'", script)
+        entry = re.search(r'\{[0-9a-f-]+\}_is1', usb)[0]
+        self.assertIn(entry, script)
+        self.assertIn(entry, (ROOT / 'rust/drivers/usbip/package.ps1').read_text(encoding='utf-8'))
+        port = (ROOT / 'rust/core/session/src/private_files.rs').read_text(encoding='utf-8')
+        self.assertIn('config\\' + re.search(r'PORT_FILE: &str = "([^"]+)"', port)[1] + "'", script)
+
     def test_scripts_ask_for_the_service_setup_recorded(self):
         # A side-by-side installation's service is not ApolloService, which may
         # be another host's there. The scripts read setup's record, whose
@@ -997,7 +1043,7 @@ class Signing(unittest.TestCase):
         self.assertIn('DEFAULT: &str = "ApolloService"', names)
         self.assertIn('SIDE_BY_SIDE: &str = "RubylightService"', names)
         for script in ('rust/service.ps1', 'rust/release/elevated.ps1',
-                       'rust/tests/collect_environment.ps1'):
+                       'rust/release/check-installed.ps1', 'rust/tests/collect_environment.ps1'):
             text = (ROOT / script).read_text(encoding='utf-8')
             self.assertIn(r"'HKLM:\SOFTWARE\Rubylight' -Name ServiceName", text, script)
             self.assertIn("-ne 'RubylightService')", text, script)

@@ -45,7 +45,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 object.remove(key);
             }
             // The SteamGridDB key is kept in the administrators-only credentials folder, never in
-            // sunshine.conf, which every local user can read. The mask GET showed keeps it.
+            // sunshine.conf. The mask GET showed keeps it.
             let steamgriddb_key = match object.remove(sgdb::KEY_SETTING) {
                 None => None,
                 Some(Value::String(text)) if text.trim() == sgdb::MASK => None,

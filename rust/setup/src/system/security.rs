@@ -499,6 +499,9 @@ fn links_in(
                     return Err(error);
                 }
                 line(format!("note: {} stays closed: {error:#}", path.display()));
+                // Left out like a link: nobody has looked for links in it, and a file may have a
+                // second name.
+                links.push(path.clone());
                 return Ok(Vec::new());
             }
             if metadata.is_dir() {
@@ -861,6 +864,66 @@ pub fn create_restricted(folder: &Path, users_read: bool) -> Result<()> {
         result.with_context(|| format!("creating {}", folder.display()))
     }
 }
+/// Switches off what [`ScopedPrivileges`] turns on while it lives, for tests: in some elevated shells
+/// it is on from the start, and a closed folder opens all the same.
+#[cfg(test)]
+pub(crate) struct WithoutPrivileges(Vec<PCWSTR>);
+#[cfg(test)]
+impl WithoutPrivileges {
+    pub(crate) fn new() -> Result<Self> {
+        use windows::Win32::Security::{SE_BACKUP_NAME, SE_RESTORE_NAME, SE_TAKE_OWNERSHIP_NAME};
+        let mut were_on = Self(Vec::new());
+        for name in [SE_TAKE_OWNERSHIP_NAME, SE_BACKUP_NAME, SE_RESTORE_NAME] {
+            if switch_privilege(name, false)? {
+                were_on.0.push(name);
+            }
+        }
+        Ok(were_on)
+    }
+}
+#[cfg(test)]
+impl Drop for WithoutPrivileges {
+    fn drop(&mut self) {
+        for name in &self.0 {
+            let _ = switch_privilege(*name, true);
+        }
+    }
+}
+/// Turns this process's privilege `name` on or off. Whether it was on and is off now.
+#[cfg(test)]
+fn switch_privilege(name: PCWSTR, on: bool) -> Result<bool> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let mut wanted = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        ..Default::default()
+    };
+    if on {
+        wanted.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    }
+    let mut before = TOKEN_PRIVILEGES::default();
+    let (size, mut length) = (std::mem::size_of::<TOKEN_PRIVILEGES>() as u32, 0);
+    let mut token = HANDLE::default();
+    // SAFETY: the token is closed once after its last use, and the buffers live through the calls.
+    unsafe {
+        LookupPrivilegeValueW(PCWSTR::null(), name, &mut wanted.Privileges[0].Luid)?;
+        let access = TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY;
+        OpenProcessToken(GetCurrentProcess(), access, &mut token)?;
+        let (before, length) = (Some(&raw mut before), Some(&raw mut length));
+        let done = AdjustTokenPrivileges(token, false, Some(&wanted), size, before, length);
+        let _ = CloseHandle(token);
+        done?;
+    }
+    // It lists only what it changed.
+    let was_on = before.Privileges[0].Attributes.0 & SE_PRIVILEGE_ENABLED.0 != 0;
+    Ok(!on && before.PrivilegeCount == 1 && was_on)
+}
 /// Gives `path` alone the owner and permissions in `sddl`, for tests in an elevated run: icacls
 /// refuses an account that no longer exists.
 #[cfg(test)]
@@ -900,37 +963,71 @@ pub(crate) const INHERIT_OPERATIONS: [(&[&str], &str); 2] = [
 /// to Administrators, except the folders in `opaque` directly in it, which
 /// keep their own and so does everything in them.
 pub fn inherit_contents(folder: &Path, opaque: &[PathBuf]) -> Result<()> {
-    let links = administrators_links(folder, opaque, true)?;
-    if std::fs::read_dir(folder)?.next().is_none() {
-        return Ok(());
-    }
-    // Everything in one pass, unless something is kept, even one made only
-    // after the listing: then each entry on its own, recursing only into
-    // folders without a link, as icacls looks for a file's name in every
-    // folder below it too.
-    let mut targets = Vec::new();
-    if opaque.is_empty() && links.is_empty() {
-        targets.push((folder.join("*"), true));
-    }
-    let mut pending = if targets.is_empty() {
-        vec![folder.to_path_buf()]
-    } else {
-        Vec::new()
-    };
-    while let Some(parent) = pending.pop() {
-        for entry in std::fs::read_dir(parent)? {
-            let entry = entry?;
-            let path = entry.path();
-            if listed(&path, opaque) || links.contains(&path) {
+    inherit_contents_except(folder, opaque, |_| false)
+}
+/// What in `folder` inherits its permissions, and whether that goes for all in
+/// it: not what is in `opaque`, nor what `keeps` its own by its name, also one
+/// the running host made a moment ago. A folder with one of `opaque` somewhere
+/// in it comes alone, followed by what else is in it.
+pub(crate) fn inheriting(
+    folder: &Path,
+    opaque: &[PathBuf],
+    keeps: impl Fn(&Path) -> bool,
+) -> Result<Vec<(PathBuf, bool)>> {
+    let mut entries = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(below) = folders.pop() {
+        let listing = match std::fs::read_dir(&below) {
+            // What is in it keeps its rights; the rest is done.
+            Err(error) if below != folder => {
+                crate::log::line(format!("warning: listing {}: {error}", below.display()));
                 continue;
             }
-            let leads_on = links.iter().any(|link| link.starts_with(&path));
-            targets.push((path.clone(), entry.file_type()?.is_dir() && !leads_on));
-            if leads_on {
-                pending.push(path);
+            listing => listing?,
+        };
+        for entry in listing {
+            let entry = entry?;
+            let path = entry.path();
+            if listed(&path, opaque) || keeps(&path) {
+                continue;
             }
+            let is_dir = entry.file_type()?.is_dir();
+            let holds = is_dir
+                && (opaque.iter()).any(|it| {
+                    (it.ancestors().skip(1)).any(|it| listed(it, std::slice::from_ref(&path)))
+                });
+            if holds {
+                folders.push(path.clone());
+            }
+            entries.push((path, is_dir && !holds));
         }
     }
+    Ok(entries)
+}
+/// [`inherit_contents`], also leaving what `keeps` its own permissions. `opaque`
+/// must name something then.
+pub fn inherit_contents_except(
+    folder: &Path,
+    opaque: &[PathBuf],
+    keeps: impl Fn(&Path) -> bool,
+) -> Result<()> {
+    // An administrator's links keep theirs too. A folder that only somebody
+    // else may open is Rubylight's from here on, so icacls gets into it.
+    let mut opaque = opaque.to_vec();
+    opaque.extend(administrators_links(folder, &opaque, true)?);
+    let entries = inheriting(folder, &opaque, keeps)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    // Everything in one pass, unless something may be kept, even one made
+    // only after the listing: then each entry on its own, recursing only
+    // into folders, as icacls looks for a file's name in every folder below
+    // it too.
+    let targets = if opaque.is_empty() {
+        vec![(folder.join("*"), true)]
+    } else {
+        entries
+    };
     // Each change on every entry, as icacls goes on past a file it can't
     // change (/C).
     let mut failures = Vec::new();

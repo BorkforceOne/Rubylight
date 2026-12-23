@@ -12,17 +12,19 @@
 //! the two in step.
 use super::{
     drivers::{
-        DriverStepOutcome, display_step_outcome, driver_lock, gamepad_step_outcome, turned_off_text,
+        DriverStepOutcome, display_step_outcome, driver_lock, gamepad_step_outcome,
+        limit_usb_driver, turned_off_text,
     },
     probe, profile,
     side_by_side::{ensure_idle_positive, serverinfo},
 };
 use crate::{log::line, system, ui::Progress};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
 pub(super) const REPAIR_RECORD: &str = "driver-repair.json";
+const RESTART: &str = "Windows must restart to finish.";
 /// What the log tells a person when the service's repair was held back.
 pub(super) const REPAIR_BY_HAND: &str = "To try again now, run \"butterpollo-setup.exe --repair-drivers --now\" from the Rubylight folder in an administrator shell.";
 
@@ -237,7 +239,8 @@ impl DriverRepair {
             text.push_str(&turned_off_text(*driver));
         }
         if self.restart {
-            text.push_str(" Windows must restart to finish.");
+            text.push(' ');
+            text.push_str(RESTART);
         }
         text
     }
@@ -316,13 +319,16 @@ pub(crate) fn repair_drivers_in(
             },
         )
         .collect();
-    if due.is_empty() {
+    // `--repair` limits the USB driver even then, which can restart its device.
+    if due.is_empty() && run != RepairRun::Repair {
         return Ok(DriverRepair::default());
     }
+    // Who asked hears of what is in the way of a driver's repair, not of the limit alone.
+    let asked = run.by_hand() && !due.is_empty();
     // Setup or an update that is installing the drivers right now restarts
     // the service when done, and the service checks again.
     let Some(_turn) = driver_lock(Duration::ZERO) else {
-        return when_locked(run.by_hand()).map(|_| DriverRepair::default());
+        return when_locked(asked).map(|_| DriverRepair::default());
     };
     let address = probe(&profile);
     if let Err(error) = ensure_idle_positive(
@@ -330,7 +336,7 @@ pub(crate) fn repair_drivers_in(
         || system::process_running("butterpollo.exe"),
         run.by_hand(),
     ) {
-        if run.by_hand() {
+        if asked {
             return Err(error);
         }
         line(format!(
@@ -338,7 +344,7 @@ pub(crate) fn repair_drivers_in(
         ));
         return Ok(DriverRepair::default());
     }
-    run_repair_steps(
+    let repaired = run_repair_steps(
         &path,
         &due,
         record,
@@ -348,7 +354,34 @@ pub(crate) fn repair_drivers_in(
             Driver::Display => display_step_outcome(install, progress, notes),
             Driver::Gamepad => gamepad_step_outcome(install, progress, notes),
         },
-    )
+    );
+    limit_after(run, repaired, limit_usb_driver)
+}
+
+/// What a repair `repaired`, once `--repair` has limited the USB driver too, also after a driver
+/// that failed. `limit` returns whether Windows must restart for it.
+pub(super) fn limit_after(
+    run: RepairRun,
+    repaired: Result<DriverRepair>,
+    limit: impl FnOnce() -> bool,
+) -> Result<DriverRepair> {
+    let restart = run == RepairRun::Repair && limit();
+    match repaired {
+        Ok(repair) => Ok(DriverRepair {
+            restart: repair.restart | restart,
+            ..repair
+        }),
+        Err(error) => Err(failed_with(&format!("{error:#}"), restart)),
+    }
+}
+/// The error for what `failed`, which also says that Windows must restart for
+/// what did work.
+fn failed_with(failed: &str, restart: bool) -> anyhow::Error {
+    if restart && !failed.ends_with(RESTART) {
+        anyhow!("{failed}\n{RESTART}")
+    } else {
+        anyhow!("{failed}")
+    }
 }
 
 pub(super) fn run_repair_steps(
@@ -402,7 +435,7 @@ pub(super) fn run_repair_steps(
         line(format!("note: {note}"));
     }
     if !failed.is_empty() {
-        bail!("{}", failed.join("\n"));
+        return Err(failed_with(&failed.join("\n"), restart));
     }
     Ok(DriverRepair {
         restart,

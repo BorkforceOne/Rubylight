@@ -3,12 +3,12 @@
 use crate::text::to_wide;
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
-use butterpollo_session::migration;
+use butterpollo_session::{migration, port_file};
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     os::windows::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
@@ -108,7 +108,7 @@ fn service_need(
         _ => ServiceNeed::Refuse,
     }
 }
-/// The mutex every setup run holds until it ends (`try_setup_lock` in `rust/setup/src/system.rs`).
+/// The mutex every setup run holds until it ends (`rust/setup/src/system/setup_lock.rs`).
 const SETUP_MUTEX: PCWSTR = w!("Global\\RubylightSetup");
 /// Whether setup is updating, repairing or installing Rubylight, or its window is open.
 fn setup_runs() -> bool {
@@ -300,6 +300,32 @@ fn launch_plan(service_owned: bool, response: Option<&str>, marker: &str) -> Lau
         None => Launch::Spawn,
     }
 }
+/// The port of the installed host, waited for until `deadline`: a host that has not started since
+/// its installation or update has not said it yet. One that couldn't say it is found on the default
+/// port, if it `answers` there.
+fn installed_config(
+    profile: &Path,
+    deadline: Instant,
+    answers: impl Fn(u16) -> bool,
+) -> Result<Config> {
+    loop {
+        let error = match port_file::read(profile) {
+            Ok(config) => return Ok(config),
+            Err(error) => error,
+        };
+        let usual = Config::parse("")?;
+        if answers(usual.ports()?.http) {
+            return Ok(usual);
+        }
+        if Instant::now() >= deadline {
+            return Err(error.context(format!(
+                "The Rubylight service is still starting. Open Rubylight again in a moment, or check logs\\service.log in {}",
+                profile.display()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
 pub fn run() -> Result<()> {
     match launch() {
         Err(error) if error.is::<SetupRuns>() => {
@@ -373,12 +399,19 @@ fn launch() -> Result<()> {
         migration::import(&source, &directory)?;
     }
     std::fs::create_dir_all(&directory)?;
-    let config = Config::load(&directory.join("sunshine.conf"))?;
-    let ports = config.ports()?;
     let marker = format!(
         "<RustHostProfile>{}</RustHostProfile>",
         migration::profile_id(&directory)
     );
+    // An update or driver repair can come before the installed host's start.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let config = if service_owned {
+        let answers = |port| status(port).is_some_and(|response| response.contains(&marker));
+        installed_config(&directory, deadline, answers).map_err(not_running)?
+    } else {
+        Config::load(&directory.join("sunshine.conf"))?
+    };
+    let ports = config.ports()?;
     match launch_plan(service_owned, status(ports.http).as_deref(), &marker) {
         Launch::Open => return crate::tray::open_web(ports.web),
         Launch::Conflict => bail!(
@@ -386,10 +419,12 @@ fn launch() -> Result<()> {
             ports.http
         ),
         Launch::WaitForService => {
-            // The service reports Running before its host answers: an update
-            // recovery or driver repair can come first.
-            let deadline = Instant::now() + Duration::from_secs(90);
+            // The service reports Running before its host answers.
             while Instant::now() < deadline {
+                // The host says its port anew as it starts.
+                let ports = port_file::read(&directory)
+                    .and_then(|config| config.ports())
+                    .unwrap_or(ports);
                 if status(ports.http).is_some_and(|response| response.contains(&marker)) {
                     return crate::tray::open_web(ports.web);
                 }
@@ -464,6 +499,33 @@ mod tests {
         assert_eq!(launch_plan(false, None, marker), Launch::Spawn);
     }
     #[test]
+    fn the_installed_hosts_port_is_waited_for_until_it_is_said() {
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().to_owned();
+        // Not a file, so it can't be read, like settings that are for administrators.
+        std::fs::create_dir(path.join("sunshine.conf")).unwrap();
+        let silent = |_| false;
+        assert!(installed_config(&path, Instant::now(), silent).is_err());
+        // Nor is one with a damaged port.
+        std::fs::write(path.join("port.conf"), "port = 4\u{fffd}\n").unwrap();
+        assert!(installed_config(&path, Instant::now(), silent).is_err());
+        // It could not say its port, but answers on the usual one.
+        let found = installed_config(&path, Instant::now(), |port| port == 47989).unwrap();
+        assert_eq!(found.ports().unwrap().http, 47989);
+        let host = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                let ports = butterpollo_config::config::Ports::from_base(48123);
+                port_file::write(&path, &ports).unwrap();
+            }
+        });
+        let config =
+            installed_config(&path, Instant::now() + Duration::from_secs(30), silent).unwrap();
+        assert_eq!(config.ports().unwrap().http, 48123);
+        host.join().unwrap();
+    }
+    #[test]
     fn a_stopped_service_is_offered_a_start_unless_it_is_disabled() {
         for start_type in [Type::AutoStart, Type::OnDemand] {
             let need = |state| service_need(state, start_type, false);
@@ -507,7 +569,7 @@ mod tests {
         unsafe { CloseHandle(held) }.unwrap();
         assert!(!mutex_exists(NAME), "a setup that ended or crashed");
         // The name setup gives it.
-        let setup = include_str!("../../../setup/src/system.rs");
+        let setup = include_str!("../../../setup/src/system/setup_lock.rs");
         // SAFETY: `SETUP_MUTEX` is a static NUL-terminated literal.
         let name = unsafe { SETUP_MUTEX.to_string() }.unwrap();
         assert!(setup.contains(&name.replace('\\', "\\\\")), "{name}");

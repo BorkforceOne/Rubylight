@@ -6,6 +6,7 @@ mod pending_renames;
 mod registry;
 mod security;
 mod services;
+mod setup_lock;
 
 pub use desktop::other_account;
 pub use links::followed;
@@ -20,16 +21,21 @@ pub use registry::{
 };
 pub(crate) use security::ScopedPrivileges;
 #[cfg(test)]
-pub(crate) use security::{INHERIT_OPERATIONS, set_permissions, trusted_folder};
+pub(crate) use security::{
+    INHERIT_OPERATIONS, WithoutPrivileges, inheriting, set_permissions, trusted_folder,
+};
 pub use security::{
-    Untrusted, create_restricted, go_on, inherit_contents, no_reparse_ancestors, no_reparse_points,
-    real_folder, restrict, restrict_except, trusted_tree, unless_linked, unlinked,
+    Untrusted, create_restricted, go_on, inherit_contents, inherit_contents_except,
+    no_reparse_ancestors, no_reparse_points, real_folder, restrict, restrict_except, trusted_tree,
+    unless_linked, unlinked,
 };
 pub use services::{
     delete_service, install_service, service_disabled, service_program, service_running,
     set_service_display_name, start_service, start_service_unless_disabled, stop_service,
     wait_stopped,
 };
+
+pub use setup_lock::{setup_lock_contended, try_setup_lock};
 
 use crate::log::line;
 use anyhow::{Context, Result, bail, ensure};
@@ -669,75 +675,6 @@ pub fn relaunch_elevated() -> Result<i32> {
     }
 }
 
-/// Whether `error` means another setup holds the setup-wide lock:
-/// `ERROR_SHARING_VIOLATION` (32) from the share-mode-0 lock file, or
-/// `ERROR_LOCK_VIOLATION` (33).
-pub fn setup_lock_contended(error: &std::io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(32 | 33))
-}
-/// Held for a whole setup run (install, update, move, uninstall, repairs).
-/// Backed by a named kernel mutex in `Global\` restricted to SYSTEM and
-/// Administrators so unprivileged users (who lack `SeCreateGlobalPrivilege`)
-/// cannot squat, symlink, or DoS the setup lock in `%ProgramData%`.
-pub struct SetupLock(windows::Win32::Foundation::HANDLE);
-
-impl Drop for SetupLock {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is owned by this guard and was acquired in `try_setup_lock`.
-        unsafe {
-            let _ = ReleaseMutex(self.0);
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-/// Take the one setup at a time for a whole run (install, update, move,
-/// uninstall, repairs). Held by `main` from dispatch to exit, so two setups
-/// never stage, switch or remove under each other; the service's unattended
-/// driver repair instead skips quietly when this is taken.
-pub fn try_setup_lock() -> std::io::Result<SetupLock> {
-    use windows::{
-        Win32::{
-            Foundation::{HLOCAL, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-            Security::{
-                Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
-                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-            },
-        },
-        core::w,
-    };
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: `descriptor` is freed via `LocalFree` after `CreateMutexW`, which copies the
-    // descriptor; `handle` is either transferred to `SetupLock` or closed before returning.
-    unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            w!("D:P(A;;GA;;;SY)(A;;GA;;;BA)"),
-            1,
-            &mut descriptor,
-            None,
-        )
-        .map_err(std::io::Error::from)?;
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: false.into(),
-        };
-        let created = CreateMutexW(Some(&attributes), false, w!("Global\\RubylightSetup"));
-        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        let handle = created.map_err(std::io::Error::from)?;
-        let waited = WaitForSingleObject(handle, 0);
-        if waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED {
-            return Ok(SetupLock(handle));
-        }
-        let err = if waited == WAIT_TIMEOUT {
-            std::io::Error::from_raw_os_error(32)
-        } else {
-            std::io::Error::last_os_error()
-        };
-        let _ = CloseHandle(handle);
-        Err(err)
-    }
-}
 /// The `ButterpolloSetup-<guid>` task names in `schtasks /Query /FO CSV`
 /// output (the first quoted field of each row, a root task path).
 pub(crate) fn setup_task_names(output: &str) -> Vec<String> {
