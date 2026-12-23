@@ -2394,7 +2394,20 @@ test('before Work has started, a check that only the start can answer says so an
   // Nor are they what the closed setup puts on top.
   const report = readiness({ setupState: 'unconfigured' });
   assert.doesNotMatch(report, /class="finding/);
-  assert.match(report, /3 checked when you turn on Work · 1 optional · 2 passed/);
+  assert.match(report, /3 checked when you turn on Work · 1 checked when a background game starts · 2 passed/);
+});
+
+test('the counts of the closed list say what its rows say', () => {
+  for (const microphone of [true, false]) {
+    const checks = [...waiting, { id: 'audio', state: 'pending', title: 'Isolated microphone', detail: 'Its own recording device.' }];
+    const report = readiness({ setupState: 'ready', checks, capabilities: { ...windowsOnly, microphone } });
+    const counts = report.match(/class="counts[^>]*>([^<]*)/)[1];
+    assert.equal(/\d optional/.test(counts), / class="state[^>]*>Optional</.test(report), counts);
+    assert.equal(/\d optional/.test(counts), !microphone);
+    assert.match(counts, /1 checked when a background game starts/);
+    // Together they are all rows but the one named on top.
+    assert.equal(counts.match(/\d+/g).reduce((sum, n) => sum + Number(n), 0), checks.length - 1, counts);
+  }
 });
 
 test('checks that wait for the start hide neither a blocked nor an unknown one', () => {

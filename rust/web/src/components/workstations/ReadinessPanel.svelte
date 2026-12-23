@@ -64,10 +64,13 @@
   );
   const remaining = $derived(ordered.filter((check) => check !== first));
   const summary = $derived(summarizeChecks(remaining));
+  // The counts say the same as the rows do.
+  const isGameCheck = (check: WorkstationCheck) => check.state === 'pending' && check.id === 'controllers';
+  const gameCheckCount = $derived(remaining.filter(isGameCheck).length);
   const optionalPendingCount = $derived(
-    remaining.filter((check) => isOptionalCheck(check)).length,
+    remaining.filter((check) => isOptionalCheck(check) && !isGameCheck(check)).length,
   );
-  const requiredPendingCount = $derived(Math.max(0, summary.pending - optionalPendingCount));
+  const requiredPendingCount = $derived(Math.max(0, summary.pending - optionalPendingCount - gameCheckCount));
   const pendingCount = $derived.by(() => {
     if (setupState === 'unconfigured') return `${requiredPendingCount} checked when you turn on Work`;
     if (isTransitionalSetupState(setupState)) return `${requiredPendingCount} being checked`;
@@ -78,6 +81,7 @@
       summary.blocked && `${summary.blocked} blocked`,
       summary.unknown && `${summary.unknown} unknown`,
       requiredPendingCount && pendingCount,
+      gameCheckCount && `${gameCheckCount} checked when a background game starts`,
       optionalPendingCount && `${optionalPendingCount} optional`,
       summary.pass && `${summary.pass} passed`,
     ]

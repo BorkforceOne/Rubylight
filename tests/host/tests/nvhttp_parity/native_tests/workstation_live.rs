@@ -790,8 +790,7 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
         assert_eq!(status["capabilities"]["pen_input"], registered);
         let checks = status["checks"].as_array().unwrap();
         assert_eq!(checks.len(), 9);
-        let mut count = 0;
-        for repair in checks.iter().filter_map(|row| row.get("repair")) {
+        let complete = |repair: &Value| {
             for field in ["id", "label", "summary"] {
                 assert!(!repair[field].as_str().unwrap().is_empty());
             }
@@ -803,9 +802,31 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
             ] {
                 assert!(repair[field].is_boolean());
             }
-            count += 1;
+        };
+        // Work is off and nothing is approved, so only what Windows itself has to change can be
+        // repaired from here. What passed or waits for a start never offers anything.
+        for row in checks {
+            let id = row["id"].as_str().unwrap();
+            let offered = row.get("repair");
+            if let Some(repair) = offered {
+                complete(repair);
+                assert_eq!(row["state"], "blocked", "{row}");
+                let kind = repair["id"].as_str().unwrap();
+                assert!(
+                    matches!(
+                        (id, kind),
+                        ("provider", "enable_child_sessions" | "verify_rdp_listener")
+                            | ("clipboard", "disable_clipboard_sync")
+                    ),
+                    "{row}"
+                );
+            } else {
+                assert!(id != "clipboard" || row["state"] != "blocked", "{row}");
+            }
         }
-        assert!(count > 0);
+        if !status["repair"].is_null() {
+            complete(&status["repair"]);
+        }
         let post = |body| web(&s, "/api/workstations", Some(body), Some(&auth));
         for id in [
             "verify_rdp_listener",
@@ -814,6 +835,7 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
         ] {
             let guidance = post(json!({"action":"repair","repair_id":id})).await;
             assert_eq!(guidance.status, StatusCode::OK);
+            complete(&guidance.json()["repair"]);
             assert_eq!(guidance.json()["repair"]["id"], id);
             assert_eq!(guidance.json()["repair"]["automated"], false);
         }

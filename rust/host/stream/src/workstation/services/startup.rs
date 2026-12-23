@@ -128,6 +128,12 @@ pub fn checking(path: &Path) -> bool {
     readiness(path) == CHECKING
 }
 
+/// Whether the check under way has asked Windows for a child session. Windows had none right
+/// before, so one that is open now is the check's own.
+pub fn check_opens_child(h: &Shared) -> bool {
+    checking(&h.directory) && h.work_setup.asked.load(Ordering::Acquire)
+}
+
 #[derive(Default)]
 pub(crate) struct Setup {
     // Lives on Host even before first registration. No global peers or host ownership cycle.
@@ -137,6 +143,8 @@ pub(crate) struct Setup {
     revision: AtomicU64,
     /// Counts the checks, so that waiting for the end of an earlier one stops.
     checks: AtomicU64,
+    /// The check under way found no child session in Windows and then asked for its own.
+    asked: AtomicBool,
     /// A check began once more by itself, and none has succeeded since.
     repeated: AtomicBool,
     /// The check whose child session Windows is still closing, for the first rounds of asking.
@@ -232,6 +240,12 @@ pub fn pretend_refused(h: &Shared, row: StartupBlocker) -> &'static str {
     };
     report(&h.directory, reason);
     reason
+}
+
+/// Let a test stand where Windows has to sign out before a new check can say anything else.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pretend_sign_out(h: &Shared) {
+    report(&h.directory, SIGN_OUT);
 }
 
 #[cfg(test)]
@@ -427,6 +441,7 @@ pub fn configure(
         report(&h.directory, SIGN_OUT);
         return Ok(());
     }
+    setup.asked.store(false, Ordering::Release);
     report(&h.directory, CHECKING);
     let check = setup.checks.fetch_add(1, Ordering::AcqRel) + 1;
     let host = h.clone();
@@ -793,6 +808,7 @@ fn install(
         return Err(DISABLED.into());
     }
     journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
+    h.work_setup.asked.store(true, Ordering::Release);
     let proof = measure(&mut check, &services);
     let unopened = check.unopened_applications().to_vec();
     let closed = check.end(1);
@@ -1638,6 +1654,20 @@ mod tests {
         std::fs::write(&journal_path, b"{not-valid-json").unwrap();
         assert!(cleanup_pending_at(&host.directory));
         assert!(host.workstation_busy());
+    }
+
+    #[test]
+    fn only_a_check_that_found_no_child_session_calls_an_open_one_its_own() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        report(&host.directory, CHECKING);
+        assert!(!check_opens_child(host), "it has not looked yet");
+        host.work_setup.asked.store(true, Ordering::Release);
+        assert!(check_opens_child(host));
+        for over in [READY, PARENT, RECOVER] {
+            report(&host.directory, over);
+            assert!(!check_opens_child(host), "{over}");
+        }
     }
 
     /// Rubylight#341: one application Windows does not let Work open stopped all of Work,

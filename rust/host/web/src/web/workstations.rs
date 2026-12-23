@@ -62,6 +62,8 @@ struct Discovery {
     console: Option<bool>,
     children: Option<bool>,
     child_busy: Option<bool>,
+    /// The open child session is the one the running check asked for.
+    own_child: bool,
     listener: Option<bool>,
     routes: RouteChecks,
     controllers: Exposure,
@@ -71,6 +73,8 @@ struct Discovery {
 
 impl Discovery {
     fn read(h: &Shared) -> Self {
+        // Asked first: the check can end while Windows answers, and its session is gone by then.
+        let own_child = services::check_opens_child(h);
         let session = workstation::inventory().ok();
         let console = session.as_ref().map(|snapshot| {
             snapshot.console_session_id == Some(snapshot.current_session_id)
@@ -109,6 +113,7 @@ impl Discovery {
             console,
             children,
             child_busy,
+            own_child,
             listener,
             routes,
             controllers: if console == Some(true) {
@@ -176,6 +181,9 @@ impl Discovery {
                 Blocked,
                 "Windows child sessions are disabled. Automatic sign-in requires them to be enabled before you sign in at the PC. Keep your current Windows and firewall settings while support is being verified.",
             ),
+            (Some(true), Some(true), _) if self.own_child => {
+                (Pass, "The supervised child session is running.")
+            }
             (Some(true), Some(true), _) => (
                 Blocked,
                 "A child session is already in use. Rubylight will leave it running.",
@@ -497,24 +505,24 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
         "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
 }
 
-/// Open Setup only while something in it has to change: nothing is approved, or
-/// the last start refused the saved setup itself (an application that was moved,
-/// a taken port). Otherwise a new check can clear the refusal, once Work is on.
+/// Open Setup only when the last start refused the saved setup itself (an application
+/// that was moved, a taken port). Otherwise a new check can clear the refusal, but only
+/// while Work is on and has something to open: the setup's own steps ask for both.
 /// `None`: the setup could not be read, so nobody knows what it approves.
 fn next_step(
     policy: Option<&WorkstationProvisioning>,
     blocker: Option<StartupBlocker>,
 ) -> Option<SetupRepairKind> {
-    let nothing_to_open = policy.is_some_and(|policy| {
-        policy.applications.is_empty() && policy.presentation_default == PresentationMode::Apps
-    });
-    if nothing_to_open || blocker == Some(StartupBlocker::Setup) {
-        Some(SetupRepairKind::ConfigureApplications)
-    } else {
-        policy
-            .is_none_or(|policy| policy.enabled)
-            .then_some(SetupRepairKind::RevalidatePolicy)
+    if blocker == Some(StartupBlocker::Setup) {
+        return Some(SetupRepairKind::ConfigureApplications);
     }
+    policy
+        .is_none_or(|policy| {
+            policy.enabled
+                && (!policy.applications.is_empty()
+                    || policy.presentation_default == PresentationMode::Desktop)
+        })
+        .then_some(SetupRepairKind::RevalidatePolicy)
 }
 
 /// Put the reason of the last refused start on the row it belongs to.
@@ -573,6 +581,8 @@ fn enrich(
     value["provisioning_revision"] = json!(services::provisioning_revision(h));
     let configured = services::provisioning(h);
     let (mut state, mut message) = services::setup_state(h);
+    // A new check says nothing new while one runs, or before Windows has signed out.
+    let answers = !matches!(state, "checking" | "needs_sign_out");
     if let Err(reason) = configured.as_ref() {
         state = "blocked";
         message = (*reason).into();
@@ -592,10 +602,10 @@ fn enrich(
         message = "Work stopped because a session isolation check failed. Verify the child session and its devices.".into();
     }
     let blocker = services::blocker(&h.directory);
-    // Under a running check nothing is left to do.
-    let next = (state != "checking")
+    let next = answers
         .then(|| next_step(configured.as_ref().ok(), blocker))
         .flatten();
+    let unreadable = configured.is_err();
     let policy = configured.unwrap_or_default();
     let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
@@ -628,6 +638,7 @@ fn enrich(
         Some("active" | "detached")
     );
     let mut clipboard_blocked = false;
+    let mut opens_setup = false;
     if let Some(checks) = value["checks"].as_array_mut() {
         for row in checks.iter_mut() {
             // What only a start answers has nothing to repair yet.
@@ -656,6 +667,16 @@ fn enrich(
                     }
                 }
                 Some("provider") => continue,
+                // Nobody knows whether Work uses sound at all. A refused start keeps its reason.
+                Some(id @ ("playback" | "audio"))
+                    if unreadable && (pending || id == "playback") =>
+                {
+                    row["state"] = json!("unknown");
+                    row["detail"] = json!(
+                        "Rubylight could not read the saved setup, so it does not know whether Work uses this."
+                    );
+                    continue;
+                }
                 Some("playback") if !policy.playback => {
                     row["state"] = json!("pass");
                     row["detail"] = json!("Playback is off.");
@@ -693,14 +714,20 @@ fn enrich(
                         row["state"] = json!("blocked");
                         row["detail"] = json!(message);
                     }
-                    match next {
-                        // The setup is no matter of this row: its own step asks for an
-                        // application, and the row of the independent desktop names a refused one.
-                        Some(ConfigureApplications) | None => continue,
-                        Some(kind) => kind,
+                    // A refused setup is named on the row of the independent desktop.
+                    if next != Some(RevalidatePolicy) {
+                        continue;
                     }
+                    RevalidatePolicy
                 }
-                Some("encoder") if row["state"] != json!("pass") => RevalidatePolicy,
+                // With Work off, or perhaps off, a new check ends before it asks the encoder.
+                Some("encoder")
+                    if row["state"] != json!("pass")
+                        && next == Some(RevalidatePolicy)
+                        && !unreadable =>
+                {
+                    RevalidatePolicy
+                }
                 _ => continue,
             };
             row["repair"] = repair(kind, blocker);
@@ -708,9 +735,15 @@ fn enrich(
         clipboard_blocked = checks
             .iter()
             .any(|row| row["id"] == json!("clipboard") && row["state"] == json!("blocked"));
+        opens_setup = checks
+            .iter()
+            .any(|row| row["repair"]["id"] == json!(ConfigureApplications));
     }
     if value.get("repair").is_none() && state != "ready" {
-        if discovery.children == Some(false) {
+        // The row of the independent desktop can have a repair of its own that comes first.
+        if next == Some(ConfigureApplications) && !opens_setup {
+            value["repair"] = repair(ConfigureApplications, blocker);
+        } else if discovery.children == Some(false) {
             value["repair"] = repair(EnableChildSessions, blocker);
         } else if clipboard_blocked {
             value["repair"] = repair(DisableClipboardSync, blocker);
@@ -964,6 +997,7 @@ mod tests {
             console: None,
             children: None,
             child_busy: None,
+            own_child: false,
             listener: None,
             routes: RouteChecks {
                 playback: Err(PinRefusal::Unknown),
@@ -1116,9 +1150,10 @@ mod tests {
         let next_step =
             |policy: &WorkstationProvisioning, blocker| next_step(Some(policy), blocker);
         let mut policy = WorkstationProvisioning::default();
-        assert_eq!(next_step(&policy, None), Some(ConfigureApplications));
+        // The setup's own step asks for an application. A check would end before it began.
+        assert_eq!(next_step(&policy, None), None);
         policy.enabled = true;
-        assert_eq!(next_step(&policy, None), Some(ConfigureApplications));
+        assert_eq!(next_step(&policy, None), None);
         policy.presentation_default = PresentationMode::Desktop;
         assert_eq!(next_step(&policy, None), Some(RevalidatePolicy));
         policy.presentation_default = PresentationMode::Apps;
@@ -1164,6 +1199,7 @@ mod tests {
                 console: Some(true),
                 children: Some(true),
                 child_busy: Some(false),
+                own_child: false,
                 listener: Some(true),
                 routes: RouteChecks { playback: Ok(()) },
                 controllers: Exposure::NoneVisible,
@@ -1405,6 +1441,7 @@ mod tests {
             console: Some(true),
             children: Some(true),
             child_busy: Some(false),
+            own_child: false,
             listener: Some(true),
             routes: RouteChecks { playback: Ok(()) },
             controllers: Exposure::NoneVisible,
@@ -1467,35 +1504,136 @@ mod tests {
         }
     }
 
+    /// Step 2 of the setup asks for an application. A check that failed for another reason,
+    /// such as a child session in use, must not ask for one too.
     #[test]
-    fn approving_an_application_is_offered_only_while_none_is_approved() {
+    fn no_check_asks_for_an_application() {
+        let blocked = Discovery {
+            child_busy: Some(true),
+            ..prepared()
+        };
         let unanswered = Discovery {
             children: None,
             ..prepared()
         };
-        let f = with_setup(&WorkstationProvisioning::default());
-        // With nothing else to do, only the setup's own step asks for one.
-        let page = setup_page(&f.host, &prepared(), Value::Null);
-        for row in page["checks"].as_array().unwrap() {
-            assert_eq!(row.get("repair"), None, "{row}");
+        for policy in [WorkstationProvisioning::default(), one_application()] {
+            let f = with_setup(&policy);
+            for (found, state) in [
+                (&prepared(), "pass"),
+                (&blocked, "blocked"),
+                (&unanswered, "unknown"),
+            ] {
+                let page = setup_page(&f.host, found, Value::Null);
+                assert_eq!(page.get("repair"), None);
+                assert_eq!(check(&page, "provider")["state"], state);
+                for row in page["checks"].as_array().unwrap() {
+                    assert_eq!(row.get("repair"), None, "{row}");
+                }
+            }
         }
-        let page = setup_page(&f.host, &unanswered, Value::Null);
-        assert_eq!(page["capabilities"]["desktop_presentation"], false);
-        assert_eq!(check(&page, "isolation").get("repair"), None);
-        let offered = &check(&page, "provider")["repair"];
-        assert_eq!(offered["id"], "configure_applications");
+        let offered = repair(SetupRepairKind::ConfigureApplications, None);
         for text in ["label", "summary"] {
             let said = offered[text].as_str().unwrap();
             assert!(said.contains("application"), "{said}");
             assert!(!said.contains("desktop"), "a dead end here: {said}");
         }
+    }
 
-        let f = with_setup(&one_application());
-        for found in [prepared(), unanswered] {
-            let page = setup_page(&f.host, &found, Value::Null);
-            for row in page["checks"].as_array().unwrap() {
-                assert_ne!(row["repair"]["id"], "configure_applications", "{row}");
+    #[test]
+    fn a_new_check_is_offered_for_the_encoder_only_while_work_is_on() {
+        for encoder in [Some(""), None] {
+            let d = Discovery {
+                encoder,
+                ..prepared()
+            };
+            for enabled in [false, true] {
+                let f = with_setup(&WorkstationProvisioning {
+                    enabled,
+                    ..one_application()
+                });
+                let page = setup_page(&f.host, &d, Value::Null);
+                let row = check(&page, "encoder");
+                assert_ne!(row["state"], "pass");
+                let offered = row["repair"]["id"].as_str();
+                assert_eq!(offered, enabled.then_some("revalidate_policy"));
             }
+        }
+    }
+
+    #[test]
+    fn no_new_check_is_offered_before_windows_has_signed_out() {
+        let f = with_setup(&WorkstationProvisioning {
+            enabled: true,
+            ..one_application()
+        });
+        services::pretend_sign_out(&f.host);
+        let d = Discovery {
+            encoder: Some(""),
+            ..prepared()
+        };
+        let page = setup_page(&f.host, &d, Value::Null);
+        assert_eq!(page["setup_state"], "needs_sign_out");
+        for row in page["checks"].as_array().unwrap() {
+            assert_eq!(row.get("repair"), None, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_refused_setup_always_leaves_a_way_into_it() {
+        let f = with_setup(&WorkstationProvisioning {
+            enabled: true,
+            ..one_application()
+        });
+        let reason = services::pretend_refused(&f.host, StartupBlocker::Setup);
+        for (found, row, top) in [
+            (prepared(), "configure_applications", None),
+            (
+                Discovery {
+                    children: Some(false),
+                    listener: None,
+                    ..prepared()
+                },
+                "enable_child_sessions",
+                Some("configure_applications"),
+            ),
+            (
+                Discovery {
+                    listener: Some(false),
+                    ..prepared()
+                },
+                "verify_rdp_listener",
+                Some("configure_applications"),
+            ),
+        ] {
+            let page = setup_page(&f.host, &found, Value::Null);
+            assert_eq!(page["setup_message"], reason);
+            assert_eq!(check(&page, "provider")["repair"]["id"], row);
+            assert_eq!(page["repair"]["id"].as_str(), top);
+            if top.is_some() {
+                assert_eq!(page["repair"]["label"], "Review the Work setup");
+            }
+        }
+    }
+
+    #[test]
+    fn the_child_session_of_the_running_check_is_no_stranger() {
+        let f = with_setup(&one_application());
+        for (own_child, state, said) in [
+            (true, "pass", "The supervised child session is running."),
+            (
+                false,
+                "blocked",
+                "A child session is already in use. Rubylight will leave it running.",
+            ),
+        ] {
+            let d = Discovery {
+                child_busy: Some(true),
+                own_child,
+                ..prepared()
+            };
+            let page = setup_page(&f.host, &d, Value::Null);
+            assert_eq!(check(&page, "provider")["state"], state);
+            assert_eq!(check(&page, "provider")["detail"], said);
         }
     }
 
@@ -1571,6 +1709,22 @@ mod tests {
             let offered = &check(&page, "provider")["repair"];
             assert_eq!(offered["id"], repair);
             assert_ne!(offered["label"], "Approve an application");
+            // Whether Work uses sound is not known, so neither "off" nor a missing device.
+            for playback in [Ok(()), Err(PinRefusal::RenderCandidate)] {
+                let d = Discovery {
+                    routes: RouteChecks { playback },
+                    encoder: Some(""),
+                    ..prepared()
+                };
+                let page = setup_page(&f.host, &d, Value::Null);
+                for id in ["playback", "audio"] {
+                    let row = check(&page, id);
+                    assert_eq!(row["state"], "unknown", "{row}");
+                    assert!(row["detail"].as_str().unwrap().contains("could not read"));
+                    assert_eq!(row.get("repair"), None, "{row}");
+                }
+                assert_eq!(check(&page, "encoder").get("repair"), None);
+            }
         }
     }
 
