@@ -4,7 +4,7 @@
 //! fail at any time. The picture's loop therefore only takes what is ready here. Slow, broken
 //! or late sound is silence that ends by itself: it is opened again, and [`News`] tells the
 //! host's log. Whether the sound may be heard at all is not decided here: the worker checks its
-//! routes around every [`Sound::take`], and a route that is lost still ends the stream.
+//! routes around every [`Sound::take_all`], and a route that is lost still ends the stream.
 
 use super::audio::{EXPIRY, Packet};
 use crate::workstation::supervisor::Refusal;
@@ -26,8 +26,8 @@ const LAST_RETRY: Duration = Duration::from_secs(8);
 const LOOK: Duration = Duration::from_millis(2);
 /// Somebody who ends the sound during a pause waits no longer than this for the thread.
 const NAP: Duration = Duration::from_millis(50);
-/// The most packets that can still be fresh: 5 ms each.
-const KEPT: usize = 10;
+/// The most packets that can still be fresh: 5 ms each. One answer to the host carries them all.
+pub(in crate::workstation) const KEPT: usize = 10;
 
 /// For the host's log only. It names no program, device or person.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,9 +111,13 @@ impl Sound {
         Ok(Self(shared))
     }
 
-    /// The oldest packet that is still fresh, and how old what was left out before it was.
-    /// Nothing yet is a normal answer.
-    pub fn take(&self) -> Option<Packet> {
+    /// Every packet that is still fresh, the oldest first. Nothing yet is a normal answer.
+    pub fn take_all(&self) -> Vec<Packet> {
+        std::iter::from_fn(|| self.take()).take(KEPT).collect()
+    }
+
+    /// The oldest one, and how old what was left out before it was.
+    fn take(&self) -> Option<Packet> {
         let mut ready = self.0.ready();
         while let Some(packet) = ready.packets.pop_front() {
             if !packet.late() {
@@ -415,5 +419,23 @@ mod tests {
         keep(&ended, packet(Instant::now()));
         assert_eq!(sound.take().unwrap().skipped, Duration::ZERO);
         assert!(sound.take().is_none());
+    }
+
+    #[test]
+    fn all_that_is_ready_comes_at_once_and_what_was_dropped_with_the_first() {
+        let ended = Ended(Arc::default());
+        let sound = Sound(ended.0.clone());
+        assert!(sound.take_all().is_empty());
+        keep(&ended, packet(Instant::now() - EXPIRY));
+        let start = Instant::now();
+        for _ in 1..KEPT {
+            keep(&ended, packet(Instant::now()));
+        }
+        let all = sound.take_all();
+        assert_eq!(all.len(), KEPT - 1);
+        assert!(all[0].skipped >= EXPIRY && all[0].captured >= start);
+        assert!(all[1..].iter().all(|next| next.skipped.is_zero()));
+        assert!(all.windows(2).all(|two| two[0].captured <= two[1].captured));
+        assert!(sound.take_all().is_empty());
     }
 }

@@ -150,13 +150,16 @@ impl Playback {
         self.route.check(self.route.game.into())
     }
 
-    /// Only what the sound's own thread has ready. An error is about the route or the window,
+    /// All that the sound's own thread has ready. An error is about the route or the window,
     /// never about a capture that is slow or broken.
-    pub(super) fn poll(&mut self, target: &BoundWindow, format: Format) -> Result<Option<Packet>> {
-        self.recheck()?;
-        target.recheck()?;
+    ///
+    /// The worker checks the route, the approval and the window itself right before and right
+    /// after every request, and sends nothing if one of them fails. Only a new capture looks once
+    /// more: opening the process takes a moment.
+    pub(super) fn poll(&mut self, target: &BoundWindow, format: Format) -> Result<Vec<Packet>> {
         if self.sound.is_none() {
             let process = target.audio_process()?;
+            self.recheck()?;
             let sound = Sound::start(move |ended| {
                 Stream::open(&process, format, ended).map_err(refused(RefusalStep::FeedSoundOpen))
             })?;
@@ -164,10 +167,7 @@ impl Playback {
         }
         let (opened, sound) = self.sound.as_ref().expect("started above");
         ensure!(*opened == format, "game audio format changed");
-        let packet = sound.take();
-        target.recheck()?;
-        self.recheck()?;
-        Ok(packet)
+        Ok(sound.take_all())
     }
 
     pub(super) fn news(&self) -> Option<News> {

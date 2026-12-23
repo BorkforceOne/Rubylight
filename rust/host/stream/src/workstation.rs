@@ -753,10 +753,7 @@ impl WindowSource for WindowVideo {
             .map_err(failed(RefusalStep::FeedSurface))
     }
 
-    fn game_audio(
-        &mut self,
-        format: audio::Format,
-    ) -> Result<Option<audio::Packet>, ProviderError> {
+    fn game_audio(&mut self, format: audio::Format) -> Result<Vec<audio::Packet>, ProviderError> {
         let CapturePin::Window(_, target) = &*self.target else {
             return Err(ProviderError::Unavailable);
         };

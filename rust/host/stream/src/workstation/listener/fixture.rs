@@ -34,10 +34,7 @@ impl WindowSource for BoxedWindow {
     fn application_id(&self) -> Option<u64> {
         self.0.application_id()
     }
-    fn game_audio(
-        &mut self,
-        format: audio::Format,
-    ) -> Result<Option<audio::Packet>, ProviderError> {
+    fn game_audio(&mut self, format: audio::Format) -> Result<Vec<audio::Packet>, ProviderError> {
         self.0.game_audio(format)
     }
     fn game_sound_news(&mut self) -> Option<sound::News> {

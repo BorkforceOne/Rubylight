@@ -144,10 +144,9 @@ pub trait WindowSource {
     /// Only a game source with independently verified speaker isolation
     /// and process capture for this exact window may return sound. An
     /// ordinary Work source (including the audio-off child) must refuse.
-    fn game_audio(
-        &mut self,
-        _format: audio::Format,
-    ) -> Result<Option<audio::Packet>, ProviderError> {
+    /// Returns all that is ready, the oldest first: every question takes
+    /// time from the pictures.
+    fn game_audio(&mut self, _format: audio::Format) -> Result<Vec<audio::Packet>, ProviderError> {
         Err(ProviderError::Unavailable)
     }
     /// How the capture of that sound is doing, for the host's log.
@@ -428,7 +427,7 @@ impl<S: WindowSource> Feed<S> {
         host: &mut Coordinator<P>,
         receiver: &Receiver,
         format: audio::Format,
-    ) -> Result<Option<audio::Packet>, CoordinatorError> {
+    ) -> Result<Vec<audio::Packet>, CoordinatorError> {
         if self.saved_application.is_none()
             || receiver.attachment != self.surface.publisher
             || !Weak::ptr_eq(&receiver.source, &Arc::downgrade(&self.surface.active))
@@ -442,12 +441,12 @@ impl<S: WindowSource> Feed<S> {
         // Never start sound before the first successful picture or while
         // waiting for recovery from a rejected video batch.
         if receiver.needs_keyframe || receiver.floor == 0 || self.last_completed != receiver.floor {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         self.recheck_isolation_now(host)?;
         self.check_approval(host)?;
         let source = self.source.as_mut().ok_or_else(stale)?;
-        let packet = self
+        let packets = self
             .opening
             .run(Step::Sound, || source.game_audio(format))
             .map_err(CoordinatorError::Provider)?;
@@ -458,7 +457,7 @@ impl<S: WindowSource> Feed<S> {
         {
             return Err(stale());
         }
-        Ok(packet)
+        Ok(packets)
     }
 
     /// Just like a picture, an audio reply can outlive its route while in

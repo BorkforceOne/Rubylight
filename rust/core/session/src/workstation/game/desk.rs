@@ -344,7 +344,6 @@ impl<S: Stand> SessionDesk<S> {
             host: open.host.clone(),
             window,
             program: Some(self.stand.program()),
-            listen: Instant::now(),
         }))
     }
 }
@@ -545,8 +544,6 @@ struct Film<S: Stand, W: WindowSource, P, A> {
     window: GameWindow<W, P, A>,
     /// The game's program, until the log has heard of its late sound.
     program: Option<String>,
-    /// Asking the worker for sound costs a round trip.
-    listen: Instant,
 }
 
 impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, P, A> {
@@ -565,12 +562,10 @@ impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, 
     }
 
     fn sound(&mut self, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal> {
-        let now = Instant::now();
-        if now < self.listen {
+        if Instant::now() < self.window.sound_due() {
             return Ok(());
         }
-        let sent = self
-            .window
+        self.window
             .poll_audio(&mut *locked(&self.host), |packets| {
                 out.extend_from_slice(packets);
                 true
@@ -585,8 +580,6 @@ impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, 
                 "late sound of the background game was left out, told once per stream"
             );
         }
-        // A packet lasts at least 5 ms. Behind it may be the next one.
-        self.listen = now + Duration::from_millis(if sent { 1 } else { 2 });
         Ok(())
     }
 }

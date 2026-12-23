@@ -407,7 +407,7 @@ impl WindowSource for LargeWindow {
     fn game_audio(
         &mut self,
         format: host::game::audio::Format,
-    ) -> Result<Option<host::game::audio::Packet>, ProviderError> {
+    ) -> Result<Vec<host::game::audio::Packet>, ProviderError> {
         if !matches!(
             self.video.marker,
             66 | game::LOSS_DURING_AUDIO
@@ -424,7 +424,7 @@ impl WindowSource for LargeWindow {
             let sound = self
                 .sound
                 .get_or_insert_with(|| game::troubled_sound(format));
-            return Ok(sound.take());
+            return Ok(sound.take_all());
         }
         self.sounds += 1;
         let late = self.video.marker == game::LATE_AUDIO;
@@ -444,7 +444,7 @@ impl WindowSource for LargeWindow {
             self.video.alive.store(false, SeqCst);
         }
         self.lose_after_check = self.video.marker == game::LOSS_AFTER_AUDIO;
-        Ok(Some(packet))
+        Ok(vec![packet])
     }
     fn game_sound_news(&mut self) -> Option<host::game::sound::News> {
         self.sound.as_ref()?.news()

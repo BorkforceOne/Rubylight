@@ -2,14 +2,15 @@
 //! captured image or one asynchronous encoder submission may be outstanding.
 
 use super::{
-    Binding, CAPTURE_MAX_AGE, ENCODE_WAIT, Port, ProviderError, Reply, Request, Result, Topology,
-    WAIT, decode, encode, fragments, require, send,
+    Binding, CAPTURE_MAX_AGE, ENCODE_WAIT, Port, ProviderError, Reply, Request, Result,
+    SoundPacket, Topology, WAIT, decode, encode, fragments, require, send,
 };
 use crate::workstation::{
     presentation::feed::{Output, StreamFormat, WindowSource},
     supervisor::Refusal,
 };
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 enum Phase<I> {
     Empty,
@@ -302,27 +303,25 @@ where
             } => {
                 require(self.application.is_some() && self.last_picture == Some(image))?;
                 let format = super::audio::Format::new(packet_ms, high_quality)?;
-                let packet = self.source.game_audio(format)?;
+                let sound = self.source.game_audio(format)?;
                 let news = self.source.game_sound_news();
                 self.source.recheck()?;
-                let (length, age_ns, skipped_ns) = match packet.as_ref() {
-                    Some(frame) => {
-                        require(frame.format == format)?;
-                        let age = frame.captured.elapsed();
-                        (
-                            frame.bytes.len() as u16,
-                            age.as_nanos() as u64,
-                            frame.skipped.as_nanos() as u64,
-                        )
-                    }
-                    None => (0, 0, 0),
-                };
+                require(sound.len() <= super::sound::KEPT)?;
+                let mut bytes = Zeroizing::new(Vec::new());
+                let mut packets = Vec::with_capacity(sound.len());
+                for packet in &sound {
+                    require(packet.format == format)?;
+                    packets.push(SoundPacket(
+                        packet.bytes.len() as u16,
+                        packet.captured.elapsed().as_nanos() as u64,
+                        packet.skipped.as_nanos() as u64,
+                    ));
+                    bytes.extend_from_slice(&packet.bytes);
+                }
                 let deadline = self.activity + WAIT;
                 let reply = Reply::GameAudio {
                     image,
-                    length,
-                    age_ns,
-                    skipped_ns,
+                    packets,
                     news,
                 };
                 self.unanswered = false;
@@ -331,8 +330,8 @@ where
                     &encode(self.key, self.sequence, reply)?,
                     deadline,
                 )?;
-                if let Some(frame) = packet {
-                    fragments::send(self.key, self.sequence, &frame.bytes, |part| {
+                if !bytes.is_empty() {
+                    fragments::send(self.key, self.sequence, &bytes, |part| {
                         send(&mut self.port, part, deadline)
                     })?;
                 }

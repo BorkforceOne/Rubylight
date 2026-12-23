@@ -156,6 +156,7 @@ impl Game {
             receiver,
             audio: None,
             late_sound: None,
+            rhythm: audio::Rhythm::new(Instant::now()),
             owner: owner.clone(),
             session: session.clone(),
             packetizer: VideoPacketizer {
@@ -191,6 +192,7 @@ pub struct GameWindow<S: WindowSource, P = (), A = ()> {
     receiver: Receiver,
     audio: Option<audio::Sender>,
     late_sound: Option<Duration>,
+    rhythm: audio::Rhythm,
     owner: Attachment,
     session: Arc<Session<P, A>>,
     packetizer: VideoPacketizer,

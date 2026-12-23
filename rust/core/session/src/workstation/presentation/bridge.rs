@@ -19,7 +19,7 @@ use super::{
     feed::{Feed, InputTarget, Output, TargetObservation, WindowSource, video::Topology},
 };
 use crate::workstation::{
-    game::{audio, sound::News},
+    game::{audio, sound},
     provider::{ProviderError, ProviderSession},
     supervisor::{InputStop, Refusal},
 };
@@ -31,6 +31,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, ProviderError>;
 
@@ -321,16 +322,21 @@ enum Request {
     Check {},
 }
 
+/// One Opus packet of a game: its length, how old it is and how old the oldest sound was that the
+/// worker left out before it, both in nanoseconds. Without names, because one message has to hold
+/// ten of them.
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct SoundPacket(u16, u64, u64);
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "status", rename_all = "snake_case")]
 enum Reply {
+    /// Their bytes follow in one piece, in this order.
     GameAudio {
         image: u64,
-        length: u16,
-        age_ns: u64,
-        skipped_ns: u64,
+        packets: Vec<SoundPacket>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        news: Option<News>,
+        news: Option<sound::News>,
     },
     Format {
         rate_millihz: u32,
@@ -516,7 +522,7 @@ impl<P: Port> Exchange<P> {
         }
     }
 
-    fn game_audio(&mut self, format: audio::Format) -> Result<Option<audio::Packet>> {
+    fn game_audio(&mut self, format: audio::Format) -> Result<Vec<audio::Packet>> {
         let image = self.last_picture.ok_or(ProviderError::Unavailable)?;
         let start = Instant::now();
         // The worker only takes what its sound thread has ready, but checks its routes around
@@ -525,9 +531,7 @@ impl<P: Port> Exchange<P> {
         let deadline = start + WAIT;
         let Reply::GameAudio {
             image: observed,
-            length,
-            age_ns,
-            skipped_ns,
+            packets,
             news,
         } = self.call(
             Request::GameAudio {
@@ -542,30 +546,41 @@ impl<P: Port> Exchange<P> {
         };
         require(image == observed && Instant::now() < deadline)?;
         match news {
-            Some(News::Open { ms }) => {
+            Some(sound::News::Open { ms }) => {
                 tracing::info!(ms, "Windows captures the background game's sound")
             }
-            Some(News::Failed { ms, refusal }) => {
+            Some(sound::News::Failed { ms, refusal }) => {
                 tracing::warn!(ms, %refusal, "the background game's sound failed and is opened again")
             }
             None => {}
         }
-        if length == 0 {
-            require(age_ns == 0 && skipped_ns == 0)?;
-            return Ok(None);
+        require(packets.len() <= sound::KEPT)?;
+        let mut length = 0;
+        for &SoundPacket(bytes, ..) in &packets {
+            require((2..=audio::MAX_BYTES).contains(&usize::from(bytes)))?;
+            length += usize::from(bytes);
         }
-        let length = usize::from(length);
-        require((2..=audio::MAX_BYTES).contains(&length))?;
-        // Charge the full round trip to the sample. The worker's monotonic
-        // clock need not have the same origin as the host's.
-        let captured = start
-            .checked_sub(Duration::from_nanos(age_ns))
-            .ok_or(ProviderError::Unavailable)?;
-        let bytes = fragments::receive(self.key, self.sequence, length, || {
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let bytes = Zeroizing::new(fragments::receive(self.key, self.sequence, length, || {
             receive(&mut self.port, deadline)
-        })?;
-        let packet = format.packet(captured, bytes)?;
-        Ok(Some(packet.after(Duration::from_nanos(skipped_ns))))
+        })?);
+        let mut rest = bytes.as_slice();
+        packets
+            .into_iter()
+            .map(|SoundPacket(length, age_ns, skipped_ns)| {
+                let (opus, behind) = rest.split_at(length.into());
+                rest = behind;
+                // Charge the full round trip to the sample. The worker's monotonic
+                // clock need not have the same origin as the host's.
+                let captured = start
+                    .checked_sub(Duration::from_nanos(age_ns))
+                    .ok_or(ProviderError::Unavailable)?;
+                let packet = format.packet(captured, opus.to_vec())?;
+                Ok(packet.after(Duration::from_nanos(skipped_ns)))
+            })
+            .collect()
     }
 
     fn call(&mut self, request: Request, deadline: Instant) -> Result<Reply> {
@@ -728,7 +743,7 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
         self.capture_lead
     }
 
-    fn game_audio(&mut self, format: audio::Format) -> Result<Option<audio::Packet>> {
+    fn game_audio(&mut self, format: audio::Format) -> Result<Vec<audio::Packet>> {
         require(self.application.is_some())?;
         exchange(&self.exchange, |worker| worker.game_audio(format))
     }

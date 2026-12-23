@@ -1484,3 +1484,225 @@ mod ended_window {
         }
     }
 }
+
+/// Both ends of the pipe on one thread: the worker answers as soon as the host has asked.
+#[derive(Default, Clone)]
+struct Wire(Rc<RefCell<[std::collections::VecDeque<Vec<u8>>; 2]>>);
+impl Port for Wire {
+    fn try_send(&mut self, data: &[u8]) -> Result<bool> {
+        self.0.borrow_mut()[1].push_back(data.to_owned());
+        Ok(true)
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.borrow_mut()[0].pop_front())
+    }
+}
+
+struct Answering {
+    worker: Worker<Wire, Sounding>,
+    wire: Wire,
+}
+impl Port for Answering {
+    fn try_send(&mut self, data: &[u8]) -> Result<bool> {
+        self.wire.0.borrow_mut()[0].push_back(data.to_owned());
+        self.worker.pump()
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+        let reply = self.wire.0.borrow_mut()[1].pop_front();
+        reply.map(Some).ok_or(ProviderError::Unavailable)
+    }
+}
+
+#[derive(Default)]
+struct Sound {
+    ready: Vec<audio::Packet>,
+    checks: usize,
+}
+
+struct Sounding(Rc<RefCell<Sound>>);
+impl WindowSource for Sounding {
+    type Image = ();
+    type Encoded = Vec<u8>;
+    fn stream_format(&self) -> Result<super::super::feed::StreamFormat> {
+        Ok(counting_stream(false))
+    }
+    fn recheck(&mut self) -> Result<()> {
+        self.0.borrow_mut().checks += 1;
+        Ok(())
+    }
+    fn game_audio(&mut self, _: audio::Format) -> Result<Vec<audio::Packet>> {
+        Ok(std::mem::take(&mut self.0.borrow_mut().ready))
+    }
+    fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+        Ok(Some((Instant::now(), ())))
+    }
+    fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+        Ok(Output::Whole {
+            independent: true,
+            data: vec![1],
+        })
+    }
+    fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+        Err(ProviderError::Unavailable)
+    }
+}
+
+/// A game's window that has shown its first picture.
+fn sounding() -> (Exchange<Answering>, Rc<RefCell<Sound>>) {
+    let wire = Wire::default();
+    let selection = Selection::new(5, ApprovalScope([9; 16])).unwrap();
+    let binding = Binding::new(
+        5,
+        selection.for_application(42.try_into().unwrap()),
+        [64; 16],
+    )
+    .unwrap();
+    let sound = Rc::<RefCell<Sound>>::default();
+    let worker = Worker::new(wire.clone(), binding, Sounding(sound.clone())).unwrap();
+    let mut host = Exchange {
+        port: Answering { worker, wire },
+        key: binding.key(),
+        sequence: 0,
+        pending: None,
+        captured: None,
+        last_picture: None,
+        next: NextPicture::None,
+        input_checked: false,
+        released: Arc::default(),
+    };
+    host.call(Request::Describe {}, Instant::now() + WAIT)
+        .unwrap();
+    let (_, image) = host.acquire().unwrap().unwrap();
+    assert!(matches!(
+        host.encode(image, true, 6000).unwrap(),
+        Output::Whole { .. }
+    ));
+    (host, sound)
+}
+
+fn opus(format: audio::Format, length: usize, mark: u8) -> audio::Packet {
+    let mut bytes = vec![mark; length];
+    bytes[0] = 0x88;
+    let captured = Instant::now() - Duration::from_millis(40 - u64::from(mark));
+    format.packet(captured, bytes).unwrap()
+}
+
+/// The pictures wait while the worker answers. It once took a question for every packet.
+#[test]
+fn one_answer_brings_all_the_sound_that_is_ready_in_order() {
+    let format = audio::Format::new(5, false).unwrap();
+    let (mut host, sound) = sounding();
+    let lengths: Vec<_> = (0..sound::KEPT).map(|i| audio::MAX_BYTES - i).collect();
+    sound.borrow_mut().ready = lengths
+        .iter()
+        .zip(0..)
+        .map(|(&length, mark)| opus(format, length, mark))
+        .collect();
+    let first = sound.borrow_mut().ready.remove(0);
+    let first = first.after(Duration::from_millis(700));
+    sound.borrow_mut().ready.insert(0, first);
+    let (asked, checked) = (host.sequence, sound.borrow().checks);
+
+    let got = host.game_audio(format).unwrap();
+    assert_eq!(host.sequence, asked + 1, "one question");
+    assert_eq!(sound.borrow().checks, checked + 2, "one check on each side");
+    assert!(host.port.wire.0.borrow().iter().all(|way| way.is_empty()));
+    assert_eq!(got.len(), lengths.len());
+    for ((packet, length), mark) in got.iter().zip(lengths).zip(0..) {
+        assert_eq!(packet.bytes.len(), length);
+        assert!(packet.bytes[1..].iter().all(|&byte| byte == mark));
+        // Never younger than it is: the way here counts as well.
+        assert!(packet.captured.elapsed() >= Duration::from_millis(40 - u64::from(mark)));
+        let skipped = if mark == 0 { 700 } else { 0 };
+        assert_eq!(packet.skipped, Duration::from_millis(skipped));
+    }
+    assert!(got.windows(2).all(|two| two[0].captured < two[1].captured));
+    assert!(host.game_audio(format).unwrap().is_empty());
+}
+
+#[test]
+fn a_worker_that_sends_more_sound_than_fits_or_another_kind_is_refused() {
+    let short = audio::Format::new(5, false).unwrap();
+    let (mut host, sound) = sounding();
+    sound.borrow_mut().ready = (0..=sound::KEPT as u8)
+        .map(|mark| opus(short, 9, mark))
+        .collect();
+    assert!(host.game_audio(short).is_err(), "too many");
+
+    let (mut host, sound) = sounding();
+    sound.borrow_mut().ready = vec![opus(short, 9, 1)];
+    let long = audio::Format::new(20, false).unwrap();
+    assert!(host.game_audio(long).is_err(), "another length");
+
+    struct Canned(std::collections::VecDeque<Vec<u8>>);
+    impl Port for Canned {
+        fn try_send(&mut self, _: &[u8]) -> Result<bool> {
+            Ok(true)
+        }
+        fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+            self.0
+                .pop_front()
+                .map(Some)
+                .ok_or(ProviderError::Unavailable)
+        }
+    }
+    let key = [3; 16];
+    let answer = |lengths: &[u16]| {
+        let reply = Reply::GameAudio {
+            image: 7,
+            packets: lengths.iter().map(|&n| SoundPacket(n, 0, 0)).collect(),
+            news: None,
+        };
+        let mut messages = std::collections::VecDeque::from([encode(key, 1, reply).unwrap()]);
+        let bytes = vec![0x88; lengths.iter().copied().map(usize::from).sum()];
+        if !bytes.is_empty() {
+            fragments::send(key, 1, &bytes, |part| {
+                messages.push_back(part.to_owned());
+                Ok(())
+            })
+            .unwrap();
+        }
+        let mut host = Exchange {
+            port: Canned(messages),
+            key,
+            sequence: 0,
+            pending: None,
+            captured: None,
+            last_picture: Some(7),
+            next: NextPicture::None,
+            input_checked: false,
+            released: Arc::default(),
+        };
+        host.game_audio(short).map(|packets| packets.len())
+    };
+    assert_eq!(answer(&[2, audio::MAX_BYTES as u16]).unwrap(), 2);
+    assert_eq!(answer(&[]).unwrap(), 0);
+    for lengths in [
+        &[0][..],
+        &[9, 0],
+        &[1, 9],
+        &[audio::MAX_BYTES as u16 + 1],
+        &[9; sound::KEPT + 1],
+    ] {
+        assert!(answer(lengths).is_err(), "{lengths:?}");
+    }
+}
+
+#[test]
+fn the_fullest_sound_answer_fits_into_one_message() {
+    use crate::workstation::supervisor::{RefusalReason, RefusalStep};
+    let refusal = Refusal {
+        status: Some(i32::MIN),
+        ..RefusalReason::Application.at(RefusalStep::FeedSoundOpen)
+    };
+    let news = sound::News::Failed {
+        ms: u32::MAX,
+        refusal,
+    };
+    let reply = Reply::GameAudio {
+        image: u64::MAX,
+        packets: vec![SoundPacket(audio::MAX_BYTES as u16, u64::MAX, u64::MAX); sound::KEPT],
+        news: Some(news),
+    };
+    encode([255; 16], u64::MAX, reply).unwrap();
+}
