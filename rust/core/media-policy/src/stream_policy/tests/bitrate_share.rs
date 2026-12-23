@@ -120,7 +120,7 @@ fn the_bitrate_stays_while_a_steady_games_pictures_go_out_again() {
     // The pictures between take the bits: raised as well, the new ones would
     // send more than the stream's bitrate, and each change is one for the
     // encoder.
-    for (stream_fps, fps) in [(60, 30.), (60, 20.), (120, 60.), (120, 30.)] {
+    for (stream_fps, fps) in [(60, 30.), (60, 20.), (120, 40.), (120, 30.)] {
         let ready = steady(fps, 20_000.);
         let sent = run_with(true, stream_fps, &ready, KBPS, ROOM);
         bounded(stream_fps, &sent);

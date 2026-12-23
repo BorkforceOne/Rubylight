@@ -46,6 +46,10 @@ impl SteadyGame {
     const LOOK: usize = 30;
     /// The most stream periods from one picture to the next.
     const MOST: f64 = 4.;
+    /// With stream periods below this, from 90 fps on, a game at half the rate
+    /// goes out once: on a Windows laptop with 60 fps in 120 the repeats cost
+    /// 3.6 ms of delay, and that they made it more even was not proven.
+    const HALF: Duration = Duration::from_millis(12);
     /// How far the mean distance may be from a whole number of periods, in
     /// periods, for a game to count as steady and to go on doing so.
     const START: f64 = 0.06;
@@ -112,6 +116,9 @@ impl SteadyGame {
         let mut sorted = apart;
         sorted.sort_unstable_by(f64::total_cmp);
         let every = sorted[Self::LOOK / 2].round().clamp(2., Self::MOST);
+        if every == 2. && self.period < Self::HALF {
+            return None;
+        }
         let off = apart.map(|apart| apart - every);
         let mean = |values: [f64; Self::LOOK]| values.iter().sum::<f64>() / Self::LOOK as f64;
         let limit = if self.every == Some(every as u32) {

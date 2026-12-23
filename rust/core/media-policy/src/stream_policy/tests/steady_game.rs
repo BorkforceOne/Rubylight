@@ -55,10 +55,8 @@ fn every_beat_of_a_steady_slower_game_brings_a_picture() {
         (60, 29.97),
         (60, 20.),
         (90, 30.),
-        (90, 45.),
         (120, 30.),
         (120, 40.),
-        (120, 60.),
         (240, 60.),
     ] {
         for pacing in [Pacing::Arrival, Pacing::Grid] {
@@ -142,17 +140,17 @@ fn a_steady_game_on_a_144_hz_display_never_loses_them() {
 
 #[test]
 fn an_uneven_game_goes_out_as_it_comes() {
-    // Each picture 25 to 41.7 ms after the one before, at 30 fps on average, or
-    // half as long in a stream at twice the rate; after a steady start.
-    for (fps, scale) in [(60, 1.), (120, 0.5)] {
+    // Each picture 25 to 41.7 ms after the one before, at 30 fps on average,
+    // after a steady start.
+    for (fps, times) in [(60, 1.), (120, 2.)] {
         for (seed, refresh) in [(3, None), (4, None), (5, Some(120.)), (6, Some(144.))] {
-            let mut ready = game(5., 0.5, |_| 33.33 * scale);
+            let mut ready = game(5., 0.5, |_| 33.33);
             let mut at = 5000.;
             while at < 60_000. {
                 ready.push(at);
-                at += (25. + 16.7 * noise(ready.len(), seed)) * scale;
+                at += 25. + 16.7 * noise(ready.len(), seed);
             }
-            if let Some(refresh) = refresh.map(|refresh| refresh / scale) {
+            if let Some(refresh) = refresh.map(|refresh| refresh * times) {
                 for at in &mut ready {
                     *at = (*at * refresh / 1000.).ceil() * 1000. / refresh;
                 }
@@ -162,7 +160,7 @@ fn an_uneven_game_goes_out_as_it_comes() {
             assert_new_ones_go_first(&name, &with, &without);
             let more = |from: f64, to: f64| {
                 let within = |encodes: &Encodes| repeats(encodes, from) - repeats(encodes, to);
-                (within(&with) - within(&without)) as f64 * scale / (to - from) * 33.33
+                (within(&with) - within(&without)) as f64 / (to - from) * 33.33
             };
             assert!(more(2000., 5000.) > 0.9, "{name}: {}", more(2000., 5000.));
             // It lets go within a second, and seldom takes it up again by chance.
@@ -194,9 +192,8 @@ fn on_60_hz(rate: f64, late: usize) -> Vec<f64> {
 #[test]
 fn a_game_that_slips_by_a_refresh_now_and_then_keeps_them() {
     // 33, 50, 17, 33 ms: the picture after a late one is on time again. Once
-    // in five seconds and once a second; at 60 fps in a 120 fps stream the late
-    // picture takes the refresh of the next one.
-    for (fps, rate, late) in [(60, 30., 150), (60, 30., 30), (60, 20., 60), (120, 60., 60)] {
+    // in five seconds and once a second.
+    for (fps, rate, late) in [(60, 30., 150), (60, 30., 30), (60, 20., 60)] {
         let name = format!("{rate} on {fps}, every {late}th late");
         let ready = on_60_hz(rate, late);
         let [with, without] = both(fps, Pacing::Arrival, &ready, 20_000.);
@@ -238,7 +235,7 @@ fn a_slightly_slower_display_does_not_fall_behind() {
     for (fps, rate, refresh) in [
         (60, 30., 59.94),
         (60, 20., 59.92),
-        (120, 60., 119.88),
+        (120, 40., 119.88),
         (120, 30., 119.84),
     ] {
         let ready = game(120., 0., |_| 1000. / rate);
@@ -252,7 +249,7 @@ fn a_slightly_slower_display_does_not_fall_behind() {
 fn a_game_a_little_off_half_the_rate_does_not_fill_the_queue() {
     // With a repeat for each picture 30.5 fps makes 61 a second, which a 60 Hz
     // display showed later and later: by a second after a minute.
-    for (fps, half) in [(60, 30.), (120, 60.)] {
+    for (fps, half) in [(60, 30.), (120, 40.)] {
         for off in [0.99, 1.01, 1.017] {
             for slower in [1., 59.92 / 60.] {
                 let (rate, refresh) = (half * off, f64::from(fps) * slower);
@@ -285,8 +282,10 @@ fn a_game_off_the_streams_beat_gets_none() {
         (60, 60.),
         (120, 24.),
         (120, 25.),
+        (90, 45.),
         (120, 45.),
         (120, 50.),
+        (120, 60.),
         (120, 72.),
         (120, 90.),
     ] {
@@ -358,16 +357,17 @@ fn they_start_and_end_with_the_games_rhythm() {
 
 #[test]
 fn a_real_change_of_rate_ends_them_at_once() {
-    // At the full rate the first picture already leaves no room for a repeat.
+    // From half the rate to the full one the first picture already leaves no room
+    // for a repeat. From a third, the third one ends them.
     // Half of it needs repeats too, and is steady again after 30 distances.
-    for (fps, slow, fast) in [(60, 30., 60.), (120, 60., 120.), (120, 30., 60.)] {
+    for (fps, slow, fast) in [(60, 30., 60.), (120, 40., 120.), (120, 30., 60.)] {
         let gap = 1000. / fast;
         let mut ready = game(3., 0.5, |_| 1000. / slow);
         ready.extend(game(3., 0.5, |_| gap).iter().map(|at| 3000. + at));
         let [with, without] = both(fps, Pacing::Arrival, &ready, 6000.);
         let name = format!("{slow} to {fast} on {fps}");
         assert_new_ones_go_first(&name, &with, &without);
-        let gone = if fast == f64::from(fps) { 1.5 } else { 3.5 };
+        let gone = if fps == 60 { 1.5 } else { 3.5 };
         let (from, to) = (3000. + gone * gap, 3000. + 9.5 * gap);
         let between = |encodes: &Encodes| repeats(encodes, from) - repeats(encodes, to);
         assert_eq!(between(&with), between(&without), "{name}");
