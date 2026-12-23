@@ -176,8 +176,8 @@ mod tests {
         dump(4321, EVENING, &driver);
         let line = concat!(
             "ERROR an earlier Rubylight process crashed ",
-            r#"crashed_at="2026-12-17T20:15:03.123Z" pid=4321 rubylight="8.1.0" "#,
-            r#"code="0xC0000005" module="nvwgf2umx.dll" module_version="32.0.15.9174" "#,
+            r#"crashed_at="2026-12-17T20:15:03.123Z" pid=4321 rubylight="v8.1.0.0" "#,
+            r#"code="0xC0000005" module="nvwgf2umx.dll" module_version="v32.0.15.9174" "#,
             r#"offset="0xd17" callers="overlay.dll+0x20, butterpollo.exe+0x8f0""#,
         );
         assert_eq!(lines(&crashes), [line]);
@@ -195,11 +195,11 @@ mod tests {
             [
                 concat!(
                     "ERROR an earlier Rubylight process crashed with a panic; the log of that ",
-                    r#"time says where crashed_at="2026-12-17T20:15:03.12Z" pid=5 rubylight="8.1.0""#,
+                    r#"time says where crashed_at="2026-12-17T20:15:03.12Z" pid=5 rubylight="v8.1.0.0""#,
                 ),
                 concat!(
                     "ERROR an earlier Rubylight process crashed at an address in no module ",
-                    r#"crashed_at="2026-12-17T20:15:03.121Z" pid=99 rubylight="8.1.0" "#,
+                    r#"crashed_at="2026-12-17T20:15:03.121Z" pid=99 rubylight="v8.1.0.0" "#,
                     r#"code="0xC0000005" address="0x10" callers="butterpollo.exe+0x1""#,
                 ),
                 concat!(

@@ -242,18 +242,15 @@ fn stack<R: Read + Seek>(dump: &mut R, threads: u32, exception: &[u8]) -> Option
     read(dump, at.checked_add(skip)?, size as usize)
 }
 
-/// The file version in a module's `VS_FIXEDFILEINFO`. A last number of 0 is left out: a support
-/// file would hide `8.1.0.0` as an address.
+/// The file version in a module's `VS_FIXEDFILEINFO`. With a `v`: a support file hides four small
+/// numbers alone as an address.
 fn file_version(module: &[u8]) -> Option<String> {
     if u32_at(module, 24)? != 0xfeef_04bd {
         return None;
     }
     let (high, low) = (u32_at(module, 32)?, u32_at(module, 36)?);
-    let [a, b, c] = [high >> 16, high & 0xffff, low >> 16];
-    Some(match low & 0xffff {
-        0 => format!("{a}.{b}.{c}"),
-        d => format!("{a}.{b}.{c}.{d}"),
-    })
+    let [a, b, c, d] = [high >> 16, high & 0xffff, low >> 16, low & 0xffff];
+    Some(format!("v{a}.{b}.{c}.{d}"))
 }
 
 fn name<R: Read + Seek>(dump: &mut R, at: u32) -> Option<String> {
@@ -430,12 +427,12 @@ pub(super) mod tests {
             &[7, base(2) + 0x20, base(0) + 0x8f0],
         ))
         .unwrap();
-        assert_eq!(crash.version.as_deref(), Some("8.1.0"));
+        assert_eq!(crash.version.as_deref(), Some("v8.1.0.0"));
         let exception = crash.exception.unwrap();
         assert_eq!(exception.code, 0xc000_0005);
         let place = exception.place.unwrap();
         assert_eq!(place.to_string(), "nvEncodeAPI64.dll+0xd17");
-        assert_eq!(place.version.as_deref(), Some("32.0.15.9174"));
+        assert_eq!(place.version.as_deref(), Some("v32.0.15.9174"));
         // With where in the program the way to it began.
         let callers: Vec<_> = exception.callers.iter().map(Place::to_string).collect();
         assert_eq!(callers, ["nvwgf2umx.dll+0x20", "butterpollo.exe+0x8f0"]);
