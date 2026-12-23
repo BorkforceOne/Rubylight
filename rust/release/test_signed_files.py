@@ -1,4 +1,4 @@
-import contextlib, hashlib, io, json, os, pathlib, re, subprocess, tempfile, types, unittest, zipfile
+import contextlib, hashlib, io, pathlib, re, tempfile, types, unittest, zipfile
 from unittest.mock import patch
 import signed_files as sf
 
@@ -7,9 +7,8 @@ BUILD, SIGNED, TEST = 100, 200, 300
 COMMIT, VERSION = 'c' * 40, '9.9.9'
 
 
-def made(workflow, event='workflow_dispatch', **other):
-    return {'path': f'.github/workflows/{workflow}', 'event': event, 'branch': 'main', 'conclusion': 'success',
-            'own': True, 'sha': COMMIT, **other}
+def made(run, event='workflow_dispatch', **other):
+    return {'id': run, 'event': event, 'branch': 'main', 'conclusion': 'success', 'own': True, 'sha': COMMIT, **other}
 
 
 def digest(content):
@@ -25,100 +24,192 @@ class GitHub:
     """What GitHub answers: a build, its signed files and their test, all fitting until a test changes them."""
 
     def __init__(self):
-        self.runs = {BUILD: made('rust-windows.yml', 'push'), SIGNED: made('signing-check.yml'), TEST: made('driver-update.yml')}
-        self.jobs = {TEST: dict.fromkeys(['find', *sf.PARTS], 'success')}
-        self.artifacts, self.packed = [], {}
+        self.runs = {'rust-windows.yml': [made(BUILD, 'push')], 'signing-check.yml': [made(SIGNED)], 'driver-update.yml': [made(TEST)]}
+        self.jobs = {BUILD: dict.fromkeys(['tag', *sf.BUILT], 'success'), TEST: dict.fromkeys(['find', *sf.PARTS], 'success')}
+        self.artifacts, self.packed, self.others = {}, {}, {}
+        self.package = self.add(sf.PACKAGE, BUILD)
         self.sums = self.keep(SIGNED, package())
         self.trace(TEST, self.sums)
 
     def add(self, name, run, content=b'', **other):
-        number = len(self.artifacts) + 1
+        number = len(self.packed) + 1
         self.packed[number] = content
-        self.artifacts.append((name, {'id': number, 'expired': False, 'digest': 'sha256:' + digest(content), 'run': run, **other}))
+        artifact = {'id': number, 'name': name, 'expired': False, 'digest': 'sha256:' + digest(content), **other}
+        self.artifacts.setdefault(run, []).append(artifact)
+        return artifact
 
-    def keep(self, run, files, **other):
+    def keep(self, run, files, build=BUILD):
         packed = io.BytesIO()
         with zipfile.ZipFile(packed, 'w') as out:
             for name, content in files.items():
                 out.writestr(name, content)
-        self.add(f'signed-files-before-release-{BUILD}', run, packed.getvalue(), **other)
+        self.add(f'signed-files-before-release-{build}', run, packed.getvalue())
         return digest(files['SHA256SUMS'])
 
     def trace(self, run, sums):
         self.add(f'tested-signed-files-{sums}', run)
 
-    def replace(self, files, **other):
-        """Other kept files, which the driver update test has passed as they are."""
-        self.artifacts.clear()
-        self.trace(TEST, self.keep(SIGNED, files, **other))
+    def build(self, run, event='push', **other):
+        """One more green build, newer than those there are."""
+        self.runs['rust-windows.yml'].insert(0, made(run, event, **other))
+        self.jobs[run] = dict.fromkeys(sf.BUILT, 'success')
+        self.add(sf.PACKAGE, run)
 
-    def api(self, path, pick):
-        if found := re.fullmatch(r'actions/runs/(\d+)', path):
-            return [self.runs[int(found[1])]]
-        if found := re.fullmatch(r'actions/runs/(\d+)/jobs', path):
+    def api(self, path, pick, repository=None):
+        if found := re.fullmatch(r'actions/runs/(\d+)/(jobs|artifacts)', path):
+            if found[2] == 'artifacts':
+                return self.artifacts.get(int(found[1]), [])
             return [{'name': name, 'conclusion': ended} for name, ended in self.jobs[int(found[1])].items()]
-        name = re.fullmatch(r'actions/artifacts\?name=(.+)', path)[1]
-        return [artifact for called, artifact in self.artifacts if called == name]
+        workflow, query = re.fullmatch(r'actions/workflows/([^/]+)/runs(.*)', path).groups()
+        if not query:
+            return self.others.get((repository, workflow), [])
+        # Whatever else GitHub may send with main's runs has to be sorted out here.
+        return self.runs[workflow]
 
     def run(self, command, stdout, **options):
         number = re.fullmatch(r'repos/[^/]+/[^/]+/actions/artifacts/(\d+)/zip', command[2])[1]
         stdout.write(self.packed[int(number)])
 
+    def call(self, *arguments):
+        with (patch.object(sf, 'api', self.api), patch.object(sf, 'subprocess', types.SimpleNamespace(run=self.run)),
+              contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err):
+            code = sf.main(list(arguments))
+        return code, out.getvalue(), err.getvalue()
 
-class Take(unittest.TestCase):
+
+FOREIGN = ({'conclusion': 'failure'}, {'conclusion': None}, {'branch': 'wip/x'}, {'own': False}, {'event': 'pull_request'})
+
+
+class Case(unittest.TestCase):
     def setUp(self):
         self.github = GitHub()
 
-    def take(self):
-        with (tempfile.TemporaryDirectory() as folder, patch.object(sf, 'api', self.github.api),
-              patch.object(sf, 'subprocess', types.SimpleNamespace(run=self.github.run)),
-              contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said)):
-            out = pathlib.Path(folder) / 'signed'
-            code = sf.main(['take', '--build', str(BUILD), '--commit', COMMIT, '--version', VERSION, '--out', str(out)])
-            taken = {path.name: path.read_bytes() for path in out.iterdir()} if out.exists() else {}
-        return code, said.getvalue(), taken
+    def refused(self, why, *arguments):
+        code, out, err = self.github.call(*arguments)
+        self.assertEqual(code, 1, out + err)
+        self.assertRegex(err, r'(?m)^::error::.*' + why)
+        return out
 
-    def refuses(self, why):
-        code, said, taken = self.take()
+
+class Build(Case):
+    def test_a_push_or_run_workflow_of_main_counts(self):
+        for event in ('push', 'workflow_dispatch'):
+            with self.subTest(event):
+                self.github.runs['rust-windows.yml'] = [made(BUILD, event)]
+                self.assertEqual(self.github.call('build', '--commit', COMMIT)[:2], (0, f'{BUILD}\n'))
+
+    def test_anything_else_is_no_build_of_this_commit(self):
+        why = f'main has no finished green build of {COMMIT} .*gh workflow run rust-windows.yml --ref main'
+        for change in (*FOREIGN, {'event': 'schedule'}, {'sha': 'd' * 40}):
+            with self.subTest(change):
+                self.github.runs['rust-windows.yml'] = [made(BUILD, 'push') | change]
+                self.refused(why, 'build', '--commit', COMMIT)
+        for job in sorted(sf.BUILT):
+            for ended in ('skipped', 'failure', None):
+                with self.subTest(job=job, ended=ended):
+                    self.github = GitHub()
+                    self.github.jobs[BUILD][job] = ended
+                    self.refused(why, 'build', '--commit', COMMIT)
+        for change in ({'expired': True}, {'name': 'butterpollo-driver-probe'}):
+            with self.subTest(change):
+                self.github = GitHub()
+                self.github.package.update(change)
+                self.refused(why, 'build', '--commit', COMMIT)
+
+    def test_a_later_build_of_the_commit_does_not_part_it_from_its_signed_files(self):
+        self.github.build(101, 'workflow_dispatch')
+        self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], f'{BUILD}\n')
+
+
+class BeforeSigning(Case):
+    def test_keeping_takes_exactly_the_named_commit(self):
+        self.github.artifacts[SIGNED].clear()
+        self.github.build(101, sha='d' * 40)
+        for commit, build in ((COMMIT, BUILD), ('d' * 40, 101)):
+            with self.subTest(commit):
+                code, out, err = self.github.call('before-signing', '--keep', '--commit', commit)
+                self.assertEqual((code, out), (0, f'{build}\n'))
+                self.assertIn(f'signing the build of {commit}, run {build}', err)
+        self.refused('keep needs the commit', 'before-signing', '--keep')
+        self.refused('must be its whole SHA', 'before-signing', '--keep', '--commit', COMMIT[:10])
+        self.refused('main has no finished green build of e', 'before-signing', '--keep', '--commit', 'e' * 40)
+
+    def test_without_keeping_it_is_mains_newest_build(self):
+        self.github.build(101, sha='d' * 40)
+        self.assertEqual(self.github.call('before-signing')[:2], (0, '101\n'))
+
+    def test_a_build_is_not_kept_twice(self):
+        again = ('before-signing', '--keep', '--commit', COMMIT)
+        [files] = self.github.artifacts[SIGNED]
+        self.assertEqual(self.refused(f'signed files of build {BUILD} are kept already: artifact {files["id"]}[.] ', *again), '')
+        # Also of a check that was red in the end.
+        self.github.runs['signing-check.yml'][0]['conclusion'] = 'failure'
+        self.refused('are kept already', *again)
+        self.assertEqual(self.github.call('before-signing', '--commit', COMMIT)[0], 0)
+        files['expired'] = True
+        self.assertEqual(self.github.call(*again)[0], 0)
+
+    def test_no_login_beside_a_run_that_may_log_in_too(self):
+        ended = {'id': 1, 'status': 'completed'}
+        self.assertEqual(len(sf.LOGINS), 3)
+        self.assertIn(('RamazanKara/nightjar', 'release.yml'), sf.LOGINS)
+        for place in sf.LOGINS:
+            for status in ('queued', 'in_progress', 'waiting', 'pending', 'requested'):
+                with self.subTest(place=place, status=status):
+                    self.github.others = {place: [ended, {'id': 77, 'status': status}]}
+                    self.refused(f'never two logins at once: {place[1]} run 77 is {status}', 'others')
+        self.github.others = dict.fromkeys(sf.LOGINS, [ended])
+        self.assertEqual(self.github.call('others'), (0, '', ''))
+
+
+class Take(Case):
+    def take(self, *more, commit=COMMIT):
+        with tempfile.TemporaryDirectory() as folder:
+            out = pathlib.Path(folder) / 'signed'
+            code, said, err = self.github.call('take', '--commit', commit, '--version', VERSION, '--out', str(out), *more)
+            taken = {path.name: path.read_bytes() for path in out.iterdir()} if out.exists() else {}
+        return code, said + err, taken
+
+    def refuses(self, why, *more, **options):
+        code, said, taken = self.take(*more, **options)
         self.assertEqual((code, taken), (1, {}), said)
         self.assertRegex(said, r'(?m)^::error::.*' + why)
 
-    def test_files_that_fit_are_taken_as_they_are(self):
-        code, said, taken = self.take()
-        self.assertEqual((code, taken), (0, package()), said)
-        self.assertIn(f'signed by Signing check {SIGNED}, tested by Driver update test {TEST}, SHA256SUMS {self.github.sums}', said)
+    def replace(self, files):
+        """Other kept files, which the driver update test has passed as they are."""
+        self.github.artifacts[SIGNED].clear()
+        self.github.trace(TEST, self.github.keep(SIGNED, files))
 
-    def test_the_build_must_be_mains_green_one_of_this_commit(self):
-        for change, why in (({'sha': 'd' * 40}, f'built {"d" * 40}, not {COMMIT}'), ({'conclusion': 'failure'}, 'conclusion is failure'),
-                            ({'event': 'pull_request'}, 'event is pull_request'), ({'branch': 'wip/x'}, 'branch is wip/x'),
-                            ({'path': '.github/workflows/other.yml'}, 'path is')):
-            with self.subTest(change):
-                self.github = GitHub()
-                self.github.runs[BUILD].update(change)
-                self.refuses(why)
+    def test_files_that_fit_are_taken_as_they_are(self):
+        for more in ((), ('--build', str(BUILD))):
+            code, said, taken = self.take(*more)
+            self.assertEqual((code, taken), (0, package()), said)
+            self.assertIn(f'signed by Signing check {SIGNED}, tested by Driver update test {TEST}, SHA256SUMS {self.github.sums}', said)
+
+    def test_the_build_must_be_the_one_of_this_commit(self):
+        self.refuses('main has no finished green build of d', commit='d' * 40)
+        self.refuses(f'the build of {COMMIT} is run {BUILD}, not 101', '--build', '101')
 
     def test_only_a_green_signing_check_of_main_counts(self):
-        for change in ({'conclusion': 'failure'}, {'conclusion': None}, {'branch': 'x'}, {'own': False}, {'event': 'pull_request'},
-                       {'path': '.github/workflows/driver-update.yml'}):
+        for change in FOREIGN:
             with self.subTest(change):
-                self.github = GitHub()
-                self.github.runs[SIGNED].update(change)
-                self.refuses(f'run {SIGNED} is no green signing-check.yml run of main: {next(iter(change))} is')
-
-    def test_files_of_another_build_or_none_are_not_taken(self):
-        for name in ('signed-files-before-release-101', 'not-a-release-signed-test-files', None):
-            with self.subTest(name):
-                self.github = GitHub()
-                kept = self.github.artifacts.pop(0)
-                if name:
-                    self.github.artifacts.append((name, kept[1]))
+                self.github.runs['signing-check.yml'] = [made(SIGNED) | change]
                 self.refuses(f'no Signing check has kept signed files of build {BUILD}')
 
+    def test_files_of_another_build_or_none_are_not_taken(self):
+        for name in ('signed-files-before-release-101', 'not-a-release-signed-test-files'):
+            with self.subTest(name):
+                self.github.artifacts[SIGNED][0]['name'] = name
+                self.refuses(f'no Signing check has kept signed files of build {BUILD}')
+        self.github.artifacts[SIGNED].clear()
+        self.refuses(f'no Signing check has kept signed files of build {BUILD}')
+
     def test_expired_files_and_a_broken_download_are_not_taken(self):
-        self.github.artifacts[0][1]['expired'] = True
+        [files] = self.github.artifacts[SIGNED]
+        files['expired'] = True
         self.refuses('its files are no longer kept')
-        self.github = GitHub()
-        self.github.packed[1] += b'x'
+        files['expired'] = False
+        self.github.packed[files['id']] += b'x'
         self.refuses('the download is not what GitHub keeps')
 
     def test_the_files_must_be_what_their_checksums_say(self):
@@ -131,42 +222,38 @@ class Take(unittest.TestCase):
                            ({**good, 'SHA256SUMS': good['SHA256SUMS'] + b'0  more.exe\n'}, 'lists other files too'),
                            (package('9.9.8'), f'expected one setup of {VERSION}')):
             with self.subTest(why):
-                self.github = GitHub()
-                self.github.replace(files)
+                self.replace(files)
                 self.refuses(why)
 
     def test_a_green_driver_update_test_of_exactly_these_files_is_needed(self):
         none = f'no green Driver update test of exactly these files .*Run it on main with signed_run {SIGNED}'
-        self.github.artifacts.pop()
-        self.refuses(none)
-        self.github.trace(TEST, 'f' * 64)
-        self.refuses(none)
-        for change in ({'conclusion': 'failure'}, {'own': False}, {'branch': 'x'}, {'path': '.github/workflows/rust-windows.yml'}):
+        for change in FOREIGN:
             with self.subTest(change):
-                self.github = GitHub()
-                self.github.runs[TEST].update(change)
-                self.refuses(f'run {TEST} is no green driver-update.yml run of main')
+                self.github.runs['driver-update.yml'] = [made(TEST) | change]
+                self.refuses(none)
         for part in sorted(sf.PARTS):
             for ended in ('failure', 'skipped', None):
                 with self.subTest(part=part, ended=ended):
                     self.github = GitHub()
                     self.github.jobs[TEST][part] = ended
-                    self.refuses(f'run {TEST} did not pass {part}')
+                    self.refuses(none)
                     del self.github.jobs[TEST][part]
-                    self.refuses(f'run {TEST} did not pass {part}')
+                    self.refuses(none)
+        self.github = GitHub()
+        self.github.artifacts[TEST].clear()
+        self.refuses(none)
+        self.github.trace(TEST, 'f' * 64)
+        self.refuses(none)
 
-    def test_a_second_test_or_signing_that_does_not_fit_is_passed_over(self):
-        self.github.runs[301] = made('driver-update.yml', conclusion='failure')
-        self.github.artifacts.insert(0, self.github.artifacts.pop())
-        self.github.trace(301, self.github.sums)
-        self.github.runs[201] = made('signing-check.yml')
+    def test_a_second_signing_that_was_not_tested_is_passed_over(self):
+        self.github.runs['signing-check.yml'].insert(0, made(201))
         self.github.keep(201, package(body=b'untested'))
         code, said, taken = self.take()
         self.assertEqual((code, taken), (0, package()), said)
         self.assertIn('Signing check 201: no green Driver update test', said)
 
     def test_two_tested_signings_of_one_build_are_for_a_person_to_decide(self):
-        self.github.runs[201] = made('signing-check.yml')
+        self.github.runs['signing-check.yml'].append(made(201))
         self.github.trace(TEST, self.github.keep(201, package(body=b'again')))
         self.refuses(f'Signing checks {SIGNED} and 201 both kept tested files')
 

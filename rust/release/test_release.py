@@ -2,6 +2,7 @@ import base64, contextlib, hashlib, importlib.util, io, json, os, pathlib, re, s
 import urllib.error, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 from unittest import mock
+import signed_files
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -247,43 +248,28 @@ class ReleaseVersions(unittest.TestCase):
         self.assertEqual(notes.read_text(encoding='utf-8'), before)
 
     @unittest.skipUnless(BASH and pathlib.Path(BASH).is_file(), 'Bash is not installed')
-    def test_reuse_requires_a_push_build_with_an_available_artifact(self):
+    def test_a_release_reuses_mains_build_and_with_certum_makes_none_of_its_own(self):
+        # Which run is that build: signed_files.py and its tests. A configured SignPath project never reuses one.
         workflow = (ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8')
         script = textwrap.dedent(re.search(r'(?ms)^      - id: built\n.*?^        run: \|\n(.*?)(?=^  \S)', workflow)[1])
-        stub = '''gh() {
-          if [ "$1" = run ]; then
-            [[ " $* " == *" --event push "* ]] || return 1
-            printf '%s' "$MOCK_RUN"
-          elif [[ "$2" == */jobs\\?* ]]; then
-            [ "$MOCK_JOBS" != error ] || return 1
-            printf '%s' "$MOCK_JOBS"
-          else
-            [ "$MOCK_ARTIFACT" != error ] || return 1
-            printf '%s' "$MOCK_ARTIFACT"
-          fi
+        stub = '''python3() {
+          [ "$*" = "rust/release/signed_files.py build --commit abc" ] || return 2
+          if [ -n "$MOCK_RUN" ]; then echo "$MOCK_RUN"; else echo "::error::no build" >&2; return 1; fi
         }
         '''
-        # A configured SignPath project signs the release, so it never reuses
-        # main's unsigned build.
-        # Nor does it reuse a green run in which the tests, the package or the check of the
-        # installed package were skipped or can't be told.
-        every = 'checks installed windows'
-        for candidate, artifact, project, jobs, expected in [('', '', '', every, 'run=\n'), ('123', '456', '', every, 'run=123\n'),
-                                                              ('123', '', '', every, 'run=\n'), ('123', 'error', '', every, 'run=\n'),
-                                                              ('123', '456', '', 'installed windows', 'run=\n'), ('123', '456', '', '', 'run=\n'),
-                                                              ('123', '456', '', 'checks installed', 'run=\n'),
-                                                              ('123', '456', '', 'checks windows', 'run=\n'), ('123', '456', '', 'error', 'run=\n'),
-                                                              ('123', '456', 'rubylight', every, 'sign=true\n')]:
-            with self.subTest(candidate=candidate, artifact=artifact, project=project, jobs=jobs):
-                env = dict(os.environ, MOCK_RUN=candidate, MOCK_ARTIFACT=artifact, SIGNPATH_PROJECT=project, MOCK_JOBS=jobs,
-                           GITHUB_OUTPUT='output.txt', GITHUB_REPOSITORY='owner/repo',
-                           GITHUB_SHA='abc', GITHUB_SERVER_URL='https://github.com')
+        for run, certum, project, code, expected, says in (
+                ('123', '', '', 0, 'run=123\n', 'runs/123'), ('123', 'true', '', 0, 'run=123\n', 'runs/123'),
+                ('', '', '', 0, 'run=\n', 'building it here: no build'), ('', 'true', '', 1, '', '::error::no build'),
+                ('123', 'true', 'rubylight', 0, 'sign=true\n', 'SignPath')):
+            with self.subTest(run=run, certum=certum, project=project):
+                env = dict(os.environ, MOCK_RUN=run, CERTUM_SIGNING=certum, SIGNPATH_PROJECT=project, GITHUB_OUTPUT='output.txt',
+                           GITHUB_REPOSITORY='owner/repo', GITHUB_SHA='abc', GITHUB_SERVER_URL='https://github.com')
                 out = self.root / 'output.txt'
                 out.write_text('', encoding='utf-8')
                 result = subprocess.run([str(BASH), '--noprofile', '--norc', '-ec', stub + script],
                                         cwd=self.root, env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(out.read_text(encoding='utf-8'), expected)
+                self.assertEqual((result.returncode, out.read_text(encoding='utf-8')), (code, expected), result.stderr)
+                self.assertIn(says, result.stdout)
 
     @unittest.skipUnless(BASH and pathlib.Path(BASH).is_file(), 'Bash is not installed')
     def test_tag_job_refuses_failed_main_ci_run_and_workflow_covers_all_suites_and_v10(self):
@@ -870,20 +856,14 @@ class Signing(unittest.TestCase):
         for word in ('secrets.CERTUM', 'certum-login', 'sign-local.ps1 -', 'environment: release-signing'):
             self.assertNotIn(word, self.workflow)
         steps = ['signed_files.py take --build $env:BUILD --commit $env:GITHUB_SHA --version $env:VERSION --out signed\n',
-                 "foreach ($phase in 'CheckMetadata', 'CheckSigned')", 'upload-artifact@', 'name: rubylight-signed\n']
+                 'sign-artifacts.ps1 -Phase CheckSigned ', 'upload-artifact@', 'name: rubylight-signed\n']
         self.assertEqual([certum.count(step) for step in steps], [1] * 4)
         self.assertEqual(sorted(steps, key=certum.index), steps)
         self.assertNotIn('if: always()', certum)
         self.assertIn('BUILD: ${{ needs.tag.outputs.run }}\n', certum)
         # The binaries, both catalogs with what they cover, and the installer.
-        script = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8')
-        phase = script.split("($Phase -eq 'CheckSigned') {\n")[1].split('\n} elseif')[0]
-        for line in ('foreach ($name in Get-Release) { Assert-Publisher ', 'foreach ($d in $drivers) {\n', 'Assert-Publisher $catalog\n',
-                     'Assert-Covered $catalog $d.Path\n', 'Assert-Publisher (Join-Path $TargetDirectory "butterpollo-setup-$Version.exe")'):
-            self.assertIn(line, phase)
-        self.assertNotIn('Test-Path', phase)
-        # A build of the tag's own could have no signed files: the run stops before it starts.
-        self.assertRegex(job('tag'), r'if \[ -z "\$run" \] && \[ "\$CERTUM_SIGNING" = true \]; then\n(?:.*\n){2}\s+exit 1\n')
+        phase = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8').split("($Phase -eq 'CheckSigned') {")[1].split('} elseif')[0]
+        self.assertEqual((phase.count('Assert-Publisher '), phase.count('Assert-Covered ')), (3, 1))
         publish = job('publish')
         self.assertIn('needs: [tag, checks, windows, installed, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
@@ -897,7 +877,12 @@ class Signing(unittest.TestCase):
         self.assertIn('type: boolean\n        default: false\n', check)
         self.assertNotIn('gh release', check)
         self.assertNotIn('contents: write', check)
-        self.assertLess(check.index('is released already'), check.index('- name: Log in to SimplySign'))
+        # Everything that can refuse comes before the login, and right before it the look at Nightjar's runs.
+        order = ['signed_files.py before-signing @asked\n', 'is released already',
+                 'run: python rust/release/signed_files.py others\n      - name: Log in to SimplySign\n']
+        self.assertEqual(sorted(order, key=check.index), order)
+        self.assertIn("if ($env:KEEP -eq 'true') { '--keep' }", check)
+        self.assertIn('concurrency:\n  group: signing-check\n  cancel-in-progress: false\n', check)
         self.assertEqual(check.count('upload-artifact@'), 1)
         kept = check.split('- name: Check the signatures')[1].split('upload-artifact@')[1]
         self.assertIn('        if: inputs.keep\n', kept)
@@ -1045,8 +1030,7 @@ class Signing(unittest.TestCase):
         self.assertIn('gh release download v8.0.1 ', jobs['installed'])
         # A release waits for it, in its own run or in the main run whose build it takes.
         self.assertIn("needs.windows.result == 'success' && needs.installed.result == 'success'))", jobs['publish'])
-        self.assertIn('.name == "installed") and .conclusion == "success"', jobs['tag'])
-        self.assertIn("!= 'checks installed windows' ]", jobs['tag'])
+        self.assertEqual(signed_files.BUILT, {'checks', 'windows', 'installed'})
         script = (ROOT / 'rust/release/check-installed.ps1').read_text(encoding='utf-8')
         guard = script.index("$env:RUNNER_ENVIRONMENT -ne 'github-hosted'")
         self.assertIn("$env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT", script)

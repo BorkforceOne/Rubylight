@@ -1194,8 +1194,8 @@ def collect(folder):
 
 # Which commit needs it.
 
-def api(path, pick):
-    repository = os.environ.get('GITHUB_REPOSITORY', 'RamazanKara/Rubylight')
+def api(path, pick, repository=None):
+    repository = repository or os.environ.get('GITHUB_REPOSITORY', 'RamazanKara/Rubylight')
     done = run(['gh', 'api', '-X', 'GET', f'repos/{repository}/{path}', '--jq', pick, '-F', 'per_page=100'])
     return [json.loads(line) for line in done.stdout.splitlines() if line]
 

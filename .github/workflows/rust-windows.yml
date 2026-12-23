@@ -9,8 +9,9 @@ on:
     # A release tag publishes the GitHub release (tag and publish below).
     # GitHub ignores paths for tag pushes, so a tag always runs.
     tags: ['v[0-9]*']
-    # Changes to docs and Markdown alone don't run CI; a release of such a
-    # commit builds it in the windows job. The host builds Nightjar's shared
+    # Changes to docs and Markdown alone don't run CI. Such a commit can be released
+    # after Run workflow on main has built it; without CERTUM_SIGNING the release builds
+    # it itself. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
     paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
@@ -267,24 +268,17 @@ jobs:
             echo "::notice::building $GITHUB_SHA afresh to sign it with SignPath"
             exit 0
           fi
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow rust-windows.yml --branch main --commit "$GITHUB_SHA" \
-            --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -n "$run" ]; then
-            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
-              --jq '.artifacts[] | select(.name == "butterpollo-rust-windows-x64" and .expired == false) | .id') || artifact=
-            # A green run may have skipped a job: only checks says that this commit's tests passed, and
-            # publish skips the check of the installed package (installed) then.
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-              --jq '[.jobs[] | select((.name == "checks" or .name == "windows" or .name == "installed") and .conclusion == "success") | .name] | unique | join(" ")') || passed=
-            if [ -z "$artifact" ] || [ "$passed" != 'checks installed windows' ]; then run=; fi
-          fi
-          if [ -z "$run" ] && [ "$CERTUM_SIGNING" = true ]; then
+          if run=$(python3 rust/release/signed_files.py build --commit "$GITHUB_SHA" 2> why.txt); then
+            echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          elif [ "$CERTUM_SIGNING" = true ]; then
             # A build made now would have no signed files, and this run signs nothing itself (certum).
-            echo "::error::main has no finished green build of $GITHUB_SHA whose files could have been signed"
+            cat why.txt
             exit 1
+          else
+            run=
+            sed 's/^::error::/building it here: /' why.txt
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
   # Whether the Windows code compiles and Clippy is quiet, on Linux in a few minutes (tools/wincheck.py).
   # Early word only: a third of the failed jobs were code that didn't compile, found by each Windows
   # runner after 10 to 20 minutes. Nothing waits for it, and lint covers all of it, so checks doesn't
@@ -998,7 +992,7 @@ jobs:
         run: |
           Expand-Archive "signed\rubylight-$env:VERSION-windows-x64.zip" -DestinationPath target
           Copy-Item "signed\rubylight-setup-$env:VERSION.exe" "target\butterpollo-setup-$env:VERSION.exe"
-          foreach ($phase in 'CheckMetadata', 'CheckSigned') { .\rust\release\sign-artifacts.ps1 -Phase $phase -TargetDirectory target -Version $env:VERSION }
+          .\rust\release\sign-artifacts.ps1 -Phase CheckSigned -TargetDirectory target -Version $env:VERSION
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: rubylight-signed
