@@ -513,7 +513,8 @@ fn nothing_stays_held_however_it_ends() {
         for code in [CTRL, SHIFT, ALT] {
             typist.key(&program, code, true);
         }
-        typist.key(&program, C, true);
+        // Types nothing in any layout. With these three held, C is a character in some.
+        typist.key(&program, END, true);
         assert_eq!((program.held(), told()), (7, 7));
         // SAFETY: only reads the state of one key.
         let hardware = unsafe { GetAsyncKeyState(i32::from(VK_CONTROL.0)) } < 0;
