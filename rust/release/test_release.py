@@ -909,6 +909,10 @@ class Signing(unittest.TestCase):
         nightjar = (ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
         for text in (login, self.workflow, check, nightjar):
             self.assertNotRegex(text, r'\$?Attempts\b')
+        # Both call it without a parameter: another time server or another installer is for the tests only.
+        self.assertEqual(re.findall(r'certum-login\.ps1.*', check.split('\njobs:\n')[1]), ['certum-login.ps1'])
+        self.assertEqual(re.findall(r'run: .*certum-login\.ps1.*', nightjar), ['run: ./scripts/certum-login.ps1'])
+        self.assertLess(login.index("$PSBoundParameters.ContainsKey('TimeServer') -and $MsiSha256 -match"), login.index('Invoke-WebRequest $TimeServer'))
         self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
 
@@ -921,11 +925,12 @@ class Signing(unittest.TestCase):
         self.assertNotIn('secrets.', text)
         self.assertNotIn('environment:', text)
         stand_in = (ROOT / 'client/scripts/test-certum-login.ps1').read_text(encoding='utf-8')
-        for mode in ('longer once', 'longer', 'longer code', 'invisible', 'slow', 'clock ahead', 'clock behind', 'late answer', 'unreadable', 'other form', 'restless',
+        for mode in ('longer once', 'longer', 'longer code', 'invisible', 'slow', 'clock ahead', 'clock behind', 'late answer', 'late and ahead', 'another clock',
+                     'unreadable', 'other form', 'restless',
                      'covered', 'no stand-in', 'refused', 'fill zero', 'second window'):
             self.assertIn(f"@('{mode}', ", stand_in)
         # Without a SHA-256 the script can't fetch the real SimplySign, should the stand-in ever sit at another path.
-        self.assertIn("'-MsiSha256', 'none')", stand_in)
+        self.assertIn("'-MsiSha256', $(if ($mode -eq 'another clock') { '0' * 64 } else { 'none' }))", stand_in)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
         self.assertLess(login.index("if ($MsiSha256 -notmatch '^[0-9a-f]{64}$') { throw"), login.index('SimplySignDesktop/Windows/'))
 
