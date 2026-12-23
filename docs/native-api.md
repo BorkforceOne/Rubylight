@@ -54,7 +54,7 @@ GET /api/native/v1/capabilities
 | Feature | Listed | Section |
 | --- | --- | --- |
 | `library`, `session`, `session.close_game`, `session.launcher`, `session.launch_step`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
-| `library.updates` | always | [Updates of games](#updates-of-games-libraryupdates) |
+| `library.updates` | never, at present: Steam does not act on the request | [Updates of games](#updates-of-games-libraryupdates) |
 | `wake`, `audio.night_mode`, `audio.headphone_surround` | always | [Wake targets](#wake-targets-wake), [Audio processing](#audio-processing-audionight_mode-audioheadphone_surround) |
 | `power.restart`, `power.shutdown` | always | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
 | `radeon.read`, `radeon.write`, `radeon.profile` | where the host started its Radeon worker | [Radeon state and writes](#radeon-state-and-writes) |
@@ -216,7 +216,7 @@ A game whose store wants to update it first makes the player wait after Play. `u
 - A damaged manifest, one of another app, and one whose game folder is gone give no `update`. After a move to another library folder the manifest beside the game counts.
 - Moonlight and Nightjars older than the field ignore it.
 
-`POST /library/update` asks the store to start the update, without a stream: the host opens `steam://install/<id>` as the signed-in user. What Steam does with that link for an installed game is not documented, so `asked` means only that Steam has the request; the `update` of the next `GET /library` says whether it acts on it. `asked` is false, and nothing is opened, for a game that is up to date or updating already. Refusals: 404 `not_found` for a game that is not in the library, 409 `update_unavailable` for a game the host has no store to ask for, 409 `host_in_use` while a game or stream runs, 409 `no_console_user` when nobody is signed in to Windows.
+`POST /library/update` asks the store to start the update, without a stream: the host opens `steam://install/<id>` as the signed-in user. Seen once, on 23 December 2026: Steam logged the link for an installed game with a waiting update and did nothing for two minutes. So hosts don't list `library.updates`, and Nightjar shows no **Update now**. `asked` means only that Steam has the request; the `update` of the next `GET /library` says whether it acts on it. `asked` is false, and nothing is opened, for a game that is up to date or updating already. Refusals: 404 `not_found` for a game that is not in the library, 409 `update_unavailable` for a game the host has no store to ask for, 409 `host_in_use` while a game or stream runs, 409 `no_console_user` when nobody is signed in to Windows.
 
 ## Session
 
