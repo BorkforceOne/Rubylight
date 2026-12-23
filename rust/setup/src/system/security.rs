@@ -437,14 +437,28 @@ pub fn no_reparse_points(folder: &Path) -> Result<()> {
 }
 /// The links inside `folder`, all an administrator's: nobody else can turn them, and setup leaves
 /// them and what they lead to alone. An error for anyone else's, and for one at `folder`. Each
-/// folder in `opaque` is looked at, but not into. With `take_back`, a folder inside that not even
-/// administrators may open becomes theirs, or nobody could change what is in it any more.
+/// folder in `opaque` is looked at, but not into. With `take_back`, what is inside and [`is_closed`]
+/// becomes administrators' alone until [`inherit_contents`] resets it: icacls can't open it.
 fn administrators_links(
     folder: &Path,
     opaque: &[PathBuf],
     take_back: bool,
 ) -> Result<Vec<PathBuf>> {
     links_in(folder, opaque, Links::Administrators, take_back)
+}
+/// Whether administrators may not read `path` or change its permissions, as when only an account
+/// deleted since may.
+fn is_closed(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_DATA, READ_CONTROL,
+        WRITE_DAC, WRITE_OWNER,
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_DATA.0 | READ_CONTROL.0 | WRITE_DAC.0 | WRITE_OWNER.0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
 }
 /// Which links [`links_in`] lets pass.
 #[derive(Clone, Copy, PartialEq)]
@@ -473,21 +487,24 @@ fn links_in(
                 links.push(path.clone());
                 return Ok(Vec::new());
             }
-            if !metadata.is_dir() || listed(&path, opaque) {
+            if listed(&path, opaque) {
                 return Ok(Vec::new());
             }
-            match entries(&path) {
-                Err(error) if take_back && path != folder && is_permission_denied(&error) => {
-                    match replace_permissions(&path, false, Some(folder)) {
-                        Ok(()) => entries(&path),
-                        Err(error) if is_link(&error) => Err(error),
-                        Err(error) => {
-                            line(format!("note: {} stays closed: {error:#}", path.display()));
-                            Ok(Vec::new())
-                        }
-                    }
+            if take_back
+                && path != folder
+                && is_closed(&path)
+                && let Err(error) = replace_permissions(&path, false, Some(folder))
+            {
+                if is_link(&error) || vanished(&path, &error) {
+                    return Err(error);
                 }
-                entries => entries,
+                line(format!("note: {} stays closed: {error:#}", path.display()));
+                return Ok(Vec::new());
+            }
+            if metadata.is_dir() {
+                entries(&path)
+            } else {
+                Ok(Vec::new())
             }
         };
         match look() {
@@ -661,9 +678,10 @@ pub fn restrict_except(folder: &Path, users_read: bool, opaque: &[PathBuf]) -> R
     }
     Ok(())
 }
-/// Gives `folder` itself the owner and permissions [`restrict`] does. A folder found inside
-/// another, `within`, must still be there once it is open: only that one is known to be
-/// Rubylight's, and until now others may have been able to put a link on the way.
+/// Gives `folder` itself the owner and permissions [`restrict`] does. A folder or file found inside
+/// another folder, `within`, must still be there once it is open: only that one is known to be
+/// Rubylight's, and until now others may have been able to put a link on the way. Nor may a file
+/// have a second name, which could be anywhere.
 fn replace_permissions(folder: &Path, users_read: bool, within: Option<&Path>) -> Result<()> {
     use windows::Win32::{
         Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
@@ -722,9 +740,11 @@ fn replace_permissions(folder: &Path, users_read: bool, within: Option<&Path>) -
             }
             if let Some(within) = within {
                 ensure!(
-                    place_of(owner_handle.0)?.starts_with(within.canonicalize()?),
-                    "{} changed while setup opened it",
-                    folder.display()
+                    owner_info.nNumberOfLinks <= 1
+                        && place_of(owner_handle.0)?.starts_with(within.canonicalize()?),
+                    "{} is not only in {}",
+                    folder.display(),
+                    within.display()
                 );
             }
             let file_id = (
