@@ -4,6 +4,8 @@
   import WorkCheck from './WorkCheck.svelte';
   import {
     isOptionalWorkstationCheck,
+    isTransitionalSetupState,
+    orderChecks,
     repairNeeds,
     setupStateLabel,
     setupStatePill,
@@ -48,19 +50,17 @@
   const blocked = $derived(checks.filter((check) => check.state === 'blocked'));
   const isOptionalCheck = (check: WorkstationCheck) =>
     setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities });
-  const ordered = $derived([
-    ...blocked,
-    ...checks.filter((check) => check.state === 'unknown'),
-    ...checks.filter((check) => check.state === 'pending' && !isOptionalCheck(check)),
-    ...checks.filter((check) => check.state === 'pending' && isOptionalCheck(check)),
-    ...checks.filter((check) => check.state === 'pass'),
-  ]);
+  const ordered = $derived(orderChecks(checks, { setupState, capabilities }));
+  // What only waits for a start of Work is no finding. A start that was refused has its reason
+  // above and, where there is one, on a blocked check.
+  const waits = (check: WorkstationCheck) =>
+    check.state === 'pending' && setupState !== undefined && (setupState !== 'ready' || isOptionalCheck(check));
   const first = $derived(
     stale
       ? undefined
       : blocked.find((check) => check.id === 'windows' || check.id === 'console') ??
           blocked.find((check) => check.id === 'encoder') ??
-          ordered.find((check) => check.state !== 'pass' && !isOptionalCheck(check)),
+          ordered.find((check) => check.state !== 'pass' && !waits(check)),
   );
   const remaining = $derived(ordered.filter((check) => check !== first));
   const summary = $derived(summarizeChecks(remaining));
@@ -68,11 +68,16 @@
     remaining.filter((check) => isOptionalCheck(check)).length,
   );
   const requiredPendingCount = $derived(Math.max(0, summary.pending - optionalPendingCount));
+  const pendingCount = $derived.by(() => {
+    if (setupState === 'unconfigured') return `${requiredPendingCount} checked when you turn on Work`;
+    if (isTransitionalSetupState(setupState)) return `${requiredPendingCount} being checked`;
+    return `${requiredPendingCount} not confirmed yet`;
+  });
   const counts = $derived(
     [
       summary.blocked && `${summary.blocked} blocked`,
       summary.unknown && `${summary.unknown} unknown`,
-      requiredPendingCount && `${requiredPendingCount} pending`,
+      requiredPendingCount && pendingCount,
       optionalPendingCount && `${optionalPendingCount} optional`,
       summary.pass && `${summary.pass} passed`,
     ]
@@ -143,7 +148,8 @@
     <div class="finding">
       <WorkCheck
         check={first}
-        optional={isOptionalCheck(first)}
+        {setupState}
+        {capabilities}
         {stale}
         primary={!repair}
         {disabled}
@@ -175,7 +181,7 @@
       </summary>
       <ul>
         {#each remaining as check (check.id)}
-          <li><WorkCheck {check} optional={isOptionalCheck(check)} {stale} {disabled} {repairing} {onrepair} /></li>
+          <li><WorkCheck {check} {setupState} {capabilities} {stale} {disabled} {repairing} {onrepair} /></li>
         {/each}
       </ul>
     </details>

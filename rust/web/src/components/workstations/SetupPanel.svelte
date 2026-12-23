@@ -14,7 +14,6 @@
   import Toggle from '../Toggle.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
-    isOptionalWorkstationCheck,
     DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORK_PORT,
@@ -28,7 +27,9 @@
     inferExeDisplayName,
     inferFolderDisplayName,
     isHostReservedPort,
+    isLaterCheck,
     observeProvisioningIds,
+    orderChecks,
     parseServerSetupErrors,
     parseStrictPort,
     provisioningEqual,
@@ -180,12 +181,9 @@
   /** Games in the background isn’t ready, so nobody is offered it. Who has it on already can turn it off. */
   const showGames = $derived(saved.background_games === true || draft.background_games === true);
   const checkSummary = $derived(summarizeChecks(checks));
-  const orderedChecks = $derived([
-    ...checks.filter((check) => check.state === 'blocked'),
-    ...checks.filter((check) => check.state === 'unknown'),
-    ...checks.filter((check) => check.state === 'pending'),
-    ...checks.filter((check) => check.state === 'pass'),
-  ]);
+  const orderedChecks = $derived(orderChecks(checks, { setupState, capabilities }));
+  /** The checks that can have passed by now. The others wait for a start and hold up nothing here. */
+  const dueChecks = $derived(checks.filter((check) => !isLaterCheck(check, { setupState, capabilities })).length);
 
   const effectivePortText = $derived(syncedPortValue === null ? String(draft.port) : portText);
   const enableValidation = $derived(
@@ -310,7 +308,7 @@
 
   /** A repair is offered: that is the next step, not the setup. */
   const repairFirst = $derived(Boolean(repair) || checks.some((check) => check.state === 'blocked' && check.repair));
-  const checksDone = $derived(checks.length > 0 && checks.length === checkSummary.pass);
+  const checksDone = $derived(dueChecks > 0 && dueChecks === checkSummary.pass);
 
   const summaryLine = $derived(
     [
@@ -602,7 +600,7 @@
       {/if}
 
       <section class="step" aria-labelledby="{uid}-step-1">
-        {@render stepHead(1, 'PC checks', 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, checks.length ? `${checkSummary.pass} of ${checks.length} passed` : '')}
+        {@render stepHead(1, 'PC checks', 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
         <div class="step-body">
           {#if orderedChecks.length === 0}
             <p class="empty-note">No PC checks have been reported yet. Check again after Rubylight finishes startup.</p>
@@ -612,7 +610,8 @@
                 <li>
                   <WorkCheck
                     {check}
-                    optional={setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })}
+                    {setupState}
+                    {capabilities}
                     {stale}
                     primary={check.state === 'blocked'}
                     disabled={locked}

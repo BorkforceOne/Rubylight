@@ -197,7 +197,7 @@ impl Discovery {
         let (playback, output) = match self.routes.playback {
             Ok(()) => (
                 Pending,
-                "Steam Streaming Speakers is available as a separate output. Playback and device removal still need testing. This check does not require a microphone.",
+                "Steam Streaming Speakers is available as a separate output. Rubylight checks the sound itself when Work starts.",
             ),
             Err(
                 PinRefusal::SharedEndpoint
@@ -240,11 +240,11 @@ impl Discovery {
             ),
             Exposure::SessionScoped => (
                 Pending,
-                "Windows restricts the detected controllers to this session. The game still needs a separate controller check in its own session.",
+                "Windows keeps the controllers of this PC to your own session. Rubylight checks this again for each background game.",
             ),
             Exposure::NoneVisible => (
                 Pending,
-                "No controller was detected locally. A background game still needs a verified input route in its own session.",
+                "Rubylight found no controller on this PC. It checks this again for each background game.",
             ),
             Exposure::Unknown => (
                 Unknown,
@@ -277,9 +277,15 @@ impl Discovery {
                 Blocked,
                 "Windows Clipboard history and sync across devices are turned on for this account. Turn both off before starting Work.",
             ),
-            ClipboardPreflight::Clear | ClipboardPreflight::Unknown => (
+            ClipboardPreflight::Clear => (
                 Pending,
-                "The worker checks that clipboard history and sync across devices are off in the remote session. The check reads settings only.",
+                "Clipboard history and sync across devices are off, as Work needs them. Rubylight checks this again when Work starts.",
+            ),
+            // No switch is offered: what keeps the settings from being read, such as nobody being
+            // signed in at the PC, keeps them from being changed too.
+            ClipboardPreflight::Unknown => (
+                Unknown,
+                "Rubylight could not read the clipboard settings of this Windows account. Clipboard history and sync across devices must be off. Rubylight checks this when Work starts.",
             ),
         };
         vec![
@@ -304,7 +310,7 @@ impl Discovery {
                 "isolation",
                 Pending,
                 "Display and input isolation",
-                "The worker must verify its desktop, keyboard focus, pointer target and devices before a stream can start.",
+                "Work gets a screen, keyboard and mouse of its own. Rubylight checks them when Work starts, before a device can connect.",
             ),
             Check::new(
                 "clipboard",
@@ -471,9 +477,13 @@ fn attach_background_game(h: &Shared, value: &mut Value) {
         json!({ "device": device, "app": app, "step": now.step, "stuck": now.stuck });
 }
 
-fn repair(kind: SetupRepairKind) -> Value {
+fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     use SetupRepairKind::*;
-    let action = SetupRepairAction::for_kind(kind);
+    let mut action = SetupRepairAction::for_kind(kind);
+    if kind == ConfigureApplications && blocker == Some(StartupBlocker::Setup) {
+        action.title = "Review the Work setup".to_owned();
+        action.detail = "Work can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
+    }
     let summary = match kind {
         EnableChildSessions => "Enable Windows child sessions. Save your work, sign out of Windows and sign in again with your password.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
@@ -487,19 +497,65 @@ fn repair(kind: SetupRepairKind) -> Value {
         "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | RevalidatePolicy)})
 }
 
-/// Open Setup only while something in it has to change: it is off, nothing is
-/// approved, or the last start refused the saved setup itself (an application
-/// that was moved, a taken port). Otherwise a new check can clear the refusal.
-fn after_refused_start(
-    policy: &WorkstationProvisioning,
+/// Open Setup only while something in it has to change: nothing is approved, or
+/// the last start refused the saved setup itself (an application that was moved,
+/// a taken port). Otherwise a new check can clear the refusal, once Work is on.
+/// `None`: the setup could not be read, so nobody knows what it approves.
+fn next_step(
+    policy: Option<&WorkstationProvisioning>,
     blocker: Option<StartupBlocker>,
-) -> SetupRepairKind {
-    let nothing_to_open =
-        policy.applications.is_empty() && policy.presentation_default == PresentationMode::Apps;
-    if !policy.enabled || nothing_to_open || blocker == Some(StartupBlocker::Setup) {
-        SetupRepairKind::ConfigureApplications
+) -> Option<SetupRepairKind> {
+    let nothing_to_open = policy.is_some_and(|policy| {
+        policy.applications.is_empty() && policy.presentation_default == PresentationMode::Apps
+    });
+    if nothing_to_open || blocker == Some(StartupBlocker::Setup) {
+        Some(SetupRepairKind::ConfigureApplications)
     } else {
-        SetupRepairKind::RevalidatePolicy
+        policy
+            .is_none_or(|policy| policy.enabled)
+            .then_some(SetupRepairKind::RevalidatePolicy)
+    }
+}
+
+/// Put the reason of the last refused start on the row it belongs to.
+fn name_refusal(h: &Shared, checks: &mut [Check]) {
+    let readiness_msg = services::readiness(&h.directory);
+    let clipboard_already_blocked = checks
+        .iter()
+        .any(|c| c.id == "clipboard" && c.state == State::Blocked);
+    match services::blocker(&h.directory) {
+        Some(StartupBlocker::Clipboard) => {
+            if let Some(row) = checks.iter_mut().find(|c| c.id == "clipboard") {
+                row.state = State::Blocked;
+                row.detail = readiness_msg.to_owned();
+            }
+        }
+        Some(blocker @ (StartupBlocker::Audio | StartupBlocker::Microphone)) => {
+            let target = if blocker == StartupBlocker::Audio
+                && services::provisioning(h).unwrap_or_default().playback
+            {
+                "playback"
+            } else {
+                "audio"
+            };
+            if let Some(row) = checks.iter_mut().find(|c| c.id == target) {
+                row.state = State::Blocked;
+                row.detail = readiness_msg.to_owned();
+            }
+        }
+        Some(StartupBlocker::Isolation) if !clipboard_already_blocked => {
+            if let Some(row) = checks.iter_mut().find(|c| c.id == "isolation") {
+                row.state = State::Blocked;
+                row.detail = readiness_msg.to_owned();
+            }
+        }
+        Some(StartupBlocker::Provider | StartupBlocker::Setup) => {
+            if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
+                provider.state = State::Blocked;
+                provider.detail = format!("{} {}", readiness_msg, provider.detail);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -526,16 +582,21 @@ fn enrich(
         Some("starting" | "active" | "detached")
     );
     let recovery = services::cleanup_pending(h, open) || value["repair"]["id"] == "retry_cleanup";
+    let isolation_lost = !recovery && value["session"]["phase"] == "blocked";
     if recovery {
         state = "blocked";
         message = "Work cleanup is pending. Retry cleanup to verify the changes owned by this workstation.".into();
-        value["repair"] = repair(RetryCleanup);
-    } else if value["session"]["phase"] == "blocked" {
+        value["repair"] = repair(RetryCleanup, None);
+    } else if isolation_lost {
         state = "blocked";
         message = "Work stopped because a session isolation check failed. Verify the child session and its devices.".into();
     }
-    let policy = configured.unwrap_or_default();
     let blocker = services::blocker(&h.directory);
+    // Under a running check nothing is left to do.
+    let next = (state != "checking")
+        .then(|| next_step(configured.as_ref().ok(), blocker))
+        .flatten();
+    let policy = configured.unwrap_or_default();
     let runtime = h.work_runtime.get();
     if runtime.is_some() && state == "unconfigured" {
         state = "ready";
@@ -558,7 +619,7 @@ fn enrich(
     value["setup_state"] = json!(state);
     value["setup_message"] = json!(message);
     if let Some(kind) = guidance {
-        let action = repair(kind);
+        let action = repair(kind, blocker);
         value["setup_message"] = action["summary"].clone();
         value["repair"] = action;
     }
@@ -569,6 +630,8 @@ fn enrich(
     let mut clipboard_blocked = false;
     if let Some(checks) = value["checks"].as_array_mut() {
         for row in checks.iter_mut() {
+            // What only a start answers has nothing to repair yet.
+            let pending = row["state"] == json!("pending");
             let kind = match row["id"].as_str() {
                 Some("provider") if recovery => {
                     row["state"] = json!("blocked");
@@ -587,7 +650,10 @@ fn enrich(
                     continue;
                 }
                 Some("provider") if runtime.is_none() && row["state"] != json!("pass") => {
-                    after_refused_start(&policy, blocker)
+                    match next {
+                        Some(kind) => kind,
+                        None => continue,
+                    }
                 }
                 Some("provider") => continue,
                 Some("playback") if !policy.playback => {
@@ -601,6 +667,10 @@ fn enrich(
                     continue;
                 }
                 Some("audio") => {
+                    // Work without a microphone can be refused over sound too: keep that reason.
+                    if !pending {
+                        continue;
+                    }
                     if !policy.microphone {
                         row["state"] = json!("pass");
                         row["detail"] = json!("Microphone forwarding is off.");
@@ -610,18 +680,30 @@ fn enrich(
                     }
                     continue;
                 }
+                Some("playback") if pending => continue,
                 Some("playback") => ConfigureVirtualAudio,
                 Some("clipboard" | "isolation") if state == "ready" => {
                     row["state"] = json!("pass");
-                    row["detail"] = json!("Verified by the limited Windows child worker.");
+                    row["detail"] = json!("Checked when Work started.");
                     continue;
                 }
-                Some("clipboard") => DisableClipboardSync,
-                Some("isolation") => after_refused_start(&policy, blocker),
-                Some("encoder") => RevalidatePolicy,
+                Some("clipboard") if row["state"] == json!("blocked") => DisableClipboardSync,
+                Some("isolation") => {
+                    if isolation_lost {
+                        row["state"] = json!("blocked");
+                        row["detail"] = json!(message);
+                    }
+                    match next {
+                        // The refused setup is named on the row of the independent desktop.
+                        Some(ConfigureApplications) if blocker.is_some() => continue,
+                        Some(kind) => kind,
+                        None => continue,
+                    }
+                }
+                Some("encoder") if row["state"] != json!("pass") => RevalidatePolicy,
                 _ => continue,
             };
-            row["repair"] = repair(kind);
+            row["repair"] = repair(kind, blocker);
         }
         clipboard_blocked = checks
             .iter()
@@ -629,9 +711,9 @@ fn enrich(
     }
     if value.get("repair").is_none() && state != "ready" {
         if discovery.children == Some(false) {
-            value["repair"] = repair(EnableChildSessions);
+            value["repair"] = repair(EnableChildSessions, blocker);
         } else if clipboard_blocked {
-            value["repair"] = repair(DisableClipboardSync);
+            value["repair"] = repair(DisableClipboardSync, blocker);
         }
     }
     Ok(())
@@ -823,44 +905,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         let Some(request) = update else {
             let discovery = Discovery::read(&h);
             let mut checks = discovery.checks();
-            let readiness_msg = services::readiness(&h.directory);
-            let clipboard_already_blocked = checks
-                .iter()
-                .any(|c| c.id == "clipboard" && c.state == State::Blocked);
-            match services::blocker(&h.directory) {
-                Some(StartupBlocker::Clipboard) => {
-                    if let Some(row) = checks.iter_mut().find(|c| c.id == "clipboard") {
-                        row.state = State::Blocked;
-                        row.detail = readiness_msg.to_owned();
-                    }
-                }
-                Some(blocker @ (StartupBlocker::Audio | StartupBlocker::Microphone)) => {
-                    let target = if blocker == StartupBlocker::Audio
-                        && services::provisioning(&h).unwrap_or_default().playback
-                    {
-                        "playback"
-                    } else {
-                        "audio"
-                    };
-                    if let Some(row) = checks.iter_mut().find(|c| c.id == target) {
-                        row.state = State::Blocked;
-                        row.detail = readiness_msg.to_owned();
-                    }
-                }
-                Some(StartupBlocker::Isolation) if !clipboard_already_blocked => {
-                    if let Some(row) = checks.iter_mut().find(|c| c.id == "isolation") {
-                        row.state = State::Blocked;
-                        row.detail = readiness_msg.to_owned();
-                    }
-                }
-                Some(StartupBlocker::Provider | StartupBlocker::Setup) => {
-                    if let Some(provider) = checks.iter_mut().find(|c| c.id == "provider") {
-                        provider.state = State::Blocked;
-                        provider.detail = format!("{} {}", readiness_msg, provider.detail);
-                    }
-                }
-                _ => {}
-            }
+            name_refusal(&h, &mut checks);
             let background_mode = {
                 let config = h.config.read().map_err(|_| AccessError::Unavailable)?;
                 match mode::parse(config.get(mode::KEY, "")) {
@@ -910,6 +955,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use butterpollo_session::workstation::setup;
 
     fn unavailable() -> Discovery {
         Discovery {
@@ -947,8 +993,12 @@ mod tests {
                 State::Blocked,
                 "history and sync across devices are turned on",
             ),
-            (ClipboardPreflight::Clear, State::Pending, "settings only"),
-            (ClipboardPreflight::Unknown, State::Pending, "settings only"),
+            (ClipboardPreflight::Clear, State::Pending, "are off"),
+            (
+                ClipboardPreflight::Unknown,
+                State::Unknown,
+                "could not read",
+            ),
         ] {
             let mut d = unavailable();
             d.clipboard = preflight;
@@ -987,11 +1037,11 @@ mod tests {
             (Exposure::Unrestricted, State::Blocked, "local input"),
             (Exposure::OtherSession, State::Blocked, "different session"),
             (Exposure::UnmappedXinput, State::Blocked, "which session"),
-            (Exposure::NoneVisible, State::Pending, "No controller"),
+            (Exposure::NoneVisible, State::Pending, "no controller"),
             (
                 Exposure::SessionScoped,
                 State::Pending,
-                "separate controller check",
+                "for each background game",
             ),
         ] {
             let mut d = unavailable();
@@ -1057,38 +1107,36 @@ mod tests {
             // Pending, never passed: only a started Work session proves it.
             assert_eq!(check("audio").state, State::Pending);
             assert!(check("audio").detail.contains("no virtual microphone"));
-            assert_eq!(check("clipboard").state, State::Pending);
-            assert!(check("clipboard").detail.contains("settings only"));
         }
     }
 
     #[test]
     fn a_refused_start_opens_setup_only_when_setup_has_to_change() {
         use SetupRepairKind::{ConfigureApplications, RevalidatePolicy};
+        let next_step =
+            |policy: &WorkstationProvisioning, blocker| next_step(Some(policy), blocker);
         let mut policy = WorkstationProvisioning::default();
-        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
+        assert_eq!(next_step(&policy, None), Some(ConfigureApplications));
         policy.enabled = true;
-        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
+        assert_eq!(next_step(&policy, None), Some(ConfigureApplications));
         policy.presentation_default = PresentationMode::Desktop;
-        assert_eq!(after_refused_start(&policy, None), RevalidatePolicy);
+        assert_eq!(next_step(&policy, None), Some(RevalidatePolicy));
         policy.presentation_default = PresentationMode::Apps;
         policy.applications.push(
             serde_json::from_value(json!({"id":1,"name":"Editor","path":"C:\\Editor.exe"}))
                 .unwrap(),
         );
         for blocker in [StartupBlocker::Provider, StartupBlocker::Isolation] {
-            assert_eq!(
-                after_refused_start(&policy, Some(blocker)),
-                RevalidatePolicy
-            );
+            assert_eq!(next_step(&policy, Some(blocker)), Some(RevalidatePolicy));
         }
         // Editor.exe was moved, or another program took the Work port.
         assert_eq!(
-            after_refused_start(&policy, Some(StartupBlocker::Setup)),
-            ConfigureApplications
+            next_step(&policy, Some(StartupBlocker::Setup)),
+            Some(ConfigureApplications)
         );
+        // Work is off, and one is approved: the next step is to turn it on.
         policy.enabled = false;
-        assert_eq!(after_refused_start(&policy, None), ConfigureApplications);
+        assert_eq!(next_step(&policy, None), None);
     }
 
     #[test]
@@ -1347,6 +1395,197 @@ mod tests {
                 assert_eq!(said(phase, Value::Null), None, "{phase}");
             }
         }
+    }
+
+    /// A PC on which everything that can be read before a start is as Work needs it.
+    fn prepared() -> Discovery {
+        Discovery {
+            build: Some(26100),
+            edition: Some(workstation::Edition::Pro),
+            console: Some(true),
+            children: Some(true),
+            child_busy: Some(false),
+            listener: Some(true),
+            routes: RouteChecks { playback: Ok(()) },
+            controllers: Exposure::NoneVisible,
+            encoder: Some("amf"),
+            clipboard: ClipboardPreflight::Clear,
+        }
+    }
+
+    fn one_application() -> WorkstationProvisioning {
+        serde_json::from_value(json!({
+            "enabled": false, "port": 55421,
+            "applications": [{"id": 1, "name": "Editor", "path": "C:\\Tools\\Editor.exe"}],
+        }))
+        .unwrap()
+    }
+
+    /// A host with this setup saved.
+    fn with_setup(
+        policy: &WorkstationProvisioning,
+    ) -> butterpollo_stream::state::test_support::Fixture {
+        use butterpollo_stream::state::test_support::Fixture;
+        // By its real name: Work takes no short one ("RUNNER~1") for its settings.
+        let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+        setup::save_provisioning(&f.host.directory, policy).unwrap();
+        assert_eq!(services::provisioning(&f.host).as_ref(), Ok(policy));
+        f
+    }
+
+    fn setup_page(host: &Shared, discovery: &Discovery, session: Value) -> Value {
+        let mut checks = discovery.checks();
+        name_refusal(host, &mut checks);
+        let mut value = json!({ "checks": checks, "session": session });
+        enrich(host, &mut value, discovery, None).unwrap();
+        value
+    }
+
+    fn check<'a>(page: &'a Value, id: &str) -> &'a Value {
+        let rows = page["checks"].as_array().unwrap();
+        rows.iter().find(|row| row["id"] == id).unwrap()
+    }
+
+    #[test]
+    fn before_a_start_nothing_that_only_the_start_answers_offers_a_repair() {
+        let policy = WorkstationProvisioning {
+            playback: true,
+            microphone: true,
+            ..one_application()
+        };
+        let f = with_setup(&policy);
+        let page = setup_page(&f.host, &prepared(), Value::Null);
+        assert_eq!(page["setup_state"], "unconfigured");
+        assert_eq!(page.get("repair"), None);
+        for id in ["windows", "console", "provider", "encoder"] {
+            assert_eq!(check(&page, id)["state"], "pass", "{id}");
+            assert_eq!(check(&page, id).get("repair"), None, "{id}");
+        }
+        for id in ["playback", "audio", "controllers", "isolation", "clipboard"] {
+            assert_eq!(check(&page, id)["state"], "pending", "{id}");
+            assert_eq!(check(&page, id).get("repair"), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn approving_an_application_is_offered_only_while_none_is_approved() {
+        let f = with_setup(&WorkstationProvisioning::default());
+        let page = setup_page(&f.host, &prepared(), Value::Null);
+        assert_eq!(page["capabilities"]["desktop_presentation"], false);
+        let offered = &check(&page, "isolation")["repair"];
+        assert_eq!(offered["id"], "configure_applications");
+        for text in ["label", "summary"] {
+            let said = offered[text].as_str().unwrap();
+            assert!(said.contains("application"), "{said}");
+            assert!(!said.contains("desktop"), "a dead end here: {said}");
+        }
+
+        let f = with_setup(&one_application());
+        let page = setup_page(&f.host, &prepared(), Value::Null);
+        for row in page["checks"].as_array().unwrap() {
+            assert_ne!(row["repair"]["id"], "configure_applications", "{row}");
+        }
+    }
+
+    #[test]
+    fn the_clipboard_switch_is_offered_only_for_a_setting_that_is_on() {
+        let f = with_setup(&one_application());
+        for (found, state, offered) in [
+            (ClipboardPreflight::Clear, "pending", false),
+            (ClipboardPreflight::Unknown, "unknown", false),
+            (ClipboardPreflight::HistoryEnabled, "blocked", true),
+            (ClipboardPreflight::RoamingEnabled, "blocked", true),
+            (ClipboardPreflight::BothEnabled, "blocked", true),
+        ] {
+            let d = Discovery {
+                clipboard: found,
+                ..prepared()
+            };
+            let page = setup_page(&f.host, &d, Value::Null);
+            let row = check(&page, "clipboard");
+            assert_eq!(row["state"], state);
+            assert_eq!(row["repair"]["id"] == "disable_clipboard_sync", offered);
+            assert_eq!(page["repair"]["id"] == "disable_clipboard_sync", offered);
+        }
+    }
+
+    #[test]
+    fn a_refused_start_names_its_reason_on_top_and_on_the_row() {
+        let policy = WorkstationProvisioning {
+            enabled: true,
+            playback: true,
+            microphone: true,
+            ..one_application()
+        };
+        use StartupBlocker::*;
+        for (blocker, id, repair) in [
+            (Setup, "provider", Some("configure_applications")),
+            (Provider, "provider", Some("revalidate_policy")),
+            (Clipboard, "clipboard", Some("disable_clipboard_sync")),
+            (Audio, "playback", Some("configure_virtual_audio")),
+            (Microphone, "audio", None),
+            (Isolation, "isolation", Some("revalidate_policy")),
+        ] {
+            let f = with_setup(&policy);
+            let reason = services::pretend_refused(&f.host, blocker);
+            let page = setup_page(&f.host, &prepared(), Value::Null);
+            assert_eq!(page["setup_state"], "blocked", "{blocker:?}");
+            assert_eq!(page["setup_message"], reason, "{blocker:?}");
+            let row = check(&page, id);
+            assert_eq!(row["state"], "blocked", "{blocker:?}");
+            let detail = row["detail"].as_str().unwrap();
+            assert!(detail.starts_with(reason), "{blocker:?}: {detail}");
+            assert_eq!(row["repair"]["id"].as_str(), repair, "{blocker:?}");
+            if blocker == Setup {
+                // One is approved already: the way into the setup says so.
+                let label = row["repair"]["label"].as_str().unwrap();
+                assert!(!label.contains("pprove"), "{label}");
+                assert_eq!(check(&page, "isolation").get("repair"), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_setup_that_cannot_be_read_is_not_mistaken_for_an_empty_one() {
+        let f = with_setup(&one_application());
+        std::fs::write(setup::policy_path(&f.host.directory), b"{").unwrap();
+        for (blocker, repair) in [
+            (StartupBlocker::Provider, "revalidate_policy"),
+            (StartupBlocker::Setup, "configure_applications"),
+        ] {
+            services::pretend_refused(&f.host, blocker);
+            let page = setup_page(&f.host, &prepared(), Value::Null);
+            assert_eq!(page["setup_state"], "blocked");
+            let offered = &check(&page, "provider")["repair"];
+            assert_eq!(offered["id"], repair);
+            assert_ne!(offered["label"], "Approve an application");
+        }
+    }
+
+    /// Work without sound makes sure that nothing can be heard, and can fail at that too.
+    #[test]
+    fn a_start_refused_over_sound_that_is_off_is_not_shown_as_passed() {
+        let f = with_setup(&WorkstationProvisioning {
+            enabled: true,
+            ..one_application()
+        });
+        let reason = services::pretend_refused(&f.host, StartupBlocker::Audio);
+        let page = setup_page(&f.host, &prepared(), Value::Null);
+        assert_eq!(page["setup_message"], reason);
+        assert_eq!(check(&page, "audio")["state"], "blocked");
+        assert_eq!(check(&page, "audio")["detail"], reason);
+    }
+
+    #[test]
+    fn a_session_that_lost_its_isolation_is_named_on_its_row() {
+        let f = with_setup(&one_application());
+        services::pretend_checked(&f.host, &[]);
+        let page = setup_page(&f.host, &prepared(), json!({"phase": "active"}));
+        assert_eq!(check(&page, "isolation")["state"], "pass");
+        let page = setup_page(&f.host, &prepared(), json!({"phase": "blocked"}));
+        assert_eq!(page["setup_state"], "blocked");
+        assert_eq!(check(&page, "isolation")["state"], "blocked");
+        assert_eq!(check(&page, "isolation")["detail"], page["setup_message"]);
     }
 
     #[tokio::test]

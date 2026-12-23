@@ -1056,14 +1056,44 @@ export function extraGrantSummary(grant: WorkstationGrant): string {
   return listFormat.format(labels);
 }
 
-export function checkStateLabel(state: WorkstationCheckState): string {
-  switch (state) {
+/** What decides how a check reads that has no answer yet. */
+export interface CheckContext {
+  setupState?: WorkstationSetupState;
+  capabilities?: WorkstationCapabilities;
+}
+
+/**
+ * The host leaves a check `pending` when only a start can answer it. Say which start; one that is
+ * under way or was refused never reads like one that nobody has tried.
+ */
+function pendingLabel(check: WorkstationCheck, { setupState, capabilities }: CheckContext): string {
+  if (check.id === 'controllers') return 'Checked when a background game starts';
+  if (setupState !== undefined && isOptionalWorkstationCheck(check, { capabilities })) return 'Optional';
+  if (isTransitionalSetupState(setupState)) return 'Being checked';
+  return setupState === 'unconfigured' ? 'Checked when you turn on Work' : 'Not confirmed yet';
+}
+
+/** Whether a check asks for nothing yet: Work is still off and answers it, or it runs without it. */
+export function isLaterCheck(check: WorkstationCheck, { setupState, capabilities }: CheckContext): boolean {
+  if (check.state !== 'pending' || setupState === undefined) return false;
+  return setupState === 'unconfigured' || isOptionalWorkstationCheck(check, { capabilities });
+}
+
+/** Problems first, then what is not known or confirmed, what passed, and last what comes later. */
+export function orderChecks(checks: readonly WorkstationCheck[], context: CheckContext): WorkstationCheck[] {
+  const order: WorkstationCheckState[] = ['blocked', 'unknown', 'pending', 'pass'];
+  const rank = (check: WorkstationCheck) => (isLaterCheck(check, context) ? order.length : order.indexOf(check.state));
+  return [...checks].sort((a, b) => rank(a) - rank(b));
+}
+
+export function checkStateLabel(check: WorkstationCheck, context: CheckContext = {}): string {
+  switch (check.state) {
     case 'pass':
       return 'Passed';
     case 'blocked':
       return 'Blocked';
     case 'pending':
-      return 'Pending';
+      return pendingLabel(check, context);
     case 'unknown':
     default:
       return 'Unknown';
@@ -1081,7 +1111,6 @@ export function checkStatePill(state: WorkstationCheckState): 'ready' | 'error' 
     case 'blocked':
       return 'error';
     case 'pending':
-      return 'warning';
     case 'unknown':
     default:
       return 'idle';
@@ -2177,7 +2206,7 @@ export function manualRepairGuidance(repair: WorkstationRepairAction): ManualRep
   switch (repair.id) {
     case 'configure_applications':
       return {
-        note: 'Add at least one approved local Windows .exe application in Rubylight’s Workstation setup below, then save.',
+        note: 'Make the change in the setup on this page, then save it.',
         actionLabel: 'Open setup',
         opensSetup: true,
       };

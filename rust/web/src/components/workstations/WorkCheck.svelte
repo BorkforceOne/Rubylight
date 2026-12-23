@@ -2,13 +2,22 @@
   // One PC check: what Rubylight found and, where it knows one, the repair.
   import { settingLink } from '../../lib/quick-switch';
   import { link } from '../../lib/router.svelte';
-  import { checkStateLabel, repairNeeds, type WorkstationCheck, type WorkstationRepairAction } from '../../lib/workstations';
+  import {
+    checkStateLabel,
+    isLaterCheck,
+    repairNeeds,
+    type WorkstationCapabilities,
+    type WorkstationCheck,
+    type WorkstationRepairAction,
+    type WorkstationSetupState,
+  } from '../../lib/workstations';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
 
   let {
     check,
-    optional = false,
+    setupState,
+    capabilities,
     stale = false,
     primary = false,
     disabled = false,
@@ -16,8 +25,9 @@
     onrepair,
   }: {
     check: WorkstationCheck;
-    /** Workstation Mode runs without it. */
-    optional?: boolean;
+    /** How far Work is: it decides how a check without an answer reads. */
+    setupState?: WorkstationSetupState;
+    capabilities?: WorkstationCapabilities;
     /** The report is old: say what it found, offer nothing to press. */
     stale?: boolean;
     /** Its repair is the next thing to do on the page. */
@@ -28,6 +38,7 @@
     onrepair?: (action: WorkstationRepairAction) => void;
   } = $props();
 
+  const context = $derived({ setupState, capabilities });
   const repair = $derived(stale || !onrepair ? undefined : check.repair);
 </script>
 
@@ -35,10 +46,11 @@
   <span class="mark" aria-hidden="true">
     {#if check.state === 'pass'}<Icon name="check" size={18} />
     {:else if check.state === 'blocked'}<Icon name="alert" size={18} />
+    {:else if isLaterCheck(check, context)}<Icon name="clock" size={18} />
     {:else}<span class="ring"></span>{/if}
   </span>
   <div class="words">
-    <h3>{check.title}{' '}<span class="state">{checkStateLabel(check.state)}{optional ? ', optional' : ''}</span></h3>
+    <h3>{check.title}{' '}<span class="state">{checkStateLabel(check, context)}</span></h3>
     {#if check.detail}<p>{check.detail}</p>{/if}
     {#if check.id === 'encoder' && check.state === 'blocked' && !stale}
       <a href={settingLink('encoder')} use:link>Encoder settings</a>

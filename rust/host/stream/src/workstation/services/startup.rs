@@ -219,6 +219,21 @@ pub fn pretend_checked(h: &Shared, gone: &[&str]) {
     };
 }
 
+/// Let a test stand behind a start that was refused, with the reason that blames `row`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pretend_refused(h: &Shared, row: StartupBlocker) -> &'static str {
+    let reason = match row {
+        StartupBlocker::Setup => NOTHING_OPENS,
+        StartupBlocker::Provider => OWNER_SIGN_IN,
+        StartupBlocker::Clipboard => CLIPBOARD_PRIVACY,
+        StartupBlocker::Audio => CHILD_AUDIO,
+        StartupBlocker::Microphone => CHILD_MICROPHONE,
+        StartupBlocker::Isolation => CHILD_DESKTOP,
+    };
+    report(&h.directory, reason);
+    reason
+}
+
 #[cfg(test)]
 pub(crate) fn set_cleanup_pending_for_test(path: &Path, pending: bool) {
     report(path, if pending { RECOVER } else { DISABLED });

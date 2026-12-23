@@ -315,6 +315,52 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
   assert.equal(saveReq.provisioning.shared_folders[0].read_only, true);
 });
 
+test('Checks that wait for Work say so until it is turned on, and a start that fails names its reason instead', async (t) => {
+  const waits = (id, title, detail) => ({ id, state: 'pending', title, detail });
+  const reason = 'Windows could not verify the isolated child desktop after sign-in.';
+  const status = baseStatus({
+    setup_message: 'Work is off. Choose approved applications and turn on Work in Setup.',
+    checks: [
+      { id: 'windows', state: 'pass', title: 'Windows build', detail: 'Windows Pro, build 26100.' },
+      waits('controllers', 'Background game controllers', 'Rubylight found no controller on this PC.'),
+      waits('isolation', 'Display and input isolation', 'Work gets a screen, keyboard and mouse of its own.'),
+      waits('clipboard', 'Clipboard privacy', 'Clipboard history and sync across devices are off, as Work needs them.'),
+    ],
+  });
+  status.capabilities.microphone = true;
+  status.provisioning.applications = [{ id: 1, name: 'Code', path: 'C:\\Tools\\Code.exe' }];
+  const page = await openFixture(t, {
+    page: { viewport: { width: 390, height: 844 } },
+    api: (method, pathname, _url, req) => {
+      if (pathname !== '/api/workstations') return null;
+      if (method === 'POST') {
+        status.provisioning = req.postDataJSON().provisioning;
+        status.setup_state = 'blocked';
+        status.setup_message = reason;
+        status.checks = status.checks.map((c) => (c.id === 'isolation' ? { ...c, state: 'blocked', detail: reason } : c));
+      }
+      return { json: status };
+    },
+  });
+  await page.goto(`${base}/workstations`);
+  const setup = page.locator('#workstation-setup');
+  const row = (title) => setup.getByRole('listitem').filter({ has: page.getByRole('heading', { name: title }) });
+  for (const title of ['Display and input isolation', 'Clipboard privacy']) {
+    await row(title).getByText('Checked when you turn on Work', { exact: true }).waitFor();
+    assert.equal(await row(title).getByRole('button').count(), 0);
+  }
+  await row('Background game controllers').getByText('Checked when a background game starts', { exact: true }).waitFor();
+  await setup.getByText('1 of 1 passed', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+
+  await setup.getByRole('button', { name: 'Enable & verify Workstation Mode' }).click();
+  await row('Display and input isolation').getByText('Blocked', { exact: true }).waitFor();
+  await row('Display and input isolation').getByText(reason).waitFor();
+  await row('Clipboard privacy').getByText('Not confirmed yet', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Checked when you turn on Work').count(), 0);
+  await page.locator('.readiness').getByText(reason).waitFor();
+});
+
 test('Guided Setup surfaces server 400 errors inline, confirms Turn off on active session, and stays opaque & overflow-free at 390px', async (t) => {
   const status = baseStatus({
     enabled: true,
@@ -482,7 +528,7 @@ test('Wave 19B-Fix Console Workstations: H10 unsupported mic honesty, M2 checkin
   // L3: Manual repair for configure_applications offers 'Open Rubylight Setup' (never 'Windows Settings').
   await setupSection.getByRole('button', { name: 'Configure approved applications' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText(/Rubylight’s Workstation setup below/).waitFor();
+  await dialog.getByText(/in the setup on this page/).waitFor();
   await dialog.getByRole('button', { name: 'Open setup' }).click();
 
   // M3: Partially typed composer input is preserved across background M2 poll AND triggers navigation guard!

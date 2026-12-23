@@ -8,8 +8,6 @@ pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
 pub(super) use startup::for_game;
-#[cfg(any(test, feature = "test-support"))]
-pub use startup::pretend_checked;
 #[cfg(test)]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
@@ -18,6 +16,8 @@ pub use startup::{
     host_reserved_ports, provisioning, provisioning_revision, readiness, setup_state, start,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
+#[cfg(any(test, feature = "test-support"))]
+pub use startup::{pretend_checked, pretend_refused};
 
 use super::{
     recovery::{Mutation, Outcome, Recovery, Step},

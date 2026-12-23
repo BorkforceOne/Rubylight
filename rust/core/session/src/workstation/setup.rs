@@ -363,7 +363,7 @@ pub enum SetupRepairKind {
     ConfigureVirtualAudio,
     /// Disable Windows clipboard history or cloud sync for strict isolation.
     DisableClipboardSync,
-    /// Add at least one approved application or switch presentation default to desktop.
+    /// Approve an application, or change what a refused setup names.
     ConfigureApplications,
     /// Re-run host isolation probes and refresh provisioning status.
     RevalidatePolicy,
@@ -430,8 +430,8 @@ impl SetupRepairAction {
             },
             SetupRepairKind::ConfigureApplications => Self {
                 kind,
-                title: "Approve applications or enable desktop mode".into(),
-                detail: "Add at least one approved application executable or set the default presentation mode to desktop.".into(),
+                title: "Approve an application".into(),
+                detail: "Choose at least one application that Work may open, then save the setup.".into(),
                 requires_elevation: false,
                 requires_sign_out: false,
                 automated: false,
@@ -1166,6 +1166,10 @@ mod tests {
             assert!(!action.title.is_empty());
             assert!(!action.detail.is_empty());
         }
+        // The whole desktop can't be chosen before Work has started once.
+        let action = SetupRepairAction::for_kind(SetupRepairKind::ConfigureApplications);
+        assert_eq!(action.title, "Approve an application");
+        assert!(!action.detail.contains("desktop"), "{}", action.detail);
     }
 
     #[test]

@@ -521,13 +521,13 @@ test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw chec
   assert.match(lead, /Blocked/);
   assert.doesNotMatch(lead, /Windows edition|Input boundary|Lock policy/);
   assert.match(more, /Other PC checks/);
-  assert.match(more, /1 unknown · 1 pending · 1 passed/);
+  assert.match(more, /1 unknown · 1 not confirmed yet · 1 passed/);
   assert.doesNotMatch(more, /Audio isolation|1 blocked/);
   assert.doesNotMatch(body, /<details[^>]* open/);
   assert.match(body, /Dedicated virtual route not verified\./);
   assert.match(body, /Passed/);
   assert.match(body, /Blocked/);
-  assert.match(body, /Pending/);
+  assert.match(body, /Not confirmed yet/);
   assert.match(body, /Unknown/);
   assert.doesNotMatch(body, /internal-check-id-999/);
   assert.doesNotMatch(body, /internal-audio-route-888/);
@@ -557,7 +557,7 @@ test('Work shows the first applicable remedy once, ahead of the optional checks'
   const pending = { ...audio, state: 'pending', detail: 'Routing needs verification.' };
   assert.match(report([pending, unknown]).split('<details')[0], /Check again after startup\./);
   const only = report([pending], { enabled: true });
-  assert.match(only, /Pending/);
+  assert.match(only, /Not confirmed yet/);
   assert.match(only, /Routing needs verification\./);
   assert.doesNotMatch(only, /Review Work access|<details/);
 });
@@ -1611,7 +1611,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
   }).body;
   assert.match(readyHtml, /Workstation Mode is ready/);
   assert.doesNotMatch(readyHtml, /Review this PC’s checks/);
-  assert.match(readyHtml, /Pending, optional/);
+  assert.match(readyHtml, /Optional/);
   assert.equal(workstations.isTransitionalSetupState('checking'), true);
   assert.equal(workstations.isTransitionalSetupState('starting'), true);
   assert.equal(workstations.isTransitionalSetupState('repairing'), true);
@@ -2359,6 +2359,87 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
   } finally {
     svelte.unmount(inst);
   }
+});
+
+// The rows as the host sends them. It leaves those pending that only a start of Work can answer.
+const waiting = [
+  { id: 'windows', state: 'pass', title: 'Windows build', detail: 'Windows Pro, build 26100.' },
+  { id: 'encoder', state: 'pass', title: 'Hardware encoding', detail: 'AMD AMF passed the host’s codec probe.' },
+  { id: 'playback', state: 'pending', title: 'Playback only', detail: 'A separate output is there.' },
+  { id: 'controllers', state: 'pending', title: 'Background game controllers', detail: 'No controller was found.' },
+  { id: 'isolation', state: 'pending', title: 'Display and input isolation', detail: 'Work gets its own screen.' },
+  { id: 'clipboard', state: 'pending', title: 'Clipboard privacy', detail: 'History and sync are off.' },
+];
+const withRow = (id, change) => waiting.map((row) => (row.id === id ? { ...row, ...change } : row));
+const windowsOnly = { ...workstations.DEFAULT_WORKSTATION_CAPABILITIES, microphone: true };
+const readiness = (props) => render(ReadinessPanel, { props: { checks: waiting, capabilities: windowsOnly, ...props } }).body;
+const setupOf = (props) => render(SetupPanel, {
+  props: {
+    saved: workstations.DEFAULT_WORKSTATION_PROVISIONING,
+    draft: { ...workstations.cloneProvisioning(workstations.DEFAULT_WORKSTATION_PROVISIONING), applications: [{ id: 1, name: 'Code', path: 'C:\\Tools\\Code.exe' }] },
+    checks: waiting, capabilities: windowsOnly, open: true, onsave: () => {}, onreset: () => {}, onrepair: () => {}, ...props,
+  },
+}).body;
+const titles = (html) => [...html.matchAll(/<h3[^>]*>([^<]*?)\s*(?:<!--.*?-->)*\s*<span class="state/g)].map((row) => row[1].trim());
+
+test('before Work has started, a check that only the start can answer says so and is no open task', () => {
+  const setup = setupOf({ setupState: 'unconfigured' });
+  assert.equal(setup.match(/Checked when you turn on Work/g)?.length, 3);
+  assert.equal(setup.match(/Checked when a background game starts/g)?.length, 1);
+  assert.doesNotMatch(setup, /Pending|Not confirmed yet|Unknown/);
+  // They come last and do not keep the first step open: the two that can pass by now did.
+  assert.deepEqual(titles(setup).slice(0, 2), ['Windows build', 'Hardware encoding']);
+  assert.match(setup, /2 of 2 passed/);
+  assert.match(setup, /<button(?:(?!disabled)[^>])*>(?:(?!<\/button>)[\s\S])*?Enable &amp; verify Workstation Mode/);
+  // Nor are they what the closed setup puts on top.
+  const report = readiness({ setupState: 'unconfigured' });
+  assert.doesNotMatch(report, /class="finding/);
+  assert.match(report, /3 checked when you turn on Work · 1 optional · 2 passed/);
+});
+
+test('checks that wait for the start hide neither a blocked nor an unknown one', () => {
+  for (const [state, label] of [['blocked', 'Blocked'], ['unknown', 'Unknown']]) {
+    const checks = withRow('clipboard', { state });
+    const setup = setupOf({ setupState: 'unconfigured', checks });
+    assert.equal(titles(setup)[0], 'Clipboard privacy');
+    assert.match(setup, /2 of 3 passed/);
+    const lead = readiness({ setupState: 'unconfigured', checks }).split('<details')[0];
+    assert.match(lead, /class="finding[\s\S]*Clipboard privacy/);
+    assert.ok(lead.includes(label));
+  }
+});
+
+test('a refused start never reads as one that nobody has tried', () => {
+  const reason = 'Windows could not sign in to the child session.';
+  const refused = { setupState: 'blocked', setupMessage: reason, checks: withRow('isolation', { state: 'blocked', detail: reason }) };
+  const report = readiness(refused);
+  assert.match(report, /Workstation setup needs attention/);
+  assert.ok(report.split('<details')[0].includes(reason));
+  const setup = setupOf(refused);
+  assert.equal(titles(setup)[0], 'Display and input isolation');
+  assert.match(setup, /2 of 5 passed/);
+  for (const html of [report, setup]) {
+    assert.doesNotMatch(html, /when you turn on Work/);
+    assert.match(html, /Not confirmed yet/);
+  }
+  assert.match(report, /2 not confirmed yet/);
+  // Without a row to blame the reason stands alone, not above a check that merely waits.
+  assert.doesNotMatch(readiness({ setupState: 'blocked', setupMessage: reason }), /class="finding/);
+});
+
+test('while Work starts, its checks are being made', () => {
+  for (const setupState of ['checking', 'starting']) {
+    assert.equal(setupOf({ setupState }).match(/Being checked/g)?.length, 3);
+    const report = readiness({ setupState });
+    assert.match(report, /3 being checked/);
+    assert.doesNotMatch(report, /class="finding|when you turn on Work/);
+  }
+});
+
+test('the way into the setup fits both a missing application and a saved one that has to change', () => {
+  const { note } = workstations.manualRepairGuidance({ id: 'configure_applications', label: 'Review the Work setup', automated: false });
+  assert.match(note, /setup/);
+  assert.doesNotMatch(note, /Add at least one/);
 });
 
 test('a blocked enabled setup can retry verification, and its repair is offered once, above the setup', async () => {

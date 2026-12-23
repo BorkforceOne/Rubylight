@@ -1,0 +1,2 @@
+# Work setup checks
+- **Work's setup no longer asks for what you can't do.** Before Work had run, "Display and input isolation" and "Clipboard privacy" stayed at "Pending" and offered repairs that changed nothing. They now say "Checked when you turn on Work", and a repair is offered only where there is something to repair. If a start fails, the page still names the reason, now also when it fails over the sound while sound is off.
