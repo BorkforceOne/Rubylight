@@ -27,7 +27,7 @@
   <sub>Rubylight on the PC, Nightjar on the phone. The pictures on this page show a demo library and simulated readings.</sub>
 </p>
 
-- **Your games on every screen in the house.** Phones, tablets, handhelds, TVs, other computers, or a browser. Up to 4K at 120 fps with HDR, as far as your graphics card, network and screen allow.
+- **Your games on every screen in the house.** Phones, tablets, handhelds, TVs, other computers, or a browser. Up to 8K, or 4K at 120 fps with HDR, as far as your graphics card, network and screen allow.
 - **A picture that fits the device.** On Windows 11, each device can get a virtual display of its own, in its own shape and refresh rate. Your monitors come back afterwards.
 - **One PC, two people.** One plays at the desk while the other works in their own Windows desktop from a laptop, tablet or browser.
 - **Free, without an account.** Rubylight has no cloud service. [What it sends over the network](docs/privacy.md)
