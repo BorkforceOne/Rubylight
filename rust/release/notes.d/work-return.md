@@ -1,2 +1,2 @@
 # Workstation
-- **Work stays open when a program shows no picture.** If a device came back to Work while the program was minimized, for example, Work was blocked until somebody ended it at the PC. Now it keeps running, and the device can come back later.
+- **Come back to Work even if no window can be shown.** If you left Work and its only program was minimized or had no window, for example, Work was blocked when you came back and somebody had to end it at the PC. Now you get in, and the window appears as soon as it's there.

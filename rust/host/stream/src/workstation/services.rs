@@ -1064,23 +1064,22 @@ impl Services for WindowsServices {
         } else {
             Operation::First
         };
-        let answer = self.rpc(s, first, &|| {
+        // Somebody was in this Work before: it needn't have a window to go on.
+        let returning = self.started.load(Ordering::Acquire);
+        let allowed = || {
             self.for_game
                 || self.started.load(Ordering::Acquire)
                 || grant.as_ref().is_some_and(|check| check())
-        })?;
-        let sequence = match answer {
-            Answer::Frame(sequence) => sequence,
-            Answer::NoPicture(why) => {
-                tracing::warn!(
-                    step = ?why.step,
-                    status = why.status,
-                    "the first program of Work shows no picture"
-                );
-                return Err(ProviderError::NoPicture);
-            }
-            _ => return Err(Unavailable),
         };
+        let answer = self.rpc(s, first, &allowed)?;
+        let sequence = first_picture(answer, || {
+            require(returning && self.desktop_verified.load(Ordering::Acquire))?;
+            let desktop = Operation::Desktop {
+                app: self.desktop_id,
+                generation: s.generation,
+            };
+            self.rpc(s, desktop, &allowed)
+        })?;
         require(sequence != 0)?;
         self.started.store(true, Ordering::Release);
         Ok(ProviderFrame {
@@ -2316,9 +2315,54 @@ impl Drop for Microphone {
     }
 }
 
+/// The number of the picture that lets a device into Work. Without one of a program's window the
+/// session's own `desktop` proves as much, and the device then waits for the next window.
+fn first_picture(answer: Answer, desktop: impl FnOnce() -> Result<Answer>) -> Result<u64> {
+    match answer {
+        Answer::Frame(sequence) => Ok(sequence),
+        Answer::NoPicture(why) => {
+            let instead = desktop();
+            tracing::warn!(
+                step = ?why.step,
+                status = why.status,
+                desktop = instead.is_ok(),
+                "the first program of Work shows no picture"
+            );
+            match instead {
+                Ok(Answer::Frame(sequence)) => Ok(sequence),
+                _ => Err(ProviderError::NoPicture),
+            }
+        }
+        _ => Err(Unavailable),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_lets_a_device_in_when_no_window_can_be_shown() {
+        let nothing = || {
+            use workstation::supervisor::service::{HelperStep, LastWords};
+            Answer::NoPicture(LastWords {
+                step: HelperStep::FirstWindow,
+                status: None,
+            })
+        };
+        assert_eq!(first_picture(nothing(), || Ok(Answer::Frame(7))), Ok(7));
+        // At a first start, or if the desktop shows nothing either.
+        for refused in [Err(Unavailable), Ok(Answer::Denied)] {
+            assert_eq!(
+                first_picture(nothing(), || refused),
+                Err(ProviderError::NoPicture)
+            );
+        }
+        // With a picture of a window nobody asks for another, and a lost worker gets no second try.
+        let never = || -> Result<Answer> { panic!("asked for the desktop") };
+        assert_eq!(first_picture(Answer::Frame(3), never), Ok(3));
+        assert_eq!(first_picture(Answer::Denied, never), Err(Unavailable));
+    }
 
     #[test]
     fn playback_packets_keep_the_original_capture_age_without_refreshing() {
