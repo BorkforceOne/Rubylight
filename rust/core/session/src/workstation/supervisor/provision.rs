@@ -117,7 +117,10 @@ impl<L: Launcher> SupervisedDesktop<L> {
         for (index, &id) in ids.iter().enumerate() {
             require(id != 0 && !ids[..index].contains(&id))?;
             let worker = self.worker.as_mut().ok_or(ProviderError::Unavailable)?;
-            let approval = self.launcher.provision(&worker.handle, id)?;
+            let Some(approval) = self.launcher.provision(&worker.handle, id)? else {
+                self.unopened.push(id);
+                continue;
+            };
             require(approval.key.id == id)?;
             self.approvals.insert(&approval)?;
             // An unacknowledged transfer aborts startup. Reap the job during
@@ -140,6 +143,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
             }
             require(&self.check_pair(pair, stamp)? == account)?;
         }
+        self.launcher.left_out(&self.unopened);
         Ok(())
     }
 

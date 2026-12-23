@@ -580,6 +580,7 @@ impl WorkstationRuntime {
         socket: TcpListener,
         sign_in: SignIn,
         apps: Vec<ApprovedApplication>,
+        needs_one: bool,
     ) -> AnyResult<()> {
         let desktop = provisioned_desktop(
             sign_in,
@@ -587,6 +588,7 @@ impl WorkstationRuntime {
             services.worker.clone(),
             services.playback,
             services.microphone,
+            needs_one,
         )?;
         Self::install(
             h,

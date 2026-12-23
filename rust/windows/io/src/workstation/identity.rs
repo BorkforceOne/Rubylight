@@ -28,6 +28,7 @@ mod peer;
 mod supervised;
 mod window;
 
+pub(super) use launch::FileStamp;
 pub use launch::{ApprovedExecutable, PreparedApplication};
 pub use peer::WorkerPeer;
 pub(super) use supervised::WorkerProcess;

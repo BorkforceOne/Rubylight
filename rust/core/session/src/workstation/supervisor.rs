@@ -416,9 +416,12 @@ pub trait Launcher {
     fn application_ids(&self) -> Vec<u64> {
         Vec::new()
     }
-    fn provision(&self, _worker: &Self::Handle, _id: u64) -> Result<Provision> {
+    /// `None`: the program can't be opened in this session. The others go on.
+    fn provision(&self, _worker: &Self::Handle, _id: u64) -> Result<Option<Provision>> {
         Err(ProviderError::Unavailable)
     }
+    /// The approved programs this session goes on without.
+    fn left_out(&mut self, _ids: &[u64]) {}
     fn forget_application(&mut self, _id: u64) {}
     /// Retire the worker's approvals. A launcher with separate persistent
     /// local policy can provision fresh pins at the next sign-in.
@@ -521,7 +524,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
         }
     }
 
-    /// The approved programs that the newest worker could not open.
+    /// The approved programs that the newest session goes on without.
     pub fn unopened_applications(&self) -> &[u64] {
         &self.unopened
     }

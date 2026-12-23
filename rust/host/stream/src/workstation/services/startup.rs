@@ -104,7 +104,8 @@ fn measurement_reason(
         Some(RefusalReason::ChildAudio) => CHILD_AUDIO,
         Some(RefusalReason::ChildMicrophone) => CHILD_MICROPHONE,
         Some(RefusalReason::ChildDesktop) => CHILD_DESKTOP,
-        Some(RefusalReason::WorkerCheck | RefusalReason::Application) | None => MEASURE,
+        Some(RefusalReason::Application) => NOTHING_OPENS,
+        Some(RefusalReason::WorkerCheck) | None => MEASURE,
     }
 }
 static STATUS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> = LazyLock::new(Default::default);
@@ -146,8 +147,28 @@ pub(crate) struct Setup {
     /// The PC a test stands on instead of this one.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
-    /// The names of the approved applications the last start went on without.
-    left_out: Mutex<Vec<String>>,
+    /// The approved applications Work goes on without.
+    left_out: Mutex<LeftOut>,
+}
+
+/// The check decides which applications Work offers. Every later session opens
+/// them again, and one can be gone or in use by then.
+#[derive(Default)]
+struct LeftOut {
+    applications: Vec<(u64, String)>,
+    checked: Vec<u64>,
+    newest: WorkerLink,
+}
+
+impl LeftOut {
+    fn names(&self) -> Vec<&str> {
+        let newest = self.newest.left_out();
+        self.applications
+            .iter()
+            .filter(|(id, _)| self.checked.contains(id) || newest.contains(id))
+            .map(|(_, name)| name.as_str())
+            .collect()
+    }
 }
 
 impl Setup {
@@ -197,7 +218,7 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
         SIGN_OUT => "needs_sign_out",
         _ => "blocked",
     };
-    let names = h.work_setup.left_out.lock().unwrap().join(", ");
+    let names = h.work_setup.left_out.lock().unwrap().names().join(", ");
     if state == "ready" && !names.is_empty() {
         return (
             state,
@@ -701,7 +722,7 @@ fn install(
         let Ok(image) = pin_application(&app.path) else {
             continue;
         };
-        images.push(ApprovedApplication::new(app.id, image, &video, &config).map_err(|_| CONFIG)?);
+        images.push(ApprovedApplication::new(app.id, &image, &video, &config).map_err(|_| CONFIG)?);
         apps.insert(app.id, Default::default());
     }
     if images.is_empty() && needs_one {
@@ -736,6 +757,7 @@ fn install(
         services.worker.clone(),
         policy.playback,
         policy.microphone,
+        needs_one,
     )
     .map_err(|_| CONFIG)?;
     if !live(h) {
@@ -760,12 +782,16 @@ fn install(
     }
     services.apps.retain(|id, _| !unopened.contains(id));
     services.initial = images.first().map_or(0, ApprovedApplication::id);
-    *h.work_setup.left_out.lock().unwrap() = policy
-        .applications
-        .iter()
-        .filter(|app| !services.apps.contains_key(&app.id))
-        .map(|app| app.name.clone())
-        .collect();
+    let applications = policy.applications.iter();
+    *h.work_setup.left_out.lock().unwrap() = LeftOut {
+        checked: applications
+            .clone()
+            .map(|app| app.id)
+            .filter(|id| !services.apps.contains_key(id))
+            .collect(),
+        applications: applications.map(|app| (app.id, app.name.clone())).collect(),
+        newest: services.worker.clone(),
+    };
     // The game's sound needs the same isolated output, just measured.
     if policy.background_games
         && policy.playback
@@ -781,6 +807,7 @@ fn install(
         socket,
         SignIn::Automatic,
         images,
+        needs_one,
     )
     .map_err(
         |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
@@ -1579,9 +1606,25 @@ mod tests {
         let host = &fixture.host;
         report(&host.directory, READY);
         assert_eq!(setup_state(host), ("ready", READY.to_owned()));
-        *host.work_setup.left_out.lock().unwrap() = vec!["Mail".into(), "Notes".into()];
-        let (state, message) = setup_state(host);
-        assert!(state == "ready" && message.contains("can't open Mail, Notes."));
+        let newest = WorkerLink::default();
+        *host.work_setup.left_out.lock().unwrap() = LeftOut {
+            applications: [(1, "Mail"), (2, "Notes"), (3, "Paint")]
+                .map(|(id, name)| (id, name.into()))
+                .into(),
+            checked: vec![1],
+            newest: newest.clone(),
+        };
+        let left_out = || {
+            let (state, message) = setup_state(host);
+            assert_eq!(state, "ready");
+            message
+        };
+        assert!(left_out().contains("can't open Mail."));
+        // A session after the check found another one gone, the one after that has it back.
+        newest.leave_out(&[3]);
+        assert!(left_out().contains("can't open Mail, Paint."));
+        newest.leave_out(&[]);
+        assert!(left_out().contains("can't open Mail."));
         report(&host.directory, MEASURE);
         assert_eq!(setup_state(host), ("blocked", MEASURE.to_owned()));
     }

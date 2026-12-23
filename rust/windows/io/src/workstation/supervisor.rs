@@ -11,24 +11,26 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
+use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_session::workstation::{
     child::ChildSessions,
     presentation::bridge::Port,
     provider::ProviderError,
     supervisor::{
         AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision,
-        RefusalStep, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
+        RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
     },
 };
 use std::time::{Duration, Instant};
 
+mod approved;
 mod confirmation;
 mod helper;
 mod microphone;
 pub mod service;
 pub mod setup;
 pub mod share;
+pub use approved::ApprovedApplication;
 pub use helper::{PlaybackSource, WindowFactory, run_helper};
 use service::{Setup, WorkerLink};
 
@@ -230,58 +232,35 @@ fn verify_pair(snapshot: &Inventory, pair: ChildSessions) -> Result<()> {
 
 type ProviderResult<T> = Result<T, ProviderError>;
 
-/// An executable pinned by trusted local policy. No caller-supplied path,
-/// command, environment or remote configuration enters the helper channel.
-#[derive(Clone)]
-pub struct ApprovedApplication {
-    console: Login,
-    id: u64,
-    image: identity::ApprovedExecutable,
-    video: AppVideo,
-}
-
-impl ApprovedApplication {
-    pub fn new(
-        id: u64,
-        image: identity::ApprovedExecutable,
-        negotiated: &Negotiated,
-        config: &Config,
-    ) -> Result<Self> {
-        ensure!(id != 0, "invalid workstation application");
-        Ok(Self {
-            console: LaunchTarget::owner()?.console,
-            id,
-            image,
-            video: AppVideo::project(negotiated, config)?,
-        })
-    }
-
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-}
-
 /// The installed host's private desktop provider. No process runs until connect, and
 /// only locally provisioned Windows services can supply the private side channel. The
 /// full local catalog is validated before a desktop opens; the worker must independently
-/// reopen and verify each image before startup succeeds.
+/// reopen and verify each image before startup succeeds. With `needs_one` a session
+/// without a single program is refused before Windows opens anything.
 pub fn provisioned_desktop(
     sign_in: super::desktop::SignIn,
     apps: Vec<ApprovedApplication>,
     link: WorkerLink,
     playback: bool,
     microphone: bool,
+    needs_one: bool,
 ) -> Result<SupervisedDesktop<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send>> {
     ensure!(
         (link.2.is_some() || !apps.is_empty())
             && apps.len() <= MAX_APPLICATIONS
             && apps.iter().enumerate().all(|(i, a)| apps[..i]
                 .iter()
-                .all(|b| a.id != b.id && !a.image.same_file(&b.image)))
+                .all(|b| a.id != b.id && !a.program.same_file(&b.program)))
     );
     ensure!((!playback && !microphone) || matches!(sign_in, super::desktop::SignIn::Automatic));
     Ok(SupervisedDesktop::new(
-        Installed(apps, link, playback, microphone),
+        Installed {
+            apps,
+            link,
+            playback,
+            microphone,
+            needs_one,
+        },
         matches!(sign_in, super::desktop::SignIn::LocalWindowsPrompt),
     ))
 }
@@ -294,12 +273,46 @@ pub fn game_launcher(
     video: (&Negotiated, &Config),
     link: WorkerLink,
 ) -> Result<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + 'static + use<>> {
-    let approved = ApprovedApplication::new(app.into(), image, video.0, video.1)?;
+    let mut approved = ApprovedApplication::new(app.into(), &image, video.0, video.1)?;
     ensure!(link.3 == Some(app) && link.2.is_some(), "not a game's link");
-    Ok(Installed(vec![approved], link, true, false))
+    // Open from this order until the game ends. A second look could find it gone.
+    approved.program.held = Some(image);
+    Ok(Installed {
+        apps: vec![approved],
+        link,
+        playback: true,
+        microphone: false,
+        needs_one: true,
+    })
 }
 
-struct Installed(Vec<ApprovedApplication>, WorkerLink, bool, bool);
+struct Installed {
+    apps: Vec<ApprovedApplication>,
+    link: WorkerLink,
+    playback: bool,
+    microphone: bool,
+    needs_one: bool,
+}
+
+impl Installed {
+    fn for_game(&self) -> bool {
+        self.link.3.is_some()
+    }
+
+    /// Before any process of ours exists. The programs stay open until
+    /// `finish_applications`, on every way out of the session.
+    fn open_programs(&mut self) -> ProviderResult<()> {
+        if self.for_game() {
+            return Ok(());
+        }
+        let missing = approved::open(&mut self.apps);
+        self.link.leave_out(&missing);
+        if self.needs_one && missing.len() == self.apps.len() {
+            return Err(RefusalReason::Application.into_error());
+        }
+        Ok(())
+    }
+}
 
 struct Helper {
     // Drop confirmation authority before releasing the process job.
@@ -657,13 +670,14 @@ impl Launcher for Installed {
     fn owner(&mut self) -> ProviderResult<(Helper, u32)> {
         let started = Instant::now();
         let target = private_stage("owner_target_err", started, LaunchTarget::owner())?;
-        if self.0.iter().any(|app| app.console != target.console) {
+        if self.apps.iter().any(|app| app.console != target.console) {
             return Err(ProviderError::Unavailable);
         }
+        self.open_programs()?;
         let owner = private_stage(
             "owner_launch_err",
             started,
-            Helper::launch(target, self.1.clone(), self.2, self.3),
+            Helper::launch(target, self.link.clone(), self.playback, self.microphone),
         )?;
         let parent = owner.target.session();
         Ok((owner, parent))
@@ -686,7 +700,7 @@ impl Launcher for Installed {
         let worker = private_stage(
             "worker_launch_err",
             started,
-            Helper::launch(target, self.1.clone(), self.2, self.3),
+            Helper::launch(target, self.link.clone(), self.playback, self.microphone),
         )?;
         let stamp = worker.stamp();
         self.verify(owner, &worker, pair, stamp)?;
@@ -728,36 +742,50 @@ impl Launcher for Installed {
     }
 
     fn application_ids(&self) -> Vec<u64> {
-        self.0.iter().map(|app| app.id).collect()
+        self.apps.iter().map(|app| app.id).collect()
     }
 
-    fn provision(&self, worker: &Helper, id: u64) -> ProviderResult<Provision> {
+    fn provision(&self, worker: &Helper, id: u64) -> ProviderResult<Option<Provision>> {
         let started = Instant::now();
         let app = self
-            .0
+            .apps
             .iter()
             .find(|app| app.id == id)
             .ok_or(ProviderError::Unavailable)?;
         if !worker.target.is_worker() || worker.target.console != app.console {
             return Err(ProviderError::Unavailable);
         }
+        let Some(image) = &app.program.held else {
+            // Work goes on without it. A game's session is there for nothing else.
+            return if self.for_game() {
+                Err(ProviderError::Unavailable)
+            } else {
+                Ok(None)
+            };
+        };
         private_stage("provision_recheck_err", started, worker.target.recheck())?;
         private_stage("provision_alive_err", started, worker.alive())?;
         let (handle, fingerprint) = private_stage(
             "provision_image_err",
             started,
-            worker.process.provision_workstation_image(&app.image),
+            worker.process.provision_workstation_image(image),
         )?;
         private_stage("provision_recheck2_err", started, worker.target.recheck())?;
         private_stage("provision_alive2_err", started, worker.alive())?;
-        Provision::new(id, handle, fingerprint, app.video.clone())
+        Provision::new(id, handle, fingerprint, app.video.clone()).map(Some)
     }
 
-    /// The installed policy owns the source images, never a worker handle, so it
-    /// keeps them: each new worker independently checks and receives a fresh handle.
-    fn finish_applications(&mut self) {}
+    fn left_out(&mut self, ids: &[u64]) {
+        self.link.leave_out(ids);
+    }
+
+    /// The approvals stay, the files don't: a program can be updated until the
+    /// next session opens it again, and each new worker receives a fresh handle.
+    fn finish_applications(&mut self) {
+        approved::release(&mut self.apps);
+    }
     fn forget_application(&mut self, id: u64) {
-        self.0.retain(|app| app.id != id);
+        self.apps.retain(|app| app.id != id);
     }
 
     fn verify_closed(&self, owner: &Helper) -> ProviderResult<()> {

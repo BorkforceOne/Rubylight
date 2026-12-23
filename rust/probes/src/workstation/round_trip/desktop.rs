@@ -197,7 +197,7 @@ impl Launcher for Platform {
         &self,
         worker: &LocalPipe,
         id: u64,
-    ) -> Result<host::supervisor::Provision, ProviderError> {
+    ) -> Result<Option<host::supervisor::Provision>, ProviderError> {
         use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
         assert!(worker.0 == Role::Worker);
         assert!(worker.1.worker_bound());
@@ -208,7 +208,7 @@ impl Launcher for Platform {
             ..Default::default()
         };
         let video = AppVideo::project(&negotiated, &config).unwrap();
-        host::supervisor::Provision::new(id, 12, [22; 32], video)
+        host::supervisor::Provision::new(id, 12, [22; 32], video).map(Some)
     }
 
     fn verify_closed(&self, _: &LocalPipe) -> Result<(), ProviderError> {

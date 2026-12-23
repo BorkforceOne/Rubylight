@@ -387,6 +387,7 @@ pub struct WorkerLink(
     Arc<Mutex<Option<Arc<Owner>>>>,
     pub(super) Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
     pub(super) Option<u32>,
+    Arc<Mutex<Vec<u64>>>,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -407,6 +408,14 @@ impl WorkerLink {
     pub fn for_game(mut self, app: u32) -> Self {
         self.3 = Some(app);
         self
+    }
+    /// The approved programs that the newest session goes on without.
+    pub fn left_out(&self) -> Vec<u64> {
+        self.4.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    /// Replaces the list of the session before.
+    pub fn leave_out(&self, ids: &[u64]) {
+        *self.4.lock().unwrap_or_else(|e| e.into_inner()) = ids.to_vec();
     }
     pub(super) fn display_owner(
         &self,

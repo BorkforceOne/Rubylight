@@ -1,0 +1,1 @@
+- **Approved apps can update themselves again.** Workstation kept the files of all approved apps open for as long as Rubylight ran, and an app's own updater couldn't replace them. Now they are held only while a workstation is open. If an app is missing or just being updated when a workstation starts, the others still open and the console names the missing one.

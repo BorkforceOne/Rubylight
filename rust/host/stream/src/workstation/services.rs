@@ -1178,7 +1178,8 @@ impl Services for WindowsServices {
             });
         }
         let transfers = self.transfers.lock().map_err(|_| Unavailable)?;
-        for &id in self.apps.keys() {
+        let left_out = self.worker.left_out();
+        for &id in self.apps.keys().filter(|id| !left_out.contains(id)) {
             let running = processes.iter().find(|p| p.app == id);
             inv.apps.push(wire::WorkApp {
                 app_id: id,

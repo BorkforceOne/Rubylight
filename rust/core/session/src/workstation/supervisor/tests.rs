@@ -291,11 +291,14 @@ fn envelopes_are_strict_and_bounded() {
 #[derive(Default)]
 struct State {
     apps: RefCell<Vec<u64>>,
+    left_out: RefCell<Vec<u64>>,
     events: RefCell<Vec<&'static str>>,
     fail: Cell<&'static str>,
     open_error: Cell<Option<ProviderError>>,
     verifies: Cell<usize>,
     account: Cell<Option<&'static str>>,
+    /// The session that is due.
+    generation: Cell<u64>,
 }
 impl State {
     fn event(&self, event: &'static str) -> Result<()> {
@@ -313,7 +316,7 @@ impl Channel for Handle {
         let original = request.command();
         let state = &self.2;
         let mut reply = self.1.answer(request, |generation, command| {
-            assert_eq!(generation, 4);
+            assert_eq!(generation, state.generation.get());
             let (step, status) = match command {
                 Command::Open {
                     parent: 1,
@@ -439,11 +442,17 @@ impl Launcher for Fake {
     fn application_ids(&self) -> Vec<u64> {
         self.0.apps.borrow().clone()
     }
-    fn provision(&self, worker: &Handle, id: u64) -> Result<Provision> {
+    fn provision(&self, worker: &Handle, id: u64) -> Result<Option<Provision>> {
         assert!(worker.0 == Role::Worker);
         assert!(self.0.verifies.get() >= 2);
+        if self.0.fail.get() == "gone" && id == 8 {
+            return Ok(None);
+        }
         self.0.event("duplicate")?;
-        Ok(fixture_provision(id))
+        Ok(Some(fixture_provision(id)))
+    }
+    fn left_out(&mut self, ids: &[u64]) {
+        *self.0.left_out.borrow_mut() = ids.to_vec();
     }
     fn forget_application(&mut self, id: u64) {
         self.0.apps.borrow_mut().retain(|other| *other != id);
@@ -454,6 +463,7 @@ impl Launcher for Fake {
 }
 fn fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
     let s = Rc::new(State::default());
+    s.generation.set(4);
     (SupervisedDesktop::new(Fake(s.clone()), true), s)
 }
 
@@ -897,6 +907,31 @@ fn a_program_the_worker_cannot_open_leaves_the_others_usable() {
     // The next worker may be able to open it, so the approval itself stays.
     assert_eq!(&*state.apps.borrow(), &[7, 8]);
     host.end(4).unwrap();
+}
+
+/// An updater may have the program open, or it is gone since the last session.
+#[test]
+fn a_program_that_is_gone_is_left_out_of_one_session_only() {
+    let (mut host, state) = fixture();
+    *state.apps.borrow_mut() = vec![7, 8, 9];
+    state.fail.set("gone");
+    host.connect(4).unwrap();
+    assert_eq!(host.unopened_applications(), &[8]);
+    assert_eq!(&*state.left_out.borrow(), &[8]);
+    let open = |host: &SupervisedDesktop<Fake>, generation| {
+        [7, 8, 9].map(|id| host.approval(generation, id).is_some())
+    };
+    assert_eq!(open(&host, 4), [true, false, true]);
+    host.end(4).unwrap();
+
+    // This launcher forgets its programs at the end, the installed one keeps them.
+    *state.apps.borrow_mut() = vec![7, 8, 9];
+    state.fail.set("");
+    state.generation.set(5);
+    host.connect(5).unwrap();
+    assert!(state.left_out.borrow().is_empty());
+    assert_eq!(open(&host, 5), [true; 3]);
+    host.end(5).unwrap();
 }
 
 /// Only a refusal about the program itself lets the worker go on.

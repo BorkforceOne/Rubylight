@@ -142,8 +142,11 @@ impl<L: Launcher> Launcher for Seated<L> {
     fn application_ids(&self) -> Vec<u64> {
         self.launcher.application_ids()
     }
-    fn provision(&self, worker: &L::Handle, id: u64) -> Result<Provision, ProviderError> {
+    fn provision(&self, worker: &L::Handle, id: u64) -> Result<Option<Provision>, ProviderError> {
         self.launcher.provision(worker, id)
+    }
+    fn left_out(&mut self, ids: &[u64]) {
+        self.launcher.left_out(ids);
     }
     fn forget_application(&mut self, id: u64) {
         self.launcher.forget_application(id);

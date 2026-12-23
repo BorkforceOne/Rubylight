@@ -5,10 +5,11 @@
 //! path or command comes from a remote protocol. It accepts only an absolute
 //! local fixed-drive `.exe` path, rejects network/UNC/device/verbatim paths,
 //! alternate data streams, traversal and malformed components, opens every
-//! ancestor without following reparse points and holds them without delete
-//! sharing, and holds the executable open read-only without write or delete
-//! sharing. The handle's file identity and final path are verified before
-//! every use.
+//! ancestor without following reparse points and keeps it open, and holds the
+//! executable open read-only without write or delete sharing. Only that keeps
+//! Windows from replacing the file or moving its folders; an open ancestor
+//! alone keeps nobody from anything. The handle's file identity and final path
+//! are verified before every use.
 //!
 //! [`WorkerIdentity::prepare_application`] creates one inert suspended child
 //! with `CreateProcessW` using the worker's own limited token, a quoted
@@ -67,6 +68,21 @@ struct FileIdentity {
     id: [u8; 16],
 }
 
+/// Tells two looks at one path apart: another file, or the same one written
+/// in between. It grants nothing, it only says that something changed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::workstation) struct FileStamp {
+    identity: FileIdentity,
+    size: i64,
+    written: i64,
+}
+
+impl FileStamp {
+    pub(in crate::workstation) fn same_file(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+}
+
 struct PinnedExecutable {
     _ancestors: Vec<OwnedHandle>,
     file: OwnedHandle,
@@ -105,6 +121,19 @@ impl ApprovedExecutable {
     /// not bypass the single running instance check.
     pub fn same_file(&self, other: &Self) -> bool {
         self.inner.identity == other.inner.identity
+    }
+
+    pub(in crate::workstation) fn path(&self) -> &Path {
+        Path::new(&self.inner.launch_path)
+    }
+
+    pub(in crate::workstation) fn stamp(&self) -> Result<FileStamp> {
+        let (basic, standard) = file_information(&self.inner.file)?;
+        Ok(FileStamp {
+            identity: self.inner.identity,
+            size: standard.EndOfFile,
+            written: basic.LastWriteTime,
+        })
     }
 
     /// An existing process must still match the approved image and be
@@ -614,8 +643,8 @@ fn validate_fixed_drive(drive_root: &str) -> Result<()> {
 
 fn open_pinned_directory(wide: &[u16]) -> Result<OwnedHandle> {
     // SAFETY: `wide` is a live NUL-terminated verbatim path; the returned
-    // handle is owned once and opened read-only, without following reparse
-    // points, denying delete/rename sharing.
+    // handle is owned once and opened for its attributes only, without
+    // following reparse points. That does not stop a rename of the folder.
     let handle = unsafe {
         CreateFileW(
             PCWSTR(wide.as_ptr()),
@@ -668,18 +697,11 @@ fn open_readonly_file(wide: &[u16]) -> Result<OwnedHandle> {
     Ok(owned(handle))
 }
 
-fn inspect_regular_file(handle: &OwnedHandle) -> Result<(FileIdentity, String, Vec<u16>)> {
-    // SAFETY: `handle` is a live open file handle; GetFileType only reads its type.
-    let file_type = unsafe { GetFileType(raw(handle)) };
-    ensure!(
-        file_type == FILE_TYPE_DISK,
-        "workstation executable is not a regular file"
-    );
+fn file_information(handle: &OwnedHandle) -> Result<(FILE_BASIC_INFO, FILE_STANDARD_INFO)> {
     let mut basic = FILE_BASIC_INFO::default();
     let mut standard = FILE_STANDARD_INFO::default();
-    let mut id = FILE_ID_INFO::default();
-    // SAFETY: `handle` is open and `basic`, `standard` and `id` are writable
-    // locals of the exact sizes passed.
+    // SAFETY: `handle` is open and `basic` and `standard` are writable locals
+    // of the exact sizes passed.
     unsafe {
         GetFileInformationByHandleEx(
             raw(handle),
@@ -695,6 +717,22 @@ fn inspect_regular_file(handle: &OwnedHandle) -> Result<(FileIdentity, String, V
             size_of::<FILE_STANDARD_INFO>() as u32,
         )
         .context("cannot inspect workstation executable")?;
+    }
+    Ok((basic, standard))
+}
+
+fn inspect_regular_file(handle: &OwnedHandle) -> Result<(FileIdentity, String, Vec<u16>)> {
+    // SAFETY: `handle` is a live open file handle; GetFileType only reads its type.
+    let file_type = unsafe { GetFileType(raw(handle)) };
+    ensure!(
+        file_type == FILE_TYPE_DISK,
+        "workstation executable is not a regular file"
+    );
+    let (basic, standard) = file_information(handle)?;
+    let mut id = FILE_ID_INFO::default();
+    // SAFETY: `handle` is open and `id` is a writable local of the exact size
+    // passed.
+    unsafe {
         GetFileInformationByHandleEx(
             raw(handle),
             FileIdInfo,
