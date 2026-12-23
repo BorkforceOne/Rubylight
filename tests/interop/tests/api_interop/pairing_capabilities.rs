@@ -455,8 +455,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::StreamDvr => Supported,
         // Listed to a device with View or Launch, which every permission includes.
         Feature::StreamDoctorV2 => Supported,
-        // Always listed; asking for an update needs Launch, which every permission includes.
-        Feature::GameUpdates => Supported,
+        // Not listed: Steam takes the request for an installed game and does nothing with it.
+        Feature::GameUpdates => Unsupported(None),
         // Following a foldable's screens needs a virtual display driver that takes a pair of
         // modes; the fixture has none, so ScreenChangeVersion is not sent.
         Feature::ScreenChange => Unsupported(None),
