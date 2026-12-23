@@ -106,7 +106,7 @@ These change without you choosing them.
 - **Large libraries:** When nothing changed, the PC answers Nightjar's regular question for the game list with a few bytes. For 3,000 games that saves about 1.3 MB every half minute.
 - **Going back to an older version:** Remove Rubylight in Windows Settings under Apps, without the factory reset, then run the older installer. Settings and paired devices stay. An installer that finds a newer Rubylight now says so.
 - **Setup for package managers:** `--replace-host` allows it to replace another streaming host, and the exit code says why it stopped. When a game or Work is still open, setup says that, and `--quiet` names `--end-streams`, which goes on and closes it.
-- **Workstation checks:** After a refused start, **Workstations** sends you to its setup only when something there has to change. The sound guidance names the device it uses, Steam Streaming Speakers, and **Isolated microphone** no longer shows as blocked because of the PC's own audio devices.
+- **Workstation checks:** After a refused start, **Workstations** sends you to its setup only when something there has to change. While a check runs, the console says so and no longer asks you to clean up. The sound guidance names the device it uses, Steam Streaming Speakers, and **Isolated microphone** no longer shows as blocked because of the PC's own audio devices.
 - **Support bundles:** A user name with an apostrophe, such as O'Brien, is hidden completely.
 
 </details>
