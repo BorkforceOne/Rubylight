@@ -178,8 +178,10 @@ pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
     }
 }
 
+/// What the console offers to retry. A check that is under way has its note too, from before it
+/// opens its session, and nothing is left behind yet.
 pub fn cleanup_pending(h: &Shared) -> bool {
-    cleanup_pending_at(&h.directory)
+    !checking(&h.directory) && cleanup_pending_at(&h.directory)
 }
 
 #[cfg(test)]
@@ -257,6 +259,11 @@ pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
 struct Checking(Shared);
 impl Drop for Checking {
     fn drop(&mut self) {
+        // A check that broke off without a word, by a panic, must not count as under way for ever:
+        // that would hide what it left behind.
+        if checking(&self.0.directory) {
+            report(&self.0.directory, MEASURE);
+        }
         self.0.work_setup.busy.store(false, Ordering::Release);
     }
 }
@@ -1496,6 +1503,28 @@ mod tests {
         let dir = &fixture.host.directory;
         assert!(clear_note(dir, &slow_pc(2)).is_err());
         assert!(clear_note(dir, &slow_pc(1)).is_ok());
+    }
+
+    #[test]
+    fn a_check_under_way_has_nothing_to_clean_up_yet() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        report(&host.directory, CHECKING);
+        leave_note(host);
+        assert!(!cleanup_pending(host));
+        assert_eq!(setup_state(host).0, "checking");
+        assert!(host.workstation_busy(), "updates still wait for it");
+        for over in [RECOVER, DISABLED] {
+            report(&host.directory, over);
+            assert!(cleanup_pending(host));
+        }
+
+        let (guard, _) = begin_check(host);
+        report(&host.directory, CHECKING);
+        assert!(!cleanup_pending(host));
+        drop(guard);
+        assert_eq!(setup_state(host).0, "blocked", "it broke off");
+        assert!(cleanup_pending(host));
     }
 
     #[test]
