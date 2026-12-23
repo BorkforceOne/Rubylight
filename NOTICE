@@ -840,3 +840,12 @@ time unit and how a frame is written are facts documented by these projects:
   Nova 2 Lite, strengths 0 to 100, and that command 04 vibrates at once.
 - G9 Control documentation by JRobertoMA (https://github.com/JRobertoMA/g9-control-center, commit
   f280a2e, docs/, CC BY-SA 4.0): frames are written without a report ID or padding.
+
+Share on wired Xbox controllers (Nightjar Android)
+
+SHARE_FROM_END in XboxOneController.java (client/app/src/main/java/com/limelight/binding/input/driver/)
+was added on 2026-12-23. No code was copied. Which models have a Share button in their input report,
+and where, are facts read in the Linux kernel's Xbox gamepad driver (drivers/input/joystick/xpad.c,
+android16-6.12, GPL-2.0-or-later), Copyright (c) 2002 Marko Friedemann, 2004 Oliver Schwartz, Steven
+Toth, Franz Lehner and Ivan Hawkes, 2005 Dominic Cerquetti, 2006 Adam Buchbinder, 2007 Jan Kratochvil,
+2010 Christoph Fritz.

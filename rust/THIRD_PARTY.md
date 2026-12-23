@@ -169,6 +169,10 @@ The desktop Settings screen predicts the display mode Windows' Fullscreen takes 
 
 Nightjar Android's `DualSenseReport.java` (`client/app/src/main/java/com/limelight/binding/input/driver/DualSenseReport.java`, from SDL's `SDL_hidapi_ps5.c`) and `SwitchProReport.java` (`client/app/src/main/java/com/limelight/binding/input/driver/SwitchProReport.java`, from SDL's `SDL_hidapi_switch.c`) are likewise adapted from [SDL](https://github.com/libsdl-org/SDL) (zlib license, Copyright (C) 1997-2026 Sam Lantinga); their in-file notices keep the SDL terms, also kept in `third-party/licenses/SDL-LICENSE.txt`.
 
+## Share on wired Xbox controllers from Linux's xpad driver
+
+Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java`) states which wired Xbox controllers have a Share button in their input report, and where. These are facts read in the Linux kernel's `drivers/input/joystick/xpad.c` (android16-6.12, GPL-2.0-or-later, Copyright (c) 2002 Marko Friedemann and the authors named in that file). No code was copied.
+
 ## Nightjar's connectivity test and stage names from moonlight-common-c
 
 Nightjar's client connectivity test (`client/protocol/client/src/connectivity.rs`) and its connection stage names and port flags (`client/app/src/main/java/com/limelight/nvstream/jni/PortFlags.java`) are ported from [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) (`LiTestClientConnectivity`, `LiGetStageName`, `LiGetPortFlagsFromStage`, `LiGetPortFlagsFromTerminationErrorCode`, `LiStringifyPortFlags`) and shown as in [Moonlight Android](https://github.com/moonlight-stream/moonlight-android), both GPL-3.0 by Cameron Gutman and contributors. The Android app no longer carries the C library; the licence is GPL-3.0, as Rubylight's own (`LICENSE`).
