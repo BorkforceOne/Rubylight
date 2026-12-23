@@ -247,6 +247,11 @@ pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
 struct Checking(Shared);
 impl Drop for Checking {
     fn drop(&mut self) {
+        // A check that broke off without a word, by a panic, must not count as under way for ever:
+        // that would hide what it left behind.
+        if checking(&self.0.directory) {
+            report(&self.0.directory, MEASURE);
+        }
         self.0.work_setup.busy.store(false, Ordering::Release);
     }
 }
@@ -1475,6 +1480,13 @@ mod tests {
             report(&host.directory, over);
             assert!(cleanup_pending(host));
         }
+
+        let (guard, _) = begin_check(host);
+        report(&host.directory, CHECKING);
+        assert!(!cleanup_pending(host));
+        drop(guard);
+        assert_eq!(setup_state(host).0, "blocked", "it broke off");
+        assert!(cleanup_pending(host));
     }
 
     #[test]
