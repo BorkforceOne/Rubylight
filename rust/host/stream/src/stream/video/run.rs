@@ -265,7 +265,7 @@ impl SessionThread<'_> {
         // Pipeline frame rates: the capture slot's counts this stream
         // has taken, and the 5 s timing log's own window.
         let mut pipeline_follow = butterpollo_media_policy::pipeline_rates::Follow::default();
-        let mut timings = TimingsWindow::new(&s, stream_period, gpu_adapter);
+        let mut timings = TimingsWindow::new(h, &s, stream_period, gpu_adapter);
         // Identity only: a weak reference releases the previous capture's
         // texture and ring slot once it is encoded, while the live `Weak`
         // still pins the allocation so its address can't be reused by a new
@@ -371,8 +371,6 @@ impl SessionThread<'_> {
                 );
                 sync_stream_output(s, &prepared, latest, &mut output);
                 timings.live_tick(
-                    h,
-                    s,
                     &prepared,
                     &output,
                     &stream,
