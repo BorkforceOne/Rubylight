@@ -1,1 +1,0 @@
-- **No false cleanup notice while Work is open:** the Workstations page said "Work cleanup is pending" for as long as a session was open. It now says that Work is ready, and which approved app Work couldn't open.

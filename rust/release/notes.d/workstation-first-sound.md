@@ -1,1 +1,0 @@
-- **The first sound of a Workstation session starts at once.** It could take ten seconds.

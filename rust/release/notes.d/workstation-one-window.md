@@ -1,1 +1,0 @@
-- **One window no longer stops all of Work:** If a program closed its window at the wrong moment, the pictures of all other programs stopped for a few seconds. And as long as a window lay outside every screen, no new window or dialog appeared.

@@ -1,1 +1,0 @@
-- **Approved apps can update themselves again:** Workstation kept their files locked for as long as Rubylight ran, so an app's own updater couldn't replace them. Now they are locked only while Work is open. It stays open after you disconnect, until you end it.

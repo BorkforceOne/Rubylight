@@ -1,1 +1,0 @@
-- **Programs in Workstation hold each other up less:** When one program opens a message, the pictures of the others still pause, but for a shorter time than before.

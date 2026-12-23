@@ -1,1 +1,0 @@
-- **An open menu no longer locks you out of a program in Workstation:** After a right click in some older programs, neither keys nor clicks arrived any more. Now the next key press or click closes the menu, and you go on.

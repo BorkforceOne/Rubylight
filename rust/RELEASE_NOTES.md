@@ -1,10 +1,86 @@
-# Rubylight 8.1.0 for Windows
+# Rubylight 8.1.1 for Windows
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.0 installer is named `rubylight-setup-8.1.0.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.1 installer is named `rubylight-setup-8.1.1.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.1
+
+**With Nightjar 8.1.1 on a computer, Work no longer stays black, and its windows show about 30 pictures a second instead of 3 to 8. You can choose from many covers for every game, and streams from older Intel graphics start much sooner.** Update both Rubylight and Nightjar.
+
+#### What's new
+
+- **Work's windows move much more smoothly:** In our test, a window that changes all the time showed about 30 pictures a second, also with sound and with three such windows open. With 8.1.0 it was 8, or 6 with **Isolated audio playback** on, and 3 each with three windows.
+- **Choose from many covers:** With your own free SteamGridDB key (**Settings → Games → Covers**), **Find cover** on a game's page in the console lists what SteamGridDB has for it, beside the cover from IGDB. It works for every entry, also for **Desktop**, and you can tell games of the same name apart by their year.
+- **Switch on generated frames while you play:** With Lossless Scaling on the PC, Nightjar's Control Center now has **Generate frames** and a **Game frame rate** for the game you're playing, and the PC remembers both for each game. Generated frames add delay, so leave them off where a fast reaction counts.
+- **No more grey picture for Desktop:** Nightjar and the console draw their own tile for **Desktop** and **Steam Big Picture** instead of blowing up the old one. If you choose a cover, every device shows it.
+
+#### Different after updating
+
+This changes without you choosing it.
+
+- **Locking the PC disconnects devices from Work:** When somebody locks the PC, every device is disconnected and Nightjar says why. Your programs stay open, and a permitted device can open Work again at any time, also while the PC is locked; only one that needs approval at the PC waits for the unlock. A PC that locks itself, after idle time or a screen saver, disconnects nobody. The switch **Disconnect on PC lock** is on at first. It had no effect in earlier versions, so please check it if you relied on it.
+- **Less delay and fewer hitches beside a heavy game on a Radeon RX 7000:** **D3D12 copy queue for virtual displays** (**Settings → Display → Streamed display**, Windows 11 24H2 or newer) is now on **Automatic**, which uses it on these cards. With the card completely busy, a picture of a 1440p stream usually got through our PC with an RX 7900 XT in 3 ms instead of 20, and gaps of more than 50 ms came 3 times in 36 seconds instead of 105. In return, each picture takes about half a millisecond longer at 4K while the card is idle, and about one in 4K HDR. With another card you can turn it on yourself, but some lose far more in 4K HDR. A choice you saved before stays. If a display stays black with it, Rubylight goes back by itself.
+- **Generated frames follow your screen and HDR:** If you use Lossless Scaling without a target of your own, frames are now generated up to the stream's frame rate or the refresh rate of your screen, whichever is lower. Its **Recommended** profile now turns HDR support on for HDR streams; before, it was always off.
+
+#### Fixes
+
+##### Workstation
+- **Work could stay black in Nightjar on Windows, Mac and Linux ([nightjar#443](https://github.com/RamazanKara/nightjar/issues/443)):** The repair is in Nightjar, so update it to 8.1.1.
+- **Work starts at the first try:** If a program changed its window while it opened, Work could refuse to start, and only another try worked. Rubylight now keeps looking for up to five seconds.
+- **Come back to Work while its program is minimized:** If you left Work and no window could be shown when you came back, you stayed locked out until somebody ended Work at the PC. Now you get in, and a window appears as soon as there is one to show.
+- **Approved apps can update themselves again:** Workstation kept their files locked for as long as Rubylight ran, so an app's own updater couldn't replace them. Now they are locked only while Work is open. It stays open after you disconnect, until you end it.
+- **Dialogs work in Work's app windows:** As soon as a program opened a dialog such as **Save as**, its window lost its picture and the dialog never came. Now the dialog opens as a window of its own. While it opens, that program's picture stands still for a little over a second.
+- **Windows stay where you put them on a computer:** When another Work window opened or closed on the PC, all of them closed and came back, and lost their place and size. Now they stay open. This needs the new Nightjar, too.
+- **Work no longer ends when a window changes at the wrong moment:** If a program opened a message or closed a window just as the PC listed the open programs, all of Work could end. Now it goes on.
+- **Work can be ended even if Windows takes its time:** If Windows needed more than 15 seconds to sign Work out, **End** and **Retry cleanup** failed until Rubylight was restarted, and updates waited. Now Rubylight asks again by itself until Work is gone.
+- **The Workstations page says that Work is ready while a session is open,** and names an approved app that Work couldn't open. It used to say "Work cleanup is pending" the whole time.
+- **Programs in Work hold each other up less:** When one opens a message, the pictures of the others still pause, but for a shorter time than before.
+- **One window no longer stops all the others:** If a program closed its window at the wrong moment, the pictures of all other programs stopped for a few seconds, and a window outside every screen kept new ones from appearing. Neither happens any more.
+- **An open menu no longer locks you out of a program:** After a right click in some older programs, neither keys nor clicks arrived any more. Now the next key press or click closes the menu, and you go on.
+- **A drop-down field no longer locks a window in Work:** After a click on one in some dialogs and older programs, neither keys nor clicks arrived until another window opened. Now you can choose with the arrow keys or letters and go on.
+- **More programs take your keys in Work:** Some programs keep a small window for suggestions or tool tips ready, even when you don't see it. In Work, they took no keys at all, or stopped as soon as it opened. Now you can type in them.
+- **Shortcuts, capital letters and the number pad work in Work's programs:** Programs there didn't notice a held Ctrl, Alt or Shift, so Ctrl+C typed a c, and the number pad moved the cursor instead of typing digits. A click with Ctrl or Shift held now marks several files, too. In dialogs and older programs, Tab or a click in another field no longer ends your input, and a new window has the keyboard at once. Update Nightjar to 8.1.1, too.
+- **The first sound in Work starts at once.** It could take ten seconds.
+
+##### Lock and sign-in screen
+- **Xbox controllers work at the lock screen again after a second Windows session has closed:** After "I forgot my PIN", after another person had signed out and, with Workstation on, at every start of Rubylight, a controller connected afterwards did nothing there and in Windows' menus. An installed Rubylight now repairs this by itself, also for a controller that is already connected. Thanks to **sparky3387** (@sparky3387, [#324](https://github.com/RamazanKara/Rubylight/pull/324)).
+- **Enter your PIN with the controller (Windows 11 24H2 or newer):** Windows' number pad for controllers didn't come up when a stream started while the PC showed its lock screen picture. Now it does, and such a start takes a moment longer. Thanks to **sparky3387** (@sparky3387, [#351](https://github.com/RamazanKara/Rubylight/pull/351)).
+- **Windows' number pad for controllers has the right size on the stream,** also when it was last used at another resolution. Thanks to **sparky3387** (@sparky3387, [#355](https://github.com/RamazanKara/Rubylight/pull/355)).
+- **A stream comes back after "I forgot my PIN" (Android):** Signing in again that way moves Windows to another session, which ended the stream. Nightjar now reconnects by itself, back into the same account, and starts your game again. Thanks to **sparky3387** (@sparky3387, [#350](https://github.com/RamazanKara/Rubylight/pull/350)).
+
+##### Games, controllers and displays
+- **A connected controller no longer stops a stream:** With **Controller input** off on the PC, Rubylight refused the whole stream to a Nightjar device with a controller. The same happened to Nightjar on a computer or Steam Deck that was paired as **Watch only**. Now the stream starts, just without the controller.
+- **Controller input off now counts for emulators, too:** They could still read a device's controller through the **Emulator motion server**, although **Controller input** was off for the PC, the device or the app.
+- **Your phone's keyboard opens where it stayed closed ([#338](https://github.com/RamazanKara/Rubylight/issues/338)):** A tap now also opens it for a text field on a page in Chrome or Edge after you used the address bar, and for one in a window you've just moved.
+- **Quick Suspend works on a PC with PunkBuster ([#342](https://github.com/RamazanKara/Rubylight/issues/342)):** PunkBuster's service waits in the background all the time, and that alone kept every game from being paused. Rubylight now ignores it until PunkBuster really watches a game.
+- **Quick Suspend names the anti-cheat in Nightjar:** When one keeps a game from being paused, you see which. You no longer have to look it up in the log.
+- **The controller type "Xbox 360 (works without focus)" comes back sooner** when Windows starts its driver late, for example right after the PC woke up. Rubylight tries again after 3 seconds, then 6, 12 and 30. Before, it always waited 30.
+- **On laptops, the first HDR stream could fail to start,** and an SDR stream after it could change the laptop's own screen resolution. Both are fixed. If 8.1.0 left your laptop's screen at the stream's resolution, set it back once in Windows' display settings. If Windows refuses HDR, the stream comes in SDR and the console says so.
+- **Monitors stay off with the Exclusive layout:** One that comes on during a stream goes off again, so you no longer see an empty desktop instead of your game. That counts for one you switch on yourself, too; after the third time in five minutes, it stays on. Thanks to **sparky3387** (@sparky3387, [#352](https://github.com/RamazanKara/Rubylight/pull/352)).
+
+##### Intel graphics (Quick Sync)
+- **Streams from older Intel graphics start much sooner:** On a PC with Intel UHD 620 graphics, the driver took about ten seconds to get ready for the first picture, and some devices gave up in that time. Rubylight now gives it a much smaller job: in Intel's own compiler for these chips, an eighth of the time for SDR and a third for HDR.
+- **The bitrate you set counts ([#257](https://github.com/RamazanKara/Rubylight/issues/257)):** An older driver accepted a change during a stream but kept the old bitrate. Rubylight now starts the encoder again with the new one, so expect a very short hitch. With H.264, a stream also no longer fails when it needs less than Intel's lowest bitrate, about 2.1 Mbps at 1080p and 60 fps, and runs at that one instead.
+- **A sharper H.264 picture:** The encoder now gets the room it needs to use the bitrate you set. In return, the first picture after a hard change of scene or a lost picture can take about 20 ms longer. Nightjar also shows the bitrate that is really used.
+- **Fewer coarse pictures, less work:** A game slower than the stream, and with HEVC most lost pictures, no longer cause a complete new picture that looks coarser for a moment. Pictures also stay on the graphics card now instead of being copied to the PC's memory and back.
+
+##### Console
+- **Search opens with one tap on a phone ([#338](https://github.com/RamazanKara/Rubylight/issues/338)),** and the keyboard comes with it.
+- **Opening this PC to guests can no longer freeze Rubylight:** If a device started its own stream at that moment, Rubylight could stop answering until it was restarted.
+- **The co-op helper's link leads to the right page:** Where the console says that the co-op helper can't run on this PC, the link now opens the guide to installing Rubylight, which the helper needs.
+
+<details><summary>Under the hood</summary>
+
+- Work still checks before every picture that its window is an approved one. The slow check of the whole session, with both sign-ins, now runs beside the pictures and the sound, twenty times a second, and stops them if it fails. Before an input route opens, it is done in full again.
+- The log says when the PC agrees to show Work to a device, and why a window gives no picture.
+- The log shows how long a virtual display's pictures took to copy, every 30 seconds and at the end of a stream.
+- The log says whether Quick Sync's pictures stay on the graphics card and, if not, why. It also says when an H.264 bitrate is raised to Intel's lowest.
+- After a crash, the next start usually writes into the log when and where it happened. A support file then says so without the memory dump, which can hold private data.
+
+</details>
 
 ## New in 8.1.0
 
