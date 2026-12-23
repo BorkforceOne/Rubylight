@@ -9,6 +9,7 @@ use butterpollo_session::workstation::{
         PEN_FLAG_INVERTED as WIRE_PEN_FLAG_INVERTED,
     },
     provider::ProviderError,
+    supervisor::InputStop,
 };
 use std::time::{Duration, Instant};
 use windows::Win32::{
@@ -383,6 +384,8 @@ pub struct WindowInput {
     pen_target: Option<PenTarget>,
     retired: bool,
     thread: std::thread::ThreadId,
+    /// Why the last event didn't arrive or the last look failed.
+    stop: Option<InputStop>,
 }
 
 /// How long a program may take to accept the keyboard. The pictures of Work's other windows wait
@@ -467,6 +470,7 @@ impl BoundWindow {
             pen_target: None,
             retired: false,
             thread: std::thread::current().id(),
+            stop: None,
         })
     }
     pub fn request_close(&self) -> Result<()> {
@@ -532,7 +536,7 @@ impl WindowInput {
 
     fn check(&self) -> Result<()> {
         ensure!(!self.retired && self.thread == std::thread::current().id());
-        self.window.recheck()?;
+        self.window.recheck().context(InputStop::WindowChanged)?;
         self.window.worker.require_supervised_child()
     }
     /// The target is still the same control of the approved window, in the window's own thread.
@@ -618,9 +622,12 @@ impl WindowInput {
     ) -> Result<()> {
         let found = self.held.iter().position(|h| h.control == control);
         if found.is_some() {
-            ensure!(!down || matches!(control, Control::Key(_)));
+            ensure!(
+                !down || matches!(control, Control::Key(_)),
+                InputStop::Protocol
+            );
         } else {
-            ensure!(down)
+            ensure!(down, InputStop::Protocol)
         }
         self.post(&target, if down { pressed } else { up })?;
         if let Some(i) = found {
@@ -647,7 +654,7 @@ impl WindowInput {
             (x, y)
         };
         let p = self.window.observe_checked_pointer(x, y)?;
-        ensure!(p.hit.is_some(), "pointer missed");
+        ensure!(p.hit.is_some(), InputStop::PointerCovered);
         Ok(p)
     }
 
@@ -807,7 +814,8 @@ impl WindowInput {
     }
     pub fn send(&mut self, event: Event) -> Result<()> {
         let sent = self.send_checked(event);
-        if sent.is_err() {
+        if let Err(error) = &sent {
+            self.stop = Some(stop_of(error).unwrap_or(InputStop::NotDelivered));
             // The key that it was shown for may never have arrived.
             self.shared.let_go();
         }
@@ -914,11 +922,15 @@ impl WindowInput {
         if self.held.is_empty() && !self.pen_state.is_active() {
             return true;
         }
-        let Ok(FocusObservation {
-            focus: Some(focus), ..
-        }) = self.window.observe_checked_focus()
-        else {
-            return false;
+        let focus = match self.window.observe_checked_focus() {
+            Ok(FocusObservation {
+                focus: Some(focus), ..
+            }) => focus,
+            seen => {
+                let stop = seen.err().and_then(|error| stop_of(&error));
+                self.stop = Some(stop.unwrap_or(InputStop::NoKeyboardFocus));
+                return false;
+            }
         };
         self.follow_focus(&focus);
         true
@@ -971,6 +983,11 @@ impl WindowInput {
         }
         Ok(())
     }
+}
+
+/// The fixed reason in an error. Its text never leaves the worker.
+pub fn stop_of(error: &anyhow::Error) -> Option<InputStop> {
+    error.downcast_ref::<InputStop>().copied()
 }
 
 /// How long Windows may take to show that nothing is held any more.
@@ -1054,7 +1071,14 @@ impl Drop for WindowInput {
 }
 impl Endpoint for WindowInput {
     fn recheck_input(&mut self) -> Result<bool, ProviderError> {
-        Ok(self.refresh_desktop().is_ok() && self.check().is_ok() && self.current())
+        if let Err(error) = self.refresh_desktop().and_then(|()| self.check()) {
+            self.stop = Some(stop_of(&error).unwrap_or(InputStop::NotInFront));
+            return Ok(false);
+        }
+        Ok(self.current())
+    }
+    fn stopped_by(&self) -> Option<InputStop> {
+        self.stop
     }
     fn deliver(&mut self, event: Event) -> Result<bool, ProviderError> {
         if self.send(event).is_ok() {

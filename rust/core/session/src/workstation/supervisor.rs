@@ -29,7 +29,7 @@ pub use endpoint::{Endpoint, HelperPlatform, WorkerHandler};
 pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchTicket};
 use provision::Approvals;
 pub use provision::{ApprovalKey, Provision};
-pub use refusal::{Refusal, RefusalReason, RefusalStep};
+pub use refusal::{InputStop, Refusal, RefusalReason, RefusalStep};
 pub use rubylight_native_api::workspace::{Application, MAX_APPLICATIONS};
 
 type Result<T> = std::result::Result<T, ProviderError>;

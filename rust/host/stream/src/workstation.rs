@@ -27,7 +27,8 @@ use butterpollo_session::workstation::{
     },
     provider::ProviderError,
     supervisor::{
-        Application, LaunchBackend, MAX_APPLICATIONS, Refusal, RefusalReason, RefusalStep,
+        Application, InputStop, LaunchBackend, MAX_APPLICATIONS, Refusal, RefusalReason,
+        RefusalStep,
     },
 };
 use butterpollo_win_graphics::{
@@ -38,7 +39,7 @@ use butterpollo_win_io::workstation::{
     controllers::WorkerDevices,
     identity::{
         ApprovedExecutable, BoundProcess, BoundWindow, ChildDisplayPin, PreparedApplication,
-        WorkerIdentity,
+        WorkerIdentity, stop_of,
     },
     refusal::classify,
     supervisor::{PlaybackSource, WindowFactory},
@@ -479,6 +480,7 @@ impl WindowFactory for WindowOffers {
             sound,
             displays: None,
             target,
+            target_lost: TargetLost::default(),
             encoder: None,
             negotiated,
             config,
@@ -576,8 +578,9 @@ impl CapturePin {
             })
         })
     }
-    fn focus_pin(&self, target: InputTarget) -> Result<TargetPin> {
-        self.focus(|w, origin| {
+    /// `lost` gets the reason when the pin or a later look through it fails.
+    fn focus_pin(&self, target: InputTarget, lost: &TargetLost) -> Result<TargetPin> {
+        let result = self.focus(|w, origin| {
             let (cx, cy) = w.client_origin();
             let (left, top) = origin.unwrap_or((cx, cy));
             let point = move |x: u32, y: u32| -> Result<(u32, u32)> {
@@ -593,17 +596,35 @@ impl CapturePin {
                     w.pin_pointer_target(x, y)?
                 }
             };
-            Ok(Box::new(move |next| match next {
-                None => pin.recheck().is_ok(),
-                Some(InputTarget::Pointer { x, y }) => {
-                    point(x, y).is_ok_and(|(x, y)| pin.recheck_pointer(x, y).is_ok())
-                }
-                Some(InputTarget::Keyboard {}) => {
-                    matches!(target, InputTarget::Keyboard {}) && pin.recheck().is_ok()
-                }
+            let lost = lost.clone();
+            Ok(Box::new(move |next| {
+                let look = match next {
+                    None => pin.recheck(),
+                    Some(InputTarget::Pointer { x, y }) => {
+                        point(x, y).and_then(|(x, y)| pin.recheck_pointer(x, y))
+                    }
+                    Some(InputTarget::Keyboard {}) => {
+                        if !matches!(target, InputTarget::Keyboard {}) {
+                            return false;
+                        }
+                        pin.recheck()
+                    }
+                };
+                note_lost(&lost, look).is_ok()
             }) as TargetPin)
-        })
+        });
+        note_lost(lost, result)
     }
+}
+
+/// Why a window's input lost its target last. Shared with the pins, which can only say no.
+type TargetLost = Rc<Cell<Option<InputStop>>>;
+
+fn note_lost<T>(lost: &TargetLost, look: Result<T>) -> Result<T> {
+    if let Err(error) = &look {
+        lost.set(stop_of(error));
+    }
+    look
 }
 
 /// One encoder and its exact WGC item, held on the worker thread.
@@ -612,6 +633,7 @@ pub struct WindowVideo {
     // Drop the hardware session before the capture's thread-local COM guard.
     encoder: Option<Encoder>,
     target: Rc<CapturePin>,
+    target_lost: TargetLost,
     pictures: Rc<RefCell<services::child::Pictures>>,
     displays: Option<ChildDisplayPin>,
     negotiated: Negotiated,
@@ -770,15 +792,17 @@ impl WindowSource for WindowVideo {
     fn observe_target(&mut self, target: InputTarget) -> Result<TargetObservation, ProviderError> {
         // The WGC item and the foreground check share the very same binding.
         // Losing focus alone must not end a background video feed.
-        Ok(if self.target.focus_pin(target).is_ok() {
-            TargetObservation::Matched
-        } else {
-            TargetObservation::Unconfirmed
-        })
+        Ok(
+            if self.target.focus_pin(target, &self.target_lost).is_ok() {
+                TargetObservation::Matched
+            } else {
+                TargetObservation::Unconfirmed
+            },
+        )
     }
 
     fn pin_target(&mut self, target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
-        let pin = self.target.focus_pin(target);
+        let pin = self.target.focus_pin(target, &self.target_lost);
         self.recheck()?;
         Ok(pin.ok())
     }
@@ -790,6 +814,10 @@ impl WindowSource for WindowVideo {
         // focus_pin already performs the full stable observation for this
         // exact event. Keep that pin for the before/after delivery checks.
         self.pin_target(target)
+    }
+
+    fn target_lost_by(&self) -> Option<InputStop> {
+        self.target_lost.get()
     }
 
     fn capture_lead(&self) -> std::time::Duration {

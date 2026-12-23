@@ -123,6 +123,7 @@ fn post_input_check_is_consumed_once_and_expires_on_intervening_requests() {
     let sent = Reply::InputResult {
         stream: STREAM,
         delivered: true,
+        stop: None,
     };
     let (worker, script, mut endpoint) = opened([
         reply(FIRST_STATUS, sent),
@@ -132,6 +133,7 @@ fn post_input_check_is_consumed_once_and_expires_on_intervening_requests() {
             Reply::InputResult {
                 stream: STREAM,
                 delivered: true,
+                stop: None,
             },
         ),
         reply(
@@ -139,6 +141,7 @@ fn post_input_check_is_consumed_once_and_expires_on_intervening_requests() {
             Reply::InputStatus {
                 stream: STREAM,
                 active: true,
+                stop: None,
             },
         ),
         reply(FIRST_STATUS + 4, Reply::Checked {}),
@@ -170,6 +173,7 @@ fn active_status_keeps_route_live_and_explicit_close_is_sent_once() {
             Reply::InputStatus {
                 stream: STREAM,
                 active: true,
+                stop: None,
             },
         ),
         reply(
@@ -177,6 +181,7 @@ fn active_status_keeps_route_live_and_explicit_close_is_sent_once() {
             Reply::InputStatus {
                 stream: STREAM,
                 active: true,
+                stop: None,
             },
         ),
         reply(FIRST_STATUS + 2, Reply::InputClosed { stream: STREAM }),
@@ -205,6 +210,7 @@ fn inactive_status_retires_route_without_sending_close() {
         Reply::InputStatus {
             stream: STREAM,
             active: false,
+            stop: None,
         },
     )]);
 
@@ -246,7 +252,16 @@ fn rejected_close_poisons_exchange_without_replay() {
 #[test]
 fn an_ended_window_confirms_only_the_stream_the_worker_names() {
     let event = Event::Move { x: 1, y: 2 };
-    let released = |stream| reply(FIRST_STATUS, Reply::InputReleased { stream });
+    let released = |stream| {
+        reply(
+            FIRST_STATUS,
+            Reply::InputReleased {
+                stream,
+                refusal: None,
+                stop: None,
+            },
+        )
+    };
     for (named, confirmed) in [(STREAM, true), (STREAM + 1, false), (0, false)] {
         // Found by the capture loop, which shares the pipe with input.
         let (worker, script, mut endpoint) = opened([released(named)]);
@@ -289,6 +304,7 @@ fn status_exchange_failures_poison_transport_and_never_replay_close() {
         Reply::InputStatus {
             stream: STREAM,
             active: true,
+            stop: None,
         },
     )
     .unwrap();
@@ -302,6 +318,7 @@ fn status_exchange_failures_poison_transport_and_never_replay_close() {
                 Reply::InputStatus {
                     stream: STREAM + 1,
                     active: true,
+                    stop: None,
                 },
             ),
         ),
@@ -312,6 +329,7 @@ fn status_exchange_failures_poison_transport_and_never_replay_close() {
                 Reply::InputStatus {
                     stream: STREAM + 1,
                     active: false,
+                    stop: None,
                 },
             ),
         ),
@@ -326,6 +344,7 @@ fn status_exchange_failures_poison_transport_and_never_replay_close() {
                 Reply::InputStatus {
                     stream: STREAM,
                     active: true,
+                    stop: None,
                 },
             ),
         ),

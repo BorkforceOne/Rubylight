@@ -425,6 +425,10 @@ impl<D: ChildDesktop, W: AudioWorker + ClipboardWorker> Coordinator<ChildProvide
         // Nightjar may have stopped it already, with that stop still waiting for the
         // input before it. There is nothing left to tell Nightjar then.
         let result = if member.socket.route(route.service()) == Some(route) {
+            if route.service() == Service::Input {
+                // The line before it says why, if an event or a look at the window ended it.
+                tracing::info!("this PC ended the input of a window of Work");
+            }
             member.socket.stop(route)
         } else {
             Ok(())

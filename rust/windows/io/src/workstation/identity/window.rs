@@ -15,7 +15,7 @@
 mod focus;
 mod topology;
 
-pub use focus::{FocusPin, WindowInput};
+pub use focus::{FocusPin, WindowInput, stop_of};
 pub use topology::{ChildDisplayPin, ResizeDesktopObservation};
 
 use super::{

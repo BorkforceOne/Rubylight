@@ -6,6 +6,7 @@ use super::{
     Role, WindowSource, WorkstationProvider,
 };
 use crate::workstation::ActionId;
+use crate::workstation::supervisor::InputStop;
 use rand::{RngCore as _, rngs::OsRng};
 use rubylight_wire::work_bind;
 use rubylight_wire::work_input::Channel;
@@ -55,6 +56,11 @@ pub trait Endpoint: Send {
     /// uncertain worker outcome.
     fn release_pen(&mut self) -> Result<bool, ProviderError> {
         Ok(false)
+    }
+
+    /// Why the last event didn't arrive or the last look failed. For the log only.
+    fn stopped_by(&self) -> Option<InputStop> {
+        None
     }
 
     /// True once a worker has confirmed that it released exactly this endpoint
@@ -598,6 +604,12 @@ impl<S: WindowSource> Feed<S> {
             && let Some(pacing) = &mut self.pacing
         {
             pacing.input();
+        }
+        if let Err(error) = &result
+            && !keep_lease_on_error
+        {
+            // An event never shows up here, only which rule it met.
+            tracing::info!(?error, "input for a window of Work was not accepted");
         }
         // Even a record rejected locally may follow a held key or button.
         // Drop cannot report a lost release acknowledgement. Close the exact

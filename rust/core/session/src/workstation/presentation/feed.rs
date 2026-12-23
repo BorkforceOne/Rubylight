@@ -16,6 +16,7 @@ use crate::workstation::{
     ActionKind, Role,
     game::audio,
     provider::{CoordinatorPhase, ProviderError},
+    supervisor::InputStop,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Weak, atomic::Ordering};
@@ -125,6 +126,10 @@ pub trait WindowSource {
             return Ok(None);
         }
         self.pin_target(target)
+    }
+    /// Why this source gave no target pin last, or why such a pin failed. For the log only.
+    fn target_lost_by(&self) -> Option<InputStop> {
+        None
     }
     fn application_id(&self) -> Option<u64> {
         None

@@ -130,6 +130,29 @@ codes! {
     }
 }
 
+codes! {
+    /// Why the PC ended the input of a window. Only the host log shows it.
+    InputStop {
+        /// The window is another one now, or was moved, resized, hidden or closed.
+        WindowChanged = "window_changed",
+        /// A dialog of the same program is in front of the window.
+        DialogOpen = "dialog_open",
+        NotInFront = "not_in_front",
+        /// It is being moved or resized, or a menu is open.
+        MovedOrInMenu = "moved_or_in_menu",
+        NoKeyboardFocus = "no_keyboard_focus",
+        PointerOutside = "pointer_outside",
+        /// Something else lies at that point of the window.
+        PointerCovered = "pointer_covered",
+        /// Two looks in a row never agreed.
+        KeepsChanging = "keeps_changing",
+        /// A press of a button that is held already.
+        Protocol = "protocol",
+        /// Windows refused to hand the event over.
+        NotDelivered = "not_delivered",
+    }
+}
+
 impl RefusalReason {
     pub fn from_error(error: &ProviderError) -> Option<Self> {
         Refusal::from_error(error).map(|refusal| refusal.reason)

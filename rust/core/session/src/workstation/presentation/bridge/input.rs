@@ -7,6 +7,7 @@ use super::{
 };
 use crate::workstation::presentation::feed::TargetPin;
 use crate::workstation::presentation::feed::input::{Endpoint, Event, PEN_FLAG_IN_RANGE};
+use crate::workstation::supervisor::InputStop;
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicU64, Ordering},
@@ -17,6 +18,14 @@ use std::time::Instant;
 mod menu_tests;
 #[cfg(test)]
 mod status_tests;
+
+/// One line each time the worker let go of a window's input: the reason, never what was typed.
+fn log_stop(goes_on: bool, stop: Option<InputStop>) {
+    if !goes_on {
+        let reason = stop.map_or("unknown", InputStop::code);
+        tracing::info!(reason, "the worker let go of the input of a window of Work");
+    }
+}
 
 struct Sender<P: Port> {
     worker: Weak<Mutex<Option<Exchange<P>>>>,
@@ -58,7 +67,11 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                 Reply::InputStatus {
                     stream: checked,
                     active,
-                } if checked == stream => Ok(active),
+                    stop,
+                } if checked == stream => {
+                    log_stop(active, stop);
+                    Ok(active)
+                }
                 _ => Err(ProviderError::Unavailable),
             }
         });
@@ -85,7 +98,12 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                 event,
             };
             match channel.call(request, Instant::now() + WAIT)? {
-                Reply::InputResult { stream, delivered } if stream == self.stream => {
+                Reply::InputResult {
+                    stream,
+                    delivered,
+                    stop,
+                } if stream == self.stream => {
+                    log_stop(delivered, stop);
                     channel.input_checked = true;
                     Ok(delivered)
                 }
@@ -155,6 +173,8 @@ pub(super) struct Route {
     /// Set for good once the endpoint fails. What it still holds is unknown then,
     /// and a later close can succeed only because it has nothing left to send.
     unconfirmed: bool,
+    /// Why the input ended, for the host's log.
+    stop: Option<InputStop>,
 }
 
 struct Muted {
@@ -222,7 +242,19 @@ impl Route {
             pen_in_range: false,
             muted: Muted::NOTHING,
             unconfirmed: false,
+            stop: None,
         }
+    }
+
+    /// Why the input ended. The endpoint knows best, else the window's own look at it.
+    pub(super) fn stopped_by(&self, source: &impl WindowSource) -> Option<InputStop> {
+        self.stop.or_else(|| source.target_lost_by())
+    }
+
+    /// Keep what the endpoint says before it is closed.
+    fn note_stop(&mut self) {
+        let endpoint = self.endpoint.as_ref();
+        self.stop = endpoint.and_then(|endpoint| endpoint.stopped_by());
     }
 
     /// Every use of the endpoint goes through here or `close_endpoint`.
@@ -317,12 +349,14 @@ impl Route {
         if self.endpoint.is_none() {
             return Ok(false);
         }
-        if !self.focus_matches(None)
-            || !self.operate(|endpoint| endpoint.recheck_input())?
-            || !self.focus_matches(None)
-        {
+        let matches = self.focus_matches(None);
+        let active = matches && self.operate(|endpoint| endpoint.recheck_input())?;
+        if !active || !self.focus_matches(None) {
             if self.withheld_by_menu(false)? {
                 return Ok(true);
+            }
+            if matches && !active {
+                self.note_stop();
             }
             self.release_held()?;
             return Ok(false);
@@ -416,6 +450,9 @@ impl Route {
                 let held = &mut self.buttons[usize::from(button)];
                 if *held == down {
                     // The same goes for a button. Pressed twice is no gap.
+                    if down {
+                        self.stop = Some(InputStop::Protocol);
+                    }
                     return Ok(!down);
                 }
                 press = down;
@@ -452,8 +489,13 @@ impl Route {
             self.muted.add(event);
             return Ok(true);
         }
-        if !self.pin(source, target)? || !self.operate(|endpoint| endpoint.deliver(event))? {
-            return self.withheld_by_menu(press);
+        let pinned = self.pin(source, target)?;
+        if !pinned || !self.operate(|endpoint| endpoint.deliver(event))? {
+            let withheld = self.withheld_by_menu(press)?;
+            if pinned && !withheld {
+                self.note_stop();
+            }
+            return Ok(withheld);
         }
         // A change during delivery leaves an uncertain outcome. Stop the
         // endpoint and never report that the event can be safely replayed.

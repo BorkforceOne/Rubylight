@@ -33,7 +33,9 @@ pub use launch::{ApprovedExecutable, PreparedApplication};
 pub use peer::WorkerPeer;
 pub(super) use supervised::WorkerProcess;
 pub(crate) use window::detach_process_console;
-pub use window::{BoundWindow, ChildDisplayPin, FocusPin, ResizeDesktopObservation, WindowInput};
+pub use window::{
+    BoundWindow, ChildDisplayPin, FocusPin, ResizeDesktopObservation, WindowInput, stop_of,
+};
 
 use anyhow::{Context, Result, ensure};
 use std::{

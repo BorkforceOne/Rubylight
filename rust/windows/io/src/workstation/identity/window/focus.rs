@@ -20,7 +20,7 @@
 mod input;
 mod keys;
 mod menu;
-pub use input::WindowInput;
+pub use input::{WindowInput, stop_of};
 
 use super::{
     BoundWindow, ClientGeometry, WindowEvidence, handle_usize, hwnd_of, same_style,
@@ -28,6 +28,7 @@ use super::{
     window_client_geometry,
 };
 use anyhow::{Context, Result, ensure};
+use butterpollo_session::workstation::supervisor::InputStop;
 use std::{cell::Cell, mem::size_of};
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -317,9 +318,9 @@ impl BoundWindow {
         // A foreground change is ordinary in a multi-window workspace.
         // Recheck even on a miss. Only a failed identity check retires the
         // binding shared with WGC.
-        self.recheck()?;
+        self.recheck().context(InputStop::WindowChanged)?;
         let result = check(self);
-        self.recheck()?;
+        self.recheck().context(InputStop::WindowChanged)?;
         result
     }
 
@@ -551,44 +552,43 @@ fn validate_focus_observation(
     observation: &FocusObservation,
 ) -> Result<()> {
     validate_expected_window(expected)?;
-    validate_root_target(&observation.target, expected)?;
+    // Windows disables the window behind a dialog.
+    let other = if observation.target.enabled {
+        InputStop::WindowChanged
+    } else {
+        InputStop::DialogOpen
+    };
+    validate_root_target(&observation.target, expected).context(other)?;
     ensure!(
         observation.foreground == expected.handle,
-        "workstation target is not the exact foreground window"
+        InputStop::NotInFront
     );
-    ensure!(
-        observation.active == expected.handle,
-        "workstation target is not the active window"
-    );
-    ensure!(
-        observation.menu_owner == 0,
-        "workstation target has an active menu"
-    );
-    ensure!(
-        observation.move_size == 0,
-        "workstation target is being moved or resized"
-    );
+    ensure!(observation.active == expected.handle, InputStop::NotInFront);
+    ensure!(observation.menu_owner == 0, InputStop::MovedOrInMenu);
+    ensure!(observation.move_size == 0, InputStop::MovedOrInMenu);
     ensure!(
         observation.gui_flags & ACTIVE_GUI_FLAGS == 0,
-        "workstation target is in an active menu or move-size loop"
+        InputStop::MovedOrInMenu
     );
     ensure!(
         valid_window_handle(observation.last_active_popup)
             && observation.last_active_popup == expected.handle,
-        "workstation target has an active popup"
+        InputStop::DialogOpen
     );
     ensure!(
         valid_window_handle(observation.enabled_popup)
             && observation.enabled_popup == expected.handle,
-        "workstation target has an enabled popup"
+        InputStop::DialogOpen
     );
     let focus = observation
         .focus
         .as_ref()
-        .context("workstation target keyboard focus is unavailable")?;
-    validate_eligible_window(focus, expected, "keyboard focus")?;
+        .context(InputStop::NoKeyboardFocus)?;
+    validate_eligible_window(focus, expected, "keyboard focus")
+        .context(InputStop::NoKeyboardFocus)?;
     if let Some(capture) = &observation.capture {
-        validate_eligible_window(capture, expected, "mouse capture")?;
+        validate_eligible_window(capture, expected, "mouse capture")
+            .context(InputStop::PointerCovered)?;
     }
     Ok(())
 }
@@ -603,18 +603,18 @@ fn validate_pointer_observation(
     validate_client_geometry(&observation.client)?;
     ensure!(
         observation.client == expected.client,
-        "workstation target client geometry changed"
+        InputStop::WindowChanged
     );
     let (screen_x, screen_y) = client_to_screen(&observation.client, x, y)?;
     ensure!(
         observation.screen_x == screen_x && observation.screen_y == screen_y,
-        "workstation pointer conversion changed"
+        InputStop::WindowChanged
     );
     let hit = observation
         .hit
         .as_ref()
-        .context("workstation pointer hit-test is unavailable")?;
-    validate_eligible_window(hit, expected, "pointer target")
+        .context(InputStop::PointerCovered)?;
+    validate_eligible_window(hit, expected, "pointer target").context(InputStop::PointerCovered)
 }
 
 fn validate_expected_window(expected: &WindowEvidence) -> Result<()> {
@@ -718,7 +718,7 @@ fn client_to_screen(client: &ClientGeometry, x: u32, y: u32) -> Result<(i32, i32
     validate_client_geometry(client)?;
     ensure!(
         x < client.width && y < client.height,
-        "workstation pointer is outside the client area"
+        InputStop::PointerOutside
     );
     let dx = i32::try_from(x).context("workstation pointer coordinate is out of range")?;
     let dy = i32::try_from(y).context("workstation pointer coordinate is out of range")?;
@@ -813,10 +813,7 @@ fn observe_stable_with<T: PartialEq>(
 }
 
 fn ensure_observation_stable<T: PartialEq>(first: &T, second: &T) -> Result<()> {
-    ensure!(
-        first == second,
-        "workstation target observation changed during check"
-    );
+    ensure!(first == second, InputStop::KeepsChanging);
     Ok(())
 }
 
@@ -986,7 +983,9 @@ mod tests {
 
         let mut still_open = valid_focus();
         still_open.target.style |= WS_DISABLED.0;
-        assert!(validate_focus_observation(&behind_dialog, &still_open).is_err());
+        still_open.target.enabled = false;
+        let refused = validate_focus_observation(&behind_dialog, &still_open).unwrap_err();
+        assert_eq!(stop_of(&refused), Some(InputStop::DialogOpen));
         let mut another_style = valid_focus();
         another_style.target.style |= 0x0001_0000;
         assert!(validate_focus_observation(&behind_dialog, &another_style).is_err());

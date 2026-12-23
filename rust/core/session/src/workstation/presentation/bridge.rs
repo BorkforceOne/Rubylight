@@ -21,7 +21,7 @@ use super::{
 use crate::workstation::{
     game::audio,
     provider::{ProviderError, ProviderSession},
-    supervisor::Refusal,
+    supervisor::{InputStop, Refusal},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -345,10 +345,15 @@ enum Reply {
     InputResult {
         stream: u64,
         delivered: bool,
+        /// Only the host's log shows it, here and below.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<InputStop>,
     },
     InputStatus {
         stream: u64,
         active: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<InputStop>,
     },
     InputClosed {
         stream: u64,
@@ -357,6 +362,10 @@ enum Reply {
     /// released exactly this input stream and serves nothing else on this pipe.
     InputReleased {
         stream: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal: Option<Refusal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<InputStop>,
     },
     /// The same for a window without input: only which step failed, for the host's log.
     Ended {
@@ -508,7 +517,17 @@ impl<P: Port> Exchange<P> {
         )?;
         let bytes = receive(&mut self.port, deadline)?;
         let reply = decode(self.key, self.sequence, &bytes)?;
-        if let Reply::InputReleased { stream } = reply {
+        if let Reply::InputReleased {
+            stream,
+            refusal,
+            stop,
+        } = reply
+        {
+            tracing::info!(
+                refusal = refusal.map(tracing::field::display),
+                reason = stop.map(InputStop::code),
+                "a window of Work ended while it had the input"
+            );
             // The window has ended, so the request fails like any other. Only the
             // endpoint of exactly this stream may take it as a confirmed release.
             self.released.store(stream, Ordering::Release);

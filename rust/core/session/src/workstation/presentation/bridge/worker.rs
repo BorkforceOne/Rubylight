@@ -53,6 +53,8 @@ impl<P: Port> Released<P> {
             Request::CheckInput { stream } if Some(stream) == self.stream => Reply::InputStatus {
                 stream,
                 active: false,
+                // The host asked for the end itself, or has its reason already.
+                stop: None,
             },
             _ => return Err(ProviderError::Unavailable),
         };
@@ -192,14 +194,22 @@ where
         if !self.unanswered {
             return None;
         }
+        let mut stop = None;
         let stream = match self.input.take() {
-            Some(route) => Some(route.interrupt().ok()?),
+            Some(route) => {
+                stop = route.stopped_by(&self.source);
+                Some(route.interrupt().ok()?)
+            }
             // This request closed it just before the window ended.
             None => self.closed,
         };
         let deadline = Instant::now() + WAIT;
         let reply = match stream {
-            Some(stream) => Reply::InputReleased { stream },
+            Some(stream) => Reply::InputReleased {
+                stream,
+                refusal: Refusal::from_error(error),
+                stop,
+            },
             None => Reply::Ended {
                 refusal: Refusal::from_error(error)?,
             },
@@ -360,22 +370,36 @@ where
                 require(self.last_picture == Some(image))?;
                 let route = self.input.as_mut().ok_or(ProviderError::Unavailable)?;
                 let delivered = route.deliver(stream, &mut self.source, event)?;
+                let stop = (!delivered)
+                    .then(|| route.stopped_by(&self.source))
+                    .flatten();
                 if !delivered {
                     // A refusal also acknowledges release of prior held
                     // controls. Do not send it if cleanup is uncertain.
                     self.close_input(stream)?;
                 }
-                (Reply::InputResult { stream, delivered }, None)
+                let result = Reply::InputResult {
+                    stream,
+                    delivered,
+                    stop,
+                };
+                (result, None)
             }
             Request::CheckInput { stream } => {
                 let route = self.input.as_mut().ok_or(ProviderError::Unavailable)?;
                 let active = route.status(stream)?;
+                let stop = (!active).then(|| route.stopped_by(&self.source)).flatten();
                 if !active {
                     // This reply acknowledges the release. A new endpoint
                     // is possible only with a fresh OpenInput sequence.
                     self.close_input(stream)?;
                 }
-                (Reply::InputStatus { stream, active }, None)
+                let status = Reply::InputStatus {
+                    stream,
+                    active,
+                    stop,
+                };
+                (status, None)
             }
             Request::CloseInput { stream } => {
                 self.close_input(stream)?;
@@ -534,18 +558,22 @@ mod tests {
             InputTarget, TargetPin,
             input::{Endpoint, Event},
         };
+        use crate::workstation::supervisor::InputStop;
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
         };
-        struct Sink(Arc<AtomicBool>);
+        struct Sink(Arc<AtomicBool>, &'static str);
         impl Endpoint for Sink {
             fn recheck_input(&mut self) -> Result<bool> {
                 Ok(true)
             }
             fn deliver(&mut self, _: Event) -> Result<bool> {
                 self.0.store(true, Ordering::SeqCst);
-                Ok(true)
+                Ok(self.1 != "refused")
+            }
+            fn stopped_by(&self) -> Option<InputStop> {
+                Some(InputStop::PointerCovered)
             }
         }
         struct Source {
@@ -567,7 +595,7 @@ mod tests {
                 )))
             }
             fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>> {
-                Ok(Some(Box::new(Sink(self.delivered.clone()))))
+                Ok(Some(Box::new(Sink(self.delivered.clone(), self.fault))))
             }
             fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
                 Ok(Some(Box::new(|_| true)))
@@ -582,7 +610,7 @@ mod tests {
                 unreachable!()
             }
         }
-        for fault in ["none", "topology", "source"] {
+        for fault in ["none", "refused", "topology", "source"] {
             let delivered = Arc::new(AtomicBool::new(false));
             let binding = Binding::new(
                 5,
@@ -627,7 +655,19 @@ mod tests {
                     decode::<Reply>(key, 5, &reply),
                     Ok(Reply::InputResult {
                         stream: 4,
-                        delivered: true
+                        delivered: true,
+                        stop: None
+                    })
+                ));
+            } else if fault == "refused" {
+                // The host's log gets the reason with it.
+                let reply = worker.active.unwrap().port.reply.unwrap();
+                assert!(matches!(
+                    decode::<Reply>(key, 5, &reply),
+                    Ok(Reply::InputResult {
+                        stream: 4,
+                        delivered: false,
+                        stop: Some(InputStop::PointerCovered),
                     })
                 ));
             } else {
@@ -636,7 +676,11 @@ mod tests {
                 let reply = worker.released.unwrap().port.reply.unwrap();
                 assert!(matches!(
                     decode::<Reply>(key, 5, &reply),
-                    Ok(Reply::InputReleased { stream: 4 })
+                    Ok(Reply::InputReleased {
+                        stream: 4,
+                        refusal: None,
+                        stop: None,
+                    })
                 ));
             }
         }
@@ -730,7 +774,8 @@ mod tests {
             reply(Request::CheckInput { stream: 2 }, 8, [1; 16]),
             Some(Reply::InputStatus {
                 stream: 2,
-                active: false
+                active: false,
+                stop: None
             })
         ));
         assert!(reply(Request::CloseInput { stream: 3 }, 8, [1; 16]).is_none());

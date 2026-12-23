@@ -68,6 +68,10 @@ impl Endpoint for Program {
         Ok(true)
     }
 
+    fn stopped_by(&self) -> Option<InputStop> {
+        self.target_lost_by()
+    }
+
     fn menu_open(&mut self) -> Result<bool> {
         let mut state = self.state();
         if state.menu {
@@ -104,6 +108,9 @@ impl WindowSource for Program {
         } else {
             TargetObservation::Unconfirmed
         })
+    }
+    fn target_lost_by(&self) -> Option<InputStop> {
+        self.state().lost.then_some(InputStop::NotInFront)
     }
     fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
         if std::mem::take(&mut self.state().opens_late) {
@@ -392,4 +399,30 @@ fn a_release_without_its_press_reaches_nobody_and_ends_nothing() {
     let [a, b] = typed;
     let [c, d, e] = last;
     assert_eq!(program.state().got, sent([a, b, c, d, e]));
+}
+
+#[test]
+fn what_no_gap_explains_still_ends_the_input_and_says_why() {
+    // A button can't go down twice.
+    let mut program = Program::default();
+    let mut route = program.route();
+    send(&mut route, &mut program, button(1, true));
+    let [again, letter] = sent([button(1, true), key(KEY, true)]);
+    assert_eq!(route.deliver(9, &mut program, again), Ok(false));
+    assert_eq!(route.stopped_by(&program), Some(InputStop::Protocol));
+
+    // Another window came to the front, seen with an event or without one.
+    for with_event in [true, false] {
+        let mut program = Program::default();
+        let mut route = program.route();
+        send(&mut route, &mut program, key(SHIFT, true));
+        program.state().lost = true;
+        let goes_on = if with_event {
+            route.deliver(9, &mut program, letter)
+        } else {
+            route.status(9)
+        };
+        assert_eq!(goes_on, Ok(false));
+        assert_eq!(route.stopped_by(&program), Some(InputStop::NotInFront));
+    }
 }

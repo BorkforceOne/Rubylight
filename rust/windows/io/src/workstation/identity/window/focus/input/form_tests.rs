@@ -525,3 +525,22 @@ fn the_mouse_moves_first_and_then_clicks() {
     work.chord(&[B]);
     assert_eq!(form.texts(), ["a", "b"]);
 }
+
+#[test]
+fn the_input_says_why_it_ended() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    let outside = Event::Move { x: 5000, y: 10 };
+    assert_eq!(work.input.deliver(outside), Ok(false));
+    assert_eq!(work.input.stopped_by(), Some(InputStop::PointerOutside));
+
+    let mut work = Work::new(&form);
+    let press = Event::Key {
+        code: SHIFT,
+        down: true,
+    };
+    assert_eq!(work.input.deliver(press), Ok(true));
+    let _other = Form::open();
+    assert_eq!(work.input.recheck_input(), Ok(false));
+    assert_eq!(work.input.stopped_by(), Some(InputStop::NotInFront));
+}
