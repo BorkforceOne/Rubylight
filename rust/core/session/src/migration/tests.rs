@@ -399,3 +399,118 @@ fn corrupt_source_paired_state_fails_import_without_mutating_source_directory() 
     assert!(state::PairedState::load_strict(&state_path).is_err());
     assert_eq!(std::fs::read(&state_path).unwrap(), corrupt);
 }
+/// Every file below `folder`, by its path in it.
+fn files_in(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(next) = folders.pop() {
+        for entry in std::fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(folder).unwrap().to_string_lossy();
+                found.push(name.replace('\\', "/"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+#[test]
+fn private_files_with_names_of_their_own_are_imported_once() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let identity = crate::test_identity();
+    let old = temp.path().join("old");
+    std::fs::create_dir_all(old.join("keys"))?;
+    let conf = "file_state = devices.json\ncredentials_file = signin.json\nvibeshine_file_state = more.json\ncert = keys/my.crt\npkey = keys/my.pem\n";
+    std::fs::write(old.join("sunshine.conf"), conf)?;
+    state::write_json(&old.join("devices.json"), &json!({"root":{"uniqueid":"a"}}))?;
+    state::write_json(
+        &old.join("signin.json"),
+        &state::Credentials::new("admin".into(), "existing-password")?,
+    )?;
+    state::write_json(&old.join("more.json"), &json!({"root":{"kept":true}}))?;
+    // Not what the previous host used.
+    state::write_json(&old.join("vibeshine_state.json"), &json!({"root":{}}))?;
+    std::fs::write(old.join("devices.json.bad.17"), b"{")?;
+    std::fs::write(old.join("devices.jsonl"), b"another")?;
+    std::fs::write(old.join("keys/my.crt"), &identity.certificate)?;
+    std::fs::write(old.join("keys/my.pem"), &identity.private_pem)?;
+    let before = files_in(&old);
+    let next = temp.path().join("next");
+    import(&old, &next)?;
+    assert_eq!(
+        files_in(&next),
+        [
+            "credentials/cacert.pem",
+            "credentials/cakey.pem",
+            "devices.jsonl",
+            "keys/my.crt",
+            "sunshine.conf",
+            "sunshine_credentials.json",
+            "sunshine_state.json",
+            "sunshine_state.json.bad.17",
+            "vibeshine_state.json",
+        ]
+    );
+    let key = std::fs::read(next.join("credentials/cakey.pem"))?;
+    assert_eq!(key, identity.private_pem.as_bytes());
+    let aliases = state::load_json(&next.join("vibeshine_state.json"), json!({}))?;
+    assert_eq!(aliases, json!({"root":{"kept":true}}));
+    assert_eq!(files_in(&old), before);
+    Ok(())
+}
+/// The host can do without the console's sessions, unlike the paired devices.
+#[test]
+fn sessions_that_cannot_be_read_do_not_stop_an_import() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let old = temp.path().join("old");
+    std::fs::create_dir_all(&old)?;
+    std::fs::write(
+        old.join("sunshine.conf"),
+        "vibeshine_file_state = more.json\n",
+    )?;
+    for (n, damaged) in ["{", "[]", r#"{"root":1}"#].into_iter().enumerate() {
+        std::fs::write(old.join("more.json"), damaged)?;
+        let next = temp.path().join(format!("next-{n}"));
+        import(&old, &next)?;
+        assert_eq!(files_in(&next), ["sunshine.conf"], "{damaged}");
+    }
+    Ok(())
+}
+#[test]
+fn a_file_two_settings_share_or_that_keeps_its_name_stays() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let identity = crate::test_identity();
+    let old = temp.path().join("old");
+    std::fs::create_dir_all(old.join("credentials"))?;
+    // The previous host's default: the sign-in is in the paired devices' file.
+    let conf = "file_state = sunshine_state.json\ncredentials_file = sunshine_state.json\npkey = credentials/cakey.pem\n";
+    std::fs::write(old.join("sunshine.conf"), conf)?;
+    let mut document = serde_json::to_value(state::Credentials::new(
+        "admin".into(),
+        "existing-password",
+    )?)?;
+    document["root"] = json!({"uniqueid":"a"});
+    state::write_json(&old.join("sunshine_state.json"), &document)?;
+    std::fs::write(old.join("sunshine_state.json.bad.17"), b"{")?;
+    std::fs::write(old.join("credentials/cacert.pem"), &identity.certificate)?;
+    std::fs::write(old.join("credentials/cakey.pem"), &identity.private_pem)?;
+    std::fs::write(old.join("credentials/cakey.pem.bak"), b"older")?;
+    let next = temp.path().join("next");
+    import(&old, &next)?;
+    assert_eq!(
+        files_in(&next),
+        [
+            "credentials/cacert.pem",
+            "credentials/cakey.pem",
+            "credentials/cakey.pem.bak",
+            "sunshine.conf",
+            "sunshine_credentials.json",
+            "sunshine_state.json",
+            "sunshine_state.json.bad.17",
+        ]
+    );
+    Ok(())
+}

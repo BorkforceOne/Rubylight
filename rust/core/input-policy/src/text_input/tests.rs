@@ -145,13 +145,21 @@ fn elements_that_take_no_text_are_none() {
             text_pattern: true,
             ..edit("Search")
         },
-        // Pure `<select>` dropdown (no ValuePattern and no TextPattern) stays rejected (#308).
+        // A closed dropdown, whether or not it calls its value read-only (#308). Chromium's
+        // `<select>` says it is not, and the keyboard opened as the list closed (#338).
         FocusedElement {
             control_type: control_type::COMBO_BOX,
             aria_role: "combobox".into(),
             read_only: None,
             text_pattern: false,
             ..edit("Country")
+        },
+        FocusedElement {
+            control_type: control_type::COMBO_BOX,
+            aria_role: "combobox".into(),
+            read_only: Some(false),
+            text_pattern: false,
+            ..edit("Stream preset")
         },
         // Disabled editable combobox stays rejected.
         FocusedElement {

@@ -174,14 +174,14 @@ fn kick_ends_the_place_and_revoke_refuses_the_device_for_the_game() {
     let id = ask(&mut guests, "phone", start);
     assert!(guests.approve(id, Permission::Controller, None, NOW));
     assert!(guests.joined(id, "launch-a"));
-    assert_eq!(guests.kick(id), Ok(Some("launch-a".into())));
+    assert_eq!(guests.kick(id), Ok(vec!["launch-a".to_owned()]));
     assert!(guests.get(id).is_none());
     assert_eq!(guests.kick(id), Err(NoSuchGuest));
     // A kicked device asks again.
     let again = ask(&mut guests, "phone", start);
     assert!(guests.approve(again, Permission::Controller, None, NOW));
     assert!(guests.joined(again, "launch-b"));
-    assert_eq!(guests.revoke(again), Ok(Some("launch-b".into())));
+    assert_eq!(guests.revoke(again), Ok(vec!["launch-b".to_owned()]));
     assert_eq!(guests.revoke(again), Err(NoSuchGuest));
     // A revoked device is refused at once for the rest of the game.
     assert_eq!(
@@ -198,7 +198,7 @@ fn kick_ends_the_place_and_revoke_refuses_the_device_for_the_game() {
     assert_eq!(guests.revoked(), ["phone".to_owned()]);
     // Revoking a waiting request turns it down and refuses its device.
     let waiting = ask(&mut guests, "tablet", start);
-    assert_eq!(guests.revoke(waiting), Ok(None));
+    assert_eq!(guests.revoke(waiting), Ok(Vec::new()));
     assert_eq!(
         guests.outcome(waiting, start),
         Admission::Refused(Refusal::Revoked)
@@ -217,6 +217,53 @@ fn kick_ends_the_place_and_revoke_refuses_the_device_for_the_game() {
     // A new game forgets who was refused.
     let _ = guests.follow_game(Some(("game-2", "owner")));
     assert!(guests.revoked().is_empty());
+}
+
+/// Dual screen mode: a device streams to its second screen beside the first, in the same place.
+#[test]
+fn a_guest_place_remembers_the_stream_of_every_screen() {
+    let start = Instant::now();
+    let both = || vec!["first".to_owned(), "second".to_owned()];
+    let join = |guests: &mut Guests, stay| {
+        let id = ask(guests, "phone", start);
+        assert!(guests.approve(id, Permission::Controller, stay, NOW));
+        assert!(guests.joined(id, "first"));
+        assert!(guests.joined(id, "second"));
+        id
+    };
+    let mut guests = playing();
+    let id = join(&mut guests, None);
+    assert_eq!(guests.kick(id), Ok(both()));
+    let id = join(&mut guests, None);
+    assert_eq!(guests.remove_device("phone"), vec![(id, both())]);
+    let _ = join(&mut guests, None);
+    assert_eq!(guests.follow_game(Some(("game-1", "phone"))), both());
+    let mut guests = playing();
+    let _ = join(&mut guests, Some(MIN_LIFETIME));
+    assert_eq!(guests.expire(NOW + MIN_LIFETIME.as_secs()), both());
+    let id = join(&mut guests, None);
+    // One screen closed: the other still streams.
+    guests.left("second");
+    assert!(guests.streaming());
+    assert_eq!(guests.revoke(id), Ok(vec!["first".to_owned()]));
+}
+
+#[test]
+fn a_game_knows_its_guests_and_blocks_until_it_ends() {
+    let start = Instant::now();
+    let mut guests = playing();
+    let id = ask(&mut guests, "phone", start);
+    assert!(!guests.knows("phone"), "it only asks");
+    assert!(guests.approve(id, Permission::View, None, NOW));
+    assert!(guests.knows("phone") && !guests.knows("tablet"));
+    guests.kick(id).unwrap();
+    assert!(!guests.knows("phone"));
+    let id = ask(&mut guests, "phone", start);
+    guests.revoke(id).unwrap();
+    assert!(guests.knows_in("game-1", "phone"));
+    assert!(!guests.knows_in("game-2", "phone"));
+    let _ = guests.follow_game(Some(("game-2", "owner")));
+    assert!(!guests.knows("phone"));
 }
 
 #[test]
@@ -782,7 +829,7 @@ mod owner_promotion_tests {
         assert!(guests.joined(guest_d, "launch-d"));
 
         let removed_b = guests.remove_device("guest-b");
-        assert_eq!(removed_b, vec![(guest_b, Some("launch-b".to_owned()))]);
+        assert_eq!(removed_b, vec![(guest_b, vec!["launch-b".to_owned()])]);
         assert!(guests.get(guest_b).is_none());
 
         let removed_c = guests.remove_device("guest-c");
@@ -793,7 +840,7 @@ mod owner_promotion_tests {
         );
 
         let removed_rest = guests.remove_all();
-        assert_eq!(removed_rest, vec![(guest_d, Some("launch-d".to_owned()))]);
+        assert_eq!(removed_rest, vec![(guest_d, vec!["launch-d".to_owned()])]);
         assert!(guests.guests().is_empty());
         assert_eq!(guests.waiting().count(), 0);
     }

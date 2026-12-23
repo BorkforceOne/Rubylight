@@ -1604,18 +1604,25 @@ async fn emergency_disconnect_fences_access_and_preserves_the_child_session() {
 
 #[tokio::test]
 async fn workstation_windows_policy_rejects_claimed_isolation_before_registration() {
-    let s = Setup::with(ALL);
+    // By its full name: Work refuses a folder that has another one, and a runner's is short.
+    let folder = Fixture::profile().canonicalize().unwrap();
+    let full = folder.to_str().unwrap();
+    let s = Setup::on(
+        Fixture::load(full.strip_prefix(r"\\?\").unwrap_or(full).into()),
+        ALL,
+    );
     let bind = "127.0.0.1".parse().unwrap();
     let policy = s.host().directory.join("workstation-windows.json");
     std::fs::write(&policy,br#"{"enabled":true,"port":55421,"applications":[{"id":1,"path":"app.exe"}],"evidence":true}"#).unwrap();
     services::start(s.host(), bind, Arc::new(Peers::new(bind)));
     tokio::time::timeout(Duration::from_secs(10), async {
-        while !services::readiness(&s.host().directory).starts_with("Review") {
+        while !services::readiness(&s.host().directory).starts_with("Review approved applications")
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .unwrap();
+    .unwrap_or_else(|_| panic!("{}", services::readiness(&s.host().directory)));
     assert!(s.host().work_runtime.get().is_none() && s.host().workspaces.get().is_none());
     let caps = api(&s.f, &s.connection, "GET", "/capabilities").await;
     let capabilities: Capabilities = serde_json::from_slice(&caps.body).unwrap();

@@ -14,7 +14,7 @@ use std::io::Read;
 use std::{
     collections::VecDeque,
     io::{self, Write},
-    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -257,6 +257,7 @@ impl Link {
     }
 }
 struct Shared<D> {
+    driver: DriverCheck,
     device: Mutex<D>,
     link: Mutex<Link>,
     /// The connected client's write socket and its [`Link::generation`], locked only for
@@ -331,6 +332,9 @@ impl<D> Shared<D> {
 /// long as the thread. The Windows host raises their priority with it, as it
 /// does its other input threads: the core stays OS-independent.
 pub type ThreadStart = fn() -> Box<dyn std::any::Any>;
+/// Whether the loopback connection from the first address to the server at the second is the USB/IP
+/// driver's. The Windows host asks who owns it.
+pub type DriverCheck = fn(SocketAddr, SocketAddr) -> bool;
 
 /// One device served on `127.0.0.1` at [`Export::port`] under [`BUS_ID`].
 /// A client that disconnects may attach again. Dropping it disconnects the
@@ -345,24 +349,40 @@ impl<D: Device> Export<D> {
     /// `period` while the client waits for one, and at once after
     /// [`Export::changed`].
     pub fn listen(device: D, period: Duration) -> io::Result<Self> {
-        Self::listen_started(device, period, || Box::new(()))
+        Self::listen_with(device, period, crate::haptics::MAX_AGE, || Box::new(()))
     }
-    /// As [`Export::listen`], with `start` run first on the server's threads.
-    pub fn listen_started(device: D, period: Duration, start: ThreadStart) -> io::Result<Self> {
-        Self::listen_with(device, period, crate::haptics::MAX_AGE, start)
+    /// As [`Export::listen`], with `start` run first on the server's threads and only the
+    /// connections served that `driver` accepts.
+    pub fn listen_started(
+        device: D,
+        period: Duration,
+        start: ThreadStart,
+        driver: DriverCheck,
+    ) -> io::Result<Self> {
+        Self::serve(device, period, crate::haptics::MAX_AGE, start, driver)
     }
-    /// As [`Export::listen_started`], playing the audio of OUT transfers that complete at most
-    /// `late` after they were due.
+    /// As [`Export::listen`], playing the audio of OUT transfers that complete at most `late` after
+    /// they were due.
     fn listen_with(
         device: D,
         period: Duration,
         late: Duration,
         start: ThreadStart,
     ) -> io::Result<Self> {
+        Self::serve(device, period, late, start, |_, _| true)
+    }
+    fn serve(
+        device: D,
+        period: Duration,
+        late: Duration,
+        start: ThreadStart,
+        driver: DriverCheck,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let shared = Arc::new(Shared {
+            driver,
             device: Mutex::new(device),
             link: Mutex::default(),
             writer: Mutex::new(None),

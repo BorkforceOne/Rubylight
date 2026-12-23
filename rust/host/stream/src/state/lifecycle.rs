@@ -605,10 +605,14 @@ impl Host {
 
     pub fn load(directory: PathBuf, assets: PathBuf, port: Option<u16>) -> Result<Shared> {
         std::fs::create_dir_all(&directory)?;
+        let config_path = directory.join("sunshine.conf");
+        // Before the first save. A restore keeps the names this PC's settings give the files.
+        if let Ok(config) = Config::load(&config_path) {
+            ProfileFiles::new(&config, &directory).keep_private(&directory);
+        }
         // A restore the console staged applies before anything is read
         // (docs/configuration.md, "Settings backup and restore").
         let restored = crate::settings_backup::apply_staged(&directory);
-        let config_path = directory.join("sunshine.conf");
         let (mut config, retired) = Config::load_retiring(&config_path)?;
         let warnings = Warnings::default();
         crate::host_warnings::restore(&directory, &warnings);
@@ -650,6 +654,9 @@ impl Host {
             config.values.insert("port".into(), port.to_string());
         }
         config.ports()?;
+        let files = ProfileFiles::new(&config, &directory);
+        // Again, for settings that could not be read before the restore.
+        files.keep_private(&directory);
         let ProfileFiles {
             paired: paired_path,
             credentials: credentials_path,
@@ -657,7 +664,7 @@ impl Host {
             aliases: aliases_path,
             certificate,
             key,
-        } = ProfileFiles::new(&config, &directory);
+        } = files;
         let mut aliases = butterpollo_session::state::load_json(&aliases_path, json!({"root":{}}))?;
         let mut paired = PairedState::load(&paired_path)?;
         // Vibepollo keeps the shared virtual display's GUID in
@@ -780,6 +787,7 @@ impl Host {
                 .unwrap_or(""),
         );
         let session = crate::session_control::Control::new(&directory);
+        let encoder_starts = super::encoder_starts::EncoderStarts::new(directory.clone());
         let session_history = crate::session_history::History::load(&directory);
         let stream_tips = crate::stream_tips::StreamTips::load(&directory, config.stream_tips());
         let steam_account = crate::steam_account::Keeper::load(&directory);
@@ -948,6 +956,7 @@ impl Host {
             last_failures: Mutex::new(BTreeMap::new()),
             probed_encoder: Mutex::new(""),
             rehearsal_note: Default::default(),
+            encoder_starts,
             codec_missing: Mutex::new(Vec::new()),
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),
@@ -1594,6 +1603,7 @@ impl Host {
         std::fs::create_dir_all(directory)?;
         let config = Config::load(&directory.join("sunshine.conf"))?;
         let files = ProfileFiles::new(&config, directory);
+        files.keep_private(directory);
 
         // Clear browser sessions and API tokens in `aliases` before updating
         // `credentials` so a running host polling `reload_credentials` observes

@@ -101,7 +101,7 @@ WATCHED = (
     # Compiled into setup or the service by #[path].
     'rust/core/src/update_recovery.rs', 'rust/core/src/state/file.rs',
     'rust/core/session/src/acl.rs', 'rust/core/session/src/host_service.rs',
-    'rust/core/session/src/installed_by.rs', 'rust/core/session/src/version.rs',
+    'rust/core/session/src/installed_by.rs', 'rust/core/session/src/private_files.rs', 'rust/core/session/src/version.rs',
     'rust/core/src/update_files.rs', 'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/windows/io/src/net_adapter.rs', 'rust/windows/io/src/wmi.rs',
     'rust/build.ps1', 'rust/release/package.ps1',
@@ -723,8 +723,35 @@ def host_sees_the_display_driver(test, label):
                found['virtual_display_status'])
 
 
+# As rust/core/session/src/private_files.rs has them.
+PRIVATE = ('sunshine.conf', 'sunshine_state.json', 'sunshine_credentials.json', 'vibeshine_state.json',
+           'credentials', 'backups', 'crashes')
+
+
+def allowed(sddl):
+    """Whom the access list of a security descriptor lets in."""
+    access = re.search(r'D:[A-Z]*((?:\([^)]*\))*)', sddl)
+    if not access:
+        raise ValueError(f'no access list in {sddl}')
+    entries = [entry.split(';') for entry in re.findall(r'\(([^)]*)\)', access[1])]
+    return {entry[5] for entry in entries if entry[0] not in ('D', 'OD')}
+
+
+def private_files_are_for_administrators(test, label):
+    for name in (*PRIVATE, 'port.conf'):
+        path = PROFILE / name
+        if not path.exists():
+            # Setup makes the folders; a host without the file has nothing to keep in it yet.
+            test.check(f'{label}: {name} is there', path.suffix in ('.conf', '.json') and name != 'port.conf', path)
+            continue
+        found = allowed(powershell(f"(Get-Acl -LiteralPath '{path}').Sddl"))
+        users = {'BU'} if name == 'port.conf' else set()
+        test.check(f'{label}: {name} is for {"everybody" if users else "SYSTEM and administrators"}',
+                   found == {'SY', 'BA'} | users, sorted(found))
+
+
 INSTALLED_CHECKS = [service_runs, host_answers, files_are_the_candidates, both_devices_run,
-                    host_sees_the_display_driver]
+                    host_sees_the_display_driver, private_files_are_for_administrators]
 
 
 # The two runs.
@@ -765,7 +792,7 @@ class Saved:
     """What a person saved through the console, and whether it is all still there."""
 
     def __init__(self, test, old):
-        self.check, self.user, self.password = test.check, 'test', secrets.token_urlsafe(16)
+        self.check, self.user, self.password = test.check, 'test', secrets.token_hex(16)
         # Without a sunshine.conf these versions save in a portable copy's profile; fresh() judges the candidate.
         said = run([str(INSTALL / 'butterpollo.exe'), '--creds', self.user, self.password], cwd=INSTALL).stdout.strip()
         # The first account, as a person creates it in the browser.
@@ -1105,7 +1132,7 @@ def fresh(test):
         test.input('After a fresh installation')
     with step('--creds sets the sign-in'):
         # Before any setting is saved, as after forgetting what was typed in the browser.
-        password, saved = secrets.token_urlsafe(16), (PROFILE / 'sunshine.conf').is_file()
+        password, saved = secrets.token_hex(16), (PROFILE / 'sunshine.conf').is_file()
         said = run([str(INSTALL / 'butterpollo.exe'), '--creds', 'test', password], cwd=INSTALL).stdout.strip()
         check("--creds saves in the installed host's profile", str(PROFILE).lower() in said.lower(),
               f'{said} (a sunshine.conf was there: {saved})')

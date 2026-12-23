@@ -633,6 +633,13 @@ impl SessionThread<'_> {
                     raw_image.origin,
                     submitted_origin,
                 );
+            still.repeat_steady_games(
+                Instant::now(),
+                butterpollo_media_policy::stream_policy::StillRefresh::repeats(
+                    s.host_timings.slower_games(),
+                    &stream,
+                ),
+            );
             let (admission_recovering, encoding, sending, encoding_limit) = match check_admission(
                 &ctx,
                 encoder,
@@ -718,6 +725,15 @@ impl SessionThread<'_> {
                         .as_ref()
                         .is_none_or(|encoder| !encoder.accepts_gpu_device(&image)))
             {
+                rebuild_encoder = true;
+                pacer.reset_source_phase();
+            }
+            // Turned on during the stream, focus can need an encoder made for it.
+            focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
+            let needs_new = encoder
+                .as_ref()
+                .is_some_and(|encoder| encoder.focus_needs_new_encoder());
+            if focus.turned_on_live(&self.h.encoder_starts, needs_new) {
                 rebuild_encoder = true;
                 pacer.reset_source_phase();
             }
@@ -936,10 +952,10 @@ impl SessionThread<'_> {
                         ready: begin,
                     });
             }
-            if picture == Picture::Resend {
-                still.resent(begin);
-            } else {
-                still.changed(begin);
+            match picture {
+                Picture::New => still.new_picture(begin),
+                Picture::Changed => still.changed(begin),
+                Picture::Resend => still.resent(begin),
             }
             if picture == Picture::New {
                 advance_pacing(

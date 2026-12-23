@@ -2,7 +2,7 @@
 //! (`SizeTooLarge`, AMF/NVENC/QSV failure guidance), backend selection, and cursor focus helpers.
 
 use crate::capture::GpuImage;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use butterpollo_media_policy::{WarningSink, encoder_gpu};
 
 /// How `Encoded::bytes` relates to a picture. Only slice delivery
@@ -109,11 +109,24 @@ impl std::error::Error for NotOnThisGpu {}
 
 /// The device a check of several codecs hands from one encoder to the next. Only an Intel GPU's is
 /// kept: Quick Sync converts on D3D11, and the driver translates the conversion's shader for every
-/// device again, seven seconds a codec on a UHD 620 (#257). Drop it with the check, because Windows
+/// device again, seven seconds a codec on a UHD 620 (#257). Any other one only passes from
+/// [`Self::next_gpu`] to the encoder it was asked for. Drop it with the check, because Windows
 /// hands out a stale adapter while a device older than a new display exists.
 #[derive(Default)]
 pub struct SharedDevice(Option<crate::capture::Device>);
 impl SharedDevice {
+    /// The graphics card and driver the next encoder opens on
+    /// ([`crate::encoder::Encoder::new_checking`]), which takes over the device opened here.
+    pub fn next_gpu(
+        &mut self,
+        display: &str,
+        tuning: &butterpollo_config::config::Config,
+    ) -> Result<butterpollo_media_policy::encoder_start::Gpu> {
+        let device = self.open(|| probe_device(display, tuning))?;
+        let gpu = crate::host_diag::gpu_of(&device.device);
+        self.0 = Some(device);
+        Ok(gpu)
+    }
     pub(super) fn open(
         &mut self,
         make: impl FnOnce() -> Result<crate::capture::Device>,
@@ -131,6 +144,22 @@ impl SharedDevice {
         }
         Ok(device)
     }
+}
+
+/// The GPU the encoding adapter setting names, as capture opens it; the display's own GPU only
+/// when nothing is set. A Radeon beside another card that drives the monitor must probe on the
+/// Radeon.
+pub(super) fn probe_device(
+    display: &str,
+    tuning: &butterpollo_config::config::Config,
+) -> Result<crate::capture::Device> {
+    crate::capture::Device::for_probe(
+        display,
+        tuning.get("adapter_name", ""),
+        tuning.get("adapter_pnp_id", ""),
+        tuning.get("capture", "auto"),
+    )
+    .context("the encoder could not open the configured GPU. If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry. Otherwise check the adapter setting")
 }
 
 /// The size error in `error`, said once with the adapter, in place of the

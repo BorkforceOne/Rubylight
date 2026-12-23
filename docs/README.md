@@ -30,7 +30,7 @@ Start with the [everyday use guide](everyday-use.md). **Home** shows live stream
 | Find my way around the console and its settings | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
 | Stream isolated Windows apps or manage Work permissions | [Workstation Mode](workstation-mode.md) · [Workstations in the console](everyday-use.md#workstations) |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
-| Sync per-game profiles, library metadata and covers across Nightjar devices | [Games and apps](everyday-use.md#games-and-apps) · [Host Hub Sync](native-api.md#host-hub-sync-hubsync) |
+| Have the PC's covers on every Nightjar device | [Games and apps](everyday-use.md#games-and-apps) |
 | Leave a game running, end a stream or close the game | [Start, leave and end a game](everyday-use.md#start-leave-and-end-a-game) · [Session actions](configuration.md#session-actions) |
 | Pause a game and pick it up later, from any device | [Quick Suspend](configuration.md#quick-suspend) |
 | Save the last moments of a stream as a clip, or record it | [Stream DVR and clips](configuration.md#stream-dvr-and-clips) |

@@ -367,13 +367,15 @@ impl Registry {
         self.inner.lock().unwrap().table.len()
     }
 
-    /// The device's secret, if it is paired (a disabled device too: the proof
-    /// is checked before its state is told).
+    /// The secret the device signs in with, if it is paired (a disabled device
+    /// too: the proof is checked before its state is told). A console user's
+    /// own device has none here: it signs in with the console session.
     pub fn secret(&self, h: &Host, client_id: &str) -> Option<String> {
         h.paired
             .read()
             .unwrap()
             .webrtc_client(client_id)
+            .filter(|client| client.console().is_none())
             .and_then(|c| c.webrtc().map(|(_, secret)| secret.to_owned()))
     }
 

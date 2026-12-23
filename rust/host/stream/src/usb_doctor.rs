@@ -16,6 +16,11 @@ fn install_dir(h: &Shared) -> PathBuf {
         .unwrap_or_else(|| h.assets.parent().unwrap_or(&h.assets).to_path_buf())
 }
 
+/// Whether this is the installed service's host, which alone may limit the driver.
+fn installed(h: &Shared) -> bool {
+    butterpollo_win_io::service::is_installed_host(&h.directory)
+}
+
 fn active_counts(h: &Shared) -> (usize, usize) {
     let streams = h.sessions.lock().unwrap().active.len();
     let usb = h.usb.list().len();
@@ -28,6 +33,14 @@ pub fn status(h: &Shared) -> Diagnosis {
     let (streams, usb) = active_counts(h);
     let probe = butterpollo_win_io::usbip_doctor::inspect(&install_dir(h), enabled, streams, usb);
     diagnose(&probe)
+}
+
+/// As the host starts, before any stream: the installed service's host limits a driver Rubylight
+/// installed. The log says how that went and which devices the driver attaches by itself.
+pub fn check_driver(h: &Shared) {
+    use butterpollo_win_io::usbip_doctor::{log_saved_devices, settle_access};
+    settle_access(installed(h));
+    log_saved_devices();
 }
 
 /// Format [`status`] as a console API JSON response (`GET /api/usb/doctor`).
@@ -52,7 +65,8 @@ pub fn repair(h: &Shared) -> Result<Value> {
     if let Some(reason) = before.repair_blocked_reason.as_deref() {
         bail!("{reason}");
     }
-    let outcome: RepairOutcome = butterpollo_win_io::usbip_doctor::repair(&dir, &before)?;
+    let outcome: RepairOutcome =
+        butterpollo_win_io::usbip_doctor::repair(&dir, &before, installed(h))?;
     h.usb.invalidate_driver_cache();
     let after = status(h);
     Ok(json!({

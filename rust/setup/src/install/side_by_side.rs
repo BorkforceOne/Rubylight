@@ -1,6 +1,6 @@
 //! Side-by-side port allocation, profile creation and host health probing.
 use super::profile::profile_empty;
-use crate::{detect, host_service, log::line};
+use crate::{detect, host_service, log::line, private_files::PREVIOUS};
 use anyhow::{Context, Result, bail};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -432,7 +432,7 @@ pub(super) fn move_profile_aside(profile: &Path) -> Result<PathBuf> {
         .map_or(0, |d| d.as_secs());
     let name = profile.file_name().context("profile has no name")?;
     let aside = (0..100)
-        .map(|n| profile.with_file_name(format!("{}.previous-{seconds}-{n}", name.display())))
+        .map(|n| profile.with_file_name(format!("{}{PREVIOUS}{seconds}-{n}", name.display())))
         .find(|aside| std::fs::symlink_metadata(aside).is_err())
         .context("no free name to move the earlier settings to")?;
     std::fs::rename(profile, &aside)
@@ -538,10 +538,33 @@ pub(crate) fn probe(profile: &Path) -> SocketAddr {
     SocketAddr::new(probe_address(&conf_text(profile)), web_port(profile) - 1)
 }
 
-/// Whether the host at `profile`'s address reports a stream, a queued
-/// launch or a running app.
-pub(crate) fn streaming(profile: &Path) -> bool {
-    serverinfo(probe(profile)).is_ok_and(|response| check_idle(&response).is_err())
+/// What a host reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Activity {
+    Idle,
+    /// A stream or a queued launch, or a host that doesn't say.
+    Streaming,
+    /// No stream, but a game or Work is still open. Rubylight 8.0.0 to 8.0.2 also say so for hours
+    /// after a Work check whose cleanup failed. A game started from the console looks exactly
+    /// the same from outside, so setup never takes this for nothing.
+    Open,
+}
+/// What the host at `profile`'s address reports; one that doesn't answer is idle.
+pub(crate) fn activity(profile: &Path) -> Activity {
+    serverinfo(probe(profile)).map_or(Activity::Idle, |response| activity_in(&response))
+}
+pub(super) fn activity_in(response: &str) -> Activity {
+    let count = |field| host_count(response, field);
+    if reports_idle(response) {
+        Activity::Idle
+    } else if count("RustHostSessionCount") == Some(0)
+        && count("RustHostPendingSessionCount") == Some(0)
+        && count("RustHostApplicationActive").is_some()
+    {
+        Activity::Open
+    } else {
+        Activity::Streaming
+    }
 }
 /// Refuse to stop a host that reports a stream, a queued launch or a running
 /// app, unless the user chose to end them (`end_streams`). A host that cannot
@@ -551,12 +574,14 @@ pub(crate) fn streaming(profile: &Path) -> bool {
 /// counts are blank (a LAN bind_address) may be streaming and is refused.
 pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> {
     match serverinfo(address) {
-        Ok(response) => match check_idle(&response) {
-            Err(_) if end_streams => {
-                line("the host is streaming; ending the stream as asked");
+        Ok(response) => match activity_in(&response) {
+            Activity::Idle => Ok(()),
+            busy if end_streams => {
+                line(format!("the host is busy ({busy:?}); ending that as asked"));
                 Ok(())
             }
-            result => result,
+            Activity::Streaming => Err(crate::exit::streaming()),
+            Activity::Open => Err(crate::exit::still_open()),
         },
         Err(error) => {
             line(format!("no host status at {address} ({error}); continuing"));
@@ -626,17 +651,16 @@ fn missing_idle_count(response: &str) -> bool {
         .iter()
         .any(|field| host_count(response, field).is_none())
 }
-pub(super) fn check_idle(response: &str) -> Result<()> {
-    check_nonzero_counts(response)?;
+pub(super) fn reports_idle(response: &str) -> bool {
+    if check_nonzero_counts(response).is_err() {
+        return false;
+    }
     // A Rust host asked on a LAN bind_address blanks its counts, so a
     // present answer with missing counts may still be streaming: treat it
     // as busy, as `ensure_idle_positive` does for a repair. Only a
     // non-Rust answer (no RustHostVersion) or no answer at all stays
     // permissive, as before.
-    if is_rust_host(response) && missing_idle_count(response) {
-        return Err(crate::exit::streaming());
-    }
-    Ok(())
+    !(is_rust_host(response) && missing_idle_count(response))
 }
 /// The repair's idle check: proceeds only on a positive idle answer, every
 /// count present and 0. A host that does not answer, or answers with blank

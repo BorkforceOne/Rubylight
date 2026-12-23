@@ -96,6 +96,7 @@ jobs:
               'rust/core/session/src/acl.rs',
               'rust/core/session/src/host_service.rs',
               'rust/core/session/src/installed_by.rs',
+              'rust/core/session/src/private_files.rs',
               'rust/core/session/src/version.rs',
               'rust/core/media-policy/src/encoder_gpu.rs',
               'rust/probes/src/installed_driver_probe.rs',
@@ -270,10 +271,11 @@ jobs:
           if [ -n "$run" ]; then
             artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
               --jq '.artifacts[] | select(.name == "butterpollo-rust-windows-x64" and .expired == false) | .id') || artifact=
-            # A green run may have skipped a job: only checks says that this commit's tests passed.
+            # A green run may have skipped a job: only checks says that this commit's tests passed, and
+            # publish skips the check of the installed package (installed) then.
             passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-              --jq '[.jobs[] | select((.name == "checks" or .name == "windows") and .conclusion == "success") | .name] | unique | join(" ")') || passed=
-            if [ -z "$artifact" ] || [ "$passed" != 'checks windows' ]; then run=; fi
+              --jq '[.jobs[] | select((.name == "checks" or .name == "windows" or .name == "installed") and .conclusion == "success") | .name] | unique | join(" ")') || passed=
+            if [ -z "$artifact" ] || [ "$passed" != 'checks installed windows' ]; then run=; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
@@ -315,7 +317,8 @@ jobs:
         run: python3 tools/dev.py wincheck
   # Tests, clippy, web console checks (web-lint) and the release build (windows)
   # run in parallel. A signed release waits for tests and clippy before it asks
-  # SignPath, and publish needs all four (checks and windows).
+  # SignPath, and publish needs all four (checks and windows) and the check of the installed
+  # package.
   test:
     needs: [tag, gate]
     if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
@@ -799,6 +802,38 @@ jobs:
     uses: ./.github/workflows/driver-update.yml
     with:
       run: ${{ github.run_id }}
+  # The package on a machine that is thrown away afterwards: who may open the devices of its
+  # drivers, after taking the place of 8.0.1, and after a repair. It installs drivers
+  # and trusts a certificate, so never in the job that builds what is released.
+  installed:
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    # Not windows-2022: the display driver needs build 22631 or later.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Get the package and 8.0.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $env:GITHUB_RUN_ID -n butterpollo-rust-windows-x64 -D "$env:RUNNER_TEMP\package"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release download v8.0.1 -R $env:GITHUB_REPOSITORY -p 'rubylight-setup-*.exe' -D "$env:RUNNER_TEMP\earlier"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check the installed drivers
+        run: |
+          $setup = (Get-ChildItem "$env:RUNNER_TEMP\package" -Filter 'butterpollo-setup-*.exe').FullName
+          $earlier = (Get-ChildItem "$env:RUNNER_TEMP\earlier" -Filter 'rubylight-setup-*.exe').FullName
+          .\rust\release\check-installed.ps1 -Setup $setup -From $earlier
   # The NVIDIA component (rust/build.ps1 -Nvidia): the NGX adapter, which
   # links NVIDIA's RTX Video SDK, with NVIDIA's runtime DLLs, in the one
   # archive the console downloads for RTX HDR and RTX Video enhancement. No
@@ -978,9 +1013,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
-    needs: [tag, checks, windows, certum]
+    needs: [tag, checks, windows, installed, certum]
     # With CERTUM_SIGNING nothing is published unless certum signed it.
-    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success' && needs.installed.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

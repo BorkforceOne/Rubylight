@@ -115,6 +115,27 @@ pub(super) fn focus_verdict(
     )
 }
 
+/// Focus after the driver crashed with it ([`super::encoder_starts`]).
+fn focus_left_out() -> butterpollo_media_policy::encoder_focus::Support {
+    butterpollo_media_policy::encoder_focus::Support::Unsupported {
+        reason: butterpollo_media_policy::encoder_focus::Reason::CodecUnsupported,
+        message: "the graphics driver crashed with it; update the driver, or choose Try again in the Rubylight console".into(),
+    }
+}
+
+/// The stream an encoder is rehearsed for.
+fn rehearsed_stream(codec: u8, hdr: bool) -> butterpollo_media_policy::rtsp::Negotiated {
+    butterpollo_media_policy::rtsp::Negotiated {
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        bitrate_kbps: 20_000,
+        codec,
+        hdr,
+        ..Default::default()
+    }
+}
+
 /// What an encoder that did not open says about its codec.
 fn failed_outcome(error: &anyhow::Error) -> butterpollo_media_policy::codec_support::Outcome {
     use butterpollo_media_policy::codec_support::Outcome;
@@ -250,6 +271,8 @@ impl Host {
                 // Probe the driver's ability independently of the stream's
                 // opt-in: the default asks for long-term references in AV1.
                 config.values.remove("amd_ltr_frames");
+                // Nor may a codec depend on the map; the focus check asks for it by itself.
+                config.values.remove("encoder_focus");
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
                     h.probe_codecs_once(&config, retrying)
                 });
@@ -311,6 +334,26 @@ impl Host {
         });
     }
 
+    /// Uses again what the warning `code` says is left out since the graphics driver crashed:
+    /// checked once no stream runs, and left out again if the host dies of it.
+    pub fn retry_encoder_starts(self: &Arc<Self>, code: &str) -> Result<()> {
+        let forgotten = self
+            .encoder_starts
+            .try_again(code)
+            .with_context(|| format!("there is nothing to try again for {code:?}"))?;
+        self.warnings.clear(code);
+        if !forgotten {
+            return Ok(());
+        }
+        let host = self.clone();
+        std::thread::spawn(move || {
+            if host.wait_until_idle("encoder") {
+                host.probe_codecs();
+            }
+        });
+        Ok(())
+    }
+
     /// A launch is being prepared, or a stream runs or closes.
     pub(super) fn launching_or_streaming(&self) -> bool {
         matches!(
@@ -325,8 +368,6 @@ impl Host {
     /// stream, which would wait for the driver behind it, and never again with a driver that failed
     /// in it or kept not ending it ([`butterpollo_media_policy::rehearsal`]).
     fn rehearse_encoder(&self, config: &Config, flags: u32) {
-        use butterpollo_media_policy::rehearsal::{self, Ended};
-        use butterpollo_win_graphics::device_loss::DeviceLost;
         if !matches!(*self.probed_encoder.lock().unwrap(), "nvenc" | "amf") {
             return;
         }
@@ -336,28 +377,41 @@ impl Host {
         if stop() {
             return;
         }
-        let system = butterpollo_win_graphics::host_diag::cached();
-        let key = format!(
-            "{} {} {}",
-            env!("CARGO_PKG_VERSION"),
-            system.gpu.as_deref().unwrap_or_default(),
-            system.gpu_driver.as_deref().unwrap_or_default()
-        );
+        let gpu = self.encoder_starts.checked();
+        if self.encoder_starts.codec_failed(&gpu) {
+            tracing::info!("no encoder rehearsal: the graphics driver crashed in an encoder");
+            return;
+        }
+        // The card the encoder runs on, not the one Windows lists first.
+        let key = format!("{} {} {}", env!("CARGO_PKG_VERSION"), gpu.card, gpu.driver);
         let path = self.directory.join("encoder-rehearsal.txt");
-        match self.rehearsal_note.begin(&path, &key) {
+        let ran = self.rehearsal_note.run(
+            &path,
+            &key,
+            || self.rehearse_streams(config, flags, &gpu, &stop),
+            || self.check_stream_focus(config, flags, &gpu, &stop),
+        );
+        match ran {
             Ok(true) => {}
-            Ok(false) => {
-                tracing::warn!(
-                    %key,
-                    "encoder rehearsals did not end well with this graphics driver; they stay off until the driver or Rubylight is updated"
-                );
-                return;
-            }
+            Ok(false) => tracing::warn!(
+                %key,
+                "encoder rehearsals did not end well with this graphics driver; they stay off until the driver or Rubylight is updated"
+            ),
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "no encoder rehearsal: its note could not be written");
-                return;
             }
         }
+    }
+
+    fn rehearse_streams(
+        &self,
+        config: &Config,
+        flags: u32,
+        gpu: &butterpollo_media_policy::encoder_start::Gpu,
+        stop: &dyn Fn() -> bool,
+    ) -> butterpollo_media_policy::rehearsal::Ended {
+        use butterpollo_media_policy::rehearsal::{self, Ended};
+        use butterpollo_win_graphics::device_loss::DeviceLost;
         // Until one ended, it proved nothing.
         let mut last = Ended::Stopped;
         for (codec, hdr) in rehearsal::streams(flags) {
@@ -365,19 +419,14 @@ impl Host {
                 tracing::debug!("the encoder rehearsal leaves the GPU to a stream");
                 break;
             }
-            let stream = butterpollo_media_policy::rtsp::Negotiated {
-                width: 1920,
-                height: 1080,
-                fps: 60,
-                bitrate_kbps: 20_000,
-                codec,
-                hdr,
-                ..Default::default()
-            };
+            let stream = rehearsed_stream(codec, hdr);
             let began = Instant::now();
+            // A crash here is one for every stream with this codec.
+            let start = self.encoder_starts.begin(gpu, codec, false);
             let rehearsed = butterpollo_win_graphics::capture::ComGuard::new().and_then(|_com| {
-                butterpollo_win_graphics::encoder::Encoder::rehearse(&stream, config, &stop)
+                butterpollo_win_graphics::encoder::Encoder::rehearse(&stream, config, stop)
             });
+            drop(start);
             let ended = match &rehearsed {
                 Ok(Some(done)) if done.picture.is_some() => Ended::Encoded,
                 Ok(Some(_)) => Ended::NoPicture,
@@ -407,7 +456,7 @@ impl Host {
                     ?ended,
                     codec,
                     hdr,
-                    %key,
+                    ?gpu,
                     "the graphics driver failed in the encoder rehearsal; it is not tried again with this driver"
                 );
             }
@@ -415,7 +464,64 @@ impl Host {
                 break;
             }
         }
-        self.rehearsal_note.end(last);
+        last
+    }
+
+    /// Where focus is on in the settings, NVENC's maps once more the way streams use them
+    /// ([`butterpollo_win_graphics::encoder::Encoder::check_stream_focus`]): if the driver
+    /// crashes with them, it does so here, before anybody streams. The result is only logged:
+    /// the streams' own conditions differ, and a driver that refuses the map says so there.
+    fn check_stream_focus(
+        &self,
+        config: &Config,
+        flags: u32,
+        gpu: &butterpollo_media_policy::encoder_start::Gpu,
+        stop: &dyn Fn() -> bool,
+    ) -> butterpollo_media_policy::rehearsal::Ended {
+        use butterpollo_media_policy::{encoder_focus::Support, rehearsal::Ended};
+        use butterpollo_win_graphics::device_loss::DeviceLost;
+        if *self.probed_encoder.lock().unwrap() != "nvenc"
+            || self.config.read().unwrap().get("encoder_focus", "off") == "off"
+        {
+            return Ended::Encoded;
+        }
+        for (codec, hdr) in butterpollo_media_policy::rehearsal::streams(flags) {
+            if stop() {
+                break;
+            }
+            if !matches!(self.focus_support(codec, hdr), Support::Verified { .. }) {
+                continue;
+            }
+            let start = self.encoder_starts.begin(gpu, codec, true);
+            let checked = butterpollo_win_graphics::capture::ComGuard::new().and_then(|_com| {
+                butterpollo_win_graphics::encoder::Encoder::check_stream_focus(
+                    &rehearsed_stream(codec, hdr),
+                    config,
+                    stop,
+                )
+            });
+            drop(start);
+            match checked {
+                Ok(Some(support)) => tracing::info!(
+                    codec,
+                    hdr,
+                    support = %support.summary(),
+                    "encoder focus check on the streams' D3D12 session"
+                ),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(error = %format!("{error:#}"), codec, hdr, "encoder focus check on the streams' D3D12 session failed");
+                    if DeviceLost::from_error(&error).is_some() {
+                        tracing::warn!(
+                            ?gpu,
+                            "the GPU was lost in it, so this driver gets no more encoder rehearsals"
+                        );
+                        return Ended::DeviceLost;
+                    }
+                }
+            }
+        }
+        Ended::Encoded
     }
 
     /// The encoder focus check's verdict for a codec and bit depth.
@@ -510,6 +616,7 @@ impl Host {
         // for it.
         use butterpollo_media_policy::codec_support::{Codec, Outcome};
         let mut shared = butterpollo_win_graphics::encoder::SharedDevice::default();
+        let mut checked = None;
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
@@ -520,6 +627,10 @@ impl Host {
             if probed.yuv444 {
                 // A 4:2:0 gap is explained already.
                 if flags & probed.chroma_420().bit() == 0 {
+                    let left_out = |gpu| self.encoder_starts.left_out(gpu, codec, false);
+                    if checked.as_ref().is_some_and(left_out) {
+                        outcomes.push((probed, Outcome::LeftOut));
+                    }
                     continue;
                 }
                 let refusal = native_444_refusal(selected_backend.unwrap_or_default(), codec);
@@ -534,6 +645,23 @@ impl Host {
             if busy() {
                 return Ok(None);
             }
+            let gpu = match shared.next_gpu(config.get("output_name", ""), config) {
+                Ok(gpu) => gpu,
+                Err(error) => {
+                    first_error.get_or_insert_with(|| format!("{error:#}"));
+                    tracing::debug!(%error, codec, hdr, "encoder capability probe found no GPU");
+                    outcomes.push((probed, failed_outcome(&error)));
+                    continue;
+                }
+            };
+            if checked.as_ref() != Some(&gpu) {
+                self.encoder_starts.checks(&gpu, &self.warnings);
+                checked = Some(gpu.clone());
+            }
+            if self.encoder_starts.left_out(&gpu, codec, false) {
+                outcomes.push((probed, Outcome::LeftOut));
+                continue;
+            }
             let negotiated = butterpollo_media_policy::rtsp::Negotiated {
                 width: 640,
                 height: 480,
@@ -544,6 +672,7 @@ impl Host {
                 yuv444: probed.yuv444,
                 ..Default::default()
             };
+            let start = self.encoder_starts.begin(&gpu, codec, false);
             match butterpollo_win_graphics::encoder::Encoder::new_checking(
                 &negotiated,
                 config.get("output_name", ""),
@@ -570,8 +699,9 @@ impl Host {
                                 flags |= bit;
                                 outcome =
                                     butterpollo_media_policy::codec_support::Outcome::Available;
+                                // Another try keeps what the last pass found until it ends.
                                 self.codecs
-                                    .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
+                                    .fetch_or(flags, std::sync::atomic::Ordering::AcqRel);
                                 if encoder.supports_invalidation() {
                                     flags |= 0x40000000;
                                 }
@@ -588,6 +718,7 @@ impl Host {
                             _ => std::thread::sleep(Duration::from_millis(5)),
                         }
                     }
+                    drop(start);
                     // The focus check is a 4:2:0 verdict per codec and depth.
                     if outcome == butterpollo_media_policy::codec_support::Outcome::Available
                         && !probed.yuv444
@@ -595,7 +726,12 @@ impl Host {
                         && let Some(index) =
                             butterpollo_media_policy::encoder_focus::support_index(codec, hdr)
                     {
-                        focus[index] = focus_verdict(encoder.probe_focus());
+                        focus[index] = if self.encoder_starts.left_out(&gpu, codec, true) {
+                            focus_left_out()
+                        } else {
+                            let _start = self.encoder_starts.begin(&gpu, codec, true);
+                            focus_verdict(encoder.probe_focus())
+                        };
                     }
                     outcomes.push((probed, outcome));
                 }

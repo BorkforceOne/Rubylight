@@ -22,7 +22,7 @@ fn sweep_unplugs_guest_pads_outside_state_lock() {
             panic!("expected immediate grant");
         };
         assert!(state.joined(id, "ended-guest-launch"));
-        locked(&guests.pads).insert(id, "guest-pad-key".into());
+        locked(&guests.pads).insert(id, ["guest-pad-key".to_owned()].into());
     }
 
     // Stream is no longer in `h.sessions`, so `sweep` marks it left and unplugs its pad key.
@@ -74,11 +74,11 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
     assert_eq!(guests.take_release(&owner2), Some(ReleaseKind::Mouse));
     // Simulate a second concurrent KBM handoff bumping generation past `gen_before`.
     guests.release_later(Source::Owner, ReleaseKind::Mouse);
-    let live_guests: BTreeSet<u32> = [1].into_iter().collect();
+    let guest_streams: BTreeSet<String> = ["guest-launch".to_owned()].into();
     let live_owners: BTreeSet<String> = [owner1.launch.id.clone(), owner2.launch.id.clone()]
         .into_iter()
         .collect();
-    guests.reconcile_releases(&live_guests, &live_owners, true, gen_before);
+    guests.reconcile_releases(&guest_streams, &live_owners, true, gen_before);
     assert!(guests.releasing.load(Ordering::Acquire));
     assert!(locked(&guests.owner_release).pending);
     assert_eq!(guests.take_release(&owner1), Some(ReleaseKind::Mouse));
@@ -86,7 +86,7 @@ fn owner_release_restores_atomic_fast_path_prunes_seen_and_preserves_concurrent_
 
     // Once reconciled at the latest generation with all live owners accounted for, fast path returns.
     let gen_latest = locked(&guests.owner_release).generation;
-    guests.reconcile_releases(&live_guests, &live_owners, true, gen_latest);
+    guests.reconcile_releases(&guest_streams, &live_owners, true, gen_latest);
     assert!(!guests.releasing.load(Ordering::Acquire));
     assert!(locked(&guests.owner_release).seen.is_empty());
 }
@@ -345,6 +345,166 @@ fn gate_does_not_let_third_device_bypass_via_continue_here_claim() {
         matches!(gate_c, Ok(Gate::Guest { .. })),
         "third device must be gated as a guest during another device's Continue Here claim, got {gate_c:?}"
     );
+}
+
+/// A game with guests let in, whose player then turns guests off. Returns what a join of the
+/// device named "phone" becomes.
+fn joins_after_guests_went_off(
+    before: impl Fn(&crate::state::test_support::Fixture, u32),
+) -> [Result<Gate, Refusal>; 2] {
+    let f = crate::state::test_support::Fixture::new();
+    let set = |key: &str, value: &str| {
+        let mut config = f.host.config.write().unwrap();
+        config.values.insert(key.into(), value.into());
+    };
+    set(policy::JOIN_SETTING, "allow");
+    set(policy::PERMISSION_SETTING, "view");
+    let app = serde_json::from_value(serde_json::json!({"name": "Desktop"})).unwrap();
+    let mut running = crate::process::launch(&f.host, &app, &Default::default()).unwrap();
+    running.owner = "owner".into();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let mut phone = f.client(u32::MAX);
+    phone.uuid = "phone".into();
+    let guests = &f.host.device_guests;
+    let gate = || {
+        let gate = guests.gate(
+            &f.host,
+            &Join {
+                client: &phone,
+                joins_game: true,
+                plain: true,
+            },
+        );
+        let guest = gate != Ok(Gate::NotGuest);
+        assert_eq!(guests.requires_guest_gate(&f.host, &phone), guest);
+        gate
+    };
+    let Ok(Gate::Guest { id, .. }) = gate() else {
+        panic!("expected the phone to be let in");
+    };
+    before(&f, id);
+    set(policy::JOIN_SETTING, "off");
+    set(policy::PERMISSION_SETTING, "controller-keyboard-mouse");
+    let same_game = gate();
+    // Another game knows nothing of the phone.
+    let mut other = f.host.current_app.lock().unwrap();
+    other.as_mut().unwrap().generation = "another-game".into();
+    drop(other);
+    [same_game, gate()]
+}
+
+#[test]
+fn a_block_lasts_until_the_game_ends() {
+    let block = |f: &crate::state::test_support::Fixture, id| {
+        f.host.device_guests.revoke(&f.host, id).unwrap();
+    };
+    assert_eq!(
+        joins_after_guests_went_off(block),
+        [Err(Refusal::Revoked), Ok(Gate::NotGuest)]
+    );
+}
+
+#[test]
+fn a_guest_keeps_its_place_and_permission_until_the_game_ends() {
+    let [same_game, other_game] = joins_after_guests_went_off(|_, _| {});
+    assert!(
+        matches!(
+            same_game,
+            Ok(Gate::Guest {
+                permission: Permission::View,
+                ..
+            })
+        ),
+        "{same_game:?}"
+    );
+    assert_eq!(other_game, Ok(Gate::NotGuest));
+}
+
+#[test]
+fn a_guest_removed_without_a_block_is_no_guest_any_more() {
+    let kick = |f: &crate::state::test_support::Fixture, id| {
+        f.host.device_guests.kick(&f.host, id).unwrap();
+    };
+    assert_eq!(
+        joins_after_guests_went_off(kick),
+        [Ok(Gate::NotGuest), Ok(Gate::NotGuest)]
+    );
+}
+
+/// What Continue here answers a device named "phone" that was let in as a guest, after `before`,
+/// and whose game and stream it is then.
+fn continue_here_of_a_guest(
+    before: impl Fn(&crate::state::test_support::Fixture, u32),
+) -> (Result<(), crate::continue_here::Refused>, String, bool) {
+    let f = crate::state::test_support::Fixture::new();
+    let mut config = f.host.config.write().unwrap();
+    config
+        .values
+        .insert(policy::JOIN_SETTING.into(), "allow".into());
+    drop(config);
+    let app = serde_json::from_value(serde_json::json!({"name": "Desktop"})).unwrap();
+    let mut running = crate::process::launch(&f.host, &app, &Default::default()).unwrap();
+    let mut owner = f.client(u32::MAX);
+    owner.uuid = "owner".into();
+    running.owner = owner.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let stream = f.session(owner, Role::Stream);
+    let mut phone = f.client(u32::MAX);
+    phone.uuid = "phone".into();
+    let join = Join {
+        client: &phone,
+        joins_game: true,
+        plain: true,
+    };
+    let Ok(Gate::Guest { id, .. }) = f.host.device_guests.gate(&f.host, &join) else {
+        panic!("expected the phone to be let in");
+    };
+    before(&f, id);
+    // Its second screen is the same device.
+    phone.uuid = "phone#screen2".into();
+    let second = f.host.continue_here(&phone);
+    phone.uuid = "phone".into();
+    let first = match &second {
+        Err(_) => f.host.continue_here(&phone),
+        Ok(()) => Ok(()),
+    };
+    assert_eq!(first, second);
+    let owner = running_game(&f.host).unwrap().1;
+    assert_eq!(f.host.claim_live(), first.is_ok());
+    (first, owner, stream.stopping())
+}
+
+#[test]
+fn a_blocked_device_does_not_continue_the_game_it_is_blocked_in() {
+    let refused = continue_here_of_a_guest(|f, id| {
+        f.host.device_guests.revoke(&f.host, id).unwrap();
+    });
+    assert_eq!(
+        refused,
+        (
+            Err(crate::continue_here::Refused::Blocked),
+            "owner".into(),
+            false
+        )
+    );
+}
+
+#[test]
+fn a_guest_that_is_not_blocked_continues_the_game() {
+    assert_eq!(
+        continue_here_of_a_guest(|_, _| {}),
+        (Ok(()), "phone".into(), true)
+    );
+}
+
+#[test]
+fn a_block_from_the_last_game_does_not_stop_continue_here() {
+    let next_game = continue_here_of_a_guest(|f, id| {
+        f.host.device_guests.revoke(&f.host, id).unwrap();
+        let mut game = f.host.current_app.lock().unwrap();
+        game.as_mut().unwrap().generation = "another-game".into();
+    });
+    assert_eq!(next_game, (Ok(()), "phone".into(), true));
 }
 
 #[test]

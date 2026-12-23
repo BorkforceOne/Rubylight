@@ -37,7 +37,8 @@ pub enum Step {
     StartService,
     /// Stop the service whose host does not answer, then start it again.
     RestartService,
-    /// Set the drivers up again ([`install::repair_drivers_in`]).
+    /// Set the drivers up again ([`install::repair_drivers_in`]). The USB driver isn't installed
+    /// again, only limited.
     Drivers,
     /// The firewall rule and the Start menu shortcut
     /// ([`install::refresh_entries`]).
@@ -149,7 +150,7 @@ fn repair(progress: &Progress) -> Result<Outcome> {
     let program = system::service_program(service);
     let (install, reinstall_service) = match program.as_deref() {
         Some(program) if detect::our_service(program) => (
-            system::win32_path(program.parent().context("the service has no folder")?)?,
+            install::install_path(program.parent().context("the service has no folder")?)?,
             false,
         ),
         Some(program) => anyhow::bail!(
@@ -169,7 +170,7 @@ fn repair(progress: &Progress) -> Result<Outcome> {
                         && folder.join("butterpollo-service.exe").is_file()
                 })
                 .context("Rubylight is not installed here; run the Rubylight installer")?;
-            (system::win32_path(&folder)?, true)
+            (install::install_path(&folder)?, true)
         }
     };
     let profile = install::profile();

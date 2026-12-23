@@ -525,7 +525,8 @@ impl Tuning {
             rate_control,
             frame_budget_guard: true,
             slice_blocks: crate::encoder_policy::slice_delivery(stream),
-            qp_map: false,
+            qp_map: crate::encoder_focus::Requested::parse(config.get("encoder_focus", "off"))
+                .is_ok_and(|requested| requested != crate::encoder_focus::Requested::Off),
             block_stats: config.boolean("encoder_focus_verify", false),
             lowest_latency,
         })

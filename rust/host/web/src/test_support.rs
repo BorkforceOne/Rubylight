@@ -8,7 +8,8 @@ use butterpollo_stream::state::test_support::Fixture;
 use serde_json::Value;
 use tower::ServiceExt;
 
-/// Send a JSON HTTP request as the `parity` administrator to [`crate::web::router`].
+/// Send a JSON HTTP request as the `parity` administrator to [`crate::web::router`]. A null `data`
+/// sends no body, as the console does with a GET.
 pub async fn request(f: &Fixture, method: &str, path: &str, data: Value) -> Response {
     request_with(f, method, path, data, &[]).await
 }
@@ -69,7 +70,11 @@ pub async fn request_with(
         .layer(Extension(f.connection(true)))
         .oneshot(
             builder
-                .body(Body::from(serde_json::to_vec(&data).unwrap()))
+                .body(if data.is_null() {
+                    Body::empty()
+                } else {
+                    Body::from(serde_json::to_vec(&data).unwrap())
+                })
                 .unwrap(),
         )
         .await

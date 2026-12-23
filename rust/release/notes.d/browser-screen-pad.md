@@ -1,1 +1,0 @@
-- **Play on a phone or tablet without a controller.** The play page and guest links have **On-screen controls**: sticks, D-pad, buttons, bumpers and triggers over the picture, which the PC sees as an Xbox controller.

@@ -27,7 +27,7 @@
   <sub>Rubylight on the PC, Nightjar on the phone. The pictures on this page show a demo library and simulated readings.</sub>
 </p>
 
-- **Your games on every screen in the house.** Phones, tablets, handhelds, TVs, other computers, or a browser. Up to 4K at 120 fps with HDR, as far as your graphics card, network and screen allow.
+- **Your games on every screen in the house.** Phones, tablets, handhelds, TVs, other computers, or a browser. Up to 8K, or 4K at 120 fps with HDR, as far as your graphics card, network and screen allow.
 - **A picture that fits the device.** On Windows 11, each device can get a virtual display of its own, in its own shape and refresh rate. Your monitors come back afterwards.
 - **One PC, two people.** One plays at the desk while the other works in their own Windows desktop from a laptop, tablet or browser.
 - **Free, without an account.** Rubylight has no cloud service. [What it sends over the network](docs/privacy.md)
@@ -54,10 +54,10 @@
 <details>
 <summary>Installer and portable package names</summary>
 
-Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.0.2) page becomes available on publication.
+Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.1.0) page becomes available on publication.
 
-- `rubylight-setup-8.0.2.exe` installs the Windows service and virtual display / gamepad drivers.
-- `rubylight-8.0.2-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
+- `rubylight-setup-8.1.0.exe` installs the Windows service and virtual display / gamepad drivers.
+- `rubylight-8.1.0-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
 
 </details>
 
@@ -220,7 +220,7 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-The ordinary **Desktop** entry shares your current Windows session instead. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default, because it hasn't been checked with a physical key yet.
+The ordinary **Desktop** entry shares your current Windows session instead. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
 
 [Workstation Mode guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
 

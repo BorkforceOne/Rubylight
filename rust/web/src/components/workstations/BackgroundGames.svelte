@@ -1,11 +1,14 @@
 <script lang="ts">
+  import type { BackgroundStart } from '../../lib/background-start';
   import { settingLink } from '../../lib/quick-switch';
   import type { IsolatedGame, WorkstationStatus } from '../../lib/workstations';
   import Button from '../Button.svelte';
   import WorkSection from './WorkSection.svelte';
 
-  let { mode, isolated = false, game, busy = false, disabled = false, onstop }: {
+  let { mode, start, isolated = false, game, busy = false, disabled = false, onstop }: {
     mode: WorkstationStatus['background_mode'];
+    /** Whether a game can start in the background now, and why not. */
+    start?: BackgroundStart;
     /** The host can keep a game's picture, sound and controller to its own Windows session. */
     isolated?: boolean;
     game?: IsolatedGame;
@@ -52,9 +55,11 @@
         {#if mode === 'workstation' && isolated}
           A device can play a game in a Windows session of its own while you use this PC. Workstation Mode and a
           background game can’t run at the same time.
+        {:else if start?.reason}
+          {start.reason}
         {:else if mode === 'workstation'}
-          Games stay closed in this mode until Games in the background is on in the Workstation setup and its checks
-          pass. For supported games, you can also choose Co-op helper and save.
+          Games can’t play in the background in this mode: Rubylight can’t confirm separate game audio and controllers.
+          For supported games, choose Co-op helper and save.
         {:else if mode === 'coop_helper'}
           You selected Co-op helper for supported background games on this PC.
         {:else}

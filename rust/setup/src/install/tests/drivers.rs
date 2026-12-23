@@ -400,8 +400,8 @@ fn the_unattended_repair_needs_a_positive_idle_answer() {
     assert!(!by_hand(idle(["0", "0", "0"]), true));
     assert!(!by_hand(idle(["", "", ""]), true));
     assert!(!by_hand(idle(["0", "0", ""]), true));
-    // Install/update safety (`check_idle`) still treats blank Rust host counts as busy.
-    assert!(check_idle(idle(["", "", ""]).as_deref().unwrap()).is_err());
+    // Install/update safety (`reports_idle`) still treats blank Rust host counts as busy.
+    assert!(!reports_idle(idle(["", "", ""]).as_deref().unwrap()));
 }
 
 #[test]
@@ -486,6 +486,29 @@ fn only_a_drivers_own_notes_fail_the_repair() {
     assert_eq!(step_notes(&notes, 2, 1), &notes[2..]);
     assert!(step_notes(&[], 0, 0).is_empty());
     assert!(step_notes(&notes, 5, 2).is_empty());
+}
+#[test]
+fn a_repair_limits_the_usb_driver_also_after_a_driver_that_failed() {
+    let run = |run, repaired| {
+        let limited = std::cell::Cell::new(false);
+        let result = limit_after(run, repaired, || {
+            limited.set(true);
+            true
+        });
+        let result = result.map(|repair| repair.restart);
+        (result.map_err(|error| error.to_string()), limited.get())
+    };
+    let done = || Ok(DriverRepair::default());
+    assert_eq!(run(RepairRun::Repair, done()), (Ok(true), true));
+    // It says that Windows must restart then, too, once.
+    let said = "pnputil failed\nWindows must restart to finish.";
+    for failed in ["pnputil failed", said] {
+        let failed = Err(anyhow::anyhow!(failed));
+        assert_eq!(run(RepairRun::Repair, failed), (Err(said.into()), true));
+    }
+    for other in [RepairRun::Service, RepairRun::ByHand] {
+        assert_eq!(run(other, done()), (Ok(false), false));
+    }
 }
 #[test]
 fn a_person_is_told_which_drivers_were_set_up_again() {
@@ -573,7 +596,7 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let gamepad_link = install.join("drivers").join("rubylight-gamepad");
     make_junction(&gamepad_link, &outside)?;
     let error = verify_drivers_tree(&install).unwrap_err();
-    assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+    assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
     std::fs::remove_dir(&gamepad_link)?;
     verify_drivers_tree(&install)?;
 
@@ -582,14 +605,14 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let drivers_link = install.join("drivers");
     make_junction(&drivers_link, &outside)?;
     let error = verify_drivers_tree(&install).unwrap_err();
-    assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+    assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
     std::fs::remove_dir(&drivers_link)?;
 
     // A junction as install itself is refused.
     let install_link = root.path().join("InstallLink");
     make_junction(&install_link, &outside)?;
     let error = verify_drivers_tree(&install_link).unwrap_err();
-    assert!(format!("{error:#}").contains("reparse point"), "{error:#}");
+    assert!(format!("{error:#}").contains(" is a link to "), "{error:#}");
     std::fs::remove_dir(&install_link)?;
 
     // Verify repair_drivers_in runs prepare_install and verify_drivers_tree before scripts.
@@ -598,6 +621,9 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let prepare_install = repair_fn.find("super::prepare_install(install)").unwrap();
     let verify_tree = repair_fn.find("verify_drivers_tree(install)").unwrap();
     let display_call = repair_fn.find("display_step_outcome(install").unwrap();
+    // The stream check, too, and it comes before the USB driver's device may restart.
+    assert!(repair_fn.find("ensure_idle_positive(").unwrap() < display_call);
+    assert!(display_call < repair_fn.find("limit_usb_driver)").unwrap());
     assert!(prepare_install < display_call);
     assert!(verify_tree < display_call);
     Ok(())

@@ -6,6 +6,7 @@ use std::{
 };
 use windows::{
     Win32::{
+        Foundation::RECT,
         System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayUnaccessData},
         UI::Accessibility::{
             IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern,
@@ -57,15 +58,34 @@ pub(super) unsafe fn describe(element: &IUIAutomationElement) -> FocusedElement 
 /// UI Automation, or `None` when unavailable or zero-area.
 pub(super) unsafe fn bounding_rect(element: &IUIAutomationElement) -> Option<[i32; 4]> {
     // SAFETY: the caller holds `element` on its COM thread, built with the watcher's cache.
+    unsafe { area(element.CachedBoundingRectangle().ok()?) }
+}
+
+/// [`bounding_rect`] as it is now, asked of the program the field is in.
+pub(super) unsafe fn bounding_rect_now(element: &IUIAutomationElement) -> Option<[i32; 4]> {
+    // SAFETY: the caller holds `element` on its COM thread.
+    unsafe { area(element.CurrentBoundingRectangle().ok()?) }
+}
+
+/// Whether `element` is a text box of Windows' own controls that is not on the screen now. Only
+/// theirs: a web page may type into a hidden box of its own where the user tapped its text.
+pub(super) fn off_screen(element: &IUIAutomationElement) -> bool {
+    // SAFETY: calls on a live element of this COM thread, built with the watcher's cache.
     unsafe {
-        let rect = element.CachedBoundingRectangle().ok()?;
-        (rect.right > rect.left && rect.bottom > rect.top).then_some([
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom,
-        ])
+        element
+            .CachedClassName()
+            .is_ok_and(|class| class == "RichEditBox" || class == "TextBox")
+            && element.CurrentIsOffscreen().is_ok_and(|off| off.as_bool())
     }
+}
+
+fn area(rect: RECT) -> Option<[i32; 4]> {
+    (rect.right > rect.left && rect.bottom > rect.top).then_some([
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+    ])
 }
 
 /// The UI Automation runtime id of `element`, cached with the focused element and read only

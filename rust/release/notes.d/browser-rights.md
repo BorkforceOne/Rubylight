@@ -1,1 +1,0 @@
-- **The play page says what a device may do.** On a device that may only watch, it shows that games cannot be started and where to change that. The stream menu leaves out controls the PC does not take from this device. A change under Devices shows within a few seconds.

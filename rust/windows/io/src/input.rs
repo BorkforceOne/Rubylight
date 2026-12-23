@@ -24,6 +24,7 @@ use windows::{
     core::{GUID, PCWSTR},
 };
 
+mod administrator;
 mod desktop;
 mod dispatch;
 mod display_rect;
@@ -43,6 +44,7 @@ mod virtual_hid;
 mod virtual_route;
 mod xinput_pad;
 
+pub use administrator::{administrator_needed, limit_gamepad};
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
     on_input_desktop, secure_desktop_shown,

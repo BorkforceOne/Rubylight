@@ -58,9 +58,8 @@ the PC and save. Then turn on **Stream in the background** for a device
 the device that started it can return to it.
 
 With **Workstation**, the [default mode](configuration.md#background-streaming),
-these games stay closed until you turn on **Games in the background** in the
-[Workstation setup](workstation-mode.md#faq). The device is told why, and
-Rubylight never switches modes by itself.
+these games stay closed, whether Workstation Mode is on or not. The device is
+told why, and Rubylight never switches modes by itself.
 
 The stream carries only the game's sound ([Game-only
 audio](configuration.md#game-only-audio)). The game plays on a virtual
@@ -291,7 +290,7 @@ it with the reason, saving nothing, when:
   it is a link (a junction or symbolic link; only inside Nucleus' game
   instance folders, `content\<game>\InstanceN`, which link to the game's
   files); or anyone but SYSTEM, Administrators and TrustedInstaller
-  owns or may change a file or folder in it, or any folder above it (**Folder
+  owns or may change that folder or anything in it (**Folder
   refused**). Nucleus Co-op runs elevated and the host writes into its folder
   as SYSTEM, so a folder you can change without elevation would hand both to
   any program you run. A folder unpacked under `C:\Program Files` passes; one

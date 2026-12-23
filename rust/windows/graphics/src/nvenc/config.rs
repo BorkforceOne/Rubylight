@@ -389,6 +389,7 @@ impl Session {
             split_effective = budget.split,
             asynchronous,
             d3d12 = self.d3d12.is_some(),
+            qp_map = self.qp_map,
             subframe_slices = self.subframe_slices,
             references = self.retained,
             rfi = self.invalidation,

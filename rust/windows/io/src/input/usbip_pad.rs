@@ -150,12 +150,22 @@ fn input_priority() -> Box<dyn std::any::Any> {
     let priority: Box<dyn std::any::Any> = Box::new(());
     priority
 }
+/// Whether a connection to a pad's USB/IP server is the driver's ([`UsbipDriver::connected`]).
+fn from_driver(peer: std::net::SocketAddr, server: std::net::SocketAddr) -> bool {
+    UsbipDriver::connected(peer, server).unwrap_or_else(|error| {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "who connected to a virtual controller could not be read"
+        );
+        false
+    })
+}
 impl<D: Device> UsbPad<D> {
     /// Serve a device on loopback and attach it with usbip-win2.
     pub(super) fn plug(exe: &Path, device: D, period: Duration) -> Result<Self> {
         // Its threads carry the pad's input and feedback: the input
         // thread's priority, so a game's load does not delay them.
-        let export = Export::listen_started(device, period, input_priority)
+        let export = Export::listen_started(device, period, input_priority, from_driver)
             .context("starting the USB/IP server")?;
         let tcp = export.port().to_string();
         let port = match attach(exe, &tcp, BUS_ID) {
@@ -332,6 +342,10 @@ impl UsbipDriver {
     pub fn stop(&self, tcp_port: u16, busid: &str) -> Result<()> {
         stop(&self.exe, &tcp_port.to_string(), busid).map(drop)
     }
+    /// What `usbip.exe` lists as the devices it attaches each time Windows starts.
+    pub(crate) fn saved(&self) -> Result<String> {
+        usbip(&self.exe, &["list", "--stashed"])
+    }
     /// Whether the connection from `peer` to the USB/IP server at `server` is the driver's.
     /// usbip-win2's vhci connects from the kernel (Winsock Kernel), so its connections belong
     /// to System; any process on the PC could reach a loopback port first.
@@ -341,7 +355,7 @@ impl UsbipDriver {
         else {
             bail!("the USB/IP server listens on IPv4 only, not {server} from {peer}");
         };
-        let owner = crate::net::tcp_owner(peer, server)?;
+        let owner = owner_of(|| crate::net::tcp_owner(peer, server))?;
         if owner.is_none() {
             tracing::warn!(%peer, "no TCP connection from this peer to the USB/IP server");
         }
@@ -349,9 +363,33 @@ impl UsbipDriver {
     }
 }
 
+/// What `look` finds, which is asked once more when it fails or doesn't list the connection: the
+/// table changes with every connection on the PC.
+fn owner_of(mut look: impl FnMut() -> Result<Option<u32>>) -> Result<Option<u32>> {
+    match look() {
+        Ok(Some(owner)) => Ok(Some(owner)),
+        _ => look(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_missing_from_the_table_is_looked_up_once_more() {
+        let look = |found: [Result<Option<u32>>; 2]| {
+            let mut found = found.into_iter();
+            let owner = owner_of(|| found.next().unwrap());
+            (owner.ok(), found.count())
+        };
+        let failed = || Err(anyhow::anyhow!("the TCP table keeps growing"));
+        assert_eq!(look([Ok(Some(4)), Ok(None)]), (Some(Some(4)), 1));
+        assert_eq!(look([Ok(None), Ok(Some(4))]), (Some(Some(4)), 0));
+        assert_eq!(look([failed(), Ok(Some(4))]), (Some(Some(4)), 0));
+        assert_eq!(look([Ok(None), Ok(None)]), (Some(None), 0));
+        assert_eq!(look([failed(), failed()]), (None, 0));
+    }
 
     #[test]
     fn a_process_reaching_the_usbip_port_is_not_the_driver() {

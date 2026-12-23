@@ -898,10 +898,7 @@ fn the_steamgriddb_key_is_saved_for_administrators_only_never_shown_and_the_mask
     )
     .unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), key);
-    assert!(
-        !in_conf(),
-        "never in sunshine.conf, which every local user reads"
-    );
+    assert!(!in_conf(), "never in sunshine.conf");
     assert!(
         !std::fs::read_to_string(&host.config_path)
             .unwrap()

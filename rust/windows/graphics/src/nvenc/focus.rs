@@ -3,6 +3,13 @@
 
 use super::*;
 
+/// A map's mode belongs to the session's first configuration, as in OBS. With
+/// the mode switched on by a reconfigure, one PC's driver crashed around the
+/// first pictures with a map (Rubylight #340): likely the cause, not proven
+/// (docs/nvenc.md, "Encoder focus").
+pub(super) const NO_MAP_SESSION: &str =
+    "encoder focus: this NVENC session was opened without the QP delta map";
+
 // Encoder focus (docs/encoder-focus-design.md) through NVENC's QP delta
 // map, with AMF's rules for which frames carry a map.
 impl Encoder {
@@ -22,8 +29,8 @@ impl Encoder {
                     Reason::D3d12ConversionUnavailable.message()
                 )
             })?;
+            anyhow::ensure!(self.session.qp_map, NO_MAP_SESSION);
             converter.enable_focus(encoder_focus::block(self.config.codec))?;
-            self.session.enable_qp_map()?;
         }
         if let Some(converter) = self.compute.as_deref_mut() {
             converter.set_focus(settings)?;
@@ -31,6 +38,11 @@ impl Encoder {
         self.focus.settings = settings;
         self.last_converted = None;
         Ok(())
+    }
+    /// Whether focus needs another encoder, made with `encoder_focus` on: this
+    /// one could carry a map, but its session was opened without the mode.
+    pub fn focus_needs_new_encoder(&self) -> bool {
+        self.compute.is_some() && self.config.chroma_packing == 0 && !self.session.qp_map
     }
     /// Read block QP statistics on one frame in `every` that carries a map,
     /// for [`encoder_focus::Stats::qp_delta`]. Needs `encoder_focus_verify`
@@ -189,7 +201,8 @@ impl Encoder {
     /// an error; a driver that ignores the map, or returns no statistics, is
     /// `Unsupported`.
     ///
-    /// Only for the startup check's encoder (`state.rs`): the session that
+    /// Only for an encoder no stream uses, the startup check's or
+    /// [`crate::encoder::Encoder::check_stream_focus`]'s: the session that
     /// opens again keeps the HDR metadata, but not what a stream sets on it
     /// (frame cap, scene-cut limit, joined slices, the delta map), so an
     /// encoder with any of those is refused.

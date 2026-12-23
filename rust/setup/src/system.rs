@@ -1,12 +1,17 @@
 //! Windows facilities setup needs: elevation, commands, services, registry,
 //! processes, firewall rules, shortcuts and folder permissions.
 mod desktop;
+mod links;
 mod pending_renames;
 mod registry;
 mod security;
 mod services;
+mod setup_lock;
 
 pub use desktop::other_account;
+pub use links::followed;
+#[cfg(test)]
+pub(crate) use links::junction;
 #[cfg(test)]
 pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
 pub use pending_renames::{prune_pending_renames, remove_file_later};
@@ -14,18 +19,23 @@ pub use registry::{
     Value, delete_empty_keys, delete_key, delete_value, registry_dword, registry_string,
     registry_string_view, subkeys, values, write_key,
 };
-pub(crate) use security::other_writer;
+pub(crate) use security::ScopedPrivileges;
 #[cfg(test)]
-pub(crate) use security::{INHERIT_OPERATIONS, trusted_folder};
+pub(crate) use security::{
+    INHERIT_OPERATIONS, WithoutPrivileges, inheriting, set_permissions, trusted_folder,
+};
 pub use security::{
-    Untrusted, create_restricted, inherit_contents, no_reparse_ancestors, no_reparse_points,
-    restrict, restrict_except, trusted_ancestors, trusted_parents, trusted_tree,
+    Untrusted, create_restricted, go_on, inherit_contents, inherit_contents_except,
+    no_reparse_ancestors, no_reparse_points, real_folder, restrict, restrict_except, trusted_tree,
+    unless_linked, unlinked,
 };
 pub use services::{
     delete_service, install_service, service_disabled, service_program, service_running,
     set_service_display_name, start_service, start_service_unless_disabled, stop_service,
     wait_stopped,
 };
+
+pub use setup_lock::{setup_lock_contended, try_setup_lock};
 
 use crate::log::line;
 use anyhow::{Context, Result, bail, ensure};
@@ -239,17 +249,16 @@ impl std::error::Error for StillRunning {}
 /// with no non-admin writer or reparse points), otherwise an ephemeral random
 /// restricted directory created directly under `%ProgramData%` (never under an
 /// unverified `ProgramData\Butterpollo`).
-/// Whether `install` is an existing, administrators-only directory whose
-/// ancestors are also trusted (fails closed on missing folders or ACL errors).
+/// Whether `install` is an existing, administrators-only directory that no
+/// link leads to (fails closed on missing folders or ACL errors).
 fn install_task_root_usable(install: &Path) -> bool {
-    trusted_parents(install).is_ok() && trusted_dir_only(install).is_ok()
+    no_reparse_ancestors(install).is_ok() && trusted_dir_only(install).is_ok()
 }
 /// Create a fresh, administrators-only ephemeral task folder under
-/// `fallback_root` after checking `fallback_root` and its ancestors
-/// non-recursively (sibling junctions in `%ProgramData%` must not fail it).
+/// `fallback_root`. Only links on the way to it matter (sibling junctions in
+/// `%ProgramData%` must not fail it).
 fn create_ephemeral_task_root(fallback_root: &Path) -> Result<PathBuf> {
-    let ephemeral = fallback_root.join(random_task_id()?);
-    trusted_parents(&ephemeral)?;
+    let ephemeral = followed(fallback_root)?.join(random_task_id()?);
     create_restricted(&ephemeral, false)?;
     Ok(ephemeral)
 }
@@ -363,16 +372,13 @@ pub fn run_as_system(
 /// Non-recursive trust check for an existing directory: must be a real
 /// directory (no reparse point), owned by SYSTEM/Administrators/TrustedInstaller,
 /// and writable by no other account.
-pub(crate) fn trusted_dir_only(folder: &Path) -> Result<()> {
-    use std::os::windows::fs::MetadataExt;
+fn trusted_dir_only(folder: &Path) -> Result<()> {
     let metadata = std::fs::symlink_metadata(folder)?;
-    if metadata.file_attributes() & 0x400 != 0 {
-        return Err(Untrusted(format!("{} is a reparse point", folder.display())).into());
-    }
+    security::real_folder(folder)?;
     ensure!(metadata.is_dir(), "{} is not a directory", folder.display());
-    security::trusted_owner(folder, false)?;
+    security::trusted_owner(folder)?;
     if let Some(writer) = security::other_writer(folder)? {
-        return Err(Untrusted(format!(
+        return Err(Untrusted::Account(format!(
             "{} may be changed by {writer}, not only Administrators, SYSTEM or TrustedInstaller",
             folder.display()
         ))
@@ -669,75 +675,6 @@ pub fn relaunch_elevated() -> Result<i32> {
     }
 }
 
-/// Whether `error` means another setup holds the setup-wide lock:
-/// `ERROR_SHARING_VIOLATION` (32) from the share-mode-0 lock file, or
-/// `ERROR_LOCK_VIOLATION` (33).
-pub fn setup_lock_contended(error: &std::io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(32 | 33))
-}
-/// Held for a whole setup run (install, update, move, uninstall, repairs).
-/// Backed by a named kernel mutex in `Global\` restricted to SYSTEM and
-/// Administrators so unprivileged users (who lack `SeCreateGlobalPrivilege`)
-/// cannot squat, symlink, or DoS the setup lock in `%ProgramData%`.
-pub struct SetupLock(windows::Win32::Foundation::HANDLE);
-
-impl Drop for SetupLock {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is owned by this guard and was acquired in `try_setup_lock`.
-        unsafe {
-            let _ = ReleaseMutex(self.0);
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-/// Take the one setup at a time for a whole run (install, update, move,
-/// uninstall, repairs). Held by `main` from dispatch to exit, so two setups
-/// never stage, switch or remove under each other; the service's unattended
-/// driver repair instead skips quietly when this is taken.
-pub fn try_setup_lock() -> std::io::Result<SetupLock> {
-    use windows::{
-        Win32::{
-            Foundation::{HLOCAL, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-            Security::{
-                Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
-                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-            },
-        },
-        core::w,
-    };
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: `descriptor` is freed via `LocalFree` after `CreateMutexW`, which copies the
-    // descriptor; `handle` is either transferred to `SetupLock` or closed before returning.
-    unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            w!("D:P(A;;GA;;;SY)(A;;GA;;;BA)"),
-            1,
-            &mut descriptor,
-            None,
-        )
-        .map_err(std::io::Error::from)?;
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: false.into(),
-        };
-        let created = CreateMutexW(Some(&attributes), false, w!("Global\\RubylightSetup"));
-        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        let handle = created.map_err(std::io::Error::from)?;
-        let waited = WaitForSingleObject(handle, 0);
-        if waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED {
-            return Ok(SetupLock(handle));
-        }
-        let err = if waited == WAIT_TIMEOUT {
-            std::io::Error::from_raw_os_error(32)
-        } else {
-            std::io::Error::last_os_error()
-        };
-        let _ = CloseHandle(handle);
-        Err(err)
-    }
-}
 /// The `ButterpolloSetup-<guid>` task names in `schtasks /Query /FO CSV`
 /// output (the first quoted field of each row, a root task path).
 pub(crate) fn setup_task_names(output: &str) -> Vec<String> {
@@ -1146,18 +1083,13 @@ pub fn program_files() -> PathBuf {
 }
 
 #[cfg(test)]
-use security::{
-    administrator_account, not_found, parent_mutator, system_drive_root, trusted_owner, vanished,
-};
+use security::{not_found, other_writer, trusted_owner, vanished};
 #[cfg(test)]
 use services::{StartupPlan, open_service, service_start_type, startup_plan};
 #[cfg(test)]
-use windows::Win32::{
-    Security::PSID,
-    System::Services::{
-        ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
-        SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_START_TYPE,
-    },
+use windows::Win32::System::Services::{
+    ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
+    SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_START_TYPE,
 };
 
 #[cfg(test)]

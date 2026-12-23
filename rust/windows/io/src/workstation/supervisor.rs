@@ -255,6 +255,10 @@ impl ApprovedApplication {
             video: AppVideo::project(negotiated, config)?,
         })
     }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
 }
 
 /// The installed host's private desktop provider. No process runs until connect, and

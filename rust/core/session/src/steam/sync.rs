@@ -281,9 +281,9 @@ pub fn launch_command(appid: u32) -> String {
 pub fn launch_command_for(game: &Game) -> String {
     format!("cmd /c start \"\" {}", launch_uri(game))
 }
-/// The link that asks Steam to download an app without starting it: its install link. What Steam
-/// does with it for an installed app is not written down anywhere, so nobody may be told that the
-/// update runs before the app's manifest says so ([`updates`](super::updates)).
+/// The link that asks Steam to download an app without starting it: its install link. For an
+/// installed app with an update put off, Steam (23 December 2026, in the tray) logged the link and
+/// did nothing in two minutes, so no device is offered this ([`updates`](super::updates)).
 pub fn update_uri(appid: u32) -> String {
     format!("steam://install/{appid}")
 }

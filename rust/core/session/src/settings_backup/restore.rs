@@ -403,19 +403,6 @@ impl Drop for TxWriter {
     }
 }
 
-fn publish_temp(tmp: &Path, dst: &Path) -> Result<()> {
-    #[cfg(windows)]
-    crate::update_files::publish(tmp, dst)?;
-    #[cfg(not(windows))]
-    {
-        std::fs::rename(tmp, dst)?;
-        if let Some(parent) = dst.parent() {
-            std::fs::File::open(parent)?.sync_all()?;
-        }
-    }
-    Ok(())
-}
-
 fn copy_file_atomic(src: &Path, dst: &Path) -> Result<()> {
     let parent = dst.parent().context("path has no parent")?;
     std::fs::create_dir_all(parent)?;
@@ -426,14 +413,11 @@ fn copy_file_atomic(src: &Path, dst: &Path) -> Result<()> {
     ));
     let res = (|| -> Result<()> {
         let mut input = std::fs::File::open(src)?;
-        let mut output = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&tmp)?;
+        let mut output = crate::state::create_for(&tmp, dst)?;
         std::io::copy(&mut input, &mut output)?;
         output.sync_all()?;
         drop(output);
-        publish_temp(&tmp, dst)?;
+        crate::state::publish(&tmp, dst)?;
         Ok(())
     })();
     if res.is_err() {
@@ -511,10 +495,7 @@ impl TxWriter {
             uuid::Uuid::new_v4()
         ));
         let res = (|| -> Result<()> {
-            let mut output = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&tmp)?;
+            let mut output = crate::state::create_for(&tmp, path)?;
             let mut hasher = Sha256::new();
             let mut size = 0u64;
             let mut buf = [0u8; 64 * 1024];
@@ -536,7 +517,7 @@ impl TxWriter {
             }
             output.sync_all()?;
             drop(output);
-            publish_temp(&tmp, path)?;
+            crate::state::publish(&tmp, path)?;
             Ok(())
         })();
         if res.is_err() {

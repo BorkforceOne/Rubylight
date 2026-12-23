@@ -500,20 +500,38 @@ async fn run_logged(
         &h.directory,
         butterpollo_win_io::service::restore_nucleus_layers,
     );
-    // The service's keys and backups: SYSTEM and Administrators only, also after a
-    // profile was copied in or restored from a backup.
-    for folder in ["credentials", butterpollo_session::settings_backup::BACKUPS] {
-        let path = h.directory.join(folder);
-        if butterpollo_win_io::process::is_system()
-            && path.is_dir()
-            && let Err(error) = butterpollo_win_io::process::restrict_to_administrators(&path)
-        {
-            tracing::warn!(%error, folder, "the folder permissions could not be repaired");
+    let installed = butterpollo_win_io::service::is_installed_host(&h.directory);
+    // The service's settings, keys, backups, state and crash dumps: SYSTEM and Administrators only,
+    // also after a profile was copied in or restored from a backup.
+    if butterpollo_win_io::process::is_system() {
+        let files =
+            butterpollo_session::state::ProfileFiles::new(&h.config.read().unwrap(), &h.directory);
+        let private =
+            butterpollo_session::private_files::Private::of(&h.directory, files.private());
+        let mut paths = private.folders;
+        if installed {
+            // `Host::load` told the saves about them.
+            paths.extend(files.private());
+            paths.extend(private.files);
+            paths.extend(private.previous);
+        } else {
+            // A test host's dumps are for whoever runs it.
+            paths.retain(|path| !path.ends_with("crashes"));
+        }
+        paths.sort();
+        paths.dedup();
+        for path in paths.into_iter().filter(|path| path.exists()) {
+            if let Err(error) = butterpollo_win_io::process::restrict_to_administrators(&path) {
+                tracing::warn!(%error, path = %path.display(), "the permissions could not be repaired");
+            }
         }
     }
-    // A SteamGridDB key typed into sunshine.conf, which every local user reads, moves there too.
+    // A SteamGridDB key typed into sunshine.conf moves to the credentials folder.
     steamgriddb::migrate_key(&h);
     let ports = h.config.read().unwrap().ports()?;
+    if installed && let Err(error) = butterpollo_session::port_file::write(&h.directory, &ports) {
+        tracing::warn!(error = %format!("{error:#}"), "the port could not be saved for Start Rubylight");
+    }
     if let Err(error) = butterpollo_win_graphics::vulkan::reconcile(
         h.config.read().unwrap().boolean("vulkan_hdr_layer", true),
     ) {
@@ -680,6 +698,23 @@ async fn run_logged(
             );
         });
     }
+    // Who may use the drivers. Nothing here is for a person to act on: a stream that misses a
+    // device says so itself.
+    {
+        let h = h.clone();
+        std::thread::spawn(move || {
+            if butterpollo_win_io::input::administrator_needed() {
+                tracing::info!(
+                    "started without administrator rights: no virtual controllers, virtual mouse and keyboard or USB devices"
+                );
+            }
+            // Setup limits the gamepad driver's device; a Windows upgrade can install it again.
+            if installed {
+                butterpollo_win_io::input::limit_gamepad();
+            }
+            butterpollo_stream::usb_doctor::check_driver(&h);
+        });
+    }
     // Windows ends the host with the session when it shuts down, before the service hears of
     // it: the session's end runs the shutdown below as the service's stop does. Whether Windows
     // also sends the end-session messages at sign-out to this host, which runs with SYSTEM's
@@ -773,6 +808,7 @@ async fn run_logged(
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
     h.rehearsal_note.host_stops();
+    h.encoder_starts.host_stops();
     // A background game closes with its own Windows session, which can take longer than the
     // host has. It gets all the time there is, and nothing below waits behind it.
     let games = h.background_games.get().and_then(|games| {

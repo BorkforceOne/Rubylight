@@ -18,7 +18,7 @@ Rubylight checks every requirement locally before opening the Workstation listen
 - **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access.
 - **Dedicated free TCP port:** choose an unused port outside Rubylight's streaming range (`47984–48010` by default). The guided setup defaults to **`55421`**.
 
-Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Workstation stays off and **Workstations** in the console explains what needs attention.
+Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Workstation stays off and **Workstations** in the console explains what needs attention. An approved application that can't be opened doesn't count as such: Workstation starts with the others, and **Workstations** names the one that is missing. If Windows closes that empty session later than expected, Rubylight keeps asking until it is gone. Until then the PC counts as busy, so an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
 
 ## Guided setup in the console
 
@@ -27,7 +27,7 @@ Workstation Mode is off by default and configured directly from the local Rubyli
 1. Open **Workstations** in the console navigation.
 2. Under **Setup**, select **Set up** (**Edit setup** once it is on). Four steps open:
    1. **PC checks** lists what an isolated desktop needs and what is missing. Where Windows permits a safe fix, the check has a button that shows the exact change before it is applied, without touching unrelated system settings. **Check again** reads the checks again.
-   2. **Approved applications:** add up to **32** local Windows executables (`.exe`) that Workstation sessions may launch. Paired devices can only launch or close apps from this local allowlist.
+   2. **Approved applications:** add up to **32** local Windows executables (`.exe`) that Workstation sessions may launch. Paired devices can only launch or close apps from this local allowlist. Apps from the Microsoft Store (in `WindowsApps`) can't be opened there yet.
    3. **Shared folders** (optional): add up to **32** local folders (read-only or read/write; drive roots are blocked) for verified file browsing and transfers.
    4. **Port, sound and view:** the dedicated TCP port for the `rubylight-work/1` mutual TLS 1.3 listener (default `55421`), **Isolated audio playback** (requires verified non-default virtual speakers), **Isolated microphone** forwarding from controllers with Microphone permission, and whether devices see only the windows of the approved applications or the **Full workstation desktop**.
 3. Select **Enable & verify Workstation Mode** (or **Save changes** once enabled; **Save draft** saves edits without enabling). Rubylight validates the paths, ACLs and port, saves the configuration atomically, and **hot-starts Workstation Mode immediately without restarting the Rubylight service**.
@@ -54,7 +54,9 @@ The default **Preserve indefinitely** keeps applications and background jobs run
 
 ### Copy text and pictures
 
-With **Read clipboard** or **Write clipboard** granted and clipboard sync on in Nightjar, what you copy on one side can be pasted on the other. Nightjar shares the clipboard only while a Work window is in front. Something you copy in another app on your device goes to the workstation when you return to Work. When you leave Work, Nightjar removes text and pictures that came from the workstation from your device's clipboard.
+With **Read clipboard** or **Write clipboard** granted and clipboard sync on in Nightjar, what you copy on one side can be pasted on the other. Nightjar shares the clipboard only while a Work window is in front. Something you copy in another app on your device goes to the workstation when you return to Work. Text and pictures that came from the workstation stay on your device's clipboard while another window is in front, so you can paste them there. Nightjar removes them when you leave Work: when you close it or disconnect, when the workstation signs out, or when the PC takes back **Read clipboard**. They stay when you only turn clipboard sync off in Nightjar, and when the connection drops and Work offers to resume. If resuming fails although the PC answers, Nightjar removes them. On Android, switching to another app disconnects Work; a split screen or a file picker does not. Android lets an app clear the clipboard only while one of its windows is in front, so Nightjar may do it when you return to it.
+
+Two things can keep a copy. On a computer, the last text or picture can stay on the clipboard if Nightjar crashes or is ended by force. And a program that keeps a clipboard history keeps what it has seen. Windows' own history and cloud clipboard leave out text from Work, but not pictures. In KDE's clipboard settings, **Prevent empty clipboard** puts the last entry back after Nightjar removed it.
 
 ### Send a file through the clipboard
 
@@ -124,11 +126,4 @@ If the message says that Windows could not sign in to the child session, save yo
 If a check stays blocked, record the check name and the message beside it. If the host log contains a `Workstation helper refused command` entry with `stage="open_err"`, include its `role` and `reason` with your report. For example, `owner_sign_in` means that Windows could not sign in to the child session, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
 
 **Does background gaming use Workstation Mode?**
-Only if you turn it on. **Games in the background**, under **Workstations → Set up → Port, sound and view**, lets a device play a game in a Windows session of its own while someone else uses the PC. It is off by default and needs **Isolated audio playback** and Rubylight's gamepad driver. Then turn on **Stream in the background** for the device or the game ([background streaming](configuration.md#background-streaming)).
-
-- One device plays at a time, with one controller and stereo sound. Workstation Mode and a background game can't run at the same time.
-- The game stays closed while a controller is connected to the PC. Connecting or removing a controller, mouse or keyboard at the PC ends it, and so does a change of the PC's sound devices. Progress the game has not saved is lost.
-- The device gets the game's picture, sound and controller only. It can't reach the PC's clipboard, desktop or other programs.
-- **Workstations** in the console shows who plays, and **End game** closes the game. If the console says that a game doesn't close, save your work and sign out of Windows on the PC.
-
-Without that switch these games stay closed. For games it supports you can choose **Co-op helper** under **Settings → Games → Play together → Background game mode** instead ([background streams](nucleus-coop.md#background-streams)).
+No. To let a device play a game while someone else uses the PC, choose **Co-op helper** under **Settings → Games → Play together → Background game mode**. It works with the games the helper supports, with controllers only ([background streams](nucleus-coop.md#background-streams)). With **Workstation**, the default, these games stay closed, whether Workstation Mode is on or not.

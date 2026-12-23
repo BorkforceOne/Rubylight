@@ -1,14 +1,18 @@
 //! When a picture that has stopped changing is sent again.
 
+use super::SteadyGame;
 use crate::capture_policy::grid_next;
 use crate::rtsp::Negotiated;
+use rubylight_protocol::control::SlowerGames;
 use std::time::{Duration, Instant};
 
 /// When the stream sends an unchanged picture again.
 ///
 /// Every client keeps showing the last picture it got, so a running game needs
 /// no resends: one between two of its frames only occupies the encoder and the
-/// link when the next frame arrives. A picture that stopped changing is sent
+/// link when the next frame arrives. A game that runs steadily at a half, a
+/// third or a quarter of the stream's rate is the exception
+/// ([`Self::repeat_steady_games`]). A picture that stopped changing is sent
 /// again because the encoder sharpens it a little each time, and because a
 /// client that lost the end of a picture notices only when more packets
 /// arrive. Both matter right after the picture stopped, so resends start at
@@ -32,6 +36,10 @@ pub struct StillRefresh {
     period: Duration,
     sent: Option<Instant>,
     showing: Option<(u32, Instant)>,
+    /// The rhythm of the pictures, and the next one a steady game's latest
+    /// picture is sent again on.
+    steady: SteadyGame,
+    between: Option<Instant>,
 }
 impl StillRefresh {
     /// Pictures at most this far apart are a running game, a video or an
@@ -89,7 +97,29 @@ impl StillRefresh {
             period,
             sent: None,
             showing: None,
+            steady: SteadyGame::new(period),
+            between: None,
         }
+    }
+    /// Whether the pictures of a steady slower game are sent again between its
+    /// new ones: only for a client that asks for it. They cost bitrate and a
+    /// few milliseconds, and not every device shows a gain, so one that says
+    /// nothing (Moonlight, a browser, Nightjar before 8.1) gets each picture
+    /// once. PyroWave codes every picture on its own: one sent again costs a
+    /// whole one.
+    pub fn repeats(said: SlowerGames, stream: &Negotiated) -> bool {
+        stream.codec != 3 && said == SlowerGames::Repeat
+    }
+    /// Before each look at [`Self::due`]: while `wanted`, a steady game's latest
+    /// picture is due again on each beat of the stream until the next new one's.
+    /// The new one doesn't wait for its turn, at most for its encode if that has
+    /// just begun.
+    pub fn repeat_steady_games(&mut self, now: Instant, wanted: bool) {
+        self.between = if wanted && self.showing.is_none() {
+            self.sent.and_then(|sent| self.steady.repeat(now, sent))
+        } else {
+            None
+        };
     }
     /// How late the next picture of a running source may come before the latest
     /// one counts as still, in a stream with this period.
@@ -113,6 +143,7 @@ impl StillRefresh {
         self.showing.is_some().then_some(self.due)
     }
     fn sent(&mut self, begin: Instant) {
+        self.between = None;
         let gap = self
             .sent
             .replace(begin)
@@ -127,7 +158,8 @@ impl StillRefresh {
     }
     /// When the picture is sent again unless it changes first.
     pub fn due(&self) -> Instant {
-        self.due
+        self.between
+            .map_or(self.due, |between| between.min(self.due))
     }
     /// How long after a picture of a running source the first resend comes:
     /// whole stream periods, so that a client which times its display by the
@@ -135,6 +167,11 @@ impl StillRefresh {
     #[cfg(test)]
     pub(super) fn hold(&self) -> Duration {
         self.hold
+    }
+    /// The encoder took a picture new from the game at `begin`.
+    pub fn new_picture(&mut self, begin: Instant) {
+        self.steady.picture(begin);
+        self.changed(begin);
     }
     /// The encoder took a changed picture at `begin`, or the same one again as
     /// a keyframe, which starts over at a keyframe's quality. The first one of a
@@ -156,8 +193,14 @@ impl StillRefresh {
     /// The encoder took the unchanged picture again at `begin`. The next resend
     /// counts from the slot this one filled: counted from `begin`, the loop's
     /// wake-up time added up to about 170 of 180 resends a second (#110).
+    ///
+    /// One sent between a steady game's pictures is none of these: the picture
+    /// has not stopped changing.
     pub fn resent(&mut self, begin: Instant) {
         self.sent(begin);
+        if begin < self.due {
+            return;
+        }
         let still = self.since.map_or(Duration::ZERO, |since| {
             begin.saturating_duration_since(since)
         });

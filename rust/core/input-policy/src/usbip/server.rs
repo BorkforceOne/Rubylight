@@ -28,7 +28,13 @@ pub(super) fn accept_clients<D: Device>(shared: &Shared<D>, listener: &TcpListen
                 continue;
             }
         };
-        if !stream.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
+        // Closed before anything is read; the next one is the driver's turn.
+        let driver = match (stream.peer_addr(), stream.local_addr()) {
+            (Ok(peer), Ok(local)) => peer.ip().is_loopback() && (shared.driver)(peer, local),
+            _ => false,
+        };
+        if !driver {
+            tracing::debug!("refused a connection that isn't the USB/IP driver's");
             continue;
         }
         if let Err(error) = serve(shared, stream) {

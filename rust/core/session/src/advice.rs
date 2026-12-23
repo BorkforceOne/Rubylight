@@ -28,7 +28,7 @@ use serde_json::Value;
 /// The device setting a tip changes, in kbps.
 pub const SETTING: &str = "max_bitrate";
 /// The first Nightjar that gives stream tips itself. The console leaves its devices alone.
-pub const NIGHTJAR_TIPS_SINCE: (u32, u32, u32) = (8, 0, 3);
+pub const NIGHTJAR_TIPS_SINCE: (u32, u32, u32) = (8, 1, 0);
 
 /// Whether the app with this `User-Agent` gives tips itself. Nightjar has sent its name without a
 /// version since 7.9, so a bare name may be either side of [`NIGHTJAR_TIPS_SINCE`]. It counts as

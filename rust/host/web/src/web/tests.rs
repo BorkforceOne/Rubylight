@@ -872,6 +872,7 @@ async fn guard_rejects_malformed_and_duplicate_origin_headers() {
     assert_eq!(duplicate.status(), StatusCode::FORBIDDEN);
 }
 
+mod background_start;
 mod graphics_check;
 mod regressions;
 mod stream_tips;

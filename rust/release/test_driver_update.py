@@ -108,6 +108,18 @@ class Reading(unittest.TestCase):
             self.assertIn(f'parent.join(format!("{name}{{id}}"))', source)
 
 
+    def test_an_access_list_says_whom_it_lets_in(self):
+        for sddl, who in (('O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)', {'SY', 'BA'}),
+                          ('O:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)S:AI(AU;SA;FA;;;WD)', {'SY', 'BA', 'BU'}),
+                          ('D:(D;;FA;;;WD)(A;ID;FR;;;S-1-5-21-7)', {'S-1-5-21-7'})):
+            self.assertEqual(du.allowed(sddl), who, sddl)
+        with self.assertRaises(ValueError):
+            du.allowed('O:BAG:SY')
+        private = (pathlib.Path(du.__file__).parents[2] / 'rust/core/session/src/private_files.rs').read_text(encoding='utf-8')
+        lists = [re.search(rf'const {name}: [^=]+= \[([^\]]+)\]', private)[1] for name in ('FILES', 'FOLDERS')]
+        self.assertEqual(tuple(re.findall(r'"([^"]+)"', ' '.join(lists))), du.PRIVATE)
+
+
 class Report(unittest.TestCase):
     def test_an_error_fails_its_step_and_only_a_needed_step_stops_the_run(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), patch('builtins.print'), \
@@ -228,6 +240,10 @@ class Pc:
         return True
 
     def start(self, version):
+        if version == self.NEW:
+            for folder in ('credentials', 'backups', 'crashes'):
+                (self.profile / folder).mkdir(exist_ok=True)
+            (self.profile / 'port.conf').write_text('port = 47989')
         self.version, self.running, self.host = version, True, version
         (self.profile / 'credentials').mkdir(parents=True, exist_ok=True)
         (self.profile / 'logs').mkdir(exist_ok=True)
@@ -322,6 +338,9 @@ class Pc:
     def powershell(self, script, **options):
         if 'QuietUninstallString' in script:
             return 'the entry in Apps\n'
+        if 'Get-Acl' in script:
+            users = '(A;;0x1200a9;;;BU)' if 'port.conf' in script or 'open' in self.faults and 'sunshine.conf' in script else ''
+            return f'O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA){users}\n'
         assert script == 'Start-Service ApolloService', script
         self.write(self.before)
         said = json.loads((self.profile / 'update-result.json').read_text())
@@ -437,6 +456,10 @@ class DryRun(unittest.TestCase):
 
     def test_an_update_that_left_a_driver_behind_fails(self):
         self.assertEqual(list(self.failed('update', behind=True)), ['the update is recorded as installed', 'stopped after Update'])
+
+    def test_a_wrong_access_list_fails_its_step(self):
+        self.assertEqual(list(self.failed('update', open=True)), [
+            f'{when}: sunshine.conf is for SYSTEM and administrators' for when in ('Update', 'Repair drivers', 'Repair')])
 
     def test_the_host_log_is_the_one_of_the_profile_in_use(self):
         with tempfile.TemporaryDirectory() as folder:

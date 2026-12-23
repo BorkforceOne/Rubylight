@@ -6,7 +6,7 @@ Start with the stream card on **Home**, **Help → Log analysis** and the host l
 
 | Area | Symptoms |
 | --- | --- |
-| Install and start | [This PC cannot run Rubylight](#setup-or-the-host-says-this-pc-cannot-run-rubylight) · [Console or port](#the-console-will-not-open-or-a-port-is-occupied) · [Profile folder owner](#setup-rejects-the-profile-folders-owner) · [Install folder](#an-update-says-rubylight-cannot-be-updated-in-its-folder) · [Queued update](#an-update-stays-queued) · [Drivers](#a-driver-is-missing-or-out-of-date) |
+| Install and start | [This PC cannot run Rubylight](#setup-or-the-host-says-this-pc-cannot-run-rubylight) · [Console or port](#the-console-will-not-open-or-a-port-is-occupied) · [Setup stops because of a folder](#setup-stops-because-of-a-folder) · [Queued update](#an-update-stays-queued) · [Drivers](#a-driver-is-missing-or-out-of-date) |
 | Connecting | [Pairing](#moonlight-cannot-find-or-pair-with-the-pc) · [Outside your network](#clients-outside-your-network-cannot-connect) · [Browser stream or guest link](#the-browser-stream-or-a-guest-link-fails-to-connect) · [os error 10035](#the-stream-disconnects-after-a-second-with-os-error-10035) · [Drops and timeouts](#the-stream-breaks-up-drops-or-times-out-on-the-network) |
 | Picture | [Stream card warnings](#what-the-stream-card-warnings-mean) · [Codec not available](#the-client-asks-for-a-codec-this-gpu-cannot-encode) · [Black screen](#black-picture-no-display-or-wgc-fails) · [HDR colour](#hdr-looks-washed-out-too-bright-or-different-between-clients) · [Rainbow bands](#rainbow-bands-or-wrong-colours-on-the-virtual-display-with-a-radeon-gpu) · [Blurred PyroWave](#pyrowave-shows-blurred-grey-blocks) · [Stutter](#low-latency-is-reported-but-motion-still-stutters) · [Frozen picture](#the-picture-freezes-while-audio-and-input-continue) · [GPU reset](#the-picture-freezes-and-the-gpu-resets-during-a-stream) |
 | Displays | [Layout not restored](#monitors-stay-on-or-the-display-layout-does-not-return) · [Mode refused](#windows-refuses-the-virtual-displays-requested-mode) · [Display not active](#virtual-display-did-not-become-active-before-the-deadline) |
@@ -32,26 +32,31 @@ A Moonlight client that cannot start a stream on such a PC shows "No video encod
 
 ## The console will not open, or a port is occupied
 
-The default base port is `47989`; the console uses `47990`. A changed **Base port** moves the console to the next port up. Check the active profile's `sunshine.conf` if the launcher reports another address.
+The default base port is `47989`; the console uses `47990`. A changed **Base port** moves the console to the next port up. Check the active profile's `sunshine.conf` if the launcher reports another address; an installed Rubylight's opens only as administrator.
 
 **Start Rubylight.exe** reopens the correct console when that profile is already running. If it reports another streaming host on the port, close that host or the second Rubylight instance, or give each instance [its own profile and ports](configuration.md#multiple-instances). Restarting another copy on the same port does not solve the conflict.
 
 For an installed host, check **Rubylight** in Windows Services. Its internal service name is `ApolloService`, or `RubylightService` when it is [installed alongside another host](getting-started.md#keep-another-host-and-install-alongside); that installation's console is at the port setup reported, by default `48590`. If it is stopped, read `service.log` before starting it again. An update keeps the startup type you set for the service (Manual or Disabled stay as they are; setup does not start a disabled service), and **Start Rubylight.exe** offers to start a stopped service after a Windows permission prompt. `rubylight-setup-<version>.exe --repair` starts a stopped or silent service again and puts back the firewall rule and the drivers ([A driver is missing or out of date](#a-driver-is-missing-or-out-of-date)). The [log locations below](#logs-and-a-useful-report) distinguish service and portable profiles.
 
-## Setup rejects the profile folder's owner
+<a id="setup-rejects-the-profile-folders-owner"></a><a id="an-update-says-rubylight-cannot-be-updated-in-its-folder"></a>
 
-Installers up to 2.2.1 set the profile folder's access permissions but could leave an individual user as its owner. Changing access permissions alone does not change ownership, and an upgrade then fails with `C:\ProgramData\Butterpollo must be owned by Administrators, SYSTEM or TrustedInstaller`.
+## Setup stops because of a folder
 
-Setup repairs that ownership and the profile permissions during an in-place service upgrade, keeping settings and paired devices. Credentials remain restricted to SYSTEM and Administrators. Upgrade in the existing installation folder.
+Since 8.1, the owner and the permissions of a folder don't stop setup. It installs, updates, repairs and removes Rubylight whoever may change `C:\`, a folder above Rubylight or Rubylight's own folder, also when that account no longer exists. Setup up to 8.0.2 refused with "... must be owned by Administrators, SYSTEM or TrustedInstaller" or "Rubylight cannot be updated in ...". If you see that, run the current installer from the release page.
 
-Setup still rejects reparse points (including links and junctions) and untrusted parent folders. The repair does not apply to a fresh install, or to a damaged installation whose missing or unreadable package manifest forces a full reinstall. If setup still refuses the path, keep the profile backup and include the setup log from [the locations below](#logs-and-a-useful-report) in your report.
+The Rubylight service runs as SYSTEM, so setup protects Rubylight's own folders itself: only administrators can change the program folder, and only SYSTEM and administrators can open the saved credentials. A program file that administrators may not open, such as one only SYSTEM may read, gets its permissions back too. If Windows doesn't allow a change, setup goes on and notes it in [its log](#logs-and-a-useful-report). It never changes the folders above. In a program folder that also holds other files, it protects only Rubylight's own, and others can still put files beside them. A folder just for Rubylight is better.
 
-## An update says Rubylight cannot be updated in its folder
+Setup still stops in these cases, because it would otherwise change files somewhere else or can't change them at all. It names the link or file, and an installed Rubylight keeps running:
 
-The Rubylight service runs as SYSTEM from the install folder, so setup only updates a folder that no one but Administrators, SYSTEM or TrustedInstaller owns. The system drive's root (`C:\`) may also belong to an account in the Administrators group, for example after taking its ownership in Explorer or through a tweak, because whoever owns it could already change Program Files. When setup refuses a folder, the error names the owner it found.
+- **A link on the way to Rubylight's folders that an ordinary account made** (a junction or a symbolic link): setup follows only links and mounted drives of an administrator. Make the link again from a command prompt run as administrator, then try again.
+- **A link inside the program folder,** whoever made it: put a normal folder in its place, then try again.
+- **A program file that stays closed even so:** let the installer move Rubylight. If Rubylight is in `C:\Program Files\Rubylight` already, restart the PC and try again. If that doesn't help, uninstall Rubylight without **Factory reset**, which keeps your settings and paired devices, and install it again.
 
-- **The install folder itself belongs to a user** (for example `D:\Rubylight`, created in Explorer, or locked down by an installer up to 2.2.1 without taking it from the user who created it): an update gives it to Administrators, locks it down again as it does for the profile folder, and carries on.
-- **A folder above it belongs to a user** (for example `D:\Games` for `D:\Games\Rubylight`): that user could put another folder in its place, so Rubylight cannot stay there. **Settings → This PC → Updates** says so. Run the installer from the release page: it offers `C:\Program Files\Rubylight` (or another folder through **Change folder…**) and moves Rubylight there, keeping the service, settings, paired devices and drivers. If Rubylight does not start from the new folder, setup returns the service to the old one. Afterwards nothing uses the old folder; delete it yourself. A quiet setup without `--install-dir` moves to `C:\Program Files\Rubylight` as well.
+If a Rubylight installed in another folder than `C:\Program Files\Rubylight` can't be updated there for one of these reasons, the installer from the release page moves it to that one, also with `--quiet`, and keeps the service, settings, paired devices and drivers. When a link is the reason, you can pick another folder with **Change folder…** or `--install-dir`. If Rubylight does not start from the new folder, setup returns the service to the old one. Afterwards nothing uses the old folder; delete it yourself.
+
+A first installation can find an earlier Rubylight settings folder that other accounts may change. Setup then moves that folder aside, says where it is, and starts with new settings.
+
+If there is a link on the way to the settings folder (`%PROGRAMDATA%\Butterpollo`), even an administrator's, Rubylight runs, but Workstation and the [NVIDIA components](configuration.md#rtx-hdr-and-rtx-video-enhancement) stay off.
 
 ## An update stays queued
 
@@ -117,7 +122,7 @@ The stream card shows the active encoder and warnings for the current session. E
 - **10-bit colours in an 8-bit picture (Radeon):** a Radeon driver option spoils the colours of the virtual display. See [Rainbow bands](#rainbow-bands-or-wrong-colours-on-the-virtual-display-with-a-radeon-gpu). Rubylight finds this in the captured pixels, so a very plain picture can delay the warning.
 - **Physical display, refresh, HDR or limiter:** the requested setup is unavailable, unsupported or owned by another stream. Check the actual display mode and RTSS. A 60 Hz source cannot supply 116 fresh pictures per second.
 - **Audio:** a missing virtual sink can send sound to the host's speakers. Device changes and capture failures can pause sound. The host-loss warning names what was lost: sound Windows dropped because the host's audio sender read too late (a busy CPU or a host problem, not bitrate), or audio packets the network adapter refused (lower the video bitrate or check the adapter).
-- **Bitrate, pacing or FEC:** the encoder or wire budget was limited, packets were dropped, or large frames lost FEC protection. Check **Maximum bitrate** and the client bitrate. Runtime bitrate updates are capped at 500 Mbps. Leave headroom for audio, packet headers and FEC.
+- **Bitrate, pacing or FEC:** the encoder or wire budget was limited, packets were dropped, or large frames lost FEC protection. Check **Maximum bitrate** and the client bitrate. Runtime bitrate updates are capped at 2 Gbps, or 8 Gbps with PyroWave. Leave headroom for audio, packet headers and FEC.
 - **AMF rate-control limit rejected:** the driver accepted the target bitrate but refused a peak-rate, buffer or frame-size limit. Later bitrate changes retry using that limit's last accepted scaling basis; an unreadable property does not clear its warning. If it persists, reconnect at the desired bitrate or update the AMD driver.
 - **Input:** the selected driver or Windows input API is unavailable. Video continues; repair the named driver or choose a supported profile.
 - **PyroWave:** the client negotiated another codec, or bitrate or recovery protection is insufficient. Use a PyroWave-capable client and a fast wired network, or choose HEVC or AV1.
@@ -183,6 +188,8 @@ Compare the same moving scene at the same resolution, frame rate, codec and bitr
 | **Frame age** | Waiting from the capture or presentation timestamp until the host claims the frame. |
 | **Present to sent** | New pictures, from Windows' present to the last packet sent: capture, the wait for the claim, encoding and sending. Compare this, not Moonlight's host latency, with another host's present-to-sent figure. |
 | Moonlight's network and decoder statistics | Loss, jitter or client decoding delays after host processing. |
+
+**A game below the stream's frame rate.** It can look uneven on a screen with a fixed refresh rate. Nightjar 8.1 on Android evens it out on a screen of up to about 60 Hz, with every **Frame pacing** except **Lowest latency**, while the game runs steadily at a half, a third or a quarter of the screen's rate, such as 30 fps on 60 Hz ([how it works](https://github.com/RamazanKara/nightjar/blob/main/docs/video-and-latency.md#games-at-30-fps-in-a-60-fps-stream)). On other devices it is shown as it comes, and so is one that swings around such a rate, as an emulator short of power does, or runs at another one, such as 40 fps in 60. A screen with a variable refresh rate helps in all these cases. Where Nightjar on Android evens games out, so does limiting the game to a rate that divides the screen's.
 
 None of the host timings measures the complete input-to-screen delay. Smoothness also depends on distinct pictures arriving regularly. The [performance guide](performance.md) separates host timings, measured picture age, fresh-picture rate and arrival gaps.
 
@@ -277,6 +284,7 @@ Check the stream card in the console first.
 
 - **"…its device permissions do not allow it"**: the device lacks that input permission. Devices paired after the first get the permissions chosen at pairing (**Watch only** has no input), or view-only permissions when no choice was made. On **Devices**, select **Settings** beside the device, tick **Controllers** (or Touch, Pen, Mouse, Keyboard) under **Custom permissions**, select **Save** and reconnect.
 - **"Virtual gamepad driver unavailable"**: the virtual gamepad driver could not be opened. Run the installer again with the gamepad driver selected.
+- **"Virtual controllers need administrator rights…"**: a portable host was started without them. Close it and start it with **Run as administrator**. An installed Rubylight needs nothing.
 - **"Xbox 360 (ViGEmBus) controller unavailable"** or **"DualShock 4 (ViGEmBus) controller unavailable"**: that controller type is chosen and ViGEmBus could not be opened. The installer doesn't bring it: install [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), or choose another controller type.
 - **"Xbox 360 (works without focus) controller unavailable"**: that controller type is chosen, but the installed gamepad driver is older and doesn't have it. Run the installer again with the gamepad driver selected, or choose another controller type.
 - **The controller works only while the game is the window in front**: Windows' Xbox drivers can limit controllers to that window. Choose **Xbox 360 (works without focus)** for that game or device ([Controllers](configuration.md#controllers)). If it still stops, the game itself pauses or ignores input in the background.

@@ -642,8 +642,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             feature::POWER_RESTART,
             feature::POWER_SHUTDOWN,
             feature::HUB_SYNC,
-            // Asking for an update needs Launch apps.
-            feature::LIBRARY_UPDATES,
+            // Not `LIBRARY_UPDATES`: Steam takes the link for an installed game and does nothing
+            // with it, and Nightjar shows Update now only where it is listed.
         ]
         .into_iter()
         // The Radeon endpoints answer only where the host started its Radeon worker.

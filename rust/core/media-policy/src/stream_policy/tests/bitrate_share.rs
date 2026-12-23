@@ -39,6 +39,10 @@ fn sections(sections: &[(f64, f64)]) -> Vec<f64> {
 /// than a period after the one before, a newer one replaces one that waits,
 /// and a picture that stands still is sent again as `StillRefresh` says.
 fn run(stream_fps: u32, ready: &[f64], kbps: u32, most: u32) -> Vec<Picture> {
+    run_with(false, stream_fps, ready, kbps, most)
+}
+/// `run`, with a steady slower game's pictures sent again between its new ones or not.
+fn run_with(repeats: bool, stream_fps: u32, ready: &[f64], kbps: u32, most: u32) -> Vec<Picture> {
     let start = Instant::now();
     let at = |ms: f64| start + Duration::from_nanos((ms * 1e6).round() as u64);
     let period = period(f64::from(stream_fps));
@@ -57,8 +61,12 @@ fn run(stream_fps: u32, ready: &[f64], kbps: u32, most: u32) -> Vec<Picture> {
     for (index, &ready_at) in ready.iter().enumerate() {
         source.observe_focus((ready_at * 1e6).round() as u64, 0, None);
         let begin = ready_at.max(sent.last().map_or(0., |last| last.0 + period));
-        while index > 0 && still.due() < at(begin) {
+        while let Some(&(last, _)) = sent.last() {
+            still.repeat_steady_games(at(last), repeats);
             let due = still.due();
+            if due >= at(begin) {
+                break;
+            }
             share.end(due);
             share.sent(due);
             still.resent(due);
@@ -70,7 +78,7 @@ fn run(stream_fps: u32, ready: &[f64], kbps: u32, most: u32) -> Vec<Picture> {
         let recent = source.recent_interval().or(source.mean_interval());
         let given = share.new_picture(at(begin), recent.map(Duration::from_nanos), kbps, most);
         share.sent(at(begin));
-        still.changed(at(begin));
+        still.new_picture(at(begin));
         sent.push((begin, f64::from(given) / f64::from(kbps)));
     }
     sent
@@ -105,6 +113,24 @@ fn changes(sent: &[Picture], from: f64) -> usize {
     sent.windows(2)
         .filter(|pair| pair[1].0 >= from && pair[0].1 != pair[1].1)
         .count()
+}
+
+#[test]
+fn the_bitrate_stays_while_a_steady_games_pictures_go_out_again() {
+    // The pictures between take the bits: raised as well, the new ones would
+    // send more than the stream's bitrate, and each change is one for the
+    // encoder.
+    for (stream_fps, fps) in [(60, 30.), (60, 20.), (120, 40.), (120, 30.)] {
+        let ready = steady(fps, 20_000.);
+        let sent = run_with(true, stream_fps, &ready, KBPS, ROOM);
+        bounded(stream_fps, &sent);
+        // The rhythm is known after 30 pictures. At 20 fps those take 1.5 s, in
+        // which the bits are raised first.
+        let before = if fps < 30. { 2 } else { 0 };
+        assert_eq!(changes(&sent, 0.), before, "{fps} on {stream_fps}");
+        assert_eq!(changes(&sent, 1700.), 0, "{fps} on {stream_fps}");
+        assert!(used(stream_fps, &sent, 2000.) > 0.99);
+    }
 }
 
 #[test]

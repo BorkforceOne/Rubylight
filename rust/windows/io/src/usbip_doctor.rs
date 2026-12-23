@@ -14,6 +14,7 @@ use butterpollo_session::usbip_doctor::{
 };
 use butterpollo_win_pnp::{
     RestartOutcome, devnode_status, registry_strings, restart_verified_devnode,
+    usb_driver::{self, Limited},
 };
 use std::{
     ffi::OsStr,
@@ -424,7 +425,8 @@ pub fn inspect(
 }
 
 /// Execute the safe repair plan computed by [`butterpollo_session::usbip_doctor::diagnose`].
-pub fn repair(install_dir: &Path, diagnosis: &Diagnosis) -> Result<RepairOutcome> {
+/// `installed`: this is the installed service's host ([`crate::service::is_installed_host`]).
+pub fn repair(install_dir: &Path, diagnosis: &Diagnosis, installed: bool) -> Result<RepairOutcome> {
     let mut outcome = RepairOutcome::default();
     let plan = &diagnosis.plan;
     if !plan.has_actions() {
@@ -473,9 +475,93 @@ pub fn repair(install_dir: &Path, diagnosis: &Diagnosis) -> Result<RepairOutcome
         restart_vhci_devnodes,
         || run_bundled_installer(install_dir),
     )?;
+    // The installer may have made the device anew.
+    outcome.restart_required |= settle_access(installed);
 
     crate::input::invalidate_usbip_cache();
     Ok(outcome)
+}
+
+/// Limits who may use the driver, if Rubylight installed it (`butterpollo_win_pnp::usb_driver`).
+/// Needs administrator rights. Restarts a device that has another access list.
+fn limit_access() -> Result<Limited> {
+    let warn = |error: &anyhow::Error| {
+        tracing::warn!(error = %format!("{error:#}"), "limiting the USB driver");
+    };
+    let restart = |_: &[String]| -> Result<bool> {
+        tracing::info!("restarting the USB driver's device so its access list applies");
+        let (set, devices) = enumerate_vhci_devnodes()?;
+        for (device, _) in devices {
+            let outcome = restart_verified_devnode(set.0, &device, |_, _| Ok(true), &mut false)?;
+            if outcome != RestartOutcome::Restarted {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    usb_driver::limit(restart, warn)
+}
+
+/// Runs `limit` for the installed service's host only. It changes the driver for the whole PC, which
+/// no other host may do.
+fn limit_if(installed: bool, limit: impl FnOnce() -> Result<Limited>) -> Result<Limited> {
+    if installed {
+        limit()
+    } else {
+        Ok(Limited::LeftAlone)
+    }
+}
+
+/// Limits a copy Rubylight installed, if this is the `installed` service's host
+/// ([`crate::service::is_installed_host`]). Only the log says how that went, as a driver that isn't
+/// limited yet works all the same. Returns whether it doesn't run until Windows restarts.
+pub fn settle_access(installed: bool) -> bool {
+    match limit_if(installed, limit_access) {
+        Ok(limited) => {
+            tracing::info!(?limited, "who may use the USB driver");
+            limited == Limited::RestartRequired
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "who may use the USB driver could not be limited"
+            );
+            false
+        }
+    }
+}
+
+/// Logs the devices the driver attaches by itself each time Windows starts. Rubylight saves none.
+pub fn log_saved_devices() {
+    match crate::input::UsbipDriver::find().map(|driver| driver.saved()) {
+        Some(Ok(listed)) => {
+            let devices = saved_lines(&listed);
+            if !devices.is_empty() {
+                tracing::info!(?devices, "the USB driver attaches saved devices by itself");
+            }
+        }
+        Some(Err(error)) => {
+            tracing::debug!(error = %format!("{error:#}"), "the USB driver's saved devices could not be read");
+        }
+        None => {}
+    }
+}
+
+/// The lines of `usbip.exe list --stashed`, one per device, made fit to log.
+fn saved_lines(listed: &str) -> Vec<String> {
+    const LONGEST: usize = 120;
+    listed
+        .lines()
+        .map(|line| {
+            line.chars()
+                .filter(|c| !c.is_control())
+                .take(LONGEST)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 fn restart_vhci_devnodes(outcome: &mut RepairOutcome) -> Result<()> {
@@ -902,6 +988,28 @@ fn run_bundled_installer(install_dir: &Path) -> Result<bool> {
 mod tests {
     use super::*;
     use butterpollo_session::usbip_doctor::RepairPlan;
+
+    #[test]
+    fn only_the_installed_services_host_limits_the_driver() {
+        let refused = limit_if(false, || panic!("the driver would have been changed"));
+        assert_eq!(refused.unwrap(), Limited::LeftAlone);
+        assert_eq!(
+            limit_if(true, || Ok(Limited::RestartRequired)).unwrap(),
+            Limited::RestartRequired
+        );
+    }
+
+    #[test]
+    fn saved_devices_are_listed_one_per_line_and_fit_to_log() {
+        assert!(saved_lines("").is_empty());
+        assert!(saved_lines("\r\n\r\n").is_empty());
+        assert_eq!(
+            saved_lines("desk.example:3240/1-1\r\n  other.example:3240/2-4 \r\n"),
+            ["desk.example:3240/1-1", "other.example:3240/2-4"]
+        );
+        assert_eq!(saved_lines("a\u{1b}[31mb"), ["a[31mb"]);
+        assert_eq!(saved_lines(&"x".repeat(500))[0].len(), 120);
+    }
 
     #[test]
     fn matches_vhci_devnode_accepts_usbip_win2_hwid_and_service_and_rejects_others() {

@@ -19,6 +19,9 @@
 #[path = "../../core/session/src/acl.rs"]
 mod acl;
 mod detect;
+// Shared with the host's butterpollo-win-pnp, as is usb_driver.
+#[path = "../../windows/pnp/src/device_access.rs"]
+mod device_access;
 mod exit;
 // Shared with butterpollo-media-policy, which uses more of this module.
 #[allow(dead_code, reason = "shared module via #[path]; setup uses a subset")]
@@ -40,6 +43,9 @@ mod log;
 #[path = "../../windows/io/src/net_adapter.rs"]
 mod net_adapter;
 mod payload;
+// Shared with butterpollo-session.
+#[path = "../../core/session/src/private_files.rs"]
+mod private_files;
 #[cfg(test)]
 mod profile_tests;
 mod questions;
@@ -51,6 +57,8 @@ mod uninstall;
 mod update;
 #[path = "../../core/src/update_files.rs"]
 mod update_files;
+#[path = "../../windows/pnp/src/usb_driver.rs"]
+mod usb_driver;
 mod usbip;
 #[path = "../../core/session/src/version.rs"]
 mod version;
@@ -60,6 +68,7 @@ mod wake;
 #[path = "../../windows/io/src/wmi.rs"]
 mod wmi;
 
+use install::Activity;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -206,13 +215,13 @@ rubylight-setup.exe --repair-drivers [--driver display|gamepad]... [--now]\n\
 rubylight-setup.exe --repair [--quiet]\n\n\
 --repair-drivers sets the virtual display and gamepad drivers up again from this installation, or only those --driver names. The Rubylight service runs it by itself for a driver that went missing, at most once a day per driver and version, never during a stream and never for a driver left out with --no-display-driver or --no-gamepad-driver. --now is for a person: it shows progress and the result and ignores those limits, though it still refuses while a stream runs.\n\n\
 --repair repairs the installed Rubylight once: it starts the service again when it is stopped or does not answer (or puts the service back when only the Apps entry and package remain), sets both drivers up again (without the daily limit, but never one left out at install) and puts back the Windows Firewall rule, the Start menu shortcut, the console certificate trust and the Apps entry.\n\n\
-A quiet setup refuses to install while Rubylight is streaming; --end-streams ends the stream instead, and the client can reconnect once setup has finished.\n\n\
+A quiet setup refuses to install while Rubylight is streaming or a game or Work is still open; --end-streams ends that instead, and the client can reconnect once setup has finished.\n\n\
 --usbip-driver installs the bundled Steam Deck and DualSense USB audio and haptics driver. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
 --wake-on-lan turns on the wake settings of the wired network adapters, so a client can wake this PC from sleep. It is optional, off by default, and its choice is kept for updates. --no-wake-on-lan leaves the adapters as they are.\n\n\
 By default setup uninstalls Vibepollo, Apollo and Sunshine and imports their settings. --side-by-side keeps them instead: Rubylight installs alongside with its own service (RubylightService), its own ports and new settings, and clients add this PC with the port setup reports. Updates, repairs and uninstalling keep to that. Without another host on this PC it installs the same way, so another host can follow. An installed Rubylight that runs as ApolloService is refused: uninstall it first. Setup does not turn a side-by-side installation into a replacing one; uninstall it and delete its settings first.\n\n\
 --installed-by is for the packages of winget and Chocolatey. Setup remembers the name, so Rubylight can say which command updates it, and removing the package also removes Rubylight's drivers. Such a quiet setup never replaces another streaming host by itself: it stops with exit code 4 until --side-by-side or --replace-host says what to do.\n\n\
 Rubylight needs an AMD Radeon GPU with its AMF video encoder, an NVIDIA GPU with its NVENC video encoder or an Intel GPU with its Quick Sync video encoder; setup explains and stops on any other PC.\n\n\
-Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 4 another streaming host is installed, 5 Rubylight is streaming, 6 no graphics card with a video encoder, 1 failed.";
+Exit codes: 0 done, 3010 done but Windows must restart, 1223 cancelled, 4 another streaming host is installed, 5 Rubylight is streaming or something is still open, 6 no graphics card with a video encoder, 1 failed.";
 
 fn main() {
     let started = SystemTime::now();
@@ -451,7 +460,7 @@ fn main() {
                 match ui::progress(TITLE, "Updating Rubylight", true, move |progress| {
                     let mut notes = Vec::new();
                     let mut restart_needed = false;
-                    let folder = system::win32_path(&folder)?;
+                    let folder = install::install_path(&folder)?;
                     // A lost or malformed record heals here too, for the
                     // launcher and the scripts, as a reinstall's does.
                     detect::record_service(detect::side_by_side())?;
@@ -480,11 +489,8 @@ fn main() {
                     if let Err(error) = install::refresh_service_name() {
                         notes.push(format!("The service name could not be updated: {error:#}"));
                     }
-                    if let Err(error) = install::secure_install(&folder) {
-                        notes.push(format!(
-                            "The permissions of {} could not be restricted: {error:#}",
-                            folder.display()
-                        ));
+                    if let Err(error) = install::lock_down(&folder) {
+                        notes.push(format!("{error:#}"));
                     }
                     install::refresh_entries(&folder, &mut notes);
                     wake::after_update(&install::profile(), wake_on_lan, &mut notes, |notes| {
@@ -562,9 +568,8 @@ fn run_install(args: &Arguments) -> i32 {
         return not_installed(args, &exit::other_host(&hosts));
     }
     // Sampled for the dialogs below and re-probed before installing (see
-    // the re-probe after them); both stay false in a quiet run.
-    let mut streaming = false;
-    let mut previous_host = false;
+    // the re-probe after them); a quiet run keeps this value.
+    let mut activity = Activity::Idle;
     // A quiet run applies the saved Wake-on-LAN choice; an update that did not ask leaves the
     // adapters as they are, as an update from the console does.
     let mut apply_wake = true;
@@ -592,13 +597,14 @@ fn run_install(args: &Arguments) -> i32 {
         // Rubylight restarts and the client connects again afterwards, as
         // with Vibepollo's installer. A new side-by-side installation has no
         // host of its own to ask; the default port's answer is the other's.
-        streaming =
-            (found.current().is_some() || !side_by_side) && install::streaming(&install::profile());
+        if found.current().is_some() || !side_by_side {
+            activity = install::activity(&install::profile());
+        }
         // A previous host that setup stops is warned about even when it
         // cannot positively report a stream: Vibepollo, Apollo and
         // Sunshine blank the counts, and install ends their processes
         // all the same.
-        previous_host = found.current().is_some()
+        let previous_host = found.current().is_some()
             || (!side_by_side
                 && (!found.other_hosts().is_empty() || !found.other_services.is_empty()));
         let choosable = args.install_dir.is_none() && detect::folder_choosable(&found);
@@ -613,7 +619,7 @@ fn run_install(args: &Arguments) -> i32 {
                 every_page
             };
             let mut text = detect::summary(&found, &folder, side_by_side, updating);
-            if let Some(streams) = questions::streams(streaming, updating, previous_host) {
+            if let Some(streams) = questions::streams(activity, updating, previous_host) {
                 text.push_str("\n\n");
                 text.push_str(streams);
             }
@@ -657,7 +663,7 @@ fn run_install(args: &Arguments) -> i32 {
             } else if !choice.accepted {
                 return CANCELLED;
             }
-            end_streams |= streaming || previous_host;
+            end_streams |= activity != Activity::Idle || previous_host;
             break;
         }
         if pages.usbip {
@@ -702,18 +708,30 @@ fn run_install(args: &Arguments) -> i32 {
     }
     // The dialogs above took time, and the streaming answer was sampled
     // before the first of them: probe again immediately before the
-    // progress phase, and say so once if a stream started in between
-    // (a quiet setup keeps refusing in `install` instead).
-    let streaming_now =
-        (found.current().is_some() || !side_by_side) && install::streaming(&install::profile());
-    if streaming_now && !streaming && !previous_host && !args.quiet {
-        ui::message_box(
-            TITLE,
-            "Rubylight is streaming. Installing ends the stream and closes games started from Moonlight; connect again when setup has finished.",
-        );
-    }
+    // progress phase, and ask once more if a stream, a game or Work
+    // started in between: nothing was changed yet, so Cancel, Esc and X
+    // still end setup (a quiet setup keeps refusing in `install` instead).
+    let activity_now = if found.current().is_some() || !side_by_side {
+        install::activity(&install::profile())
+    } else {
+        Activity::Idle
+    };
     if !args.quiet {
-        end_streams |= streaming_now;
+        if let Some(text) = questions::started_meanwhile(activity, activity_now) {
+            let updating = install::updates_in_place(&found, &folder);
+            let choice = ui::ask(
+                TITLE,
+                &questions::heading(updating),
+                text,
+                questions::start(updating),
+                None,
+                None,
+            );
+            if !choice.accepted {
+                return CANCELLED;
+            }
+        }
+        end_streams |= activity_now != Activity::Idle;
     }
     // A quiet run asks nothing: without an option it gives no answer to save.
     let usbip_answer = args.usbip_driver.or((!args.quiet).then_some(usbip_driver));
@@ -751,9 +769,6 @@ fn run_install(args: &Arguments) -> i32 {
             for note in outcome.not_ready.iter().chain(&outcome.notes) {
                 log::line(format!("note: {note}"));
             }
-            for warning in &outcome.warnings {
-                log::line(format!("warning: {warning}"));
-            }
             let side_by_side_text = outcome.side_by_side.then(|| {
                 install::side_by_side_result(
                     outcome.web_port,
@@ -788,10 +803,6 @@ fn run_install(args: &Arguments) -> i32 {
                 for note in install::notes_to_show(&outcome.notes) {
                     text.push_str("\n\n");
                     text.push_str(note);
-                }
-                for warning in &outcome.warnings {
-                    text.push_str("\n\n");
-                    text.push_str(warning);
                 }
                 // After the install committed: read-only, bounded, never an error.
                 finish_qr::show_if_interactive(
@@ -1165,6 +1176,29 @@ mod tests {
         assert!(!main.contains(concat!("continuing without ", "it")));
         assert!(main.contains("args.repair_drivers && !args.now"));
         assert!(main.contains("system::sweep_stale_setup_tasks()"));
+    }
+    #[test]
+    fn a_no_to_what_opened_meanwhile_ends_setup_before_it_changes_anything() {
+        let main = include_str!("main.rs");
+        let asked = main
+            .split("= questions::started_meanwhile(")
+            .nth(1)
+            .unwrap();
+        let asked = asked.split("end_streams |=").next().unwrap();
+        let words = asked.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains("let choice = ui::ask("), "{words}");
+        assert!(
+            words.contains("if !choice.accepted { return CANCELLED; }"),
+            "{words}"
+        );
+        // Nothing is kept or installed before the answer.
+        let install = main.split("fn run_install(").nth(1).unwrap();
+        let before = install
+            .split("questions::started_meanwhile(")
+            .next()
+            .unwrap();
+        assert!(!before.contains("log::keep("));
+        assert!(!before.contains("install::Options {"));
     }
     #[test]
     fn an_update_waits_for_a_setup_that_is_running() {

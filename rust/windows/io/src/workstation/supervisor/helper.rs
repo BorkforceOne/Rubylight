@@ -207,7 +207,16 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
         // SYSTEM pipe. Installed created a fresh duplicate into this exact
         // pinned process. Endpoint checks the generation, sequence and unused
         // approval key before handing it to this sole consumer.
-        let image = private(unsafe { ApprovedExecutable::accept_from_host(handle, fingerprint) })?;
+        let image = unsafe { ApprovedExecutable::accept_from_host(handle, fingerprint) };
+        // A game's worker is there for that one program, Work's for all the others too.
+        let image = image.map_err(|error| match self.game {
+            Some(_) => ProviderError::Unavailable,
+            None => Refusal {
+                status: crate::workstation::refusal::status(&error),
+                ..RefusalReason::Application.into()
+            }
+            .into_error(),
+        })?;
         private(worker.recheck())?;
         if let Some((game, entered)) = &mut self.game {
             // One game, once. Its sound needs the isolated output.

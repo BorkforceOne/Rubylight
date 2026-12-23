@@ -289,6 +289,7 @@ fn not_found_requires_untouched_output_and_one_active_physical_console() {
         },
     ];
     assert!(confirms_missing_child(
+        Some(true),
         ERROR_NOT_FOUND,
         u32::MAX,
         Some(1),
@@ -300,10 +301,18 @@ fn not_found_requires_untouched_output_and_one_active_physical_console() {
         windows::Win32::Foundation::ERROR_ACCESS_DENIED,
         WIN32_ERROR(1),
     ] {
-        assert!(!confirms_missing_child(error, u32::MAX, Some(1), 1, &raw));
+        assert!(!confirms_missing_child(
+            Some(true),
+            error,
+            u32::MAX,
+            Some(1),
+            1,
+            &raw
+        ));
     }
     for value in [0, 1, 7] {
         assert!(!confirms_missing_child(
+            Some(true),
             ERROR_NOT_FOUND,
             value,
             Some(1),
@@ -313,6 +322,7 @@ fn not_found_requires_untouched_output_and_one_active_physical_console() {
     }
     for expected in [None, Some(0), Some(2)] {
         assert!(!confirms_missing_child(
+            Some(true),
             ERROR_NOT_FOUND,
             u32::MAX,
             expected,
@@ -337,6 +347,7 @@ fn not_found_requires_untouched_output_and_one_active_physical_console() {
             state_code: code,
         };
         assert!(!confirms_missing_child(
+            Some(true),
             ERROR_NOT_FOUND,
             u32::MAX,
             Some(1),
@@ -345,6 +356,7 @@ fn not_found_requires_untouched_output_and_one_active_physical_console() {
         ));
     }
     assert!(!confirms_missing_child(
+        Some(true),
         ERROR_NOT_FOUND,
         u32::MAX,
         Some(1),
@@ -352,10 +364,37 @@ fn not_found_requires_untouched_output_and_one_active_physical_console() {
         &[]
     ));
     assert!(!confirms_missing_child(
+        Some(true),
         ERROR_NOT_FOUND,
         u32::MAX,
         Some(1),
         1,
         &[console, console]
     ));
+}
+
+#[test]
+fn child_sessions_turned_off_leave_none_unless_there_is_a_second_desktop() {
+    let session = |session_id, state_code| RawSession {
+        session_id,
+        state_code,
+    };
+    let alone = [
+        session(0, WTSDisconnected.0),
+        session(1, WTSActive.0),
+        session(65536, WTSListen.0),
+    ];
+    let access_denied = windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    let none = |enabled, error, child, raw: &[RawSession]| {
+        confirms_missing_child(enabled, error, child, Some(1), 1, raw)
+    };
+    for error in [ERROR_NOT_FOUND, access_denied, WIN32_ERROR(50)] {
+        assert!(none(Some(false), error, u32::MAX, &alone));
+        assert!(!none(Some(false), error, 2, &alone));
+        assert!(!none(None, error, u32::MAX, &alone));
+        for left in [WTSActive.0, WTSDisconnected.0, WTSDown.0] {
+            let raw = [alone[0], alone[1], session(2, left)];
+            assert!(!none(Some(false), error, u32::MAX, &raw));
+        }
+    }
 }

@@ -11,6 +11,13 @@ use xmltree::Element;
 
 const LIMIT: usize = 256 * 1024;
 const MAX_XML_EVENTS: usize = 16_384;
+/// The service igd-next names in every request it writes.
+const IP_SERVICE: &str = "urn:schemas-upnp-org:service:WANIPConnection:1";
+/// The same actions on a router whose internet connection is a PPP one, as KPN's Box 12.
+/// It answers 400 to a request that names any other service (#344).
+const PPP_SERVICE: &str = "urn:schemas-upnp-org:service:WANPPPConnection:1";
+/// Marks the control address of such a router: the address is all [`Bounded`] gets to see.
+const PPP_MARK: &str = "ppp";
 
 /// Rejects DTD declarations (`<!DOCTYPE`, `<!ENTITY`, etc.) and NUL bytes (which
 /// could smuggle UTF-16/UTF-32 DTDs past ASCII scanning) before invoking `xml-rs`,
@@ -120,13 +127,18 @@ fn client() -> Result<&'static Client> {
 pub(super) struct Bounded;
 impl Provider for Bounded {
     async fn send_async(url: &str, action: &str, body: &str) -> Result<String, RequestError> {
+        let (url, mark) = url.split_once('#').unwrap_or((url, ""));
+        let named = |request: &str| match mark {
+            PPP_MARK => request.replacen(IP_SERVICE, PPP_SERVICE, 1),
+            _ => request.to_owned(),
+        };
         let request = async {
             let response = client()?
                 .post(url)
                 .timeout(Duration::from_secs(3))
-                .header("SOAPAction", action)
+                .header("SOAPAction", named(action))
                 .header("Content-Type", "text/xml")
-                .body(body.to_owned())
+                .body(named(body))
                 .send()
                 .await?;
             let bytes = bytes(response).await?;
@@ -146,9 +158,7 @@ fn service(node: &Element) -> Option<&Element> {
         && text(node, "serviceType").is_some_and(|value| {
             matches!(
                 value.as_str(),
-                "urn:schemas-upnp-org:service:WANIPConnection:1"
-                    | "urn:schemas-upnp-org:service:WANIPConnection:2"
-                    | "urn:schemas-upnp-org:service:WANPPPConnection:1"
+                IP_SERVICE | "urn:schemas-upnp-org:service:WANIPConnection:2" | PPP_SERVICE
             )
         })
     {
@@ -196,11 +206,13 @@ async fn from_location(
         Some(base) => endpoint(&location, &base, &location)?,
         None => location.clone(),
     };
-    let control = endpoint(
+    let mut control = endpoint(
         &base,
         &text(service, "controlURL").context("UPnP control URL missing")?,
         &location,
     )?;
+    let ppp = text(service, "serviceType").as_deref() == Some(PPP_SERVICE);
+    control.set_fragment(ppp.then_some(PPP_MARK));
     let schema = endpoint(
         &base,
         &text(service, "SCPDURL").context("UPnP schema URL missing")?,
@@ -339,6 +351,50 @@ mod tests {
             .is_err()
         );
         server.abort();
+    }
+
+    /// A router that answers only requests for the service it has, as KPN's Box 12 does (#344).
+    async fn strict_router(
+        service: &'static str,
+    ) -> (Gateway<Bounded>, tokio::task::JoinHandle<()>) {
+        use axum::{
+            Router,
+            http::{HeaderMap, StatusCode},
+            routing::{get, post},
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let router = Router::new()
+            .route("/root.xml", get(move || async move { format!("<root><device><serviceList><service><serviceType>{service}</serviceType><controlURL>/upnp/control/WANIPConn1</controlURL><SCPDURL>/schema.xml</SCPDURL></service></serviceList></device></root>") }))
+            .route("/schema.xml", get(|| async { "<scpd><actionList /></scpd>" }))
+            .route("/upnp/control/WANIPConn1", post(move |headers: HeaderMap, body: String| async move {
+                let action = headers["soapaction"].to_str().unwrap().to_owned();
+                if action != format!("\"{service}#GetExternalIPAddress\"")
+                    || !body.contains(&format!("xmlns:m=\"{service}\""))
+                {
+                    return (StatusCode::BAD_REQUEST, String::new());
+                }
+                (StatusCode::OK, format!("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetExternalIPAddressResponse xmlns:u=\"{service}\"><NewExternalIPAddress>203.0.113.7</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>"))
+            }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let location = Url::parse(&format!("http://{addr}/root.xml")).unwrap();
+        let gateway = from_location(client().unwrap(), location, addr)
+            .await
+            .unwrap();
+        (gateway, server)
+    }
+
+    #[tokio::test]
+    async fn requests_name_the_service_the_router_has() {
+        for service in [IP_SERVICE, PPP_SERVICE] {
+            let (gateway, server) = strict_router(service).await;
+            assert_eq!(
+                gateway.get_external_ip().await.unwrap().to_string(),
+                "203.0.113.7",
+                "{service}"
+            );
+            server.abort();
+        }
     }
 
     #[test]

@@ -272,6 +272,8 @@ struct Session {
     qp_map: bool,
     /// The driver returns per-block statistics (`enableOutputStats`).
     block_stats: bool,
+    /// A picture with a delta map was submitted.
+    map_sent: bool,
     /// The QP delta map for the next submission, left off a keyframe.
     next_map: Option<Vec<i8>>,
     /// The buffer the next delta map is filled into, taken back from the

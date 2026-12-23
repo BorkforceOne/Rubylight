@@ -38,6 +38,223 @@ fn joined_rejects_unknown_or_ended_guests_without_recording_pads() {
     assert!(guests.streaming.load(Ordering::Acquire));
 }
 
+/// The place ends while the second screen starts: the first screen's controllers are still
+/// listed, so that they are unplugged.
+#[test]
+fn a_refused_second_screen_leaves_the_first_ones_controllers_listed() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let mut client = f.client(0);
+    client.uuid = "guest-device".into();
+    let Admission::Granted { id, .. } = ({
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        state.admit(
+            "guest-device",
+            "Guest",
+            JoinPolicy::Allow,
+            Permission::Controller,
+            unix_now(),
+            Instant::now(),
+        )
+    }) else {
+        panic!("expected guest to be admitted");
+    };
+    let [first, second] = [client.clone(), client.second_screen()].map(|client| {
+        let mut launch = f.launch(client, Role::Stream);
+        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        launch
+    });
+    assert!(guests.joined(id, &first));
+    guests.kick(&f.host, id).unwrap();
+    assert!(!guests.joined(id, &second));
+    assert!(locked(&guests.pads)[&id].contains(&crate::controller_sessions::key(&first)));
+    guests.unplug_guest_pad(&f.host, id);
+    assert!(locked(&guests.pads).is_empty());
+}
+
+/// A guest whose connection was lost keeps its place without a stream; its Nightjar asks why the
+/// stream ended before it reconnects by itself.
+#[test]
+fn a_guest_without_a_stream_learns_why_its_place_ended() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let join = |device: &str, streams: bool| {
+        let mut client = f.client(0);
+        client.uuid = device.into();
+        let mut launch = f.launch(client, Role::Stream);
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        let Admission::Granted { id, .. } = state.admit(
+            device,
+            "Guest",
+            JoinPolicy::Allow,
+            Permission::Controller,
+            unix_now(),
+            Instant::now(),
+        ) else {
+            panic!("expected guest to be admitted");
+        };
+        drop(state);
+        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        assert!(guests.joined(id, &launch));
+        if !streams {
+            locked(&guests.state).left(&launch.id);
+        }
+        id
+    };
+    for streams in [false, true] {
+        let kicked = join("kicked", streams);
+        let blocked = join("blocked", streams);
+        guests.kick(&f.host, kicked).unwrap();
+        guests.revoke(&f.host, blocked).unwrap();
+        let reason = |device| f.host.last_failure(device);
+        assert_eq!(reason("kicked").as_deref(), Some(policy::KICKED));
+        assert_eq!(reason("blocked").as_deref(), Some(policy::REVOKED));
+        assert_eq!(reason("someone-else"), None);
+        f.host.clear_failure("kicked");
+        assert_eq!(reason("kicked"), None, "a start of its own is a new one");
+        let _ = locked(&guests.state).follow_game(None);
+    }
+
+    // Its time ended while it was away.
+    let _ = locked(&guests.state).follow_game(Some(("game-2", "parity-device")));
+    let now = unix_now();
+    {
+        let mut state = locked(&guests.state);
+        let asked = Instant::now();
+        let Admission::Waiting { id } = state.admit(
+            "late",
+            "Guest",
+            JoinPolicy::Ask,
+            Permission::Controller,
+            now,
+            asked,
+        ) else {
+            panic!("expected the guest to wait");
+        };
+        let stay = policy::MIN_LIFETIME;
+        assert!(state.approve_at(id, Permission::Controller, Some(stay), now, asked));
+    }
+    let over = Expired::take(
+        &mut locked(&guests.state),
+        now + policy::MIN_LIFETIME.as_secs(),
+    );
+    assert!(over.launches.is_empty());
+    over.end(&f.host);
+    assert_eq!(
+        f.host.last_failure("late").as_deref(),
+        Some(policy::EXPIRED)
+    );
+
+    // A stream it runs as no guest goes on, and reconnects when its connection is lost.
+    let mut client = f.client(0);
+    client.uuid = "kicked".into();
+    let remote_input = f.session(client.clone(), Role::InputOnly);
+    f.host.clear_failure("kicked");
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(f.host.last_failure("kicked"), None);
+    let over = Expired {
+        devices: vec!["kicked".into()],
+        launches: Vec::new(),
+    };
+    over.end(&f.host);
+    assert_eq!(f.host.last_failure("kicked"), None);
+
+    // The same for one that is about to start.
+    remote_input.stop();
+    let starting = f.launch(client, Role::InputOnly);
+    let id = starting.id.clone();
+    drop(f.host.sessions.lock().unwrap().queue(starting).unwrap());
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(f.host.last_failure("kicked"), None);
+
+    // One that is ending, or whose client never came, does not go on: the reason stays.
+    {
+        let mut sessions = f.host.sessions.lock().unwrap();
+        let abandoned = sessions.pending.get_mut(&id).unwrap();
+        abandoned.created -= butterpollo_session::session::LAUNCH_WAIT;
+    }
+    let kicked = join("kicked", false);
+    guests.kick(&f.host, kicked).unwrap();
+    assert_eq!(
+        f.host.last_failure("kicked").as_deref(),
+        Some(policy::KICKED)
+    );
+    drop(f.host.sessions.lock().unwrap().pending.remove(&id));
+}
+
+/// Dual screen mode: the second screen streams beside the first, in the same guest place.
+#[test]
+fn a_guests_streams_end_on_both_screens() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let ways: [(&str, &dyn Fn(u32)); 4] = [
+        (policy::KICKED, &|id| guests.kick(&f.host, id).unwrap()),
+        (policy::REVOKED, &|id| guests.revoke(&f.host, id).unwrap()),
+        (policy::EXPIRED, &|_| {
+            let end = unix_now() + policy::MIN_LIFETIME.as_secs() + 1;
+            let over = Expired::take(&mut locked(&guests.state), end);
+            over.end(&f.host);
+        }),
+        (policy::REVOKED, &|_| {
+            guests.remove_device(&f.host, "guest-device");
+        }),
+    ];
+    for (reason, end) in ways {
+        for starting in [false, true] {
+            let mut client = f.client(0);
+            client.uuid = "guest-device".into();
+            let id = {
+                let mut state = locked(&guests.state);
+                let _ = state.follow_game(None);
+                let _ = state.follow_game(Some(("game", "parity-device")));
+                let asked = Instant::now();
+                let Admission::Waiting { id } = state.admit(
+                    "guest-device",
+                    "Guest",
+                    JoinPolicy::Ask,
+                    Permission::Controller,
+                    unix_now(),
+                    asked,
+                ) else {
+                    panic!("expected the guest to wait");
+                };
+                let stay = Some(policy::MIN_LIFETIME);
+                assert!(state.approve(id, Permission::Controller, stay, unix_now()));
+                id
+            };
+            let [first, second] = [client.clone(), client.second_screen()].map(|client| {
+                let mut launch = f.launch(client, Role::Stream);
+                launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+                let canceled = f.host.sessions.lock().unwrap().queue(launch.clone());
+                assert!(canceled.unwrap().is_empty(), "the screens stream together");
+                assert!(guests.joined(id, &launch));
+                launch
+            });
+            assert_eq!(locked(&guests.pads)[&id].len(), 2);
+            let start = |launch: &Launch| {
+                let mut sessions = f.host.sessions.lock().unwrap();
+                sessions.start(launch.clone(), Default::default()).unwrap()
+            };
+            let mut streams = vec![start(&first)];
+            if !starting {
+                streams.push(start(&second));
+            }
+            end(id);
+            for stream in &streams {
+                assert!(stream.stopping(), "{reason}, starting: {starting}");
+                assert_eq!(stream.failure().as_deref(), Some(reason));
+            }
+            let mut sessions = f.host.sessions.lock().unwrap();
+            assert!(sessions.pending.is_empty(), "{reason}: it still starts");
+            sessions.active.clear();
+        }
+    }
+}
+
 #[test]
 fn kbm_transfer_away_from_owner_records_owner_release() {
     let f = Fixture::new();
@@ -129,6 +346,68 @@ fn kbm_transfer_away_from_owner_notifies_every_owner_session() {
     assert_eq!(guests.take_release(&owner_input), Some(ReleaseKind::Mouse));
     assert_eq!(guests.take_release(&owner_stream), None);
     assert_eq!(guests.take_release(&owner_input), None);
+}
+
+/// Dual screen mode: each of the guest's two streams holds keys and buttons of its own.
+#[test]
+fn a_guest_lets_go_on_both_screens() {
+    let f = Fixture::new();
+    let guests = &f.host.device_guests;
+    let mut client = f.client(0);
+    client.uuid = "guest-device".into();
+    let Admission::Granted { id, .. } = ({
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        state.admit(
+            "guest-device",
+            "Guest",
+            JoinPolicy::Allow,
+            Permission::ControllerKeyboardMouse,
+            unix_now(),
+            Instant::now(),
+        )
+    }) else {
+        panic!("expected guest to be admitted");
+    };
+    let [first, second] = [client.clone(), client.second_screen()].map(|client| {
+        let mut launch = f.launch(client, Role::Stream);
+        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        assert!(guests.joined(id, &launch));
+        Session::new(launch, Default::default())
+    });
+
+    // The mouse passes back to the PC.
+    guests.give_keyboard_mouse(Some(id)).unwrap();
+    guests.local_input();
+    for screen in [&second, &first] {
+        assert_eq!(guests.take_release(screen), Some(ReleaseKind::Mouse));
+        assert_eq!(guests.take_release(screen), None, "once each");
+    }
+    assert!(locked(&guests.release).is_empty());
+
+    // It loses keyboard and mouse while one screen has not let go of the mouse yet.
+    guests.give_keyboard_mouse(Some(id)).unwrap();
+    guests.local_input();
+    assert_eq!(guests.take_release(&first), Some(ReleaseKind::Mouse));
+    guests
+        .set_permission(&f.host, id, Permission::Controller)
+        .unwrap();
+    for screen in [&first, &second] {
+        assert_eq!(
+            guests.take_release(screen),
+            Some(ReleaseKind::KeyboardMouse)
+        );
+    }
+
+    // A screen that closed first keeps nobody waiting.
+    guests.release_later(Source::Guest(id), ReleaseKind::KeyboardMouse);
+    let still_open: BTreeSet<String> = [first.launch.id.clone()].into();
+    assert_eq!(
+        guests.take_release(&first),
+        Some(ReleaseKind::KeyboardMouse)
+    );
+    guests.reconcile_releases(&still_open, &BTreeSet::new(), true, 0);
+    assert!(locked(&guests.release).is_empty());
 }
 
 #[test]

@@ -6,7 +6,7 @@
 //! when the GPU's encoder cannot start, that is the error the stream reports.
 
 use crate::capture::{GpuImage, Image};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use butterpollo_media_policy::{WarningSink, encoder_focus, recorded_warnings, rtsp::Negotiated};
 
 mod rehearsal;
@@ -628,16 +628,7 @@ impl Encoder {
         tuning: &butterpollo_config::config::Config,
         shared: &mut SharedDevice,
     ) -> Result<Self> {
-        // The GPU the encoding adapter setting names, as capture opens it;
-        // the display's own GPU only when nothing is set. A Radeon beside
-        // another card that drives the monitor must probe on the Radeon.
-        let device = shared.open(|| crate::capture::Device::for_probe(
-            display,
-            tuning.get("adapter_name", ""),
-            tuning.get("adapter_pnp_id", ""),
-            tuning.get("capture", "auto"),
-        ))
-        .context("the encoder could not open the configured GPU. If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry. Otherwise check the adapter setting")?;
+        let device = shared.open(|| types::probe_device(display, tuning))?;
         require_encoding_gpu(&device)?;
         if config.codec == 3 {
             return Ok(Self::Pyrowave(Box::new(
@@ -715,6 +706,10 @@ impl Encoder {
             )),
             _ => Ok(()),
         }
+    }
+    /// Whether focus runs only in an encoder made with `encoder_focus` on.
+    pub fn focus_needs_new_encoder(&self) -> bool {
+        matches!(self, Self::Nvenc(e) if e.focus_needs_new_encoder())
     }
     pub fn set_focus_verify(&mut self, every: Option<u32>) {
         match self {

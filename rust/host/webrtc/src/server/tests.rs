@@ -825,6 +825,64 @@ async fn full_session_inbox_reports_error_on_answer_and_stop() {
     ));
 }
 
+/// A paired device signs in with a proof, a console user's own device with the console session.
+#[tokio::test]
+async fn a_proof_signs_in_a_paired_device() {
+    use butterpollo_session::{state::Client, webrtc::auth::proof_hex};
+    let f = Fixture::new();
+    let h = f.host.clone();
+    let clients = crate::WebRtcRuntime::for_host(&h).clients;
+    let console = clients.console_device(&h, "owner").unwrap();
+    let tv = Client::paired_over_webrtc("TV".into(), &"ab".repeat(16), &"cd".repeat(32));
+    h.paired
+        .write()
+        .unwrap()
+        .add_webrtc(&h.paired_path, tv.clone(), 32)
+        .unwrap();
+    let peer = Peer {
+        address: ([192, 168, 1, 9], 5000).into(),
+        local: ([192, 168, 1, 2], 8000).into(),
+        this_pc: false,
+        opened: Opened::PlainApp,
+    };
+    let mut page = clients.open_authenticated(peer.address.ip(), console.webrtc().unwrap().0);
+    let sign_in = async |device: &Client| {
+        let (client_id, secret) = device.webrtc().unwrap();
+        let Registered {
+            id,
+            closed: _closed,
+        } = clients.open(peer.address.ip()).unwrap();
+        let mut state = Connection::new(h.clone(), clients.clone(), Limits::default(), peer, id);
+        let proof = proof_hex(secret, state.challenge.nonce().unwrap()).unwrap();
+        let request = json!({"version":2,"type":"authenticate","clientId":client_id,"proof":proof});
+        let mut out = Vec::new();
+        state.handle(&request.to_string(), &mut out).await;
+        (state.client.is_some(), out)
+    };
+    let refused = |out: &[ServerMessage]| {
+        matches!(
+            out,
+            [ServerMessage::Error {
+                code: butterpollo_session::webrtc::protocol::ErrorCode::AuthenticationFailed,
+                ..
+            }]
+        )
+    };
+    let (signed_in, out) = sign_in(&console).await;
+    assert!(!signed_in && refused(&out), "{out:?}");
+    // Disabled on Devices, it gets the same answer.
+    for client in &mut h.paired.write().unwrap().clients {
+        client.enabled = client.uuid != console.uuid;
+    }
+    let (signed_in, out) = sign_in(&console).await;
+    assert!(!signed_in && refused(&out), "{out:?}");
+    assert!(page.closed.try_recv().is_err(), "the console page stays");
+
+    let (signed_in, out) = sign_in(&tv).await;
+    assert!(signed_in, "{out:?}");
+    assert!(matches!(out.first(), Some(ServerMessage::Authenticated)));
+}
+
 async fn ws_upgrade_and_read_first_frame(addr: SocketAddr) -> (tokio::net::TcpStream, Vec<u8>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

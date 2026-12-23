@@ -27,6 +27,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             v["platform"] = json!("windows");
             v["version"] = json!(env!("CARGO_PKG_VERSION"));
             v["restart_pending"] = json!(restart_pending(h, &c));
+            v["background_start"] = super::workstations::background_start(h);
             v
         }
         ("POST" | "PATCH", "/api/config") => {
@@ -34,11 +35,17 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .as_object()
                 .ok_or_else(|| anyhow::anyhow!("configuration must be an object"))?
                 .clone();
-            for key in ["status", "platform", "version", "restart_pending"] {
+            for key in [
+                "status",
+                "platform",
+                "version",
+                "restart_pending",
+                "background_start",
+            ] {
                 object.remove(key);
             }
             // The SteamGridDB key is kept in the administrators-only credentials folder, never in
-            // sunshine.conf, which every local user can read. The mask GET showed keeps it.
+            // sunshine.conf. The mask GET showed keeps it.
             let steamgriddb_key = match object.remove(sgdb::KEY_SETTING) {
                 None => None,
                 Some(Value::String(text)) if text.trim() == sgdb::MASK => None,
@@ -220,7 +227,12 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
         )?,
         ("POST", "/api/warnings/dismiss") => {
             let code = data.get("code").and_then(Value::as_str).unwrap_or_default();
-            butterpollo_stream::host_warnings::dismiss(&h.directory, &h.warnings, code)?;
+            // "Try again" beside the two warnings about a driver that crashed.
+            if data.get("retry").and_then(Value::as_bool) == Some(true) {
+                h.retry_encoder_starts(code)?;
+            } else {
+                butterpollo_stream::host_warnings::dismiss(&h.directory, &h.warnings, code)?;
+            }
             // The tray stops naming it.
             h.wake_maintenance();
             json!({"status":true})

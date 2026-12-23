@@ -30,6 +30,9 @@ use windows::Win32::{
     },
 };
 
+mod fault;
+pub use fault::{Fault, fault};
+
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
 static WRITING: AtomicU32 = AtomicU32::new(0);
 
@@ -150,8 +153,16 @@ pub fn initialize(directory: &Path) -> Result<()> {
         REPORTER.get().is_none(),
         "crash reporting already initialized"
     );
+    let installed = crate::service::is_installed_host(directory);
     let directory = directory.join("crashes");
     std::fs::create_dir_all(&directory)?;
+    // Before the first dump.
+    if installed && let Err(error) = crate::process::restrict_to_administrators(&directory) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "the permissions of the crash dumps could not be limited"
+        );
+    }
     prune_dumps(&directory);
     // SAFETY: CreateEventW returns a new event handle that nothing else owns.
     let completed =
@@ -638,6 +649,21 @@ mod tests {
         let context: CONTEXT = read(&bytes, exception.ThreadContext.Rva);
         assert_ne!(context.Rip, 0);
         assert_eq!({ exception.ExceptionRecord.ExceptionAddress }, context.Rip);
+        // The next start reads where it was: RaiseException is KernelBase's.
+        let crashed = std::fs::read_dir(directory.path().join("crashes"))
+            .unwrap()
+            .find_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.split('.').nth(1)?.parse::<u32>().ok()
+            })
+            .unwrap();
+        let Fault::Modules(modules) = fault(directory.path(), crashed, 0) else {
+            panic!("the dump names no module");
+        };
+        assert!(
+            modules[0].eq_ignore_ascii_case("KernelBase.dll"),
+            "{modules:?}"
+        );
     }
 
     #[test]
@@ -645,6 +671,15 @@ mod tests {
         let (directory, _) = report("panic");
         let panic = std::fs::read_to_string(directory.path().join("crashes/panic.txt")).unwrap();
         assert!(panic.contains("crash report regression"));
+        // A panic is no module's fault.
+        let crashed = std::fs::read_dir(directory.path().join("crashes"))
+            .unwrap()
+            .find_map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.split('.').nth(1)?.parse::<u32>().ok()
+            })
+            .unwrap();
+        assert_eq!(fault(directory.path(), crashed, 0), Fault::Unknown);
     }
 
     #[test]

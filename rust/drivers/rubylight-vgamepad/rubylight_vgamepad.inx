@@ -129,8 +129,9 @@ HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)(A;;GA;;;UD)"
 ; ================================ Shared ======================================
 
 [RubylightVhfGamepad_Install.AddReg]
-; Permit interactive users to open controller handles; SYSTEM/Admins and UD (WUDFHost) retain full access.
-HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)(A;;GA;;;UD)"
+; SYSTEM (the Rubylight service), administrators and the driver's own host process (UD) may open the
+; device. Setup puts the same list on an installed device (rust/setup/src/install/gamepad_access.rs).
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;UD)"
 
 [rubylight_vgamepad_Install]
 UmdfLibraryVersion = $UMDFVERSION$

@@ -80,7 +80,8 @@ def manifest_paths(cargo_args, root):
     return found
 
 
-def main(argv, root=None):
+def main(argv, root=None, tools=None):
+    """tools: a folder whose programs go before all others, for maccheck.py."""
     root = pathlib.Path(root or dev.ROOT).resolve()
     parser = argparse.ArgumentParser(prog='dev.py cargo', description=__doc__.split('\n')[0])
     parser.add_argument('--client', action='store_true', help="Nightjar's workspace and a client slot")
@@ -135,6 +136,8 @@ def main(argv, root=None):
             else:
                 env = dev.host_env(target, lock_directory=args.lock_directory, fast=args.fast,
                                    set_target_dir_env=set_target_dir_env, incremental=incr)
+            if tools:
+                env['PATH'] = dev.prepend_path(env.get('PATH', ''), [str(tools)])
             if cargo_args and cargo_args[0].startswith('+'):
                 env.pop('RUSTUP_TOOLCHAIN', None)
             say(f'dev cargo: target {effective_target}', flush=True)

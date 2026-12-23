@@ -19,26 +19,26 @@ Upgrading an existing host: see [Upgrading](#upgrading). Moving a portable Apoll
 
 ## Install or run portable
 
-Choose the installer or ZIP from the [latest stable download](https://github.com/RamazanKara/Rubylight/releases/latest). Match the version number to your download. The examples below use the [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.0.2) that matches this source tree.
+Choose the installer or ZIP from the [latest stable download](https://github.com/RamazanKara/Rubylight/releases/latest). Match the version number to your download. The examples below use the [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.1.0) that matches this source tree.
 
 | Package | How to start | Use |
 | --- | --- | --- |
-| `rubylight-setup-8.0.2.exe` | Run the installer, then open **Rubylight** from the Start menu. | Normal use: the Windows service, start with Windows, virtual displays and virtual controllers. |
-| `rubylight-8.0.2-windows-x64.zip` | Extract the whole archive and open **Start Rubylight.exe**. | Trying the host on a physical display without installing anything. |
+| `rubylight-setup-8.1.0.exe` | Run the installer, then open **Rubylight** from the Start menu. | Normal use: the Windows service, start with Windows, virtual displays and virtual controllers. |
+| `rubylight-8.1.0-windows-x64.zip` | Extract the whole archive and open **Start Rubylight.exe**. | Trying the host on a physical display without installing anything. |
 
 The installer sets up the host, the Windows service, Rubylight's virtual display driver and, unless you clear its box, the virtual gamepad driver for controllers. Two optional pages follow: **Install USB audio and haptics support** adds DualSense and Steam Deck USB audio and haptics through usbip-win2 (it can reconnect USB devices and may need a restart; see [DualSense USB audio and haptics](dualsense-haptics.md)), and **Turn on Wake-on-LAN** sets up the wired network adapters so a client can wake the PC. Both are off by default. Running a newer installer keeps your choices and doesn't ask again; **Change options…** on its first page brings both pages back. If setup finds Vibepollo, Apollo or Sunshine, it asks: **replace** it, which imports its settings and paired devices and uninstalls it (the default), or [**keep it and install alongside**](#keep-another-host-and-install-alongside).
 
 **The virtual display driver.** Rubylight's driver replaces libvirtualdisplay (SudoVDA), which setup removes once Rubylight's driver is running, unless you install alongside another host. Releases after 4.7.1 carry the driver signed with the maintainer's certificate ([Code signing policy](code-signing-policy.md)). For an unsigned driver (releases up to 4.7.1, or a build of your own), setup signs it on this PC with a key it deletes immediately afterwards; Windows needs neither test mode nor a restart. Smart App Control, Windows in S mode and App Control policies refuse such a locally signed driver. Setup and the console then say so, nothing is left half-installed, and streams use a physical display.
 
-- **Install folder.** New installations go to `C:\Program Files\Rubylight`; **Change folder…** picks another folder on a local drive. A folder that already holds other files gets a `Rubylight` folder inside it. A folder outside Program Files receives the same permissions as Program Files, so only administrators can change the programs the service runs. Updates install in place. To move an installation, uninstall it (settings and paired devices stay in `%PROGRAMDATA%\Butterpollo`) and install again. An installation in a folder that non-administrators own, such as `D:\Games\Rubylight`, cannot be updated in place; the installer moves it to `C:\Program Files\Rubylight` ([Troubleshooting](troubleshooting.md#an-update-says-rubylight-cannot-be-updated-in-its-folder)).
+- **Install folder.** New installations go to `C:\Program Files\Rubylight`; **Change folder…** picks another folder on a local drive. A folder that already holds other files gets a `Rubylight` folder inside it. A folder outside Program Files receives the same permissions as Program Files, so only administrators can change the programs the service runs. Updates install in place, also in a folder such as `D:\Games\Rubylight`. To move an installation, uninstall it (settings and paired devices stay in `%PROGRAMDATA%\Butterpollo`) and install again. Who may change the folder, or one above it, doesn't stop setup, but some links do ([Troubleshooting](troubleshooting.md#setup-stops-because-of-a-folder)).
 - **Installing during a stream.** Setup reports a running stream; **Install** ends it, closes games started from a client, installs and starts Rubylight again. Reconnect when setup has finished; the setup window shows the result on the host's desktop. **Install now** under **Settings → This PC → Updates** does the same from the console.
 
 **Command-line options.** `rubylight-setup-<version>.exe --help` lists them all:
 
 | Option | Effect |
 | --- | --- |
-| `--quiet` | Installs without the setup window. A quiet install refuses to stop a stream unless you add `--end-streams`, and replaces another host unless you add `--side-by-side`. |
-| `--install-dir <folder>` | The folder for a new installation. |
+| `--quiet` | Installs without the setup window. A quiet install refuses to stop a stream, or a game or Work that is still open, unless you add `--end-streams`, and replaces another host unless you add `--side-by-side`. |
+| `--install-dir <folder>` | The folder for a new installation. If it already holds other files, Rubylight goes into its subfolder `Rubylight`. |
 | `--side-by-side`, `--replace-host` | Keeps another streaming host, or replaces it. |
 | `--installed-by winget`, `--installed-by chocolatey` | For their packages; see [Install with a package manager](#install-with-a-package-manager). |
 | `--no-gamepad-driver`, `--no-display-driver` | Skips that driver. |
@@ -48,7 +48,7 @@ The installer sets up the host, the Windows service, Rubylight's virtual display
 | `--repair-drivers --now` | Sets the virtual display and gamepad drivers up again from this installation (`--driver display` or `--driver gamepad` for one). |
 | `--repair` | Repairs this installation once: starts the service again if it is stopped or does not answer, sets both drivers up again (never one you left out) and puts back the firewall rule and the Start menu shortcut. |
 
-The portable package installs no service. Virtual displays and virtual controllers need their Windows drivers, and the bundled virtual display driver is reached through the installed service. Keep the extracted libraries and the `assets` folder next to the executables. If Sunshine, Apollo or Vibepollo is serving the default ports, close it first or run Rubylight with [its own profile and ports](configuration.md#multiple-instances).
+The portable package installs no service. Virtual displays and virtual controllers need their Windows drivers, and the bundled virtual display driver is reached through the installed service. Start the portable host as administrator to use virtual controllers, the virtual mouse and keyboard and USB devices; without administrator rights, keyboard and mouse use ordinary Windows input, and a stream that asks for a virtual controller says what is missing. Keep the extracted libraries and the `assets` folder next to the executables. If Sunshine, Apollo or Vibepollo is serving the default ports, close it first or run Rubylight with [its own profile and ports](configuration.md#multiple-instances).
 
 ### Install commands and updates
 
@@ -77,7 +77,7 @@ Rubylight is not in winget or Chocolatey yet. Its setup is ready for them, and s
 
 - **Another streaming host is never replaced unasked.** With Sunshine, Apollo or Vibepollo on the PC, setup changes nothing and ends with exit code 4 until you say what you want: `--side-by-side` keeps that host and installs Rubylight [alongside it](#keep-another-host-and-install-alongside), `--replace-host` uninstalls it and imports its settings and paired devices. In winget, options go into `--custom "…"`; the Chocolatey package has a parameter for each.
 - **Everything else has the setup window's defaults:** service, firewall rule, virtual display and gamepad driver on; USB audio and Wake-on-LAN off. The options below change them, and updates keep your choices.
-- **A stream is never ended.** While Rubylight streams, setup changes nothing and ends with exit code 5. Exit code 6 means that no graphics card with a video encoder was found.
+- **A stream is never ended.** While Rubylight streams, or a game or Work is still open, setup changes nothing and ends with exit code 5. If nothing is open, add `--end-streams`, which closes whatever is: Rubylight 8.0.0 to 8.0.2 can report an open app by mistake after a Work check that failed. Exit code 6 means that no graphics card with a video encoder was found.
 - **Both ways of updating work.** Rubylight's own updates change the version Windows lists, which the package managers go by. **Settings → This PC → Updates** names the command.
 - **Uninstalling with the package manager** also removes Rubylight's drivers. Settings and paired devices stay ([Upgrading](#upgrading)); usbip-win2 stays too, as other programs may use it.
 

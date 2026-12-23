@@ -112,6 +112,7 @@ pub fn run(
             system::stop_service(service)
         },
         || {
+            install::share_settings(&profile);
             // A disabled service was never running; the files are restored.
             if system::start_service_unless_disabled(service)? {
                 install::wait_ready(install::probe(&profile), None)?;
@@ -240,15 +241,20 @@ fn prepare(
     progress: &Progress,
     lock: &mut Option<std::fs::File>,
 ) -> Result<Prepared> {
-    detect::scan().check_version()?;
+    let found = detect::scan();
+    found.check_version()?;
+    if let Some(current) = &found.service_install {
+        install::reopen(current);
+    }
     let install = std::fs::canonicalize(folder)?;
     let service =
         system::service_program(detect::service()).context("Rubylight service is not installed")?;
     check_service_folder(&service, &install)?;
-    // Both are the installed service's now: repair what earlier installers
-    // left, or refuse.
+    // Both are the installed service's: take back what others may change, and
+    // refuse links, which would lead the update elsewhere.
     install::prepare_profile(profile, true)?;
     install::prepare_install(folder)?;
+    install::refuse_closed(folder)?;
     // A reinstall may find the profile folder deleted; the lock lives in it.
     std::fs::create_dir_all(profile)?;
     // A non-shared handle rejects another updater until this transaction ends.
@@ -282,13 +288,14 @@ fn prepare(
     let staged = work.join("package");
     let backup = work.join("previous");
     let unpacked = (|| -> Result<_> {
-        system::restrict(&work, false)?;
+        system::unless_linked(&work, system::restrict(&work, false))?;
         std::fs::create_dir(&staged)?;
         progress.set("Verifying the update…");
         payload::Payload::open()?
             .context("The update installer has no package")?
             .extract(&staged)?;
         let entries = payload::verify(&staged)?;
+        install::unlinked_names(&install, &entries)?;
         let previous = payload::manifest(&install).context(
             "The installed package has no readable manifest; run the Rubylight installer to repair it",
         )?;
@@ -358,17 +365,14 @@ fn open_lock_for(profile: &Path, wait: Duration) -> std::io::Result<std::fs::Fil
 }
 /// The update stopped before it changed anything. The console shows the
 /// update record, so it says why there; the host itself only learns that
-/// setup exited. Only into a profile folder setup trusts, never while
-/// another setup holds update.lock (`lock` is this one's, if taken), and
+/// setup exited. Never through a link of anyone but an administrator, never
+/// while another setup holds update.lock (`lock` is this one's, if taken), and
 /// never over a record that names a backup still to be put back or says that
 /// this version is installed.
 pub(crate) fn record_refusal(profile: &Path, lock: Option<std::fs::File>, error: &anyhow::Error) {
     use std::os::windows::fs::MetadataExt;
     let recorded = (|| -> Result<()> {
-        let root = profile.parent().context("profile has no parent")?;
-        system::trusted_parents(root)?;
-        system::trusted_dir_only(root)?;
-        system::trusted_dir_only(profile)?;
+        let profile = &system::followed(profile)?;
         for name in ["update.lock", "update-result.json", "update-result.tmp"] {
             let entry = profile.join(name);
             match std::fs::symlink_metadata(&entry) {
@@ -377,12 +381,6 @@ pub(crate) fn record_refusal(profile: &Path, lock: Option<std::fs::File>, error:
                 Ok(meta) => {
                     if meta.file_attributes() & 0x400 != 0 || !meta.is_file() {
                         bail!("{} is not a regular file", entry.display());
-                    }
-                    if let Some(writer) = system::other_writer(&entry)? {
-                        bail!(
-                            "{} may be changed by {writer}, not only Administrators, SYSTEM or TrustedInstaller",
-                            entry.display()
-                        );
                     }
                 }
             }
@@ -507,6 +505,8 @@ pub(crate) fn drivers_settled(profile: &Path, drivers: &[Driver]) {
     }
 }
 
+/// Puts the new version's files into `install`. In a folder that also holds other files they get
+/// that folder's permissions, so they are locked down before anything starts from there.
 fn replace_package(staged: &Path, install: &Path, entries: &[payload::Entry]) -> Result<()> {
     for entry in entries {
         install::replace_file(
@@ -521,7 +521,8 @@ fn replace_package(staged: &Path, install: &Path, entries: &[payload::Entry]) ->
     payload::write_stub(
         &install.join("uninstall.exe"),
         payload::packaged_stub(staged, entries)?.as_deref(),
-    )
+    )?;
+    install::lock_down(install)
 }
 
 /// Shown in the update record when the service was left disabled.
@@ -676,8 +677,8 @@ fn has_pending_recovery(result: &Path) -> bool {
 }
 
 /// Supersede any interrupted-update recovery record without touching the old
-/// (potentially untrusted) installation or backup folder — used when
-/// `move_install` relocates Rubylight out of an untrusted directory.
+/// installation or backup folder — used when `move_install` relocates
+/// Rubylight out of a folder with a link in it.
 pub fn supersede_pending(profile: &Path) -> Result<()> {
     let result = profile.join("update-result.json");
     if !has_pending_recovery(&result) {
@@ -700,7 +701,7 @@ pub fn supersede_pending(profile: &Path) -> Result<()> {
     write_record(
         &result,
         &json!({"version":record["version"],"phase":"superseded","previous_backup":record["backup"],
-                "error":format!("An earlier update was not rolled back into the previous untrusted folder. Setup {} installs its complete package in the new location.{kept}", env!("CARGO_PKG_VERSION"))}),
+                "error":format!("An earlier update was not rolled back into the previous folder. Setup {} installs its complete package in the new location.{kept}", env!("CARGO_PKG_VERSION"))}),
     )
 }
 
@@ -717,9 +718,9 @@ pub fn recover(profile: &Path) -> Result<()> {
     recover_or_supersede_for(&result, None)
 }
 /// Roll back an interrupted update only when its recovery record points to
-/// `expected_install` and both the install and backup folders pass full trust
-/// verification; otherwise supersede the record so the upcoming complete
-/// installation proceeds safely without writing to an untrusted location.
+/// `expected_install` and no link leads out of the install or backup folder;
+/// otherwise supersede the record, so that the complete installation that
+/// follows doesn't write somewhere else.
 pub fn recover_for(profile: &Path, expected_install: &Path) -> Result<()> {
     let result = profile.join("update-result.json");
     if !result.is_file() {
@@ -820,9 +821,8 @@ fn recover_locked_for(result: &Path, expected_install: Option<&Path>) -> Result<
                     staging_canon.display()
                 );
             }
-            system::trusted_parents(install_path)?;
-            system::trusted_tree(install_path, &[])?;
-            system::trusted_tree(backup_path, &[])?;
+            // The backup is in it.
+            install::lock_down(install_path)?;
         }
         Ok(())
     })();
@@ -890,6 +890,10 @@ fn attempt_install(
         let recovery = (|| {
             stop()?;
             let restore = saved.restore(install);
+            // The files put back got the folder's permissions, as the new ones did.
+            if let Err(error) = install::lock_down(install) {
+                line(format!("note: {error:#}"));
+            }
             let started = restart();
             match (restore, started) {
                 (Ok(()), Ok(())) => Ok(()),

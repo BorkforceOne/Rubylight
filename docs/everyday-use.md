@@ -39,7 +39,7 @@ When a device keeps losing pictures at its bitrate, **Home** shows one card afte
 - After four more evenings, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
 - **No thanks** ends that tip for good. So does leaving it unanswered on three days. **Why?** shows the numbers.
 
-A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.3 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
+A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.1 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
 
 The measurements and your answers stay on this PC in `stream-tips.json`, without device names. If that file is lost, the tips start over; a limit you accepted stays in the device's settings. **All settings → This PC › Stream tips** (`stream_tips`) turns the tips off and deletes the file.
 
@@ -50,7 +50,7 @@ Rubylight finds the games your launchers have installed: Steam, Playnite, Epic G
 - **Your own apps.** **Games → Add games → Add manually** takes a program, a command with preparation and undo steps, a URL or a document.
 - **Covers.** Launchers' own covers are used where they exist. With a SteamGridDB key, Rubylight fetches the rest ([Covers from SteamGridDB](configuration.md#covers-from-steamgriddb)).
 - **A game's own settings.** Open a game to give it its own stream, display, input or encoder settings (including **Keep PC audio playing**), a frame limit, a graphics driver profile, or its settings files kept per device ([Settings for one app or device](configuration.md#settings-for-one-app-or-device), [Managed game files](configuration.md#managed-game-files)).
-- **Host Hub Sync.** Paired Nightjar devices sync per-game launch profiles, library metadata and ETag-cached cover art directly through the host, with per-device isolation and safe concurrent updates ([Host Hub Sync](native-api.md#host-hub-sync-hubsync)).
+- **The same covers on your devices.** When a game's cover changes on the PC, paired Nightjar devices load that one again. Nightjar also shows which settings the PC has set for a game.
 - **Playnite.** Games launched through Playnite get the stream's environment and are brought to the front ([Launch focus](configuration.md#launch-focus)).
 - **A clean start.** With **Launch curtain** on (**Settings → Games**, off by default), Nightjar keeps the game's cover over the stream while the game starts, instead of the desktop, store windows and splash screens, and the PC brings the game to the front when its store's window covers it. A launcher that wants a sign in or an update, or a Windows administrator prompt, shows on the device with **Show PC screen**; the PC never clicks them. Moonlight and other clients see the start as before ([Launch curtain](configuration.md#launch-curtain)).
 - **Who decides a setting.** On a game's page under **Per device** (in **More stream settings**), and in a device's **Settings** under **Stream settings**, each setting is a card that shows which layer decides it (this game on this device, the game, the device, then the host), every layer's value, and **Reset to inherited**.
@@ -103,7 +103,7 @@ Pairing a device gives it no Work permissions. This also applies to the first de
 4. Under **Device access**, select **Edit access** for a paired device. Work uses your signed-in Windows account inside the child session. Choose only the permissions you trust that device to use (viewing, control, terminal, clipboard, files, audio playback, internet access, and approval at this PC).
 5. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes Work permissions for all devices and cuts off active sessions immediately.
 
-**Resource preference** (**Balanced**, **Protect local gaming**, **Workstation priority**, or **Custom**) governs how Workstation shares CPU and GPU headroom with local gaming. For a controller-only game while someone uses the PC, see [background games with the co-op helper](nucleus-coop.md#background-streams).
+**Resource preference** (**Balanced**, **Protect local gaming**, **Workstation priority**, or **Custom**) governs how Workstation shares CPU and GPU headroom with local gaming. For a controller-only game while someone uses the PC, see [background streaming](configuration.md#background-streaming).
 
 ## Sleep and wake
 

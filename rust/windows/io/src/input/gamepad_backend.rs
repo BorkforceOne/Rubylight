@@ -1,7 +1,7 @@
 //! Virtual gamepad driver backend dispatch and VHF/ViGEmBus availability diagnostics.
 
 use super::gamepads::{GamepadTouchRequest, request};
-use super::{open_interface, vigem, xinput_pad};
+use super::{administrator, open_interface, vigem, xinput_pad};
 use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::{
     input_latency::{DRIVER_CALLS, Device},
@@ -59,6 +59,9 @@ pub(super) fn unavailable(error: &anyhow::Error) -> String {
             recovery::DevnodeState::Unknown,
             recovery::RecoveryState::Idle,
         );
+    }
+    if administrator::explains(error) {
+        return administrator::CONTROLLERS.into();
     }
     let recorded = crate::steam::registry_string(
         windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,

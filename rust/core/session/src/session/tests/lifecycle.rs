@@ -555,9 +555,13 @@ fn a_sent_picture_feeds_the_client_report_and_the_record_sink_alike() {
 
     let (sink, rows) = timing_record::channel(8);
     *session.timing_record.write().unwrap() = Some(Arc::new(sink));
-    session
-        .host_timings
-        .on_request(&HostTimingRequest { enabled: true }.encode());
+    session.host_timings.on_request(
+        &HostTimingRequest {
+            enabled: true,
+            ..Default::default()
+        }
+        .encode(),
+    );
     session.record_sent(2, 9_000, &stamps, epoch);
     let report = session.host_timings.take_report().unwrap();
     let (record, extra) =

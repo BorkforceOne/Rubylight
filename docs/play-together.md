@@ -12,7 +12,7 @@ Rubylight has several ways for more than one person to use the PC. They differ i
 | A friend far away plays along with Nightjar, with no PIN and no port forwarding | [Invite a friend over the internet](#invite-a-friend-over-the-internet) | The same picture | Nightjar and your link |
 | A friend watches or plays along without installing anything | [Guests in the browser](#guests-in-the-browser) | The same picture | A browser and your link |
 | Each player has their own picture in a split-screen game | [Co-op with Nucleus Co-op](#split-screen-co-op) | Their own instance of the game | A paired device each, and a Nucleus Co-op handler for the game |
-| You play a supported game while someone else uses the PC | [Background streaming](#background-streaming) | You see the game and they see the desktop | A controller, paired device and the explicitly selected co-op helper |
+| You play a supported game while someone else uses the PC | [Background streaming](#background-streaming) | You see the game and they see the desktop | A controller, a paired device, and the co-op helper chosen as the background game mode |
 | You move your game to another of your devices, or add a second screen | [Your own devices](#your-own-devices) | Your game | Your paired devices |
 
 ## Guests from other devices
@@ -43,7 +43,7 @@ Every instance runs the whole game, so co-op needs a PC that can run the game se
 
 ## Background streaming
 
-A device plays a game while someone else uses the PC. To play this way, [choose **Co-op helper**](nucleus-coop.md#background-streams) under **Settings → Games → Play together → Background game mode** and save. With **Workstation**, the default, these games stay closed until you turn on [**Games in the background**](workstation-mode.md#faq) in the Workstation setup; Rubylight never switches by itself.
+A device plays a game while someone else uses the PC. To play this way, [choose **Co-op helper**](nucleus-coop.md#background-streams) under **Settings → Games → Play together → Background game mode** and save. With **Workstation**, the default, these games stay closed; Rubylight never switches by itself.
 
 The helper runs one game instance with controller input. The person at the PC keeps the desktop, keyboard and mouse and sees a notification when the game starts. Audio may still play on the PC if no virtual playback device is available. Games with anti-cheat cannot use this mode. See [Background streaming](configuration.md#background-streaming).
 

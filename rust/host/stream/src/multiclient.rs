@@ -66,6 +66,13 @@ struct OwnerRelease {
     seen: std::collections::HashMap<String, u64>,
 }
 
+/// What a guest must let go of, and which of its streams still have to: each holds its own keys
+/// and buttons, and a device in Dual screen mode has two.
+struct GuestRelease {
+    kind: ReleaseKind,
+    streams: BTreeSet<String>,
+}
+
 /// Epoch-based condvar waker for the background `guests` sweeper thread so it parks with zero
 /// wakeups when idle and cannot lose a wakeup racing between state inspection and parking.
 #[derive(Default)]
@@ -119,16 +126,16 @@ pub struct DeviceGuests {
     streaming: AtomicBool,
     /// Holders that lost pointer ownership or keyboard-and-mouse permission and still hold
     /// buttons or keys on the PC.
-    release: Mutex<BTreeMap<u32, ReleaseKind>>,
+    release: Mutex<BTreeMap<u32, GuestRelease>>,
     owner_release: Mutex<OwnerRelease>,
     releasing: AtomicBool,
     /// The PC's own keyboard and mouse, watched while a guest may hold them.
     local: Mutex<Option<butterpollo_win_io::local_input::Watch>>,
     /// Whether the watcher failed to start, so the log says it once.
     local_failed: AtomicBool,
-    /// Each guest's controllers in the pool (`controller_sessions::key` of its launch), to
-    /// unplug when it may no longer play.
-    pads: Mutex<std::collections::BTreeMap<u32, String>>,
+    /// Each guest's controllers in the pool (`controller_sessions::key` of its launches, one for
+    /// each screen), to unplug when it may no longer play.
+    pads: Mutex<BTreeMap<u32, BTreeSet<String>>>,
     /// Latest waiter ticket per pending join request id so retried HTTP requests supersede
     /// abandoned blocking threads instead of racing on `Guests::outcome`.
     waiters: Mutex<std::collections::HashMap<u32, u64>>,
@@ -265,91 +272,87 @@ pub(crate) fn sweep(h: &Shared) {
             .collect();
         (live, live_owners, live_streams)
     };
-    let (game_ended, expired, keyboard_mouse, live_guests, streaming, unplug_pads) = {
+    let (game_ended, expired, keyboard_mouse, guest_streams, streaming, unplug_pads) = {
         let mut state = locked(&guests.state);
         let game_ended = state.follow_game(
             game.as_ref()
                 .map(|(generation, owner)| (generation.as_str(), owner.as_str())),
         );
-        let expired = state.expire(unix_now());
+        let expired = Expired::take(&mut state, unix_now());
         let gone: Vec<(u32, String)> = state
             .guests()
             .iter()
-            .filter_map(|g| Some((g.id, g.launch.clone()?)))
+            .flat_map(|g| g.launches.iter().map(|launch| (g.id, launch.clone())))
             .filter(|(_, launch)| !live.contains(launch))
             .collect();
         for (_, launch) in &gone {
             state.left(launch);
             tracing::info!(launch = %launch, "a guest's stream ended");
         }
-        // A view-only guest's controllers, or those of a guest that is gone (kicked, revoked,
-        // its time or game over), are evicted with its stream. A guest promoted to game owner
-        // via Continue Here keeps its controller key untouched so the new owner's pads are never
-        // unplugged. A guest that may play and lost its connection keeps its place, its pads
-        // parked like any device's.
+        // A view-only guest's controllers once no screen of it streams, or those of a guest that
+        // is gone (kicked, revoked, its time or game over), are evicted with its stream. A guest
+        // promoted to game owner via Continue Here keeps its controller keys untouched so the new
+        // owner's pads are never unplugged. A guest that may play and lost its connection keeps
+        // its place, its pads parked like any device's.
         // Collect pad keys under lock and evict outside `guests.state` (blocking up to 2 s).
-        let owner_pad_prefix = game
+        let pad_owner = game
             .as_ref()
-            .filter(|(_, owner)| !owner.is_empty())
-            .map(|(_, owner)| format!("{owner}:"));
+            .map(|(_, owner)| owner.as_str())
+            .filter(|owner| !owner.is_empty());
         let unplug_pads: Vec<(u32, String)> = {
             let mut pads = locked(&guests.pads);
             let unplug: Vec<u32> = gone
                 .iter()
                 .map(|(id, _)| *id)
                 .chain(pads.keys().copied().filter(|id| state.get(*id).is_none()))
-                .filter(|id| !state.get(*id).is_some_and(|g| g.permission.gamepads()))
+                .filter(|id| {
+                    state
+                        .get(*id)
+                        .is_none_or(|g| g.launches.is_empty() && !g.permission.gamepads())
+                })
                 .collect();
             unplug
                 .into_iter()
-                .filter_map(|id| {
-                    let key = pads.remove(&id)?;
-                    // A guest promoted to the running game's owner keeps its controller session.
-                    if owner_pad_prefix
-                        .as_deref()
-                        .is_some_and(|prefix| key.starts_with(prefix))
-                    {
-                        return None;
-                    }
-                    Some((id, key))
+                .flat_map(|id| {
+                    let keys = pads.remove(&id).unwrap_or_default();
+                    keys.into_iter().map(move |key| (id, key))
                 })
+                // A guest promoted to the running game's owner keeps its controller session.
+                .filter(|(_, key)| !pad_owner.is_some_and(|owner| pads_of(key, owner)))
                 .collect()
         };
         let streaming = state.streaming();
         if streaming {
             guests.streaming.store(true, Ordering::Release);
         }
-        let live_guests: BTreeSet<u32> = state
+        let guest_streams: BTreeSet<String> = state
             .guests()
             .iter()
-            .filter(|g| g.launch.is_some())
-            .map(|g| g.id)
+            .flat_map(|g| g.launches.iter().cloned())
             .collect();
         let keyboard_mouse: BTreeSet<u32> = state
             .guests()
             .iter()
-            .filter(|g| g.launch.is_some() && g.permission.keyboard_mouse())
+            .filter(|g| !g.launches.is_empty() && g.permission.keyboard_mouse())
             .map(|g| g.id)
             .collect();
         (
             game_ended,
             expired,
             keyboard_mouse,
-            live_guests,
+            guest_streams,
             streaming,
             unplug_pads,
         )
     };
-    guests.reconcile_releases(&live_guests, &live_owners, streaming, owner_gen_before);
+    guests.reconcile_releases(&guest_streams, &live_owners, streaming, owner_gen_before);
     if !game_ended.is_empty() {
         guests.answered.notify_all();
     }
     for launch in &game_ended {
         end_stream(h, launch, Ended::GameEnded);
     }
-    for launch in &expired {
-        end_stream(h, launch, Ended::Expired);
-    }
+    expired.end(h);
     if !streaming {
         let still_streaming = locked(&guests.state).streaming();
         guests.streaming.store(still_streaming, Ordering::Release);
@@ -372,6 +375,12 @@ pub(crate) fn sweep(h: &Shared) {
         );
     }
     crate::stream::party_audio::sync_slots_with_live(h, &live_streams);
+}
+
+/// Whether the pool's controllers under `key` are `device`'s, on either of its screens.
+fn pads_of(key: &str, device: &str) -> bool {
+    key.rsplit_once(':')
+        .is_some_and(|(client, _)| device_uuid(client) == device)
 }
 
 /// Watches the PC's own keyboard and mouse while a guest may hold them, and only then.
@@ -416,6 +425,53 @@ fn end_stream(h: &Host, launch: &str, ended: Ended) {
     };
     drop(canceled);
     tracing::info!(launch = %launch, reason = ended.message(), "guest's stream ended by the host");
+}
+
+/// Keeps why `device`'s guest place ended for its `/serverinfo`. A guest whose connection was lost
+/// has no stream that could say it, and its Nightjar asks before it reconnects by itself. A stream
+/// the device runs as no guest, such as Remote Input, goes on: the reason would not be its own.
+/// One that is ending, or a launch its client never took, is no such stream.
+fn keep_reason(h: &Host, device: &str, ended: Ended) {
+    let others =
+        |launch: &Launch| launch.guest().is_none() && device_uuid(&launch.client.uuid) == device;
+    let runs_another = {
+        let sessions = locked(&h.sessions);
+        sessions.pending.values().any(|p| p.live() && others(p))
+            || sessions
+                .active
+                .values()
+                .any(|s| !s.stopping() && others(&s.launch))
+    };
+    if !runs_another {
+        h.record_launch_failure(device, ended.message());
+    }
+}
+
+/// The guests whose time ended.
+struct Expired {
+    devices: Vec<String>,
+    launches: Vec<String>,
+}
+
+impl Expired {
+    /// Takes them out of `state`.
+    fn take(state: &mut Guests, now: u64) -> Self {
+        let over = state.guests().iter().filter(|guest| guest.expired(now));
+        Self {
+            devices: over.map(|guest| guest.device.clone()).collect(),
+            launches: state.expire(now),
+        }
+    }
+
+    /// Ends their streams, once the guests' lock is free.
+    fn end(&self, h: &Host) {
+        for device in &self.devices {
+            keep_reason(h, device, Ended::Expired);
+        }
+        for launch in &self.launches {
+            end_stream(h, launch, Ended::Expired);
+        }
+    }
 }
 
 impl DeviceGuests {
@@ -473,7 +529,7 @@ impl DeviceGuests {
         if invited.is_some_and(|guest| guest.ended(unix_now())) {
             return Err(Refusal::Revoked);
         }
-        if join_policy == JoinPolicy::Off || !join.plain || !join.joins_game {
+        if !join.plain || !join.joins_game {
             return Ok(Gate::NotGuest);
         }
         let device = device_uuid(&join.client.uuid);
@@ -495,24 +551,28 @@ impl DeviceGuests {
         let (admission, ended, expired) = {
             let mut state = locked(&self.state);
             let ended = state.follow_game(Some((&generation, &owner)));
-            let expired = state.expire(now);
-            let admission = state.admit(
-                device,
-                &name,
-                join_policy,
-                invited.map_or_else(|| policy::default_permission(&config), |g| g.permission),
-                now,
-                Instant::now(),
-            );
+            let expired = Expired::take(&mut state, now);
+            // The setting decides for a device this game does not know yet.
+            let admission = (join_policy != JoinPolicy::Off || state.knows(device)).then(|| {
+                state.admit(
+                    device,
+                    &name,
+                    join_policy,
+                    invited.map_or_else(|| policy::default_permission(&config), |g| g.permission),
+                    now,
+                    Instant::now(),
+                )
+            });
             (admission, ended, expired)
         };
         for launch in &ended {
             end_stream(h, launch, Ended::GameEnded);
         }
-        for launch in &expired {
-            end_stream(h, launch, Ended::Expired);
-        }
+        expired.end(h);
         self.wake_sweeper();
+        let Some(admission) = admission else {
+            return Ok(Gate::NotGuest);
+        };
         let id = match admission {
             Admission::Granted { id, permission } => {
                 tracing::info!(client = %join.client.name, guest = id, permission = permission.as_str(), "device joins as a guest");
@@ -632,15 +692,18 @@ impl DeviceGuests {
                 game.as_ref()
                     .map(|(generation, owner)| (generation.as_str(), owner.as_str())),
             );
-            let expired = state.expire(now);
+            let expired = Expired::take(&mut state, now);
             // If a guest was promoted to the running game's owner (Continue Here), drop its
             // stale guest pad mapping without unplugging the new owner's controller session.
             if let Some((_, owner)) = &game
                 && !owner.is_empty()
             {
-                let prefix = format!("{owner}:");
-                locked(&self.pads)
-                    .retain(|gid, key| state.get(*gid).is_some() || !key.starts_with(&prefix));
+                locked(&self.pads).retain(|gid, keys| {
+                    if state.get(*gid).is_none() {
+                        keys.retain(|key| !pads_of(key, owner));
+                    }
+                    !keys.is_empty()
+                });
             }
             let live = state.get(id).is_some_and(|g| !g.expired(now));
             (ended, expired, live)
@@ -648,15 +711,23 @@ impl DeviceGuests {
         for launch in &ended {
             end_stream(h, launch, Ended::GameEnded);
         }
-        for launch in &expired {
-            end_stream(h, launch, Ended::Expired);
-        }
+        expired.end(h);
         live
     }
 
-    /// Removes and evicts any controller slot recorded for guest `id`.
+    /// Whether the player blocked `client` in the running game. A block ends with its game, and
+    /// the device that plays the game has none.
+    pub(crate) fn blocked(&self, h: &Shared, client: &Client) -> bool {
+        let device = device_uuid(&client.uuid);
+        let _ = self.guest_live(h, 0);
+        running_game(h).is_some_and(|(_, owner)| owner != device)
+            && locked(&self.state).revoked().iter().any(|d| d == device)
+    }
+
+    /// Removes and evicts every controller slot recorded for guest `id`.
     pub(crate) fn unplug_guest_pad(&self, h: &Host, id: u32) {
-        if let Some(key) = locked(&self.pads).remove(&id) {
+        let keys = locked(&self.pads).remove(&id).unwrap_or_default();
+        for key in keys {
             h.controller_sessions.evict(&key);
         }
     }
@@ -671,12 +742,14 @@ impl DeviceGuests {
             && state.joined(id, &launch.id);
         drop(state);
         if valid {
-            locked(&self.pads).insert(id, crate::controller_sessions::key(launch));
+            locked(&self.pads)
+                .entry(id)
+                .or_default()
+                .insert(crate::controller_sessions::key(launch));
             self.streaming.store(true, Ordering::Release);
             self.wake_sweeper();
             true
         } else {
-            locked(&self.pads).remove(&id);
             false
         }
     }
@@ -691,13 +764,13 @@ impl DeviceGuests {
         } else {
             JoinPolicy::from_config(&h.config_snapshot())
         };
-        if join_policy == JoinPolicy::Off {
-            return false;
-        }
-        let Some((_, owner)) = running_game(h) else {
+        let Some((generation, owner)) = running_game(h) else {
             return invited.is_some();
         };
         let device = device_uuid(&client.uuid);
+        if join_policy == JoinPolicy::Off && !locked(&self.state).knows_in(&generation, device) {
+            return false;
+        }
         owner != device && !h.claimed_by(device)
     }
 
@@ -769,11 +842,17 @@ impl DeviceGuests {
     fn release_later(&self, source: Source, kind: ReleaseKind) {
         match source {
             Source::Guest(id) => {
-                let mut release = locked(&self.release);
-                release
+                let streams: BTreeSet<String> = locked(&self.state)
+                    .get(id)
+                    .map(|guest| guest.launches.iter().cloned().collect())
+                    .unwrap_or_default();
+                locked(&self.release)
                     .entry(id)
-                    .and_modify(|existing| *existing = existing.merge(kind))
-                    .or_insert(kind);
+                    .and_modify(|existing| {
+                        existing.kind = existing.kind.merge(kind);
+                        existing.streams.extend(streams.iter().cloned());
+                    })
+                    .or_insert(GuestRelease { kind, streams });
                 self.releasing.store(true, Ordering::Release);
             }
             Source::Owner => {
@@ -797,13 +876,16 @@ impl DeviceGuests {
     /// every active owner session has received the release or no guests are streaming.
     fn reconcile_releases(
         &self,
-        live_guests: &BTreeSet<u32>,
+        guest_streams: &BTreeSet<String>,
         live_owners: &BTreeSet<String>,
         streaming: bool,
         owner_gen_before: u64,
     ) {
         let mut release = locked(&self.release);
-        release.retain(|id, _| live_guests.contains(id));
+        release.retain(|_, wanted| {
+            wanted.streams.retain(|id| guest_streams.contains(id));
+            !wanted.streams.is_empty()
+        });
         let mut owner = locked(&self.owner_release);
         owner.seen.retain(|id, _| live_owners.contains(id));
         if owner.pending
@@ -832,7 +914,10 @@ impl DeviceGuests {
         match s.launch.guest() {
             Some(id) => {
                 let mut release = locked(&self.release);
-                let taken = release.remove(&id);
+                let taken = release
+                    .get_mut(&id)
+                    .and_then(|wanted| wanted.streams.remove(&s.launch.id).then_some(wanted.kind));
+                release.retain(|_, wanted| !wanted.streams.is_empty());
                 let owner = locked(&self.owner_release);
                 if release.is_empty() && !owner.pending {
                     self.releasing.store(false, Ordering::Release);
@@ -904,7 +989,7 @@ impl DeviceGuests {
                     device: g.device.clone(),
                     name: g.name.clone(),
                     permission: g.permission,
-                    streaming: g.launch.is_some(),
+                    streaming: !g.launches.is_empty(),
                     since: g.since,
                     expires: g.expires,
                 })
@@ -956,13 +1041,18 @@ impl DeviceGuests {
     }
 
     pub fn kick(&self, h: &Host, id: u32) -> Result<(), ActionError> {
-        let launch = locked(&self.state)
-            .kick(id)
-            .map_err(|_| ActionError::NotFound)?;
+        let (device, launches) = {
+            let mut state = locked(&self.state);
+            let device = state.get(id).map(|guest| guest.device.clone());
+            (device, state.kick(id).map_err(|_| ActionError::NotFound)?)
+        };
         locked(&self.kbm).forget(id);
         tracing::info!(guest = id, "guest kicked");
-        if let Some(launch) = launch {
-            end_stream(h, &launch, Ended::Kicked);
+        if let Some(device) = device {
+            keep_reason(h, &device, Ended::Kicked);
+        }
+        for launch in &launches {
+            end_stream(h, launch, Ended::Kicked);
         }
         let still_streaming = locked(&self.state).streaming();
         self.streaming.store(still_streaming, Ordering::Release);
@@ -971,14 +1061,19 @@ impl DeviceGuests {
     }
 
     pub fn revoke(&self, h: &Host, id: u32) -> Result<(), ActionError> {
-        let launch = locked(&self.state)
-            .revoke(id)
-            .map_err(|_| ActionError::NotFound)?;
+        let (device, launches) = {
+            let mut state = locked(&self.state);
+            let device = state.get(id).map(|guest| guest.device.clone());
+            (device, state.revoke(id).map_err(|_| ActionError::NotFound)?)
+        };
         self.answered.notify_all();
         locked(&self.kbm).forget(id);
         tracing::info!(guest = id, "guest revoked for this game");
-        if let Some(launch) = launch {
-            end_stream(h, &launch, Ended::Revoked);
+        if let Some(device) = device {
+            keep_reason(h, &device, Ended::Revoked);
+        }
+        for launch in &launches {
+            end_stream(h, launch, Ended::Revoked);
         }
         let still_streaming = locked(&self.state).streaming();
         self.streaming.store(still_streaming, Ordering::Release);
@@ -1001,10 +1096,11 @@ impl DeviceGuests {
         }
         // View only: its controllers leave the PC now; another permission plugs them in again
         // with the guest's next controller input.
-        if !permission.gamepads()
-            && let Some(key) = locked(&self.pads).get(&id).cloned()
-        {
-            h.controller_sessions.unplug(&key);
+        if !permission.gamepads() {
+            let keys = locked(&self.pads).get(&id).cloned().unwrap_or_default();
+            for key in &keys {
+                h.controller_sessions.unplug(key);
+            }
         }
         self.wake_sweeper();
         tracing::info!(
@@ -1021,7 +1117,7 @@ impl DeviceGuests {
             Some(id) => {
                 let state = locked(&self.state);
                 let guest = state.get(id).ok_or(ActionError::NotFound)?;
-                if !guest.permission.keyboard_mouse() || guest.launch.is_none() {
+                if !guest.permission.keyboard_mouse() || guest.launches.is_empty() {
                     return Err(ActionError::Invalid);
                 }
                 Source::Guest(id)
@@ -1056,7 +1152,7 @@ impl DeviceGuests {
         self.finish_removed(h, removed);
     }
 
-    fn finish_removed(&self, h: &Host, removed: Vec<(u32, Option<String>)>) {
+    fn finish_removed(&self, h: &Host, removed: Vec<(u32, Vec<String>)>) {
         self.answered.notify_all();
         if !removed.is_empty() {
             let mut kbm = locked(&self.kbm);
@@ -1064,9 +1160,9 @@ impl DeviceGuests {
                 kbm.forget(id);
             }
             drop(kbm);
-            for (id, launch) in removed {
-                if let Some(launch) = launch {
-                    end_stream(h, &launch, Ended::Revoked);
+            for (id, launches) in removed {
+                for launch in &launches {
+                    end_stream(h, launch, Ended::Revoked);
                 }
                 self.unplug_guest_pad(h, id);
             }
@@ -1103,7 +1199,10 @@ mod wake_tests {
         let _ = locked(&guests.kbm).give(Source::Guest(7), Instant::now());
         guests.local_input();
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
-        assert_eq!(locked(&guests.release).get(&7), Some(&ReleaseKind::Mouse));
+        assert_eq!(
+            locked(&guests.release).get(&7).map(|wanted| wanted.kind),
+            Some(ReleaseKind::Mouse)
+        );
 
         // Clearing the waker stops further notifications.
         guests.set_control_wake(None);

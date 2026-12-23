@@ -1,5 +1,9 @@
 //! Copy an existing Windows profile into an empty, independent Rust profile.
-use crate::{catalog, state};
+use crate::{
+    catalog,
+    private_files::{Private, after},
+    state,
+};
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_crypto::crypto;
@@ -137,11 +141,74 @@ fn copy_tree(
     }
     Ok(())
 }
+/// The earlier setting for the file with the console's sessions and API tokens.
+const ALIASES: &str = "vibeshine_file_state";
+/// The settings that name a private file, and the name it is kept private under.
+const PRIVATE: [(&str, &str); 4] = [
+    ("file_state", "sunshine_state.json"),
+    ("credentials_file", "sunshine_credentials.json"),
+    (ALIASES, "vibeshine_state.json"),
+    ("pkey", "credentials/cakey.pem"),
+];
+/// The folder copy brought `original` into `stage` under its old name too, which
+/// no setting names any more: it goes, and copies kept beside it are named after
+/// `target`, as those of a profile that never had another name. One that can't be
+/// removed or renamed stays, which the log says.
+fn drop_old_name(source: &Path, original: &Path, stage: &Path, target: &str) {
+    let Ok(original) = original.canonicalize() else {
+        return;
+    };
+    let (Ok(old), Some(name)) = (original.strip_prefix(source), original.file_name()) else {
+        return;
+    };
+    let Some(Ok(entries)) = stage.join(old).parent().map(std::fs::read_dir) else {
+        return;
+    };
+    let private = Private::of(stage, Vec::new());
+    // On Windows a target can be there under its name in another case.
+    let targets: Vec<PathBuf> = PRIVATE
+        .iter()
+        .filter_map(|(_, target)| stage.join(target).canonicalize().ok())
+        .collect();
+    for path in entries
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>()
+    {
+        let copy = path.file_name().unwrap_or_default().to_string_lossy();
+        let Some(rest) = after(&copy, &name.to_string_lossy()).map(str::to_owned) else {
+            continue;
+        };
+        if !path.is_file()
+            || private.keeps(&path)
+            || private.folders.iter().any(|it| path.starts_with(it))
+            || path.canonicalize().map_or(true, |it| targets.contains(&it))
+        {
+            continue;
+        }
+        let renamed = stage.join(format!("{target}{rest}"));
+        let moved = if rest.is_empty() || renamed.exists() {
+            std::fs::remove_file(&path)
+        } else {
+            renamed
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::rename(&path, &renamed))
+        };
+        if let Err(error) = moved {
+            tracing::warn!(file = %path.display(), %error, "an imported file keeps its old name");
+        }
+    }
+}
 pub fn import(source: &Path, destination: &Path) -> Result<()> {
     let source = source
         .canonicalize()
         .context("existing profile folder unavailable")?;
-    let config = Config::load(&source.join("sunshine.conf"))?;
+    let (mut config, retired) = Config::load_retiring(&source.join("sunshine.conf"))?;
+    // The host reads this setting no more, but the previous host's file is where it says.
+    if let Some(aliases) = retired.into_iter().find(|it| it.key == ALIASES) {
+        config.values.insert(aliases.key, aliases.value);
+    }
     if !source.join("sunshine.conf").is_file() {
         bail!("select the folder containing sunshine.conf");
     }
@@ -188,7 +255,8 @@ pub fn import(source: &Path, destination: &Path) -> Result<()> {
         bail!("profiles must be in independent folders");
     }
     let stage = destination.parent().unwrap().join(format!(
-        ".butterpollo-import-{}",
+        "{}{}",
+        crate::private_files::IMPORTING,
         hex::encode(butterpollo_crypto::crypto::random::<16>())
     ));
     let result = (|| -> Result<()> {
@@ -227,16 +295,27 @@ pub fn import(source: &Path, destination: &Path) -> Result<()> {
         }
         // Migrate an imported profile's vibeshine_state.json (under any custom
         // `vibeshine_file_state` path in the source file) without keeping the retired setting.
-        let aliases_source = config.path("vibeshine_file_state", &source, "vibeshine_state.json");
-        if aliases_source.is_file() && !stage.join("vibeshine_state.json").is_file() {
-            copy_file(
-                &aliases_source,
-                &stage.join("vibeshine_state.json"),
-                &mut files,
-                &mut total,
-            )?;
+        let aliases_source = config.path(ALIASES, &source, "vibeshine_state.json");
+        if aliases_source.is_file()
+            && (config.values.contains_key(ALIASES)
+                || !stage.join("vibeshine_state.json").is_file())
+        {
+            // The host can do without it: the console starts with what the folder copy brought.
+            let aliases = stage.join("vibeshine_state.json");
+            if config.values.contains_key(ALIASES)
+                && let Err(error) = state::load_json(&aliases_source, json!({"root":{}}))
+                    .and_then(|mut aliases| catalog::assign(&mut [], &mut aliases, &source))
+            {
+                tracing::warn!(
+                    file = %aliases_source.display(),
+                    error = %format!("{error:#}"),
+                    "the console's sessions are not imported"
+                );
+            } else {
+                copy_optional(&aliases_source, &aliases, &mut files, &mut total)?;
+            }
         }
-        rewritten.values.remove("vibeshine_file_state");
+        rewritten.values.remove(ALIASES);
         for (key, target) in [
             ("file_state", "sunshine_state.json"),
             ("file_apps", "apps.json"),
@@ -272,6 +351,9 @@ pub fn import(source: &Path, destination: &Path) -> Result<()> {
                 }
                 rewritten.values.remove(key);
             }
+        }
+        for (key, target) in PRIVATE {
+            drop_old_name(&source, &config.path(key, &source, target), &stage, target);
         }
         // Own existing PNG covers too, so uninstalling the original host does
         // not remove the migrated library's artwork. Commands remain intact.

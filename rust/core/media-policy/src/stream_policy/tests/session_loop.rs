@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::capture_policy::Freshness;
+use rubylight_protocol::control::SlowerGames;
 
 /// Times between a 60 fps game's pictures on three hosts, in 0.1 ms: four
 /// seconds each, in which 7.9.7 to 8.0 held 24 to 34 % of the frames back by
@@ -90,12 +91,32 @@ fn session(
 ) -> Vec<(f64, Option<usize>)> {
     session_of(false, stream, pacing, minimum_fps_target, ready, until)
 }
-/// `session` of the desktop, or of a game.
+/// `session` of the desktop, or of a game, with a client that asks for a
+/// steady slower game's pictures again, unless its display follows them.
 fn session_of(
     desktop: bool,
     stream: &Negotiated,
     pacing: Pacing,
     minimum_fps_target: &str,
+    ready: &[f64],
+    until: f64,
+) -> Vec<(f64, Option<usize>)> {
+    let still = |start| StillRefresh::new(start, stream, minimum_fps_target, desktop);
+    let said = if stream.vrr_low_latency {
+        SlowerGames::Even
+    } else {
+        SlowerGames::Repeat
+    };
+    let repeats = StillRefresh::repeats(said, stream);
+    session_with(still, repeats, stream, pacing, ready, until)
+}
+/// The session loop with this refresh of still pictures, and the pictures
+/// between those of a steady slower game sent again or not.
+pub(super) fn session_with(
+    still: impl Fn(Instant) -> StillRefresh,
+    repeats: bool,
+    stream: &Negotiated,
+    pacing: Pacing,
     ready: &[f64],
     until: f64,
 ) -> Vec<(f64, Option<usize>)> {
@@ -108,7 +129,7 @@ fn session_of(
     let period = crate::framegen::Rate(stream.fps_millihz()).period();
     let vrr = stream.vrr_low_latency;
     let arrival = vrr || pacing == Pacing::Arrival;
-    let mut still = StillRefresh::new(start, stream, minimum_fps_target, desktop);
+    let mut still = still(start);
     let mut pacer = Pacer::new(start, period)
         .with_hold(StillRefresh::late(period))
         .with_prediction_floor(Duration::from_millis(if vrr { 2 } else { 0 }))
@@ -123,6 +144,7 @@ fn session_of(
             next += 1;
         }
         let fresh = next.checked_sub(1).filter(|newest| last != Some(*newest));
+        still.repeat_steady_games(at(now), repeats);
         let pace = if let Some(newest) = fresh {
             if arrival {
                 observe_rates(&mut pacer, &source);
@@ -145,7 +167,7 @@ fn session_of(
             Pace::Claim => {
                 if let Some(newest) = fresh {
                     last = fresh;
-                    still.changed(at(now));
+                    still.new_picture(at(now));
                     if arrival {
                         pacer.claimed(at(now));
                     } else {

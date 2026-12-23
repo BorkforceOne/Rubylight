@@ -658,10 +658,10 @@ fn rate_control_hardens_ull_vbv_multipass_budget_and_in_place_reconfigure() -> R
     cfg.rcParams.vbvBufferSize = 400_000;
     cfg.rcParams.vbvInitialDelay = 200_000;
     let params = NV_ENC_RECONFIGURE_PARAMS::default();
-    assert!(rate_control::audit_reconfigure(&params, &cfg, true, false).is_err());
+    assert!(rate_control::audit_reconfigure(&params, &cfg, true).is_err());
     cfg.rcParams.vbvInitialDelay = 400_000;
-    assert!(rate_control::audit_reconfigure(&params, &cfg, false, false).is_err());
-    assert!(rate_control::audit_reconfigure(&params, &cfg, true, false).is_ok());
+    assert!(rate_control::audit_reconfigure(&params, &cfg, false).is_err());
+    assert!(rate_control::audit_reconfigure(&params, &cfg, true).is_ok());
     Ok(())
 }
 

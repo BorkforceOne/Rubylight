@@ -1,7 +1,7 @@
 //! Virtual display, gamepad and USBip driver setup; their repair is in
 //! `driver_repair`.
-use super::{driver_repair::Driver, profile};
-use crate::{detect, host_service, log::line, system, ui::Progress};
+use super::{driver_repair::Driver, gamepad_access, profile};
+use crate::{detect, host_service, log::line, system, ui::Progress, usb_driver};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -153,6 +153,12 @@ pub(super) fn run_drivers(
             Driver::Gamepad => gamepad_step_outcome(install, progress, notes),
         },
     );
+    if !gamepad {
+        // A driver left out now may be there from an earlier setup.
+        record_gamepad_access();
+        set_up.restart |=
+            limit_gamepad_device(SettleOutcome::Unconfirmed) == SettleOutcome::RestartRequired;
+    }
     if usbip {
         let script = install.join("drivers\\usbip\\install.ps1");
         if script.is_file() {
@@ -163,6 +169,8 @@ pub(super) fn run_drivers(
             notes.push("The USB audio and haptics package is missing. Run the complete Rubylight installer to add it.".into());
         }
     }
+    // Also a driver an earlier setup installed, whatever was chosen this time.
+    set_up.restart |= limit_usb_driver();
     set_up
 }
 /// The wanted drivers' steps, and what they left. A test brings steps of its own: the real ones
@@ -186,6 +194,36 @@ pub(super) fn run_driver_steps(
         }
     }
     set_up
+}
+
+/// Limit who may use the USB driver, if Rubylight installed it ([`usb_driver`]).
+/// Only the log says when that didn't work. Returns whether the driver's device
+/// doesn't run until Windows restarts.
+pub(super) fn limit_usb_driver() -> bool {
+    let warn = |error: &anyhow::Error| {
+        line(format!("warning: limiting the USB driver: {error:#}"));
+    };
+    let restart = |devices: &[String]| -> anyhow::Result<bool> {
+        line("restarting the USB driver's device so its access list applies");
+        for device in devices {
+            if restart_device(device)? != 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    match usb_driver::limit(restart, warn) {
+        Ok(outcome) => {
+            line(format!("USB driver access: {outcome:?}"));
+            outcome == usb_driver::Limited::RestartRequired
+        }
+        Err(error) => {
+            line(format!(
+                "warning: who may use the USB driver could not be limited: {error:#}"
+            ));
+            false
+        }
+    }
 }
 
 /// Outcome of a single driver installation/repair step.
@@ -318,21 +356,26 @@ pub(super) fn gamepad_step_outcome(
     let before_device = inspect_gamepad_device();
     let off = before_device.as_ref().is_some_and(|device| device.disabled);
     if let Some(outcome) = left_off(Driver::Gamepad, off, notes) {
+        // For when it is turned on again.
+        record_gamepad_access();
         return outcome;
     }
     forget_told(Driver::Gamepad);
     let script = rubylight_gamepad_driver(install, progress, notes);
     let mut restart_needed = script.restart;
     let gamepad_notes = notes.len() - before;
+    // Before the device restarts below: it starts with what is recorded.
+    record_gamepad_access();
     let settle_outcome = if script.executed && gamepad_notes == 0 && !restart_needed {
-        let outcome = settle_gamepad_device_after_install(before_device.as_ref());
-        restart_needed |= outcome == SettleOutcome::RestartRequired;
-        outcome
+        settle_gamepad_device_after_install(before_device.as_ref())
     } else if restart_needed {
         SettleOutcome::RestartRequired
     } else {
         SettleOutcome::Unconfirmed
     };
+    // Also after a failed script, which leaves an earlier driver running.
+    let settle_outcome = limit_gamepad_device(settle_outcome);
+    restart_needed |= settle_outcome == SettleOutcome::RestartRequired;
     // Rubylight's own driver uses Root\RubylightVirtualGamepad cleanly alongside
     // another host. Remove the legacy virtual gamepad driver only when not
     // installing side by side and the new driver settled as Ready without reboot.
@@ -344,7 +387,8 @@ pub(super) fn gamepad_step_outcome(
 
 /// Tri-state outcome of settling `Root\RubylightVirtualGamepad` after running its
 /// install script (#269).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// In order: of several devices, the last one counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SettleOutcome {
     /// The devnode is started with an active device interface and no pending reboot.
     Ready,
@@ -371,7 +415,7 @@ const RUBYLIGHT_GAMEPAD_HWID: &str = r"Root\RubylightVirtualGamepad";
 /// (`rubylight_vdisplay_proto::HARDWARE_ID`).
 const RUBYLIGHT_DISPLAY_HWID: &str = r"Root\RubylightVDisplay";
 /// Device interface GUID registered by `rubylight-vgamepad` once started.
-const RUBYLIGHT_GAMEPAD_INTERFACE: windows::core::GUID =
+pub(super) const RUBYLIGHT_GAMEPAD_INTERFACE: windows::core::GUID =
     windows::core::GUID::from_u128(0xb8a3e710_4f2d_4c91_9a18_6e2f5b841a01);
 const GAMEPAD_SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const GAMEPAD_SETTLE_POLL: Duration = Duration::from_millis(500);
@@ -446,31 +490,49 @@ pub(super) fn settle_gamepad_device_with(
             line(format!(
                 "restarting virtual gamepad device {instance_id} so the updated driver settles"
             ));
-            match restart_device(&instance_id) {
-                Ok(3010) => {
-                    line(format!(
-                        "pnputil /restart-device {instance_id} requested a Windows restart (3010)"
-                    ));
-                    return SettleOutcome::RestartRequired;
-                }
-                Ok(0) => {}
-                Ok(code) => {
-                    line(format!(
-                        "warning: pnputil /restart-device {instance_id} exited with code {code}"
-                    ));
-                }
-                Err(error) => {
-                    line(format!(
-                        "warning: could not restart virtual gamepad device {instance_id}: {error:#}"
-                    ));
-                }
-            }
-            wait_for_gamepad_settled(&mut inspect, &mut sleep, timeout, poll)
+            restart_and_settle(
+                &instance_id,
+                &mut inspect,
+                &mut restart_device,
+                &mut sleep,
+                timeout,
+                poll,
+            )
         }
         GamepadPostInstallAction::WaitToSettle => {
             wait_for_gamepad_settled(&mut inspect, &mut sleep, timeout, poll)
         }
     }
+}
+
+fn restart_and_settle(
+    instance_id: &str,
+    inspect: &mut impl FnMut() -> Option<GamepadDeviceSnapshot>,
+    restart_device: &mut impl FnMut(&str) -> anyhow::Result<i32>,
+    sleep: &mut impl FnMut(Duration),
+    timeout: Duration,
+    poll: Duration,
+) -> SettleOutcome {
+    match restart_device(instance_id) {
+        Ok(3010) => {
+            line(format!(
+                "pnputil /restart-device {instance_id} requested a Windows restart (3010)"
+            ));
+            return SettleOutcome::RestartRequired;
+        }
+        Ok(0) => {}
+        Ok(code) => {
+            line(format!(
+                "warning: pnputil /restart-device {instance_id} exited with code {code}"
+            ));
+        }
+        Err(error) => {
+            line(format!(
+                "warning: could not restart virtual gamepad device {instance_id}: {error:#}"
+            ));
+        }
+    }
+    wait_for_gamepad_settled(inspect, sleep, timeout, poll)
 }
 
 fn wait_for_gamepad_settled(
@@ -512,18 +574,47 @@ fn settle_gamepad_device_after_install(before: Option<&GamepadDeviceSnapshot>) -
     settle_gamepad_device_with(
         before,
         inspect_gamepad_device,
-        |instance_id| {
-            Ok(system::run(
-                &system::system32("pnputil.exe"),
-                &["/restart-device", instance_id],
-                Duration::from_secs(60),
-            )?
-            .0)
-        },
+        restart_device,
         std::thread::sleep,
         GAMEPAD_SETTLE_TIMEOUT,
         GAMEPAD_SETTLE_POLL,
     )
+}
+
+fn restart_device(instance_id: &str) -> anyhow::Result<i32> {
+    Ok(system::run(
+        &system::system32("pnputil.exe"),
+        &["/restart-device", instance_id],
+        Duration::from_secs(60),
+    )?
+    .0)
+}
+
+/// Record who may open the installed virtual gamepad devices ([`gamepad_access`]).
+fn record_gamepad_access() {
+    gamepad_access::record(inspect_gamepad_device().map(|device| device.instance_id));
+}
+
+/// After [`record_gamepad_access`]: restart a virtual gamepad device that still
+/// runs with another list. `settled` is how its driver step ended.
+fn limit_gamepad_device(settled: SettleOutcome) -> SettleOutcome {
+    let restart = |devices: &[String]| {
+        devices
+            .iter()
+            .map(|device| {
+                restart_and_settle(
+                    device,
+                    &mut inspect_gamepad_device,
+                    &mut restart_device,
+                    &mut std::thread::sleep,
+                    GAMEPAD_SETTLE_TIMEOUT,
+                    GAMEPAD_SETTLE_POLL,
+                )
+            })
+            .max()
+            .unwrap_or(SettleOutcome::Unconfirmed)
+    };
+    gamepad_access::settle_with(settled, gamepad_access::open, restart)
 }
 
 fn gamepad_interface_present() -> bool {

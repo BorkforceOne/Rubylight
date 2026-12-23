@@ -1236,7 +1236,7 @@
     "sync_limiter_async_stutter": "Praktisch beseitigt",
     "sync_limiter_async_advantages": "Stabiles Timing unabhängig von der Refresh-Ausrichtung; sehr flüssig bei ungewöhnlichen FPS- oder Hz-Kombinationen",
     "sync_limiter_async_disadvantages": "Etwas höhere Latenz als Front Edge oder Reflex",
-    "sync_limiter_async_use": "Allgemeine Nutzung, wenn Flüssigkeit wichtiger ist als absolute Latenz",
+    "sync_limiter_async_use": "Allgemeine Nutzung, wenn flüssige Bewegung wichtiger ist als absolute Latenz",
     "sync_limiter_front_short": "Front Edge",
     "sync_limiter_front_latency": "So niedrig wie möglich (~0 ms bei GPU-Limit; fügt sonst Spielraum hinzu)",
     "sync_limiter_front_stutter": "Kann Ruckeln wieder einführen, wenn FPS kein Teiler der Aktualisierungsrate sind",

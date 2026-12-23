@@ -1,50 +1,58 @@
-<script module lang="ts">
-  type HostSettings = Readonly<Record<string, unknown>> | null | undefined;
-
-  /**
-   * Whether the switch above can't be turned on: this PC's background game mode runs no games, so every normal start
-   * would be refused too. A switch that is saved as on moves freely until the change is saved, and it stays usable
-   * while the host's settings are unknown.
-   */
-  export function backgroundSwitchLocked(host: HostSettings, saved: boolean, on: boolean): boolean {
-    return !saved && !on && !!host && host.background_mode !== 'coop_helper';
-  }
-</script>
-
 <script lang="ts">
   /**
-   * Under a "Stream in the background" switch: whether games start that way on this PC. Workstation, the default
-   * background game mode, can't run games yet, so the host refuses every start the switch covers (rubylight#335):
-   * while it is on, this says so and how to go back.
+   * Under a "Stream in the background" switch: how games start that way on this PC, or why none can. While the
+   * switch is on and none can, the host refuses every start it covers (rubylight#335): this says so, where to
+   * change it and how to go back.
    */
+  import { backgroundPlace, readBackgroundStart } from '../lib/background-start';
+  import { poll } from '../lib/format';
   import { settingLink } from '../lib/quick-switch';
   import { link } from '../lib/router.svelte';
   import Banner from './Banner.svelte';
 
-  let { host = null, on = false, blocks }: {
+  let { host = null, on = false, blocks, again }: {
     /** The host's settings; null until they are read. */
     host?: Readonly<Record<string, unknown>> | null;
     /** The switch above. */
     on?: boolean;
     /** What does not start while it is on. */
     blocks?: string;
+    /** Reads `host` anew. */
+    again?: () => Promise<unknown> | void;
   } = $props();
 
-  const helper = $derived(host?.background_mode === 'coop_helper');
+  const start = $derived(readBackgroundStart(host?.background_start));
+  const place = $derived(backgroundPlace(start?.closed));
+
+  // The check of a host that has just started ends by itself, so the switch opens by itself too.
+  const checking = $derived(start?.closed === 'checking');
+  $effect(() => (checking && again ? poll(again, 5000) : undefined));
 </script>
 
 {#snippet mode()}<a href={settingLink('background_mode')} use:link>Background game mode</a>{/snippet}
+{#snippet where()}<a href={place.href} use:link>{place.label}</a>{/snippet}
 
-{#if helper}
+{#if start?.open === false}
+  {#if on}
+    <Banner tone="warn" title={blocks} live>
+      <p>{start.reason}</p>
+      <p>To stream as usual, turn this off. {@render where()}</p>
+    </Banner>
+  {:else}
+    <p class="note">{start.reason} {@render where()}</p>
+  {/if}
+{:else if start && host?.background_mode === 'coop_helper'}
   <p class="note">
     The co-op helper runs these games. It works with the games it supports, with controllers only, and blocks games
     with anti-cheat. Everything else stays closed while this is on.
   </p>
-{:else if host && on}
-  <Banner tone="warn" title={blocks} live>
-    Workstation is chosen as {@render mode()}, and it can’t run games yet. Choose Co-op helper there, or turn this off to
-    stream as usual.
-  </Banner>
+{:else if start}
+  <p class="note">
+    Workstation runs these games, each in a Windows session of its own. The device alone gets the game’s picture, its
+    stereo sound and one controller; keyboard, mouse and touch don’t reach the game. One device can play at a time, with
+    Nightjar, and not while Workstation Mode is in use or a controller is connected to this PC. The library entry has to
+    start the game’s own .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
+  </p>
 {:else}
   <p class="note">
     To play this way, choose Co-op helper in {@render mode()} and save. It works with the games it supports, with

@@ -6,7 +6,8 @@
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
   import PathPicker from '../PathPicker.svelte';
-  import BackgroundGameHint, { backgroundSwitchLocked } from '../BackgroundGameHint.svelte';
+  import { backgroundSwitchLocked } from '../../lib/background-start';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import CoverPicker from './CoverPicker.svelte';
   import GameStudioHeader from './GameStudioHeader.svelte';
@@ -526,7 +527,7 @@
                 backgroundSwitchLocked(host, draft.savedFlag('background-stream'), draft.flag('background-stream')),
               )}
               <div class="background-hint">
-                <BackgroundGameHint {host} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
+                <BackgroundGameHint {host} again={loadHost} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
               </div>
             </div>
           </div>

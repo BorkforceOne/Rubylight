@@ -2,6 +2,9 @@
 //! Rubylight's own Windows PnP devnodes (virtual display and virtual gamepad).
 #![cfg(windows)]
 
+pub mod device_access;
+pub mod usb_driver;
+
 use anyhow::Result;
 use std::mem::size_of;
 use windows::{

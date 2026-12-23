@@ -243,6 +243,7 @@ impl ControlPeer {
         let TextWatch::On { max_text } = watch else {
             return;
         };
+        use butterpollo_win_io::text_focus::Place;
         let prepare_session = Arc::downgrade(s);
         let session = Arc::downgrade(s);
         let failed = session.clone();
@@ -267,17 +268,17 @@ impl ControlPeer {
             max_text,
             move |focused| {
                 let Some(item) = focused.as_mut() else {
-                    return;
-                };
-                let Some(bounds) = item.bounds else {
-                    return;
+                    return Place::Unwanted;
                 };
                 let Some(s) = prepare_session.upgrade() else {
-                    return;
+                    return Place::Unwanted;
                 };
                 if !s.text_input.wants_field_rect() {
-                    return;
+                    return Place::Unwanted;
                 }
+                let Some(bounds) = item.bounds else {
+                    return Place::Unknown;
+                };
                 let rev = s.output_revision();
                 let active = s.output.read().unwrap().clone();
                 let display = if active.is_empty() {
@@ -302,9 +303,17 @@ impl ControlPeer {
                     }
                     guard.rect
                 };
-                item.rect = monitor.and_then(|mon| {
-                    butterpollo_input_policy::text_input::normalize_field_rect(bounds, mon)
-                });
+                // One streamed window has no screen that a field could have a place on.
+                let Some(monitor) = monitor else {
+                    return Place::Unwanted;
+                };
+                item.rect =
+                    butterpollo_input_policy::text_input::normalize_field_rect(bounds, monitor);
+                if item.rect.is_some() {
+                    Place::Known
+                } else {
+                    Place::Unknown
+                }
             },
             move |focused| {
                 if let Some(s) = session.upgrade() {

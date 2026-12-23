@@ -2,14 +2,17 @@
 //! resolve the requested mode against what the session and the startup check
 //! allow, and hand the encoder new settings only when they change.
 
+use crate::state::encoder_starts::{EncoderStarts, Start};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::encoder_focus::{
-    self, Context, FocusState, Levels, Requested, Resolved,
+use butterpollo_media_policy::{
+    encoder_focus::{self, Context, FocusState, Levels, Requested, Resolved},
+    encoder_start::Gpu,
 };
 use butterpollo_session::session::Warnings;
 use butterpollo_win_graphics::compute::FocusSettings;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 pub(crate) struct Focus {
     context: Context,
@@ -21,6 +24,13 @@ pub(crate) struct Focus {
     applied: Option<Option<FocusSettings>>,
     /// The encoder refused a map: off until the stream ends.
     refused: bool,
+    /// The note beside the current encoder's start, and whether it is one with focus.
+    start: Option<Start>,
+    noted: bool,
+    /// The graphics card and driver of the current encoder.
+    gpu: Gpu,
+    /// The current encoder was made for focus.
+    made_for_it: bool,
 }
 
 impl Focus {
@@ -51,6 +61,10 @@ impl Focus {
             resolved: Resolved::Off { reason: None },
             applied: None,
             refused: false,
+            start: None,
+            noted: false,
+            gpu: Gpu::default(),
+            made_for_it: false,
         };
         match parsed {
             Ok(value) => requested.store(value.wire(), Ordering::Relaxed),
@@ -156,6 +170,50 @@ impl Focus {
         set(wanted)?;
         self.applied = Some(wanted);
         Ok(())
+    }
+    /// An encoder is about to be made on `gpu`: notes its start on disk, and returns its
+    /// settings. NVENC takes a map only when it is opened for one, so they carry the focus in
+    /// force.
+    pub(crate) fn encoder_starts(
+        &mut self,
+        starts: &Arc<EncoderStarts>,
+        gpu: Gpu,
+        config: &Config,
+    ) -> Config {
+        self.gpu = gpu;
+        self.made_for_it = self.on();
+        self.note(starts);
+        let mut config = config.clone();
+        let mode = match self.resolved {
+            Resolved::On(mode) => mode.as_str(),
+            Resolved::Off { .. } => "off",
+        };
+        config.values.insert("encoder_focus".into(), mode.into());
+        config
+    }
+    fn note(&mut self, starts: &Arc<EncoderStarts>) {
+        self.noted = self.on();
+        self.start = starts.begin(&self.gpu, self.context.codec, self.noted);
+    }
+    /// Before each picture, with the mode now in force: whether focus, turned on during the
+    /// stream, needs another encoder (`needs_new`:
+    /// [`butterpollo_win_graphics::encoder::Encoder::focus_needs_new_encoder`]). One made for it
+    /// in vain is not made again: it refuses the map, and focus goes off. An encoder that goes on
+    /// with the other mode is noted with it.
+    pub(crate) fn turned_on_live(&mut self, starts: &Arc<EncoderStarts>, needs_new: bool) -> bool {
+        if self.on() && needs_new && !self.made_for_it {
+            return true;
+        }
+        if self.noted != self.on() {
+            self.note(starts);
+        }
+        false
+    }
+    /// The encoder took a picture at `now`, and `maps` focus maps so far.
+    pub(crate) fn encoded(&mut self, now: Instant, maps: impl FnOnce() -> u64) {
+        if let Some(start) = &mut self.start {
+            start.encoded(now, maps);
+        }
     }
     /// A recreated encoder starts without a map.
     pub(crate) fn encoder_recreated(&mut self) {
@@ -290,6 +348,59 @@ mod tests {
             calls,
             [Some((10, 10)), Some((20, 10)), Some((20, 10)), None]
         );
+    }
+    #[test]
+    fn an_encoder_is_made_with_the_focus_in_force_and_its_start_is_noted() {
+        let folder = crate::state::encoder_starts::TestFolder::new();
+        let starts = EncoderStarts::new(folder.0.clone());
+        let note = || folder.note();
+        let gpu = Gpu::default;
+        // Chosen live, against the settings file's "off".
+        let config = Config::parse("encoder_focus=off").unwrap();
+        let (mut focus, requested, state, warnings) =
+            start("encoder_focus=off", Support::Verified { delta: 10.0 });
+        let made = focus.encoder_starts(&starts, gpu(), &config);
+        assert_eq!(made.get("encoder_focus", ""), "off");
+        assert!(note().unwrap().contains(r#""tried":{"codec":1}"#));
+        assert!(!focus.turned_on_live(&starts, true), "still off");
+        requested.store(Requested::Centre.wire(), Ordering::Relaxed);
+        focus.update(&requested, &state, &warnings);
+        assert!(focus.turned_on_live(&starts, true));
+        let made = focus.encoder_starts(&starts, gpu(), &config);
+        assert_eq!(made.get("encoder_focus", ""), "centre");
+        // An encoder that came without the mode all the same is not made over and over.
+        assert!(!focus.turned_on_live(&starts, true));
+        assert!(note().unwrap().contains(r#""tried":"focus""#));
+        // Refused by the startup check: the encoder is not opened for a map.
+        let unsupported = Support::Unsupported {
+            reason: Reason::CodecUnsupported,
+            message: "crashed".into(),
+        };
+        let (mut refused, ..) = start("encoder_focus=centre", unsupported);
+        let config = Config::parse("encoder_focus=centre").unwrap();
+        let made = refused.encoder_starts(&starts, gpu(), &config);
+        assert_eq!(made.get("encoder_focus", ""), "off");
+        drop((focus, refused));
+        assert!(note().is_none(), "the streams ended");
+    }
+    #[test]
+    fn an_encoder_that_takes_maps_as_it_is_is_noted_with_focus_once_it_is_on() {
+        let folder = crate::state::encoder_starts::TestFolder::new();
+        let starts = EncoderStarts::new(folder.0.clone());
+        let (mut focus, requested, state, warnings) = start("", Support::Verified { delta: 10.0 });
+        focus.encoder_starts(&starts, Gpu::default(), &Config::default());
+        // As on AMF.
+        for (wanted, noted) in [
+            (Requested::Static, r#""tried":"focus""#),
+            (Requested::Off, r#""tried":{"codec":1}"#),
+        ] {
+            requested.store(wanted.wire(), Ordering::Relaxed);
+            focus.update(&requested, &state, &warnings);
+            assert!(!focus.turned_on_live(&starts, false));
+            let note = folder.note().unwrap();
+            assert!(note.contains(noted), "{note}");
+            assert_eq!(note.matches("tried").count(), 1, "{note}");
+        }
     }
     #[test]
     fn a_refused_map_turns_focus_off_loudly() {
