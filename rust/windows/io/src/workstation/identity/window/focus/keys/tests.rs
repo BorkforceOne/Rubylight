@@ -255,8 +255,9 @@ impl Typist {
         if down {
             self.down.push(code);
         }
+        let kind = message.0;
         program.post(message);
-        self.shared.posted();
+        self.shared.posted(kind);
     }
 
     fn click(&mut self, program: &Program) {
@@ -264,7 +265,7 @@ impl Typist {
             if !self.shared.swallows(Control::Button(1), down, !down) {
                 self.shared.aim(program.field, program.thread);
                 program.post(Message(message, 9, 0));
-                self.shared.posted();
+                self.shared.posted(message);
             }
         }
     }
@@ -426,11 +427,28 @@ fn a_program_that_reads_once_a_frame_gets_its_shortcuts() {
     typist.chord(&program, &[C]);
     for _ in 0..20 {
         program.post(Message(WM_MOUSEMOVE, 0, 0));
-        typist.shared.posted();
+        typist.shared.posted(WM_MOUSEMOVE);
     }
     typist.chord(&program, &[CTRL, C]);
     assert!(typist.shared.muted.is_empty());
     assert_eq!(characters(&program), [0x61, 0x63, 3]);
+}
+
+#[test]
+fn letters_that_a_slow_program_still_has_to_read_get_no_ctrl() {
+    let program = Program::new(US, "", Duration::from_millis(15));
+    let mut typist = Typist::default();
+    for code in [A, C, W] {
+        typist.chord(&program, &[code]);
+    }
+    // It answers all along, but reads only one of them each time.
+    typist.chord(&program, &[CTRL, C]);
+    program.settle();
+    let first: Vec<_> = (program.seen.try_iter())
+        .filter(|seen| seen.0 == WM_KEYDOWN)
+        .take(3)
+        .collect();
+    assert_eq!(first, [0x41, 0x43, 0x57].map(|key| (WM_KEYDOWN, key, 0)));
 }
 
 /// `WM_CHAR` for each character that the program was given.

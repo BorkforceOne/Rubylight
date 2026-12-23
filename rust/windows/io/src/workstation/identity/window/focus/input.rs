@@ -559,7 +559,7 @@ impl WindowInput {
                 LPARAM(message.2),
             )?
         };
-        self.shared.posted();
+        self.shared.posted(message.0);
         Ok(())
     }
     /// The control as it is now, if it still takes input and belongs to the approved window.
@@ -580,7 +580,7 @@ impl WindowInput {
             if before.handle != focus.handle && Modifiers::of([code]) == Modifiers::default() {
                 // It may be gone by now, and then nothing is held in it.
                 let _ = release_at_changed_window(&before, held.up);
-                self.shared.posted();
+                self.shared.posted(held.up.0);
             }
         }
     }

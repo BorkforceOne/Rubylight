@@ -10,7 +10,10 @@
 use super::hwnd_of;
 use anyhow::{Context, Result, ensure};
 use butterpollo_input_policy::hid_keymap::keyboard_scancode;
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
@@ -23,8 +26,8 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, SMTO_ABORTIFHUNG,
-            SendMessageTimeoutW, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_SYSKEYDOWN, WM_SYSKEYUP,
-            WM_USER,
+            SendMessageTimeoutW, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_NULL, WM_SYSKEYDOWN,
+            WM_SYSKEYUP, WM_USER,
         },
     },
 };
@@ -33,11 +36,12 @@ use windows::Win32::{
 /// busy PC a program easily needs half of this.
 const READ_LIMIT: Duration = Duration::from_millis(100);
 /// Of more messages than this, only the last ones are waited for.
-const MOST_UNREAD: u32 = 20;
+const MOST_UNREAD: usize = 20;
 /// A program asks for its next message up to this often for each one: a key also becomes a
 /// character, and many look before they take it.
-const TURNS_PER_MESSAGE: u32 = 3;
-/// A program that answers for this long has caught up, even if it asks only once a frame.
+const TURNS_PER_MESSAGE: usize = 3;
+/// A program that answers for this long has read what is older than `READ_LIMIT`, even if it asks
+/// only once a frame. Of what is newer, it reads one with each answer at least.
 const CAUGHT_UP: Duration = Duration::from_millis(60);
 /// `ToUnicodeEx` leaves the keyboard's state, such as a dead key, alone.
 const KEEP_STATE: u32 = 1 << 2;
@@ -242,7 +246,10 @@ pub(super) struct SharedKeys {
     thread: u32,
     joined: Option<Joined>,
     shown: Modifiers,
-    unread: u32,
+    /// When each key and button was sent, and each move of the mouse before one of them.
+    unread: VecDeque<Instant>,
+    /// Moves after the last of these. Nobody waits for them.
+    moves: usize,
     /// What was sent last may move the focus or the mouse to another control.
     may_move: bool,
     /// A Ctrl or Alt that was left out, and everything pressed with it.
@@ -281,7 +288,8 @@ impl SharedKeys {
         if self.thread != thread {
             self.let_go();
             self.thread = thread;
-            self.unread = 0;
+            self.unread.clear();
+            self.moves = 0;
             // A worker that was ended while Ctrl was held left it down there. This resets it.
             drop(Joined::new(thread));
         }
@@ -301,8 +309,15 @@ impl SharedKeys {
         self.shown = Modifiers::default();
     }
 
-    pub(super) fn posted(&mut self) {
-        self.unread = (self.unread + 1).min(MOST_UNREAD);
+    pub(super) fn posted(&mut self, message: u32) {
+        if message == WM_MOUSEMOVE {
+            self.moves = (self.moves + 1).min(MOST_UNREAD);
+            return;
+        }
+        let messages = std::mem::take(&mut self.moves) + 1;
+        (self.unread).extend(std::iter::repeat_n(Instant::now(), messages));
+        let old = self.unread.len().saturating_sub(MOST_UNREAD);
+        self.unread.drain(..old);
     }
 
     pub(super) fn may_move(&mut self) {
@@ -354,9 +369,12 @@ impl SharedKeys {
         if unsafe { GetWindowThreadProcessId(window, None) } != self.thread {
             return false;
         }
+        let new = (self.unread.iter())
+            .filter(|sent| sent.elapsed() < READ_LIMIT)
+            .count();
         let mut first = None;
-        for answers in 0..=self.unread * TURNS_PER_MESSAGE {
-            if answers >= TURNS_PER_MESSAGE
+        for answers in 0..=self.unread.len() * TURNS_PER_MESSAGE {
+            if answers > new.max(TURNS_PER_MESSAGE - 1)
                 && first.is_some_and(|first: Instant| first.elapsed() >= CAUGHT_UP)
             {
                 break;
@@ -381,7 +399,7 @@ impl SharedKeys {
             }
             first.get_or_insert_with(Instant::now);
         }
-        self.unread = 0;
+        self.unread.clear();
         true
     }
 }

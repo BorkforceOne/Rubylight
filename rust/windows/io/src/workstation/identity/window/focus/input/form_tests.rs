@@ -361,6 +361,7 @@ fn typing_goes_on_wherever_the_keyboard_moves_the_focus() {
         down: true,
     };
     assert!(!work.send(enter));
+    std::thread::sleep(PAUSE);
     assert!(!form.exists());
     work.input.release().unwrap();
 }
