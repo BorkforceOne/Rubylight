@@ -165,7 +165,9 @@ impl DropDown {
 }
 
 impl BoundWindow {
-    /// Whether this is the open list of the field with the keyboard, looked at anew.
+    /// Whether this is the list of the field with the keyboard, looked at anew. Alone it doesn't
+    /// prove that the list is still open. So whoever asks also compares the window with what was
+    /// seen of it before, as `check_target` does.
     ///
     /// Nobody has the mouse while the list slides open. Windows also takes it from an open list for
     /// a moment whenever a button goes down on the list's scroll bar or comes up there: less than
