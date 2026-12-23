@@ -45,6 +45,8 @@ These change without you choosing them.
 - **In Nightjar, Keep Wi-Fi awake is off,** also if you had turned it on in 8.0. [When to turn it on again](https://github.com/RamazanKara/nightjar/blob/main/docs/stream-health.md#frames-in-bursts).
 - **Wi-Fi streams remember their speed for seven days per device,** so that the next one gets going sooner. **Reset network history** forgets it.
 - **Tips about a device that keeps losing pictures are on.** Turn them off under **All settings → This PC › Stream tips**.
+- **The portable package needs administrator rights for virtual controllers, the virtual mouse and keyboard, and USB devices:** Start it with **Run as administrator**. Without them, keyboard and mouse still work through ordinary Windows input, and a stream that asks for a virtual controller says what is missing. This is part of security improvements for the virtual input driver and the USB driver. An installed Rubylight streams as before.
+- **Opening `sunshine.conf` or the crash dumps of an installed Rubylight needs administrator rights,** and so does `usbip.exe` if Rubylight's setup installed it. A copy of `usbip.exe` you installed yourself stays as it is.
 
 #### Fixes
 
