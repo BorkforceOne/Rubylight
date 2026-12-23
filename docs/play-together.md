@@ -13,7 +13,7 @@ Rubylight has several ways for more than one person to use the PC. They differ i
 | A friend watches or plays along without installing anything | [Guests in the browser](#guests-in-the-browser) | The same picture | A browser and your link |
 | Each player has their own picture in a split-screen game | [Co-op with Nucleus Co-op](#split-screen-co-op) | Their own instance of the game | A paired device each, and a Nucleus Co-op handler for the game |
 | You invite a friend over, and each plays their own game on one screen | [Split screen with two PCs](#split-screen-with-two-pcs) | Both games, half the screen each | Two paired PCs, a controller each, and Nightjar on a computer, or on an Android phone or tablet that can split its screen |
-| You play a supported game while someone else uses the PC | [Background streaming](#background-streaming) | You see the game and they see the desktop | A controller, a paired device, and the co-op helper chosen as the background game mode |
+| You play a supported game while someone else uses the PC | [Background streaming](#background-streaming) | You see the game and they see the desktop | A controller, a paired device, and Workstation set up for it or the co-op helper chosen |
 | You move your game to another of your devices, or add a second screen | [Your own devices](#your-own-devices) | Your game | Your paired devices |
 
 ## Guests from other devices

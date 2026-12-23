@@ -456,7 +456,7 @@ test('Background games show the PC owner who plays in the separate Windows sessi
   };
   const ready = panel({ background_isolated: true });
   assert.match(ready, /in a Windows session of its own/);
-  assert.doesNotMatch(ready, /in this mode|End game/);
+  assert.doesNotMatch(ready, /stay closed in this mode|End game/);
   const playing = panel({
     background_isolated: true,
     background_game: { step: 'playing', device: 'Tablet', app: 'Duck' },

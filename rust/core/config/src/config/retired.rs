@@ -120,7 +120,7 @@ pub const RETIRED_SETTINGS: &[RetiredSetting] = &[
         key: BACKGROUND_MODE_KEY,
         retired: retired_background_mode,
         current: "workstation",
-        reason: "games can't run in the background with Workstation yet. Choose Co-op helper in Background game mode to use the helper",
+        reason: "background games now use an isolated Windows session by default. Choose Co-op helper in Background game mode to use the helper",
     },
 ];
 
