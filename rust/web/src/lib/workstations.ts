@@ -296,6 +296,8 @@ export interface WorkstationProvisioning {
   shared_folders: WorkstationSharedFolder[];
   /** Games in a Windows session of their own. The host leaves it out while it is off. */
   background_games?: boolean;
+  /** Up to 60 pictures a second instead of 30. The host always says it; without its word none is sent back. */
+  smooth_motion?: boolean;
   /** True when any host-returned application or shared folder ID exceeded 53-bit JS precision. */
   has_unsafe_ids?: boolean;
 }
@@ -1827,6 +1829,7 @@ export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | u
     applications,
     shared_folders,
     ...(entry.background_games === true ? { background_games: true } : {}),
+    ...(typeof entry.smooth_motion === 'boolean' ? { smooth_motion: entry.smooth_motion } : {}),
     ...(hasUnsafeIds || entry.has_unsafe_ids === true ? { has_unsafe_ids: true } : {}),
   };
 }
@@ -1846,6 +1849,7 @@ export function cloneProvisioning(source?: WorkstationProvisioning | null): Work
     applications: base.applications.map((app) => ({ ...app })),
     shared_folders: base.shared_folders.map((folder) => ({ ...folder })),
     ...(base.background_games ? { background_games: true } : {}),
+    ...(typeof base.smooth_motion === 'boolean' ? { smooth_motion: base.smooth_motion } : {}),
     ...(base.has_unsafe_ids ? { has_unsafe_ids: true } : {}),
   };
 }
@@ -1875,6 +1879,7 @@ export function serializeProvisioning(draft: WorkstationProvisioning): Workstati
     })),
     // The game's sound needs the isolated output.
     ...(draft.background_games === true && draft.playback === true ? { background_games: true } : {}),
+    ...(typeof draft.smooth_motion === 'boolean' ? { smooth_motion: draft.smooth_motion } : {}),
   };
 }
 
@@ -1891,6 +1896,7 @@ export function provisioningEqual(a?: WorkstationProvisioning | null, b?: Workst
     left.playback !== right.playback ||
     left.microphone !== right.microphone ||
     left.background_games !== right.background_games ||
+    left.smooth_motion !== right.smooth_motion ||
     left.presentation_default !== right.presentation_default ||
     left.applications.length !== right.applications.length ||
     left.shared_folders.length !== right.shared_folders.length

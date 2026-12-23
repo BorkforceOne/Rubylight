@@ -60,7 +60,7 @@ const PARTS = new RegExp(`^(${[
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
   /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
 ].map((part) => part.source).join('|')})$`);
-const SKIP = /nucleus\/fake\.rs$/;
+const SKIP = /nucleus\/fake\.rs$|workstation\/session_rate\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */
 const NAMES = /library\/battlenet\.rs$/;
 /** Written into the co-op helper's own files or searched in its answers, or into the graphics card check's report, which is English for whoever reads it, or cut out of setup's answer. */

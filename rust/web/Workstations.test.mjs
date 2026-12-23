@@ -438,6 +438,27 @@ test('Background games are off until chosen, survive a save and need isolated so
   assert.equal(saved({ enabled: true, port: 55421, background_games: 'yes' }).background_games, undefined);
 });
 
+test('Smoother motion shows what the host says and sends back only a choice', () => {
+  const { normalizeStatus, cloneProvisioning, serializeProvisioning, provisioningEqual } = workstations;
+  const saved = (provisioning) =>
+    normalizeStatus({ enabled: true, provisioning: { enabled: true, port: 55421, ...provisioning }, access: { revision: 1, profile: 'balanced', devices: [] } }).provisioning;
+  for (const smooth_motion of [true, false]) {
+    assert.equal(serializeProvisioning(cloneProvisioning(saved({ smooth_motion }))).smooth_motion, smooth_motion);
+  }
+  assert.equal(provisioningEqual(saved({ smooth_motion: true }), saved({ smooth_motion: false })), false);
+  // No default of the console's own reaches the PC.
+  assert.equal('smooth_motion' in serializeProvisioning(cloneProvisioning(saved({}))), false);
+  assert.equal('smooth_motion' in serializeProvisioning(saved({ smooth_motion: 'yes' })), false);
+  const own = (smooth_motion) => {
+    const draft = { ...workstations.DEFAULT_WORKSTATION_PROVISIONING, smooth_motion };
+    return render(SetupPanel, { props: {
+      saved: draft, draft, checks: [], capabilities: workstations.DEFAULT_WORKSTATION_CAPABILITIES, open: true, onsave: () => {}, onreset: () => {},
+    } }).body.match(/<(?:button|input)[^>]*id="[^"]*-smooth-motion"[^>]*>/)?.[0];
+  };
+  assert.ok(own(true) && own(false));
+  assert.notEqual(own(true).replace(/id="[^"]*"/g, ''), own(false).replace(/id="[^"]*"/g, ''));
+});
+
 test('Games in the background is offered to nobody, and who has it on can turn it off', () => {
   const setup = (saved, draft = saved) => render(SetupPanel, { props: {
     saved: { ...workstations.DEFAULT_WORKSTATION_PROVISIONING, playback: true, ...saved },
