@@ -230,7 +230,7 @@ mod tests {
     /// looks at the running device last.
     #[test]
     fn every_gamepad_step_limits_the_device() {
-        let source = include_str!("drivers.rs");
+        let source = include_str!("drivers.rs").replace("\r\n", "\n");
         let step = source
             .split("fn gamepad_step_outcome(")
             .nth(1)
