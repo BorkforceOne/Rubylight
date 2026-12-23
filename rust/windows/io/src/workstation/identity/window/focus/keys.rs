@@ -90,6 +90,10 @@ impl Modifiers {
         Self(self.0 | u8::from(alt_gr && has_alt_gr(layout)))
     }
 
+    pub(super) fn alt(self) -> bool {
+        self.any(Self::ALT)
+    }
+
     fn any(self, keys: u8) -> bool {
         self.0 & keys != 0
     }
@@ -240,6 +244,8 @@ pub(super) struct SharedKeys {
     joined: Option<Joined>,
     shown: Modifiers,
     unread: u32,
+    /// What was sent last may move the focus or the mouse to another control.
+    may_move: bool,
     /// A Ctrl or Alt that was left out, and everything pressed with it.
     muted: Vec<Control>,
 }
@@ -303,6 +309,18 @@ impl SharedKeys {
 
     pub(super) fn posted(&mut self) {
         self.unread = (self.unread + 1).min(MOST_UNREAD);
+    }
+
+    pub(super) fn may_move(&mut self) {
+        self.may_move = true;
+    }
+
+    /// Before the next press looks for its control: a letter typed right behind Tab belongs in the
+    /// next field.
+    pub(super) fn wait_until_moved(&mut self) {
+        if std::mem::take(&mut self.may_move) {
+            self.wait_until_read(SHORTCUT_LIMIT);
+        }
     }
 
     /// Leave this key out until it comes up.

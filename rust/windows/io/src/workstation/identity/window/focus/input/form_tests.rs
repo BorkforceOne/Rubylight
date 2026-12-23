@@ -20,13 +20,12 @@ const A: u16 = 0x04;
 const B: u16 = 0x05;
 const C: u16 = 0x06;
 const N: u16 = 0x11;
-const ENTER: u16 = 0x28;
-const TAB: u16 = 0x2b;
 const CTRL: u16 = 0xe0;
 const SHIFT: u16 = 0xe1;
 const ALT: u16 = 0xe2;
 
 const FOCUS: u32 = WM_APP;
+const BUSY: u32 = WM_APP + 1;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
 
@@ -43,6 +42,7 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
     unsafe {
         match message {
             FOCUS => return LRESULT(GetFocus().0 as isize),
+            BUSY => std::thread::sleep(Duration::from_millis(w.0 as u64)),
             WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
@@ -152,6 +152,14 @@ impl Form {
         String::from_utf16_lossy(&text[..length as usize])
     }
 
+    /// It reads nothing for a moment, from now on.
+    fn keep_busy(&self) {
+        let form = Some(hwnd_of(self.dialog));
+        // SAFETY: a message without pointers to this test's own window.
+        unsafe { PostMessageW(form, BUSY, WPARAM(50), LPARAM(0)) }.unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
     fn texts(&self) -> [String; 2] {
         std::thread::sleep(PAUSE);
         [self.text(self.first), self.text(self.second)]
@@ -214,6 +222,11 @@ impl Work {
 
     /// Whether the event arrived and the route still stands.
     fn send(&mut self, event: Event) -> bool {
+        self.send_at_once(event) && self.stands()
+    }
+
+    /// The same without giving the program any time.
+    fn send_at_once(&mut self, event: Event) -> bool {
         let at = match event {
             Event::Move { x, y } | Event::Button { x, y, .. } => Some((x, y)),
             _ => None,
@@ -243,7 +256,7 @@ impl Work {
         if self.keys.is_empty() {
             self.keyboard = None;
         }
-        sent && self.stands()
+        sent
     }
 
     /// The look at what is held, once the program had time for it.
@@ -393,4 +406,30 @@ fn another_window_in_front_ends_the_route_and_gets_nothing() {
     work.input.release().unwrap();
     assert_eq!(form.texts(), ["A", ""]);
     assert_eq!(other.texts(), ["", ""]);
+}
+
+#[test]
+fn what_comes_right_behind_a_tab_or_a_click_goes_where_they_lead() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    let press = |work: &mut Work, code| {
+        for down in [true, false] {
+            assert!(work.send_at_once(Event::Key { code, down }));
+        }
+    };
+    form.keep_busy();
+    press(&mut work, TAB);
+    press(&mut work, B);
+    assert_eq!(form.texts(), ["", "b"]);
+
+    // One click right behind another: the first field has the mouse until it reads the release.
+    let [first, second] = [form.first, form.second].map(|field| work.middle(field));
+    assert!(work.button(first, true));
+    form.keep_busy();
+    for ((x, y), down) in [(first, false), (second, true), (second, false)] {
+        let button = 1;
+        assert!(work.send_at_once(Event::Button { x, y, button, down }));
+    }
+    press(&mut work, C);
+    assert_eq!(form.texts(), ["", "bc"]);
 }

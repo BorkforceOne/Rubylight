@@ -33,6 +33,11 @@ use windows::Win32::{
     },
 };
 
+/// These move the focus in most dialogs, as Alt with a letter does.
+const ENTER: u16 = 0x28;
+const TAB: u16 = 0x2b;
+const KEYPAD_ENTER: u16 = 0x58;
+
 struct Held {
     control: Control,
     target: ObservedWindow,
@@ -819,6 +824,9 @@ impl WindowInput {
                 if self.shared.swallows(control, down, repeat) {
                     return Ok(());
                 }
+                if down && !repeat {
+                    self.shared.wait_until_moved();
+                }
                 let target = self
                     .window
                     .observe_checked_focus()?
@@ -835,7 +843,11 @@ impl WindowInput {
                     self.shared.mute(control);
                     return Ok(());
                 }
-                self.apply(control, down, target, pressed, up)
+                self.apply(control, down, target, pressed, up)?;
+                if down && (matches!(code, TAB | ENTER | KEYPAD_ENTER) || now.alt()) {
+                    self.shared.may_move();
+                }
+                Ok(())
             }
             Event::Move { x, y } => {
                 let (target, point, _) = self.point(x, y, None)?;
@@ -852,6 +864,9 @@ impl WindowInput {
                 if self.shared.swallows(control, down, held) {
                     return Ok(());
                 }
+                if down {
+                    self.shared.wait_until_moved();
+                }
                 let (target, point, _) = self.point(x, y, (!down).then_some(code))?;
                 let held = self.held_mask();
                 self.apply(
@@ -860,7 +875,9 @@ impl WindowInput {
                     target,
                     button(code, true, point, held | mask(code))?,
                     button(code, false, point, held & !mask(code))?,
-                )
+                )?;
+                self.shared.may_move();
+                Ok(())
             }
             Event::Wheel { x, y, dx, dy } => {
                 if dy != 0 {
