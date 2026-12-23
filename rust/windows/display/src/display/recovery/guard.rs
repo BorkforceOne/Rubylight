@@ -873,6 +873,9 @@ fn restore_recovered(
             display.set_hdr(&chosen, hdr)?;
         }
     }
+    // On a duplicate the stream's mode would change the physical display. A failure leaves the
+    // restore pending: the stream goes on, and the next heartbeat tries again.
+    display.ensure_own_desktop()?;
     display.finish_hotplug("after recovery settings")
 }
 fn drop_guard_with(
