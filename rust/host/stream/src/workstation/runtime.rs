@@ -567,6 +567,7 @@ fn error(e: CoordinatorError) -> ErrorCode {
     }
 }
 /// What a device is told when Work itself is fine and only its program can't be shown.
+/// Nightjar translates both by these very words (`NO_WINDOW_AT_START`, `apply_refusal`).
 fn without_picture(e: &CoordinatorError, starting: bool) -> Option<&'static str> {
     if !matches!(e, CoordinatorError::Provider(ProviderError::NoPicture)) {
         return None;
