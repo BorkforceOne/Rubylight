@@ -813,6 +813,19 @@ impl WindowInput {
         )
     }
 
+    /// What the pen meets at this point. Windows itself takes it to whatever is there, also to a
+    /// list that nobody sees, so such a list is closed first.
+    fn pen_place(&self, x: u32, y: u32) -> Result<PointerObservation> {
+        let p = self.checked_pointer(x, y)?;
+        let Some(open) = p.focus.drop_down.filter(|_| !self.shows_lists()) else {
+            return Ok(p);
+        };
+        open.close()?;
+        let p = self.checked_pointer(x, y)?;
+        ensure!(p.focus.drop_down.is_none(), InputStop::PointerCovered);
+        Ok(p)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn pen(
         &mut self,
@@ -825,13 +838,7 @@ impl WindowInput {
         flags: u8,
     ) -> Result<()> {
         self.check()?;
-        let mut p = self.checked_pointer(x, y)?;
-        // Windows itself takes the pen to whatever is there, also to a list that nobody sees.
-        if let Some(open) = p.focus.drop_down.filter(|_| !self.shows_lists()) {
-            open.close()?;
-            p = self.checked_pointer(x, y)?;
-            ensure!(p.focus.drop_down.is_none(), InputStop::PointerCovered);
-        }
+        let p = self.pen_place(x, y)?;
         let hit = p.hit.context(InputStop::PointerCovered)?;
         let (origin_x, origin_y) = virtual_screen_origin();
         let (steps, _) = self.pen_state.plan(

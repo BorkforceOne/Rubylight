@@ -455,6 +455,36 @@ fn a_field_that_has_named_its_list_is_not_asked_again() {
     });
 }
 
+/// Only where it would go: a test never moves a real pen on somebody's PC.
+#[test]
+fn a_pen_meets_an_open_list_only_where_people_see_it() {
+    with_each_kind(|_, lists| {
+        let mut work = Work::new(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        work.chord(&[DOWN]);
+        lists.is_open_with_the_mouse();
+        let (x, y) = work.middle(lists.covered);
+        assert!(lists.covers(&work, (x, y)));
+        let met = work.input.pen_place(x, y).unwrap().hit.unwrap();
+        assert_eq!(met.handle, lists.covered);
+        assert!(!lists.is_open());
+        assert_eq!(lists.choice(), "Alpha");
+
+        let mut work = Work::on_the_desktop(&lists.form);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let (x, y) = lists.line(&work, 1);
+        let Event::Move { x, y } = work.in_the_picture(Event::Move { x, y }) else {
+            unreachable!()
+        };
+        let met = work.input.pen_place(x, y).unwrap().hit.unwrap();
+        assert_eq!(met.handle, lists.list);
+        assert!(lists.is_open());
+        lists.form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+    });
+}
+
 #[test]
 fn a_button_that_was_down_before_a_list_opened_comes_up_where_it_went_down() {
     with_each_kind(|_, lists| {
