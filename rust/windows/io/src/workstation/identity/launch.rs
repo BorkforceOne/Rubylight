@@ -1061,4 +1061,77 @@ mod tests {
             .to_string();
         assert!(!error.contains("["));
     }
+
+    /// What an app's own updater does to its program: put the new file over
+    /// it, move the old one aside, write into it, delete it, or swap the
+    /// whole folder. Returns the steps Windows allowed.
+    fn allowed_update_steps(folder: &Path) -> Vec<&'static str> {
+        let (program, fresh, aside) = (
+            folder.join("app.exe"),
+            folder.join("new.exe"),
+            folder.join("old.exe"),
+        );
+        let moved = folder.with_file_name("moved");
+        let mut allowed = vec![];
+        std::fs::write(&fresh, b"MZ new").unwrap();
+        if std::fs::rename(&fresh, &program).is_ok() {
+            allowed.push("replace");
+        }
+        if std::fs::rename(&program, &aside).is_ok() {
+            allowed.push("move aside");
+            std::fs::rename(&aside, &program).unwrap();
+        }
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&program)
+            .is_ok()
+        {
+            allowed.push("write");
+        }
+        if std::fs::rename(folder, &moved).is_ok() {
+            allowed.push("move folder");
+            std::fs::rename(&moved, folder).unwrap();
+        }
+        if std::fs::remove_file(&program).is_ok() {
+            allowed.push("delete");
+        }
+        allowed
+    }
+
+    /// Two small programs of the test's own. No app is touched or started.
+    #[test]
+    fn an_update_waits_only_while_a_program_is_held() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = std::fs::canonicalize(temp.path())?;
+        let root = Path::new(strip_verbatim_final_path(root.to_str().unwrap())?).to_owned();
+        let folder = root.join("app");
+        std::fs::create_dir(&folder)?;
+        let program = folder.join("app.exe");
+        std::fs::write(&program, b"MZ old")?;
+
+        let held = ApprovedExecutable::pin(&program)?;
+        assert_eq!(allowed_update_steps(&folder), [""; 0]);
+        assert_eq!(std::fs::read(&program)?, b"MZ old");
+        held.verify()?;
+
+        drop(held);
+        assert_eq!(
+            allowed_update_steps(&folder),
+            ["replace", "move aside", "write", "move folder", "delete"]
+        );
+        Ok(())
+    }
+
+    /// The folders alone hold nothing: it is the open program in them that
+    /// keeps Windows from moving them.
+    #[test]
+    fn a_held_folder_without_its_program_can_still_be_moved() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("app");
+        std::fs::create_dir(&folder)?;
+        let held = open_pinned_directory(&wide_z(folder.to_str().unwrap()))?;
+        std::fs::rename(&folder, temp.path().join("moved"))?;
+        drop(held);
+        Ok(())
+    }
 }
