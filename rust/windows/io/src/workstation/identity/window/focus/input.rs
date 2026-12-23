@@ -551,6 +551,8 @@ impl WindowInput {
     /// The target is still the same control of the approved window, in the window's own thread.
     /// On the full desktop it may also be the open list of the field with the keyboard.
     fn check_target(&self, target: &ObservedWindow) -> Result<()> {
+        #[cfg(test)]
+        form_tests::between_the_looks();
         self.check()?;
         let within = target.root == self.window.handle()
             || self.shows_lists() && self.window.has_open_list(target)?;
@@ -927,10 +929,19 @@ impl WindowInput {
                 Ok(())
             }
             Event::Move { x, y } => {
-                let Some((target, point, _)) = self.point(x, y, Mouse::Moves)? else {
-                    return Ok(());
-                };
-                self.post(&target, Message(WM_MOUSEMOVE, self.held_mask(), point))
+                // A control can go between the two looks at it, as a list closes with the click on a
+                // line. The pointer then moves over what is there now.
+                let mut moved = Ok(());
+                for _ in 0..LOOKS {
+                    let Some((target, point, _)) = self.point(x, y, Mouse::Moves)? else {
+                        return Ok(());
+                    };
+                    moved = self.post(&target, Message(WM_MOUSEMOVE, self.held_mask(), point));
+                    if moved.is_ok() {
+                        break;
+                    }
+                }
+                moved
             }
             Event::Button {
                 x,

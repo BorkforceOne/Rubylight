@@ -3,7 +3,10 @@
 use super::super::FocusPin;
 use super::*;
 use crate::workstation::identity::WorkerIdentity;
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    cell::RefCell,
+    sync::{Arc, Mutex, mpsc},
+};
 use windows::{
     Win32::{
         Foundation::{HWND, LRESULT, RECT},
@@ -33,6 +36,18 @@ const LEAVE: u32 = WM_APP + 5;
 const ACTIVATE: u32 = WM_APP + 6;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
+
+thread_local! {
+    static BETWEEN_THE_LOOKS: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::default();
+}
+
+/// The input calls this after the first look at a target and before the second one. What a test
+/// has left there happens now, once.
+pub(super) fn between_the_looks() {
+    if let Some(happens) = BETWEEN_THE_LOOKS.take() {
+        happens();
+    }
+}
 
 /// A dialog with two fields and a default button that closes it.
 struct Form {

@@ -470,6 +470,26 @@ fn on_the_full_desktop_the_mouse_reaches_a_list_while_nobody_has_it() {
 }
 
 #[test]
+fn on_the_full_desktop_a_list_may_close_just_when_the_pointer_moves_over_it() {
+    with_each_kind(|_, lists| {
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let (x, y) = lists.line(&work, 1);
+        let field = hwnd_of(lists.field);
+        BETWEEN_THE_LOOKS.set(Some(Box::new(move || {
+            // SAFETY: a message without pointers to this test's own field.
+            unsafe { SendMessageW(field, CB_SHOWDROPDOWN, Some(WPARAM(0)), None) };
+        })));
+        assert!(work.send(Event::Move { x, y }));
+        assert!(!lists.is_open());
+        work.chord(&[DOWN]);
+        assert_eq!(lists.choice(), "Alpha");
+    });
+}
+
+#[test]
 fn on_the_full_desktop_the_button_can_stay_down_from_the_arrow_to_a_line() {
     with_each_kind(|(_, themed), lists| {
         let mut work = Work::on_the_desktop(&lists.form);
