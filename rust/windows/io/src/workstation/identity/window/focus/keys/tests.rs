@@ -135,7 +135,8 @@ impl Program {
                         saw.send((kind, value, told())).unwrap();
                     }
                     // Ctrl+C and Ctrl+V would reach this PC's own clipboard.
-                    if kind == WM_CHAR && value < 0x20 || kind == WM_LBUTTONDOWN {
+                    let button = [WM_LBUTTONDOWN, WM_LBUTTONUP].contains(&kind);
+                    if kind == WM_CHAR && value < 0x20 || button {
                         continue;
                     }
                     let _ = TranslateMessage(&message);
@@ -258,11 +259,23 @@ impl Typist {
         self.shared.posted();
     }
 
-    fn button(&mut self, program: &Program) {
-        if !self.shared.swallows(Control::Button(1), true, false) {
-            self.shared.aim(program.field, program.thread);
-            program.post(Message(WM_LBUTTONDOWN, 9, 0));
-            self.shared.posted();
+    fn click(&mut self, program: &Program) {
+        for (down, message) in [(true, WM_LBUTTONDOWN), (false, WM_LBUTTONUP)] {
+            if !self.shared.swallows(Control::Button(1), down, !down) {
+                self.shared.aim(program.field, program.thread);
+                program.post(Message(message, 9, 0));
+                self.shared.posted();
+            }
+        }
+    }
+
+    /// The same, and the program has read each key before the next one. A character goes behind
+    /// the keys that already wait.
+    fn slow_chord(&mut self, program: &Program, codes: &[u16]) {
+        let up = codes.iter().rev().map(|&code| (code, false));
+        for (code, down) in codes.iter().map(|&code| (code, true)).chain(up) {
+            self.key(program, code, down);
+            program.settle();
         }
     }
 
@@ -332,7 +345,8 @@ fn the_numeric_pad_types_digits() {
     for code in 0x59..=0x63 {
         typist.chord(&program, &[code]);
     }
-    typist.chord(&program, &[LEFT]);
+    program.settle();
+    typist.slow_chord(&program, &[LEFT]);
     typist.chord(&program, &[A]);
     assert_eq!(program.text(), "1234567890a.");
 }
@@ -349,12 +363,12 @@ fn shortcuts_reach_the_program_as_shortcuts() {
     assert_eq!(program.selection(), (0, 0));
 
     program.seen.try_iter().for_each(drop);
-    typist.chord(&program, &[CTRL, C]);
-    typist.chord(&program, &[ALT, F]);
-    typist.chord(&program, &[ALT_GR, F]);
+    typist.slow_chord(&program, &[CTRL, C]);
+    typist.slow_chord(&program, &[ALT, F]);
+    typist.slow_chord(&program, &[ALT_GR, F]);
     // The mouse with Ctrl, which marks one file more.
     typist.key(&program, CTRL, true);
-    typist.button(&program);
+    typist.click(&program);
     typist.key(&program, CTRL, false);
     program.settle();
     let seen: Vec<_> = program.seen.try_iter().collect();
@@ -431,7 +445,7 @@ fn a_letter_that_waits_never_becomes_a_shortcut() {
     typist.chord(&program, &[W]);
     typist.key(&program, CTRL, true);
     typist.key(&program, C, true);
-    typist.button(&program);
+    typist.click(&program);
     typist.key(&program, CTRL, false);
     typist.key(&program, C, false);
     assert_eq!(characters(&program), [0x61, 0x77]);
@@ -454,7 +468,7 @@ fn a_letter_that_waits_never_becomes_a_shortcut() {
 
     // The same with a click instead of a letter: it stays a click without Ctrl.
     program.hang(50);
-    typist.button(&program);
+    typist.click(&program);
     typist.chord(&program, &[CTRL, C]);
     program.settle();
     let click = (program.seen.try_iter()).find(|seen| seen.0 == WM_LBUTTONDOWN);
