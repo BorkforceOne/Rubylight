@@ -24,6 +24,11 @@ pub(in super::super) fn troubled_sound(format: host::game::audio::Format) -> Sou
     .unwrap()
 }
 
+/// A game that always plays.
+pub(in super::super) fn steady_sound(format: host::game::audio::Format) -> Sound {
+    Sound::start(move |_| Ok(Troubled { format, left: 255 })).unwrap()
+}
+
 struct Troubled {
     format: host::game::audio::Format,
     left: u8,
@@ -74,6 +79,37 @@ fn background_game_pictures_go_on_whatever_happens_to_the_sound() {
     }
     assert!(!session.stopping());
     assert_eq!(calls.media.reaped.load(SeqCst), 0);
+}
+
+/// The worker keeps sound for 50 ms. A host that took one packet for each question got the oldest
+/// one every time, and after the way through the pipe it was too old: no sound at all.
+#[test]
+fn a_worker_that_answers_slowly_still_brings_the_sound() {
+    let (calls, mut host, device, live) = connected();
+    *calls.media.game_marker.lock().unwrap() = Some(SLOW_ANSWERS);
+    let owner = &live.attachment;
+    let game = Game::select(Mode::Workstation, &device.device, 45).unwrap();
+    game.launch(&mut host, owner, || true).unwrap();
+    let session = Session::new(launch(), negotiated());
+    let mut window = game
+        .open(&mut host, owner, &session, 1392, || true)
+        .unwrap();
+    expect_wait(&mut window, &mut host);
+    expect_wait(&mut window, &mut host);
+    assert!(
+        window
+            .poll(&mut host, window.next_due().unwrap(), |_| true)
+            .unwrap()
+    );
+    let (mut answers, mut packets) = (0, 0);
+    for _ in 0..30 {
+        let sent = window.poll_audio(&mut host, |batch| {
+            packets += batch.iter().filter(|packet| packet[1] == 97).count();
+            true
+        });
+        answers += u32::from(sent.unwrap());
+    }
+    assert!(answers >= 20 && packets >= 40, "{answers} {packets}");
 }
 
 fn negotiated() -> Negotiated {

@@ -417,6 +417,11 @@ impl WindowSource for LargeWindow {
                 .get_or_insert_with(|| game::troubled_sound(format));
             return Ok(sound.take_all());
         }
+        if self.video.marker == game::SLOW_ANSWERS {
+            std::thread::sleep(Duration::from_millis(20));
+            let sound = self.sound.get_or_insert_with(|| game::steady_sound(format));
+            return Ok(sound.take_all());
+        }
         self.sounds += 1;
         let late = self.video.marker == game::LATE_AUDIO;
         if late && self.sounds == 1 {

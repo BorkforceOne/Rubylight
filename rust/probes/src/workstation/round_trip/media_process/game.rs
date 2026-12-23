@@ -5,7 +5,7 @@
 mod audio;
 #[path = "game/desk.rs"]
 mod desk;
-pub(super) use audio::troubled_sound;
+pub(super) use audio::{steady_sound, troubled_sound};
 
 pub(super) const LOSS_DURING_AUDIO: u8 = 67;
 pub(super) const LOSS_DURING_VIDEO: u8 = 68;
@@ -14,12 +14,14 @@ pub(super) const LATE_AUDIO: u8 = 70;
 pub(super) const SKIPPED_AUDIO: u8 = 71;
 /// Slow to open, fails once, and every capture dies after a few packets.
 pub(super) const TROUBLED_SOUND: u8 = 72;
+/// A game that plays all the time, on a worker that takes 20 ms for each answer.
+pub(super) const SLOW_ANSWERS: u8 = 74;
 /// The graphics card starts no encoder.
 pub(super) const NO_ENCODER: u8 = 73;
 
 /// Whether the fake worker shows a game. Every marker above is one with its own trouble.
 pub(super) fn is_game(marker: u8) -> bool {
-    marker == 66 || (LOSS_DURING_AUDIO..=NO_ENCODER).contains(&marker)
+    marker == 66 || (LOSS_DURING_AUDIO..=SLOW_ANSWERS).contains(&marker)
 }
 
 // First stereo packet from libopus in restricted low-delay mode, 48 kHz,
