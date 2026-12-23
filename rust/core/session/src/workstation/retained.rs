@@ -39,6 +39,8 @@ pub trait DesktopOwner {
 }
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(25);
+/// How long an End looks again when Windows gives no answer, before it lets go of the desktop.
+pub const LOOK_AGAIN: Duration = Duration::from_secs(1);
 const HEARTBEAT: Duration = Duration::from_millis(500);
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(3);
 const DROP_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -150,7 +152,18 @@ fn drive(
             }
             Ok(Command::Finish) => {
                 if pair.is_ok() && !ending {
-                    verify(owner.as_mut())?;
+                    // Everything is still connected, so an answer that is missing can come yet.
+                    // Another session is an answer, and final.
+                    let until = Instant::now() + LOOK_AGAIN;
+                    let fresh = loop {
+                        match owner.verify() {
+                            Err(_) if Instant::now() < until => thread::sleep(PUMP_INTERVAL),
+                            answer => break answer?,
+                        }
+                    };
+                    if pair.as_ref() != Ok(&fresh) {
+                        return Err(ProviderError::Unavailable);
+                    }
                 }
                 match owner.finish() {
                     Err(error) if owner.may_finish_again() => {
@@ -318,6 +331,8 @@ mod tests {
         fail_open: AtomicBool,
         replacement: AtomicBool,
         fail_pump: AtomicBool,
+        /// How many looks at the session get no answer.
+        misses: AtomicU32,
         /// How many tries to sign out fail before Windows is asked.
         slow_ends: AtomicU32,
         /// The next one fails for good.
@@ -361,6 +376,11 @@ mod tests {
         fn verify(&mut self) -> Result<ChildSessions> {
             self.on_thread();
             self.seen.verifies.fetch_add(1, SeqCst);
+            let misses = self.seen.misses.load(SeqCst);
+            if misses > 0 {
+                self.seen.misses.store(misses - 1, SeqCst);
+                return Err(ProviderError::failed("no answer"));
+            }
             if self.seen.replacement.load(SeqCst) {
                 return Ok(ChildSessions { child: 8, ..PAIR });
             }
@@ -569,6 +589,29 @@ mod tests {
         owner.end(1).unwrap();
         assert_eq!(seen.ends.load(SeqCst), 3);
         dropped.try_recv().unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_is_missing_when_an_end_begins_is_waited_for_a_moment() {
+        let (mut owner, seen, _) = fixture();
+        owner.connect(1).unwrap();
+        seen.misses.store(3, SeqCst);
+        owner.end(1).unwrap();
+        assert_eq!(seen.ends.load(SeqCst), 1);
+
+        // One that never comes, and another session, still sign nobody out.
+        for (misses, error) in [
+            (u32::MAX, ProviderError::failed("no answer")),
+            (0, ProviderError::Unavailable),
+        ] {
+            let (mut owner, seen, dropped) = fixture();
+            owner.connect(1).unwrap();
+            seen.misses.store(misses, SeqCst);
+            seen.replacement.store(true, SeqCst);
+            assert_eq!(owner.end(1), Err(error));
+            assert_eq!(seen.ends.load(SeqCst), 0);
+            dropped.try_recv().unwrap();
+        }
     }
 
     #[test]

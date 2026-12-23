@@ -35,7 +35,7 @@ use anyhow::{Context, Result, bail, ensure};
 use butterpollo_session::workstation::{
     child::ChildSessions,
     provider::ProviderError,
-    retained::{DesktopOwner, RetainedDesktop},
+    retained::{DesktopOwner, LOOK_AGAIN, RetainedDesktop},
     supervisor::{Refusal, RefusalReason, RefusalStep},
 };
 use resize::DisplayPipe;
@@ -1158,6 +1158,36 @@ impl Closing {
             )
         )
     }
+
+    /// How long this try waits for Windows. A later one only looks: whoever asks holds Work,
+    /// and the pause between two tries does the waiting.
+    fn patience(&self, first: Duration) -> Duration {
+        if self.failed.is_some() {
+            Duration::ZERO
+        } else {
+            first
+        }
+    }
+}
+
+/// Whether the child is ours and live, asked again until `until` while the control is still
+/// connected. A look that got no answer is no changed session.
+fn live_before(
+    until: Instant,
+    mut connected: impl FnMut() -> std::result::Result<bool, &'static str>,
+    mut live: impl FnMut() -> bool,
+) -> std::result::Result<bool, &'static str> {
+    while connected()? {
+        if live() {
+            return Ok(true);
+        }
+        if Instant::now() >= until {
+            break;
+        }
+        pump_messages();
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    Ok(false)
 }
 
 fn cleanup(
@@ -1172,16 +1202,22 @@ fn cleanup(
     let verified = match closing.verified {
         Some(verified) => verified,
         None => {
-            let state = rdp.state().map_err(|_| "control_state")?;
-            let verified =
-                state == 1 && owned.is_some_and(|child| check_live_child(parent, child).is_ok());
-            if state != 0 {
+            let state = || rdp.state().map_err(|_| "control_state");
+            let verified = match owned {
+                Some(child) => live_before(
+                    Instant::now() + LOOK_AGAIN,
+                    || Ok(state()? == 1),
+                    || check_live_child(parent, child).is_ok(),
+                )?,
+                None => false,
+            };
+            if state()? != 0 {
                 rdp.disconnect().map_err(|_| "control_disconnect")?;
             }
             *closing.verified.insert(verified)
         }
     };
-    let deadline = Instant::now() + DISCONNECT_TIMEOUT;
+    let deadline = Instant::now() + closing.patience(DISCONNECT_TIMEOUT);
     while rdp.state().map_err(|_| "control_state")? != 0 {
         if Instant::now() >= deadline {
             return Err("control_disconnect_timeout");
@@ -1201,12 +1237,12 @@ fn cleanup(
         return Err("before_disconnect");
     }
     let child = logon.session();
+    let wts_deadline = Instant::now() + closing.patience(WTS_DISCONNECT_TIMEOUT);
     let Closing {
         transition,
         detached,
         ..
     } = closing;
-    let wts_deadline = Instant::now() + WTS_DISCONNECT_TIMEOUT;
     // The local control can finish disconnecting before WTS publishes
     // the transition. A still-connected desktop must never be signed out.
     loop {
@@ -1807,6 +1843,36 @@ mod tests {
             assert!(!after(Some(done)), "{done}");
         }
         assert!(!after(None));
+    }
+
+    #[test]
+    fn only_the_first_try_to_sign_out_waits_for_windows() {
+        let mut closing = Closing::default();
+        assert_eq!(closing.patience(DISCONNECT_TIMEOUT), DISCONNECT_TIMEOUT);
+        closing.failed = Some("disconnect_timeout");
+        assert_eq!(closing.patience(DISCONNECT_TIMEOUT), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_look_without_an_answer_is_repeated_while_the_control_is_connected() {
+        let soon = || Instant::now() + Duration::from_secs(5);
+        let mut answers = [false, false, true].into_iter();
+        assert_eq!(
+            live_before(soon(), || Ok(true), || answers.next().unwrap()),
+            Ok(true)
+        );
+        // The control lets go in between: nothing is proven any more.
+        let mut states = [true, false].into_iter();
+        assert_eq!(
+            live_before(soon(), || Ok(states.next().unwrap()), || false),
+            Ok(false)
+        );
+        let never = || panic!("a control that is gone proves nothing");
+        assert_eq!(live_before(soon(), || Ok(false), never), Ok(false));
+        assert_eq!(
+            live_before(Instant::now(), || Ok(true), || false),
+            Ok(false)
+        );
     }
 
     #[test]

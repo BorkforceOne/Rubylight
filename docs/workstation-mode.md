@@ -112,7 +112,7 @@ These limits apply to the Windows child session.
 - **Dialogs and menus.** A dialog such as **Save as** opens as a window of its own on your device. A program's own menus and tooltips aren't shown in app windows yet. While a classic Windows menu is open, for example after a right click in an older program, your next key press, shortcut or click only closes it. The one after that reaches the program again.
 - **Controllers.** A program in Work that reads controllers itself, such as a game or a web page, can see the ones connected to this PC and those of its game streams, and can make them rumble. So a player's buttons can move that program. Work gets no keyboard or mouse input this way.
 - **Administrator rights.** Install programs on the PC itself, not in Work. When a program in Work asks for administrator rights, Windows puts its question where no device can see or answer it, and Work stops. No device can open it again then: end it under **Workstations**, which closes its programs without saving.
-- **Another account.** Work also stops when another account signs in or out on this PC, also with **Switch user** or through Remote Desktop. End it under **Workstations**. If that doesn't work, restart the PC.
+- **Another account.** Work also stops when another account signs in or out on this PC, also with **Switch user** or through Remote Desktop. Rubylight can't end it then, so restart the PC, which closes its programs without saving.
 - **Security keys.** WebAuthn and FIDO2 key forwarding is disabled pending verification with a physical key.
 
 ## FAQ
