@@ -222,6 +222,33 @@ fn background_game_opens_plays_pauses_returns_and_closes_its_session() {
     assert!(test.calls.signed_out.load(SeqCst) && !test.plays.busy());
 }
 
+/// The worker's answer names the step, and the device hears what to do about it.
+#[test]
+fn a_card_that_starts_no_encoder_is_named_as_the_reason() {
+    let mut test = Test::new(None);
+    *test.calls.media.game_marker.lock().unwrap() = Some(NO_ENCODER);
+    test.launch("one").unwrap();
+    let (at, pass) = test.plays.attach("one").unwrap();
+    let mut launch = launch();
+    launch.id = "one".into();
+    let session = Session::new(launch, announced());
+    let mut reel = test
+        .plays
+        .desk()
+        .stream(at, &session, session.config.packet_size, pass)
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    let refusal = loop {
+        assert!(Instant::now() < until, "no answer");
+        let due = reel.due().unwrap();
+        if let Err(refusal) = reel.picture(due, &mut Vec::new()) {
+            break refusal;
+        }
+    };
+    assert_eq!(refusal, Refusal::Encoder);
+    assert!(session.stopping());
+}
+
 #[test]
 fn background_game_ends_when_its_routes_change_while_streaming_or_paused() {
     for paused in [false, true] {

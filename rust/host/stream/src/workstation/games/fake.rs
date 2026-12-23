@@ -39,6 +39,8 @@ pub struct Pc {
     pub during: Option<Box<dyn FnOnce() + Send>>,
     /// This many times Windows does not confirm the sign-out.
     pub stuck: u32,
+    /// The stream's next picture fails with this.
+    pub lose: Option<Refusal>,
 }
 
 #[derive(Clone, Default)]
@@ -159,6 +161,8 @@ impl Witness for World {
 }
 
 struct Film {
+    world: World,
+    session: Arc<Session>,
     picture: Instant,
     sound: Instant,
 }
@@ -168,6 +172,11 @@ impl Reel for Film {
         Some(self.picture)
     }
     fn picture(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal> {
+        if let Some(refusal) = self.world.pc().lose.take() {
+            // As the real one does when its worker fails.
+            self.session.stop();
+            return Err(refusal);
+        }
         self.picture = now + FRAME;
         out.extend([PICTURE.to_vec(), PICTURE.to_vec()]);
         Ok(())
@@ -185,9 +194,16 @@ impl Screen for World {
     fn order(&mut self, order: Order) {
         self.pc().order = Some(order);
     }
-    fn stream(&mut self, _: Stage, _: &Arc<Session>, _: Pass) -> Result<Box<dyn Reel>, Refusal> {
+    fn stream(
+        &mut self,
+        _: Stage,
+        session: &Arc<Session>,
+        _: Pass,
+    ) -> Result<Box<dyn Reel>, Refusal> {
         let now = Instant::now();
         Ok(Box::new(Film {
+            world: self.clone(),
+            session: session.clone(),
             picture: now,
             sound: now,
         }))

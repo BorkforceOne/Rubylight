@@ -224,6 +224,31 @@ fn a_game_that_closes_ends_its_stream_and_says_so() {
 }
 
 #[test]
+fn a_stream_that_fails_says_why_and_its_game_waits_for_the_next_try() {
+    for (refusal, told) in [
+        (Refusal::Encoder, true),
+        (Refusal::Picture, true),
+        // The device itself had left.
+        (Refusal::Cancelled, false),
+    ] {
+        let test = Test::new();
+        let launch = test.open(test.launch()).unwrap();
+        let stream = test.connect(&launch);
+        stream.plays();
+        test.world.pc().lose = Some(refusal);
+        let over = stream.over(&test.fixture.host);
+        assert_eq!(over.is_err(), told, "{refusal:?}");
+        if let Err(error) = over {
+            assert_eq!(error.to_string(), refusal.text());
+        }
+        assert_eq!(test.games.status().map(|now| now.step), Some(Step::Paused));
+        let again = test.open(test.launch()).unwrap();
+        test.connect(&again).plays();
+        assert_eq!(test.world.pc().started, 1, "one copy");
+    }
+}
+
+#[test]
 fn the_pcs_owner_ends_the_game_and_its_device_hears_who_did() {
     let test = Test::new();
     let launch = test.open(test.launch()).unwrap();

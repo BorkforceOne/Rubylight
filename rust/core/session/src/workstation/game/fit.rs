@@ -40,9 +40,52 @@ impl Entry<'_> {
     }
 }
 
+/// The memory of one graphics card, in bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct CardMemory {
+    pub total: u64,
+    pub used: u64,
+}
+
+/// A chip that shares the PC's memory calls less than this its own, and takes more as it needs it.
+const OWN: u64 = 2 << 30;
+/// Hardly a game gets by with less. Windows would make room at the cost of whoever plays at the PC.
+const ROOM: u64 = 1 << 30;
+
+/// Whether one of the PC's graphics cards has room for another game. Nobody knows beforehand how
+/// much this one takes, so only a card that is as good as full counts, and only if Windows says so.
+pub fn room(cards: &[CardMemory]) -> Result<(), Refusal> {
+    let mut own = cards.iter().filter(|card| card.total >= OWN).peekable();
+    if own.peek().is_none() || own.any(|card| card.total.saturating_sub(card.used) >= ROOM) {
+        return Ok(());
+    }
+    Err(Refusal::CardFull)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_card_that_is_as_good_as_full_has_no_room() {
+        const GB: u64 = 1 << 30;
+        let card = |total, used| CardMemory { total, used };
+        let full = card(8 * GB, 7 * GB + 1);
+        for (cards, expected) in [
+            (&[][..], Ok(())),
+            (&[card(8 * GB, 7 * GB)], Ok(())),
+            (&[full], Err(Refusal::CardFull)),
+            // More in use than there is: some of it already lies in the PC's memory.
+            (&[card(8 * GB, 9 * GB)], Err(Refusal::CardFull)),
+            // The game may take the other card.
+            (&[full, card(24 * GB, 3 * GB)], Ok(())),
+            // A chip without memory of its own says nothing, alone or beside a card.
+            (&[card(GB / 2, GB / 2)], Ok(())),
+            (&[card(GB / 2, 0), full], Err(Refusal::CardFull)),
+        ] {
+            assert_eq!(room(cards), expected, "{cards:?}");
+        }
+    }
 
     fn game(exe: Option<&str>, arguments: &str) -> Result<String, Refusal> {
         Entry {

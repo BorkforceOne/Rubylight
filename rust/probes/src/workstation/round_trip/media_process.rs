@@ -408,16 +408,7 @@ impl WindowSource for LargeWindow {
         &mut self,
         format: host::game::audio::Format,
     ) -> Result<Vec<host::game::audio::Packet>, ProviderError> {
-        if !matches!(
-            self.video.marker,
-            66 | game::LOSS_DURING_AUDIO
-                | game::LOSS_DURING_VIDEO
-                | game::LOSS_AFTER_AUDIO
-                | game::LATE_AUDIO
-                | game::SKIPPED_AUDIO
-                | game::TROUBLED_SOUND
-        ) || format.high_quality()
-        {
+        if !game::is_game(self.video.marker) || format.high_quality() {
             return Err(ProviderError::Unavailable);
         }
         if self.video.marker == game::TROUBLED_SOUND {
@@ -488,7 +479,8 @@ impl WindowSource for LargeWindow {
             60_000
         };
         use host::presentation::feed::{StreamFormat, video::WindowFormat};
-        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | game::LATE_AUDIO | game::SKIPPED_AUDIO | game::TROUBLED_SOUND | 109..=111 | 114..=121 | 127)
+        if game::is_game(self.video.marker)
+            || matches!(self.video.marker, 109..=111 | 114..=121 | 127)
         {
             let video = butterpollo_media_policy::rtsp::Negotiated {
                 width: 1280,
@@ -565,6 +557,12 @@ impl WindowSource for LargeWindow {
         key: bool,
         bitrate: u32,
     ) -> Result<Output<Vec<u8>>, ProviderError> {
+        if self.video.marker == game::NO_ENCODER {
+            use host::supervisor::{RefusalReason, RefusalStep};
+            return Err(RefusalReason::Application
+                .at(RefusalStep::FeedEncoderStart)
+                .into_error());
+        }
         if matches!(self.video.marker, 120 | 121) {
             assert_eq!(image, self.video.marker);
             return Ok(Output::Whole {

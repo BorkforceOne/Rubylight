@@ -174,3 +174,16 @@ fn identical_cards_pair_one_to_one_in_order() {
     assert_eq!(pair(&adapters, &["Same"]), vec![Some(0), None, None]);
     assert_ne!(synthetic_id(1), synthetic_id(2));
 }
+
+#[test]
+fn memory_in_use_names_only_the_cards_that_windows_counted() {
+    let adapters = [adapter(0xD1A4, "one"), adapter(0x13F22, "two")];
+    let counted = [(format!("{A}_phys_0"), 3e9), (format!("{A}_phys_1"), 1e9)];
+    let loads = aggregate(&[], &counted);
+    assert_eq!(
+        memory_in_use(&adapters, &loads),
+        [(8 << 30, 4_000_000_000)],
+        "both parts of a card count, and one without a reading says nothing"
+    );
+    assert!(memory_in_use(&adapters, &BTreeMap::new()).is_empty());
+}

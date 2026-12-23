@@ -252,6 +252,24 @@ pub(crate) fn merge(
     }
 }
 
+/// Total and used memory of every graphics card that Windows counts, in bytes. One reading.
+pub fn card_memory() -> Vec<(u64, u64)> {
+    let loads = Pdh::open()
+        .and_then(|mut pdh| pdh.sample())
+        .unwrap_or_default();
+    memory_in_use(&adapters(), &loads)
+}
+
+pub(crate) fn memory_in_use(adapters: &[Adapter], loads: &BTreeMap<u64, Load>) -> Vec<(u64, u64)> {
+    adapters
+        .iter()
+        .filter_map(|adapter| {
+            let used = loads.get(&adapter.luid)?.dedicated_bytes?;
+            Some((adapter.dedicated_bytes, used as u64))
+        })
+        .collect()
+}
+
 /// One open PDH query; dropping it closes the query.
 pub(crate) struct Pdh {
     query: PDH_HQUERY,

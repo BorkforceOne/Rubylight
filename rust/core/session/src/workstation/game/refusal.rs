@@ -17,6 +17,8 @@ pub enum Refusal {
     Options,
     AntiCheat,
     AlreadyOpen,
+    /// The graphics card's own memory is nearly full.
+    CardFull,
     /// The client can't take this stream: not Nightjar, or no encryption.
     Client,
     /// The game's worker sends stereo only.
@@ -24,6 +26,8 @@ pub enum Refusal {
     /// Windows opened no separate session, or its worker did not answer.
     Session,
     Picture,
+    /// The graphics card started no encoder for the stream.
+    Encoder,
     Sound,
     /// This build can't make a pad that one Windows session keeps to itself.
     NoPrivatePad,
@@ -65,6 +69,9 @@ impl Refusal {
                 "This game uses anti-cheat, so Rubylight doesn’t run it in the background."
             }
             Self::AlreadyOpen => "This game is already open on the PC. Close it there first.",
+            Self::CardFull => {
+                "The PC’s graphics card has too little free memory for another game. Close a game or program there, then try again."
+            }
             Self::Client => {
                 "Background games need a current version of Nightjar with an encrypted stream. To stream as usual, turn off Stream in the background for this device in Rubylight’s console."
             }
@@ -76,6 +83,9 @@ impl Refusal {
             }
             Self::Picture => {
                 "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Workstations in Rubylight’s console."
+            }
+            Self::Encoder => {
+                "The PC’s graphics card could not start another stream. End a stream or recording there, then try again."
             }
             Self::Sound => {
                 "Rubylight could not confirm that only you hear the game, so it stayed closed. Check the virtual speakers under Workstations in Rubylight’s console."
@@ -92,7 +102,9 @@ impl Refusal {
             Self::Start => {
                 "Windows could not start the game. Check the .exe in this library entry."
             }
-            Self::NoWindow => "The game showed no window, so Rubylight closed it.",
+            Self::NoWindow => {
+                "The game showed no window, so Rubylight closed it. It may be waiting for its launcher or a sign-in. Start it once at the PC, then try again."
+            }
             Self::Exited => {
                 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC."
             }
@@ -164,7 +176,7 @@ impl End {
 mod tests {
     use super::*;
 
-    const ALL: [Refusal; 24] = [
+    const ALL: [Refusal; 26] = [
         Refusal::NotReady,
         Refusal::WorkOpen,
         Refusal::OtherPlayer,
@@ -175,10 +187,12 @@ mod tests {
         Refusal::Options,
         Refusal::AntiCheat,
         Refusal::AlreadyOpen,
+        Refusal::CardFull,
         Refusal::Client,
         Refusal::Surround,
         Refusal::Session,
         Refusal::Picture,
+        Refusal::Encoder,
         Refusal::Sound,
         Refusal::NoPrivatePad,
         Refusal::PcController,

@@ -21,8 +21,8 @@ use crate::{
             ProviderError, ProviderSession, StartRequest, WorkstationProvider,
         },
         supervisor::{
-            AccountKey, Launcher, Provision, RefusalReason, SupervisedDesktop, VideoLauncher,
-            WorkerStamp,
+            AccountKey, Launcher, Provision, Refusal as WorkerRefusal, RefusalReason, RefusalStep,
+            SupervisedDesktop, VideoLauncher, WorkerStamp,
         },
     },
 };
@@ -264,6 +264,21 @@ fn refused(error: &CoordinatorError) -> Refusal {
         },
         CoordinatorError::Isolation(_) | CoordinatorError::InvalidFirstFrame => Refusal::Picture,
         _ => Refusal::Session,
+    }
+}
+
+/// Why a stream that ran has no more of `lost`, for its device.
+fn stopped(error: &CoordinatorError, lost: Refusal) -> Refusal {
+    match error {
+        // The device left or came back over another way.
+        CoordinatorError::NotOwned => Refusal::Cancelled,
+        CoordinatorError::Provider(error) => match WorkerRefusal::from_error(error) {
+            Some(refusal) if refusal.step == Some(RefusalStep::FeedEncoderStart) => {
+                Refusal::Encoder
+            }
+            _ => lost,
+        },
+        _ => lost,
     }
 }
 
@@ -558,7 +573,7 @@ impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, 
                 true
             })
             .map(drop)
-            .map_err(|_| Refusal::Picture)
+            .map_err(|error| stopped(&error, Refusal::Picture))
     }
 
     fn sound(&mut self, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal> {
@@ -570,7 +585,7 @@ impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, 
                 out.extend_from_slice(packets);
                 true
             })
-            .map_err(|_| Refusal::Sound)?;
+            .map_err(|error| stopped(&error, Refusal::Sound))?;
         if let Some(late) = self.window.late_sound()
             && let Some(program) = self.program.take()
         {

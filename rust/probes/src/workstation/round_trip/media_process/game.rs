@@ -14,6 +14,13 @@ pub(super) const LATE_AUDIO: u8 = 70;
 pub(super) const SKIPPED_AUDIO: u8 = 71;
 /// Slow to open, fails once, and every capture dies after a few packets.
 pub(super) const TROUBLED_SOUND: u8 = 72;
+/// The graphics card starts no encoder.
+pub(super) const NO_ENCODER: u8 = 73;
+
+/// Whether the fake worker shows a game. Every marker above is one with its own trouble.
+pub(super) fn is_game(marker: u8) -> bool {
+    marker == 66 || (LOSS_DURING_AUDIO..=NO_ENCODER).contains(&marker)
+}
 
 // First stereo packet from libopus in restricted low-delay mode, 48 kHz,
 // 96 kbit/s CBR. Left channel 880 Hz, right channel 440 Hz.

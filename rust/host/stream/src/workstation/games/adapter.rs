@@ -16,7 +16,7 @@ use butterpollo_session::{
     workstation::game::{
         Game,
         desk::Reel,
-        fit::Entry,
+        fit::{CardMemory, Entry, room},
         pad::Port,
         play::{Desk, Gate, Pads, Pass, Plays, Since, Sound, Stage, Status, Want},
         refusal::End,
@@ -144,7 +144,12 @@ pub fn vet(app: &App, exe: &str) -> Result<(), Refusal> {
     if open.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
         return Err(Refusal::AlreadyOpen);
     }
-    Ok(())
+    let cards = butterpollo_win_graphics::telemetry::card_memory();
+    let cards: Vec<_> = cards
+        .into_iter()
+        .map(|(total, used)| CardMemory { total, used })
+        .collect();
+    room(&cards)
 }
 
 impl<D, S, P> Adapter<D, S, P>
@@ -497,7 +502,13 @@ where
                 Ok(())
             }
             (Some(text), _) => Err(anyhow!(text)),
-            (None, Err(refusal)) if !s.stopping() => Err(refusal.into()),
+            // A stream that failed is stopping as well, and still says why. One whose device
+            // left or quit has nothing to say.
+            (None, Err(refusal))
+                if end != End::Quit && !(refusal == Refusal::Cancelled && s.stopping()) =>
+            {
+                Err(refusal.into())
+            }
             _ => Ok(()),
         }
     }
