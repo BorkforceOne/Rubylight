@@ -64,6 +64,8 @@ const tears = '@view-transition{navigation:auto}@media (prefers-reduced-motion:r
         </>
       )
     }
+    {/* Google Search Console asks for this again from time to time: without it the site drops out of there */}
+    {path === '/' && <meta name="google-site-verification" content="00vueqYxa2w7JxZItgjV-9vLzrYc9vRUJQQnZVk5e8I" />}
     <meta name="theme-color" content={start === 'night' ? '#0b0a0e' : '#f5f4f7'} />
     {route === 'home' && lang === 'en' && <script is:inline set:html={german} />}
     <script is:inline set:html={`${early};${again}`} />
