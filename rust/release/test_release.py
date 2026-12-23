@@ -899,7 +899,7 @@ class Signing(unittest.TestCase):
         # Wrong codes lock the account: Enter is the only key ever pressed, once, outside any loop, right after
         # both fields read back right, and never on the way of -FillOnly. No caller can ask for more.
         self.assertEqual(re.findall(r'SendKeys\b.*', login), ["SendKeys('{ENTER}')"])
-        self.assertIn("\ntry { Set-Login } catch { Write-Screen; throw }\n$shell.SendKeys('{ENTER}')\n", login)
+        self.assertIn("\ntry { Set-Login } catch { Write-Screen; throw }\nWrite-Host 'Sending the login'\n$shell.SendKeys('{ENTER}')\n", login)
         fill_only = re.search(r'(?ms)^if \(\$FillOnly\) \{\n    # Any other window.*?^\}\n', login)
         self.assertTrue(fill_only[0].endswith('    return\n}\n'))
         self.assertLess(fill_only.end(), login.index("SendKeys('{ENTER}')"))
@@ -921,7 +921,7 @@ class Signing(unittest.TestCase):
         self.assertNotIn('secrets.', text)
         self.assertNotIn('environment:', text)
         stand_in = (ROOT / 'client/scripts/test-certum-login.ps1').read_text(encoding='utf-8')
-        for mode in ('longer once', 'longer', 'longer code', 'invisible', 'slow', 'wrong clock', 'unreadable', 'other form', 'restless',
+        for mode in ('longer once', 'longer', 'longer code', 'invisible', 'slow', 'clock ahead', 'clock behind', 'late answer', 'unreadable', 'other form', 'restless',
                      'covered', 'no stand-in', 'refused', 'fill zero', 'second window'):
             self.assertIn(f"@('{mode}', ", stand_in)
         # Without a SHA-256 the script can't fetch the real SimplySign, should the stand-in ever sit at another path.
