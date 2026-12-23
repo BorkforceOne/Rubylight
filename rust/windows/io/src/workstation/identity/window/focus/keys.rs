@@ -29,10 +29,9 @@ use windows::Win32::{
     },
 };
 
-/// How long a change of Shift waits for a program to read what was sent before it.
-const SHIFT_LIMIT: Duration = Duration::from_millis(40);
-/// The same for Ctrl and Alt, which would turn a waiting letter into a shortcut.
-const SHORTCUT_LIMIT: Duration = Duration::from_millis(100);
+/// How long a change of the held keys waits for a program to read what was sent before it. On a
+/// busy PC a program easily needs half of this.
+const READ_LIMIT: Duration = Duration::from_millis(100);
 /// Of more messages than this, only the last ones are waited for.
 const MOST_UNREAD: u32 = 20;
 /// A program asks for its next message up to this often for each one: a key also becomes a
@@ -262,12 +261,7 @@ impl SharedKeys {
         if held == self.shown {
             return true;
         }
-        let shortcut = Modifiers(held.0 ^ self.shown.0).any(Modifiers::SHORTCUT);
-        let read = self.wait_until_read(if shortcut {
-            SHORTCUT_LIMIT
-        } else {
-            SHIFT_LIMIT
-        });
+        let read = self.wait_until_read(READ_LIMIT);
         if !read && Modifiers(held.0 & !self.shown.0).any(Modifiers::SHORTCUT) {
             return false;
         }
@@ -297,7 +291,7 @@ impl SharedKeys {
     /// Nothing is held any more for the program, once it has read what was sent before.
     pub(super) fn let_go(&mut self) {
         if self.joined.is_some() {
-            self.wait_until_read(SHIFT_LIMIT);
+            self.wait_until_read(READ_LIMIT);
         }
         self.part();
     }
@@ -319,7 +313,7 @@ impl SharedKeys {
     /// next field.
     pub(super) fn wait_until_moved(&mut self) {
         if std::mem::take(&mut self.may_move) {
-            self.wait_until_read(SHORTCUT_LIMIT);
+            self.wait_until_read(READ_LIMIT);
         }
     }
 

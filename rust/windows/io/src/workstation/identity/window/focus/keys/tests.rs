@@ -409,6 +409,12 @@ fn fast_typing_into_a_slow_program_keeps_every_shift() {
         typist.chord(&program, &[C]);
     }
     assert_eq!(program.text(), "AcAcAcAc");
+    // One that is busy for a moment reads the letter while Shift is still shown.
+    typist.key(&program, SHIFT, true);
+    program.hang(70);
+    typist.chord(&program, &[A]);
+    typist.key(&program, SHIFT, false);
+    assert_eq!(program.text(), "AcAcAcAcA");
 }
 
 #[test]
@@ -471,8 +477,8 @@ fn a_letter_that_waits_never_becomes_a_shortcut() {
     typist.click(&program);
     typist.chord(&program, &[CTRL, C]);
     program.settle();
-    let click = (program.seen.try_iter()).find(|seen| seen.0 == WM_LBUTTONDOWN);
-    assert_eq!(click, Some((WM_LBUTTONDOWN, 9, 0)));
+    let seen: Vec<_> = program.seen.try_iter().collect();
+    assert!(seen.contains(&(WM_LBUTTONDOWN, 9, 0)) && seen.contains(&(WM_CHAR, 3, 2)));
 
     // Letting go waits as well: C is read as Ctrl+C.
     typist.key(&program, CTRL, true);

@@ -197,3 +197,9 @@ success-output = "immediate"
 [[profile.ci.overrides]]
 filter = 'test(=system::setup_lock::tests::one_setup_at_a_time_also_beside_an_earlier_version) | test(=state::private::tests::a_file_kept_private_is_for_administrators_after_every_save)'
 success-output = "immediate"
+
+# They bring windows to the front, and they load and unload keyboard layouts, which all programs
+# of the session share. Beside each other they would take both away from one another.
+[[profile.default.overrides]]
+filter = 'test(/^workstation::identity::window::focus::(keys::tests|input::form_tests)::/)'
+threads-required = "num-test-threads"
