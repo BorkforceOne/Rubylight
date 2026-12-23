@@ -882,7 +882,7 @@ class Signing(unittest.TestCase):
                  'run: python rust/release/signed_files.py others\n      - name: Log in to SimplySign\n']
         self.assertEqual(sorted(order, key=check.index), order)
         self.assertIn("if ($env:KEEP -eq 'true') { '--keep' }", check)
-        self.assertIn('concurrency:\n  group: signing-check\n  cancel-in-progress: false\n', check)
+        self.assertIn('concurrency:\n  group: signing-check\n  cancel-in-progress: false\n  queue: max\n', check)
         self.assertEqual(check.count('upload-artifact@'), 1)
         kept = check.split('- name: Check the signatures')[1].split('upload-artifact@')[1]
         self.assertIn('        if: inputs.keep\n', kept)
@@ -905,6 +905,10 @@ class Signing(unittest.TestCase):
         self.assertLess(login.index('\nif ($FillOnly) { Block-Network }\n'), login.index('msiexec.exe'))
         self.assertIn("throw '-FillOnly takes made-up values only: run it without the account'", login)
         nightjar = (ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        # The same from Nightjar's side: its own logins wait in line, none pushes another out, and Rubylight's stops them.
+        signing = re.search(r'(?ms)^  sign-windows:\n(.*?)(?=^  \S)', nightjar)[1]
+        self.assertIn('    concurrency:\n      group: simplysign-login\n      cancel-in-progress: false\n      queue: max\n', signing)
+        self.assertRegex(signing, r"signing-check\.yml/runs(?s:.*)if \(\$LASTEXITCODE\) \{ throw(?s:.*)if \(\$busy\) \{ throw .*\n      - name: Log in to SimplySign\n")
         for text in (login, self.workflow, check, nightjar):
             self.assertNotRegex(text, r'\$?Attempts\b')
         # Both call it without a parameter: another time server or another installer is for the tests only.

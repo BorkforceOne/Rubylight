@@ -99,10 +99,10 @@ class Build(Case):
                 self.assertEqual(self.github.call('build', '--commit', COMMIT)[:2], (0, f'{BUILD}\n'))
 
     def test_anything_else_is_no_build_of_this_commit(self):
-        why = f'main has no finished green build of {COMMIT} .*gh workflow run rust-windows.yml --ref main'
+        why = f'main has no finished green build of {COMMIT} .*wait for it; starting another cancels it.*gh workflow run rust-windows.yml --ref main'
         for change in (*FOREIGN, {'event': 'schedule'}, {'sha': 'd' * 40}):
             with self.subTest(change):
-                self.github.runs['rust-windows.yml'] = [made(BUILD, 'push') | change]
+                self.github.runs['rust-windows.yml'] = [made(BUILD, 'workflow_dispatch') | change]
                 self.refused(why, 'build', '--commit', COMMIT)
         for job in sorted(sf.BUILT):
             for ended in ('skipped', 'failure', None):
@@ -116,8 +116,54 @@ class Build(Case):
                 self.github.package.update(change)
                 self.refused(why, 'build', '--commit', COMMIT)
 
-    def test_a_later_build_of_the_commit_does_not_part_it_from_its_signed_files(self):
+    def test_a_validation_build_is_never_accepted(self):
+        # It has the names of a release build, but not its optimisation: every kind of run this accepts must build for release.
+        workflow = (ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8')
+        condition = re.search(r'VALIDATION_ONLY: \$\{\{ (.+) \}\}\n', workflow)[1]
+        for name, value in (('github.event_name', 'event'), ('github.ref_type', 'kind'), ('github.ref', 'ref'), ('inputs.publish', 'publish'),
+                            ('&&', ' and '), ('||', ' or ')):
+            condition = condition.replace(name, value)
+        condition = re.sub('!(?!=)', ' not ', condition)
+        accepted = 0
+        for event in ('push', 'workflow_dispatch', 'pull_request', 'schedule'):
+            for ref in ('refs/heads/main', 'refs/heads/wip/x', 'refs/heads/x', 'refs/tags/v9.9.9'):
+                for publish in (False, True):
+                    with self.subTest(event=event, ref=ref, publish=publish):
+                        validation = eval(condition, {'startsWith': str.startswith, 'event': event, 'ref': ref, 'publish': publish,
+                                                      'kind': 'tag' if ref.startswith('refs/tags/') else 'branch'})
+                        self.github.runs['rust-windows.yml'] = [made(BUILD, event, branch=ref.split('/', 2)[2])]
+                        if self.github.call('build', '--commit', COMMIT)[0] == 0:
+                            accepted += 1
+                            self.assertFalse(validation)
+                        elif ref == 'refs/heads/wip/x':
+                            self.assertTrue(validation)
+        self.assertEqual(accepted, 4)
+
+    def test_a_commit_whose_push_run_is_red_is_refused_as_the_tag_refuses_it(self):
+        text = (ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8')
+        check = text.split('- name: Check main CI')[1].split('- id: built')[0]
+        self.assertEqual(set(re.findall(r'\.conclusion == "(\w+)"', check)), sf.RED)
+        self.github.artifacts[SIGNED].clear()
         self.github.build(101, 'workflow_dispatch')
+        for ended in sorted(sf.RED):
+            with self.subTest(ended):
+                self.github.runs['rust-windows.yml'][1]['conclusion'] = ended
+                for command in (['build'], ['before-signing', '--keep'], ['before-signing']):
+                    self.refused(f"main's run {BUILD} of {COMMIT} ended with {ended}: re-run its failed jobs", *command, '--commit', COMMIT)
+        # The newest push run counts, and one that was only cancelled is no fault of the commit.
+        self.github.runs['rust-windows.yml'][1]['conclusion'] = 'cancelled'
+        self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], '101\n')
+        self.github.runs['rust-windows.yml'][1]['conclusion'] = 'failure'
+        self.github.build(102)
+        self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], '101\n')
+
+    def test_of_several_builds_the_one_with_signed_files_counts_otherwise_the_first(self):
+        [files] = self.github.artifacts[SIGNED]
+        self.github.build(101, 'workflow_dispatch')
+        self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], f'{BUILD}\n')
+        files['name'] = 'signed-files-before-release-101'
+        self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], '101\n')
+        files['expired'] = True
         self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], f'{BUILD}\n')
 
 
@@ -138,10 +184,15 @@ class BeforeSigning(Case):
         self.github.build(101, sha='d' * 40)
         self.assertEqual(self.github.call('before-signing')[:2], (0, '101\n'))
 
-    def test_a_build_is_not_kept_twice(self):
+    def test_a_commit_is_not_kept_twice(self):
         again = ('before-signing', '--keep', '--commit', COMMIT)
         [files] = self.github.artifacts[SIGNED]
-        self.assertEqual(self.refused(f'signed files of build {BUILD} are kept already: artifact {files["id"]}[.] ', *again), '')
+        self.assertEqual(self.refused(f'signed files of {COMMIT} are kept already: artifact {files["id"]} \\(build {BUILD}\\)[.] ', *again), '')
+        # Of any build of the commit, not only of the one that would be signed.
+        self.github.build(101, 'workflow_dispatch')
+        self.github.keep(SIGNED, package(), 101)
+        self.refused(f'artifact {files["id"]} \\(build {BUILD}\\), \\d+ \\(build 101\\)', *again)
+        self.github.artifacts[SIGNED].pop()
         # Also of a check that was red in the end.
         self.github.runs['signing-check.yml'][0]['conclusion'] = 'failure'
         self.refused('are kept already', *again)

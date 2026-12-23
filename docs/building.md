@@ -60,7 +60,7 @@ Useful options:
 | `-FetchDependencies` | Download, verify and build the pinned SDKs and driver packages missing from the dependency folder. |
 | `-Package` | Build the portable package and installer (needs the `Build` stage). |
 | `-DebugBuild` | Build debug executables for development. Use release builds for streaming measurements. |
-| `-ValidationBuild` | Use 16 codegen units for the host workspace in disposable CI builds. Dependencies, drivers and the service keep their normal settings. Pushes to `main` use the shipping profile because a tag can promote their artifacts. |
+| `-ValidationBuild` | Use 16 codegen units for the host workspace in disposable CI builds. Dependencies, drivers and the service keep their normal settings. Every build of `main`, by a push or by hand, uses the shipping profile because a tag can promote its artifacts. |
 | `-PyrowaveRoot` | Reuse an existing PyroWave SDK. Its identity must match the pinned revision and patches. |
 | `-FfmpegRoot` | Reuse an existing `rust/tools/build_ffmpeg.sh` build. Its `build-info.txt` must name the pinned source and the LGPL. |
 | `-DriverRoot <path>` | Take `nefconc.exe` and the Playnite plugin from a Vibepollo 2.0.0 tools folder instead of fetching the pinned release. |

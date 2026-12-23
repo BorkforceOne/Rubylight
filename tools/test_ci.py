@@ -1876,7 +1876,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertIn("-ValidationBuild:($env:VALIDATION_ONLY -eq 'true')", package['run'])
         self.assertEqual(package['env']['VALIDATION_ONLY'],
                          "${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || "
-                         "(github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag') }}")
+                         "(github.event_name == 'workflow_dispatch' && !inputs.publish && "
+                         "github.ref_type != 'tag' && github.ref != 'refs/heads/main') }}")
         self.assertNotIn('CARGO_PROFILE_RELEASE_CODEGEN_UNITS', jobs['windows']['env'])
         # A profile-wide or "*" override also changes build scripts and proc macros, and then every cached
         # dependency is compiled again; only this repository's packages may be named.

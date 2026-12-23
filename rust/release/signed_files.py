@@ -17,10 +17,10 @@ README.md in this folder has the order of a release.
                leaves an artifact named after that file's SHA-256
 The signatures themselves are checked on Windows afterwards (sign-artifacts.ps1 -Phase CheckSigned).
 
-`build` prints the number of that build's run. `sums` checks a folder of signed files against its
+`build` prints the number of that build's run, of several the one whose files are signed. `sums` checks a folder of signed files against its
 SHA256SUMS and prints that file's SHA-256. The other two are for the Signing check, before it logs in:
 `before-signing` prints the build to sign, main's newest without --commit, and refuses to keep signed files
-of a build twice; `others` refuses while a run that may log in to the same account is under way.
+of a commit twice; `others` refuses while a run that may log in to the same account is under way.
 """
 import argparse, itertools, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
 from driver_update import PARTS, api, sha256
@@ -30,6 +30,7 @@ TESTED = 'tested-signed-files-'  # and the SHA-256 of SHA256SUMS; driver-update.
 PACKAGE = 'butterpollo-rust-windows-x64'
 # A green run may have skipped a job: these say that the tests passed and the package was made and installed.
 BUILT = {'checks', 'windows', 'installed'}
+RED = {'failure', 'timed_out', 'startup_failure', 'action_required'}
 # Nightjar's release run signs with the same account. The other two lead to one.
 LOGINS = (('RamazanKara/nightjar', 'release.yml'), ('RamazanKara/nightjar', 'rc.yml'), (None, 'nightjar-mirror.yml'))
 
@@ -66,10 +67,10 @@ def runs(workflow, *events, commit=None, green=True):
             yield made
 
 
-def artifacts(run, name):
+def artifacts(run, *names):
     # Asked run by run: among all of the repository's artifacts, those of pull requests can have any name.
     found = api(f'actions/runs/{run}/artifacts', '.artifacts[] | {id, name, expired, digest} | tojson')
-    return [{**artifact, 'run': run} for artifact in found if artifact['name'] == name]
+    return [{**artifact, 'run': run} for artifact in found if artifact['name'] in names]
 
 
 def passed(run):
@@ -77,26 +78,34 @@ def passed(run):
     return {job['name'] for job in jobs if job['conclusion'] == 'success'}
 
 
-def built(commit=None):
-    """Main's run that built and tested this commit, or main's newest that did for its own."""
-    fits = (made for made in runs('rust-windows.yml', 'push', 'workflow_dispatch', commit=commit)
-            if any(not package['expired'] for package in artifacts(made['id'], PACKAGE)) and BUILT <= passed(made['id']))
-    if not commit:
-        found = next(fits, None)
-    else:
-        # The first of several, so that a later one doesn't part the signed files from their commit.
-        *_, found = None, *fits
-    if not found:
-        raise Refused(f'main has no finished green build of {commit or "any commit"} with its package. A push that changes only documents '
-                      'or the website makes none: while the commit is main\'s newest, start one with '
-                      '"gh workflow run rust-windows.yml --ref main" and wait until it is green')
-    return found
+def builds(commit=None):
+    """Main's runs that built and tested this commit, or any, the newest first."""
+    for made in runs('rust-windows.yml', 'push', 'workflow_dispatch', commit=commit):
+        if any(not package['expired'] for package in artifacts(made['id'], PACKAGE)) and BUILT <= passed(made['id']):
+            yield made
 
 
-def kept(build, green=True):
-    """The signed files main's Signing checks have kept of a build."""
+def built(commit):
+    """The one of them that a release of this commit takes, and all of them."""
+    # The tag's run refuses such a commit (rust-windows.yml, "Check main CI"), so nothing is signed for it either.
+    pushed = next(runs('rust-windows.yml', 'push', commit=commit, green=False), None)
+    if pushed and pushed['conclusion'] in RED:
+        raise Refused(f'main\'s run {pushed["id"]} of {commit} ended with {pushed["conclusion"]}: re-run its failed jobs')
+    every = list(builds(commit))[::-1]
+    if not every:
+        raise Refused(f'main has no finished green build of {commit} with its package. If a build of this commit is still running, wait for it; '
+                      'starting another cancels it. A push that changes only documents or the website makes none: then, while the commit '
+                      'is main\'s newest, start one with "gh workflow run rust-windows.yml --ref main" and wait until it is green')
+    # Of several, the one whose files are signed, otherwise the first.
+    signed = {files['build'] for files in kept(every) if not files['expired']} if len(every) > 1 else ()
+    return next((made for made in every if made['id'] in signed), every[0]), every
+
+
+def kept(every, green=True):
+    """The signed files main's Signing checks have kept of these builds."""
+    names = {KEPT + str(made['id']): made['id'] for made in every}
     checks = itertools.islice(runs('signing-check.yml', 'workflow_dispatch', green=green), 30)
-    return [artifact for made in checks for artifact in artifacts(made['id'], KEPT + str(build))]
+    return [{**files, 'build': names[files['name']]} for made in checks for files in artifacts(made['id'], *names)]
 
 
 def download(artifact, folder):
@@ -122,12 +131,13 @@ def tested(digest, signed_run):
 
 
 def take(commit, version, out, build=None):
-    found = built(commit)['id']
+    made, _ = built(commit)
+    found = made['id']
     if build not in (None, found):
         raise Refused(f'the build of {commit} is run {found}, not {build}')
     fits, why = [], []
     with tempfile.TemporaryDirectory() as temporary:
-        for files in kept(found):
+        for files in kept([made]):
             folder = pathlib.Path(temporary) / str(files['id'])
             try:
                 if files['expired']:
@@ -157,11 +167,15 @@ def before_signing(commit, keep):
         raise Refused('keep needs the commit that is going to be tagged')
     if commit and not re.fullmatch('[0-9a-f]{40}', commit):
         raise Refused('the commit must be its whole SHA')
-    made = built(commit)
-    # Also those of a check that failed after keeping them: two different signed files of one build must never be about.
-    there = [str(files['id']) for files in kept(made['id'], green=False) if not files['expired']] if keep else []
+    if commit:
+        made, every = built(commit)
+    elif not (made := next(builds(), None)):
+        raise Refused('main has no finished green build with its package')
+    # Of every build of the commit, also by a check that failed after keeping them: two different signed files of one
+    # commit must never be about.
+    there = [f'{files["id"]} (build {files["build"]})' for files in kept(every, green=False) if not files['expired']] if keep else []
     if there:
-        raise Refused(f'signed files of build {made["id"]} are kept already: artifact {", ".join(there)}. Take them, or if they are no good, '
+        raise Refused(f'signed files of {commit} are kept already: artifact {", ".join(there)}. Take them, or if they are no good, '
                       'delete them first: gh api -X DELETE repos/RamazanKara/Rubylight/actions/artifacts/<number>')
     print(f'::notice::signing the build of {made["sha"]}, run {made["id"]}', file=sys.stderr)
     return made['id']
@@ -197,7 +211,7 @@ def main(arguments=None):
         if args.what == 'take':
             take(args.commit, args.version, args.out, args.build)
         elif args.what == 'build':
-            print(built(args.commit)['id'])
+            print(built(args.commit)[0]['id'])
         elif args.what == 'before-signing':
             print(before_signing(args.commit, args.keep))
         elif args.what == 'others':

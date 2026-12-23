@@ -24,6 +24,7 @@ on:
 concurrency:
   group: signing-check
   cancel-in-progress: false
+  queue: max
 permissions:
   contents: read
   actions: read

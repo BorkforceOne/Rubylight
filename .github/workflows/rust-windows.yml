@@ -605,10 +605,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "BUTTERPOLLO_RELEASES_JSON=$env:RUNNER_TEMP\releases.json" >> $env:GITHUB_ENV
       - name: Build and package Rust
-        # A main push is an RC and can be promoted by tag. Only disposable packages
-        # can use parallel codegen. Set it after restoring main's dependency cache.
+        # Any build of main, by a push or by hand, can be signed and promoted by tag. Only disposable
+        # packages can use parallel codegen. Set it after restoring main's dependency cache.
         env:
-          VALIDATION_ONLY: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || (github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag') }}
+          VALIDATION_ONLY: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/') || (github.event_name == 'workflow_dispatch' && !inputs.publish && github.ref_type != 'tag' && github.ref != 'refs/heads/main') }}
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
