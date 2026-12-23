@@ -1272,5 +1272,5 @@ test('background games default to Workstation and keep the helper an explicit ho
   assert.equal(mode.default, 'workstation');
   assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
   assert.ok(!mode.overrideAllowed);
-  assert.match(mode.description, /with Workstation such games stay closed\./);
+  assert.match(mode.description, /Workstation runs it in a Windows session of its own once set up/);
 });

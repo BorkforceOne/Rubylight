@@ -141,7 +141,7 @@ test('a background switch says what the host says: how games run, or why none ca
   assert.match(readFileSync(new URL('../../docs/getting-started.md', import.meta.url), 'utf8'), /^## Install or run portable\r?$/m);
   const places = {
     invalid_mode: 'setting=background_mode', helper_cant_run: guide, windows_home: 'setting=background_mode', no_helper: 'setting=nucleus_path',
-    no_workstation: 'setting=background_mode', games_off: 'setting=background_mode', no_driver: 'workstations', checking: 'workstations', not_ready: 'workstations',
+    no_workstation: 'workstations', games_off: 'workstations', no_driver: 'workstations', checking: 'workstations', not_ready: 'workstations',
   };
   const seen = new Set();
   for (const { pc, mode, offer } of OFFERS) {
@@ -168,11 +168,10 @@ test('a background switch says what the host says: how games run, or why none ca
     }
   }
   assert.deepEqual([...seen].sort(), Object.keys(places).sort());
-  // Before the host answered it only explains, and sends nobody to a switch the console doesn’t offer.
+  // Before the host answered it only explains, and promises nothing for this PC.
   for (const quiet of [await hint(null, true), await hint({}, true), await hint({}, false)]) {
     assert.doesNotMatch(quiet, /Nothing starts|runs these games/);
-    assert.match(quiet, /choose Co-op helper in[\s\S]*setting=background_mode"[^>]*>Background game mode<\/a>/);
-    assert.doesNotMatch(quiet, /Games in the background/);
+    assert.match(quiet, /setting=background_mode"[^>]*>Background game mode<\/a>[\s\S]*decides how these games run/);
   }
 });
 

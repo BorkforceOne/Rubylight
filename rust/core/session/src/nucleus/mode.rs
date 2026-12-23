@@ -110,14 +110,16 @@ impl Closed {
                 "The co-op helper can’t run on this PC. It needs Windows 10 version 1903 or later and an installed Rubylight, not the portable one."
             }
             Self::NoHelper => {
-                "The co-op helper runs the background games of this PC, and it is not set up. Choose its folder under Settings › Games › Play together."
+                "The co-op helper runs the background games of this PC, and it is not set up. Choose its folder under Settings › Games › Play together, or choose Workstation there as Background game mode."
             }
             Self::WindowsHome => {
                 "This PC runs Windows Home, which can’t open the separate Windows session that Workstation needs for a background game. For supported games, choose Co-op helper under Settings › Games › Play together › Background game mode."
             }
-            // The console doesn't offer Workstation's own switch, so nobody is sent to it.
-            Self::NoWorkstation | Self::GamesOff => {
-                "Games can’t run in the background with Workstation yet, because Rubylight can’t keep their audio and controllers separate. For supported games, choose Co-op helper under Settings › Games › Play together › Background game mode."
+            Self::NoWorkstation => {
+                "Background games run with Workstation on this PC, and it is not set up. Turn on Workstation Mode and Games in the background under Workstations in Rubylight’s console."
+            }
+            Self::GamesOff => {
+                "Games in the background is off on this PC. Turn it on with Isolated audio playback under Workstations › Edit setup › Port, sound and view in Rubylight’s console."
             }
             Self::NoDriver => {
                 "Rubylight’s gamepad driver on this PC is missing or too old to keep a device’s controller apart from the PC’s own. Run the setup of the current Rubylight with its gamepad driver."
@@ -239,9 +241,7 @@ mod tests {
                     && refusal.contains("turn off Stream in the background")
             );
             assert!(Closed::refused_with(refusal) && !Closed::refused_with(reason));
-            // Both mean that Workstation runs no games here, and the console offers no way to change it.
-            assert_eq!(texts.insert(reason), closed != Closed::GamesOff, "{reason}");
-            assert!(!reason.contains("Games in the background"), "{reason}");
+            assert!(texts.insert(reason), "{reason}");
         }
     }
 

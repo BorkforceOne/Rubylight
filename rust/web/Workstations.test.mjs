@@ -403,8 +403,7 @@ test('Background games explain a blocked launch and show the saved helper choice
   };
   // Turning Workstation Mode on doesn't change it: background games have a switch of their own.
   for (const blocked of [panel('workstation'), panel('workstation', true)]) {
-    assert.match(blocked, /can’t play in the background in this mode/);
-    assert.doesNotMatch(blocked, /Games in the background/);
+    assert.match(blocked, /stay closed in this mode until Games in the background is on/);
     assert.match(blocked, /choose Co-op helper and save/);
     assert.match(blocked, /href="[^"]*background_mode"/);
     assert.doesNotMatch(blocked, /You selected Co-op helper/);
@@ -414,11 +413,11 @@ test('Background games explain a blocked launch and show the saved helper choice
   for (const { pc, offer } of offers.filter((one) => !one.offer.open && one.mode === 'workstation')) {
     const text = panel('workstation', true, offer);
     assert.ok(text.includes(offer.reason), pc);
-    assert.doesNotMatch(text, /in this mode/, pc);
+    assert.doesNotMatch(text, /stay closed in this mode/, pc);
   }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);
-  assert.doesNotMatch(selected, /in the background in this mode|choose Co-op helper and save/);
+  assert.doesNotMatch(selected, /stay closed in this mode|choose Co-op helper and save/);
   assert.match(panel('invalid'), /Choose a valid mode/);
   for (const mode of [undefined, 'auto', 'nucleus', 'unrecognized']) {
     assert.doesNotMatch(panel(mode), /Background game mode|You selected Co-op helper/);
@@ -436,28 +435,6 @@ test('Background games are off until chosen, survive a save and need isolated so
   assert.equal(provisioningEqual(on, off), false);
   assert.equal('background_games' in serializeProvisioning({ ...on, playback: false }), false);
   assert.equal(saved({ enabled: true, port: 55421, background_games: 'yes' }).background_games, undefined);
-});
-
-test('Games in the background is offered to nobody, and who has it on can turn it off', () => {
-  const setup = (saved, draft = saved) => render(SetupPanel, { props: {
-    saved: { ...workstations.DEFAULT_WORKSTATION_PROVISIONING, playback: true, ...saved },
-    draft: { ...workstations.DEFAULT_WORKSTATION_PROVISIONING, playback: true, ...draft },
-    checks: [], capabilities: workstations.DEFAULT_WORKSTATION_CAPABILITIES, open: true, onsave: () => {}, onreset: () => {},
-  } }).body;
-  const own = (body) => body.match(/<button[^>]*id="[^"]*-background-games"[^>]*>|<input[^>]*id="[^"]*-background-games"[^>]*>/)?.[0];
-  for (const saved of [{}, { background_games: false }, { enabled: true, port: 55421 }]) {
-    assert.doesNotMatch(setup(saved), /Games in the background|Background games on/);
-  }
-  const on = setup({ background_games: true });
-  assert.match(on, /Background games on/);
-  assert.ok(own(on));
-  assert.doesNotMatch(own(on), /disabled/);
-  // It stays until the change is saved, so a slip can be taken back.
-  const turnedOff = setup({ background_games: true }, { background_games: false });
-  assert.ok(own(turnedOff));
-  assert.doesNotMatch(turnedOff, /Background games on/);
-  // Nor is it kept on unseen when another console saved it as off meanwhile.
-  assert.ok(own(setup({}, { background_games: true })));
 });
 
 test('Background games show the PC owner who plays in the separate Windows session, and let them end it', () => {
@@ -493,7 +470,7 @@ test('Background games show the PC owner who plays in the separate Windows sessi
   const stuck = panel({ background_isolated: true, background_game: { step: 'closing', app: null, stuck: true } });
   assert.match(stuck, /sign out of Windows/);
   // A host that offers no such session can't claim one, whatever else it sends.
-  assert.match(panel({ background_isolated: 'yes', background_game: { step: 'dancing' } }), /can’t play in the background in this mode/);
+  assert.match(panel({ background_isolated: 'yes', background_game: { step: 'dancing' } }), /stay closed in this mode/);
 });
 
 test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw check ids', () => {

@@ -62,9 +62,10 @@
   </p>
 {:else}
   <p class="note">
-    To play this way, choose Co-op helper in {@render mode()} and save. It works with the games it supports, with
-    controllers only, and blocks games with anti-cheat. With Workstation, the game stays closed: Rubylight can’t keep its
-    sound and controllers separate from this PC’s own yet.
+    {@render mode()} decides how these games run. Workstation gives a game a Windows session of its own, with its own
+    sound and one controller, once Games in the background is on in the Workstation setup. For that, this PC needs
+    Windows Pro, Education or Enterprise. Co-op helper runs the games it supports, also on Windows Home. Neither runs
+    games with anti-cheat.
   </p>
 {/if}
 

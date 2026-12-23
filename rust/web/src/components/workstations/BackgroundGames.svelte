@@ -58,8 +58,8 @@
         {:else if start?.reason}
           {start.reason}
         {:else if mode === 'workstation'}
-          Games can’t play in the background in this mode: Rubylight can’t confirm separate game audio and controllers.
-          For supported games, choose Co-op helper and save.
+          Games stay closed in this mode until Games in the background is on in the Workstation setup and its checks
+          pass. For supported games, you can also choose Co-op helper and save.
         {:else if mode === 'coop_helper'}
           You selected Co-op helper for supported background games on this PC.
         {:else}

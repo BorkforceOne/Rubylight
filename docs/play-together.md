@@ -58,7 +58,7 @@ It works in Nightjar for Windows, Linux and macOS, and on Android phones and tab
 
 ## Background streaming
 
-A device plays a game while someone else uses the PC. To play this way, [choose **Co-op helper**](nucleus-coop.md#background-streams) under **Settings → Games → Play together → Background game mode** and save. With **Workstation**, the default, these games stay closed; Rubylight never switches by itself.
+A device plays a game while someone else uses the PC. **Settings → Games → Play together → Background game mode** decides how, and Rubylight never switches by itself. With **Workstation**, the default, turn on [**Games in the background**](workstation-mode.md#faq) in the Workstation setup: one device plays in a Windows session of its own, with its own sound and one controller. Or [choose **Co-op helper**](nucleus-coop.md#background-streams) and save.
 
 The helper runs one game instance with controller input. The person at the PC keeps the desktop, keyboard and mouse and sees a notification when the game starts. Audio may still play on the PC if no virtual playback device is available. Games with anti-cheat cannot use this mode. See [Background streaming](configuration.md#background-streaming).
 

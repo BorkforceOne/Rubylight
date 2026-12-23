@@ -178,8 +178,6 @@
   const locked = $derived(saving || disabled || stale || hasUnsafeIds);
   const dirty = $derived(!provisioningEqual(saved, draft) || portTextDirty);
   const hasAnyEdits = $derived(dirty || hasComposerDraft);
-  /** Games in the background isn’t ready, so nobody is offered it. Who has it on already can turn it off. */
-  const showGames = $derived(saved.background_games === true || draft.background_games === true);
   const checkSummary = $derived(summarizeChecks(checks));
   const orderedChecks = $derived(orderChecks(checks, { setupState, capabilities }));
   /** The checks that can have passed by now. The others wait for a start and hold up nothing here. */
@@ -840,26 +838,24 @@
                 }}
               />
             </div>
-            {#if showGames}
-              <div class="option">
-                <div class="option-copy">
-                  <label for="{uid}-background-games">Games in the background</label>
-                  <p id="{uid}-background-games-hint">
-                    A device can play a game in a Windows session of its own while you use this PC. It needs Isolated audio playback and Rubylight’s gamepad driver.
-                  </p>
-                  <p id="{uid}-background-games-limits">
-                    One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC. Connecting or removing a controller, mouse or keyboard ends it, and progress it has not saved is lost.
-                  </p>
-                </div>
-                <Switch
-                  id="{uid}-background-games"
-                  describedby="{uid}-background-games-hint {uid}-background-games-limits"
-                  checked={draft.background_games === true && draft.playback}
-                  disabled={locked || !draft.playback}
-                  onchange={(next) => (draft = { ...draft, background_games: next })}
-                />
+            <div class="option">
+              <div class="option-copy">
+                <label for="{uid}-background-games">Games in the background</label>
+                <p id="{uid}-background-games-hint">
+                  A device can play a game in a Windows session of its own while you use this PC. It needs Isolated audio playback and Rubylight’s gamepad driver.
+                </p>
+                <p id="{uid}-background-games-limits">
+                  One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC. Connecting or removing a controller, mouse or keyboard ends it, and progress it has not saved is lost.
+                </p>
               </div>
-            {/if}
+              <Switch
+                id="{uid}-background-games"
+                describedby="{uid}-background-games-hint {uid}-background-games-limits"
+                checked={draft.background_games === true && draft.playback}
+                disabled={locked || !draft.playback}
+                onchange={(next) => (draft = { ...draft, background_games: next })}
+              />
+            </div>
           </div>
           {#if !capabilities.microphone && draft.microphone}
             <Banner tone="warn" live title="Saved microphone setting is unsupported on this build">

@@ -58,8 +58,9 @@ the PC and save. Then turn on **Stream in the background** for a device
 the device that started it can return to it.
 
 With **Workstation**, the [default mode](configuration.md#background-streaming),
-these games stay closed, whether Workstation Mode is on or not. The device is
-told why, and Rubylight never switches modes by itself.
+these games stay closed until you turn on **Games in the background** in the
+[Workstation setup](workstation-mode.md#faq). The device is told why, and
+Rubylight never switches modes by itself.
 
 The stream carries only the game's sound ([Game-only
 audio](configuration.md#game-only-audio)). The game plays on a virtual
