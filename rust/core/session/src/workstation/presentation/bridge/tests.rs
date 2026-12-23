@@ -181,6 +181,7 @@ fn fixture() -> (Worker<Inbox, Pending>, Inbox, [u8; 16]) {
             full_chroma: true,
             capture_lead_ns: 50_000_000,
             window: None,
+            announces: false,
         })
     ));
     (worker, port, key)
@@ -621,6 +622,7 @@ struct CountingState {
     alive: bool,
     fault: WorkFault,
     drift: bool,
+    arrived: Option<bool>,
 }
 
 impl CountingState {
@@ -634,6 +636,7 @@ impl CountingState {
             alive: true,
             fault: WorkFault::None,
             drift: false,
+            arrived: None,
         }
     }
 }
@@ -691,6 +694,10 @@ impl WindowSource for CountingSource {
         let mut state = self.state.borrow_mut();
         state.checks += 1;
         state.alive.then_some(()).ok_or(ProviderError::Unavailable)
+    }
+
+    fn arrived(&mut self) -> Result<Option<bool>> {
+        Ok(self.state.borrow().arrived)
     }
 
     fn acquire(&mut self) -> Result<Option<(Instant, u64)>> {
@@ -899,6 +906,139 @@ fn workspace_drift_is_rejected_on_encode_poll_and_single_check_without_a_reply()
 }
 
 #[test]
+fn a_worker_announces_the_next_picture_once_after_each_look() {
+    let (mut worker, mut port, key, state) = counting_worker(false, WorkFault::None);
+    state.borrow_mut().arrived = Some(true);
+    assert!(matches!(
+        pump_reply(&mut worker, &mut port, key, 1, Request::Describe {}),
+        Reply::Format {
+            announces: true,
+            ..
+        }
+    ));
+    let word = |worker: &mut Worker<Inbox, CountingSource>, port: &mut Inbox, sequence| {
+        assert!(!worker.pump().unwrap(), "it counts as no work");
+        let message = port.try_receive().unwrap()?;
+        Some(matches!(
+            decode(key, sequence, &message),
+            Ok(Reply::Arrived {})
+        ))
+    };
+    assert_eq!(word(&mut worker, &mut port, 1), None, "nobody looked yet");
+    for sequence in [2, 3] {
+        assert!(matches!(
+            pump_reply(&mut worker, &mut port, key, sequence, Request::Acquire {}),
+            Reply::Captured { .. }
+        ));
+        state.borrow_mut().arrived = Some(false);
+        assert_eq!(word(&mut worker, &mut port, sequence), None);
+        state.borrow_mut().arrived = Some(true);
+        assert_eq!(word(&mut worker, &mut port, sequence), Some(true));
+        assert_eq!(word(&mut worker, &mut port, sequence), None, "only once");
+    }
+    // It never looked at the window for that.
+    assert_eq!(state.borrow().acquires, 2);
+}
+
+/// What a worker written by hand has sent, in order. Requests go nowhere.
+#[derive(Clone, Default)]
+struct Sent(Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>);
+impl Port for Sent {
+    fn try_send(&mut self, _: &[u8]) -> Result<bool> {
+        Ok(true)
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.lock().unwrap().pop_front())
+    }
+}
+
+/// The host's end of such a pipe, and how the worker answers.
+fn host_end(next: NextPicture) -> (Remote<Sent>, impl Fn(u64, Reply)) {
+    const KEY: [u8; 16] = [0x44; 16];
+    let sent = Sent::default();
+    let exchange = Exchange {
+        port: sent.clone(),
+        key: KEY,
+        sequence: 0,
+        pending: None,
+        captured: None,
+        last_picture: None,
+        next,
+        input_checked: false,
+        released: Arc::default(),
+    };
+    let remote = Remote {
+        exchange: Arc::new(Mutex::new(Some(exchange))),
+        application: Some(42),
+        capture_lead: Duration::ZERO,
+    };
+    let say = move |sequence, reply| {
+        let message = encode(KEY, sequence, reply).unwrap();
+        sent.0.lock().unwrap().push_back(message);
+    };
+    (remote, say)
+}
+
+#[test]
+fn the_host_hears_of_the_next_picture_also_across_its_own_request() {
+    let (mut remote, say) = host_end(NextPicture::There);
+    assert_eq!(
+        remote.arrived().unwrap(),
+        Some(true),
+        "the first look is free"
+    );
+    say(1, Reply::Idle {});
+    assert!(remote.acquire().unwrap().is_none());
+    assert_eq!(remote.arrived().unwrap(), Some(false));
+    say(1, Reply::Arrived {});
+    assert_eq!(remote.arrived().unwrap(), Some(true));
+    assert_eq!(remote.arrived().unwrap(), Some(true), "until it looks");
+    say(2, Reply::Captured { age_ns: 0 });
+    assert!(remote.acquire().unwrap().is_some());
+    // The worker sent its word before it saw the next request.
+    say(2, Reply::Arrived {});
+    say(3, Reply::Checked {});
+    remote.recheck().unwrap();
+    assert_eq!(remote.arrived().unwrap(), Some(true));
+    // One that crosses the look itself is about a picture the look has taken.
+    say(4, Reply::Idle {});
+    assert!(remote.acquire().unwrap().is_none());
+    say(4, Reply::Arrived {});
+    say(5, Reply::Idle {});
+    assert!(remote.acquire().unwrap().is_none());
+    assert_eq!(remote.arrived().unwrap(), Some(false));
+}
+
+#[test]
+fn a_worker_that_says_more_than_it_may_loses_its_window() {
+    // A second word for the same look, one with a wrong number, and an answer nobody asked for.
+    for (sequence, reply) in [
+        (1, Reply::Arrived {}),
+        (7, Reply::Arrived {}),
+        (1, Reply::Idle {}),
+    ] {
+        let (mut remote, say) = host_end(NextPicture::There);
+        say(1, Reply::Idle {});
+        assert!(remote.acquire().unwrap().is_none());
+        if sequence == 1 && matches!(reply, Reply::Arrived {}) {
+            say(1, Reply::Arrived {});
+            assert_eq!(remote.arrived().unwrap(), Some(true));
+            say(sequence, reply);
+            assert!(remote.recheck().is_err());
+        } else {
+            say(sequence, reply);
+            assert!(remote.arrived().is_err());
+        }
+        assert!(remote.arrived().is_err(), "for good");
+    }
+    // One that can't tell is never listened to between two requests.
+    let (mut remote, say) = host_end(NextPicture::None);
+    say(0, Reply::Arrived {});
+    assert_eq!(remote.arrived().unwrap(), None);
+    assert!(remote.recheck().is_err());
+}
+
+#[test]
 fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_recheck() {
     use std::collections::VecDeque;
 
@@ -949,6 +1089,7 @@ fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_rech
         pending: None,
         captured: None,
         last_picture: None,
+        next: NextPicture::None,
         input_checked: false,
         released: Arc::default(),
     };

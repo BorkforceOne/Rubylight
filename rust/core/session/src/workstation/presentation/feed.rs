@@ -164,6 +164,11 @@ pub trait WindowSource {
     fn refresh_capture(&mut self) -> Result<(), ProviderError> {
         Ok(())
     }
+    /// Whether a picture came since the last look. None: this source can't tell, so it is
+    /// looked at in every turn. It only allows a look and proves nothing about the window.
+    fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
+        Ok(None)
+    }
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError>;
     fn encode(
         &mut self,

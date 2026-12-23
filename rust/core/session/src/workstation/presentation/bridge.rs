@@ -335,9 +335,15 @@ enum Reply {
         bitrate_kbps: u32,
         full_chroma: bool,
         capture_lead_ns: u64,
+        /// This worker sends `Arrived`.
+        announces: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<super::feed::video::WindowFormat>,
     },
+    /// Not an answer: a picture came after the last `Acquire` or `RefreshCapture`. Sent once
+    /// after each of them, under the number of the request answered last. It may cross the
+    /// host's next request, and it allows a look, nothing else.
+    Arrived {},
     InputOpened {
         stream: u64,
         supported: bool,
@@ -455,6 +461,7 @@ struct Exchange<P> {
     pending: Option<u64>,
     captured: Option<u64>,
     last_picture: Option<u64>,
+    next: NextPicture,
     // Consumed once after the exact authenticated SendInput reply. Any
     // intervening request forces a separate source check.
     input_checked: bool,
@@ -463,7 +470,50 @@ struct Exchange<P> {
     released: Arc<AtomicU64>,
 }
 
+/// What the host knows about the next picture of a window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NextPicture {
+    /// The worker can't tell.
+    None,
+    /// It says so once.
+    Awaited,
+    There,
+}
+
 impl<P: Port> Exchange<P> {
+    /// Take the worker's word that a picture came. One for each look, or it could keep the host
+    /// busy with them.
+    fn heard(&mut self, sequence: u64, message: &[u8]) -> Result<bool> {
+        if self.next != NextPicture::Awaited
+            || !matches!(decode(self.key, sequence, message), Ok(Reply::Arrived {}))
+        {
+            return Ok(false);
+        }
+        self.next = NextPicture::There;
+        Ok(true)
+    }
+
+    fn arrived(&mut self) -> Result<Option<bool>> {
+        if self.next == NextPicture::Awaited
+            && let Some(message) = self.port.try_receive()?
+        {
+            // Nothing else may come without a request.
+            require(self.heard(self.sequence, &message)?)?;
+        }
+        Ok(match self.next {
+            NextPicture::None => None,
+            NextPicture::Awaited => Some(false),
+            NextPicture::There => Some(true),
+        })
+    }
+
+    /// The worker has just been asked for its newest picture and says when the next one comes.
+    fn await_news(&mut self) {
+        if self.next != NextPicture::None {
+            self.next = NextPicture::Awaited;
+        }
+    }
+
     fn game_audio(&mut self, format: audio::Format) -> Result<Option<audio::Packet>> {
         let image = self.last_picture.ok_or(ProviderError::Unavailable)?;
         let start = Instant::now();
@@ -515,7 +565,11 @@ impl<P: Port> Exchange<P> {
             &encode(self.key, self.sequence, request)?,
             deadline,
         )?;
-        let bytes = receive(&mut self.port, deadline)?;
+        let mut bytes = receive(&mut self.port, deadline)?;
+        // Sent before the worker saw this request.
+        if self.heard(self.sequence - 1, &bytes)? {
+            bytes = receive(&mut self.port, deadline)?;
+        }
         let reply = decode(self.key, self.sequence, &bytes)?;
         if let Reply::InputReleased {
             stream,
@@ -595,7 +649,9 @@ impl<P: Port> Exchange<P> {
         require(self.pending.is_none())?;
         self.captured = None;
         let sent = Instant::now();
-        match self.call(Request::Acquire {}, sent + WAIT)? {
+        let reply = self.call(Request::Acquire {}, sent + WAIT)?;
+        self.await_news();
+        match reply {
             Reply::Idle {} => Ok(None),
             Reply::Captured { age_ns } => {
                 // Instant has no cross-process representation. The capture
@@ -702,8 +758,14 @@ impl<P: Port + Send + 'static> WindowSource for Remote<P> {
             require(matches!(
                 worker.call(Request::RefreshCapture {}, Instant::now() + WAIT)?,
                 Reply::Refreshed {}
-            ))
+            ))?;
+            worker.await_news();
+            Ok(())
         })
+    }
+
+    fn arrived(&mut self) -> Result<Option<bool>> {
+        exchange(&self.exchange, Exchange::arrived)
     }
 
     fn acquire(&mut self) -> Result<Option<(Instant, u64)>> {
@@ -777,6 +839,7 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         pending: None,
         captured: None,
         last_picture: None,
+        next: NextPicture::None,
         input_checked: false,
         released: Arc::default(),
     };
@@ -785,6 +848,7 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         bitrate_kbps,
         full_chroma,
         capture_lead_ns,
+        announces,
         window,
     } = exchange.call(Request::Describe {}, Instant::now() + WAIT)?
     else {
@@ -795,6 +859,10 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
         Some(description) => format.with_window(description)?,
         None => format,
     };
+    if announces {
+        // The first look needs no word, and there is none before it.
+        exchange.next = NextPicture::There;
+    }
     let capture_lead = Duration::from_nanos(capture_lead_ns);
     require(capture_lead < CAPTURE_MAX_AGE)?;
     let mut source = Remote {

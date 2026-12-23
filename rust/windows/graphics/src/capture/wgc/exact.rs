@@ -350,13 +350,28 @@ impl<'a> ExactWindow<'a> {
 
     pub fn next_gpu(&mut self, origin: u64) -> Result<Option<Arc<GpuImage>>> {
         self.recheck()?;
+        let result = self.next_gpu_between_checks(origin)?;
+        self.recheck()?;
+        Ok(result)
+    }
+
+    /// Like [`Self::next_gpu`] for a caller that calls [`Self::recheck`] right before this and
+    /// right after it, and drops the picture if the second one fails.
+    pub fn next_gpu_between_checks(&mut self, origin: u64) -> Result<Option<Arc<GpuImage>>> {
         let result = self.copy_newest(origin);
         if result.is_err() {
             self.capture = None;
-            return result.context(LOST);
         }
-        self.recheck()?;
-        result
+        result.context(LOST)
+    }
+
+    /// Whether Windows delivered a picture since the last look, without looking. None if this
+    /// capture gets no word of them. A lost capture says yes: the look then names the loss.
+    pub fn arrived(&self) -> Option<bool> {
+        match &self.capture {
+            Some(wgc) => wgc.frame_signal().map(crate::timing::Signal::is_set),
+            None => Some(true),
+        }
     }
 
     /// WGC may stop publishing while an app is idle. After a late join, a

@@ -827,12 +827,17 @@ impl WindowSource for WindowVideo {
             .map_err(failed(RefusalStep::FeedRefresh))
     }
 
+    fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
+        Ok(self.capture.arrived())
+    }
+
+    /// The worker checks this source right before and right after every request.
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
         // The host asks for pictures only after it sent the device the list with this window.
         self.pictures.borrow_mut().listed(&self.target);
         let Some(image) = self
             .capture
-            .next_gpu(0)
+            .next_gpu_between_checks(0)
             .map_err(failed(RefusalStep::FeedCapture))?
         else {
             return Ok(None);

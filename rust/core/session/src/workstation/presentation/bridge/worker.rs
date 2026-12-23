@@ -83,6 +83,8 @@ struct Active<P, S: WindowSource> {
     closed: Option<u64>,
     last: Option<Instant>,
     last_picture: Option<u64>,
+    /// The host has seen what was there and hears of the next picture once.
+    announce: bool,
     activity: Instant,
 }
 
@@ -109,6 +111,7 @@ where
                 closed: None,
                 last: None,
                 last_picture: None,
+                announce: false,
                 activity: Instant::now(),
             }),
         })
@@ -263,7 +266,7 @@ where
             route.check_held(Instant::now())?;
         }
         let Some(message) = self.port.try_receive()? else {
-            return Ok(false);
+            return self.announce();
         };
         self.activity = Instant::now();
         self.sequence = self
@@ -346,6 +349,7 @@ where
                             .as_nanos()
                             .try_into()
                             .map_err(|_| ProviderError::Unavailable)?,
+                        announces: self.source.arrived()?.is_some(),
                         window: format.window(),
                     },
                     None,
@@ -429,11 +433,13 @@ where
                 // Preserve the timestamp floor and the original source pins.
                 // Refreshing must never re-authorize a discarded image.
                 self.source.refresh_capture()?;
+                self.announce = true;
                 (Reply::Refreshed {}, None)
             }
             Request::Acquire {} => {
                 require(!matches!(self.phase, Phase::Encoding(..)))?;
                 self.phase = Phase::Empty;
+                self.announce = true;
                 match self.source.acquire()? {
                     Some((stamp, image)) => {
                         let age = Instant::now()
@@ -498,6 +504,20 @@ where
             })?;
         }
         Ok(true)
+    }
+
+    /// Between two requests: tell the host once that a picture came since it looked last. It
+    /// asks for it when the window's turn and its load allow that.
+    fn announce(&mut self) -> Result<bool> {
+        if !self.announce || self.source.arrived()? != Some(true) {
+            return Ok(false);
+        }
+        let word = encode(self.key, self.sequence, Reply::Arrived {})?;
+        // A full pipe means that the host is behind. The word can wait.
+        if self.port.try_send(&word)? {
+            self.announce = false;
+        }
+        Ok(false)
     }
 
     fn output(
