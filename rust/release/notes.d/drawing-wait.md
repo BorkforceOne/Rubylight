@@ -1,0 +1,2 @@
+# When the game fills the graphics card
+- **A full graphics card is no longer taken for a slow encoder.** While a game uses the whole card, Windows draws the desktop's pictures late and the encoder has to wait for them. Help & diagnostics, the stream's details and the text for a support request now say that the game fills the graphics card, and what to do. The log line `stream timings` has the wait as `drawing_wait_p50_ms`, `drawing_wait_p95_ms` and `drawing_wait_max_ms`; every other figure is counted as before.

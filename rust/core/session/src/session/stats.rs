@@ -39,6 +39,9 @@ pub struct Stats {
     pub pipeline: butterpollo_media_policy::pipeline_rates::Counters,
     /// The console's pipeline frame rates, over `pipeline_rates::CONSOLE_WINDOW`.
     pub pipeline_console: std::sync::Mutex<butterpollo_media_policy::pipeline_rates::Sampler>,
+    /// The last window's wait for the graphics card to draw the pictures, inside the encoding
+    /// time; `None` where nothing times it (`drawing_wait`).
+    pub drawing: std::sync::Mutex<Option<butterpollo_media_policy::drawing_wait::Drawing>>,
     /// Socket read to injected for ENet input passes, for the `stream timings` line.
     pub input_latency: std::sync::Mutex<butterpollo_input_policy::input_latency::InputLatency>,
     /// The control worker's longest pass and the longest input driver calls, for the same line.
@@ -382,11 +385,15 @@ impl<P, A> Session<P, A> {
             ));
         }
     }
-    /// The running counts behind the pipeline frame rates.
+    /// The running counts behind the pipeline frame rates, and the wait for the card's drawing.
     pub fn pipeline_counts(&self) -> butterpollo_media_policy::pipeline_rates::Counts {
-        self.stats
-            .pipeline
-            .counts(self.stats.frames.load(Ordering::Relaxed))
+        butterpollo_media_policy::pipeline_rates::Counts {
+            drawing: *self.stats.drawing.lock().unwrap(),
+            ..self
+                .stats
+                .pipeline
+                .counts(self.stats.frames.load(Ordering::Relaxed))
+        }
     }
 
     /// The console's pipeline frame rates; `None` until a window is complete.
@@ -455,6 +462,8 @@ impl<P, A> Session<P, A> {
         let stutter = stutter.snapshot();
         let mut session = serde_json::json!({"warnings":warnings,"encoder":*self.encoder.read().unwrap(),"uuid":self.launch.client.uuid,"device_name":self.launch.client.name,"width":width,"height":height,"display_width":requested.width,"display_height":requested.height,"fps":fps,"requested_fps":requested_fps,"video_format":self.config.codec,"hdr":self.hdr_active(),"vrr":self.config.vrr_low_latency,"encoder_bitrate_kbps":self.bitrate.load(Ordering::Relaxed),"link_rate":self.link_rate_snapshot(),"congestion":self.congestion_snapshot(),"packet_pacing":self.automatic_pacing.lock().unwrap().snapshot(),"fec_percent":self.fec_percent(),"pyrowave_minimum_kbps":(self.config.codec == 3).then(|| butterpollo_media_policy::link_rate::pyrowave_floor_kbps(&self.config)),"pyrowave_recommended_kbps":(self.config.codec == 3).then(|| butterpollo_media_policy::link_rate::pyrowave_recommended_kbps(&self.config)),"audio_channels":self.config.audio_channels,"state":if self.stopping(){"STOPPING"}else{"RUNNING"},"frames_sent":self.stats.frames.load(Ordering::Relaxed),"frames_replaced":self.stats.frames_replaced.load(Ordering::Relaxed),"packets_sent":self.stats.packets.load(Ordering::Relaxed),"bytes_sent":self.stats.bytes.load(Ordering::Relaxed),"idr_requests":self.stats.idr_requests.load(Ordering::Relaxed),"reference_invalidations":self.stats.reference_invalidations.load(Ordering::Relaxed),"send_loss_recoveries":self.stats.send_loss_recoveries.load(Ordering::Relaxed),"frames_lost_on_send":self.stats.frames_lost_on_send.load(Ordering::Relaxed),"keyframes_past_fec":self.stats.keyframes_past_fec.load(Ordering::Relaxed),"slice_delivery_overflows":self.stats.slice_delivery_overflows.load(Ordering::Relaxed),"encode_latency_ms":self.stats.latency_us.load(Ordering::Relaxed) as f64/1000.,"performance":performance,"stutter":stutter,"stutter_recent":stutter_recent,"pipeline_rates":self.console_pipeline_rates(),"uptime_seconds":self.started.elapsed().as_secs_f64(),"role":self.launch.role,"guest":self.launch.guest()});
         // Beside the macro: one more key passes `json!`'s recursion limit.
+        session["drawing_wait"] =
+            serde_json::to_value(*self.stats.drawing.lock().unwrap()).unwrap();
         session["chroma"] = self.config.chroma().into();
         session["bit_depth"] = self.config.bit_depth().into();
         session["notes"] = serde_json::to_value(self.launch.warnings.notes()).unwrap();

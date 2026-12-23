@@ -88,6 +88,10 @@ const LINES: &[(&str, &str)] = &[
         "2026-12-10T17:30:15.088024Z  WARN butterpollo::stream::video::run::timings: the game or desktop is the frame-rate limit source_fps=30 capture_fps=60.0 stream_fps=60.0 display_fps=120.0 capture=\"idd-push\"",
     ),
     (
+        "graphics_card_full",
+        "2026-12-24T01:30:15.088024Z  WARN butterpollo_stream::stream::video::run::timings: the game fills the graphics card, so the pictures of the desktop are drawn late; the encoder waits for them client=TV drawing_wait_p50_ms=7.4 drawing_wait_p95_ms=13.1",
+    ),
+    (
         "port_in_use",
         "2026-10-02T05:37:03.590000Z ERROR butterpollo: host failed error=bind 0.0.0.0:47989: Normalerweise darf jede Socketadresse (Protokoll, Netzwerkadresse oder Anschluss) nur jeweils einmal verwendet werden. (os error 10048)",
     ),

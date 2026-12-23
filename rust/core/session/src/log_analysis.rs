@@ -299,6 +299,18 @@ pub const RULES: &[Rule] = &[
         setting: None,
     },
     Rule {
+        id: "graphics_card_full",
+        category: Category::Capture,
+        all: &["the game fills the graphics card"],
+        any: &[],
+        at_least: None,
+        title: "The game fills the graphics card",
+        explanation: "The game left the graphics card so little time that Windows drew the pictures of the desktop late. The encoder waited for them: that is not a slow encoder.",
+        fix: "Limit the game's frame rate, or lower its graphics settings.",
+        anchor: STUTTER,
+        setting: None,
+    },
+    Rule {
         id: "port_in_use",
         category: Category::Network,
         all: &[],

@@ -238,6 +238,12 @@ const STUTTER_WORDS: Record<string, string> = {
   capture: 'capturing the picture', convert: 'converting it', encode: 'encoding it', packetize: 'packing it', send: 'sending it',
 };
 
+/** Where the time went. The encoder's own time holds its wait for a card that the game fills. */
+function lostWhere(stream: StreamSession, stage: string): string | undefined {
+  if (stage === 'encode' && stream.drawing_wait?.card_full) return 'waiting for the graphics card, which the game fills';
+  return STUTTER_WORDS[stage];
+}
+
 /** How a stream is doing, in one word and one sentence, from the host's own findings. */
 export function streamHealth(stream: StreamSession): Health {
   if (stream.state === 'STOPPING') return health('attention', 'This stream is stopping.');
@@ -260,12 +266,13 @@ export function streamHealth(stream: StreamSession): Health {
   const recent = stream.stutter_recent;
   if (recent && recent.pictures >= 100 && recent.late_pictures / recent.pictures >= 0.02) {
     const stage = recent.stages.find((item) => item.id === recent.dominant);
-    const where = stage ? `; ${formatMs(stage.lost_ms)} of their time was lost ${STUTTER_WORDS[stage.id]}` : '';
+    const stutterWords = stage && lostWhere(stream, stage.id);
+    const where = stage ? `; ${formatMs(stage.lost_ms)} of their time was lost ${stutterWords}` : '';
     return health('attention', `In the last 30 seconds, ${recent.late_pictures} of ${recent.pictures} new pictures left this PC late${where}.`);
   }
   const stutter = recent ? undefined : stream.stutter;
   if (stutter && stutter.pictures >= 100 && stutter.late_pictures / stutter.pictures > 0.05) {
-    const where = stutter.dominant ? STUTTER_WORDS[stutter.dominant] : '';
+    const where = stutter.dominant ? lostWhere(stream, stutter.dominant) : '';
     return health('attention', `Some pictures leave this PC late${where ? `, most of the time lost ${where}` : ''}.`);
   }
   if (stream.performance.sample_frames <= 0) return health('healthy', 'The picture is still: nothing new to send.');
@@ -309,6 +316,12 @@ export function diagnosticsText(stream: StreamSession, game: string | null): str
     lines.push(`Frame rate: ${Math.round(perf.fps)} of ${stream.fps} fps`);
     lines.push(`Host processing: ${shortMs(perf.host_processing_mean_ms)} ms average, 99% under ${shortMs(perf.host_processing_p99_ms)} ms`);
     lines.push(`Encoding: ${shortMs(perf.encode_mean_ms)} ms average, 95% under ${shortMs(perf.encode_p95_ms)} ms`);
+    const drawing = stream.drawing_wait;
+    if (drawing) {
+      const [half, most] = [shortMs(drawing.p50_us / 1000), shortMs(drawing.p95_us / 1000)];
+      lines.push(`Of that, waiting for the graphics card to draw the picture: 50% under ${half} ms, 95% under ${most} ms`);
+    }
+    if (drawing?.card_full) lines.push('The game fills the graphics card');
   } else {
     lines.push('Frame rate: no new pictures in the last seconds (a still picture)');
   }

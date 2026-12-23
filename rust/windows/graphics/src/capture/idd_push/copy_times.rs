@@ -2,7 +2,9 @@
 //! (`butterpollo_media_policy::display_copy_times`).
 //!
 //! The driver hands a picture over as soon as its copy is queued, and the card says when the copy
-//! is done. A thread of its own waits for that, so neither the capture nor the encoder does.
+//! is done. A thread of its own waits for that, so neither the capture nor the encoder does. The
+//! same moment, passed on with the picture, tells a stream how long it waited for the card
+//! (`butterpollo_media_policy::drawing_wait`).
 //!
 //! Reading the line in a report: the first copies of a stream can take 0.4 to 0.8 s with either swap
 //! chain, on a card that copies normally afterwards (seen on a Radeon 780M). So a high `copy_max_ms`
@@ -13,6 +15,7 @@ use super::{Fences, frame_ring::qpc_micros, qpc_frequency, qpc_now};
 use butterpollo_media_policy::{
     display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT},
     display_swap_chain::path,
+    drawing_wait::Drawn,
 };
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -30,6 +33,8 @@ struct Picture {
     acquired: u64,
     /// The copy was done when the host took the picture, at this time.
     done: Option<u64>,
+    /// Set when the copy is done, for the streams that show the picture.
+    drawn: Drawn,
 }
 // SAFETY: D3D12 fences are free-threaded, and the other fields are plain numbers.
 unsafe impl Send for Picture {}
@@ -42,6 +47,7 @@ impl Picture {
             None => {
                 crate::compute::wait_fence_until(&self.written, self.seq, Instant::now() + longest)
                     .ok()?;
+                let _ = self.drawn.set(Instant::now());
                 qpc_now().max(0) as u64
             }
         };
@@ -70,21 +76,34 @@ impl Sampler {
         }
     }
 
-    /// The host took the picture `seq` at `taken`.
-    pub(super) fn picture(&mut self, fences: &Fences, seq: u64, acquired: u64, taken: u64) {
+    /// The host took the picture `seq` at `taken`. Returns where the time it was drawn at will
+    /// stand, for the few pictures that are timed.
+    pub(super) fn picture(
+        &mut self,
+        fences: &Fences,
+        seq: u64,
+        acquired: u64,
+        taken: u64,
+    ) -> Option<Drawn> {
         let now = Instant::now();
         if now < self.due {
-            return;
+            return None;
         }
         self.due = now + EVERY;
         // SAFETY: reads a counter of a live fence.
         let done = unsafe { fences.written.GetCompletedValue() } >= seq;
+        let drawn = Drawn::default();
+        if done {
+            let _ = drawn.set(now);
+        }
         let _ = self.pictures.send(Picture {
             written: fences.written.clone(),
             seq,
             acquired,
             done: done.then_some(taken),
+            drawn: drawn.clone(),
         });
+        Some(drawn)
     }
 }
 
@@ -142,11 +161,15 @@ mod tests {
             seq: 1,
             acquired: qpc_now() as u64,
             done: None,
+            drawn: Drawn::default(),
         };
-        assert_eq!(picture().took(LONGEST), None, "a copy that never ends");
+        let endless = picture();
+        assert_eq!(endless.took(LONGEST), None, "a copy that never ends");
+        assert_eq!(endless.drawn.get(), None);
         // The limit leaves room for a PC that is overloaded while it tests.
         let limit = Duration::from_secs(20);
         let slow = picture();
+        let (drawn, before) = (slow.drawn.clone(), Instant::now());
         let waiting = std::thread::spawn(move || slow.took(limit));
         std::thread::sleep(Duration::from_millis(30));
         // SAFETY: signals our own live fence.
@@ -155,6 +178,14 @@ mod tests {
         assert!(
             (Duration::from_millis(29)..limit).contains(&took),
             "{took:?}"
+        );
+        let drawn = drawn
+            .get()
+            .expect("the stream hears of it")
+            .duration_since(before);
+        assert!(
+            (Duration::from_millis(29)..limit).contains(&drawn),
+            "{drawn:?}"
         );
         // The host found the copy done: what passes until this thread looks doesn't count.
         let mut quick = picture();

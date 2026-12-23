@@ -432,6 +432,30 @@ fn stutter_on_the_tv_gets_a_cause_a_number_and_a_setting() {
 }
 
 #[test]
+fn a_game_that_fills_the_card_is_not_blamed_on_the_encoder() {
+    let mut host = Fake::new();
+    let live = &mut Arc::get_mut(&mut host).unwrap().live[0];
+    let wait = |card_full: bool| {
+        json!({"pictures": 20, "p50_us": 7_400, "p95_us": 13_100, "max_us": 14_000,
+               "card_full": card_full})
+    };
+    live["drawing_wait"] = wait(true);
+    let answer = ask(&allowed(&host), 1, AssistCall::Doctor { stream: None }).unwrap();
+    let findings = answer["diagnosis"]["findings"].to_string();
+    assert!(findings.contains("graphics_card_busy"), "{answer:#}");
+    assert!(findings.contains("up to 13.1 ms"), "{answer:#}");
+    assert!(!findings.contains("encoder_too_slow"), "{answer:#}");
+
+    // Waits that a card with time to spare has too leave the finding as it was.
+    let mut host = Fake::new();
+    Arc::get_mut(&mut host).unwrap().live[0]["drawing_wait"] = wait(false);
+    let answer = ask(&allowed(&host), 1, AssistCall::Doctor { stream: None }).unwrap();
+    let findings = answer["diagnosis"]["findings"].to_string();
+    assert!(findings.contains("encoder_too_slow"), "{answer:#}");
+    assert!(!findings.contains("graphics_card_busy"), "{answer:#}");
+}
+
+#[test]
 fn a_host_wide_proposal_applies_and_undoes_to_unset() {
     let host = Fake::new();
     let service = allowed(&host);

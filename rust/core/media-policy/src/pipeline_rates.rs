@@ -15,6 +15,7 @@
 //! stream can show is the lower of its rate and the captured display's refresh:
 //! a 60 Hz monitor cannot present 120 frames a second, so a source at 60 is not
 //! the limit there.
+use crate::drawing_wait::Drawing;
 use rubylight_protocol::pipeline_rates::{
     PIPELINE_RATES_REPORT_BYTES, PipelineRatesReport, PipelineRatesRequest, UNKNOWN,
 };
@@ -62,6 +63,7 @@ impl Counters {
             submit: self.submit.load(Relaxed),
             output,
             repeat: self.repeat.load(Relaxed),
+            drawing: None,
         }
     }
 }
@@ -74,6 +76,8 @@ pub struct Counts {
     pub submit: u64,
     pub output: u64,
     pub repeat: u64,
+    /// The wait for the card's drawing in the last window that had one, which a report passes on.
+    pub drawing: Option<Drawing>,
 }
 
 /// Follows a capture slot's running counts. A slot belongs to the capture,
@@ -127,6 +131,8 @@ pub fn report(
         submit_mhz: rate(earlier.submit, later.submit),
         output_mhz: rate(earlier.output, later.output),
         repeat_mhz: rate(earlier.repeat, later.repeat),
+        drawing_p50_us: later.drawing.map_or(UNKNOWN, |drawing| drawing.p50_us),
+        drawing_p95_us: later.drawing.map_or(UNKNOWN, |drawing| drawing.p95_us),
     }
 }
 

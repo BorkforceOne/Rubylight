@@ -263,6 +263,7 @@ fn the_console_gets_pipeline_rates_once_a_window_is_complete() {
             submit: 1,
             output: 1,
             repeat: 1,
+            drawing: None,
         }
     );
     std::thread::sleep(butterpollo_media_policy::pipeline_rates::CONSOLE_WINDOW);
@@ -642,4 +643,26 @@ fn the_session_info_names_the_stage_that_took_the_time_pictures_lost() {
     let empty = Session::new(launch("cold", Role::Stream), Negotiated::default());
     assert_eq!(empty.info()["stutter"]["pictures"], 0);
     assert_eq!(empty.info()["stutter"]["dominant"], serde_json::Value::Null);
+}
+
+#[test]
+fn the_wait_for_the_graphics_card_is_told_apart_from_the_encoding_time() {
+    let session = Session::new(launch("drawing", Role::Stream), Negotiated::default());
+    assert!(session.info()["drawing_wait"].is_null());
+    assert_eq!(session.pipeline_counts().drawing, None);
+    let drawing = butterpollo_media_policy::drawing_wait::Drawing {
+        pictures: 20,
+        p50_us: 7_400,
+        p95_us: 13_100,
+        max_us: 14_000,
+        card_full: true,
+    };
+    *session.stats.drawing.lock().unwrap() = Some(drawing);
+    let info = session.info();
+    assert_eq!(
+        info["drawing_wait"],
+        serde_json::json!({"pictures": 20, "p50_us": 7_400, "p95_us": 13_100, "max_us": 14_000,
+            "card_full": true})
+    );
+    assert_eq!(session.pipeline_counts().drawing, Some(drawing));
 }

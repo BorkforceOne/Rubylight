@@ -17,6 +17,7 @@ pub(super) struct TimingsWindow {
     claim_ages: Vec<(u64, u64)>,
     cursor_only_claims: usize,
     wgc_stamp_ages: Vec<f64>,
+    drawing: butterpollo_media_policy::drawing_wait::DrawingWait,
     sort_scratch: Vec<u64>,
     timings_logged: bool,
 }
@@ -60,8 +61,32 @@ impl TimingsWindow {
             } else {
                 Vec::new()
             },
+            drawing: Default::default(),
             sort_scratch: Vec::new(),
             timings_logged,
+        }
+    }
+
+    /// Ends a window of the wait for the card's drawing, and names a game that fills the card:
+    /// in the encoding time alone that would read as a slow encoder.
+    fn end_drawing_window(&mut self, s: &Session, now: Instant) {
+        let (drawing, full) = self.drawing.window(now);
+        *s.stats.drawing.lock().unwrap() = drawing;
+        let ms = |us: fn(&butterpollo_media_policy::drawing_wait::Drawing) -> u32| {
+            drawing.as_ref().map(|all| f64::from(us(all)) / 1000.)
+        };
+        match full {
+            Some(true) => tracing::warn!(
+                client = %s.launch.client.name,
+                drawing_wait_p50_ms = ms(|all| all.p50_us),
+                drawing_wait_p95_ms = ms(|all| all.p95_us),
+                "the game fills the graphics card, so the pictures of the desktop are drawn late; the encoder waits for them"
+            ),
+            Some(false) => tracing::info!(
+                client = %s.launch.client.name,
+                "the graphics card draws the pictures of the desktop in time again"
+            ),
+            None => {}
         }
     }
 
@@ -152,6 +177,7 @@ impl TimingsWindow {
         self.timing_due = now + Duration::from_secs(5);
         self.stream_period = stream_period;
         self.flush_stutter();
+        self.end_drawing_window(s, now);
         // Pipeline frame rates since the last summary; the
         // sampler was baselined at stream start. The
         // source-rate warning is not a logging concern: it
@@ -289,6 +315,10 @@ impl TimingsWindow {
             )
         };
         let timing = window.snapshot();
+        let drawing = *s.stats.drawing.lock().unwrap();
+        let drawing_ms = |us: fn(&butterpollo_media_policy::drawing_wait::Drawing) -> u32| {
+            drawing.as_ref().map(|all| f64::from(us(all)) / 1000.)
+        };
         let link = s.link_rate_snapshot();
         // Congestion control (`congestion_control`, or its shadow run): state,
         // and the queueing delay over this window, for `congestion_ab.py`.
@@ -382,6 +412,13 @@ impl TimingsWindow {
             capture_age_at_claim_ms = %age("acquire_to_claim"),
             capture_age_at_submit_ms = %age("acquire_to_submit"),
             stage_frames = timing["stages"]["frames"].as_u64().unwrap_or(0),
+            // Inside `encode_*` and `stage_encode_hw_ms`, but not the encoder's: how long the
+            // card still drew the desktop's picture after the stream took it. Four pictures a
+            // second of a virtual display; nothing for other captures.
+            drawing_wait_p50_ms = drawing_ms(|all| all.p50_us),
+            drawing_wait_p95_ms = drawing_ms(|all| all.p95_us),
+            drawing_wait_max_ms = drawing_ms(|all| all.max_us),
+            drawing_wait_pictures = drawing.map(|all| all.pictures),
             detect_mean_ms,
             detect_p95_ms,
             claim_wait_mean_ms,
@@ -494,6 +531,9 @@ impl TimingsWindow {
         image: &GpuImage,
         begin: Instant,
     ) {
+        if fresh && let Some(drawn) = &image.drawn {
+            self.drawing.take(begin, drawn);
+        }
         self.record_claim_times(
             fresh,
             desktop_updated,
@@ -688,6 +728,36 @@ mod tests {
         timings.reset_claim_samples();
         assert!(timings.claim_ages.is_empty());
         assert_eq!(timings.cursor_only_claims, 0);
+    }
+
+    #[test]
+    fn the_wait_for_a_full_card_reaches_the_statistics_apart_from_the_encoder() {
+        let f = Fixture::new();
+        let s = f.session(f.client(u32::MAX), Role::Stream);
+        let mut timings = TimingsWindow::new(&s, Duration::from_micros(16_667), String::new());
+        let at = Instant::now();
+        timings.end_drawing_window(&s, at);
+        assert_eq!(
+            *s.stats.drawing.lock().unwrap(),
+            None,
+            "a monitor's capture"
+        );
+        for window in 0..6 {
+            for picture in 0..20 {
+                let drawn = butterpollo_media_policy::drawing_wait::Drawn::default();
+                timings.drawing.take(at, &drawn);
+                let _ = drawn.set(at + Duration::from_millis(picture));
+            }
+            timings.end_drawing_window(&s, at);
+            let drawing = s.stats.drawing.lock().unwrap().unwrap();
+            assert_eq!((drawing.p50_us, drawing.max_us), (9_000, 19_000));
+            assert_eq!(drawing.card_full, window >= 4, "window {window}");
+        }
+        assert_eq!(
+            s.info()["performance"]["encode_p95_ms"],
+            0.0,
+            "no other figure"
+        );
     }
 
     #[test]

@@ -170,6 +170,9 @@ export interface StreamSession {
   stutter?: StutterReport;
   /** The same over the last 30 seconds, the window Nightjar's Stream Doctor reads. */
   stutter_recent?: StutterReport;
+  /** How long the graphics card still drew the desktop's pictures after the stream took them, over
+   *  the last 5 seconds. It is inside the encoding time; null where the capture has no such times. */
+  drawing_wait?: { pictures: number; p50_us: number; p95_us: number; max_us: number; card_full: boolean } | null;
   uptime_seconds: number;
   role: Role;
 }

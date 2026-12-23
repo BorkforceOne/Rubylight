@@ -11,6 +11,8 @@ fn unknown_stages_are_null_in_the_console_json() {
         submit_mhz: UNKNOWN,
         output_mhz: 60_000,
         repeat_mhz: 0,
+        drawing_p50_us: UNKNOWN,
+        drawing_p95_us: UNKNOWN,
     };
     assert_eq!(
         serde_json::to_value(PipelineRates::from(&report)).unwrap(),
@@ -32,6 +34,7 @@ fn counts(source: u64, capture: u64, submit: u64, output: u64, repeat: u64) -> C
         submit,
         output,
         repeat,
+        drawing: None,
     }
 }
 
@@ -74,6 +77,34 @@ fn rates_are_differences_over_the_window() {
             submit_mhz: 115_000,
             output_mhz: 115_000,
             repeat_mhz: 60_000,
+            drawing_p50_us: UNKNOWN,
+            drawing_p95_us: UNKNOWN,
+        }
+    );
+    // The wait for the card's drawing goes to the client as it was measured last.
+    let drawing = Drawing {
+        pictures: 20,
+        p50_us: 7_400,
+        p95_us: 13_100,
+        max_us: 14_000,
+        card_full: true,
+    };
+    let timed = Counts {
+        drawing: Some(drawing),
+        ..counts(120, 250, 240, 240, 120)
+    };
+    let told = report(
+        &counts(0, 10, 10, 10, 0),
+        &timed,
+        Duration::from_millis(2000),
+        Duration::from_secs(1),
+    );
+    assert_eq!(
+        told,
+        PipelineRatesReport {
+            drawing_p50_us: 7_400,
+            drawing_p95_us: 13_100,
+            ..rates
         }
     );
     let short = report(

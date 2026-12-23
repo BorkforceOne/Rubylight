@@ -101,6 +101,9 @@ pub struct GpuImage {
     /// A shared texture read in place rather than copied (a WGC helper's or
     /// the display driver's); it goes back with the last clone of this image.
     pub(super) lease: Option<std::sync::Arc<bridge::Lease>>,
+    /// When the card had drawn this picture, for the few that are timed
+    /// (`butterpollo_media_policy::drawing_wait`).
+    pub drawn: Option<butterpollo_media_policy::drawing_wait::Drawn>,
     /// Whether the picture has a new frame of the foreground window, from the
     /// rectangles WGC or Desktop Duplication reports (`FocusFrames`): `None` when
     /// the capture cannot tell (`Freshness::observe_focus`).
@@ -176,6 +179,7 @@ impl GpuImage {
             texture,
             ready,
             lease: None,
+            drawn: None,
             focus: None,
             origin: 0,
             desktop_updated: true,
@@ -191,6 +195,7 @@ impl GpuImage {
         self.published = source.published;
         self.cursor = source.cursor.clone();
         self.separated_cursor = source.separated_cursor;
+        self.drawn = source.drawn.clone();
         self.focus = source.focus;
         self.origin = source.origin;
         self.desktop_updated = source.desktop_updated;
@@ -249,6 +254,7 @@ impl GpuImage {
             texture: self.texture.clone(),
             ready: self.ready.clone(),
             lease: self.lease.clone(),
+            drawn: self.drawn.clone(),
             focus: self.focus,
             origin: self.origin,
             desktop_updated: self.desktop_updated,

@@ -408,6 +408,7 @@ impl Session {
                     image.origin = origin;
                 }
                 image.desktop_updated = false;
+                image.drawn = None;
                 return Ok(Some(std::sync::Arc::new(image)));
             }
         }
@@ -460,7 +461,8 @@ impl Session {
         let detected = Instant::now();
         let taken = qpc_now().max(0) as u64;
         let meta = header.slot(index);
-        self.copy_times
+        let drawn = self
+            .copy_times
             .picture(fences, u64::from(seq), meta.acquire_qpc, taken);
         let slot = &self.ring.slots[index];
         if self.zero_copy {
@@ -477,6 +479,7 @@ impl Session {
                     .with_compute_read(compute_read);
             let mut image = lend_fenced_slot(&self.gpu, slot, index, lent, ready);
             image.detected = detected;
+            image.drawn = drawn;
             return Ok(Some((self.finish(&meta, taken), image)));
         }
         let copied = fences
@@ -498,6 +501,7 @@ impl Session {
             return Ok(None);
         };
         image.detected = detected;
+        image.drawn = drawn;
         Ok(Some((self.finish(&meta, taken), image)))
     }
 }
@@ -542,6 +546,7 @@ fn in_place_cached(
         texture,
         ready: Some(ready),
         lease: Some(Arc::new(lease)),
+        drawn: None,
         focus: None,
         origin: 0,
         desktop_updated: true,

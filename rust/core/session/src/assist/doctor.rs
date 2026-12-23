@@ -358,7 +358,10 @@ fn host_stages(case: &mut Case) {
     let weight = 40. + late.unwrap_or(0.) * 4.;
 
     let encode = stream.encode_p95_ms.filter(|ms| *ms >= frame);
-    if encode.is_some() || is("encode") {
+    let encoding = encode.is_some() || is("encode");
+    // The encoding time holds the wait for a card that the game fills: not a slow encoder.
+    let waits = encoding && stream.graphics_card_full == Some(true);
+    if encoding && !waits {
         let faster = match stream.encoder.as_deref() {
             Some("nvenc") => case.suggest("nvenc_preset", "1", "Slightly less detail."),
             Some("amf") => case.suggest("amd_quality", "speed", "Slightly less detail."),
@@ -395,12 +398,17 @@ fn host_stages(case: &mut Case) {
             suggestion,
         );
     }
-    if is("convert") {
+    if waits || is("convert") {
+        let wait = stream.drawing_wait_p95_ms.filter(|_| waits);
         case.add(
             Cause::GraphicsCardBusy,
             (Certainty::Measured, weight),
             "The graphics card is too busy with the game to prepare the pictures in time.",
-            evidence(None),
+            evidence(wait.map(|ms| {
+                format!(
+                    "The encoder waited up to {ms} ms (95% within) until the graphics card had drawn the desktop's picture; its own work isn't what is slow."
+                )
+            })),
             &[
                 "Limit the game's frame rate to the stream's, or lower its graphics settings.",
                 "Close other programs that use the graphics card.",

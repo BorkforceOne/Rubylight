@@ -59,6 +59,13 @@ pub struct Measured {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encode_p95_ms: Option<f64>,
+    /// The part of the encoding time in which the encoder only waited for the graphics card to
+    /// draw the desktop's picture, 95% within.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawing_wait_p95_ms: Option<f64>,
+    /// So many pictures waited long for it that the game must fill the graphics card.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_card_full: Option<bool>,
     /// From the picture on the PC's screen to its last packet, 95% within.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_pc_p95_ms: Option<f64>,
@@ -217,6 +224,9 @@ impl Measured {
             captured_fps: rate("capture_mhz"),
             sent_fps: rate("output_mhz").or_else(|| measured(&performance["fps"])),
             encode_p95_ms: measured(&performance["encode_p95_ms"]),
+            drawing_wait_p95_ms: number(&info["drawing_wait"]["p95_us"])
+                .map(|us| tenth(us / 1000.)),
+            graphics_card_full: info["drawing_wait"]["card_full"].as_bool(),
             on_pc_p95_ms: measured(&performance["present_to_send_p95_ms"]),
             pictures,
             late_pictures: pictures.and(recent["late_pictures"].as_u64()),
