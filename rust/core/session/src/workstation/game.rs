@@ -27,7 +27,7 @@ use crate::{
     session::{Role, Session, Transport},
     state::{LAUNCH_APPS, SECOND_SCREEN_SUFFIX, VIEW_STREAMS},
 };
-use butterpollo_media_policy::{clock_sync, packet::VideoPacketizer, pyrowave};
+use butterpollo_media_policy::{clock_sync, packet::VideoPacketizer, pyrowave, rtsp::Negotiated};
 use std::{
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
@@ -127,9 +127,8 @@ impl Game {
         {
             return Err(CoordinatorError::NotAuthenticated);
         }
-        let mut config = session.config.clone();
+        let mut config = worker_format(&session.config);
         if config.encryption & 2 == 0
-            || !config.whole_frames
             || packet_size > config.packet_size
             || config.validate().is_err()
         {
@@ -168,6 +167,15 @@ impl Game {
                 key: None,
             },
         })
+    }
+}
+
+/// What the worker encodes for this stream. It always hands over whole pictures, and only
+/// the browser's connection says so itself: a native one leaves the choice to the host.
+fn worker_format(stream: &Negotiated) -> Negotiated {
+    Negotiated {
+        whole_frames: true,
+        ..stream.clone()
     }
 }
 

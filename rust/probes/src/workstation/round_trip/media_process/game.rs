@@ -47,6 +47,7 @@ use butterpollo_session::{
     state::Client,
 };
 use host::game::Game;
+use nightjar_core::sdp::{self, SdpParams, StreamConfig};
 
 fn launch() -> Launch {
     Launch {
@@ -90,16 +91,61 @@ fn launch() -> Launch {
     }
 }
 
-fn config() -> Negotiated {
-    Negotiated {
+/// What the host reads from Nightjar's own ANNOUNCE. A format written by hand hid that a
+/// native connection never asks for whole pictures, and no background game had a picture.
+fn announced() -> Negotiated {
+    let config = StreamConfig {
         width: 1280,
         height: 720,
         fps: 60,
-        bitrate_kbps: 6000,
-        whole_frames: true,
+        // A fifth of it is for FEC.
+        bitrate_kbps: 7500,
+        encryption_flags: sdp::ENCFLG_ALL,
+        prefer_chacha20: Some(false),
+        ..Default::default()
+    };
+    let encryption = sdp::SS_ENC_CONTROL_V2 | sdp::SS_ENC_VIDEO | sdp::SS_ENC_AUDIO;
+    let announce = sdp::generate(&SdpParams {
+        config: &config,
+        app_version: [7, 1, 431, -1],
+        address: "127.0.0.1".parse().unwrap(),
+        video_port: 47998,
+        negotiated_video_format: sdp::VIDEO_FORMAT_H264,
+        video_capabilities: 0,
+        encryption_supported: encryption,
+        encryption_requested: encryption,
+        mic_port: 0,
+        mic_single_pkcs7: false,
+        high_quality_surround_supported: false,
+        pyrowave_records_enabled: false,
+        hdr_format: 0,
+        hdr_formats_offered: 0,
+        packed_hdr10_plus_offered: false,
+        audio_codec: 0,
+        audio_codecs_offered: 0,
+        audio_codec_accept: None,
+        video_fec_percentage: None,
+        max_video_packet: 0,
+        capture_timing: true,
+        host_control_messages: &[],
+        host_feature_flags: 0,
+        fec_gf16_offered: false,
+        wifi_keepawake_offered: false,
+        hires_pcm_offered: None,
+        cipher_mask_offered: rubylight_protocol::session_cipher::MASK_AEAD_AUDIO_MIC,
+    });
+    let n = Negotiated::from_sdp(announce.text.as_bytes()).unwrap();
+    assert_eq!((n.width, n.height, n.bitrate_kbps), (1280, 720, 6000));
+    assert!(n.audio_aead && !n.whole_frames);
+    n
+}
+
+fn config() -> Negotiated {
+    Negotiated {
         packet_size: 1392,
         encryption: 2,
-        ..Default::default()
+        audio_aead: false,
+        ..announced()
     }
 }
 
@@ -260,6 +306,7 @@ fn background_game_rejects_mismatched_launch_and_media_before_delivery() {
         },
         Negotiated {
             fps: 90,
+            rate_millihz: 90_000,
             ..config()
         },
         Negotiated {

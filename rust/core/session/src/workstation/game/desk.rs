@@ -7,6 +7,7 @@ use super::{
     Game, GameWindow,
     play::{self, Desk, Lease, Pass, Sound, Stage, Want},
     refusal::Refusal,
+    worker_format,
 };
 use crate::{
     nucleus::mode::Mode,
@@ -318,8 +319,14 @@ impl<S: Stand> SessionDesk<S> {
             .ok_or(Refusal::Session)?;
         let (owner, provider) = open.owner.as_ref().ok_or(Refusal::Session)?;
         self.stand
-            .format(provider, open.app, &session.config)
-            .map_err(|_| Refusal::Picture)?;
+            .format(provider, open.app, &worker_format(&session.config))
+            .map_err(|error| {
+                tracing::warn!(
+                    ?error,
+                    "the background game's worker did not take the stream's format"
+                );
+                Refusal::Picture
+            })?;
         let window = open
             .game
             .open(

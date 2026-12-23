@@ -3,7 +3,7 @@
 
 use super::super::super::Worker as DesktopWorker;
 use super::*;
-use butterpollo_media_policy::workstation::playback::PLAYBACK_FENCE_BOUND;
+use butterpollo_media_policy::workstation::{app_video::AppVideo, playback::PLAYBACK_FENCE_BOUND};
 use host::{
     game::{
         desk::{Reel, Seen, SessionDesk, Speakers, Stand},
@@ -46,6 +46,9 @@ impl Stand for Place {
     }
     fn format(&mut self, _: &ProviderSession, _: u32, n: &Negotiated) -> Result<(), ProviderError> {
         assert_eq!((n.width, n.height), (1280, 720));
+        // The check the host makes before its worker hears of the format.
+        let config = butterpollo_config::config::Config::default();
+        AppVideo::project(n, &config).map_err(|_| ProviderError::Unavailable)?;
         Ok(())
     }
     fn gone(&mut self, _: u64) -> bool {
@@ -128,16 +131,11 @@ impl Test {
         let (at, pass) = self.plays.attach(id).unwrap();
         let mut launch = launch();
         (launch.id, launch.key) = (id.into(), key);
-        let session = Session::new(
-            launch,
-            Negotiated {
-                encryption: 6,
-                audio_aead: true,
-                ..config()
-            },
-        );
+        let session = Session::new(launch, announced());
         let desk = self.plays.desk();
-        let mut reel = desk.stream(at, &session, 1392, pass).unwrap();
+        let mut reel = desk
+            .stream(at, &session, session.config.packet_size, pass)
+            .unwrap();
         let until = Instant::now() + Duration::from_secs(10);
         let mut packets = Vec::new();
         while packets.is_empty() {

@@ -190,8 +190,10 @@ where
         negotiated: &Negotiated,
     ) -> Result<(), ProviderError> {
         let order = self.order.as_ref().ok_or(ProviderError::Unavailable)?;
-        let video =
-            AppVideo::project(negotiated, &order.config).map_err(|_| ProviderError::Unavailable)?;
+        let video = AppVideo::project(negotiated, &order.config).map_err(|error| {
+            tracing::warn!(%error, "a background game cannot be streamed in this format");
+            ProviderError::Unavailable
+        })?;
         let video = Box::new(video);
         match ask(&self.worker, Operation::GameVideo { app, video })? {
             Answer::Done => Ok(()),
