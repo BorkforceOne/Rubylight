@@ -1,1 +1,1 @@
-- **See a waiting update before you press Play.** Nightjar shows when a Steam game on your PC still has an update to download, how large it is and how far it is. **Update now** on the game's page asks Steam to update it without starting a stream.
+- **See a waiting update before you press Play.** Nightjar shows when a Steam game on your PC still has an update to download, how large it is and how far it is.

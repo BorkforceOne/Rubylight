@@ -199,7 +199,6 @@ async fn capabilities_list_the_radeon_features_only_with_a_worker() {
             "power.restart",
             "power.shutdown",
             "hub.sync",
-            "library.updates",
             "radeon.read",
             "radeon.write",
             "radeon.profile",
