@@ -294,7 +294,13 @@ fn keep_watching(looks: u32) -> bool {
     !looks.is_multiple_of(WATCH_KEYBOARD_EVERY) || !sign_in_keyboards().is_empty()
 }
 
-/// Whether the sign-in screen came to the front with a keyboard to replace; taking it clears it.
+/// Whether the sign-in screen came to the front with a keyboard to replace: one atomic load, asked
+/// at every input.
+pub(super) fn is_due() -> bool {
+    DUE.load(Ordering::Acquire)
+}
+
+/// The same, and clears it: this keyboard is replaced now or not at all.
 pub(super) fn take_due() -> bool {
     DUE.swap(false, Ordering::AcqRel)
 }

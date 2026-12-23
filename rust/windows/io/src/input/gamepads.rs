@@ -1113,10 +1113,13 @@ impl Gamepads {
     /// Windows starts a fresh one that offers the gamepad PIN numpad. Without pads the next
     /// first controller starts it.
     pub(super) fn refresh_due_keyboard(&mut self) {
+        // Kept while another controller stays plugged in, until that one has gone.
+        if !crate::input::keyboard_scale::is_due() || !self.only_ours() {
+            return;
+        }
         // Dropped once somebody has signed in: no controller goes away in a game.
         if !crate::input::keyboard_scale::take_due()
             || !crate::input::lock_curtain::sign_in_matters()
-            || !self.only_ours()
         {
             return;
         }

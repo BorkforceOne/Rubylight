@@ -220,3 +220,100 @@ fn a_controller_that_would_not_go_is_left_as_it_is() {
     assert_eq!(asked_of_the_driver(&mut pads, slot), ["unplug"]);
     assert_eq!(pads.active.get(&0), Some(&slot));
 }
+
+/// The usual start on a locked PC: its picture is in front and no touch keyboard runs yet. This
+/// controller starts one, without the gamepad PIN numpad, so the sign-in screen is waited for.
+#[test]
+fn the_first_controller_behind_the_lock_picture_has_its_keyboard_replaced_later() {
+    let _stranded = stranded_slots();
+    for (in_front, watches) in [(false, 1), (true, 0)] {
+        pc(|pc| {
+            *pc = Pc::with_a_stale_keyboard(true, in_front);
+            pc.keyboards.clear();
+        });
+        let mut pads = scripted_pads();
+        pads.apply(&state(0, 1)).unwrap();
+        let slot = pads.active[&0];
+        assert_eq!(asked_of_the_driver(&mut pads, slot), ["plug", "submit"]);
+        assert_eq!(pc(|pc| pc.watches), Some(watches), "{in_front}");
+    }
+}
+
+/// Two controllers on a locked PC whose touch keyboard started behind the lock picture. It has the
+/// stream's scale, so nothing but the missing gamepad PIN numpad is a reason to replace it.
+fn two_pads_and_a_keyboard_from_behind_the_picture() -> Gamepads {
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    pads.apply(&state(1, 3)).unwrap();
+    script(&mut pads).calls.clear();
+    pc(|pc| {
+        *pc = Pc::with_a_stale_keyboard(true, true);
+        pc.keyboards[0].dpi = 288;
+    });
+    pads.refresh_sign_in_keyboard();
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(1), "nothing is due yet");
+    assert!(script(&mut pads).calls.is_empty());
+    pads
+}
+
+/// What the driver is asked when both are plugged in again.
+fn both_again(pads: &Gamepads) -> [String; 4] {
+    let (a, b) = (pads.active[&0], pads.active[&1]);
+    [
+        format!("unplug {a}"),
+        format!("unplug {b}"),
+        format!("plug {a}"),
+        format!("plug {b}"),
+    ]
+}
+
+#[test]
+fn once_the_sign_in_screen_shows_the_controllers_are_plugged_in_again_for_its_keyboard() {
+    let _stranded = stranded_slots();
+    let mut pads = two_pads_and_a_keyboard_from_behind_the_picture();
+    let again = both_again(&pads);
+    // It left the front before the controllers' thread came to it: waited for once more.
+    keyboard_scale::tests::sign_in_came_to_the_front();
+    pc(|pc| pc.in_front = false);
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| (pc.keyboards.len(), pc.watches)), Some((1, 1)));
+    assert!(script(&mut pads).calls.is_empty());
+
+    keyboard_scale::tests::sign_in_came_to_the_front();
+    pc(|pc| pc.in_front = true);
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(0));
+    assert_eq!(std::mem::take(&mut script(&mut pads).calls), again);
+    // Once, not at every input.
+    pc(|pc| pc.keyboards = Pc::with_a_stale_keyboard(true, true).keyboards);
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(1));
+
+    // Without a controller, the next first one starts the fresh keyboard.
+    pads.apply(&state(0, 0)).unwrap();
+    assert!(pads.active.is_empty());
+    script(&mut pads).calls.clear();
+    keyboard_scale::tests::sign_in_came_to_the_front();
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(0));
+    assert!(script(&mut pads).calls.is_empty());
+}
+
+/// The replacement was forgotten when another controller was plugged in at that moment, and the
+/// gamepad PIN numpad stayed away until the next first controller.
+#[test]
+fn a_due_replacement_waits_until_another_controller_has_gone() {
+    let _stranded = stranded_slots();
+    let mut pads = two_pads_and_a_keyboard_from_behind_the_picture();
+    let again = both_again(&pads);
+    let other = Slot::reserve().unwrap();
+    keyboard_scale::tests::sign_in_came_to_the_front();
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(1));
+    assert!(script(&mut pads).calls.is_empty());
+    drop(other);
+    pads.refresh_due_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(0));
+    assert_eq!(script(&mut pads).calls, again);
+}
