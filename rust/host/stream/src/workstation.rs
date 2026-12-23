@@ -621,9 +621,8 @@ impl CapturePin {
 type TargetLost = Rc<Cell<Option<InputStop>>>;
 
 fn note_lost<T>(lost: &TargetLost, look: Result<T>) -> Result<T> {
-    if let Err(error) = &look {
-        lost.set(stop_of(error));
-    }
+    // A look that succeeds clears it, or a later end would be logged with an old reason.
+    lost.set(look.as_ref().err().and_then(stop_of));
     look
 }
 

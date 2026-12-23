@@ -676,7 +676,7 @@ impl WindowInput {
         // Only without a capture: the control that got the press may be gone by now.
         let hit = match p.focus.capture {
             Some(capture) => capture,
-            None => pressed()?.or(p.hit).context("pointer missed")?,
+            None => pressed()?.or(p.hit).context(InputStop::PointerCovered)?,
         };
         let mut pt = POINT {
             x: p.screen_x,
@@ -738,7 +738,7 @@ impl WindowInput {
         self.check()?;
         let saved = self.pen_target.as_ref().context("missing pen target")?;
         let fresh = self.checked_pointer(saved.x, saved.y)?;
-        let hit = fresh.hit.context("pointer missed")?;
+        let hit = fresh.hit.context(InputStop::PointerCovered)?;
         ensure!(
             hit == saved.hit
                 && hit.pid == self.window.pid()
@@ -778,7 +778,7 @@ impl WindowInput {
     ) -> Result<()> {
         self.check()?;
         let p = self.checked_pointer(x, y)?;
-        let hit = p.hit.context("pointer missed")?;
+        let hit = p.hit.context(InputStop::PointerCovered)?;
         let (origin_x, origin_y) = virtual_screen_origin();
         let (steps, _) = self.pen_state.plan(
             p.screen_x, p.screen_y, origin_x, origin_y, pressure, tilt_x, tilt_y, buttons, flags,
