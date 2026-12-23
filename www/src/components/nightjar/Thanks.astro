@@ -1,0 +1,52 @@
+---
+/** Where Nightjar comes from. */
+import Bird from '@/components/Bird.astro'
+import Button from '@/components/Button.astro'
+import { links } from '@/data/links.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].thanks
+---
+
+<section class="thanks" aria-labelledby="thanks-title">
+  <div class="wrap">
+    <Bird size={72} />
+    <h2 class="headline" id="thanks-title">{t.title}</h2>
+    <p class="lead">{t.text.split(/(moonlight-[\w-]+)/).map((part, i) => (i % 2 ? <span class="name">{part}</span> : part))}</p>
+    <p class="on">
+      <Button lang={lang} href={links.moonlight}>{t.moonlight}</Button>
+      <Button lang={lang} href={links.clientContributors}>{t.people}</Button>
+      <Button lang={lang} href={to('credits', lang)}>{t.credits}</Button>
+    </p>
+  </div>
+</section>
+
+<style>
+  .thanks .wrap {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-5);
+    padding-block-end: var(--section);
+    text-align: center;
+  }
+
+  .lead {
+    max-inline-size: 60ch;
+  }
+
+  .name {
+    white-space: nowrap;
+  }
+
+  .on {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-3);
+  }
+</style>

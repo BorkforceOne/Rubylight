@@ -1,0 +1,109 @@
+---
+/** The end of a guide or of a version's notes: its source, and the pages before and after it. */
+import Icon from '@/components/Icon.astro'
+
+interface Link {
+  text: string
+  href: string
+}
+interface Props {
+  source?: Link | undefined
+  before?: Link | undefined
+  after?: Link | undefined
+  /** What stands above the two links. */
+  says?: readonly [before: string, after: string]
+}
+const { source, before, after, says = ['Before this', 'Next'] } = Astro.props
+---
+
+<footer class="onward">
+  {
+    source && (
+      <p>
+        <a href={source.href} rel="noopener">
+          {source.text}
+          <Icon name="out" size={15} />
+          <span class="hush"> (leads to another site)</span>
+        </a>
+      </p>
+    )
+  }
+  <nav aria-label="Other pages">
+    {before && <a class="before" href={before.href}><span>{says[0]}</span><strong>{before.text}</strong></a>}
+    {after && <a class="after" href={after.href}><span>{says[1]}</span><strong>{after.text}<Icon name="right" size={20} /></strong></a>}
+  </nav>
+</footer>
+
+<style>
+  .onward {
+    margin-block-start: clamp(48px, 6vw, 80px);
+    font-size: var(--text-sm);
+  }
+
+  p a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-block-size: var(--control-height);
+    color: var(--ink-2);
+  }
+
+  nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-5);
+    margin-block-start: var(--space-3);
+    padding-block-start: var(--space-4);
+    border-block-start: 1px solid var(--line);
+  }
+
+  nav a {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    padding-block: var(--space-2);
+    text-decoration: none;
+  }
+
+  .after {
+    grid-column: 2;
+    justify-items: end;
+    text-align: end;
+  }
+
+  span {
+    color: var(--muted);
+  }
+
+  strong {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-md);
+    line-height: 1.35;
+  }
+
+  @media (hover: hover) {
+    nav a:hover strong {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+  }
+
+  @media (max-width: 460px) {
+    nav {
+      grid-template-columns: 1fr;
+    }
+
+    .after {
+      grid-column: 1;
+    }
+  }
+
+  @media print {
+    .onward {
+      display: none;
+    }
+  }
+</style>

@@ -1,0 +1,80 @@
+---
+/** A picture in the paper world. The slot is a drawing of something the words beside it already say, so it counts as
+ *  one picture for people who can't see it. */
+import Orb from './Orb.astro'
+import Sky from './Sky.astro'
+
+interface Props {
+  /** What is to be seen. */
+  label: string
+  /** Which step it belongs to. From one step to the next, the moon wanders on above the drawing. */
+  hour: 1 | 2 | 3 | 4 | 5 | 6
+}
+const { label, hour } = Astro.props
+---
+
+<div class="scene" role="img" aria-label={label}>
+  <Sky seed={hour} />
+  <div class={`thing h${hour}`}>
+    <Orb />
+    <slot />
+  </div>
+</div>
+
+<style>
+  .scene {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    min-block-size: clamp(340px, 38vw, 540px);
+    padding: clamp(52px, 5vw, 64px) clamp(16px, 4.4vw, 56px);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--sheet);
+    overflow: clip;
+  }
+
+  .thing {
+    --orb-size: clamp(30px, 3vw, 40px);
+    --y: calc(var(--orb-size) / -2 - 10px);
+
+    position: relative;
+    isolation: isolate;
+    inline-size: min(100%, var(--thing));
+  }
+
+  .thing > :global(.orb) {
+    z-index: -1;
+  }
+
+  /* how wide the drawing is, and above which part of it the moon hangs */
+  .h1 {
+    --thing: 520px;
+    --x: 7%;
+  }
+
+  .h2 {
+    --thing: 500px;
+    --x: 20%;
+  }
+
+  .h3 {
+    --thing: 460px;
+    --x: 36%;
+  }
+
+  .h4 {
+    --thing: 640px;
+    --x: 50%;
+  }
+
+  .h5 {
+    --thing: 390px;
+    --x: 62%;
+  }
+
+  .h6 {
+    --thing: 430px;
+    --x: 90%;
+  }
+</style>

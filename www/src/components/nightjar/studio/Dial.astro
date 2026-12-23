@@ -1,0 +1,215 @@
+---
+/** One stick under the magnifying glass: a paper disc with the stick's real way on it, both dead zones as rings to drag,
+ *  a hollow dot for the stick and a ruby one for what the game gets. */
+import paper from '@/assets/paper.webp'
+import { type App, stick, type Zones } from '@/lib/pad.ts'
+import { type Mark, radius, rim, trail } from './draw.ts'
+
+interface Props {
+  which: 0 | 1
+  app: App
+  zones: Zones
+  /** What it shows before anyone touches it, and without JavaScript. */
+  marks: Mark[]
+}
+const { which, app, zones, marks } = Astro.props
+const last = marks.at(-1) ?? { x: 0, y: 0, at: 0 }
+const sent = stick(app, last.x, last.y, zones)
+const pieces = trail(marks, last.at, 8, 1200)
+const inner = Math.abs(zones.inner)
+// Marks along the rim, a longer one every 45 degrees.
+const ticks = Array.from({ length: 72 }, (_, i) => {
+  const angle = (i * Math.PI) / 36
+  const [from, to] = [104, i % 9 ? 107 : 111]
+  return `M${(Math.cos(angle) * from).toFixed(1)} ${(Math.sin(angle) * from).toFixed(1)}L${(Math.cos(angle) * to).toFixed(1)} ${(Math.sin(angle) * to).toFixed(1)}`
+}).join('')
+---
+
+<svg class="dial-art" viewBox="-120 -120 240 240" aria-hidden="true" data-dial={which}>
+  <defs>
+    <radialGradient id={`dial-shade-${which}`}><stop class="shade" offset="0.8" /><stop class="shade out" offset="1" /></radialGradient>
+    <pattern id={`dial-grain-${which}`} width="180" height="180" patternUnits="userSpaceOnUse"><image href={paper.src} width="180" height="180" /></pattern>
+  </defs>
+  <path class="thread" d="M0 -116V-900" />
+  <circle r="134" cx="5" cy="14" fill={`url(#dial-shade-${which})`} />
+  <circle class="round" r="116" />
+  <circle class="lit" r="115" />
+  <circle class="grain" r="116" fill={`url(#dial-grain-${which})`} />
+  <path class="ticks" d={ticks} />
+  <path class="rim" fill-rule="evenodd" d={rim(zones.outer)} data-rim />
+  <path class="cross" d="M-100 0H100M0-100V100" />
+  <circle class="full" r={radius} />
+  <circle class="hole" r={inner} data-hole />
+  <circle class="edge outer" r={radius - zones.outer} data-edge="outer" />
+  <circle class="edge" r={inner} data-edge="inner" />
+  <path class="reach" d="" data-reach />
+  <g class="trail" data-trail>{pieces.map((d, i) => <path class={`t${i}`} d={d} />)}</g>
+  <path class="link" d={`M${last.x * radius} ${last.y * radius}L${sent[0] * radius} ${sent[1] * radius}`} data-link />
+  <circle class="sent" r="5" cx={sent[0] * radius} cy={sent[1] * radius} data-sent />
+  <circle class="raw" r="6" cx={last.x * radius} cy={last.y * radius} data-raw />
+  <circle class="grab" r={inner} data-grab="inner" />
+  <circle class="grab" r={radius - zones.outer} data-grab="outer" />
+</svg>
+
+<style>
+  .dial-art {
+    inline-size: 100%;
+    block-size: auto;
+    overflow: visible;
+  }
+
+  .thread {
+    stroke: var(--thread);
+    stroke-width: 1.2;
+  }
+
+  /* Below the controller it would run through the words. */
+  @media (max-width: 999px) {
+    .thread {
+      display: none;
+    }
+  }
+
+  .shade {
+    stop-color: var(--shadow);
+  }
+
+  .shade.out {
+    stop-opacity: 0;
+  }
+
+  .round {
+    fill: var(--sheet-paper);
+  }
+
+  .lit {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 2;
+    opacity: 0.55;
+  }
+
+  .grain {
+    opacity: 0.35;
+    mix-blend-mode: soft-light;
+  }
+
+  .ticks {
+    stroke: var(--sheet-ink);
+    stroke-width: 0.8;
+    opacity: 0.5;
+  }
+
+  .rim {
+    fill: var(--sheet-shade);
+  }
+
+  .cross,
+  .full {
+    fill: none;
+    stroke: var(--sheet-line);
+    stroke-width: 1;
+  }
+
+  .hole {
+    fill: var(--hole);
+  }
+
+  /* Below zero nothing is swallowed: the ring shows how far the smallest movement is lifted. */
+  .hole:global(.lift) {
+    fill: none;
+  }
+
+  .edge {
+    fill: none;
+    stroke: var(--sheet-ink);
+    stroke-width: 1.5;
+    transition: stroke-width var(--duration-fast) var(--ease-standard);
+  }
+
+  .edge.outer {
+    stroke-dasharray: 4 5;
+  }
+
+  .edge:is(:global(.held), :global(.near)) {
+    stroke-width: 4;
+  }
+
+  .reach {
+    fill: none;
+    stroke: var(--sheet-ink);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.38;
+  }
+
+  .trail {
+    fill: none;
+    stroke: var(--trail);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .t1 {
+    opacity: 0.86;
+  }
+
+  .t2 {
+    opacity: 0.72;
+  }
+
+  .t3 {
+    opacity: 0.58;
+  }
+
+  .t4 {
+    opacity: 0.44;
+  }
+
+  .t5 {
+    opacity: 0.32;
+  }
+
+  .t6 {
+    opacity: 0.2;
+  }
+
+  .t7 {
+    opacity: 0.1;
+  }
+
+  .link {
+    stroke: var(--trail);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 3;
+  }
+
+  .sent {
+    fill: var(--ruby);
+    stroke: var(--sheet-paper);
+    stroke-width: 1.5;
+  }
+
+  .raw {
+    fill: none;
+    stroke: var(--sheet-ink);
+    stroke-width: 2;
+    paint-order: stroke;
+  }
+
+  /* Wide, invisible lines to take hold of. */
+  .grab {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 26;
+    pointer-events: stroke;
+    cursor: grab;
+    touch-action: pan-y;
+  }
+
+  .grab:active {
+    cursor: grabbing;
+  }
+</style>

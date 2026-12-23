@@ -1,0 +1,264 @@
+---
+/** "My PC has … and I want to play on …": a sentence with two choices, and the answer to both in one line.
+ *  The lists are real <select> elements that lie, unseen, over the words of the sentence, so they work with a keyboard,
+ *  on phones and with screen readers like any other list. Every change is told to the page: onChoice() in
+ *  src/lib/choice.ts. What is put between the tags comes after the answer, and links in it take the choice along. */
+import Icon from '@/components/Icon.astro'
+import { type Answer, cards, devices, places, sentence } from '@/data/works.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { together } from '@/lib/choice.ts'
+import Mark from './Mark.astro'
+import { words } from './words.ts'
+
+interface Props {
+  lang: Lang
+  /** Keep the choice in the address, so that it can be sent to somebody. For a page that is all about the choice. */
+  address?: boolean
+}
+const { lang, address = false } = Astro.props
+const t = words[lang]
+const [before, between, after] = sentence[lang]
+
+const first = { card: cards[0] as Answer, screen: devices[0] as Answer }
+const half = (one: Answer) => ({ id: one.id, result: one.result, verdict: one.verdict?.[lang] })
+const answer = together(half(first.card), half(first.screen), lang)
+/** Words of the sentence stay whole: no line ends in the middle of „LG-Fernseher“, and none begins with the full stop,
+ *  which therefore belongs to the last choice. */
+const joiner = '\u2060'
+const said = (one: Answer) => one.inline[lang].replaceAll('-', `-${joiner}`)
+const [stop, end] = after.startsWith(' ') ? ['', after] : [after, '']
+const groups = places.map((place) => ({ name: place.name[lang], devices: devices.filter((device) => place.screens.includes(device.screen)) }))
+---
+
+<div class="choice" data-choice data-address={address ? '' : undefined}>
+  <p class="sentence">{before}<span class="pick"><span class="said" aria-hidden="true"><span data-said="card">{said(first.card)}</span>{joiner}<Icon name="chevron" /></span><select data-half="card" aria-label={t.card} autocomplete="off">{cards.map((one) => <option value={one.id} selected={one === first.card} data-inline={said(one)} data-result={one.result} data-verdict={one.verdict?.[lang]}>{(one.option ?? one.name)[lang]}</option>)}</select></span>{between}<span class="pick"><span class="said" aria-hidden="true"><span data-said="screen">{said(first.screen)}</span>{joiner}<Icon name="chevron" />{stop && <span class="stop">{joiner}{stop}</span>}</span><select data-half="screen" aria-label={t.screen} autocomplete="off">{groups.map((group) => <optgroup label={group.name}>{group.devices.map((one) => <option value={one.id} selected={one === first.screen} data-inline={said(one)} data-result={one.result} data-verdict={one.verdict?.[lang]} data-lights={one.screen}>{(one.option ?? one.name)[lang]}</option>)}</optgroup>)}</select></span>{end}</p>
+  <p class="noticed" data-noticed hidden>{t.guess}<b data-card-name></b>. {t.stays}<span data-second hidden> {t.second}</span></p>
+  <div class="answer">
+    <p class="outcome" data-outcome data-result={answer.result}><Mark result="yes" strong /><Mark result="steps" strong /><Mark result="no" strong /><span data-text aria-live="polite">{answer.text}.</span></p>
+    <slot />
+  </div>
+</div>
+
+<script>
+  import type { Lang } from '@/i18n/routes.ts'
+  import { type Half, type Result, guessCard, guessScreen, read, tell, together, write } from '@/lib/choice.ts'
+
+  for (const box of document.querySelectorAll<HTMLElement>('[data-choice]')) {
+    const lang = document.documentElement.lang as Lang
+    const find = <Kind extends HTMLElement>(what: string) => box.querySelector<Kind>(what) as Kind
+    const lists = { card: find<HTMLSelectElement>('[data-half="card"]'), screen: find<HTMLSelectElement>('[data-half="screen"]') }
+    const noticed = find('[data-noticed]')
+    const outcome = find('[data-outcome]')
+    const ids = (list: HTMLSelectElement) => [...list.options].map((option) => option.value)
+    const chosen = (list: HTMLSelectElement) => list.selectedOptions[0] as HTMLOptionElement
+    const half = ({ value, dataset }: HTMLOptionElement): Half => ({ id: value, result: dataset['result'] as Result, verdict: dataset['verdict'] })
+
+    /** What somebody chose, here or by sending the address. Only this goes into addresses. */
+    const known = read(location, ids(lists.card), ids(lists.screen))
+
+    function show() {
+      const [card, screen] = [chosen(lists.card), chosen(lists.screen)]
+      for (const [name, option] of [['card', card], ['screen', screen]] as const) find(`[data-said="${name}"]`).textContent = option.dataset['inline'] ?? ''
+      const { result, text } = together(half(card), half(screen), lang)
+      outcome.dataset['result'] = result
+      find('[data-text]').textContent = `${text}.`
+      for (const link of box.querySelectorAll('a')) if (link.origin === location.origin) link.search = write('', known)
+      tell({ card: card.value, screen: screen.value, lights: screen.dataset['lights'] ?? '', result, known })
+    }
+
+    const screen = known.screen ?? guessScreen()
+    if (known.card) lists.card.value = known.card
+    if (screen) lists.screen.value = screen
+    show()
+
+    for (const name of ['card', 'screen'] as const) {
+      lists[name].addEventListener('change', () => {
+        known[name] = lists[name].value
+        if (name === 'card') noticed.hidden = true
+        if ('address' in box.dataset) history.replaceState(history.state, '', write(location.search, known))
+        show()
+      })
+    }
+
+    // the name of the card goes into this sentence and nowhere else
+    const look = () => {
+      const card = known.card ? undefined : guessCard()
+      if (!card) return
+      lists.card.value = card.card
+      find('[data-card-name]').textContent = card.name
+      find('[data-second]').hidden = card.card !== 'intel'
+      noticed.hidden = false
+      show()
+    }
+    if ('requestIdleCallback' in window) requestIdleCallback(look, { timeout: 1500 })
+    else setTimeout(look, 300)
+  }
+</script>
+
+<style>
+  .choice {
+    display: grid;
+    gap: var(--space-5);
+    color: var(--ink);
+  }
+
+  /* without scripts nothing would answer; what comes after the answer stays */
+  :global(:root:not(.js)) :is(.sentence, .outcome) {
+    display: none;
+  }
+
+  .sentence {
+    max-inline-size: 30em;
+    font-size: var(--choice, clamp(1.4375rem, 1.05rem + 1.75vw, 2.5rem));
+    line-height: 1.42;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+  }
+
+  .pick {
+    position: relative;
+    display: inline-block;
+    max-inline-size: 100%;
+  }
+
+  .said {
+    font-weight: var(--weight-bold);
+    text-decoration-line: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
+    transition: text-decoration-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .stop {
+    display: inline-block;
+    font-weight: var(--weight-regular);
+  }
+
+  .said :global(.icon) {
+    display: inline-block;
+    inline-size: 0.72em;
+    block-size: 0.72em;
+    margin-inline: 0.12em -0.1em;
+    vertical-align: -0.06em;
+    stroke-width: 2.6;
+  }
+
+  select {
+    position: absolute;
+    inset: -4px -8px;
+    inline-size: calc(100% + 16px);
+    block-size: calc(100% + 8px);
+    min-block-size: var(--control-height);
+    margin: 0;
+    border: 0;
+    background: var(--panel-raised);
+    color: var(--ink);
+    font-size: var(--text);
+    letter-spacing: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .pick:has(select:focus-visible) {
+    border-radius: var(--radius-sm);
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: 4px;
+  }
+
+  @media (hover: hover) {
+    .pick:hover .said {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  .noticed {
+    max-inline-size: 60ch;
+    font-size: var(--text-sm);
+  }
+
+  .answer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-6);
+  }
+
+  .outcome {
+    --mark-size: clamp(40px, 3.6vw, 52px);
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    font-size: clamp(1.375rem, 1.15rem + 1vw, 2rem);
+    font-weight: var(--weight-bold);
+    line-height: 1.25;
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .outcome > :global(.mark) {
+    display: none;
+  }
+
+  .outcome[data-result='yes'] > :global(.is-yes),
+  .outcome[data-result='steps'] > :global(.is-steps),
+  .outcome[data-result='no'] > :global(.is-no) {
+    display: block;
+  }
+
+  /* Browsers that let a page dress the open list: paper here too. Phones keep their own, it is better under a thumb. */
+  @media (hover: hover) and (pointer: fine) {
+    @supports (appearance: base-select) {
+      select,
+      select::picker(select) {
+        appearance: base-select;
+      }
+
+      select::picker(select) {
+        min-inline-size: 320px;
+        max-block-size: min(100% - 2 * var(--space-2), 620px);
+        margin-block: var(--space-2);
+        padding: var(--space-2);
+        border: 0;
+        border-radius: var(--radius-lg);
+        background: var(--panel-raised);
+        box-shadow: var(--edge), var(--shadow-pop);
+        color: var(--ink);
+        scrollbar-width: thin;
+      }
+
+      option {
+        min-block-size: var(--control-height);
+        text-indent: 0;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius);
+        font-weight: var(--weight-medium);
+      }
+
+      option:is(:hover, :focus-visible) {
+        background: var(--control);
+      }
+
+      /* the shade alone is too faint to tell where the keyboard is */
+      option:focus-visible {
+        outline-offset: -2px;
+      }
+
+      option:checked {
+        font-weight: var(--weight-bold);
+      }
+
+      optgroup {
+        padding-block-start: var(--space-2);
+        color: var(--muted);
+        font-size: var(--text-xs);
+        font-weight: var(--weight-semibold);
+        text-indent: var(--space-3);
+      }
+
+      optgroup option {
+        color: var(--ink);
+        font-size: var(--text);
+      }
+    }
+  }
+</style>

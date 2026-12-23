@@ -1,0 +1,118 @@
+---
+/** Where an app comes from, told in large letters beside its mark. The mark hangs from a thread like the moon at the top
+ *  of the page, and sways a little while the page is scrolled past it. */
+import Bird from '@/components/Bird.astro'
+import Gem from '@/components/Gem.astro'
+
+interface Props {
+  name: 'Rubylight' | 'Nightjar'
+}
+const { name } = Astro.props
+---
+
+<section class={`origin ${name.toLowerCase()}`} aria-labelledby={`origin-${name}`}>
+  <div class="mobile" aria-hidden="true">{name === 'Rubylight' ? <Gem size={132} /> : <Bird size={148} />}</div>
+  <div class="story">
+    <h2 id={`origin-${name}`}>{name}</h2>
+    <slot />
+  </div>
+</section>
+
+<style is:global>
+  .origin {
+    display: grid;
+    gap: var(--space-5) var(--axis-gap);
+  }
+
+  .origin .mobile {
+    --thread: 60px; /* here the mark stands under the last words */
+    --size: clamp(76px, 10vw, 132px);
+    --hook: 0; /* how far down the mark the thread is tied on */
+    position: relative;
+    justify-self: start;
+    padding-block-start: var(--thread);
+    margin-block-start: calc(-1 * var(--thread));
+    transform-origin: 50% 0;
+  }
+
+  .origin .mobile::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto auto 50%;
+    block-size: calc(var(--thread) + var(--hook) * var(--size));
+    inline-size: 1px;
+    background: linear-gradient(transparent, var(--line-strong) 70%);
+  }
+
+  .origin.nightjar .mobile {
+    --hook: 0.32;
+  }
+
+  .origin .mobile svg {
+    inline-size: var(--size);
+    block-size: auto;
+    filter: drop-shadow(0 14px 18px rgb(0 0 0 / 28%));
+  }
+
+  .origin h2 {
+    font-size: clamp(1.75rem, 1.4rem + 1.5vw, 2.625rem);
+    letter-spacing: var(--tracking-display);
+  }
+
+  .origin .story > p {
+    margin-block-start: var(--space-4);
+    color: var(--ink-2);
+    font-size: clamp(1.1875rem, 1.05rem + 0.65vw, 1.5rem);
+    line-height: 1.5;
+  }
+
+  .origin .story > .aside {
+    margin-block-start: var(--space-5);
+    color: var(--muted);
+    font-size: var(--text-md);
+  }
+
+  .origin a {
+    font-weight: var(--weight-semibold);
+    white-space: nowrap; /* a project's name breaks at none of its hyphens */
+  }
+
+  @media (min-width: 800px) {
+    .origin {
+      grid-template-columns: var(--axis);
+    }
+
+    .origin .mobile {
+      --thread: clamp(128px, 16vw, 230px);
+      justify-self: end;
+      margin-inline-end: clamp(0px, 5vw, 72px);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .origin .mobile {
+        animation: sway linear both;
+        animation-timeline: view();
+      }
+
+      @keyframes sway {
+        0% {
+          rotate: 7deg;
+        }
+
+        35% {
+          rotate: -5deg;
+        }
+
+        65% {
+          rotate: 3deg;
+        }
+
+        100% {
+          rotate: -4deg;
+        }
+      }
+    }
+  }
+</style>

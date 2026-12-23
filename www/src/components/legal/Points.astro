@@ -1,0 +1,64 @@
+---
+/** Single points, each with its name beside it: <div><dt>…</dt><dd>…</dd></div>. A paragraph with the class "off" in a
+ *  point says how to switch it off; the little switch in front of it is drawn here. */
+---
+
+<dl class="points"><slot /></dl>
+
+<style is:global>
+  .points {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .part > .text > * + .points {
+    margin-block-start: var(--space-5);
+  }
+
+  .points dt {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading);
+    text-wrap: balance;
+  }
+
+  .points dd > * + * {
+    margin-block-start: var(--space-2);
+  }
+
+  .points .off {
+    position: relative;
+    padding-inline-start: 38px;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+  }
+
+  .points .off::before,
+  .points .off::after {
+    content: '';
+    position: absolute;
+    border-radius: var(--radius-pill);
+  }
+
+  .points .off::before {
+    inset: 3px auto auto 0;
+    inline-size: 28px;
+    block-size: 16px;
+    border: 1.5px solid var(--line-strong);
+  }
+
+  .points .off::after {
+    inset: 7px auto auto 4px;
+    inline-size: 8px;
+    block-size: 8px;
+    background: var(--line-strong);
+  }
+
+  @media (min-width: 640px) {
+    .points > div {
+      display: grid;
+      grid-template-columns: minmax(0, 11.5rem) minmax(0, 1fr);
+      column-gap: var(--space-5);
+    }
+  }
+</style>

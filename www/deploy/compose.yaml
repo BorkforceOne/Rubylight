@@ -1,0 +1,47 @@
+# Runs rubylight.de behind Traefik (3.3 or newer). Put this file and .env (from .env.example) into a folder on the
+# server and start it there with "docker compose up -d". ../README.md goes through it step by step.
+name: rubylight-www
+
+services:
+  site:
+    image: ${SITE_IMAGE:?is missing in .env}
+    restart: unless-stopped
+    networks: [traefik]
+    # The site needs no rights and writes nothing to the disk. A few megabytes are enough for it, but the pictures that
+    # slow connections are still waiting for count too.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    pids_limit: 32
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: ${TRAEFIK_NETWORK:?is missing in .env}
+      traefik.http.services.rubylight-www.loadbalancer.server.port: '8080'
+      traefik.http.routers.rubylight-www.rule: Host(`rubylight.de`) || Host(`www.rubylight.de`)
+      traefik.http.routers.rubylight-www.entrypoints: ${TRAEFIK_HTTPS:?is missing in .env}
+      traefik.http.routers.rubylight-www.tls.certresolver: ${TRAEFIK_RESOLVER:?is missing in .env}
+      traefik.http.routers.rubylight-www.middlewares: rubylight-www-name,rubylight-www-share,rubylight-www-hsts
+      traefik.http.routers.rubylight-www-http.rule: Host(`rubylight.de`) || Host(`www.rubylight.de`)
+      traefik.http.routers.rubylight-www-http.entrypoints: ${TRAEFIK_HTTP:?is missing in .env}
+      traefik.http.routers.rubylight-www-http.middlewares: rubylight-www-name
+      # Without https there is only the way to https, never the site itself.
+      traefik.http.routers.rubylight-www-http.service: noop@internal
+      # The privacy page promises that no visitor's address is kept, so Traefik mustn't write them down either.
+      traefik.http.routers.rubylight-www.observability.accesslogs: 'false'
+      traefik.http.routers.rubylight-www-http.observability.accesslogs: 'false'
+      # http, www. and a dot at the end ("rubylight.de." is the same name) lead to https://rubylight.de, in one step.
+      traefik.http.middlewares.rubylight-www-name.redirectregex.regex: (?i)^(?:http://(?:www\.)?rubylight\.de\.?|https://(?:www\.rubylight\.de\.?|rubylight\.de\.))(?::\d+)?/(.*)
+      traefik.http.middlewares.rubylight-www-name.redirectregex.replacement: https://rubylight.de/$${1}
+      traefik.http.middlewares.rubylight-www-name.redirectregex.permanent: 'true'
+      # Nobody gets more than 400 answers at the same time, so one visitor can't take the line from everybody else. A first
+      # visit asks for about 40, and many phones share one address. Traefik only counts and keeps nothing.
+      traefik.http.middlewares.rubylight-www-share.inflightreq.amount: '400'
+      traefik.http.middlewares.rubylight-www-share.inflightreq.sourcecriterion.ipstrategy.ipv6subnet: '64'
+      # Tells browsers to insist on https from now on (HSTS). 0 sends nothing.
+      traefik.http.middlewares.rubylight-www-hsts.headers.stsseconds: ${HSTS_SECONDS:-0}
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:?is missing in .env}
+    external: true

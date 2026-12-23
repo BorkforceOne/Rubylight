@@ -1,0 +1,244 @@
+---
+/** Why the PC's monitors go dark, and the setting that keeps them on: the two buttons are the setting itself, and the
+ *  paper house of the front page answers. Plain radio buttons, so it works without scripts. */
+import type { ImageMetadata } from 'astro'
+import type { PcText } from './pc-text.ts'
+
+interface Props {
+  t: PcText['dark']
+}
+const { t } = Astro.props
+
+const files = import.meta.glob<ImageMetadata>('../../assets/stills/hero-*.avif', { eager: true, import: 'default' })
+const still = (name: string) => {
+  const file = files[`../../assets/stills/hero-${name}.avif`]
+  if (!file) throw new Error(`src/assets/stills/hero-${name}.avif is missing: scene/stills.mjs makes it`)
+  return file
+}
+const both = (name: string) => [still(`${name}-less`), still(name)].map((file) => `${file.src} ${file.width}w`).join(', ')
+---
+
+<div class="dark">
+  <div class="side">
+    <div class="words">
+      <h2 class="headline">{t.title}</h2>
+      <p class="lead">{t.text}</p>
+    </div>
+    <form class="choice">
+      <fieldset>
+        <legend>{t.setting}</legend>
+        <div class="options">
+          <label><input type="radio" name="monitors" value="off" checked /><span>{t.off}</span></label>
+          <label><input type="radio" name="monitors" value="on" /><span>{t.on}</span></label>
+        </div>
+      </fieldset>
+    </form>
+  </div>
+
+  <div class="picture" role="img" aria-label={t.picture}>
+    <div class="house">
+      {
+        ['night', 'day'].map((light) => (
+          <picture>
+            <source media="(max-width: 860px)" srcset={both(`tall-${light}`)} sizes="min(138vw, 811px)" />
+            <img class={`by-${light}`} src={still(`wide-${light}`).src} srcset={both(`wide-${light}`)} sizes="min(122vw, 1514px)" width={still(`wide-${light}`).width} height={still(`wide-${light}`).height} alt="" loading="lazy" decoding="async" />
+          </picture>
+        ))
+      }
+      {/* what the PC's own monitor shows when it stays on: the desktop. The game is on the television. The chair stands in front */}
+      <svg class="desktop" viewBox="0 0 134 80">
+        <clipPath id="monitor"><path d="M3 3H131V77H97.2V74.2L83.2 58.6H43.4L29.6 74.2V77H3Z" /></clipPath>
+        <g clip-path="url(#monitor)">
+          <path fill="#7a62b8" d="M0 0H134V80H0Z" />
+          <path fill="#a68ddb" d="M0 80V52L50 26 134 62V80Z" />
+          <path fill="#f6f5f8" d="M15 13H77V54H15Z" />
+          <path fill="#c9c1da" d="M15 13H77V19.5H15ZM22 26H62V30H22ZM22 34H69V38H22ZM22 42H52V46H22Z" />
+          <path fill="#2f2542" d="M0 69H134V80H0Z" />
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <div class="where">
+    <p>{t.where} <span class="path">{t.path.map((step, i) => <>{i > 0 && <span> → </span>}<b>{step}</b></>)}</span>{' '}<span set:html={t.then} /></p>
+  </div>
+</div>
+
+<style>
+  .dark {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: clamp(28px, 4vw, 56px) clamp(32px, 6vw, 96px);
+  }
+
+  /* The words and the switch stand in the picture itself, in the open land beside the house. */
+  .side {
+    grid-area: 1 / 1;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-5);
+    padding: clamp(28px, 4vw, 56px) 0 clamp(28px, 4vw, 56px) clamp(28px, 4vw, 56px);
+  }
+
+  .words h2 {
+    max-inline-size: 15ch;
+  }
+
+  .words p {
+    max-inline-size: 36ch;
+    margin-block-start: var(--space-4);
+    color: var(--ink);
+  }
+
+  .picture {
+    grid-area: 1 / 1 / 2 / -1;
+    position: relative;
+    border-radius: var(--radius-xl);
+    background: var(--sky-top);
+    box-shadow: var(--sheet);
+    overflow: clip;
+  }
+
+  /* Never flatter than this. Where the words need more, there is more sky above the house. */
+  .picture::before {
+    content: '';
+    display: block;
+    padding-block-end: 46%;
+  }
+
+  /* The whole still picture, 2600 × 1688. The box shows it from 430 to 2560, down to the living room's floor at 1386. */
+  .house {
+    position: absolute;
+    inset: auto -1.88% 0 auto;
+    inline-size: 122.07%;
+    margin-block-end: -14.18%;
+    aspect-ratio: 2600 / 1688;
+  }
+
+  .house img {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  .desktop {
+    position: absolute;
+    inset: 44.47% auto auto 68.38%;
+    inline-size: 5.16%;
+    opacity: 0;
+    transition: opacity var(--duration-slow) var(--ease-standard);
+  }
+
+  .dark:has(input[value='on']:checked) .desktop {
+    opacity: 1;
+  }
+
+  legend {
+    padding: 0;
+    margin-block-end: var(--space-3);
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+  }
+
+  .options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    max-inline-size: 420px;
+    padding: 5px;
+    border-radius: 17px;
+    background: var(--sunken);
+  }
+
+  .options label {
+    position: relative;
+    display: grid;
+  }
+
+  .options input {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .options span {
+    display: grid;
+    place-items: center;
+    min-block-size: 48px;
+    padding-inline: var(--space-3);
+    border-radius: var(--radius);
+    color: var(--ink-2);
+    font-weight: var(--weight-semibold);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .options input:checked + span {
+    background: var(--panel-raised);
+    color: var(--ink);
+    box-shadow: 0 0 0 2px var(--ink);
+  }
+
+  .options input:focus-visible + span {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: 4px;
+  }
+
+  .path {
+    color: var(--ink);
+  }
+
+  .path > span {
+    color: var(--muted);
+  }
+
+  .where {
+    grid-column: 1;
+  }
+
+  /* Without room beside the house: the words, the picture, the switch. */
+  @media (max-width: 860px) {
+    .dark {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .side {
+      display: contents;
+    }
+
+    .picture {
+      grid-area: auto;
+    }
+
+    .picture::before {
+      padding-block-end: min(100%, 530px);
+    }
+
+    /* The upright one, 1500 × 1198. The box shows it from 136 down to 1116, and to both sides of its middle what fits. */
+    .house {
+      inset: -13.88% auto auto 50%;
+      inline-size: auto;
+      block-size: 122.24%;
+      margin: 0;
+      aspect-ratio: 1500 / 1198;
+      translate: -50%;
+    }
+
+    .desktop {
+      inset: 38.77% auto auto 43.56%;
+      inline-size: 9.21%;
+    }
+
+    .choice,
+    .where {
+      order: 1;
+    }
+  }
+</style>

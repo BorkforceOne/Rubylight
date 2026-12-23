@@ -2,6 +2,7 @@ import contextlib, functools, io, json, os, pathlib, re, subprocess, sys, tempfi
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ci  # noqa: E402
 import dev  # noqa: E402
 
 ROOT = dev.ROOT
@@ -54,8 +55,8 @@ class Plan(unittest.TestCase):
     def test_non_cargo_edits_do_not_read_unrelated_manifests(self):
         with mock.patch.object(dev, 'workspace', side_effect=AssertionError('unexpected Cargo scan')):
             planned, _ = checks('client/app/build.gradle', 'rust/web/src/App.svelte', 'tools/dev.py',
-                                'rust/core/README.md', 'rust/release/e2e.py')
-        self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'tools-py', 'release-py', 'client-scripts'})
+                                'rust/core/README.md', 'rust/release/e2e.py', 'www/src/lib/theme.ts')
+        self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'www', 'tools-py', 'release-py', 'client-scripts'})
 
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')
@@ -232,6 +233,16 @@ class Plan(unittest.TestCase):
         planned, _ = checks('tools/nightjar_notes.py')
         self.assertEqual(set(planned), {'tools-py', 'release-py', 'arch-check'})
 
+    def test_the_website_has_its_own_check(self):
+        planned, unchecked = checks('www/src/pages/pc.astro', 'www/README.md')
+        self.assertEqual(set(planned), {'www', 'arch-check'})
+        self.assertEqual(planned['www'].items, ['check', 'test', 'build', 'verify', 'moved'])
+        self.assertEqual(unchecked, [])
+        # It shares the console's colours and font, but nothing else.
+        for path in ('rust/web/src/styles/tokens.css', 'rust/web/src/assets/fonts/Figtree.woff2'):
+            self.assertLessEqual({'web', 'www'}, set(checks(path)[0]), path)
+        self.assertNotIn('www', checks('rust/web/src/App.svelte')[0])
+
     def test_the_service_has_its_own_check_and_its_version_rule(self):
         planned, _ = checks('rust/service/src/supervisor.rs')
         self.assertEqual(set(planned), {'service', 'release-py', 'arch-check'})
@@ -253,11 +264,21 @@ class Plan(unittest.TestCase):
         planned, _ = checks('client/docs/devices.md')
         self.assertEqual(planned['generated-docs'].items, ['client/docs/devices.md'])
 
-    def test_docs_map_to_nothing(self):
-        planned, unchecked = checks('docs/architecture.md', 'rust/core/README.md', 'client/notes.d/x.md',
-                                    'client/site/index.html')
-        self.assertEqual(planned, {})
-        self.assertEqual(len(unchecked), 4)
+    def test_documents_map_to_the_website_that_shows_them_and_to_nothing_else(self):
+        documents = ('docs/architecture.md', 'rust/core/README.md', 'client/notes.d/x.md', 'README.md')
+        with mock.patch.object(dev, 'workspace', side_effect=AssertionError('unexpected Cargo scan')):
+            for path in documents:
+                planned, unchecked = checks(path)
+                self.assertEqual((set(planned), unchecked), ({'www'}, []), path)
+        self.assertIn('www', checks('client/site/assets/redline.webp')[0])
+        # Types don't depend on them, and --fast looks at nothing else there.
+        planned, unchecked = dev.plan(documents, ROOT, fast=True)
+        self.assertNotIn('www', {check.name for check in planned})
+        self.assertEqual(unchecked, sorted(documents))
+
+    def test_the_website_is_checked_for_the_same_files_here_and_on_github(self):
+        globs = {entry + '**' if entry.endswith('/') else entry for entry in dev.WEBSITE_INPUTS}
+        self.assertEqual(set(ci.path_filter('www.yml')[1]), globs | {'**/*.md'})
 
 
 
@@ -957,12 +978,14 @@ class Execution(unittest.TestCase):
         planned, _ = dev.plan([
             'rust/core/session/src/lib.rs',
             'rust/web/src/App.svelte',
+            'www/src/lib/theme.ts',
             'client/app/src/main/java/com/limelight/AppView.java',
             'rust/release/e2e_result.py',
         ], ROOT, fast=True)
         by_name = {c.name: c for c in planned}
         self.assertIn('host', by_name)
         self.assertEqual(by_name['web'].items, ['check'])
+        self.assertEqual(by_name['www'].items, ['check'])
         self.assertTrue(by_name['app'].skip)
         self.assertTrue(by_name['release-py'].skip)
         self.assertIn('code-map', by_name)
@@ -1087,6 +1110,22 @@ class Execution(unittest.TestCase):
                 with mock.patch.object(dev, 'run', return_value=1):
                     self.assertFalse(dev.web_dependencies(web, web / 'log', refresh=True))
                 self.assertFalse((web / 'node_modules/.rubylight-dependencies.json').exists())
+
+    def test_npm_checks_run_their_own_commands_in_their_own_folder(self):
+        for name, folder, commands in (
+            ('web', 'rust/web', ['npm run check', 'node --test "*.test.mjs"', 'npm run build']),
+            ('www', 'www', ['npm run check', 'npm test', 'npm run build', 'npm run verify', 'npm run moved']),
+        ):
+            # Everything passes; --fast; the second command fails.
+            for fast, results, expected in ((False, [0] * 5, commands), (True, [0], commands[:1]), (False, [0, 1], commands[:2])):
+                with self.subTest(name=name, fast=fast, results=results), tempfile.TemporaryDirectory() as directory, \
+                        mock.patch.object(dev, 'web_dependencies', return_value=True) as install, \
+                        mock.patch.object(dev, 'run', side_effect=results) as run:
+                    passed = dev.execute(dev.Check(name, 'web'), ROOT, pathlib.Path(directory) / 'log', None, fast=fast)
+                    self.assertEqual(passed, 1 not in results)
+                    self.assertEqual(install.call_args.args[0], ROOT / folder)
+                    self.assertEqual([call.args[0] for call in run.call_args_list], expected)
+                    self.assertEqual({call.args[2] for call in run.call_args_list}, {ROOT / folder})
 
     def test_app_tests_run_by_class_or_test_list_file_never_dropping_filters(self):
         command = dev.gradle_command(ROOT, ['com.limelight.GameQualityTest'])
@@ -1957,9 +1996,6 @@ class LinuxTier0(unittest.TestCase):
         tok, _ = checks('client/design/tokens.json', platform='linux')
         self.assertIn('generated-docs', tok)
         self.assertIn('client/protocol/desktop-ui/src/ui/design_tokens.rs', tok['generated-docs'].items)
-        site_tok, _ = checks('rust/web/src/styles/tokens.css', platform='linux')
-        self.assertIn('generated-docs', site_tok)
-        self.assertIn('site/tokens.css', site_tok['generated-docs'].items)
 
 
 if __name__ == '__main__':

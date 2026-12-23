@@ -1,0 +1,75 @@
+---
+/** One way to install Nightjar: steps in their order, or a few to choose from. A file's name in a command is the newest
+ *  one from the build; lib/releases.ts brings it up to date on the running site. */
+import Command from '@/components/Command.astro'
+import Steps from '@/components/Steps.astro'
+import { pick, releases } from '@/data/releases.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import type { Step, Way } from './platforms.ts'
+
+interface Props {
+  way: Way
+  lang: Lang
+}
+const { way, lang } = Astro.props
+const lines = ({ command, lines = [] }: Step) => [...(command ? [{ label: undefined, command }] : []), ...lines]
+const named = (command: string, of: Step['of']) => command.replace('{name}', (of && pick(releases, of)?.file.name) ?? '')
+---
+
+<div class:list={{ either: way.either }}>
+  <Steps>
+    {
+      way.steps.map((step) => (
+        <li>
+          <h4>{step.title[lang]}</h4>
+          {step.text && <p set:html={step.text[lang]} />}
+          {step.code && <p class="code">{step.code}</p>}
+          {lines(step).map(({ label, command }) => (
+            <div class="line" data-file={step.of}>
+              {label && <p class="label">{label[lang]}</p>}
+              <div data-line={step.of && command}><Command lang={lang} text={named(command, step.of)} /></div>
+            </div>
+          ))}
+        </li>
+      ))
+    }
+  </Steps>
+</div>
+
+<style>
+  li {
+    --inset: 56px;
+    padding-inline-start: var(--inset);
+  }
+
+  .code {
+    color: var(--ink);
+    font-size: var(--text-hero);
+    font-weight: var(--weight-bold);
+    line-height: 1.1;
+    letter-spacing: 0.06em;
+  }
+
+  .label {
+    margin-block: var(--space-4) var(--space-1-5);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  .either li {
+    --inset: 0px;
+    min-block-size: 0;
+  }
+
+  .either li::before {
+    display: none;
+  }
+
+  /* On a phone the lines take the whole width, below the number too. */
+  @media (max-width: 559px) {
+    .line {
+      margin-inline-start: calc(var(--inset) * -1);
+    }
+  }
+</style>

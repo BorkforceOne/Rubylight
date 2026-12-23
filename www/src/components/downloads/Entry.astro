@@ -1,0 +1,135 @@
+---
+/** One device on /download/: its name, what it needs and its picture on the left, how the app gets there on the right. */
+import Device, { type Kind } from './Device.astro'
+
+interface Props {
+  id: string
+  name: string
+  needs?: string
+  kind?: Kind
+}
+const { id, name, needs, kind } = Astro.props
+---
+
+<section class="entry" id={id}>
+  <div class="who">
+    <div class="words">
+      <h3 class="subhead">{name}</h3>
+      {needs && <p>{needs}</p>}
+      <slot name="who" />
+    </div>
+    {kind && <Device kind={kind} />}
+  </div>
+  <div class="way"><slot /></div>
+</section>
+
+<style>
+  .entry {
+    display: grid;
+    grid-template-columns: minmax(0, 4.5fr) minmax(0, 7.5fr);
+    gap: var(--space-5) clamp(32px, 6vw, 96px);
+    padding-block: clamp(44px, 5.4vw, 80px);
+    border-block-start: 1px solid var(--line);
+    scroll-margin-block-start: var(--head);
+  }
+
+  .who {
+    display: grid;
+    align-content: start;
+    gap: clamp(28px, 3.4vw, 48px);
+  }
+
+  .words > * + * {
+    margin-block-start: var(--space-2);
+  }
+
+  .words p {
+    max-inline-size: 36ch;
+  }
+
+  .who :global(.device) {
+    inline-size: calc(var(--wide-by) * 1px);
+  }
+
+  .who :global(.pc) {
+    --wide-by: 128;
+  }
+
+  .who :global(.phone) {
+    --wide-by: 84;
+  }
+
+  .who :global(.tv) {
+    --wide-by: 268;
+  }
+
+  .who :global(.lgtv) {
+    --wide-by: 250;
+  }
+
+  .who :global(.desktop) {
+    --wide-by: 212;
+  }
+
+  .who :global(.handheld) {
+    --wide-by: 226;
+  }
+
+  .who :global(.mac) {
+    --wide-by: 236;
+  }
+
+  .who :global(.ipad) {
+    --wide-by: 190;
+  }
+
+  .who :global(.appletv) {
+    --wide-by: 268;
+  }
+
+  .way {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--space-5);
+  }
+
+  .way > :global(.fold) {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .way > :global(.fold + .fold) {
+    margin-block-start: calc(-1 * var(--space-5));
+    border-block-start: 0;
+  }
+
+  /* the line above the next device is enough */
+  .way > :global(.fold:last-child) {
+    border-block-end: 0;
+  }
+
+  .way > :global(.fold > summary) {
+    font-size: var(--text-md);
+  }
+
+  .way > :global(.fold > .inside) {
+    max-inline-size: none;
+  }
+
+  @media (max-width: 900px) {
+    .entry {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* the picture beside the name, small, so that the files stay close */
+    .who {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      gap: var(--space-5);
+    }
+
+    .who :global(.device) {
+      inline-size: calc(var(--wide-by) * clamp(0.42px, 0.115vw, 0.8px));
+    }
+  }
+</style>

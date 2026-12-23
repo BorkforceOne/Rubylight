@@ -1,0 +1,258 @@
+---
+/** The search over all guides. The index is loaded when the box is opened for the first time, from this site. */
+import Icon from '@/components/Icon.astro'
+import { guide } from '@/docs/index.ts'
+
+/** What people look for most, shown until something is typed. */
+const often = [
+  ['Install Rubylight', guide('docs/getting-started.md', 'install-or-run-portable'), 'Rubylight › Get started'],
+  ['Pair a device', guide('client/docs/pairing.md'), 'Nightjar › Get started'],
+  ['Play away from home', guide('docs/play-anywhere.md'), 'Rubylight › Play anywhere'],
+  ['A device can’t find the PC', guide('docs/troubleshooting.md', 'moonlight-cannot-find-or-pair-with-the-pc'), 'Rubylight › Troubleshooting'],
+  ['Find out why the stream stuttered', guide('client/docs/stream-health.md'), 'Nightjar › Troubleshooting'],
+  ['All settings of the app', guide('client/docs/settings.md'), 'Nightjar › Reference'],
+] as const
+---
+
+<dialog class="search" id="search" aria-label="Search the guides" closedby="any" data-search-box>
+  <div class="ask">
+    <Icon name="search" size={22} />
+    <input type="text" role="searchbox" name="q" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search the guides" aria-label="Search the guides" aria-describedby="search-keys" />
+    <button type="button" data-search-close><span class="hush">Close</span><kbd aria-hidden="true">Esc</kbd><Icon name="cross" size={22} /></button>
+  </div>
+  <div class="found" data-found>
+    <p class="hint">Often needed</p>
+    <ul role="list">
+      {
+        often.map(([text, href, place]) => (
+          <li>
+            <a href={href}>
+              <strong>{text}</strong>
+              <span class="place">{place}</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+  <p class="keys" id="search-keys"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> opens <kbd>Esc</kbd> closes</p>
+  <p class="hush" role="status" data-search-status></p>
+</dialog>
+
+<style is:global>
+  .search {
+    inset-block-start: clamp(8px, 11dvh, 120px);
+    flex-direction: column;
+    inline-size: min(680px, 100vw - 2 * var(--space-3));
+    max-inline-size: none;
+    max-block-size: min(680px, 100dvh - clamp(8px, 11dvh, 120px) - var(--space-3));
+    margin: 0 auto auto;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xl);
+    background: var(--panel-raised);
+    color: var(--ink-2);
+    box-shadow: var(--shadow-pop), var(--edge);
+    overflow: hidden;
+    opacity: 0;
+    translate: 0 -12px;
+    transition:
+      opacity var(--duration-base) var(--ease-standard),
+      translate var(--duration-base) var(--ease-standard),
+      display var(--duration-base) allow-discrete,
+      overlay var(--duration-base) allow-discrete;
+  }
+
+  .search[open] {
+    display: flex;
+    opacity: 1;
+    translate: none;
+  }
+
+  @starting-style {
+    .search[open] {
+      opacity: 0;
+      translate: 0 -12px;
+    }
+  }
+
+  .search::backdrop {
+    background: var(--scrim, rgb(5 4 7 / 60%));
+  }
+
+  /* where lib/panel.ts has to open panels, most browsers know no tokens in a backdrop either */
+  @supports not selector(:popover-open) {
+    .search::backdrop {
+      background: none;
+    }
+
+    .search[open] {
+      box-shadow: var(--shadow-pop), var(--edge), 0 0 0 200vmax var(--scrim);
+    }
+  }
+
+  .search .ask {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+    border-block-end: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  .search input {
+    flex: 1;
+    min-inline-size: 0;
+    block-size: 52px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-size: var(--text-lg);
+  }
+
+  .search input:focus {
+    outline: none;
+  }
+
+  .search input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  .search .ask button {
+    display: grid;
+    place-items: center;
+    min-inline-size: var(--control-height);
+    min-block-size: var(--control-height);
+    border-radius: var(--radius);
+    color: var(--ink);
+  }
+
+  .search kbd {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: var(--radius-xs);
+    background: var(--sunken);
+    color: var(--ink-2);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+
+  .search .ask .icon {
+    flex: none;
+  }
+
+  .search .ask button .icon {
+    display: none;
+  }
+
+  .search .found {
+    flex: auto;
+    min-block-size: 0;
+    padding: var(--space-3);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .search .hint {
+    padding: var(--space-2) var(--space-3);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .search .found a {
+    display: block;
+    padding: var(--space-3);
+    border-radius: var(--radius);
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    text-decoration: none;
+    scroll-margin-block: var(--space-7);
+  }
+
+  .search .found strong {
+    display: block;
+    color: var(--ink);
+    font-size: var(--text);
+  }
+
+  .search .place {
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .search .excerpt {
+    display: -webkit-box;
+    margin-block-start: var(--space-1);
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .search mark {
+    border-radius: 3px;
+    background: var(--control-hover);
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--control-hover);
+  }
+
+  /* The headings a guide has for what was asked */
+  .search .parts {
+    margin-inline-start: var(--space-3);
+    border-inline-start: 1px solid var(--line);
+  }
+
+  .search .parts a {
+    padding-block: var(--space-2);
+  }
+
+  .search .parts strong {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+
+  .search .found a:focus-visible {
+    background: var(--control);
+    outline-offset: -2px;
+  }
+
+  .search .keys {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-5);
+    border-block-start: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .search .keys kbd:not(:first-child, :nth-child(2)) {
+    margin-inline-start: var(--space-3);
+  }
+
+  @media (hover: hover) {
+    .search .found a:hover {
+      background: var(--sunken);
+    }
+
+    .search .ask button:hover {
+      background: var(--sunken);
+    }
+  }
+
+  @media (pointer: coarse) {
+    .search .keys,
+    .search .ask button kbd {
+      display: none;
+    }
+
+    .search .ask button .icon {
+      display: block;
+    }
+  }
+</style>

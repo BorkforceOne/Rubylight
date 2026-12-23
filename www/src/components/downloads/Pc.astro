@@ -1,0 +1,873 @@
+---
+/** /pc/: the page a phone sends to the PC. One button, what the PC then does for every device in the house, and the way to
+ *  the first game with what people will really see. On a phone the button sends the link on; on a Mac or a Linux computer
+ *  the page leads to Nightjar for it.
+ *  What somebody chose elsewhere arrives in the address only: ?card=nvidia&screen=fire-tv (ids from data/works.ts). */
+import { Image } from 'astro:assets'
+import Button from '@/components/Button.astro'
+import Data from '@/components/Data.astro'
+import Wall from '@/components/features/Wall.astro'
+import Fold from '@/components/Fold.astro'
+import Icon from '@/components/Icon.astro'
+import Todo from '@/components/works/Todo.astro'
+import { feature } from '@/data/features.ts'
+import { links } from '@/data/links.ts'
+import { checksums, pick, releases, source, version } from '@/data/releases.ts'
+import { shotOf } from '@/data/shots.ts'
+import { cards, devices, onThePc } from '@/data/works.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+import AccountArt from './AccountArt.astro'
+import Dark from './Dark.astro'
+import Device from './Device.astro'
+import Facts from './Facts.astro'
+import OpenArt from './OpenArt.astro'
+import Orb from './Orb.astro'
+import PairPin from './PairPin.astro'
+import PairScan from './PairScan.astro'
+import PlayArt from './PlayArt.astro'
+import Qr from './Qr.astro'
+import SetupArt from './SetupArt.astro'
+import Sky from './Sky.astro'
+import Top from './Top.astro'
+import { hill } from './paper.ts'
+import { glance, pcText, signer, wall } from './pc-text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = pcText[lang]
+const setup = pick(releases, 'setup')
+if (!setup) throw new Error('no release has the setup file')
+const site = Astro.site ?? new URL('https://rubylight.de')
+const nightjar = new URL(to('nightjar', lang), site)
+const help = (anchor: string) => `${to('docs', lang)}troubleshooting/#${anchor}`
+const v = version(setup.release)
+const settings = shotOf('console-home')
+const { night, day } = settings.files[lang]
+---
+
+<Page lang={lang} route="pc" title={t.title} description={t.description}>
+  <Data slot="head" lang={lang} about={['rubylight']} />
+  <div class="pc" data-file="setup" data-tag={setup.release.tag}>
+    <Top title={t.heading} lead={t.lead} label={t.picture}>
+      <div class="here">
+        <div class="on-windows">
+          <Button href={setup.url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{t.windows.get}</Button>
+          <div class="facts-line"><Facts file="setup" found={setup} lang={lang} /></div>
+          <p class="fit">{t.windows.signed} <b>{signer}</b></p>
+          <p class="fit" data-fit>{t.windows.needs} <a href={to('works', lang)}>{t.windows.works}</a></p>
+          {cards.map((card) => <p class="fit" data-card={card.id} hidden><b>{card.name[lang]}:</b> {card.short[lang]} <a href={to('works', lang, card.id)}>{t.device.more}</a></p>)}
+        </div>
+        <ol class="on-phone" role="list">
+          <li>
+            <h2>{t.phone.one}</h2>
+            <p class="act sends">
+              <button class="button primary large" type="button" data-send data-text={t.phone.share} data-copied={t.phone.copied}><Icon name="share" /><Icon name="copy" class="copies" /><span data-send-label data-copy-label={t.phone.copy}>{t.phone.send}</span></button>
+            </p>
+            <p><span class="sends">{t.phone.or}</span><span class="reads">{t.phone.there}</span><br /><b class="address">rubylight.de/pc</b></p>
+          </li>
+          <li>
+            <h2>{t.phone.two}</h2>
+            <p class="act"><Button href={to('nightjar', lang)} size="large" lang={lang}>{t.phone.get}</Button></p>
+            <p class="small"><span class="for-ios">{t.phone.ios}</span><span class="for-others">{t.phone.already}</span></p>
+          </li>
+        </ol>
+        <div class="on-other">
+          <p><b><span class="only-arm">{t.other.arm}</span><span class="not-arm">{t.other.needs}</span></b> {t.other.there} <span class="only-mac">{t.other.mac}</span><span class="only-linux">{t.other.linux}</span><span class="only-arm">{t.other.here}</span></p>
+          <p class="act">
+            <span class="only-mac"><Button href={to('download', lang, 'mac')} kind="primary" size="large" lang={lang}>{t.other.getMac}</Button></span>
+            <span class="only-linux"><Button href={to('download', lang, 'linux')} kind="primary" size="large" lang={lang}>{t.other.getLinux}</Button></span>
+            <span class="only-arm"><Button href={to('download', lang, 'windows')} kind="primary" size="large" lang={lang}>{t.other.getArm}</Button></span>
+            <span class="only-chromebook"><Button href={to('download', lang)} kind="primary" size="large" lang={lang}>{t.other.getAny}</Button></span>
+          </p>
+          <p class="fit"><a href={setup.url} data-part="link">{t.other.file}</a></p>
+        </div>
+      </div>
+    </Top>
+
+    <Wall lang={lang} id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} />
+
+    <section class="glance section" aria-labelledby="glance-title">
+      <div class="wrap">
+        <h2 class="headline" id="glance-title">{glance.title[lang]}</h2>
+        <div class="page">
+          {[{ time: 'by-night', file: night }, { time: 'by-day', file: day ?? night }].map(({ time, file }) => (
+            <Image class={time} src={file} alt={settings.alt[lang]} widths={[640, 960, 1280, 1600, 2160].filter((w) => w < file.width).concat(file.width)} sizes="(max-width: 899px) 92vw, min(92vw, 1240px)" loading="lazy" />
+          ))}
+        </div>
+        <ul class="points" role="list">
+          {glance.features.map(feature).map(({ id, name, text }) => <li><h3><a href={to('features', lang, id)}>{name[lang]}</a></h3><p>{text[lang]}</p></li>)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="steps-head wrap">
+      <h2 class="headline">{t.steps.heading}</h2>
+      <p class="lead">{t.steps.lead}</p>
+    </section>
+
+    <div class="wrap way">
+      <section class="step" id="open">
+        <div class="words">
+          <span class="number" aria-hidden="true">1</span>
+          <h3 class="subhead">{t.open.title}</h3>
+          {t.open.text.map((text) => <p set:html={text} />)}
+          <p class="small quiet">{t.open.small}</p>
+        </div>
+        <OpenArt t={t.open} file={setup.file.name} />
+      </section>
+
+      <section class="step" id="setup">
+        <div class="words">
+          <span class="number" aria-hidden="true">2</span>
+          <h3 class="subhead">{t.setup.title}</h3>
+          {t.setup.text.map((text) => <p set:html={text} />)}
+          <p class="small quiet">{t.setup.small}</p>
+        </div>
+        <div class="with-list">
+          <SetupArt t={t.setup} version={v} />
+          <dl class="asks" aria-label={t.setup.asks}>
+            {t.setup.questions.map((question) => <div><dt lang="en">{question.says}</dt><dd>{question.means}</dd></div>)}
+            <div><dt>{t.setup.old}</dt><dd>{t.setup.oldText}</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="change sheet" id="switching">
+        <div class="change-head">
+          <h3 class="subhead">{t.change.title}</h3>
+          <p>{t.change.text}</p>
+        </div>
+        <div class="choices">
+          {([t.change.replace, t.change.keep]).map((way) => (
+            <div class="choice">
+              <p class="push" lang="en">{way.button}</p>
+              <h4>{way.title}</h4>
+              <p set:html={way.text} />
+              <p class="small quiet">{way.small}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section class="step" id="account">
+        <div class="words">
+          <span class="number" aria-hidden="true">3</span>
+          <h3 class="subhead">{t.account.title}</h3>
+          {t.account.text.map((text) => <p set:html={text} />)}
+          <p class="small quiet">{t.account.small}</p>
+        </div>
+        <AccountArt t={t.account} />
+      </section>
+    </div>
+
+    <section class="over" id="device">
+      <Sky seed={5}><Orb /></Sky>
+      <svg class="floor" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true"><path d={hill(1440, 84, 56, 4.35, 160)}></path></svg>
+      <div class="wrap">
+        <div class="words">
+          <span class="number" aria-hidden="true">4</span>
+          <h3 class="headline">{t.device.title}</h3>
+          <p><span class="by-camera">{t.device.camera}</span><span class="by-hand">{t.device.open}</span></p>
+          <p><a class="address" href={to('nightjar', lang)}>rubylight.de/nightjar</a></p>
+          <p data-any>{t.device.moonlight}</p>
+          <p class="act" data-any><Button href={to('download', lang, 'nightjar')} lang={lang}>{t.device.files}</Button></p>
+          {devices.map((device) => (
+            <div class="chosen sheet" data-screen={device.id} hidden>
+              <h4>{device.name[lang]}</h4>
+              <p>{device.short[lang]}</p>
+              <Todo steps={device.steps.filter((step) => !onThePc.includes(step))} lang={lang} />
+              <p><a href={to('works', lang, device.id)}>{t.device.more}</a></p>
+            </div>
+          ))}
+        </div>
+        <div class="hanging"><div class="card"><Qr text={nightjar.href} label={t.device.code} /></div></div>
+        <div class="stand" aria-hidden="true">
+          <svg class="mound" viewBox="0 0 1000 120" preserveAspectRatio="none"><path d="M0 120C90 116 170 30 330 18S700 16 790 34 930 112 1000 120Z"></path></svg>
+          <div class="row"><Device kind="phone" /><Device kind="lgtv" /><Device kind="handheld" /></div>
+        </div>
+      </div>
+      <svg class="edge" viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path d={hill(1440, 44, 34, 3.1, 60)}></path></svg>
+    </section>
+
+    <div class="wrap way">
+      <section class="pairing" id="pair">
+        <div class="pairing-head">
+          <span class="number" aria-hidden="true">5</span>
+          <h3 class="headline">{t.pair.title}</h3>
+          {t.pair.text.map((text) => <p>{text}</p>)}
+        </div>
+        <div class="one"><PairScan t={t.pair} /><h4>{t.pair.scan.title}</h4><p class="small quiet">{t.pair.scan.for}</p><p set:html={t.pair.scan.text} /></div>
+        <div class="one"><PairPin t={t.pair} /><h4>{t.pair.pin.title}</h4><p class="small quiet">{t.pair.pin.for}</p><p set:html={t.pair.pin.text} /></div>
+      </section>
+
+      <section class="step" id="play">
+        <div class="words">
+          <span class="number" aria-hidden="true">6</span>
+          <h3 class="subhead">{t.play.title}</h3>
+          {t.play.text.map((text) => <p set:html={text} />)}
+          <p class="small quiet">{t.play.small}</p>
+        </div>
+        <PlayArt t={t.play} />
+      </section>
+    </div>
+
+    <section class="wrap section" id="monitors"><Dark t={t.dark} /></section>
+
+    <section class="wrap section last" id="help">
+      <Fold title={t.help.title}>
+        <div class="folds">
+          {t.help.items.map((item) => (
+            <Fold title={item.title}>
+              <p set:html={item.text} />
+              <p class="whole"><a href={item.anchor ? help(item.anchor) : `${to('docs', lang)}getting-started/#${item.guide}`} hreflang="en">{t.help.more}</a></p>
+            </Fold>
+          ))}
+        </div>
+        <p class="asks-help"><a href={to('docs', lang)}>{t.help.all}</a><a href={links.hostIssues} rel="noopener">{t.help.ask}<Icon name="out" size={16} /></a></p>
+      </Fold>
+      <Fold title={t.files.title}>
+        <dl class="print">
+          <div><dt>{t.files.file}</dt><dd><a href={setup.url} data-part="link"><code data-part="name">{setup.file.name}</code></a></dd></div>
+          <div><dt>{t.files.signer}</dt><dd>{signer}</dd></div>
+          <div><dt>{t.files.check}</dt><dd><a href={checksums('rubylight', setup.release)} data-part="checksums">SHA256SUMS</a></dd></div>
+          <div><dt>{t.files.source}</dt><dd><a href={source('rubylight', setup.release)} rel="noopener" data-part="source">GitHub</a>, {t.files.licence}</dd></div>
+        </dl>
+        <p>{t.files.price} <a href={to('download', lang)}>{t.files.other}</a></p>
+      </Fold>
+    </section>
+  </div>
+</Page>
+
+<script>
+  import { type Choice, write } from '@/lib/choice.ts'
+  import { refresh } from '@/lib/releases.ts'
+  import { onArm, visitor } from '@/lib/visitor.ts'
+
+  const page = document.documentElement
+  page.dataset['visitor'] = visitor()
+  if (visitor() === 'windows') void onArm().then((arm) => arm && (page.dataset['visitor'] = 'windows-arm'))
+  void refresh()
+
+  // What was chosen on another page or on another device: only known answers are shown, nothing is written into the page.
+  const chosen: Partial<Choice> = {}
+  for (const kind of ['card', 'screen'] as const) {
+    const id = new URLSearchParams(location.search).get(kind)
+    const answer = id ? document.querySelector<HTMLElement>(`[data-${kind}="${CSS.escape(id)}"]`) : null
+    if (!id || !answer) continue
+    chosen[kind] = id
+    answer.hidden = false
+    for (const general of document.querySelectorAll<HTMLElement>(kind === 'card' ? '[data-fit]' : '[data-any]')) general.hidden = true
+  }
+
+  const send = document.querySelector<HTMLButtonElement>('[data-send]')
+  const label = send?.querySelector<HTMLElement>('[data-send-label]')
+  if (send && label) {
+    const address = `${location.origin}${location.pathname}${write('', chosen)}`
+    const shares = typeof navigator.share === 'function'
+    if (!shares) {
+      label.textContent = label.dataset['copyLabel'] ?? ''
+      send.dataset['send'] = 'copy'
+    }
+    send.addEventListener('click', async () => {
+      try {
+        if (shares) await navigator.share({ text: send.dataset['text'] ?? '', url: address })
+        else {
+          await navigator.clipboard.writeText(address)
+          label.textContent = send.dataset['copied'] ?? ''
+        }
+      } catch {
+        // closed without sending, or not allowed here: the address stands below as text
+      }
+    })
+  }
+</script>
+
+<style>
+  /* ---- the top ---- */
+
+  .here {
+    display: grid;
+    margin-block-start: var(--space-6);
+    max-inline-size: 540px;
+  }
+
+  .here > * {
+    grid-area: 1 / 1;
+  }
+
+  .facts-line {
+    margin-block-start: var(--space-4);
+    color: var(--ink);
+  }
+
+  .fit {
+    max-inline-size: 46ch;
+    margin-block-start: var(--space-2);
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+
+  .address {
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .on-phone {
+    counter-reset: part;
+    gap: var(--space-6);
+  }
+
+  .on-phone h2 {
+    font-size: var(--text-lg);
+  }
+
+  .on-phone li {
+    counter-increment: part;
+    display: grid;
+    gap: var(--space-3);
+    color: var(--ink);
+  }
+
+  .on-phone h2::before {
+    content: counter(part) '. ';
+  }
+
+  .on-phone .act {
+    display: grid;
+    justify-items: start;
+  }
+
+  [data-send='copy'] > :global(.icon:not(.copies)),
+  [data-send=''] > :global(.copies) {
+    display: none;
+  }
+
+  .on-other {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+    max-inline-size: 46ch;
+    color: var(--ink);
+  }
+
+  /* Which of the three stands there: a first guess by the kind of pointer, so that nothing jumps, then the browser's
+     own word for the device. */
+  .on-phone,
+  .on-other,
+  .only-mac,
+  .only-linux,
+  .only-chromebook,
+  .only-arm,
+  .for-ios,
+  .by-hand {
+    display: none;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    :global(html:not([data-visitor])) :is(.on-windows, .hanging, .by-camera) {
+      display: none;
+    }
+
+    :global(html:not([data-visitor])) .by-hand {
+      display: inline;
+    }
+
+    :global(html:not([data-visitor])) .on-phone {
+      display: grid;
+    }
+  }
+
+  :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'], [data-visitor='mac'], [data-visitor='linux'], [data-visitor='chromebook'], [data-visitor='windows-arm'])) .on-windows,
+  :global(html[data-visitor='windows-arm']) .not-arm {
+    display: none;
+  }
+
+  :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'])) .on-phone,
+  :global(html:is([data-visitor='mac'], [data-visitor='linux'], [data-visitor='chromebook'], [data-visitor='windows-arm'])) .on-other {
+    display: grid;
+  }
+
+  :global(html[data-visitor='mac']) .only-mac,
+  :global(html[data-visitor='linux']) .only-linux,
+  :global(html[data-visitor='chromebook']) .only-chromebook,
+  :global(html[data-visitor='windows-arm']) .only-arm,
+  :global(html:is([data-visitor='iphone'], [data-visitor='ipad'])) .for-ios,
+  :global(html:is([data-visitor='android'], [data-visitor='iphone'])) .by-hand {
+    display: inline;
+  }
+
+  :global(html:is([data-visitor='android'], [data-visitor='iphone'])) :is(.hanging, .by-camera) {
+    display: none;
+  }
+
+  :global(html:is([data-visitor='iphone'], [data-visitor='ipad'])) .for-others,
+  :global(html:is(:not(.js), [data-visitor$='tv'])) .on-phone .sends,
+  :global(html.js:not([data-visitor$='tv'])) .on-phone .reads {
+    display: none;
+  }
+
+  /* ---- the settings page ---- */
+
+  .glance {
+    background: var(--bg);
+  }
+
+  .glance .headline {
+    max-inline-size: 16ch;
+  }
+
+  .page {
+    margin-block: var(--stack) clamp(28px, 3.4vw, 48px);
+    border-radius: clamp(10px, 1.6vw, 20px);
+    box-shadow: 0 0 0 1px var(--line), var(--sheet-high);
+    overflow: clip;
+  }
+
+  .page img {
+    inline-size: 100%;
+    block-size: auto;
+  }
+
+  .points {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5) clamp(24px, 4vw, 64px);
+  }
+
+  .points h3 {
+    font-size: var(--text-lg);
+    line-height: var(--leading-snug);
+  }
+
+  .points p {
+    margin-block-start: var(--space-2);
+  }
+
+  /* ---- the way ---- */
+
+  .steps-head {
+    padding-block-start: clamp(40px, 5vw, 72px);
+  }
+
+  .steps-head .lead {
+    margin-block-start: var(--space-4);
+  }
+
+  .way {
+    display: grid;
+    gap: clamp(80px, 10vw, 152px);
+    padding-block: clamp(56px, 7vw, 104px);
+  }
+
+  .way:last-of-type {
+    padding-block-end: 0;
+  }
+
+  .step {
+    display: grid;
+    grid-template-columns: minmax(0, 4.5fr) minmax(0, 7.5fr);
+    gap: clamp(32px, 6vw, 96px);
+    align-items: start;
+  }
+
+  .words > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .step > .words {
+    position: sticky;
+    inset-block-start: calc(var(--head) + var(--space-6));
+  }
+
+  .number {
+    display: grid;
+    place-items: center;
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--sheet);
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .number + :is(h3) {
+    margin-block-start: var(--space-5);
+  }
+
+  .quiet {
+    color: var(--muted);
+  }
+
+  .with-list {
+    display: grid;
+    gap: clamp(28px, 3vw, 44px);
+  }
+
+  .asks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-5) clamp(24px, 4vw, 56px);
+  }
+
+  dt {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .asks dt {
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+
+  .asks dd {
+    margin-block-start: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  .change {
+    display: grid;
+    grid-template-columns: minmax(0, 4.5fr) minmax(0, 7.5fr);
+    gap: var(--space-6) clamp(32px, 6vw, 96px);
+    padding-block: clamp(32px, 4.4vw, 60px) clamp(36px, 4.8vw, 68px);
+    border-radius: var(--radius-xl);
+    scroll-margin-block-start: calc(var(--head) + var(--space-4));
+  }
+
+  .change-head {
+    padding-inline-start: clamp(22px, 4.4vw, 60px);
+  }
+
+  .change-head p {
+    margin-block-start: var(--space-3);
+  }
+
+  .choices {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: clamp(28px, 4vw, 56px);
+    padding-inline-end: clamp(22px, 4.4vw, 60px);
+  }
+
+  .choice > * + * {
+    margin-block-start: var(--space-3);
+  }
+
+  .choice h4 {
+    font-size: var(--text-lg);
+  }
+
+  .push {
+    display: inline-block;
+    margin-block-end: var(--space-3);
+    padding: 7px 18px;
+    border-radius: 6px;
+    background: var(--panel-raised);
+    box-shadow: 0 0 0 1px var(--line-strong);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  /* ---- the other device ---- */
+
+  .over {
+    --hills: 46%;
+    --x: min(92%, 50% + 530px);
+    --y: 24%;
+
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+    scroll-margin-block-start: var(--head);
+  }
+
+  @media (max-width: 899px) {
+    .over {
+      --x: 95%;
+    }
+  }
+
+  .floor,
+  .edge {
+    position: absolute;
+    inset-inline: 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    overflow: visible;
+    fill: var(--bg);
+  }
+
+  .floor {
+    inset-block-end: -1px;
+    z-index: -1;
+    block-size: clamp(90px, 11vw, 160px);
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 14%));
+  }
+
+  /* the page above, cut like paper: it throws its shadow on the sky and hides where the threads are tied */
+  .edge {
+    inset-block-start: -1px;
+    block-size: clamp(28px, 4vw, 60px);
+    scale: 1 -1;
+    filter: drop-shadow(0 -4px 6px rgb(0 0 0 / 18%));
+    pointer-events: none;
+  }
+
+  .over .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-rows: auto auto;
+    column-gap: clamp(32px, 6vw, 96px);
+  }
+
+  .over .words {
+    grid-row: 1 / 3;
+    align-self: center;
+    max-inline-size: 460px;
+    padding-block: clamp(96px, 11vw, 168px) clamp(130px, 13vw, 190px);
+    color: var(--ink);
+  }
+
+  .over .address {
+    font-size: var(--subhead);
+  }
+
+  .hanging {
+    justify-self: center;
+    inline-size: min(100%, 300px);
+    padding-block-start: clamp(88px, 9vw, 132px);
+  }
+
+  .over .card {
+    position: relative;
+    padding: 10px;
+    border-radius: var(--radius-lg);
+    background: var(--qr-paper);
+    box-shadow: var(--sheet-high);
+  }
+
+  .over .card::before,
+  .over .card::after {
+    content: '';
+    position: absolute;
+    inset-block-end: calc(100% - 9px);
+    inset-inline-start: 26px;
+    z-index: -1;
+    inline-size: 1px;
+    block-size: 400px;
+    background: color-mix(in srgb, var(--ink) 34%, transparent);
+  }
+
+  .over .card::after {
+    inset-inline: auto 26px;
+  }
+
+  .stand {
+    position: relative;
+    grid-area: 2 / 2; /* at the bottom, also for those who see no code above it */
+    align-self: end;
+    margin-block: clamp(36px, 4vw, 60px) clamp(48px, 5vw, 76px);
+  }
+
+  .mound {
+    position: absolute;
+    inset: auto auto calc(-1 * clamp(49px, 5.1vw, 77px)) -14%;
+    z-index: -1;
+    inline-size: 128%;
+    max-inline-size: none;
+    block-size: clamp(76px, 8vw, 118px);
+    fill: var(--bg);
+  }
+
+  .row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: clamp(16px, 2.6vw, 40px);
+  }
+
+  .row :global(.phone) {
+    inline-size: 13%;
+  }
+
+  .row :global(.lgtv) {
+    inline-size: 50%;
+  }
+
+  .row :global(.handheld) {
+    inline-size: 30%;
+  }
+
+  .chosen {
+    padding: var(--space-6);
+    background: var(--panel);
+    color: var(--ink-2);
+  }
+
+  .words > .chosen {
+    margin-block-start: var(--space-6);
+  }
+
+  .chosen h4 {
+    font-size: var(--text-lg);
+  }
+
+  .chosen h4 + p {
+    margin-block-start: var(--space-2);
+  }
+
+  .chosen :global(.steps) {
+    margin-block: var(--space-5);
+  }
+
+  /* a link that stands alone is as high as a finger */
+  a.address,
+  .chosen > p > a,
+  .print dd > a {
+    padding-block: 13px;
+  }
+
+  .chosen :global(.steps > li::before) {
+    background: var(--sunken);
+    box-shadow: none;
+  }
+
+  /* ---- pairing ---- */
+
+  .pairing {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--stack) clamp(24px, 3vw, 40px);
+  }
+
+  .pairing-head {
+    grid-column: 1 / -1;
+  }
+
+  .pairing-head > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .one h4 {
+    margin-block-start: var(--space-5);
+    font-size: var(--text-lg);
+  }
+
+  .one p {
+    margin-block-start: var(--space-1);
+    max-inline-size: 52ch;
+  }
+
+  .one p + p {
+    margin-block-start: var(--space-3);
+  }
+
+  /* ---- help and the file ---- */
+
+  .last > :global(.fold:first-child) {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .asks-help {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-6);
+  }
+
+  .asks-help a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-block-size: var(--control-height);
+  }
+
+  /* links on a line of their own, tall enough for a thumb */
+  .fit a:only-child,
+  .whole a {
+    display: inline-block;
+    padding-block: 12px;
+    margin-block: -8px;
+  }
+
+  .print > div {
+    display: grid;
+    grid-template-columns: minmax(0, 10rem) minmax(0, 1fr);
+    column-gap: var(--space-5);
+    align-items: baseline;
+    padding-block: var(--space-1);
+  }
+
+  .print dd {
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 900px) {
+    .step,
+    .change,
+    .pairing,
+    .points {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .step > .words {
+      position: static;
+      max-inline-size: 60ch;
+    }
+
+    .change-head,
+    .choices {
+      padding-inline: clamp(22px, 4.4vw, 60px);
+    }
+
+  }
+
+  @media (max-width: 620px) {
+    .on-phone .act {
+      justify-items: stretch;
+    }
+
+    .asks,
+    .choices,
+    .over .wrap,
+    .print > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* the code still hangs from the edge above, so it comes first */
+    .hanging {
+      order: -1;
+    }
+
+    .over .words {
+      grid-row: auto;
+      padding-block: 72px 0;
+    }
+
+    .stand {
+      grid-area: auto;
+    }
+
+    /* the moon hangs past the code, beside the number; without the code it has the corner to itself */
+    .over {
+      --y: 476px;
+    }
+
+    :global(html:is([data-visitor='android'], [data-visitor='iphone'])) .over {
+      --x: 87%;
+      --y: 160px;
+    }
+
+    .hanging + .stand,
+    .stand {
+      margin-block-start: 56px;
+    }
+  }
+</style>

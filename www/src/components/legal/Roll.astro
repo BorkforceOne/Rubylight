@@ -1,0 +1,98 @@
+---
+/** Lets the page run by itself like the end of a film. Any key, click or turn of the wheel stops it. Only there with
+ *  scripts, and not for people who asked their device for less movement. */
+import Icon from '@/components/Icon.astro'
+
+interface Props {
+  start: string
+  stop: string
+}
+const { start, stop } = Astro.props
+---
+
+<div class="roll">
+  <button class="button" type="button" id="roll" hidden data-stop={stop}><Icon name="play" /><Icon name="pause" /><span>{start}</span></button>
+</div>
+
+<style is:global>
+  .roll {
+    min-block-size: var(--control-height);
+    margin-block-start: var(--space-5);
+  }
+
+  #roll > .icon:nth-child(2),
+  #roll.rolling > .icon:nth-child(1) {
+    display: none;
+  }
+
+  #roll.rolling > .icon:nth-child(2) {
+    display: block;
+  }
+
+  #roll.rolling {
+    position: fixed;
+    /* at the right edge, where the fewest names pass */
+    inset: auto max(var(--gutter), calc(50% - var(--wide) / 2)) calc(var(--space-5) + env(safe-area-inset-bottom)) auto;
+    z-index: var(--z-skip);
+    background: var(--ink);
+    color: var(--bg);
+  }
+</style>
+
+<script>
+  /** How far the names move in a second. */
+  const pace = 74
+
+  /** What people do when they want to have the page back. */
+  const kinds = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+
+  const button = document.querySelector<HTMLButtonElement>('#roll')
+  const words = button?.querySelector('span')
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+
+  if (button && words) {
+    const start = words.textContent ?? ''
+    let frame = 0
+    let last = 0
+    let place = 0
+
+    const halt = () => {
+      cancelAnimationFrame(frame)
+      frame = 0
+      button.classList.remove('rolling')
+      words.textContent = start
+      for (const kind of kinds) removeEventListener(kind, interrupt)
+    }
+
+    /** The button's own click does its work itself, further down. */
+    const interrupt = (event: Event) => {
+      const pressed = event instanceof KeyboardEvent ? [' ', 'Enter'].includes(event.key) : true
+      if (!(pressed && event.target instanceof Node && button.contains(event.target))) halt()
+    }
+
+    const move = (now: number) => {
+      place += (pace * Math.min(now - last, 100)) / 1000
+      last = now
+      scrollTo({ top: place, behavior: 'instant' })
+      if (place >= document.documentElement.scrollHeight - innerHeight) halt()
+      else frame = requestAnimationFrame(move)
+    }
+
+    button.addEventListener('click', () => {
+      if (frame) return halt()
+      place = scrollY
+      last = performance.now()
+      button.classList.add('rolling')
+      words.textContent = button.dataset['stop'] ?? start
+      frame = requestAnimationFrame(move)
+      for (const kind of kinds) addEventListener(kind, interrupt, { passive: true })
+    })
+
+    const show = () => {
+      button.hidden = calm.matches
+      if (calm.matches && frame) halt()
+    }
+    calm.addEventListener('change', show)
+    show()
+  }
+</script>

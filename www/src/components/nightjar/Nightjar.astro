@@ -1,0 +1,39 @@
+---
+/** The whole page /nightjar/ in one language: one scene after the other, each with one idea. */
+import Data from '@/components/Data.astro'
+import Wall from '@/components/features/Wall.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+import Center from './Center.astro'
+import Friend from './Friend.astro'
+import Get from './Get.astro'
+import Hero from './Hero.astro'
+import Home from './Home.astro'
+import Move from './Move.astro'
+import Screen from './Screen.astro'
+import Studio from './studio/Studio.astro'
+import { little, words } from './text.ts'
+import Thanks from './Thanks.astro'
+import Works from './Works.astro'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang]
+---
+
+<Page lang={lang} route="nightjar" title={t.title} description={t.description}>
+  <Data slot="head" lang={lang} about={['nightjar']} />
+  <Hero lang={lang} />
+  <Home lang={lang} />
+  <Center lang={lang} />
+  <Screen lang={lang} />
+  <Studio lang={lang} />
+  <Move lang={lang} />
+  <Friend lang={lang} />
+  <Wall lang={lang} id="little" title={t.wall.title} lead={t.wall.lead} list={little} />
+  <Works lang={lang} />
+  <Get lang={lang} />
+  <Thanks lang={lang} />
+</Page>

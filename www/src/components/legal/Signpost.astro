@@ -1,0 +1,306 @@
+---
+/** A paper signpost before the moon. Its boards are the links: English ones point left, German ones right. A paper bird
+ *  that lost its way sits on top. With scripts it comes flying in first, and its trail stays in the sky.
+ *  The drawing has the same size at every width; everything in it is placed around the top of the post. */
+import Bird from '@/components/Bird.astro'
+import { crescent, fold } from '@/components/moon.ts'
+
+type Board = readonly [name: string, address: string]
+interface Props {
+  left: readonly Board[]
+  right: readonly Board[]
+}
+const { left, right } = Astro.props
+
+const top = { x: 800, y: 380 }
+
+/** The flight as a chain of curves: each has two points that pull and one where it ends. */
+const flight = [
+  [-20, 548],
+  [110, 470], [210, 486], [320, 482],
+  [400, 480], [446, 438], [446, 388],
+  [446, 344], [410, 314], [369, 314],
+  [328, 314], [294, 344], [294, 386],
+  [294, 446], [352, 474], [404, 462],
+  [456, 450], [500, 392], [562, 387],
+  [600, 384], [640, 398], [666, 392],
+  [690, 386], [700, 369], [700, 352],
+  [700, 334], [686, 322], [668, 322],
+  [650, 322], [637, 334], [637, 352],
+  [637, 384], [680, 394], [716, 388],
+  [742, 384], [768, 380], [top.x, top.y],
+] as const
+
+/** The same curves as a path, seen from another place. */
+const path = (x: number, y: number) => flight.map(([a, b], i) => `${i === 0 ? 'M' : i % 3 === 1 ? 'C' : ' '}${a - x} ${b - y}`).join('')
+const timing = { dur: '3.4s', begin: 'indefinite', fill: 'freeze', calcMode: 'spline', keyTimes: '0;1', keySplines: '0.35 0 0.35 1' } as const
+---
+
+<div class="signpost">
+  <svg class="scene" viewBox="0 0 1600 1000" width="1600" height="1000" aria-hidden="true">
+    <defs>
+      <linearGradient id="thread" gradientUnits="userSpaceOnUse" x1="0" y1="60" x2="0" y2="232"><stop class="from"></stop><stop class="to" offset="1"></stop></linearGradient>
+      <mask id="flown" maskUnits="userSpaceOnUse" x="-40" y="200" width="900" height="400">
+        <path class="flight" d={path(0, 0)} pathLength="1" fill="none" stroke="#fff" stroke-width="14" stroke-dasharray="1 1"></path>
+      </mask>
+    </defs>
+    <rect class="thread" x={top.x - 0.5} y="60" width="1" height="172" fill="url(#thread)"></rect>
+    <g class="moon" transform={`translate(${top.x} 324) scale(88)`}><path class="moon-face" d={crescent}></path><path class="moon-fold" d={fold}></path></g>
+    <path class="trail" d={path(0, 0)} mask="url(#flown)"></path>
+    <path class="post" d="M788 394 800 380V1000H788Z"></path>
+    <path class="post shade" d="M800 380 812 394V1000H800Z"></path>
+    <g transform={`translate(${top.x} ${top.y})`}>
+      <g class="lost-bird">
+        <animateMotion path={path(top.x, top.y)} rotate="auto" keyPoints="0;1" {...timing}></animateMotion>
+        <g transform="translate(-61 -76)"><Bird size={106} /></g>
+      </g>
+    </g>
+  </svg>
+  <nav class="boards left" aria-label="English">
+    {left.map(([name, address]) => <a href={address}>{name}</a>)}
+  </nav>
+  <nav class="boards right" lang="de" aria-label="Deutsch">
+    {right.map(([name, address]) => <a href={address}>{name}</a>)}
+  </nav>
+</div>
+
+<style>
+  .signpost {
+    --board: #fffaf0;
+    --board-ink: #1c1826;
+    --post: #cdb491;
+    --post-shade: #ab9272;
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+
+  :global([data-theme='dark']) .signpost {
+    --board: #efe4cd;
+    --post: #8d7a72;
+    --post-shade: #6a5a5c;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global([data-theme='system']) .signpost {
+      --board: #efe4cd;
+      --post: #8d7a72;
+      --post-shade: #6a5a5c;
+    }
+  }
+
+  /* The top of the post lies in the middle of the upper edge. */
+  .scene {
+    position: absolute;
+    inset: -380px auto auto 50%;
+    max-inline-size: none;
+    translate: -50% 0;
+    pointer-events: none;
+  }
+
+  .from {
+    stop-color: var(--orb);
+    stop-opacity: 0;
+  }
+
+  .to {
+    stop-color: var(--orb);
+    stop-opacity: 0.45;
+  }
+
+  .moon-face {
+    fill: var(--orb);
+  }
+
+  .moon-fold {
+    fill: var(--orb-fold);
+  }
+
+  .trail {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 13;
+    opacity: 0.55;
+  }
+
+  .post {
+    fill: var(--post);
+  }
+
+  .shade {
+    fill: var(--post-shade);
+  }
+
+  .lost-bird {
+    filter: drop-shadow(0 6px 6px rgb(0 0 0 / 35%));
+  }
+
+  .boards {
+    display: grid;
+    gap: 14px;
+    padding-block-start: 40px;
+  }
+
+  .left {
+    justify-items: end;
+    margin-inline-end: -14px;
+  }
+
+  .right {
+    justify-items: start;
+    margin-block-start: 34px;
+    margin-inline-start: -14px;
+  }
+
+  .boards a {
+    --tip: 20px;
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    min-block-size: 54px;
+    padding: 6px 30px 6px 40px;
+    color: var(--board-ink);
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    line-height: 1.2;
+    text-decoration: none;
+    filter: drop-shadow(0 5px 6px rgb(10 6 24 / 30%));
+    transition: translate var(--duration-base) var(--ease-standard);
+  }
+
+  .right a {
+    padding: 6px 40px 6px 30px;
+  }
+
+  /* The paper itself. It is cut out of the background, so that the focus ring around the link stays whole. */
+  .boards a::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--board) url('../../assets/paper.webp') 0 0 / 220px;
+    background-blend-mode: soft-light;
+    clip-path: polygon(0 48%, var(--tip) 1px, 100% 0, calc(100% - 3px) 100%, calc(var(--tip) + 2px) calc(100% - 1px));
+  }
+
+  .right a::before {
+    clip-path: polygon(3px 0, calc(100% - var(--tip)) 2px, 100% 52%, calc(100% - var(--tip) - 1px) 100%, 0 calc(100% - 2px));
+  }
+
+  /* The nail */
+  .boards a::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 3px) 11px auto auto;
+    inline-size: 6px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--post-shade);
+  }
+
+  .right a::after {
+    inset-inline: 11px auto;
+  }
+
+  .left a:nth-child(1) {
+    rotate: 1.6deg;
+  }
+
+  .left a:nth-child(2) {
+    rotate: -2.2deg;
+  }
+
+  .left a:nth-child(3) {
+    rotate: 0.8deg;
+  }
+
+  .left a:nth-child(4) {
+    rotate: -1.2deg;
+  }
+
+  .right a:nth-child(1) {
+    rotate: -1.4deg;
+  }
+
+  .right a:nth-child(2) {
+    rotate: 1.8deg;
+  }
+
+  .right a:nth-child(3) {
+    rotate: -0.6deg;
+  }
+
+  .right a:nth-child(4) {
+    rotate: 2.4deg;
+  }
+
+  @media (hover: hover) {
+    .left a:hover {
+      translate: -8px 0;
+    }
+
+    .right a:hover {
+      translate: 8px 0;
+    }
+  }
+
+  /* On a narrow screen the words stand above the moon, so its thread stays short. */
+  @media (max-width: 899px) {
+    .thread {
+      display: none;
+    }
+
+    .boards a {
+      padding: 6px 26px 6px 28px;
+      font-size: var(--text);
+    }
+
+    .right a {
+      padding: 6px 28px 6px 26px;
+    }
+
+    .left {
+      margin-inline-start: -14px;
+    }
+
+    .right {
+      margin-inline-end: -14px;
+    }
+  }
+
+  /* Until the bird sets off it isn't there. Should the script never come, it shows up on its post by itself. */
+  @media (prefers-reduced-motion: no-preference) {
+    :global(.js) .signpost:not(.flown) :is(.trail, .lost-bird) {
+      animation: arrive 1ms 3s both;
+    }
+  }
+
+  /* The mask over the trail, as fast as the bird. Not with <animate>: Firefox counts that as an inline style, and the security policy forbids those. */
+  .flown .flight {
+    animation: fly 3.4s cubic-bezier(0.35, 0, 0.35, 1) both;
+  }
+
+  @keyframes fly {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+
+  @keyframes arrive {
+    from {
+      visibility: hidden;
+    }
+  }
+</style>
+
+<script>
+  const signpost = document.querySelector('.signpost')
+  if (signpost && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    for (const part of signpost.querySelectorAll<SVGAnimationElement>('animateMotion')) part.beginElement()
+    signpost.classList.add('flown')
+  }
+</script>

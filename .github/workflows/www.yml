@@ -1,0 +1,140 @@
+name: Website
+
+# Checks rubylight.de (www/) on every push that touches it or the documents it shows and links into: types, tests, dead
+# links, missing pictures and how heavy each page is. On main it also publishes the small pages that lead from
+# the old address, ramazankara.github.io/Rubylight/, to the new site, while that is open. The site itself never
+# goes online from here: started by hand, this builds its container and tries it out, and stores it in GitHub's
+# registry only when "publish" is ticked. www/README.md says how it gets from there to the server.
+on:
+  push:
+    branches: [main, 'wip/**']
+    # The site, and what it takes from the rest of the repository. tools/dev.py has the same list.
+    paths: &paths
+      - 'www/**'
+      - '**/*.md'
+      - 'docs/**'
+      - 'client/docs/**'
+      - 'client/site/assets/**'
+      - 'rust/web/src/styles/tokens.css'
+      - 'rust/web/src/assets/fonts/**'
+      - '.github/workflows/www.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Store the container image in GitHub''s registry'
+        type: boolean
+        default: false
+
+concurrency:
+  group: www-${{ github.ref }}-${{ inputs.publish && 'publish' || 'check' }}
+  # On main a run may be publishing.
+  cancel-in-progress: ${{ !inputs.publish && github.ref != 'refs/heads/main' }}
+
+permissions: {}
+
+env:
+  ASTRO_TELEMETRY_DISABLED: '1'
+
+defaults:
+  run:
+    shell: bash # -e -o pipefail
+    working-directory: www
+
+jobs:
+  site:
+    name: Pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      open: ${{ steps.open.outputs.open }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The version of www/Dockerfile. No cache: the repository's caches are at GitHub's size limit.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Look for dead links, missing pictures and heavy pages
+        run: npm run verify
+      - name: Lead the old addresses to the new site
+        run: npm run moved
+      # Until the site is open, the old address keeps the pages it has.
+      - name: See whether rubylight.de is open
+        id: open
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if [ "$(curl -s --max-time 20 --retry 2 https://rubylight.de/health || true)" = ok ]; then
+            echo 'open=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::https://rubylight.de does not answer, so the old addresses stay as they are. Start this workflow again once it does.'
+          fi
+      - if: steps.open.outputs.open
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: www/moved/rubylight
+  moved:
+    name: Old addresses
+    needs: site
+    if: needs.site.outputs.open
+    runs-on: ubuntu-24.04
+    # Above deploy-pages' own 10-minute wait, so a slow Pages backend isn't cancelled early.
+    timeout-minutes: 12
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+  image:
+    name: Container
+    if: github.event_name == 'workflow_dispatch'
+    needs: site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # The legal notice's details. They are on the finished page, but not in the repository.
+      SITE_OWNER_NAME: ${{ secrets.SITE_OWNER_NAME }}
+      SITE_OWNER_STREET: ${{ secrets.SITE_OWNER_STREET }}
+      SITE_OWNER_CITY: ${{ secrets.SITE_OWNER_CITY }}
+      SITE_OWNER_COUNTRY: ${{ secrets.SITE_OWNER_COUNTRY }}
+      SITE_OWNER_MAIL: ${{ secrets.SITE_OWNER_MAIL }}
+      SITE_OWNER_PHONE: ${{ secrets.SITE_OWNER_PHONE }}
+      SITE_OWNER_CONTACT: ${{ secrets.SITE_OWNER_CONTACT }}
+      SITE_OWNER_TAX: ${{ secrets.SITE_OWNER_TAX }}
+      # Without them an image can be tried out, but not published.
+      SITE_RELEASE: ${{ inputs.publish && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.1'
+      - name: Name the image
+        run: echo "SITE_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rubylight-www:$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - run: deploy/build.sh "$SITE_IMAGE"
+      - name: Try it out
+        run: node --test tests/server-image.ts
+      - name: Publish it
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker push "$SITE_IMAGE"
+          echo "Published \`$SITE_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"

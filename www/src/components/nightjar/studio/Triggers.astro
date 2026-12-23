@@ -1,0 +1,90 @@
+---
+/** Both triggers as slits with the same two marks as on the dials: a ring for the finger, ruby for what the game gets. */
+interface Props {
+  names: readonly [string, string]
+  dead: number
+  /** Where they stand in the example, 0 to 1. */
+  travel: readonly [number, number]
+  sent: readonly [number, number]
+  percent: (value: number) => string
+}
+const { names, dead, travel, sent, percent } = Astro.props
+const long = 260
+---
+
+<ul class="triggers" role="list">
+  {
+    names.map((name, i) => (
+      <li>
+        <span class="name" data-trigger-name={i}>{name}</span>
+        <svg viewBox="-10 -14 280 28" aria-hidden="true" data-slit={i}>
+          <rect class="slit" x="0" y="-5" width={long} height="10" rx="5" />
+          <rect class="dead" x="0" y="-5" width={(dead / 100) * long} height="10" rx={Math.min(5, (dead / 200) * long)} data-dead />
+          <rect class="got" x="0" y="-5" width={(sent[i] ?? 0) * long} height="10" rx="5" data-got />
+          <path class="most" d="M0-9V9" data-most />
+          <circle class="finger" r="8" cx={(travel[i] ?? 0) * long} data-finger />
+        </svg>
+        <span class="number" data-trigger={i}>{percent(sent[i] ?? 0)}</span>
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  .triggers {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: 2.6em minmax(0, 1fr) 3.2em;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .name {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .number {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
+  svg {
+    inline-size: 100%;
+    block-size: auto;
+    overflow: visible;
+  }
+
+  .slit {
+    fill: var(--control);
+  }
+
+  .dead {
+    fill: var(--line-strong);
+  }
+
+  .got {
+    fill: var(--ruby);
+  }
+
+  .most {
+    stroke: var(--line-strong);
+    stroke-width: 2;
+    opacity: 0;
+  }
+
+  .most.seen {
+    opacity: 1;
+  }
+
+  .finger {
+    fill: var(--bg);
+    stroke: var(--ink);
+    stroke-width: 2.5;
+  }
+</style>

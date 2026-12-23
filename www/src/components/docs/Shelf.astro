@@ -1,0 +1,212 @@
+---
+/** The list beside a page: search, the two apps, and everything of the app that is open. */
+import SearchButton from './SearchButton.astro'
+import Bird from '@/components/Bird.astro'
+import Gem from '@/components/Gem.astro'
+import Icon from '@/components/Icon.astro'
+import { type Product, products } from '@/docs/places.ts'
+
+interface Group {
+  title: string
+  /** Closed until somebody opens it, unless it holds this page. */
+  folded?: boolean
+  links: readonly { text: string; href: string; about?: string | undefined }[]
+}
+
+interface Props {
+  /** What the list holds, for people who can't see it. */
+  name: string
+  product: Product
+  /** Where the switch between the apps leads. */
+  homes: Record<Product, string>
+  groups: readonly Group[]
+  /** The address of this page. */
+  here: string
+}
+
+const { name, product, homes, groups, here } = Astro.props
+const holds = ({ links }: Group) => links.some(({ href }) => href === here)
+---
+
+<SearchButton look="field" />
+
+<nav class="apps" aria-label="App">
+  {
+    (Object.keys(products) as Product[]).map((app) => (
+      <a href={homes[app]} aria-current={app === product ? 'true' : undefined}>
+        {app === 'rubylight' ? <Gem size={18} /> : <Bird size={20} />}
+        {products[app].name}
+      </a>
+    ))
+  }
+</nav>
+
+<nav class="guides" aria-label={name}>
+  {
+    groups.map((group) => {
+      const list = (
+        <ul role="list">
+          {group.links.map(({ text, href, about }) => (
+            <li>
+              <a href={href} aria-current={href === here ? 'page' : undefined}>
+                {text}
+                {about && <small>{about}</small>}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )
+      return group.folded ? (
+        <details open={holds(group)}>
+          <summary>
+            {group.title}
+            <Icon name="chevron" size={16} />
+          </summary>
+          {list}
+        </details>
+      ) : (
+        <section>
+          <h2>{group.title}</h2>
+          {list}
+        </section>
+      )
+    })
+  }
+</nav>
+
+<style>
+  /* Only the list scrolls: the search and the two apps stay where they are. */
+  .guides {
+    flex: 1;
+    min-block-size: 0;
+    padding-block: var(--space-4) var(--space-6);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    mask-image: linear-gradient(transparent, var(--mask-solid) 20px calc(100% - 48px), transparent);
+    /* each fade and an entry's height, so that the keyboard never stands in one */
+    scroll-padding-block: 56px 84px;
+  }
+
+  .guides:is(:hover, :focus-within) {
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  :global(.side:is(.open, :popover-open)) .guides {
+    flex: none;
+    overflow: visible;
+    mask-image: none;
+  }
+
+  .apps {
+    flex: none;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    margin-block: var(--space-3) 0;
+    padding: 3px;
+    border-radius: var(--radius);
+    background: var(--control);
+  }
+
+  .apps a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1-5);
+    min-block-size: 38px;
+    border-radius: 9px;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+  }
+
+  .apps a[aria-current] {
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  h2,
+  summary {
+    padding: 0 var(--space-3);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    line-height: 32px;
+    letter-spacing: 0;
+  }
+
+  section,
+  details {
+    margin-block-end: var(--space-4);
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: 36px;
+    border-radius: var(--radius-sm);
+    list-style: none;
+    cursor: pointer;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary :global(.icon) {
+    color: var(--muted);
+    transition: rotate var(--duration-base) var(--ease-standard);
+  }
+
+  details[open] > summary :global(.icon) {
+    rotate: 180deg;
+  }
+
+  details {
+    margin-block-end: 0;
+  }
+
+  .guides li a {
+    display: flex;
+    align-items: center;
+    min-block-size: 34px;
+    padding: var(--space-1-5) var(--space-3);
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    text-decoration: none;
+  }
+
+  .guides small {
+    margin-inline-start: auto;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-regular);
+  }
+
+  .guides li a[aria-current] {
+    background: var(--control);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  @media (max-width: 959px), (pointer: coarse) {
+    .guides li a,
+    .apps a,
+    summary {
+      min-block-size: var(--control-height);
+    }
+  }
+
+  @media (hover: hover) {
+    .guides li a:hover,
+    summary:hover {
+      background: var(--control);
+      color: var(--ink);
+    }
+  }
+</style>

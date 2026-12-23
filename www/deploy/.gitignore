@@ -1,0 +1,3 @@
+# These hold an address and a home network's names. Only the .example files belong into the repository.
+/.env
+/owner.env

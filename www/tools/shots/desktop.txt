@@ -1,0 +1,12 @@
+# Nightjar for computers, drawn by its test scene_screenshots: name, window and scale, look, then what happens in it.
+# The windows end between two rows, so no picture cuts through words.
+desktop-home-en-night 1280x800@2 night plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home
+desktop-home-en-day 1280x800@2 day plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home
+desktop-home-de-night 1280x800@2 night plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go home
+desktop-home-de-day 1280x800@2 day plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go home
+desktop-controllers-en-night 1088x680@2.25 night plain calm pad pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go settings; press Controller
+desktop-controllers-en-day 1088x680@2.25 day plain calm pad pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go settings; press Controller
+desktop-controllers-de-night 1088x680@2.25 night plain calm pad lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go settings; press Controller
+desktop-controllers-de-day 1088x680@2.25 day plain calm pad lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go settings; press Controller
+# The idle screens of the paper house: no words, so one picture does for every language.
+idle-laptop 1280x800@2 night plain calm wordless pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home

@@ -1,0 +1,46 @@
+---
+/** The sky over the paper house, wherever the picture itself isn't: three sheets of torn paper, one behind the other. Their
+ *  parent is the fourth and lowest one: it has the colour --sky-low and is a container (inline-size). It says how high above
+ *  its lower edge the tear of each sheet begins: --edge-1 to --edge-3, the top sheet first. Decorative. */
+import Torn from './Torn.astro'
+
+interface Props {
+  /** Which tears: every number has its own. */
+  seed: number
+}
+const { seed } = Astro.props
+---
+
+{[3, 2, 1].map((n) => <span class={`strip n${n}`}><Torn seed={seed + n * 1.9} /></span>)}
+
+<style>
+  .strip {
+    --tear: clamp(30px, 5.5cqi, 84px);
+
+    position: absolute;
+    inset: 0 0 calc(var(--edge) + var(--tear) * 0.22); /* above its highest point a tear has this much of the sheet */
+    background: var(--paper);
+  }
+
+  .n1 {
+    --paper: var(--sky-top);
+    --edge: var(--edge-1);
+  }
+
+  .n2 {
+    --paper: var(--sky-high);
+    --edge: var(--edge-2);
+  }
+
+  .n3 {
+    --paper: var(--sky-mid);
+    --edge: var(--edge-3);
+  }
+
+  /* Contrast themes give all sheets the same colour and printers leave it out: a tear alone is only in the way. */
+  @media print, (forced-colors: active) {
+    .strip {
+      display: none;
+    }
+  }
+</style>

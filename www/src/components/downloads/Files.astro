@@ -1,0 +1,118 @@
+---
+/** Further files of an app: what each one is for, and a link per processor. A file no release has is left out. */
+import Button from '@/components/Button.astro'
+import Command from '@/components/Command.astro'
+import { type FileKey, forApple, megabytes, pick, releases, version } from '@/data/releases.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { downloadText } from './download-text.ts'
+
+interface Props {
+  lang: Lang
+  rows: {
+    title: string
+    text: string
+    files: { key: FileKey; label: string }[]
+    /** A command for the first of the files; {name} is its name. */
+    line?: string
+  }[]
+}
+const { lang, rows } = Astro.props
+const t = downloadText[lang].labels
+const shown = rows
+  .map((row) => ({ ...row, files: row.files.flatMap(({ key, label }) => (pick(releases, key) ? [{ key, label, found: pick(releases, key)! }] : [])) }))
+  .filter((row) => row.files.length > 0)
+---
+
+<ul class="files" role="list">
+  {shown.map(({ title, text, files, line }) => {
+    const first = files[0]!
+    return (
+      <li>
+        <div class="about">
+          <h4>{title}</h4>
+          <p set:html={text} />
+        </div>
+        <div class="links">
+          {files.map(({ key, label, found }) => (
+            <span data-file={key} data-tag={found.release.tag}>
+              <Button href={found.url} icon="down" lang={lang} data-part="link">{label}{' '}<span class="size" data-part="size">{megabytes(found.file.size)} MB</span></Button>
+              <small data-part="older" hidden={found.latest}>{version(found.release)}, {forApple(key) ? t.follows : t.last}</small>
+            </span>
+          ))}
+        </div>
+        {line && <div class="line" data-file={first.key} data-tag={first.found.release.tag}><div data-line={line}><Command lang={lang} text={line.replace('{name}', first.found.file.name)} /></div></div>}
+      </li>
+    )
+  })}
+</ul>
+
+<style>
+  .files {
+    display: grid;
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3) var(--space-6);
+    padding-block: var(--space-5);
+  }
+
+  li + li {
+    border-block-start: 1px solid var(--line);
+  }
+
+  h4 {
+    font-size: var(--text-md);
+  }
+
+  .about p {
+    margin-block-start: 2px;
+    font-size: var(--text-sm);
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: var(--space-2);
+  }
+
+  .links > span {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .size {
+    color: var(--muted);
+    font-weight: var(--weight-regular);
+    font-variant-numeric: tabular-nums;
+  }
+
+  small {
+    font-size: var(--text-xs);
+  }
+
+  .line {
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+  }
+
+  @media (max-width: 760px) {
+    li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  /* two processors side by side, even on a small phone */
+  @media (max-width: 400px) {
+    .links :global(.button) {
+      padding-inline: var(--space-3);
+    }
+
+    .links :global(.button svg) {
+      display: none;
+    }
+  }
+</style>

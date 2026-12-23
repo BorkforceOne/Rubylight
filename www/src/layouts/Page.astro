@@ -1,0 +1,104 @@
+---
+/** The frame of every page: head, bar, content, foot. */
+import '@/styles/base.css'
+import font from '@repo/rust/web/src/assets/fonts/Figtree.woff2?url'
+import Footer from '@/components/Footer.astro'
+import Header from '@/components/Header.astro'
+import { type Lang, type Route, routes } from '@/i18n/routes.ts'
+import { shared } from '@/i18n/shared.ts'
+
+interface Props {
+  lang: Lang
+  route: Route
+  title: string
+  description: string
+  /** 'night' starts dark until the visitor chooses; 'system' follows the device. */
+  start?: 'night' | 'system'
+  /** The page ends in daylight, by night as well. */
+  morning?: boolean
+  /** The page's own address, when it isn't simply its route's. */
+  path?: string
+  /** The same page in the other language, when it isn't simply its route's; null when there is none. */
+  other?: string | null
+  hidden?: boolean
+  /** The picture that a link to the page shows, when it isn't the house by night (scene/stills.mjs). */
+  card?: { src: string; alt: string }
+  /** What "Skip to content" leads to. Beside a guide the long list of all the others comes before the text. */
+  skip?: string
+}
+
+const { lang, route, title, description, start = 'system', morning = false, path = routes[route][lang], other, hidden = false, skip = 'main', card } = Astro.props
+const t = shared[lang]
+const site = Astro.site ?? new URL('https://rubylight.de')
+const both = routes[route].en !== routes[route].de
+const otherLang: Lang = lang === 'en' ? 'de' : 'en'
+const otherPath = other === null ? undefined : (other ?? (both ? routes[route][otherLang] : undefined))
+const image = card ?? { src: `/og/${lang}.jpg`, alt: lang === 'de' ? 'Ein Papierhaus bei Nacht. In einem Zimmer leuchtet ein Spiel auf dem Fernseher.' : 'A paper house at night. In one room a game lights up the television.' }
+const full = title.includes('Rubylight') ? title : `${title} · Rubylight`
+// before anything is drawn: the chosen light
+const early = "(()=>{const r=document.documentElement;r.classList.add('js');let t;try{t=localStorage.getItem('theme')}catch{}if(t==='light'||t==='dark')r.dataset.theme=t})()"
+// a script that got lost on the way is fetched once more. Safari remembers that it failed, so there the page itself is
+// loaded again, once, as soon as the script can be had
+const again = "addEventListener('error',({target:s})=>{if(s.type==='module'&&s.src)setTimeout(()=>import(s.src).catch(()=>fetch(s.src,{cache:'reload'})).then(a=>{if(a.ok&&performance.getEntriesByType('navigation')[0].type!=='reload')location.reload()}).catch(()=>{}),2000)},true)"
+---
+
+<!doctype html>
+<html lang={lang} data-theme={start === 'night' ? 'dark' : 'system'}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{full}</title>
+    <meta name="description" content={description} />
+    {hidden && <meta name="robots" content="noindex" />}
+    <link rel="canonical" href={new URL(path, site)} />
+    {
+      otherPath && (
+        <>
+          <link rel="alternate" hreflang={lang} href={new URL(path, site)} />
+          <link rel="alternate" hreflang={otherLang} href={new URL(otherPath, site)} />
+          <link rel="alternate" hreflang="x-default" href={new URL(lang === 'en' ? path : otherPath, site)} />
+        </>
+      )
+    }
+    <meta name="theme-color" content={start === 'night' ? '#0b0a0e' : '#f5f4f7'} />
+    <script is:inline set:html={`${early};${again}`} />
+    <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Rubylight" />
+    <meta property="og:title" content={full} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={new URL(path, site)} />
+    <meta property="og:locale" content={lang === 'de' ? 'de_DE' : 'en_US'} />
+    <meta property="og:image" content={new URL(image.src, site)} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={image.alt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip" href={`#${skip}`}>{t.skip}</a>
+    <slot name="stage" />
+    <Header lang={lang} route={route} other={otherPath} />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer lang={lang} class={morning ? 'in-the-light' : undefined} />
+  </body>
+</html>
+
+<style is:global>
+  @view-transition {
+    navigation: auto;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    @view-transition {
+      navigation: none;
+    }
+  }
+</style>

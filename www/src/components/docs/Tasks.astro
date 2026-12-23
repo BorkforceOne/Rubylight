@@ -1,0 +1,295 @@
+---
+/** Every guide of one app by what somebody wants to do. The lists come from the app's documentation index. */
+import Bird from '@/components/Bird.astro'
+import Gem from '@/components/Gem.astro'
+import { library, overview } from '@/docs/index.ts'
+import { shelves } from '@/docs/library.ts'
+import { type Product, products, sections } from '@/docs/places.ts'
+
+interface Props {
+  product: Product
+  /** Topics the page shows in another place. */
+  without?: readonly string[]
+}
+const { product, without = [] } = Astro.props
+const { topics } = await overview(product)
+const shelf = shelves(library(), product)
+const inner = (id: string) => sections.some((section) => section.id === id && 'inner' in section)
+
+/** A topic without a list in the index still shows its guides. */
+const all = topics
+  .filter(({ id }) => !without.includes(id))
+  .map((topic) => (topic.tasks.length > 0 ? topic : { ...topic, tasks: (shelf.find(({ id }) => id === topic.id)?.guides ?? []).map(({ label, address }) => ({ text: label, href: address, more: [], about: undefined })) }))
+  .filter(({ tasks }) => tasks.length > 0)
+const players = all.filter(({ id }) => !inner(id))
+const others = all.filter(({ id }) => inner(id))
+const out = (href: string) => (href.startsWith('http') ? 'noopener' : undefined)
+---
+
+<section class="tasks wrap" aria-labelledby="tasks">
+  <header>
+    <h2 class="headline" id="tasks">All guides</h2>
+    <nav aria-label="App">
+      {
+        (Object.keys(products) as Product[]).map((name) => (
+          <a href={`${products[name].home}#tasks`} aria-current={name === product ? 'true' : undefined}>
+            {name === 'rubylight' ? <Gem size={22} /> : <Bird size={24} />}
+            <span>
+              <strong>{products[name].name}</strong> <small>{name === 'rubylight' ? 'on your PC' : 'on your device'}</small>
+            </span>
+          </a>
+        ))
+      }
+    </nav>
+  </header>
+
+  {
+    players.map((topic) => (
+      <section class="topic" id={topic.id}>
+        <h3>
+          {topic.anchors.map((id) => (
+            <span id={id} />
+          ))}
+          {topic.title}
+        </h3>
+        <ul role="list">
+          {topic.tasks.map((task) => (
+            <li>
+              <a class="task" href={task.href} rel={out(task.href)}>
+                {task.text}
+              </a>
+              {task.about && <p>{task.about}</p>}
+              {task.more.length > 0 && (
+                <p>
+                  {task.more.map(({ href, text }, i) => (
+                    <>
+                      {i > 0 && ' · '}
+                      <a href={href} rel={out(href)} set:text={text} />
+                    </>
+                  ))}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))
+  }
+
+  <div class="others">
+    {
+      others.map((topic) => (
+        <section id={topic.id}>
+          <h3>
+            {topic.anchors.map((id) => (
+              <span id={id} />
+            ))}
+            {topic.title}
+          </h3>
+          <ul role="list">
+            {topic.tasks.map((task) => (
+              <li>
+                <a href={task.href} rel={out(task.href)} title={task.about}>
+                  {task.text}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .tasks {
+    padding-block: var(--section) clamp(64px, 8vw, 112px);
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--space-5) var(--space-7);
+    margin-block-end: var(--stack);
+  }
+
+  nav {
+    display: flex;
+    gap: 3px;
+    padding: 4px;
+    border-radius: 16px;
+    background: var(--control);
+  }
+
+  nav a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 52px;
+    padding-inline: var(--space-4) var(--space-5);
+    border-radius: var(--radius);
+    font-size: var(--text-md);
+    line-height: 1.2;
+    text-decoration: none;
+  }
+
+  nav a[aria-current] {
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  nav a[aria-current] :is(strong, small) {
+    color: inherit;
+  }
+
+  nav small {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .topic {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
+    gap: var(--space-4) var(--space-6);
+    padding-block: clamp(28px, 3.4vw, 44px);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .topic h3 {
+    position: sticky;
+    inset-block-start: calc(var(--head) + var(--space-4));
+    align-self: start;
+    font-size: var(--subhead);
+  }
+
+  .topic ul {
+    columns: 2 300px;
+    column-gap: var(--space-7);
+    margin-block-start: -6px;
+  }
+
+  /* a title stands close to its own links and well away from those above it */
+  .topic li {
+    padding-block-end: var(--space-4);
+    break-inside: avoid;
+  }
+
+  .topic p {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: 1.45;
+  }
+
+  .topic p a {
+    display: inline-block;
+    padding-block: 2px 4px;
+    color: inherit;
+  }
+
+  .task {
+    display: inline-block;
+    padding-block: 6px 2px;
+    font-size: var(--text-md);
+    font-weight: var(--weight-medium);
+    line-height: 1.4;
+    text-decoration-color: transparent;
+  }
+
+  .others {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    gap: var(--space-6);
+    padding-block-start: clamp(28px, 3.4vw, 44px);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .others section:first-child {
+    grid-column: span 2;
+  }
+
+  .others section:first-child ul {
+    columns: 2;
+  }
+
+  .others h3 {
+    margin-block-end: var(--space-2);
+    font-size: var(--text-md);
+  }
+
+  .others a {
+    display: flex;
+    align-items: center;
+    min-block-size: 36px;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    text-decoration-color: transparent;
+  }
+
+  @media (pointer: coarse) {
+    .others a {
+      min-block-size: var(--control-height);
+    }
+
+    .topic ul {
+      margin-block-start: -14px;
+    }
+
+    .task {
+      padding-block: 14px 7px;
+    }
+
+    .topic p a {
+      padding-block: 5px 18px;
+    }
+
+    .topic li {
+      padding-block-end: var(--space-2);
+    }
+  }
+
+  @media (hover: hover) {
+    .task:hover,
+    .others a:hover {
+      text-decoration-color: currentColor;
+    }
+
+    nav a:hover:not([aria-current]) {
+      background: var(--control-hover);
+    }
+  }
+
+  @media (max-width: 860px) {
+    .topic {
+      grid-template-columns: 1fr;
+    }
+
+    .topic h3 {
+      position: static;
+    }
+  }
+
+  @media (max-width: 640px) {
+    nav {
+      inline-size: 100%;
+    }
+
+    nav a {
+      flex: 1;
+      padding-inline: var(--space-3);
+    }
+
+    nav small {
+      display: block;
+    }
+
+    .others section:first-child {
+      grid-column: auto;
+    }
+
+    .others section:first-child ul {
+      columns: 1;
+    }
+  }
+</style>

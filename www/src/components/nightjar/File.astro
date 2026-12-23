@@ -1,0 +1,52 @@
+---
+/** One file to download, in the newest version that has it. lib/releases.ts keeps it fresh on the running site; as long as
+ *  no version has the file, nothing is shown. */
+import Button from '@/components/Button.astro'
+import { type FileKey, megabytes, pick, releases, version } from '@/data/releases.ts'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  file: FileKey
+  label: string
+  lang: Lang
+  /** The device's main file: a ruby button. Otherwise a line in a list. */
+  main?: boolean
+  words: { version: string; older: string }
+}
+const { file, label, lang, main = false, words } = Astro.props
+const found = pick(releases, file)
+---
+
+<div class:list={['file', { main }]} data-file={file} data-tag={found?.release.tag} hidden={!found}>
+  {main ? <Button lang={lang} href={found?.url ?? '#get'} kind="primary" size="large" icon="down" data-part="link">{label}</Button> : <a href={found?.url ?? '#get'} data-part="link" rel="noopener">{label}</a>}
+  <span class="small">{words.version} <span data-part="version">{found && version(found.release)}</span>, <span data-part="size">{found && `${megabytes(found.file.size)} MB`}</span></span>
+  <span class="small older" data-part="older" hidden={found?.latest ?? true}>{words.older}</span>
+</div>
+
+<style>
+  .file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .file:not(.main) {
+    justify-content: space-between;
+    min-block-size: var(--control-height);
+  }
+
+  .file > a {
+    padding-block: 10px;
+    font-weight: var(--weight-medium);
+  }
+
+  .small {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .older {
+    flex-basis: 100%;
+    color: var(--warn);
+  }
+</style>

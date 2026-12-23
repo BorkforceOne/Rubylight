@@ -1,0 +1,491 @@
+---
+/** /download/: every file of both apps, by device. First the likely one, then a shelf with all devices, then for each
+ *  one what to get, how it's installed and how it stays up to date. */
+import Bird from '@/components/Bird.astro'
+import Button from '@/components/Button.astro'
+import Command from '@/components/Command.astro'
+import Fold from '@/components/Fold.astro'
+import Gem from '@/components/Gem.astro'
+import Icon from '@/components/Icon.astro'
+import PageHead from '@/components/PageHead.astro'
+import { links } from '@/data/links.ts'
+import { type FileKey, type Found, checksums, forApple, pick, productOf, releases, source, version } from '@/data/releases.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+import Code from './Code.astro'
+import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, lgLists } from './download-text.ts'
+import Entry from './Entry.astro'
+import Facts from './Facts.astro'
+import Files from './Files.astro'
+import First from './First.astro'
+import Shelf from './Shelf.astro'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = downloadText[lang]
+const x64 = (key: FileKey) => ({ key, label: t.labels.x64 })
+const arm = (key: FileKey) => ({ key, label: t.labels.arm })
+const get = (key: FileKey): Found => {
+  const found = pick(releases, key)
+  if (!found) throw new Error(`no release has ${key}`)
+  return found
+}
+/** Its box is on the page from the start, but only seen once a release has the file. */
+const appletv = pick(releases, 'tvos')
+const steps = (id: string) => to('nightjar', lang, id)
+const list = (key: FileKey) => ({ key, found: get(key), app: key === 'setup' ? 'Rubylight' : 'Nightjar', where: key === 'mac' ? ' (Mac, iPhone, iPad)' : '' })
+/** The Apple files have a list of their own while they come from another release than the rest or follow later. */
+const lists = [list('setup'), list('android'), list('mac')]
+---
+
+<Page lang={lang} route="download" title={t.title} description={t.description}>
+  <div class="download">
+    <PageHead title={t.heading} lead={t.lead} seed={4}>
+      <First lang={lang} />
+      <Shelf lang={lang} />
+    </PageHead>
+
+    <div class="wrap apps">
+      <section class="app" id="rubylight" aria-labelledby="rubylight-name">
+        <header>
+          <h2 class="headline" id="rubylight-name"><Gem size={44} />Rubylight</h2>
+          <p class="lead">{t.rubylight.lead}</p>
+        </header>
+        <Entry id="pc" name="Windows" needs={t.rubylight.needs} kind="pc">
+          <p slot="who"><a href={to('works', lang)}>{t.rubylight.works}</a></p>
+          <div class="get" data-file="setup" data-tag={get('setup').release.tag}>
+            <Button href={get('setup').url} size="large" icon="down" lang={lang} data-part="link">{t.rubylight.get}</Button>
+            <Facts file="setup" found={get('setup')} lang={lang} />
+          </div>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p>{t.rubylight.install} <a href={to('pc', lang)}>{t.pc.steps}</a></p></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.rubylight.updates} /></dd></div>
+          </dl>
+          <Fold title={t.rubylight.others}>
+            <Files lang={lang} rows={[
+              { ...t.rubylight.portable, files: [x64('portable')] },
+              { ...t.rubylight.nvidia, files: [{ key: 'nvidia', label: 'ZIP' }] },
+            ]} />
+          </Fold>
+        </Entry>
+      </section>
+
+      <section class="app" id="nightjar" aria-labelledby="nightjar-name">
+        <header>
+          <h2 class="headline" id="nightjar-name"><Bird size={52} />Nightjar</h2>
+          <p class="lead">{t.nightjar.lead}</p>
+        </header>
+
+        <Entry id="android" name={t.android.name} needs={t.android.needs} kind="phone">
+          <div class="get" data-file="android" data-tag={get('android').release.tag}>
+            <Button href={get('android').url} size="large" icon="down" lang={lang} data-part="link">{t.android.get}</Button>
+            <Facts file="android" found={get('android')} lang={lang} />
+          </div>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p>{t.android.install}</p></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p>{t.android.updates} <a href={links.client} rel="noopener">{links.client.replace('https://', '')}</a></p></dd></div>
+            <div><dt>Google Play</dt><dd><p>{t.android.play}</p><p><a href={links.play} rel="noopener">{t.android.playLink}<Icon name="out" size={16} /></a></p></dd></div>
+          </dl>
+        </Entry>
+
+        <Entry id="tv" name={t.tv.name} needs={t.tv.needs} kind="tv">
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p set:html={t.tv.install} /><Code code={downloader} /><p>{t.tv.same}</p></dd></div>
+            <div><dt>Fire TV</dt><dd><p set:html={t.tv.vega} /></dd></div>
+            <div><dt>Google Play</dt><dd><p>{t.tv.play} <a href={links.play} rel="noopener">{t.android.playLink}<Icon name="out" size={16} /></a></p></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p>{t.tv.updates}</p></dd></div>
+          </dl>
+        </Entry>
+
+        <Entry id="lg" name={t.lg.name} needs={t.lg.needs} kind="lgtv">
+          <p slot="who"><a href={steps('lg')}>{t.labels.steps}</a></p>
+          <dl>
+            <div>
+              <dt>{t.labels.install}</dt>
+              <dd>
+                <p set:html={t.lg.install} />
+                {[t.lg.from2020, t.lg.from2018].map((years, i) => (
+                  <div class="full">
+                    <p class="over-line">{years}</p>
+                    <Command text={lgLists[i] ?? ''} lang={lang} />
+                  </div>
+                ))}
+                <p>{t.lg.without}</p>
+              </dd>
+            </div>
+            <div><dt>{t.labels.updates}</dt><dd><p>{t.lg.updates}</p></dd></div>
+          </dl>
+          <Fold title={t.lg.others}>
+            <Files lang={lang} rows={[
+              { title: t.lg.from2020, text: t.lg.webos5, files: [{ key: 'webos', label: '.ipk' }] },
+              { title: t.lg.from2018, text: 'webOS 4', files: [{ key: 'webos44', label: '.ipk' }] },
+            ]} />
+          </Fold>
+        </Entry>
+
+        <Entry id="windows" name={t.windows.name} needs={t.windows.needs} kind="desktop">
+          <div class="get" data-file="windows" data-tag={get('windows').release.tag}>
+            <Button href={get('windows').url} size="large" icon="down" lang={lang} data-part="link">{t.windows.get}</Button>
+            <Facts file="windows" found={get('windows')} lang={lang} />
+          </div>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p>{t.windows.install}</p></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.windows.updates} /></dd></div>
+          </dl>
+          <Fold title={t.windows.others}>
+            <Files lang={lang} rows={[
+              { ...t.windows.setup, files: [x64('windows'), arm('windowsArm')] },
+              { ...t.windows.zip, files: [x64('windowsZip'), arm('windowsArmZip')] },
+            ]} />
+          </Fold>
+        </Entry>
+
+        <Entry id="linux" name={t.linux.name} needs={t.linux.needs} kind="handheld">
+          <p slot="who"><a href={steps('steam-deck')}>{t.labels.steps}</a></p>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p>{t.linux.install}</p><div class="full"><Command text={flatpak} lang={lang} /></div><p>{t.linux.deck}</p></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p>{t.linux.updates}</p></dd></div>
+          </dl>
+          <Fold title={t.linux.others}>
+            <Files lang={lang} rows={[
+              { ...t.linux.deb, files: [x64('deb'), arm('debArm')], line: 'sudo apt install ./{name}' },
+              { ...t.linux.rpm, files: [x64('rpm'), arm('rpmArm')], line: 'sudo dnf install ./{name}' },
+              { ...t.linux.appimage, files: [x64('appimage'), arm('appimageArm')] },
+              { ...t.linux.tar, files: [x64('tar'), arm('tarArm')] },
+              { ...t.linux.flatpak, files: [x64('flatpak'), arm('flatpakArm')] },
+            ]} />
+            <p class="aside" set:html={t.linux.arch} />
+          </Fold>
+          <Fold title={t.linux.decky}>
+            <p set:html={t.linux.deckyText} />
+            <Command text={deckyUrl} lang={lang} />
+          </Fold>
+        </Entry>
+
+        <Entry id="mac" name={t.mac.name} needs={t.mac.needs} kind="mac">
+          <div class="get" data-file="mac" data-tag={get('mac').release.tag}>
+            <Button href={get('mac').url} size="large" icon="down" lang={lang} data-part="link">{t.mac.get}</Button>
+            <Facts file="mac" found={get('mac')} lang={lang} />
+          </div>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p set:html={t.mac.install} /><Command text={homebrew} lang={lang} /></dd></div>
+            <div><dt>{t.labels.first}</dt><dd><p set:html={t.mac.first} /></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.mac.updates} /></dd></div>
+          </dl>
+        </Entry>
+
+        <Entry id="iphone" name={t.iphone.name} needs={t.iphone.needs} kind="ipad">
+          <dl>
+            <div><dt>{t.labels.easy}</dt><dd><p>{t.iphone.easy} <a href={links.moonlight} rel="noopener">{t.iphone.easyLink}<Icon name="out" size={16} /></a></p></dd></div>
+            <div>
+              <dt>{t.labels.self}</dt>
+              <dd>
+                <p set:html={t.iphone.self} />
+                <div class="get" data-file="ios" data-tag={get('ios').release.tag}>
+                  <Button href={get('ios').url} icon="down" lang={lang} data-part="link">{t.iphone.get}</Button>
+                  <Facts file="ios" found={get('ios')} lang={lang} />
+                </div>
+              </dd>
+            </div>
+            <div><dt>{t.labels.updates}</dt><dd><p>{t.iphone.updates}</p></dd></div>
+          </dl>
+        </Entry>
+
+        <div data-file="tvos" data-tag={appletv?.release.tag} hidden={!appletv}>
+          <Entry id="appletv" name={t.appletv.name} needs={t.appletv.needs} kind="appletv">
+            <dl>
+              <div><dt>{t.labels.easy}</dt><dd><p>{t.appletv.easy} <a href={links.moonlight} rel="noopener">{t.iphone.easyLink}<Icon name="out" size={16} /></a></p></dd></div>
+              <div>
+                <dt>{t.labels.self}</dt>
+                <dd>
+                  <p>{t.appletv.self}</p>
+                  <div class="get">
+                    <Button href={appletv?.url ?? links.clientReleases} icon="down" lang={lang} data-part="link">{t.appletv.get}</Button>
+                    <Facts file="tvos" found={appletv ?? get('ios')} lang={lang} />
+                  </div>
+                </dd>
+              </div>
+              <div><dt>{t.labels.updates}</dt><dd><p>{t.appletv.updates}</p></dd></div>
+            </dl>
+          </Entry>
+        </div>
+
+        <Entry id="samsung" name={t.samsung.name}>
+          <p class="only">{t.samsung.text} <a href={to('works', lang, 'samsung')}>{t.samsung.link}</a></p>
+        </Entry>
+      </section>
+    </div>
+
+    <section class="proof" id="check">
+      <div class="wrap">
+        <header>
+          <h2 class="headline">{t.check.title}</h2>
+          <p class="lead">{t.check.lead}</p>
+        </header>
+        <div class="ways">
+          <div>
+            <h3>{t.check.sum}</h3>
+            <p>{t.check.sumText}</p>
+            <p class="lists">{lists.map(({ key, found, app, where }) => <span data-file={key} data-tag={found.release.tag}><a href={checksums(productOf(key), found.release, forApple(key))} data-part="checksums">{t.check.list} {app} <span data-part="version">{version(found.release)}</span>{where}</a></span>)}</p>
+            {([
+              ['Windows', 'setup', 'Get-FileHash ".\\{name}"'],
+              ['Linux', 'deb', 'sha256sum "./{name}"'],
+              ['Mac', 'mac', 'shasum -a 256 "./{name}"'],
+            ] as const).map(([system, key, line]) => (
+              <div data-file={key} data-tag={get(key).release.tag}>
+                <p class="over-line">{system}</p>
+                <div data-line={line}><Command text={line.replace('{name}', get(key).file.name)} lang={lang} /></div>
+              </div>
+            ))}
+          </div>
+          <div>
+            <h3>{t.check.windows}</h3>
+            <p set:html={t.check.windowsText} />
+            <h3>{t.check.android}</h3>
+            <p>{t.check.androidText}</p>
+            <div class="print"><Command text={fingerprint} lang={lang} /></div>
+            <h3>{t.check.stores}</h3>
+            <p>{t.check.storesText}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap code" id="source">
+      <div>
+        <h2 class="headline">{t.source.title}</h2>
+        <p class="lead">{t.source.lead}</p>
+        <p><a href={links.licence} rel="noopener">{t.source.licence}<Icon name="out" size={16} /></a></p>
+      </div>
+      <ul role="list">
+        {([['Rubylight', 'setup', links.hostReleases], ['Nightjar', 'android', links.clientReleases]] as const).map(([app, key, older]) => (
+          <li data-file={key} data-tag={get(key).release.tag}>
+            <a class="main" href={source(productOf(key), get(key).release)} rel="noopener" data-part="source">{app} <span data-part="version">{version(get(key).release)}</span><Icon name="out" size={18} /></a>
+            <a href={older} rel="noopener">{t.source.older}<Icon name="out" size={16} /></a>
+            {key === 'android' && (
+              <p class="also" data-file="mac" data-tag={get('mac').release.tag}><span data-part="older" hidden={get('mac').latest}><a href={source('nightjar', get('mac').release)} rel="noopener" data-part="source">Nightjar <span data-part="version">{version(get('mac').release)}</span><Icon name="out" size={16} /></a> {t.source.apple}</span></p>
+            )}
+          </li>
+        ))}
+        <li><a class="main" href={to('releases', lang)}>{t.source.news}</a></li>
+      </ul>
+    </section>
+  </div>
+</Page>
+
+<script>
+  import { refresh } from '@/lib/releases.ts'
+
+  void refresh()
+</script>
+
+<style>
+  .download :global(.page-head) {
+    padding-block-end: 0;
+    overflow: clip;
+  }
+
+  .download :global(.page-head h1) {
+    max-inline-size: none;
+  }
+
+  /* ---- the apps ---- */
+
+  .app {
+    padding-block-start: clamp(56px, 7vw, 104px);
+    scroll-margin-block-start: 0;
+  }
+
+  .app > header {
+    padding-block-end: clamp(32px, 4vw, 56px);
+  }
+
+  .app > header h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.35em;
+  }
+
+  .app > header p {
+    margin-block-start: var(--space-3);
+  }
+
+  .get {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-5);
+  }
+
+  dl {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  dl > div {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    gap: var(--space-2) var(--space-5);
+  }
+
+  dt {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  dd {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  dd p,
+  .only {
+    max-inline-size: 60ch;
+  }
+
+  a :global(svg) {
+    display: inline;
+    margin-inline-start: 4px;
+    vertical-align: -2px;
+  }
+
+  .over-line {
+    margin-block-end: var(--space-1-5);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  dd p :global(code) {
+    white-space: nowrap;
+  }
+
+  dd p > a[rel] {
+    white-space: nowrap;
+  }
+
+  /* 64 characters, in two equal lines */
+  .print :global(.command code) {
+    margin-inline-end: auto;
+    max-inline-size: 32.5ch;
+  }
+
+  /* A link that stands alone is as high as a finger. */
+  .lists a,
+  .code a,
+  dd > p > a:only-child,
+  .download :global(.who a) {
+    padding-block: 13px;
+  }
+
+  .aside {
+    padding-block-start: var(--space-5);
+    border-block-start: 1px solid var(--line);
+  }
+
+  /* ---- checking a file ---- */
+
+  .proof {
+    margin-block-start: var(--stack);
+    padding-block: var(--section);
+    background: var(--panel);
+  }
+
+  .proof header > p,
+  .code > div > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .proof header .lead {
+    max-inline-size: 52ch;
+  }
+
+  .ways {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--space-7) clamp(32px, 6vw, 96px);
+    margin-block-start: var(--stack);
+  }
+
+  .ways > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--space-3);
+  }
+
+  .ways h3 {
+    font-size: var(--text-lg);
+  }
+
+  .ways h3:not(:first-child) {
+    margin-block-start: var(--space-6);
+  }
+
+  .lists {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4) var(--space-5);
+    padding-block-end: var(--space-2);
+  }
+
+  /* ---- the source code ---- */
+
+  .code {
+    display: grid;
+    grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+    gap: var(--stack) clamp(32px, 6vw, 96px);
+    padding-block: var(--section);
+  }
+
+  .code li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-5);
+    padding-block: var(--space-5);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .code li:first-child {
+    padding-block-start: 0;
+  }
+
+  .code .also {
+    flex-basis: 100%;
+  }
+
+  .code .also:not(:has(> :not([hidden]))) {
+    display: none;
+  }
+
+  .code .main {
+    font-size: var(--subhead);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  @media (min-width: 721px) {
+    .full {
+      margin-inline-start: calc(-8.5rem - var(--space-5));
+    }
+  }
+
+  @media (max-width: 900px) {
+    .ways,
+    .code {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 720px) {
+    dl > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+  }
+</style>

@@ -1,0 +1,1065 @@
+---
+/** /play/: a game one can drive, with a delay to add, a blind test and Frame Warp. Without its script the page shows a
+ *  still picture and the words. scripts/play.ts does the rest. */
+import type { ImageMetadata } from 'astro'
+import { getImage } from 'astro:assets'
+import tall from '@/assets/play-tall.webp'
+import wide from '@/assets/play-wide.webp'
+import Icon from '@/components/Icon.astro'
+import { stage } from '@/components/home/text.ts'
+import { links } from '@/data/links.ts'
+import { guide } from '@/docs/index.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+import { levels } from '@/scripts/play/blind.ts'
+import { head, meta, more, panel, score } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const goes = { one: to('home', lang, 'one-picture'), warp: guide('docs/frame-warp.md'), source: `${links.host}/tree/main/www/src/engine` }
+const sides = ['a', 'b'] as const
+/** The still pictures show the game's first moment (Table.open), so it takes over without a jump. */
+const drawn = async (src: ImageMetadata, widths: number[], quality: number) =>
+  (await Promise.all(widths.map(async (width) => `${(await getImage({ src, width, format: 'avif', quality })).src} ${width}w`))).join(', ')
+const still = { wide: await drawn(wide, [1350, 2000, 2700], 62), tall: await drawn(tall, [720, 1080, 1440], 62), plain: await getImage({ src: wide, width: 1350, format: 'webp', quality: 80 }) }
+/** The sentences the script fills in or chooses from. */
+const say = {
+  trouble: { never: head.trouble.never[lang], now: head.trouble.now[lang] },
+  delay: { none: panel.delay.none[lang], one: panel.delay.one[lang], some: panel.delay.some[lang], unit: panel.delay.unit[lang] },
+  blind: Object.fromEntries((['question', 'right', 'again', 'wrong', 'result', 'limit', 'all', 'none', 'message', 'copied'] as const).map((key) => [key, panel.blind[key][lang]])),
+}
+---
+
+<Page lang={lang} route="play" start="night" title={meta.title[lang]} description={meta.description[lang]}>
+  <section class="play in-the-dark" data-play data-mode="drive" data-warp="half" data-words={JSON.stringify(say)} aria-labelledby="play-title">
+    <div class="picture" data-picture tabindex="-1" role="img" aria-label={head.picture[lang]}>
+      <picture>
+        <source media="(max-aspect-ratio: 1/1), (max-width: 559px), (max-width: 899px) and (min-height: 501px)" type="image/avif" srcset={still.tall} sizes="74vh" />
+        <source type="image/avif" srcset={still.wide} sizes="250vh" />
+        <img class="still" src={still.plain.src} width={wide.width} height={wide.height} alt="" fetchpriority="high" decoding="async" />
+      </picture>
+      <canvas data-canvas aria-hidden="true"></canvas>
+      <p class="half without" aria-hidden="true">{panel.warp.without[lang]}</p>
+      <p class="half with" aria-hidden="true">{panel.warp.with[lang]}</p>
+    </div>
+
+    <div class="side">
+      <div class="words">
+        <h1 class="display" id="play-title">{head.title[lang]}</h1>
+        <p class="lead">{head.lead[lang]}</p>
+      </div>
+
+      <dl class="score" aria-hidden="true">
+        <div class="speed"><dd data-speed>0</dd><dt>{score.speed[lang]}</dt></div>
+        <div><dd data-passed>0</dd><dt>{score.passed[lang]}</dt></div>
+        <div data-best-row hidden><dd data-best>0</dd><dt>{score.best[lang]}</dt></div>
+      </dl>
+
+      <div class="go">
+        <button type="button" class="button primary large" data-start hidden><Icon name="wheel" size={22} /><span class="off">{head.start[lang]}</span><span class="on">{head.stop[lang]}</span></button>
+        <button type="button" class="round" data-full hidden aria-label={head.full[lang]} data-back={head.small[lang]}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"></path></svg>
+        </button>
+        <button type="button" class="round" data-pause aria-label={stage.pause[lang]} data-go={stage.go[lang]} data-stop-label={stage.pause[lang]}><Icon name="pause" size={22} class="when-moving" /><Icon name="play" size={22} class="when-still" /></button>
+        <p class="trouble small" data-trouble role="status"></p>
+        <p class="hint small keys">{head.keys[lang]}</p>
+        <p class="hint small touch">{head.touch[lang]}</p>
+        <noscript><p class="small">{head.scriptless[lang]}</p></noscript>
+      </div>
+
+      <form class="panel" data-panel autocomplete="off" hidden>
+        <fieldset class="tabs">
+          <legend class="hush">{panel.title[lang]}</legend>
+          {panel.modes.map(({ id, name }, i) => <label><input type="radio" name="mode" value={id} checked={i === 0} /><span>{name[lang]}</span></label>)}
+        </fieldset>
+
+        <div class="tab drive">
+          <p>{panel.drive[lang]}</p>
+          <dl class="controls keys">{panel.controls.map(({ does, keys, pad }) => <div><dt>{does[lang]}</dt><dd>{keys[lang].map((key) => <kbd>{key}</kbd>)}<span>{pad[lang]}</span></dd></div>)}</dl>
+        </div>
+
+        <div class="tab delay warp">
+          <div class="only-warp">
+            <p>{panel.warp.intro[lang]} <span class="keys">{panel.warp.keys[lang]}</span><span class="touch">{panel.warp.touch[lang]}</span></p>
+            <fieldset class="tabs">
+              <legend class="hush">{panel.warp.choose[lang]}</legend>
+              {panel.warp.ways.map(({ id, name }) => <label><input type="radio" name="warp" value={id} checked={id === 'half'} /><span>{name[lang]}</span></label>)}
+            </fieldset>
+          </div>
+          <div class="slider">
+            <label for="delay">{panel.delay.label[lang]}</label>
+            <output for="delay" data-ms>80 ms</output>
+            <input type="range" id="delay" name="delay" min="0" max="200" step="5" value="80" />
+          </div>
+          <p class="small only-delay" data-late aria-live="polite"></p>
+          <div class="trace only-delay" aria-hidden="true">
+            <canvas data-trace></canvas>
+            <p><span class="yours">{panel.delay.hands[lang]}</span><span class="cars">{panel.delay.car[lang]}</span></p>
+          </div>
+        </div>
+
+        <div class="tab blind" data-blind="before">
+          <div class="before">
+            <p>{panel.blind.intro[lang]}</p>
+            <button type="button" class="button" data-test>{panel.blind.start[lang]}</button>
+          </div>
+          <div class="during">
+            <p class="question" data-question></p>
+            <div class="choice">
+              <fieldset class="tabs sides">
+                <legend>{panel.blind.drive[lang]}</legend>
+                {sides.map((side, i) => <label><input type="radio" name="side" value={side} checked={i === 0} /><span>{side.toUpperCase()}</span></label>)}
+              </fieldset>
+              <div class="picks">{sides.map((side) => <button type="button" class="button" data-pick={side}>{panel.blind.pick[lang][side]}</button>)}</div>
+            </div>
+            <p class="small"><span data-verdict role="status"></span><span class="keys tip">{panel.blind.keys[lang]}</span></p>
+          </div>
+          <div class="after">
+            <p class="found" data-found tabindex="-1" aria-describedby="limit"></p>
+            <p data-limit id="limit"></p>
+            <p class="small">{panel.blind.luck[lang]}</p>
+            <div class="picks"><button type="button" class="button" data-test>{panel.blind.redo[lang]}</button><button type="button" class="button" data-tell><Icon name="share" size={18} /><span>{panel.blind.share[lang]}</span></button></div>
+          </div>
+          <ol class="scale" role="list" aria-label={panel.blind.scale[lang]}>{levels.map((ms) => <li data-level={ms}><span>{ms}</span></li>)}</ol>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="section more">
+    <div class="wrap">
+      {
+        more.map(({ title, text, link }) => (
+          <div>
+            <h2 class="subhead">{title[lang]}</h2>
+            <p>{text[lang]}</p>
+            <p class="link"><a href={goes[link.to]} rel={link.to === 'source' ? 'noopener' : undefined}>{link.text[lang]}<Icon name={link.to === 'source' ? 'out' : 'right'} size={18} /></a></p>
+          </div>
+        ))
+      }
+    </div>
+  </section>
+</Page>
+
+<script>
+  import '@/scripts/play.ts'
+</script>
+
+<style>
+  .play {
+    --bar: min(25rem, 40vw);
+    /* the edge of the words, and where straight ahead is: in the middle of what they leave (scripts/play.ts, arrange) */
+    --words: calc(max(0px, (100vw - var(--wide) - 2 * var(--gutter)) / 2) + 2 * var(--gutter) + var(--bar));
+    --ahead: calc(50% + 0.43 * var(--words));
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    min-block-size: 100svh;
+    background: var(--bg);
+    overflow: clip;
+  }
+
+  .play:fullscreen {
+    overflow: auto;
+  }
+
+  .picture {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+  }
+
+  .picture:focus {
+    outline: none;
+  }
+
+  .picture::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(rgb(11 10 14 / 55%), transparent 16%), linear-gradient(90deg, rgb(11 10 14 / 78%), rgb(11 10 14 / 46%) 30%, transparent 54%);
+    pointer-events: none;
+  }
+
+  /* here the picture is a stop on the keyboard's way. While somebody drives it isn't, and shows no mark */
+  .play[data-mode='warp'] .picture:focus-visible::after {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: calc(-1 * (var(--focus-width) + var(--focus-offset)));
+  }
+
+  canvas[data-canvas] {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  /* as high as the game, with the horizon's middle at 68 % of its width */
+  .still {
+    position: absolute;
+    inset-block: 0;
+    left: var(--ahead);
+    max-inline-size: none;
+    inline-size: auto;
+    block-size: 100%;
+    aspect-ratio: 5 / 2;
+    translate: -68% 0;
+  }
+
+  canvas[data-canvas] {
+    opacity: 0;
+    transition: opacity 500ms var(--ease-standard);
+  }
+
+  .play:global(.ready) canvas[data-canvas] {
+    opacity: 1;
+  }
+
+  /* which half is which */
+  .half {
+    position: absolute;
+    inset-block-start: calc(var(--head) + var(--space-4));
+    z-index: 1;
+    display: none;
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-pill);
+    background: rgb(11 10 14 / 70%);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  .without {
+    inset-inline-end: calc(100% - var(--seam, var(--ahead)) + var(--space-3));
+  }
+
+  .with {
+    inset-inline-start: calc(var(--seam, var(--ahead)) + var(--space-3));
+  }
+
+  .play:global(.ready)[data-mode='warp'][data-warp='half'] .half {
+    display: block;
+  }
+
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    box-sizing: content-box;
+    inline-size: var(--bar);
+    min-block-size: 0;
+    padding: calc(var(--head) + clamp(16px, 4vh, 56px)) var(--gutter) clamp(20px, 4vh, 40px);
+    margin-inline-start: max(0px, (100vw - var(--wide) - 2 * var(--gutter)) / 2);
+  }
+
+  .words > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .words .display {
+    font-size: clamp(2.5rem, 1.2rem + 3.4vw, 4.25rem);
+  }
+
+  .go {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .hint,
+  .trouble {
+    flex-basis: 100%;
+  }
+
+  /* it stands where the hint was. Without words it takes no room, but screen readers have to know the place beforehand */
+  .trouble:empty {
+    position: absolute;
+  }
+
+  .trouble:not(:empty) ~ .hint,
+  .play:global(.broken) .round,
+  .on,
+  .touch,
+  .play:global(.driving) .off,
+  .play:global(.busy) .words,
+  [data-verdict]:not(:empty) + .tip {
+    display: none;
+  }
+
+  .play:global(.driving) .on {
+    display: inline;
+  }
+
+  @media (pointer: coarse) {
+    .keys {
+      display: none;
+    }
+
+    .touch {
+      display: inline;
+    }
+
+    p.touch {
+      display: block;
+    }
+  }
+
+  /* while one drives, the way out is no longer the most important thing here */
+  .play:global(.driving) .button.primary {
+    background: rgb(37 35 42 / 82%);
+    color: var(--ink);
+  }
+
+  .round {
+    display: grid;
+    place-items: center;
+    inline-size: 56px;
+    block-size: 56px;
+    border-radius: 14px;
+    background: rgb(37 35 42 / 82%);
+    color: var(--ink);
+  }
+
+  .round .in,
+  .play:fullscreen .round .out {
+    display: none;
+  }
+
+  .play:fullscreen .round .in {
+    display: inline;
+  }
+
+  .round :global(.when-still),
+  .round[data-held] :global(.when-moving) {
+    display: none;
+  }
+
+  .round[data-held] :global(.when-still) {
+    display: block;
+  }
+
+  /* before the game is there nothing moves, and whoever drives wants it to */
+  .play:not(:global(.ready)) [data-pause],
+  .play:global(.driving) [data-pause] {
+    display: none;
+  }
+
+  .score {
+    display: none;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-2) var(--space-5);
+    margin: 0;
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+  }
+
+  .play:global(.driving) .score {
+    display: grid;
+  }
+
+  .score div {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .score dt {
+    order: 1;
+  }
+
+  .score dd {
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .score .speed {
+    grid-column: 1 / -1;
+  }
+
+  .score .speed dd {
+    min-inline-size: 1.9em;
+    font-size: clamp(3.5rem, 6vw, 5.5rem);
+    letter-spacing: -0.04em;
+    line-height: 0.9;
+  }
+
+  /* the sheet with the experiments */
+  .panel {
+    margin-block-start: auto;
+    padding: var(--space-3);
+    border-radius: var(--radius-lg);
+    background: rgb(19 18 23 / 88%);
+    backdrop-filter: blur(18px);
+  }
+
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    border-radius: calc(var(--radius) + 2px);
+    background: rgb(255 255 255 / 7%);
+  }
+
+  .tabs label {
+    position: relative;
+    display: grid;
+    flex: 1 1 auto;
+    cursor: pointer;
+  }
+
+  .tabs input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .tabs span {
+    display: grid;
+    place-items: center;
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-2);
+    border-radius: 10px;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    text-align: center;
+    white-space: nowrap;
+    transition: background-color var(--duration-base) var(--ease-standard);
+  }
+
+  .tabs input:checked + span {
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  .tabs input:focus-visible + span {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .tab {
+    display: none;
+    min-block-size: 11.5rem;
+    padding: var(--space-4) var(--space-2) var(--space-2);
+  }
+
+  .play[data-mode='drive'] .drive,
+  .play[data-mode='delay'] .delay,
+  .play[data-mode='warp'] .warp,
+  .play[data-mode='blind'] .blind {
+    display: grid;
+    align-content: start;
+    gap: var(--space-3);
+  }
+
+  .play:not([data-mode='warp']) .only-warp,
+  .play:not([data-mode='delay']) .only-delay {
+    display: none;
+  }
+
+  .controls {
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+
+  .controls div {
+    display: grid;
+    grid-template-columns: 5.5rem 1fr;
+    align-items: center;
+    min-block-size: 34px;
+  }
+
+  .controls dt {
+    color: var(--ink);
+    font-weight: var(--weight-medium);
+  }
+
+  .controls dd {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .controls dd span {
+    margin-inline-start: var(--space-3);
+    color: var(--muted);
+  }
+
+  kbd {
+    display: grid;
+    place-items: center;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: var(--radius-xs);
+    background: rgb(255 255 255 / 10%);
+    color: var(--ink);
+    font-family: var(--font);
+  }
+
+  .only-warp {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .slider {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  output {
+    font-size: var(--text-lg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type='range'] {
+    grid-column: 1 / -1;
+    inline-size: 100%;
+    block-size: var(--control-height);
+    margin: 0;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  input[type='range']::-webkit-slider-runnable-track {
+    block-size: 6px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(90deg, var(--ink) var(--share, 40%), var(--line-strong) 0);
+  }
+
+  input[type='range']::-moz-range-track {
+    block-size: 6px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(90deg, var(--ink) var(--share, 40%), var(--line-strong) 0);
+  }
+
+  input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    inline-size: 26px;
+    block-size: 26px;
+    margin-block-start: -10px;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 45%);
+  }
+
+  input[type='range']::-moz-range-thumb {
+    inline-size: 26px;
+    block-size: 26px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 45%);
+  }
+
+  [data-late] {
+    min-block-size: 3em;
+  }
+
+  .trace canvas {
+    inline-size: 100%;
+    block-size: 56px;
+  }
+
+  .trace p {
+    display: flex;
+    gap: var(--space-5);
+    font-size: var(--text-xs);
+  }
+
+  .trace span::before {
+    content: '';
+    display: inline-block;
+    inline-size: 18px;
+    block-size: 3px;
+    margin-inline-end: var(--space-2);
+    border-radius: 2px;
+    background: var(--ink);
+    vertical-align: middle;
+  }
+
+  .trace .cars::before {
+    background: #ff8a5c;
+  }
+
+  .blind > div,
+  .blind .scale {
+    display: none;
+  }
+
+  [data-blind='before'] .before,
+  [data-blind='during'] .during,
+  [data-blind='after'] .after {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-3);
+  }
+
+  .question,
+  .found {
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    line-height: 1.3;
+  }
+
+  .found {
+    font-size: var(--text-xl);
+  }
+
+  .choice {
+    display: grid;
+    gap: var(--space-3);
+    inline-size: 100%;
+  }
+
+  .sides {
+    align-items: center;
+  }
+
+  .sides legend {
+    float: inline-start;
+    padding-inline: var(--space-3);
+    font-size: var(--text-sm);
+    line-height: var(--control-height);
+  }
+
+  .picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    inline-size: 100%;
+  }
+
+  .picks .button {
+    flex: 1 1 auto;
+  }
+
+  [data-blind='during'] .scale,
+  [data-blind='after'] .scale {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 3px;
+    margin-block-start: var(--space-1);
+  }
+
+  .scale li {
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .scale li::before {
+    content: '';
+    display: block;
+    block-size: 6px;
+    margin-block-end: var(--space-1);
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+
+  .scale li:global(.now) {
+    color: var(--ink);
+  }
+
+  .scale li:global(.now)::before {
+    background: linear-gradient(90deg, var(--ink) var(--part, 0%), var(--muted) 0);
+  }
+
+  .scale li:global(.felt)::before {
+    background: var(--ink);
+  }
+
+  .more .wrap {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    gap: var(--space-7) clamp(32px, 5vw, 72px);
+  }
+
+  .more h2 + p {
+    margin-block: var(--space-3);
+  }
+
+  .link a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-height);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* a very wide window has more at its sides than the still picture */
+  @media (min-aspect-ratio: 12/5) {
+    .still {
+      inset: 0;
+      inline-size: 100%;
+      aspect-ratio: auto;
+      object-fit: cover;
+      object-position: 68% 50%;
+      translate: none;
+    }
+  }
+
+  /* low windows: the experiments come before the title */
+  @media (min-height: 501px) and (max-height: 760px) and (min-width: 900px) {
+    .side {
+      gap: var(--space-4);
+      padding-block-start: calc(var(--head) + var(--space-3));
+    }
+
+    .words .display {
+      font-size: 2.5rem;
+    }
+
+    .words .lead {
+      font-size: var(--text);
+    }
+  }
+
+  /* tall windows: the picture on top, everything else under it */
+  @media (max-width: 899px), (max-aspect-ratio: 1/1), (max-height: 500px) {
+    .play {
+      display: block;
+      min-block-size: 0;
+    }
+
+    .picture {
+      position: relative;
+      block-size: 46svh;
+    }
+
+    .picture::after {
+      background: linear-gradient(rgb(11 10 14 / 55%), transparent 34%);
+    }
+
+    .still {
+      inset: 0;
+      inline-size: 100%;
+      aspect-ratio: auto;
+      object-fit: cover;
+      translate: none;
+    }
+
+    .side {
+      box-sizing: border-box;
+      inline-size: 100%;
+      max-inline-size: 40rem;
+      margin-inline: auto;
+      padding: var(--space-5) var(--gutter) var(--space-7);
+      gap: var(--space-4);
+    }
+
+    .words > * + * {
+      margin-block-start: var(--space-3);
+    }
+
+    .panel {
+      margin-block-start: 0;
+      margin-inline: calc(var(--space-3) * -1);
+    }
+
+    .half {
+      inset-block-start: auto;
+      inset-block-end: var(--space-3);
+    }
+
+    /* While somebody plays, everything fits into the window: the picture, and the experiments below it. */
+    .play:global(.busy) {
+      display: grid;
+      grid-template-rows: minmax(38svh, 1fr) auto;
+      block-size: 100svh;
+      min-block-size: 560px;
+    }
+
+    .play:global(.busy) .picture {
+      block-size: auto;
+      touch-action: none;
+    }
+
+    .play:global(.busy) .side {
+      padding-block: var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
+    }
+
+    .play:global(.busy) .tab:not(.drive) {
+      min-block-size: 14.25rem;
+    }
+
+    .play:global(.busy) .drive {
+      min-block-size: 0;
+    }
+
+    .play:global(.busy) .go {
+      position: absolute;
+      inset: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) auto auto;
+      flex-direction: row-reverse;
+      gap: var(--space-2);
+    }
+
+    .play:global(.busy) .go .button,
+    .play:global(.busy) .round {
+      min-block-size: var(--control-height);
+      block-size: var(--control-height);
+      padding-block: 0;
+      border-radius: var(--radius);
+      font-size: var(--text-sm);
+    }
+
+    .play:global(.busy) .round {
+      inline-size: var(--control-height);
+    }
+
+    .play:global(.busy) .hint {
+      display: none;
+    }
+
+    .play:global(.busy) .trouble:not(:empty) {
+      position: absolute;
+      inset: calc(100% + var(--space-2)) 0 auto auto;
+      inline-size: max-content;
+      max-inline-size: calc(100vw - 2 * var(--space-3));
+      padding: var(--space-1) var(--space-3);
+      border-radius: var(--radius);
+      background: rgb(11 10 14 / 70%);
+    }
+
+    .score {
+      position: absolute;
+      inset: max(var(--space-3), env(safe-area-inset-top)) auto auto var(--gutter);
+      gap: var(--space-2);
+    }
+
+    .score .speed dd {
+      min-inline-size: 0;
+      font-size: 2.25rem;
+      line-height: var(--control-height);
+    }
+
+    /* the sun stands right behind these */
+    .score div:not(.speed) {
+      justify-self: start;
+      padding: 2px var(--space-3);
+      border-radius: var(--radius-pill);
+      background: rgb(11 10 14 / 70%);
+    }
+
+    .score div:not(.speed) dd {
+      font-size: var(--text);
+    }
+
+    :global(:root.at-the-wheel) :global(.site-head) {
+      translate: 0 -110%;
+    }
+
+    /* the keyboard brings it back, and then it covers what stands here meanwhile */
+    :global(:root.at-the-wheel) :global(.site-head:focus-within) {
+      background: var(--bg);
+      translate: none;
+    }
+  }
+
+  /* a phone held sideways: first the picture fills the window, with the words on it and the experiments below the edge; once
+     somebody plays, the picture stands beside the experiments. A window that is even narrower belongs to a page zoomed far
+     in, and has no room for both side by side */
+  @media (max-height: 500px) and (orientation: landscape) and (min-width: 560px) {
+    .play:not(:global(.busy)) .picture {
+      position: absolute;
+      inset: 0 0 auto;
+      block-size: 100svh;
+    }
+
+    .play:not(:global(.busy)) .picture::after {
+      background: linear-gradient(rgb(11 10 14 / 55%), transparent 24%), linear-gradient(90deg, rgb(11 10 14 / 84%), rgb(11 10 14 / 64%) 36%, transparent 62%);
+    }
+
+    /* the wide still again, and what lies straight ahead beside the words */
+    .play:not(:global(.busy)) {
+      --words: calc(var(--gutter) + 0.42 * (100vw - 2 * var(--gutter)));
+    }
+
+    @media (max-aspect-ratio: 12/5) {
+      .play:not(:global(.busy)) .still {
+        inset-inline: var(--ahead) auto;
+        inline-size: auto;
+        aspect-ratio: 5 / 2;
+        translate: -68% 0;
+      }
+    }
+
+    @media (min-aspect-ratio: 12/5) {
+      .play:not(:global(.busy)) .still {
+        object-position: 68% 50%;
+      }
+    }
+
+    .play:not(:global(.busy)) .side {
+      display: grid;
+      grid-template-rows: calc(100svh - var(--head)) auto;
+      gap: var(--space-5);
+      max-inline-size: none;
+      padding-block-start: var(--head);
+    }
+
+    .play:not(:global(.busy)) :is(.words, .go) {
+      grid-area: 1 / 1;
+      align-self: start;
+    }
+
+    .play:not(:global(.busy)) .words {
+      max-inline-size: 42%;
+    }
+
+    .play:not(:global(.busy)) .go {
+      align-self: end;
+      padding-block-end: var(--space-3);
+    }
+
+    /* the buttons stay in one row, what is said below them is as wide as the other words */
+    .play:not(:global(.busy)) :is(.hint, .trouble) {
+      padding-inline-end: 58%;
+    }
+
+    .play:not(:global(.busy)) .panel {
+      inline-size: 100%;
+      max-inline-size: 40rem;
+      margin-inline: auto;
+    }
+
+    .words .display {
+      font-size: var(--display);
+    }
+
+    /* the very smallest ones */
+    @media (max-height: 350px) {
+      .words .lead {
+        display: none;
+      }
+    }
+
+    @media (max-height: 350px), (max-width: 659px) {
+      .score .speed dt {
+        display: none;
+      }
+    }
+
+    @media (max-height: 350px), (max-width: 639px) {
+      .play:global(.busy) [data-full] {
+        display: none;
+      }
+    }
+
+    .play:global(.busy) {
+      --sheet: calc(20rem + env(safe-area-inset-left));
+      grid-template: 100svh / var(--sheet) minmax(0, 1fr);
+      min-block-size: 0;
+    }
+
+    .play:global(.busy) .picture {
+      grid-area: 1 / 2;
+    }
+
+    .play:global(.busy) .side {
+      grid-area: 1 / 1;
+      overflow-y: auto;
+      padding: 0 0 0 env(safe-area-inset-left);
+    }
+
+    .play:global(.busy) .panel {
+      flex: 1 0 auto;
+      margin: 0;
+      padding: var(--space-2);
+      border-radius: 0;
+    }
+
+    /* the German words are longer */
+    .tabs:lang(de) span {
+      padding-inline: var(--space-1);
+      font-size: var(--text-xs);
+    }
+
+    .play:global(.busy) .tab.tab {
+      min-block-size: 0;
+      padding-block: var(--space-3) 0;
+      gap: var(--space-2);
+    }
+
+    .play:global(.busy) [data-late] {
+      min-block-size: 0;
+    }
+
+    .play:global(.busy) .trouble:not(:empty) {
+      max-inline-size: calc(100vw - var(--sheet) - 2 * var(--space-3));
+    }
+
+    .score {
+      inset-inline-start: calc(var(--sheet, 0px) + var(--space-4));
+    }
+  }
+
+  @media (max-width: 380px) {
+    .tabs span {
+      padding-inline: var(--space-1);
+      font-size: var(--text-xs);
+    }
+  }
+
+  /* the German words are longer */
+  @media (max-width: 400px) {
+    .tabs:lang(de) span {
+      padding-inline: 2px;
+    }
+  }
+
+  /* What is drawn here with nothing but a fill: contrast themes take fills away. The slider and the scale get the theme's own
+     colors, the two lines keep theirs, on the dark ground they are made for. */
+  @media (forced-colors: active) {
+    input[type='range'],
+    .scale li::before {
+      --ink: CanvasText;
+      --muted: GrayText;
+      --line-strong: GrayText;
+      --focus: CanvasText;
+
+      forced-color-adjust: none;
+    }
+
+    .trace {
+      padding: var(--space-2);
+      border-radius: var(--radius);
+      background: var(--bg);
+      color: var(--ink-2);
+      forced-color-adjust: none;
+    }
+  }
+
+  /* three buttons in a row, or the way out beside the speed */
+  @media (max-width: 355px) {
+    .go {
+      gap: var(--space-2);
+    }
+
+    .go .button {
+      min-block-size: 48px;
+      padding-inline: var(--space-4);
+    }
+
+    .round {
+      inline-size: 48px;
+      block-size: 48px;
+    }
+
+    .score .speed dt {
+      display: none;
+    }
+  }
+</style>

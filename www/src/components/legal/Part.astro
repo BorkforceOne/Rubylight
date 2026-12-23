@@ -1,0 +1,96 @@
+---
+/** One part of a long text, on a sheet of its own: the heading on the left, where it stays while you read, and the
+ *  text on the right. */
+import Bird from '@/components/Bird.astro'
+import Gem from '@/components/Gem.astro'
+
+interface Props {
+  id: string
+  title: string
+  /** One line under the heading. */
+  line?: string
+  mark?: 'gem' | 'bird'
+}
+const { id, title, line, mark } = Astro.props
+---
+
+<section class="part sheet" id={id} aria-labelledby={`${id}-title`}>
+  <div class="name">
+    <div>
+      {mark === 'gem' && <Gem size={44} />}
+      {mark === 'bird' && <Bird size={52} />}
+      <h2 id={`${id}-title`}>{title}</h2>
+      {line && <p>{line}</p>}
+    </div>
+  </div>
+  <div class="text"><slot /></div>
+</section>
+
+<style is:global>
+  .part {
+    padding: clamp(32px, 6vw, 80px) clamp(20px, 5.5vw, 80px);
+    scroll-margin-block-start: calc(var(--head) + var(--space-4));
+  }
+
+  .part + .part {
+    margin-block-start: clamp(20px, 3vw, 40px);
+  }
+
+  .part > .name {
+    margin-block-end: var(--space-6);
+  }
+
+  .part > .name svg {
+    margin-block-end: var(--space-4);
+  }
+
+  .part > .name h2 {
+    font-size: clamp(1.75rem, 1.4rem + 1.5vw, 2.625rem);
+    letter-spacing: var(--tracking-display);
+    line-height: 1.08;
+  }
+
+  .part > .name p {
+    margin-block-start: var(--space-2);
+    color: var(--muted);
+  }
+
+  .part > .text {
+    max-inline-size: 44rem;
+  }
+
+  .part > .text > * + * {
+    margin-block-start: var(--space-3);
+  }
+
+  .part > .text > h3 {
+    font-size: var(--text-lg);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .part > .text > * + h3 {
+    margin-block-start: var(--space-7);
+  }
+
+  .part .law {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  @media (min-width: 1000px) {
+    .part {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+      column-gap: var(--space-7);
+    }
+
+    .part > .name {
+      margin: 0;
+    }
+
+    .part > .name > div {
+      position: sticky;
+      inset-block-start: calc(var(--head) + var(--space-6));
+    }
+  }
+</style>

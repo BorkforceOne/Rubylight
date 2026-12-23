@@ -1,0 +1,16 @@
+# Nightjar on Android, drawn by its tests DesignShotsTest and OverlayShotsTest: name, device, what it shows.
+# The test is slow to wake up: its first picture lacks the art and is thrown away.
+x-warm-up phone384 dpi=600dpi bars=28,20 state=home host=native wait=2500 look=dark
+phone-home-en-night phone384 dpi=600dpi bars=28,20 state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+phone-home-en-day phone384 dpi=600dpi bars=28,20 state=home host=native wait=2500 look=day pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+phone-home-de-night phone384 dpi=600dpi bars=28,20 state=home host=native wait=2500 look=dark lang=de pcs=Gaming-PC,Wohnzimmer-PC,Laptop,Büro-PC
+phone-home-de-day phone384 dpi=600dpi bars=28,20 state=home host=native wait=2500 look=day lang=de pcs=Gaming-PC,Wohnzimmer-PC,Laptop,Büro-PC
+# A TV has no day look.
+tv-home-en-night tv dpi=xxhdpi state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+tv-home-de-night tv dpi=xxhdpi state=home host=native wait=2500 look=dark lang=de pcs=Gaming-PC,Wohnzimmer-PC,Laptop,Büro-PC
+# The idle screens of the paper house: no words, so one picture does for every language.
+idle-tv tv dpi=xxhdpi state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+idle-handheld handheld dpi=xxhdpi input=pad state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+idle-phone phoneland dpi=xxhdpi state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+# Over the running game, whose still art.mjs puts beside this list. Dark in every look, as in the app.
+#overlay cc-quick handheld@xxhdpi dark en,de 1 game

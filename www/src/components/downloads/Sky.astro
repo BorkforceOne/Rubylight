@@ -1,0 +1,65 @@
+---
+/** The torn sky, two paper hills and the grain: what lies behind a picture or a band across the page. Its parent is
+ *  position: relative, isolation: isolate and clips. The slot lies between the sky and the hills. Decorative. */
+import Sheets from '@/components/Sheets.astro'
+import { hill } from './paper.ts'
+
+interface Props {
+  /** Which hills: every number has its own. */
+  seed: number
+}
+const { seed } = Astro.props
+---
+
+<div class="sky" aria-hidden="true">
+  <Sheets seed={seed} />
+  <slot />
+  <svg class="far" viewBox="0 0 800 220" preserveAspectRatio="none"><path d={hill(800, 120, 110, seed, 220)}></path></svg>
+  <svg class="near" viewBox="0 0 800 220" preserveAspectRatio="none"><path d={hill(800, 180, 90, seed + 1.3, 220)}></path></svg>
+  <span class="grain"></span>
+</div>
+
+<style>
+  .sky {
+    /* the first tear runs above whatever stands in front; the others and the hills share the room below (--hills) */
+    --room: min(var(--hills, 68%), 410px);
+    --edge-1: calc(100% - clamp(48px, 7vw, 96px));
+    --edge-2: calc(var(--room) * 0.64);
+    --edge-3: calc(var(--room) * 0.5);
+
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    container-type: inline-size;
+    border-radius: inherit;
+    background: var(--sky-low);
+    overflow: clip;
+  }
+
+  .far,
+  .near {
+    position: absolute;
+    inset: auto 0 -1px;
+    inline-size: 100%;
+    block-size: calc(var(--room) * 0.56);
+    overflow: visible;
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 14%));
+  }
+
+  /* By day the hills fade towards the page. By night the moon lights them, so they stand out from the sky. */
+  .far {
+    fill: color-mix(in oklab, var(--bg) calc(30% * var(--day)), color-mix(in oklab, #8b8fcb calc(15% * (1 - var(--day))), var(--sky-low)));
+  }
+
+  .near {
+    fill: color-mix(in oklab, var(--bg) calc(58% * var(--day)), color-mix(in oklab, #8b8fcb calc(27% * (1 - var(--day))), var(--sky-low)));
+  }
+
+  .grain {
+    position: absolute;
+    inset: 0;
+    background: url('../../assets/paper.webp') 0 0 / 220px;
+    mix-blend-mode: soft-light;
+    opacity: 0.2;
+  }
+</style>

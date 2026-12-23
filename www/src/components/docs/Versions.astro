@@ -1,0 +1,94 @@
+---
+/** Versions of one group, a line each: number, what they are about, date. */
+import Bird from '@/components/Bird.astro'
+import Gem from '@/components/Gem.astro'
+import { notesOf } from '@/docs/index.ts'
+import { dayOf, inOneLine, type Release } from '@/docs/notes.ts'
+import { products } from '@/docs/places.ts'
+
+interface Props {
+  releases: readonly Release[]
+}
+const lines = await Promise.all(
+  Astro.props.releases.map(async (release) => {
+    const text = await notesOf(release)
+    return { release, about: inOneLine(text.highlights) || inOneLine([{ text: text.description }]) }
+  }),
+)
+/** Where only one app has versions, its name would say nothing. */
+const both = new Set(lines.map(({ release }) => release.product)).size > 1
+---
+
+<ol class="versions" role="list">
+  {
+    lines.map(({ release, about }) => (
+      <li>
+        <a href={release.address}>
+          <strong>
+            {both && (release.product === 'rubylight' ? <Gem size={18} /> : <Bird size={20} />)}
+            <span class:list={{ hush: !both }}>{products[release.product].name}</span> {release.version}
+          </strong>
+          <span class="about">{about}</span>
+          {release.date && <time datetime={release.date}>{dayOf(release, 'short')}</time>}
+        </a>
+      </li>
+    ))
+  }
+</ol>
+
+<style>
+  a {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr) 4rem;
+    gap: var(--space-1) var(--space-5);
+    padding-block: var(--space-4);
+    border-block-start: 1px solid var(--line);
+    text-decoration: none;
+  }
+
+  strong {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    align-self: start;
+    line-height: 24px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .about {
+    color: var(--ink-2);
+    text-wrap: pretty;
+  }
+
+  time {
+    color: var(--muted);
+    font-size: var(--text-sm);
+    line-height: 24px;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) {
+    a:hover strong {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+
+    a:hover .about {
+      color: var(--ink);
+    }
+  }
+
+  @media (max-width: 700px) {
+    a {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .about {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      font-size: var(--text-sm);
+    }
+  }
+</style>

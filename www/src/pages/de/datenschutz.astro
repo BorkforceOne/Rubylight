@@ -1,0 +1,189 @@
+---
+/** Datenschutz auf Deutsch, gleicher Inhalt und gleiche Reihenfolge wie ../privacy.astro (tests/legal.test.ts vergleicht
+ *  beide). Notes on the sources stand there. */
+import Button from '@/components/Button.astro'
+import Out from '@/components/legal/Out.astro'
+import Owner from '@/components/legal/Owner.astro'
+import Part from '@/components/legal/Part.astro'
+import Points from '@/components/legal/Points.astro'
+import TextPage from '@/components/legal/TextPage.astro'
+import { checked, checkedOn } from '@/data/version.ts'
+
+const lang = 'de'
+---
+
+<TextPage
+  lang={lang}
+  route="privacy"
+  title="Datenschutz"
+  description="Was diese Website, Rubylight und Nightjar über dich erfahren, wohin etwas geht und wie du es abschaltest."
+  lead="Diese Website setzt keine Cookies, verfolgt niemanden und lädt nichts von fremden Servern. Hier steht, was trotzdem passiert und was die beiden Programme verschicken."
+  seed={5}
+  parts={{ website: 'Diese Website', rubylight: 'Rubylight', nightjar: 'Nightjar', rights: 'Deine Rechte' }}
+>
+  <Part id="website" title="Diese Website" line="rubylight.de">
+    <h3>Wer verantwortlich ist</h3>
+    <Owner lang={lang} />
+
+    <h3>Wenn du eine Seite öffnest</h3>
+    <p>Dein Browser nennt unserem Server deine IP-Adresse, die gewünschte Seite und ein paar technische Angaben, etwa welchen Browser du benutzt und welche Sprachen du bevorzugst. Das macht jeder Browser auf jeder Website so. Ohne diese Angaben fände keine Seite den Weg zu dir.</p>
+    <p>Der Server steht in Deutschland, und wir betreiben ihn selbst. Er schreibt deine IP-Adresse nirgends auf, und wenn die Verbindung endet, hat er dich vergessen. Geht auf dem Server selbst etwas schief, notiert er Uhrzeit und Seite, aber nicht deine Adresse. Niemand sonst bekommt davon etwas.</p>
+    <p class="law">Rechtsgrundlage ist unser berechtigtes Interesse, dir diese Website zuverlässig zu zeigen (Art.&nbsp;6 Abs.&nbsp;1 Buchst.&nbsp;f DSGVO).</p>
+
+    <h3>Was dein Browser sich merkt</h3>
+    <p>Mit dem Schalter oben wählst du zwischen Tag und Nacht. Dein Browser merkt sich das, damit auch die nächste Seite gleich richtig aussieht: ein einziges Wort, „light“ oder „dark“, unter dem Namen „theme“ in seinem lokalen Speicher. Es bleibt dort, bis du die Daten dieser Website im Browser löschst. Rührst du den Schalter nicht an, gibt es dieses Wort nicht.</p>
+    <p>Setzt sich auf der Startseite das Papierhaus in Bewegung, macht sich dein Browser darüber eine Notiz unter dem Namen „scene“. Stürzt die Seite dabei ab, findet sie die Notiz beim nächsten Laden und zeigt stattdessen Standbilder. Spätestens wenn du den Tab schließt, ist die Notiz weg.</p>
+    <p>Bei uns kommt beides nie an, und mehr merkt er sich nicht.</p>
+    <p class="law">Eine Einwilligung braucht das nicht: Das eine verlangst du selbst, wenn du den Schalter benutzt, und ohne das andere könnte die Seite immer wieder abstürzen (§&nbsp;25 Abs.&nbsp;2 Nr.&nbsp;2 TDDDG).</p>
+
+    <h3>Zum Ausprobieren</h3>
+    <p>Das Papierhaus mit seinem kleinen Spiel, der Controller-Test und die Suche in den Hilfeseiten laufen in deinem Browser. Manche Seiten sehen auch nach, welches System, welche Grafikkarte oder welchen Bildschirm du hast, damit sie dir das Passende vorschlagen können. Nichts davon wird irgendwohin geschickt, auch nicht, wonach du suchst. Was du unter „Geräte“ auswählst, steht in der Adresse der Seite, damit du sie weitergeben kannst. Wir speichern das nicht.</p>
+
+    <h3>Links und Downloads</h3>
+    <p>Die Dateien zum Herunterladen liegen bei GitHub, und Nightjar gibt es auch bei Google Play. Erst wenn du auf so einen Link klickst, sieht der andere Anbieter deine IP-Adresse. Ab dann gelten seine Regeln, also die <Out lang={lang} href="https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement">von GitHub</Out> oder die <Out lang={lang} href="https://policies.google.com/privacy?hl=de">von Google</Out>. Von welcher Seite du kommst, verraten wir ihm nicht. Genauso ist es, wenn du über GitHub Sponsors oder Buy Me a Coffee spendest.</p>
+    <p>Unser Server fragt selbst bei GitHub nach, welche Version die neueste ist. So muss dein Browser das nicht tun.</p>
+
+    <h3>Wenn du uns schreibst</h3>
+    <p>Deine Nachricht und deine Adresse benutzen wir, um dir zu antworten. Ist alles geklärt, löschen wir beides, außer ein Gesetz verpflichtet uns, es aufzuheben. Was du bei GitHub schreibst, ist dort öffentlich. Nur das Formular für Sicherheitslücken ist vertraulich.</p>
+    <p class="law">Rechtsgrundlage ist unser berechtigtes Interesse, dir zu antworten (Art.&nbsp;6 Abs.&nbsp;1 Buchst.&nbsp;f DSGVO).</p>
+  </Part>
+
+  <Part id="rubylight" title="Rubylight" line="Das Programm auf deinem PC" mark="gem">
+    <p>Du musst dich nirgends registrieren. Es gibt keine Werbung, keine Nutzungsstatistik und keine automatischen Absturzberichte, und kein Server von uns überträgt deine Streams.</p>
+
+    <h3>Von Anfang an eingeschaltet</h3>
+    <Points>
+      <div>
+        <dt>Nach Updates suchen</dt>
+        <dd>
+          <p>Rubylight fragt bei GitHub nach neuen Versionen: beim Start und dann jede Stunde oder einmal am Tag, nie während eines Streams. GitHub sieht deine IP-Adresse, aber nicht, welche Version du hast.</p>
+          <p class="off">Stell <b>Automatische Updates</b> auf <b>Aus</b>.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Fehlende Cover von Steam</dt>
+        <dd>
+          <p>Fehlt das Cover eines Steam-Spiels auf deinem PC, holt Rubylight es von Valves Bildserver. Valve sieht deine IP-Adresse und um welches Spiel es geht.</p>
+          <p class="off">Schalte <b>Steam-Bibliothek</b> aus.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Zu Hause gefunden werden</dt>
+        <dd>
+          <p>Rubylight macht deinen PC im Heimnetz unter seinem Namen bekannt, damit Nightjar und Moonlight ihn finden. Das bleibt in deinem eigenen Netzwerk.</p>
+          <p class="off">Schalte <b>Erkennung im lokalen Netzwerk</b> aus.</p>
+        </dd>
+      </div>
+    </Points>
+
+    <h3>Nur wenn du es benutzt</h3>
+    <Points>
+      <div>
+        <dt>Updates installieren</dt>
+        <dd><p>Die Dateien kommen von GitHub. Das gilt auch für das Zusatzteil für NVIDIA-Karten, sobald du es einmal angefordert hast.</p></dd>
+      </div>
+      <div>
+        <dt>Selbst ein Cover aussuchen</dt>
+        <dd><p>Dein Browser durchsucht eine Liste bei GitHub und holt die Bilder von IGDB, das zu Twitch gehört. Trägst du einen eigenen Schlüssel ein, fragt Rubylight auch SteamGridDB.</p></dd>
+      </div>
+      <div>
+        <dt>Über das Internet spielen</dt>
+        <dd><p>Standardmäßig aus. Um von außen erreichbar zu sein, fragt dein PC zwei Server nach seiner öffentlichen Adresse, einen vom Moonlight-Projekt und einen von Cloudflare. Diese Adresse legt er verschlüsselt in einem öffentlichen Verzeichnis ab, das auch BitTorrent-Programme nutzen. Lesen können diesen Eintrag nur deine gekoppelten Geräte. Das Verzeichnis läuft aber auf Rechnern fremder Leute, und die sehen die IP-Adresse deines PCs, wie bei jedem BitTorrent-Programm. Eine Einladung an Freunde nimmt denselben Weg.</p></dd>
+      </div>
+      <div>
+        <dt>KI-Assistenten</dt>
+        <dd><p>Rubylight selbst fragt bei keiner KI an. Lässt du einen Assistenten auf deinem PC Messwerte lesen oder den Bildschirm sehen, gibt er das meist an seinen eigenen Anbieter weiter. Beides ist standardmäßig aus.</p></dd>
+      </div>
+    </Points>
+
+    <h3>Bleibt auf deinem PC</h3>
+    <p>Deine Einstellungen, gekoppelten Geräte, Protokolle und die Messwerte für Stream-Tipps. Auch das Support-Paket ist nur eine Datei, und du entscheidest, wer sie bekommt. Adressen und Namen sind darin geschwärzt. Nur das Speicherabbild eines Absturzes kann sie noch enthalten, sogar Passwörter. Es kommt nur mit hinein, wenn du das einschaltest.</p>
+    <p class="more"><Button lang={lang} href="/docs/privacy/">Jede Verbindung im Einzelnen (Englisch)</Button></p>
+  </Part>
+
+  <Part id="nightjar" title="Nightjar" line="Die App auf deinen Geräten" mark="bird">
+    <p>Bild, Ton und deine Tastendrücke gehen zwischen deinem Gerät und deinem PC hin und her, ohne einen Server von uns dazwischen. Auch hier gibt es keine Registrierung, keine Werbung, keine Nutzungsstatistik und keine automatischen Absturzberichte.</p>
+
+    <h3>Von Anfang an eingeschaltet</h3>
+    <Points>
+      <div>
+        <dt>Nach Updates suchen</dt>
+        <dd>
+          <p>Beim Start fragt Nightjar bei GitHub nach neuen Versionen, höchstens alle zwölf Stunden. GitHub sieht deine IP-Adresse. Nightjar aus Google Play, als Flatpak oder auf einem LG-Fernseher fragt nie, denn dort kommen die Updates aus derselben Quelle wie die App.</p>
+          <p class="off">Schalte <b>Automatisch nach Updates suchen</b> aus.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Der Weg nach Hause</dt>
+        <dd>
+          <p>Nightjar fragt einen Server des Moonlight-Projekts nach der öffentlichen Adresse deines Heimnetzes, damit es deinen PC später auch von unterwegs erreicht. Dieser Server sieht die Adresse und sonst nichts über dich.</p>
+          <p class="off">Schalte <b>Über das Internet spielen</b> aus. Auf LG-Fernsehern fehlt dieser Schalter.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Wenn ein Stream scheitert</dt>
+        <dd>
+          <p>Auf Android fragt Nightjar dann einen Testserver des Moonlight-Projekts, ob dein Netzwerk Streams durchlässt. Auf anderen Geräten passiert das nur, wenn du den Test selbst startest.</p>
+          <p class="off">Schalte <b>Netzwerk nach Fehlern automatisch testen</b> aus.</p>
+        </dd>
+      </div>
+    </Points>
+
+    <h3>Nur wenn du es benutzt</h3>
+    <Points>
+      <div>
+        <dt>Unterwegs spielen</dt>
+        <dd><p>Bietet dein PC <b>Über das Internet spielen</b> an, finden er und dein Gerät sich über zwei Adressserver und das öffentliche Verzeichnis, das oben beschrieben ist. Was sie dort ablegen, ist verschlüsselt, aber die Rechner, auf denen das Verzeichnis läuft, sehen auch die IP-Adresse deines Geräts. Wenn dein PC schläft oder aus ist, sucht Nightjar ihn auch zu Hause auf diesem Weg, etwa alle zwei Minuten, solange die App offen ist.</p></dd>
+      </div>
+      <div>
+        <dt>Mikrofon, Kamera, Zwischenablage</dt>
+        <dd><p>Dein PC hört das Mikrofon erst, wenn du es einschaltest, und nichts wird aufgenommen. Die Kamera liest den Code zum Koppeln und behält kein Bild. Kopierten Text teilt Nightjar nur, wenn du das einschaltest.</p></dd>
+      </div>
+      <div>
+        <dt>Cover und Spielinfos</dt>
+        <dd><p>Mit eigenen Schlüsseln fragt Nightjar SteamGridDB und IGDB nach deinen Spielen. Auf Apple TV und LG-Fernsehern gibt es das nicht.</p></dd>
+      </div>
+      <div>
+        <dt>Problemberichte</dt>
+        <dd><p>Ein Bericht verlässt dein Gerät nur, wenn du ihn teilst. Adressen, die Namen deiner PCs, PINs und Passwörter stehen nicht darin.</p></dd>
+      </div>
+    </Points>
+
+    <h3>Bleibt auf deinem Gerät</h3>
+    <p>Deine gekoppelten PCs mit ihren Schlüsseln, deine Einstellungen, Cover und ein Protokoll. Notizen für Stream-Tipps werden nach spätestens 90&nbsp;Tagen gelöscht. Manche Geräte haben ihre Eigenheiten:</p>
+    <Points>
+      <div>
+        <dt>Android und Fire TV</dt>
+        <dd><p>Deine PCs, Schlüssel und Einstellungen kommen nicht in die Datensicherung von Android. Eine Datei mit Zeitmessungen deiner Streams kann darin landen.</p></dd>
+      </div>
+      <div>
+        <dt>Windows, Mac, Linux</dt>
+        <dd><p>Ein KI-Assistent sieht Messwerte oder den Stream nur, wenn du es erlaubst. Beides ist standardmäßig aus.</p></dd>
+      </div>
+      <div>
+        <dt>iPhone und iPad</dt>
+        <dd><p>Nightjar bittet um Zugriff auf dein lokales Netzwerk, weil es dort deinen PC findet. Nach Kamera, Mikrofon oder Fotos fragt es erst, wenn du sie zum ersten Mal benutzt.</p></dd>
+      </div>
+      <div>
+        <dt>Apple TV</dt>
+        <dd><p>Wer auf diesem Apple TV Nightjar benutzt, kann auch die gekoppelten PCs benutzen, sogar mit einem anderen Profil.</p></dd>
+      </div>
+      <div>
+        <dt>LG-Fernseher</dt>
+        <dd><p>Einstellungen, Schlüssel und Protokoll liegen in Nightjars eigenem Ordner auf dem Fernseher. Mikrofon und Zwischenablage benutzt es dort nicht.</p></dd>
+      </div>
+    </Points>
+    <p class="more"><Button lang={lang} href="/docs/nightjar/privacy/">Nightjar im Einzelnen (Englisch)</Button></p>
+  </Part>
+
+  <Part id="rights" title="Deine Rechte" line="Nach der DSGVO">
+    <p>Du darfst jederzeit fragen, was wir über dich wissen, und es berichtigen, löschen oder einschränken lassen (Art.&nbsp;15 bis 18). Wo das Gesetz es vorsieht, bekommst du deine Daten auch zum Mitnehmen (Art.&nbsp;20). Eine kurze Nachricht an die Adresse oben genügt. Unsere Antwort wird oft genauso kurz sein: Da ist nichts.</p>
+    <aside class="object">
+      <h3>Du kannst widersprechen</h3>
+      <p>Wo wir Daten wegen eines berechtigten Interesses verwenden, hast du das Recht, jederzeit zu widersprechen, und zwar aus Gründen, die sich aus deiner besonderen Situation ergeben (Art.&nbsp;21).</p>
+    </aside>
+    <p>Findest du, dass wir mit deinen Daten falsch umgehen, kannst du dich bei einer Datenschutzbehörde beschweren, zum Beispiel an deinem Wohnort (Art.&nbsp;77).</p>
+    <p>Du musst uns nichts mitteilen, um diese Website zu benutzen, und hier entscheidet nichts automatisch über dich.</p>
+    <p class="law">Stand: {checkedOn(lang)}, für Version {checked.version} von Rubylight und Nightjar.</p>
+  </Part>
+</TextPage>

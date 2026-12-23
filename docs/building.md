@@ -346,11 +346,4 @@ The development server proxies `/api` to `https://localhost:47990` by default. S
 
 ## Website
 
-[site/](../site) builds the project website at https://ramazankara.github.io/Rubylight/: a landing page plus these guides, rendered from the repository's Markdown. [.github/workflows/pages.yml](../.github/workflows/pages.yml) publishes it whenever `site/`, `docs/`, `README.md` or the Markdown in `rust/` changes on `main`. Until **Settings → Pages → Source** is set to GitHub Actions, it builds and checks the site but skips the deployment. To preview it, from the repository root:
-
-```sh
-python3 -m pip install -r site/requirements.txt
-python3 site/build.py
-```
-
-Open `_site/index.html`. The build fails on a broken link in a rendered page, README.md or the landing page: a file that doesn't exist, or a `#fragment` that names no heading or id in its target. The landing page's measurements are written into [site/index.html](../site/index.html); when a newer measurement replaces one, update it there too.
+[www/](../www/README.md) builds [rubylight.de](https://rubylight.de): the pages about Rubylight and Nightjar, and all these guides from the repository's Markdown. It needs Node; from `www/`, `npm ci` once, then `npm run dev` shows it and follows your changes. A dead link between two guides stops the build, which `python3 tools/dev.py check --local` runs when the website or a Markdown document has changed, and [www.yml](../.github/workflows/www.yml) after every push that touches one. Its [README](../www/README.md) also says how the site goes online, and what happens at its old addresses on GitHub Pages.

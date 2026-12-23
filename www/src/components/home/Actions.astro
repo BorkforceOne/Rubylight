@@ -1,0 +1,68 @@
+---
+/** The two ways to start. On a phone or tablet the program for the PC can't be used, so its place takes a link one can
+ *  send to the PC. */
+import Button from '@/components/Button.astro'
+import Icon from '@/components/Icon.astro'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { hero } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<div class="actions">
+  <Button href={to('pc', lang)} kind="primary" size="large" icon="down" lang={lang} class="for-pc">{hero.pc[lang]}</Button>
+  <Button href={to('nightjar', lang)} size="large" lang={lang} class="for-screen">{hero.nightjar[lang]}</Button>
+  <a class="button large to-pc" href={to('pc', lang)} data-share={hero.shared[lang]}><Icon name="share" /><span>{hero.share[lang]}</span></a>
+</div>
+
+<style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-block: var(--space-6) var(--space-5);
+  }
+
+  .actions :global(.button) {
+    white-space: nowrap;
+  }
+
+  .to-pc {
+    display: none;
+  }
+
+  @media (max-width: 359px) {
+    .actions :global(.button) {
+      padding-inline: var(--space-3);
+    }
+  }
+
+  @media (max-width: 899px), (max-height: 540px) {
+    .actions {
+      margin-block: var(--space-5) 0;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .for-pc {
+      display: none;
+    }
+
+    .to-pc {
+      display: inline-flex;
+    }
+
+    .for-screen {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .actions :global(.button) {
+      flex: 1 0 auto;
+      padding-inline: var(--space-3);
+    }
+  }
+</style>

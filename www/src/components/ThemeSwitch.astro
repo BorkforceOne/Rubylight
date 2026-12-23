@@ -1,0 +1,76 @@
+---
+/** The time of day. On the home page the sun also comes up over the paper house. */
+import { shared } from '@/i18n/shared.ts'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  lang: Lang
+}
+const t = shared[Astro.props.lang].theme
+---
+
+<button class="time" type="button" role="switch" aria-checked="false" aria-label={t.day} title={t.label} data-theme-switch>
+  <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+    <g class="sun">
+      <circle cx="12" cy="12" r="4.4"></circle>
+      <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"></path>
+    </g>
+    <path class="moon" d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7Z"></path>
+  </svg>
+</button>
+
+<script>
+  import { wireThemeSwitch } from '@/lib/theme.ts'
+  wireThemeSwitch()
+</script>
+
+<style>
+  .time {
+    display: none;
+    place-items: center;
+    inline-size: var(--control-height);
+    block-size: var(--control-height);
+    border-radius: var(--radius);
+    color: var(--ink);
+  }
+
+  :global(.js) .time {
+    display: grid;
+  }
+
+  @media (hover: hover) {
+    .time:hover {
+      background: var(--control);
+    }
+  }
+
+  svg {
+    overflow: visible;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .sun,
+  .moon {
+    transform-origin: 12px 12px;
+    transition:
+      rotate var(--duration-slow) var(--ease-standard),
+      scale var(--duration-slow) var(--ease-standard),
+      opacity var(--duration-base) var(--ease-standard);
+  }
+
+  .sun {
+    rotate: calc((1 - var(--day)) * -90deg);
+    scale: calc(0.3 + 0.7 * var(--day));
+    opacity: var(--day);
+  }
+
+  .moon {
+    rotate: calc(var(--day) * 90deg);
+    scale: calc(1 - 0.7 * var(--day));
+    opacity: calc(1 - var(--day));
+  }
+</style>

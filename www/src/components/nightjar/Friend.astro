@@ -1,0 +1,106 @@
+---
+/** A friend joins by link: a paper plane carries it over the three steps. */
+import type { Lang } from '@/i18n/routes.ts'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].friend
+---
+
+<section class="friend" aria-labelledby="friend-title">
+  <div class="wrap">
+    <div class="text">
+      <h2 class="headline" id="friend-title">{t.title}</h2>
+      <p class="lead">{t.lead}</p>
+    </div>
+    <div class="way">
+      <svg class="flight" viewBox="0 0 1240 230" aria-hidden="true">
+        <path class="line" d="M24 206C170 120 268 60 420 74S560 176 640 176 700 96 612 92 520 214 760 190 1010 76 1096 58" />
+        <g transform="translate(1112 52) rotate(-14)">
+          <path class="p0" d="M0 0 92 -34 26 18Z" />
+          <path class="p1" d="M92 -34 26 18 40 46Z" />
+          <path class="p2" d="M92 -34 40 46 62 26Z" />
+          <path class="p3" d="M92 -34 0 0 22 10Z" />
+          <path class="p4" d="M26 18 40 46 38 24Z" />
+        </g>
+      </svg>
+      <ol role="list">
+        {t.steps.map(([title, line]) => <li><h3 class="subhead">{title}</h3><p>{line}</p></li>)}
+      </ol>
+    </div>
+    <p class="fine">{t.tag}</p>
+  </div>
+</section>
+
+<style>
+  .friend {
+    padding-block-end: var(--section);
+  }
+
+  .text {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+  }
+
+  h2 {
+    max-inline-size: 15ch;
+  }
+
+  .way {
+    margin-block: var(--space-6) var(--space-6);
+  }
+
+  .flight {
+    display: none;
+    inline-size: 100%;
+    block-size: auto;
+    overflow: visible;
+  }
+
+  .line {
+    fill: none;
+    stroke: var(--line-strong);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 1 11;
+  }
+
+  .p0 { fill: #fe6884; }
+  .p1 { fill: #a70e30; }
+  .p2 { fill: #dc2047; }
+  .p3 { fill: #f64260; }
+  .p4 { fill: #800e2c; }
+
+  ol {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  li p {
+    margin-block-start: var(--space-2);
+  }
+
+  .fine {
+    max-inline-size: 90ch;
+  }
+
+  @media (min-width: 800px) {
+    .text {
+      grid-template-columns: 1fr minmax(0, 46ch);
+      align-items: end;
+    }
+
+    .flight {
+      display: block;
+    }
+
+    ol {
+      grid-template-columns: 5fr 5fr 4fr;
+      gap: var(--space-7);
+      margin-block-start: var(--space-5);
+    }
+  }
+</style>

@@ -18,12 +18,12 @@ checks (see plan()):
 - client/app sources to the Gradle unit tests of the touched classes;
 - rust/service, the Windows service's own workspace, to its fmt, clippy and
   tests (and the release suites, which check its version rule);
-- rust/web to the web console checks;
+- rust/web to the web console checks, www to the website's, and so does every
+  Markdown file, because the website shows the guides and links into the rest;
 - rust/release scripts to their unittest suites, tools/ to its own.
 
-Markdown is documentation and maps to nothing (in full check). Independent
-lanes run concurrently via ThreadPoolExecutor; one PASS/FAIL table is printed
-with <=40-line structured failure digests and each check's output in
+Independent lanes run concurrently via ThreadPoolExecutor; one PASS/FAIL table
+is printed with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
@@ -287,6 +287,15 @@ GRADLE_WIDE = ('client/build.gradle', 'client/settings.gradle', 'client/gradle.p
                'client/app/src/main/AndroidManifest.xml')
 # Client workspace files outside its members that change every member's build.
 CLIENT_WIDE = ('client/protocol/Cargo.toml', 'client/protocol/Cargo.lock', 'client/protocol/vendor/')
+# The website, the documents it shows with their pictures, and the console's colours and font, which it shares.
+# Together with every *.md they are the paths of its workflow.
+WEBSITE_INPUTS = ('www/', 'docs/', 'client/docs/', 'client/site/assets/', 'rust/web/src/styles/tokens.css',
+                  'rust/web/src/assets/fonts/', '.github/workflows/www.yml')
+# The npm projects with a check of their own: the folder, then its commands. --fast runs only the first.
+NPM_CHECKS = {
+    'web': ('rust/web', 'npm run check', 'node --test "*.test.mjs"', 'npm run build'),
+    'www': ('www', 'npm run check', 'npm test', 'npm run build', 'npm run verify', 'npm run moved'),
+}
 GRADLE_TASK = ':app:testDebugUnitTest'
 GRADLE_LINT_TASK = ':app:lintDebug'
 
@@ -484,7 +493,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     # App, console, docs and tooling edits do not need either Cargo dependency graph.
     # The host also consumes Nightjar crates by path, so protocol edits need both.
     cargo_paths = [p for p in paths if not p.endswith('.md')
-                   and not p.startswith(('client/app/', 'docs/', 'tools/', 'rust/web/', 'rust/release/'))]
+                   and not p.startswith(('client/app/', 'docs/', 'tools/', 'rust/web/', 'rust/release/', 'www/'))]
     host = workspace(root, '.')[0] if cargo_paths else {}
     client, client_default = {}, set()
     if any(p.startswith(CLIENT_WORKSPACE + '/') for p in cargo_paths):
@@ -496,7 +505,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     host_dirs, client_dirs, wdk_drivers = set(), set(), set()
     app_sources, notes, release, release_paths, tools_paths = [], [], set(), [], []
     release_full = False
-    client_all = service = gradle_all = web = tools = client_scripts = decky = interop_hit = arch_hit = i18n = code_map_hit = False
+    client_all = service = gradle_all = web = website = documents = tools = client_scripts = decky = interop_hit = arch_hit = i18n = code_map_hit = False
     for path in paths:
         hit = False
         if code_map.is_checked_doc(path):
@@ -506,7 +515,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
                 tools = True
                 tools_paths.append('tools/test_scaffold.py')
         if path.endswith('.md'):
-            if not hit and not generated_docs.affected([path]):
+            documents = True
+            if fast and not hit and not generated_docs.affected([path]):
                 notes.append(path)
             continue
         if path.endswith(('.rs', '.java', '.kt', '.c', '.cpp', '.h', '.hpp', '.ts', '.svelte')):
@@ -554,6 +564,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
         if path.startswith('rust/web/'):
             web = True
+            hit = True
+        if under(path, WEBSITE_INPUTS):
+            website = True
             hit = True
         if under(path, RELEASE_INPUTS):
             if path.startswith('rust/release/'):
@@ -657,6 +670,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(Check('app', 'gradle', skip='skipped in --fast'))
         if web:
             checks.append(Check('web', 'web', ['check']))
+        if website:
+            checks.append(Check('www', 'web', ['check']))
         if release:
             checks.append(Check('release-py', 'python', skip='skipped in --fast'))
         if tools:
@@ -686,6 +701,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
                                 skip='no unit tests cover ' + ', '.join(uncovered)))
     if web:
         checks.append(Check('web', 'web', ['check', 'node --test', 'build']))
+    if website or documents:
+        checks.append(Check('www', 'web', ['check', 'test', 'build', 'verify', 'moved']))
     if release:
         if is_windows:
             checks.append(Check('release-py', 'python', sorted(release)))
@@ -712,7 +729,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     if code_map_hit:
         checks.append(Check('code-map', 'code_map',
                             [*code_map.MAPS, *code_map.AGENT_DOCS, f'{code_map.SKILLS_DIR}/*/SKILL.md']))
-    if checks or arch_hit:
+    # Documents alone concern the website, and no rule about the code.
+    if arch_hit or any(check.name != 'www' or website for check in checks):
         checks.append(Check('arch-check', 'arch', ['tools/arch_check.py']))
     return checks, notes
 
@@ -1915,12 +1933,12 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             if list_path is not None:
                 list_path.unlink(missing_ok=True)
     if check.kind == 'web':
-        web = root / 'rust/web'
-        env = tool_env(fast=fast, lock_directory=lock_directory)
+        folder, *commands = NPM_CHECKS[check.name]
+        web = root / folder
+        env = tool_env(fast=fast, lock_directory=lock_directory) | {'ASTRO_TELEMETRY_DISABLED': '1'}
         if not web_dependencies(web, log, fresh_dependencies, env=env):
             return False
-        commands = ('npm run check',) if fast else ('npm run check', 'node --test "*.test.mjs"', 'npm run build')
-        for command in commands:
+        for command in commands[:1] if fast else commands:
             if run(command, log, web, env=env, shell=True):
                 return False
         return True

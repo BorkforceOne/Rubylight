@@ -1,0 +1,70 @@
+---
+/** Who is behind the two apps, and four things one can check. */
+import Icon from '@/components/Icon.astro'
+import { links } from '@/data/links.ts'
+import { guide } from '@/docs/index.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { maker } from './later.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const goes = { source: links.host, credits: to('credits', lang), privacy: to('privacy', lang), hardware: guide('docs/hardware-matrix.md') }
+---
+
+<section class="maker section" id="who" aria-labelledby="who-title">
+  <div class="wrap">
+    <h2 class="headline" id="who-title">{maker.title[lang]}</h2>
+    <p class="big">{maker.lead[lang]}</p>
+    <ul role="list">
+      {
+        maker.points.map(({ title, text, more, to: where }) => (
+          <li>
+            <h3 class="subhead">{title[lang]}</h3>
+            <p>{text[lang]}</p>
+            <p class="more"><a href={goes[where]} rel={goes[where].startsWith('http') ? 'noopener' : undefined}>{more[lang]}<Icon name={goes[where].startsWith('http') ? 'out' : 'right'} size={16} /></a></p>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>
+
+<style>
+  .maker {
+    background: var(--panel);
+  }
+
+  .big {
+    max-inline-size: 34ch;
+    margin-block: var(--space-5) var(--stack);
+    color: var(--ink);
+    font-size: var(--subhead);
+    font-weight: var(--weight-medium);
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+    gap: var(--space-6) var(--space-6);
+  }
+
+  li {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+    row-gap: var(--space-2);
+  }
+
+  .more a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-block-size: var(--control-height);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+</style>

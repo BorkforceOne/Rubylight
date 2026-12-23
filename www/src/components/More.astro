@@ -1,0 +1,38 @@
+---
+/** A link on a line of its own with an arrow behind it. When the words need two lines, the arrow stays with the last word.
+ *  `bare` leaves the arrow out where many such links stand together; one to another site always has it. */
+import Icon from '@/components/Icon.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { shared } from '@/i18n/shared.ts'
+
+interface Props {
+  href: string
+  text: string
+  lang: Lang
+  bare?: boolean
+}
+const { href, text, lang, bare = false } = Astro.props
+const away = /^https?:/.test(href)
+const last = text.slice(text.lastIndexOf(' ') + 1)
+---
+
+<a class="arrow" href={href} rel={away ? 'noopener' : undefined}>{text.slice(0, -last.length)}<span>{last}{(away || !bare) && <Icon name={away ? 'out' : 'right'} size={away ? 16 : 18} />}</span>{away && <span class="hush"> ({shared[lang].leaves})</span>}</a>
+
+<style>
+  .arrow {
+    display: inline-block;
+    padding-block: calc((var(--control-height) - 1lh) / 2);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .arrow > span {
+    white-space: nowrap;
+  }
+
+  .arrow :global(.icon) {
+    display: inline-block;
+    margin-inline-start: 0.4em;
+    vertical-align: -0.2em;
+  }
+</style>

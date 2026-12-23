@@ -1,0 +1,24 @@
+---
+/** The crescent of the home page's sky, cut from the same sheet and folded once (engine/sky.ts). It fills its box. */
+import { crescent, fold } from './moon.ts'
+---
+
+<svg class="crescent" viewBox="-1 -1 2 2" aria-hidden="true"><path class="moon-face" d={crescent}></path><path class="moon-fold" d={fold}></path></svg>
+
+<style is:global>
+  .crescent {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+    filter: drop-shadow(1px 3px 3px rgb(20 14 40 / 32%));
+  }
+
+  .moon-face {
+    fill: var(--orb);
+  }
+
+  .moon-fold {
+    fill: var(--orb-fold);
+  }
+</style>

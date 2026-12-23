@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256">
+  <!-- Somebody's work, for the laptop at the kitchen table: a letter with a picture, a table and a task bar on a paper morning. -->
+  <rect width="512" height="256" fill="#cfd3ea"/>
+  <path d="M0 170Q120 130 260 165T512 140V256H0Z" fill="#f0d3d2"/>
+  <path d="M0 205Q160 175 300 205T512 190V256H0Z" fill="#f6e6d3"/>
+  <rect x="26" y="26" width="250" height="196" rx="8" fill="#fffdf9"/><rect x="26" y="26" width="250" height="20" rx="8" fill="#e6e2ee"/><circle cx="38" cy="36" r="3.5" fill="#d01c48"/>
+  <rect x="48" y="62" width="120" height="11" rx="3" fill="#2a2438"/>
+  <rect x="48" y="86" width="200" height="6" rx="3" fill="#c9c5d6"/><rect x="48" y="100" width="188" height="6" rx="3" fill="#c9c5d6"/><rect x="48" y="114" width="204" height="6" rx="3" fill="#c9c5d6"/><rect x="48" y="128" width="120" height="6" rx="3" fill="#c9c5d6"/>
+  <rect x="48" y="146" width="96" height="58" rx="4" fill="#ded9ee"/><path d="M54 198L78 168L96 184L114 160L138 198Z" fill="#6a5aa8"/>
+  <rect x="156" y="150" width="92" height="6" rx="3" fill="#c9c5d6"/><rect x="156" y="164" width="80" height="6" rx="3" fill="#c9c5d6"/><rect x="156" y="178" width="96" height="6" rx="3" fill="#c9c5d6"/><rect x="156" y="192" width="50" height="6" rx="3" fill="#c9c5d6"/>
+  <rect x="296" y="44" width="196" height="172" rx="8" fill="#ffffff"/><rect x="296" y="44" width="196" height="18" rx="8" fill="#e6e2ee"/>
+  <rect x="312" y="74" width="30" height="6" rx="3" fill="#6a5aa8"/><rect x="356" y="74" width="30" height="6" rx="3" fill="#6a5aa8"/><rect x="400" y="74" width="30" height="6" rx="3" fill="#6a5aa8"/><rect x="444" y="74" width="30" height="6" rx="3" fill="#6a5aa8"/>
+  <rect x="312" y="94" width="18" height="6" rx="3" fill="#c9c5d6"/><rect x="356" y="94" width="30" height="6" rx="3" fill="#c9c5d6"/><rect x="400" y="94" width="22" height="6" rx="3" fill="#c9c5d6"/><rect x="444" y="94" width="26" height="6" rx="3" fill="#d01c48"/>
+  <rect x="312" y="114" width="30" height="6" rx="3" fill="#c9c5d6"/><rect x="356" y="114" width="22" height="6" rx="3" fill="#c9c5d6"/><rect x="400" y="114" width="26" height="6" rx="3" fill="#c9c5d6"/><rect x="444" y="114" width="18" height="6" rx="3" fill="#c9c5d6"/>
+  <rect x="312" y="134" width="22" height="6" rx="3" fill="#c9c5d6"/><rect x="356" y="134" width="26" height="6" rx="3" fill="#c9c5d6"/><rect x="400" y="134" width="18" height="6" rx="3" fill="#c9c5d6"/><rect x="444" y="134" width="30" height="6" rx="3" fill="#c9c5d6"/>
+  <rect x="312" y="154" width="26" height="6" rx="3" fill="#c9c5d6"/><rect x="356" y="154" width="18" height="6" rx="3" fill="#c9c5d6"/><rect x="400" y="154" width="30" height="6" rx="3" fill="#c9c5d6"/><rect x="444" y="154" width="22" height="6" rx="3" fill="#d01c48"/>
+  <rect x="312" y="174" width="18" height="6" rx="3" fill="#c9c5d6"/><rect x="356" y="174" width="30" height="6" rx="3" fill="#c9c5d6"/><rect x="400" y="174" width="22" height="6" rx="3" fill="#c9c5d6"/><rect x="444" y="174" width="26" height="6" rx="3" fill="#c9c5d6"/>
+  <rect x="312" y="194" width="30" height="6" rx="3" fill="#c9c5d6"/><rect x="356" y="194" width="22" height="6" rx="3" fill="#c9c5d6"/><rect x="400" y="194" width="26" height="6" rx="3" fill="#c9c5d6"/><rect x="444" y="194" width="18" height="6" rx="3" fill="#c9c5d6"/>
+  <rect y="238" width="512" height="18" fill="#2a2438"/><rect x="236" y="242" width="10" height="10" rx="2" fill="#d01c48"/><rect x="252" y="242" width="10" height="10" rx="2" fill="#8b8fcb"/><rect x="268" y="242" width="10" height="10" rx="2" fill="#f8d098"/>
+</svg>

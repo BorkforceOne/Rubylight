@@ -1,0 +1,680 @@
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoConsole.java b/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
+index 6f5004f112..3bc955816f 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
+@@ -33,6 +33,24 @@ final class DemoConsole {
+     /** The app ids Continue lists under the running game, last the newest. */
+     private static final int[] PLAYED = {4, 9, 3};
+ 
++    /** The games with wide art, by app id: demo/wide/N.jpg, the scenes of scripts/demo/covers_wide.mjs. */
++    static final int[] WIDE = {2, 3, 4, 9};
++
++    static String wideArt(int appId) {
++        return "/api/native/v1/hero/demo-" + appId;
++    }
++
++    /** The time played, in minutes; 0 where the PC doesn't say. */
++    private static int minutesPlayed(int appId) {
++        switch (appId) {
++            case 2: return 1450;
++            case 3: return 2520;
++            case 4: return 510;
++            case 9: return 740;
++            default: return 0;
++        }
++    }
++
+     private static long daysAgo(int appId) {
+         return Long.parseLong(LIBRARY[appId - 1][3]);
+     }
+@@ -50,7 +68,7 @@ final class DemoConsole {
+         }
+         DemoAsleep.recordRecent(context);
+         for (int app : starred) {
+-            repo.setFavourite(DemoFixtures.PC_UUID, "Living-room PC", app, titleOf(app), true);
++            repo.setFavourite(DemoFixtures.PC_UUID, DemoFixtures.pcNames[0], app, titleOf(app), true);
+         }
+         return repo;
+     }
+@@ -189,8 +207,13 @@ final class DemoConsole {
+                     .append(",\"running\":").append(racingRuns && i == 1)
+                     .append(",\"added\":true,\"last_played\":")
+                     .append(game[3] == null ? "null" : String.valueOf((System.currentTimeMillis() - Long.parseLong(game[3]) * DAY_MS) / 1000L))
+-                    .append(",\"artwork\":{\"cover\":\"/api/native/v1/cover/demo-").append(i + 1)
+-                    .append("\",\"version\":\"\"}}");
++                    .append(",\"artwork\":{\"cover\":\"/api/native/v1/cover/demo-").append(i + 1).append("\"");
++            for (int wide : WIDE) {
++                if (wide == i + 1) games.append(",\"hero\":\"").append(wideArt(wide)).append("\"");
++            }
++            games.append(",\"version\":\"\"}");
++            if (minutesPlayed(i + 1) > 0) games.append(",\"playtime_minutes\":").append(minutesPlayed(i + 1));
++            games.append("}");
+         }
+         appendMore(games);
+         boolean unadded = argument != null && argument.contains("include=unadded");
+@@ -234,7 +257,7 @@ final class DemoConsole {
+     }
+ 
+     private static String capabilities() {
+-        return "{\"ok\":{\"api_version\":1,\"host\":{\"name\":\"Living-room PC\",\"version\":\"6.4.5\",\"unique_id\":\"U\"},"
++        return "{\"ok\":{\"api_version\":1,\"host\":{\"name\":\"" + DemoFixtures.pcNames[0] + "\",\"version\":\"6.4.5\",\"unique_id\":\"U\"},"
+                 + "\"features\":[\"library\",\"session.close_game\",\"library.unadded\""
+                 + (hostAdds ? ",\"library.add\"" : "") + "],\"permissions\":{\"list\":true,\"view\":true,"
+                 + "\"launch\":true,\"host_control\":" + hostControl + "}}}";
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java b/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
+index f19662c348..067d062def 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
+@@ -55,6 +55,9 @@ public final class DemoFixtures {
+         return HostCapabilities.fromJson(json);
+     }
+ 
++    /** The PCs by name, the library's first: a picture in another language gives them its own. */
++    static String[] pcNames = {"Living-room PC", "Studio PC", "Laptop", "Office PC"};
++
+     /** What Living-room PC's host reports, on any ComputerDetails. */
+     public static void describeHost(ComputerDetails host) {
+         host.caps = hostCapabilities();
+@@ -77,7 +80,7 @@ public final class DemoFixtures {
+     public static List<ComputerDetails> computers() {
+         List<ComputerDetails> computers = new ArrayList<>();
+         if (noPcs) return computers;
+-        String[] names = fourthPc ? new String[] {"Living-room PC", "Studio PC", "Laptop", "Office PC"} : new String[] {"Living-room PC", "Studio PC", "Laptop"};
++        String[] names = fourthPc ? pcNames : java.util.Arrays.copyOf(pcNames, 3);
+         for (int i = 0; i < names.length; i++) {
+             ComputerDetails pc = new ComputerDetails();
+             pc.uuid = "d3e00000-0000-4000-8000-00000000000" + (i + 1);
+@@ -149,6 +152,20 @@ public final class DemoFixtures {
+                 for (int count; (count = input.read(buffer)) != -1;) output.write(buffer, 0, count);
+             }
+         }
++        // Wide art where HeroArtLoader looks before it asks a PC, for the games DemoConsole says have some.
++        for (int id : DemoConsole.WIDE) {
++            NvApp app = new NvApp(DemoConsole.LIBRARY[id - 1][0], id, true);
++            String name = app.getAssetCacheKey() + "_" + Integer.toHexString(DemoConsole.wideArt(id).hashCode()) + ".img";
++            if (noArt) {
++                CacheHelper.deleteCacheFile(context.getCacheDir(), "heroart", PC_UUID, name);
++                continue;
++            }
++            try (InputStream input = context.getAssets().open("demo/wide/" + id + ".jpg");
++                 OutputStream output = CacheHelper.openCacheFileForOutput(context.getCacheDir(), "heroart", PC_UUID, name)) {
++                byte[] buffer = new byte[8192];
++                for (int count; (count = input.read(buffer)) != -1;) output.write(buffer, 0, count);
++            }
++        }
+         // A big library repeats the covers, each game with a file of its own; written once, a start reads what is there.
+         for (int i = 0; i < DemoConsole.more && !noArt; i++) {
+             NvApp app = new NvApp(DemoConsole.moreTitle(i), DemoConsole.MORE_ID + i, true);
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java b/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
+index a0afc30381..d24f7f8744 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
+@@ -172,11 +172,11 @@ public final class DemoLauncherActivity extends Activity {
+                 .putExtra(com.limelight.ui.ShellBar.EXTRA_FROM_SHELL, "settings".equals(screen))
+                 .putExtra(com.limelight.console.AllGamesActivity.EXTRA_FILTER, getIntent().getStringExtra("filter"))
+                 .putExtra("position", getIntent().getStringExtra("position"))
+-                .putExtra(AppView.UUID_EXTRA, DemoFixtures.PC_UUID).putExtra(AppView.NAME_EXTRA, "Living-room PC")
+-                .putExtra("host_uuid", DemoFixtures.PC_UUID).putExtra("host_name", "Living-room PC")
++                .putExtra(AppView.UUID_EXTRA, DemoFixtures.PC_UUID).putExtra(AppView.NAME_EXTRA, DemoFixtures.pcNames[0])
++                .putExtra("host_uuid", DemoFixtures.PC_UUID).putExtra("host_name", DemoFixtures.pcNames[0])
+                 // The game detail: "--ei app 2" opens Racing Game (the running one), any other id its own card.
+                 .putExtra(GameDetailActivity.EXTRA_HOST_UUID, DemoFixtures.PC_UUID)
+-                .putExtra(GameDetailActivity.EXTRA_HOST_NAME, "Living-room PC")
++                .putExtra(GameDetailActivity.EXTRA_HOST_NAME, DemoFixtures.pcNames[0])
+                 .putExtra(GameDetailActivity.EXTRA_APP_ID, getIntent().getIntExtra("app", 2))
+                 .putExtra(GameDetailActivity.EXTRA_TITLE, DemoConsole.titleOf(getIntent().getIntExtra("app", 2)));
+         if (asleep && "detail".equals(screen)) {
+diff --git a/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java b/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
+index 32c93a0b3e..31f27a0a33 100644
+--- a/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
++++ b/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
+@@ -55,7 +55,8 @@ import java.util.concurrent.TimeUnit;
+  * Draws the demo's screens to PNGs on the JVM, at any window, look, font size and language. Set NIGHTJAR_PREVIEW_OUTPUT to a
+  * directory with a scenes.txt, one picture per line: {@code name device key=value ...}. The keys are the demo launcher's extras
+  * and look, font, lang, keys (D-pad presses), click (a view's id), press (words on the screen, _ for a space), scroll (id:px)
+- * and wait (ms). open=preferences.RadialWheelActivity draws a page the launcher doesn't know.
++ * and wait (ms). open=preferences.RadialWheelActivity draws a page the launcher doesn't know. dpi=xxxhdpi draws it larger, bars=28,20
++ * leaves a phone's system bars that much room (dp, both empty), pcs=A,B,C,D names the PCs (_ for a space) and words=none hides every word.
+  */
+ @RunWith(RobolectricTestRunner.class)
+ @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@@ -66,6 +67,7 @@ public class DesignShotsTest {
+     static {
+         DEVICES.put("phone", "w412dp-h915dp-port-%s-xhdpi");
+         DEVICES.put("phone393", "w393dp-h852dp-port-%s-xhdpi");
++        DEVICES.put("phone384", "w384dp-h832dp-port-%s-xhdpi");
+         DEVICES.put("phoneland", "w915dp-h412dp-land-%s-xhdpi");
+         DEVICES.put("handheld", "w853dp-h480dp-land-%s-xhdpi");
+         DEVICES.put("handheldsmall", "w640dp-h360dp-land-%s-xhdpi");
+@@ -111,7 +113,8 @@ public class DesignShotsTest {
+         }
+         String look = keys.getOrDefault("look", "dark");
+         String lang = keys.get("lang");
+-        String qualifiers = String.format(DEVICES.get(device), "day".equals(look) ? "notnight" : "night");
++        String qualifiers = String.format(DEVICES.get(device), "day".equals(look) ? "notnight" : "night")
++                .replace("xhdpi", keys.getOrDefault("dpi", "xhdpi"));
+         RuntimeEnvironment.setQualifiers((lang == null ? "en-rUS" : lang) + "-" + qualifiers);
+         RuntimeEnvironment.setFontScale(Float.parseFloat(keys.getOrDefault("font", "1")));
+         boolean tv = "tv".equals(device);
+@@ -123,8 +126,18 @@ public class DesignShotsTest {
+         gl.savedFingerprint = Build.FINGERPRINT;
+         gl.glRenderer = "Demo";
+         gl.writePreferences();
+-        bindDemoService(app);
++        String[] names = DemoFixtures.pcNames;
++        if (keys.containsKey("pcs")) DemoFixtures.pcNames = keys.get("pcs").replace('_', ' ').split(",");
++        try {
++            bindDemoService(app);
++            shoot(app, name, look, tv, keys, directory, log);
++        } finally {
++            DemoFixtures.pcNames = names;
++        }
++    }
+ 
++    private void shoot(Application app, String name, String look, boolean tv, Map<String, String> keys, File directory,
++                       java.io.PrintStream log) throws Exception {
+         Intent launch = new Intent(app, DemoLauncherActivity.class);
+         for (Map.Entry<String, String> entry : keys.entrySet()) {
+             String value = entry.getValue();
+@@ -155,6 +168,10 @@ public class DesignShotsTest {
+             controller.setup().visible();
+             Activity screen = controller.get();
+             if (tv || keys.containsKey("keys")) TvScreensPreviewTest.leaveTouchMode(screen);
++            if (keys.containsKey("bars")) {
++                settle(screen, w, h, 200);
++                bars(screen, keys.get("bars"), density);
++            }
+             settle(screen, w, h, Integer.parseInt(keys.getOrDefault("wait", "900")));
+             if (keys.containsKey("scroll")) {
+                 for (String step : keys.get("scroll").split(",")) {
+@@ -189,6 +206,11 @@ public class DesignShotsTest {
+                     settle(screen, w, h, 400);
+                 }
+             }
++            if (keys.containsKey("bars")) {
++                bars(screen, keys.get("bars"), density);
++                settle(screen, w, h, 300);
++            }
++            if ("none".equals(keys.get("words"))) withoutWords(screen.getWindow().getDecorView());
+             View focus = screen.getWindow().getDecorView().findFocus();
+             log.println("SHOT " + name + " focus=" + (focus == null ? "none" : focus.toString()));
+             Dialog over = ShadowDialog.getLatestDialog();
+@@ -199,6 +221,30 @@ public class DesignShotsTest {
+         ShadowLooper.idleMainLooper(50, TimeUnit.MILLISECONDS);
+     }
+ 
++    /** The room a phone keeps for its clock and its gesture bar: {@code top,bottom} in dp. */
++    private static void bars(Activity screen, String room, float density) {
++        String[] at = room.split(",");
++        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(screen.getWindow().getDecorView(),
++                new androidx.core.view.WindowInsetsCompat.Builder().setInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars(),
++                        androidx.core.graphics.Insets.of(0, Math.round(Integer.parseInt(at[0]) * density),
++                                0, Math.round(Integer.parseInt(at[1]) * density))).build());
++    }
++
++    /** Every word invisible, its place kept: for a picture that stands for every language. */
++    private static void withoutWords(View view) {
++        if (view instanceof TextView) {
++            ((TextView) view).setTextColor(0);
++            ((TextView) view).setHintTextColor(0);
++            CharSequence text = ((TextView) view).getText();
++            // A key's name in its frame is drawn in colours of its own.
++            if (text instanceof android.text.Spanned && ((android.text.Spanned) text)
++                    .getSpans(0, text.length(), android.text.style.ReplacementSpan.class).length > 0) view.setAlpha(0);
++        }
++        if (view instanceof ViewGroup) {
++            for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) withoutWords(((ViewGroup) view).getChildAt(i));
++        }
++    }
++
+     private static InputSource inputOf(String name) {
+         return InputSource.valueOf(name.toUpperCase(java.util.Locale.ROOT));
+     }
+diff --git a/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java b/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java
+index f2861d3f86..3422723c92 100644
+--- a/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java
++++ b/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java
+@@ -49,6 +49,8 @@ import java.util.concurrent.TimeUnit;
+  * {@code cc-picture} is that module of the Control Center, {@code cc-shortcuts} and {@code cc-overlay} are pages of it, and
+  * {@code cc-problems}, {@code cc-call} and {@code cc-phonecall} are Quick with something to say. {@code stats-detailed} is that style of
+  * the stats, {@code stats-dialog} what sets them up, {@code stats-call} a call's notice, and {@code wheel} the quick wheel.
++ * {@code tv@xxxhdpi} draws a device larger. A picture {@code game...} is a still of a stream beside the list, for a device alone
++ * ({@code game-tv.png}) or for all ({@code game.png}): Racing Game then runs, with nothing over it but what the state names.
+  */
+ @RunWith(RobolectricTestRunner.class)
+ @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@@ -61,7 +63,7 @@ public class OverlayShotsTest {
+             "tv", "w960dp-h540dp-land-television-%s-xhdpi");
+ 
+     private File directory;
+-    private String art;
++    private String art, window, density;
+ 
+     @Test public void scenes() throws Exception {
+         String output = System.getenv("NIGHTJAR_PREVIEW_OUTPUT");
+@@ -79,10 +81,13 @@ public class OverlayShotsTest {
+                 String[] at = line.substring(9).trim().split("\\s+");
+                 for (String state : at[0].split(",")) for (String form : at[1].split(",")) for (String look : at[2].split(","))
+                     for (String lang : at[3].split(",")) for (String font : at[4].split(",")) for (String behind : at[5].split(",")) {
+-                        String name = String.join("-", state, form, look, lang, font, behind);
++                        String[] sized = form.split("@");
++                        String name = String.join("-", state, sized[0], look, lang, font, behind);
+                         try {
+                             art = behind;
+-                            shoot(name, state, form, look, lang, Float.parseFloat(font));
++                            window = sized[0];
++                            density = sized.length > 1 ? sized[1] : "xhdpi";
++                            shoot(name, state, window, look, lang, Float.parseFloat(font));
+                             log.println("SHOT " + name);
+                         } catch (Throwable t) {
+                             failed++;
+@@ -101,7 +106,7 @@ public class OverlayShotsTest {
+ 
+     private void shoot(String name, String state, String form, String look, String lang, float font) throws Exception {
+         RuntimeEnvironment.setQualifiers((lang.equals("en") ? "en-rUS" : lang) + "-"
+-                + String.format(DEVICES.get(form), look.equals("day") ? "notnight" : "night"));
++                + String.format(DEVICES.get(form), look.equals("day") ? "notnight" : "night").replace("xhdpi", density));
+         RuntimeEnvironment.setFontScale(font);
+         SharedPreferences.Editor prefs = PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit().clear()
+                 .putString(Motion.REDUCE_MOTION, Motion.REDUCE).putBoolean(AppTheme.HIGH_CONTRAST, look.equals("hc"));
+@@ -129,6 +134,16 @@ public class OverlayShotsTest {
+     private Bitmap behind(int w, int h) {
+         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+         Canvas canvas = new Canvas(out);
++        if (art.startsWith("game")) {
++            File own = new File(directory, art + "-" + window + ".png");
++            Bitmap still = BitmapFactory.decodeFile((own.isFile() ? own : new File(directory, art + ".png")).getPath());
++            float scale = Math.max((float) w / still.getWidth(), (float) h / still.getHeight());
++            canvas.translate((w - still.getWidth() * scale) / 2, (h - still.getHeight() * scale) / 2);
++            canvas.scale(scale, scale);
++            canvas.drawBitmap(still, 0, 0, new Paint(Paint.FILTER_BITMAP_FLAG));
++            still.recycle();
++            return out;
++        }
+         if (art.equals("white") || art.equals("black")) {
+             canvas.drawColor(art.equals("white") ? 0xFFFFFFFF : 0xFF000000);
+             return out;
+@@ -234,6 +249,20 @@ public class OverlayShotsTest {
+             state.quickSuspendOffered = state.quickSuspendPaused = true;
+             state.startBitrateText = () -> activity.getString(R.string.stream_bitrate_keep);
+             state.startBitrateKeep = () -> { };
++            if (art.startsWith("game")) {
++                state.appName = "Racing Game";
++                state.overlayShown = state.zoomEnabled = state.externalDisplays = state.quickSuspendPaused = false;
++                // Nobody has a mouse at the TV.
++                state.mouseConnected = state.controllerMouseAvailable = !window.equals("tv");
++                if (window.equals("tv")) {
++                    state.streamWidth = 3840;
++                    state.streamHeight = 2160;
++                    state.streamFps = 60;
++                    state.bitrateKbps = 60000;
++                }
++                state.connection = new com.limelight.console.ConnectionInfo(name.contains("-de-") ? "Gaming-PC" : "Gaming PC",
++                        state.videoFormat, state.streamWidth, state.streamHeight, state.streamFps, state.bitrateKbps, null, 4);
++            }
+             if (module.equals("problems")) {
+                 state.problems = activity.getString(R.string.pc_problem_sound_stopped);
+                 state.problemsReconnect = true;
+@@ -298,7 +327,8 @@ public class OverlayShotsTest {
+             CharSequence text = com.limelight.binding.video.PerformanceHudConfig.defaults().withStyle(style).format(activity,
+                     new com.limelight.binding.video.PerformanceHudConfig.Snapshot("1920x1080 · 120 FPS · HEVC", 119.9f,
+                             com.limelight.binding.video.PerformanceOverlay.Health.GOOD, 119.9f, 120, 38.4f, 41, .1f,
+-                            6, 1, 2.1f, 2.6f, 1.6f, 4.1f, false, null, null, 0), null, "84%", "20:15");
++                            6, 1, 2.1f, 2.6f, 1.6f, 4.1f, false, null, null, 0), null,
++                    art.startsWith("game") ? null : "84%", art.startsWith("game") ? null : "20:15");
+             if (state.equals("stats-graph")) {
+                 line = false;
+                 text = "1920x1080 · 120 FPS · HEVC\nNetwork: 6 ms\n\nFrame pacing\n▁▂▁▃▁▁▂▅▁▁.▂▁▁▃▁▁▇▁▁▂▁▁▁▂▁▁▃▁▁▁▂";
+@@ -314,6 +344,10 @@ public class OverlayShotsTest {
+             notice.setText(R.string.slow_connection_msg);
+             notice.setVisibility(View.VISIBLE);
+             ((FrameLayout.LayoutParams) notice.getLayoutParams()).topMargin = Math.round(180 * size.density);
++            if (art.startsWith("game")) {
++                hint.setVisibility(View.GONE);
++                notice.setVisibility(View.GONE);
++            }
+             OverlayFit.show(first, second, panel, text, style.ordinal() == 0 ? 10 : line ? 13 : 12, !line, false);
+         }
+         window.measure(View.MeasureSpec.makeMeasureSpec(size.widthPixels, View.MeasureSpec.EXACTLY),
+diff --git a/client/protocol/desktop-ui/src/ui/demo.rs b/client/protocol/desktop-ui/src/ui/demo.rs
+index cba4682cbb..91ff5c4abd 100644
+--- a/client/protocol/desktop-ui/src/ui/demo.rs
++++ b/client/protocol/desktop-ui/src/ui/demo.rs
+@@ -73,7 +73,7 @@ pub(crate) const COVERS: [&[u8]; 36] = covers!(
+ 
+ const RUNNING: usize = 1;
+ /// What Continue holds, as in the design's Home: a game's place and the days since it was played.
+-const RECENTS: [(usize, u64); 3] = [(2, 1), (8, 3), (3, 8)];
++const RECENTS: [(usize, u64); 6] = [(2, 1), (8, 3), (3, 9), (11, 12), (29, 20), (32, 45)];
+ /// The first of [`RECENTS`]: what Home continues when nothing runs, and whose page the demo opens.
+ pub(super) const PLAYED_GAME: u32 = 1002;
+ const FIRST_APP: u32 = 1000;
+@@ -238,7 +238,8 @@ pub fn covers(hosts: &mut Hosts, ctx: &egui::Context) {
+             image.clone(),
+             egui::TextureOptions::LINEAR,
+         );
+-        let hero_img = hero_art::flagship_hero(n)
++        let hero_img = wide_art(n)
++            .or_else(|| hero_art::flagship_hero(n))
+             .cloned()
+             .unwrap_or_else(|| synthesize_hero_banner(&image));
+         let hero_soft = crate::ambient::PreparedCover::from_wide(&hero_img);
+@@ -254,6 +255,31 @@ pub fn covers(hosts: &mut Hosts, ctx: &egui::Context) {
+     }
+ }
+ 
++/// The wide scenes of scripts/demo/covers_wide.mjs, by a game's place: the ones the Android demo has.
++fn wide_art(n: usize) -> Option<&'static egui::ColorImage> {
++    static ART: std::sync::OnceLock<Vec<(usize, egui::ColorImage)>> = std::sync::OnceLock::new();
++    let all = ART.get_or_init(|| {
++        [1_usize, 2, 3, 8]
++            .into_iter()
++            .filter_map(|n| {
++                let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
++                    "../../app/src/debug/assets/demo/wide/{}.jpg",
++                    n + 1
++                ));
++                let image = image::load_from_memory(&std::fs::read(file).ok()?)
++                    .ok()?
++                    .to_rgba8();
++                let size = [image.width() as usize, image.height() as usize];
++                Some((
++                    n,
++                    egui::ColorImage::from_rgba_unmultiplied(size, &image),
++                ))
++            })
++            .collect()
++    });
++    all.iter().find(|(at, _)| *at == n).map(|(_, image)| image)
++}
++
+ /// Builds a crisp 16:9 widescreen hero banner (`640x360`) from a demo cover's upper-middle
+ /// key artwork band using high-quality Lanczos3 resampling (zero muddy blur).
+ fn synthesize_hero_banner(cover: &egui::ColorImage) -> egui::ColorImage {
+diff --git a/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs b/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
+index f9e365fbde..51385cc800 100644
+--- a/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
++++ b/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
+@@ -19,6 +19,10 @@
+ //! Looks are `night`, `day`, `oled` and `hc`. `art=cover` and `art=none` take the game on the stage or on the
+ //! page its wide art and all of it, `long` gives it a long title, `idle` ends it, `empty` leaves the PC without games and
+ //! `work` lets it offer Work, `moonlight` finds Moonlight on this computer. `tv`, `touch` and `safe=<top>,<bottom>` are the device's.
++//!
++//! For the website: `pcs=A,B,C,D` names the PCs (`_` for a space), `plain` leaves out what IGDB says, `pad` connects a DualSense,
++//! `calm` takes the focus away before the picture and `wordless` every word. `seek <words>` searches for them, and
++//! `work <tab>` opens a running workstation on `overview`, `applications` or, before its start, `idle`.
+ 
+ use super::*;
+ use crate::config::{Language, Theme};
+@@ -43,6 +47,7 @@ struct Scene {
+     safe: (f32, f32),
+     input: Option<InputSource>,
+     steps: Vec<Do>,
++    pcs: Vec<String>,
+ }
+ 
+ /// One thing that happens in a scene.
+@@ -55,6 +60,8 @@ enum Do {
+     Write(String),
+     /// A dialog the app opens in answer to a command.
+     Ask(String),
++    Seek(String),
++    Work(String),
+ }
+ 
+ fn scene(line: &str) -> Result<Scene, String> {
+@@ -89,6 +96,7 @@ fn scene(line: &str) -> Result<Scene, String> {
+         safe: (0.0, 0.0),
+         input: None,
+         steps: Vec::new(),
++        pcs: Vec::new(),
+     };
+     for word in words {
+         match word.split_once('=') {
+@@ -103,13 +111,28 @@ fn scene(line: &str) -> Result<Scene, String> {
+                 let (top, bottom) = insets.split_once(',').unwrap_or((insets, "0"));
+                 scene.safe = (number(top)?, number(bottom)?);
+             }
++            Some(("pcs", names)) => {
++                scene.pcs = names.replace('_', " ").split(',').map(str::to_owned).collect();
++            }
+             Some(("input", "remote")) => scene.input = Some(InputSource::Remote),
+             Some(("input", device)) => match parse(&format!("input {device}"))? {
+                 Step::Input(source) => scene.input = Some(source),
+                 _ => unreachable!("an input"),
+             },
+-            None if ["long", "idle", "empty", "work", "tv", "touch", "moonlight"]
+-                .contains(&word) =>
++            None if [
++                "long",
++                "idle",
++                "empty",
++                "work",
++                "tv",
++                "touch",
++                "moonlight",
++                "plain",
++                "pad",
++                "calm",
++                "wordless",
++            ]
++            .contains(&word) =>
+             {
+                 scene.has.push(word.to_owned());
+             }
+@@ -124,6 +147,8 @@ fn scene(line: &str) -> Result<Scene, String> {
+                 Do::Ask(name.trim().to_owned())
+             }
+             Some(("write", text)) => Do::Write(text.trim().to_owned()),
++            Some(("seek", text)) => Do::Seek(text.trim().to_owned()),
++            Some(("work", tab)) => Do::Work(tab.trim().to_owned()),
+             _ => Do::Demo(parse(step)?),
+         });
+     }
+@@ -200,6 +225,30 @@ fn dressed(scene: &Scene) -> Frames {
+     if let Some(source) = scene.input {
+         f.l.input_source = source;
+     }
++    if has("plain") {
++        f.hosts.facts = Default::default();
++    }
++    if !scene.pcs.is_empty() {
++        f.l.display = crate::stream_types::Display {
++            width: 2560,
++            height: 1440,
++            refresh_hz: 144.0,
++            refresh_reported: true,
++        };
++        for (pc, name) in f.hosts.list.iter_mut().zip(&scene.pcs) {
++            pc.record.name = name.clone();
++        }
++    }
++    if has("pad") {
++        // The right stick tilted, the cross held, R2 past its middle.
++        f.pads.pads = vec![crate::pads_view::PadEntry {
++            index: 0,
++            key: crate::ui::demo::PAD.into(),
++            name: "DualSense Wireless Controller".into(),
++            brand: crate::pads_view::PadBrand::PlayStation,
++            read_raw: Some(Arc::new(|| (1, [0, 0, 19_500, -13_800, 0, 21_000]))),
++        }];
++    }
+     let mobile = MobileContext {
+         safe: SafeAreaInsets {
+             top: scene.safe.0,
+@@ -332,6 +381,16 @@ fn act(f: &mut Frames, step: &Do) {
+             f.settle();
+             return;
+         }
++        Do::Seek(text) => {
++            f.l.library_query = text.clone();
++            f.settle();
++            return;
++        }
++        Do::Work(tab) => {
++            super::work_tests::open_workstation(f, tab);
++            f.settle();
++            return;
++        }
+     };
+     match step {
+         Step::Go(Page::FirstRun | Page::FirstRunFound) => {
+@@ -363,6 +422,15 @@ fn act(f: &mut Frames, step: &Do) {
+     }
+ }
+ 
++/// Takes the words out of a picture.
++fn wordless(shape: &mut egui::Shape) {
++    match shape {
++        egui::Shape::Text(_) => *shape = egui::Shape::Noop,
++        egui::Shape::Vec(shapes) => shapes.iter_mut().for_each(wordless),
++        _ => {}
++    }
++}
++
+ #[test]
+ #[ignore = "writes PNGs; set NIGHTJAR_SHOTS"]
+ fn scene_screenshots() {
+@@ -394,6 +462,20 @@ fn scene_screenshots() {
+                     for _ in 0..6 {
+                         f.settle();
+                     }
++                    let has = |flag: &str| scene.has.iter().any(|h| h == flag);
++                    if has("calm") {
++                        f.ctx.memory_mut(|m| {
++                            if let Some(id) = m.focused() {
++                                m.surrender_focus(id);
++                            }
++                        });
++                        f.settle();
++                    }
++                    if has("wordless") {
++                        for clipped in &mut f.shapes {
++                            wordless(&mut clipped.shape);
++                        }
++                    }
+                     f.shoot(&dir, &scene.name);
+                 }
+             });
+diff --git a/client/protocol/desktop-ui/src/ui/tests/work_tests.rs b/client/protocol/desktop-ui/src/ui/tests/work_tests.rs
+index f6be310127..d254a9d68a 100644
+--- a/client/protocol/desktop-ui/src/ui/tests/work_tests.rs
++++ b/client/protocol/desktop-ui/src/ui/tests/work_tests.rs
+@@ -3090,6 +3090,117 @@ fn stage_shot(f: &mut Frames, shot: Shot) {
+     }
+ }
+ 
++/// A workstation as the website shows it, in the scene's language: one display, programs of no maker, no security key.
++pub(super) fn open_workstation(f: &mut Frames, tab: &str) {
++    let german = f.l.settings.language == crate::config::Language::German;
++    let say = |en: &str, de: &str| if german { de } else { en }.to_owned();
++    let mut work = shot_state(if tab == "idle" {
++        Shot::Idle
++    } else {
++        Shot::Active
++    });
++    work.capabilities.security_key = false;
++    work.grants
++        .peripherals
++        .remove(&PeripheralClass::SecurityKey);
++    for viewer in &mut work.viewers {
++        viewer.device = "Tablet".into();
++    }
++    let photo = say("Photo editor", "Bildbearbeitung");
++    let table = say("Spreadsheet", "Tabellenkalkulation");
++    let notes = say("Notes", "Notizen");
++    let app = |app_id, name: &str, category: &str, pinned, running: bool| WorkAppEntry {
++        app_id,
++        name: name.into(),
++        category: category.into(),
++        pinned,
++        state: if running {
++            AppLaunchState::Running
++        } else {
++            AppLaunchState::Closed
++        },
++        presentation: running.then_some(1),
++        handoff: AppHandoffPolicy::SeparateInstanceOnly,
++        can_create_shortcut: false,
++    };
++    work.apps = vec![
++        app(101, &photo, "Creative", true, true),
++        app(102, &table, "Office", true, true),
++        app(103, &notes, "Office", false, true),
++        app(
++            104,
++            &say("Text editor", "Texteditor"),
++            "Development",
++            false,
++            false,
++        ),
++    ];
++    let task = |pid, name: &str, cpu, memory| WorkProcessEntry {
++        pid,
++        created_unix_ms: 1_700_000_001_000,
++        label: name.into(),
++        kind: WorkProcessKind::App,
++        cpu_pct: Some(cpu),
++        memory_mib: Some(memory),
++        can_terminate: true,
++    };
++    work.processes = vec![
++        task(4120, &photo, 12.0, 1240),
++        task(5316, &table, 3.0, 420),
++        task(6088, &notes, 1.0, 180),
++    ];
++    work.terminal.note = None;
++    let named = [
++        (say("Editing suite", "Videoschnitt"), Template::Creative, 3),
++        (say("Code review", "Code-Review"), Template::Development, 4),
++        (say("Meeting desk", "Besprechung"), Template::Office, 2),
++    ];
++    work.recent_workspaces = named
++        .iter()
++        .enumerate()
++        .map(|(n, (name, template, apps))| RecentWorkspaceSummary {
++            key: format!("ws-{n}"),
++            name: name.clone(),
++            template: *template,
++            apps: *apps,
++            displays: 1,
++        })
++        .collect();
++    let items = named
++        .iter()
++        .enumerate()
++        .map(
++            |(n, (name, template, apps))| nightjar_policy::workstation::panel::Item {
++                key: (n + 1).to_string(),
++                name: name.clone(),
++                template: *template,
++                apps: *apps,
++                displays: 1,
++                autosave: n == 1,
++            },
++        )
++        .collect();
++    let host = f.hosts.list[0].id;
++    let pc = &mut f.hosts.list[0];
++    offer_work(pc, true);
++    pc.record.last_home_work = true;
++    pc.native.work = Some(work);
++    if tab != "idle" {
++        pc.native.workspace = Some(std::sync::Arc::new(Desk(items)));
++        f.settle();
++        f.l.work_ui
++            .set_active_attachment(Some(WorkAttachmentTag {
++                host_id: host,
++                attachment_epoch: 1,
++                generation: 42,
++            }));
++    }
++    f.settle();
++    if tab == "applications" {
++        f.l.work_ui.select_tab(WorkTab::Applications);
++    }
++}
++
+ /// Every state and section of Work, then the page in every look, on every form of screen and in the
+ /// longest languages. Set NIGHTJAR_SHOTS to the folder, and NIGHTJAR_SHOTS_JA_FONT to a Japanese typeface. A
+ /// `scenes.txt` in the folder keeps to the names that contain one of its lines.

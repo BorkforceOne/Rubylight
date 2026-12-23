@@ -1,0 +1,47 @@
+---
+/** Numbered steps. Each child is an <li>. */
+---
+
+<ol class="steps" role="list"><slot /></ol>
+
+<style is:global>
+  .steps {
+    counter-reset: step;
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .steps > li {
+    counter-increment: step;
+    position: relative;
+    min-inline-size: 0;
+    padding-inline-start: 56px;
+    min-block-size: 40px;
+  }
+
+  .steps > li::before {
+    content: counter(step);
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: grid;
+    place-items: center;
+    inline-size: 40px;
+    block-size: 40px;
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--sheet);
+    color: var(--ink);
+    font-size: var(--text-md);
+    font-weight: var(--weight-bold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .steps > li > :is(h2, h3, h4) {
+    padding-block-start: 7px;
+    font-size: var(--text-lg);
+  }
+
+  .steps > li > * + * {
+    margin-block-start: var(--space-2);
+  }
+</style>

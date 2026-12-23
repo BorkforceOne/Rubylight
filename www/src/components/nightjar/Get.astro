@@ -1,0 +1,279 @@
+---
+/** Where Nightjar runs and how it gets there, device by device. Every device has its own address, such as
+ *  /nightjar/#fire-tv. Without JavaScript all of them stand below each other; chooser.ts shows one at a time. */
+import Button from '@/components/Button.astro'
+import Fold from '@/components/Fold.astro'
+import More from '@/components/More.astro'
+import { links } from '@/data/links.ts'
+import { pick, releases } from '@/data/releases.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import File from './File.astro'
+import { platforms } from './platforms.ts'
+import { words } from './text.ts'
+import Way from './Way.astro'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].get
+---
+
+<section class="get" id="get" aria-labelledby="get-title">
+  <div class="wrap">
+    <div class="head">
+      <h2 class="headline" id="get-title">{t.title}</h2>
+      <p class="lead">{t.lead}</p>
+    </div>
+
+    <div class="chooser" data-chooser>
+      <ul class="devices" role="list" aria-label={t.list}>
+        {platforms.map(({ id, name }) => <li><a href={`#${id}`} data-device={id}>{name[lang]}</a></li>)}
+      </ul>
+
+      <div class="panels">
+        {
+          platforms.map((p) => {
+            const { main, files = [] } = p
+            const [way, ...ways] = p.ways
+            return (
+              <section class="device" id={p.id} aria-labelledby={`${p.id}-name`} data-panel>
+                <div class="top">
+                  <h3 id={`${p.id}-name`}>{p.name[lang]}</h3>
+                  <p>{t.needs} {p.needs[lang]}.</p>
+                </div>
+
+                <div class="main">
+                  {(main || p.play) && (
+                    <div class="take">
+                      {main && <File file={main.key} label={main.label[lang]} lang={lang} words={t} main />}
+                      {main && !pick(releases, main.key) && <p class="none">{t.none}</p>}
+                      {p.play && <Button lang={lang} href={links.play} size="large">{t.buy}</Button>}
+                      {p.apple && <p class="fine">{t.later}</p>}
+                    </div>
+                  )}
+
+                  <div>
+                    {way.title && <h4 class="way">{way.title[lang]}</h4>}
+                    <Way way={way} lang={lang} />
+                  </div>
+
+                  {(ways.length > 0 || files.length > 0) && (
+                    <div class="folds">
+                      {ways.map((other) => <Fold title={other.title[lang]}><Way way={other} lang={lang} /></Fold>)}
+                      {files.length > 0 && <Fold title={t.more}>{files.map(({ key, label }) => <File file={key} label={label[lang]} lang={lang} words={t} />)}</Fold>}
+                    </div>
+                  )}
+                </div>
+
+                <dl class="facts">
+                  <div><dt>{t.updates}</dt><dd set:html={p.updates[lang]} /></div>
+                  {p.note && <div><dt>{t.note}</dt><dd>{p.note[lang]}</dd></div>}
+                  {p.guide && <div><dd><a href={`/docs/nightjar/${p.guide}`} hreflang="en">{t.guide}</a></dd></div>}
+                </dl>
+              </section>
+            )
+          })
+        }
+      </div>
+    </div>
+
+    <div class="foot">
+      <p><b>{t.others}</b> {t.othersText} <a href={to('works', lang, 'samsung')}>{t.othersMore}</a></p>
+      <p class="all"><More href={links.client} text={t.source} lang={lang} /><More href={to('download', lang)} text={t.files} lang={lang} /></p>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { refresh } from '@/lib/releases.ts'
+  import './chooser.ts'
+
+  void refresh()
+</script>
+
+<style>
+  .get {
+    padding-block-end: var(--section);
+  }
+
+  .head {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+    margin-block-end: var(--stack);
+  }
+
+  .chooser {
+    display: grid;
+    gap: var(--space-6);
+  }
+
+  .devices {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .devices a {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: var(--sheet);
+    font-weight: var(--weight-medium);
+    line-height: 1.25;
+    text-decoration: none;
+  }
+
+  .devices a[aria-selected='true'] {
+    background: var(--ink);
+    box-shadow: none;
+    color: var(--bg);
+    font-weight: var(--weight-semibold);
+  }
+
+  .device {
+    display: grid;
+    gap: var(--space-6);
+    scroll-margin-block-start: calc(var(--head) + var(--space-5));
+    /* The browser's search finds words in devices that aren't chosen. Older browsers just hide them. */
+    @supports (content-visibility: hidden) {
+      &[hidden='until-found'] {
+        display: block !important;
+        content-visibility: hidden;
+      }
+    }
+  }
+
+  :global(html:not(.js)) .device + .device {
+    margin-block-start: var(--space-8);
+    padding-block-start: var(--space-8);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .top h3 {
+    font-size: var(--text-2xl);
+    letter-spacing: var(--tracking-display);
+  }
+
+  .top p {
+    margin-block-start: var(--space-2);
+  }
+
+  .main {
+    display: grid;
+    gap: var(--space-6);
+    align-content: start;
+    min-inline-size: 0;
+  }
+
+  .take {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .take .fine {
+    flex-basis: 100%;
+  }
+
+  /* Gone as soon as a version has the file */
+  .take :global(.file:not([hidden]) + .none) {
+    display: none;
+  }
+
+  .way {
+    margin-block-end: var(--space-4);
+    font-size: var(--text-lg);
+  }
+
+  .folds {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .facts {
+    display: grid;
+    align-content: start;
+    gap: var(--space-5);
+    font-size: var(--text-sm);
+    line-height: var(--leading);
+    overflow-wrap: anywhere;
+  }
+
+  dt {
+    margin-block-end: var(--space-1);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .facts a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+  }
+
+  .foot {
+    display: grid;
+    gap: var(--space-4);
+    margin-block-start: var(--space-8);
+    padding-block-start: var(--space-5);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .foot > p {
+    max-inline-size: var(--prose);
+  }
+
+  .all {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-6);
+  }
+
+  @media (min-width: 900px) {
+    .head {
+      grid-template-columns: 1fr minmax(0, 46ch);
+      align-items: end;
+    }
+  }
+
+  @media (min-width: 1000px) {
+    .chooser {
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: clamp(48px, 6vw, 88px);
+      align-items: start;
+    }
+
+    .devices {
+      position: sticky;
+      inset-block-start: calc(var(--head) + var(--space-5));
+      display: grid;
+      gap: 2px;
+    }
+
+    .devices a {
+      background: transparent;
+      box-shadow: none;
+      font-size: var(--text-md);
+    }
+
+    .device {
+      grid-template-columns: minmax(0, 1fr) 240px;
+      column-gap: var(--space-7);
+    }
+
+    .top {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (hover: hover) {
+    .devices a:not([aria-selected='true']):hover {
+      background: var(--control);
+    }
+  }
+</style>

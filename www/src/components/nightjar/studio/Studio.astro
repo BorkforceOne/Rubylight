@@ -1,0 +1,891 @@
+---
+/** The controller studio on /nightjar/: a paper controller and both of its sticks hang in the sky, and below them lies
+ *  what Nightjar makes of every movement. Without JavaScript it stands still and shows an example.
+ *  studio.ts moves it, lib/pad.ts has the app's formulas. */
+import Ridge from '@/components/Ridge.astro'
+import Sheets from '@/components/Sheets.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { initial, ranges, stick, trigger } from '@/lib/pad.ts'
+import Frame from '../Frame.astro'
+import { words } from '../text.ts'
+import Controller from './Controller.astro'
+import Dial from './Dial.astro'
+import { handles, hill, type Mark, side } from './draw.ts'
+import Triggers from './Triggers.astro'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].pad
+
+const app = 'android'
+const zones = initial[app]
+const share = new Intl.NumberFormat(lang, { style: 'percent' })
+const percent = (value: number) => share.format(value)
+
+// The example: the left stick on its way around, the right one at rest, not quite in the middle.
+const way: Mark[] = Array.from({ length: 46 }, (_, i) => {
+  const angle = -3.6 + i * 0.062
+  const tilt = 0.52 + 0.34 * Math.sin(i / 17)
+  return { x: Math.cos(angle) * tilt, y: Math.sin(angle) * tilt, at: i * 26 }
+})
+const still: Mark[] = [{ x: -0.026, y: 0.03, at: 0 }]
+const last = way.at(-1) ?? { x: 0, y: 0, at: 0 }
+const tilt = Math.hypot(last.x, last.y)
+const sent = Math.hypot(...stick(app, last.x, last.y, zones))
+const pull = 0.56
+const land = hill(app, zones)
+const grips = handles(app, zones)
+const at = [tilt * side, side - sent * side] as const
+
+const dials = [
+  { which: 0, name: t.left, marks: way, tilt, sent },
+  { which: 1, name: t.right, marks: still, tilt: 0.04, sent: 0 },
+] as const
+const settings = [
+  { key: 'inner', name: t.inner, note: t.innerNote },
+  { key: 'outer', name: t.outer, note: t.outerNote },
+  { key: 'trigger', name: t.trigger, note: t.triggerNote },
+] as const
+const stars = [[64, 118], [330, 142], [424, 96], [676, 122], [790, 90], [1004, 138], [1096, 104], [1304, 112], [1392, 176], [36, 262], [1360, 318], [404, 330]] as const
+---
+
+<section class="studio" id="studio" aria-labelledby="studio-title" data-studio data-words={JSON.stringify(t)}>
+  <div class="wrap intro">
+    <h2 class="headline" id="studio-title">{t.title}</h2>
+    <div>
+      <p class="lead">{t.lead}</p>
+      <noscript><p class="need">{t.noscript}</p></noscript>
+    </div>
+  </div>
+
+  <div class="scene">
+    <Ridge seed={52.65} />
+    <svg class="stars" viewBox="0 0 1440 420" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+      {stars.map(([x, y], i) => <path d={`M${x} ${y}l${i % 3 ? 3 : 4.5} -7 ${i % 3 ? 3 : 4.5} 7 -${i % 3 ? 3 : 4.5} 7Z`} />)}
+    </svg>
+    <svg class="cut" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H1440V52C1340 58 1290 40 1180 42S1010 64 880 60 690 34 560 38 390 60 250 54 90 36 0 46Z" /></svg>
+
+    <div class="wrap stage">
+      <div class="pad" aria-label={t.play} aria-describedby="studio-keys" data-pad>
+        <Controller />
+        <output class="pressed" data-pressed></output>
+      </div>
+      <div class="status">
+        <p class="live" role="status" data-who>{t.paper}</p>
+        <ol class="chips" role="list" data-chips hidden></ol>
+        <p class="live count" data-tried></p>
+      </div>
+      {
+        dials.map((dial) => (
+          <div class={`dial d${dial.which}`}>
+            <Dial which={dial.which} app={app} zones={zones} marks={[...dial.marks]} />
+            <h3>{dial.name}</h3>
+            <dl>
+              <div><dt class="raw">{t.stick}</dt><dd data-tilt={dial.which}>{percent(dial.tilt)}</dd></div>
+              <div><dt class="sent">{t.shows}</dt><dd data-sent-tilt={dial.which}>{percent(dial.sent)}</dd></div>
+            </dl>
+            <p class="live fine tell" data-tell={dial.which}></p>
+          </div>
+        ))
+      }
+      <p class="live fine keys" id="studio-keys">{t.keys}</p>
+    </div>
+  </div>
+
+  <div class="wrap bench">
+    <h3 class="subhead">{t.curve}</h3>
+    <figure class="land">
+      <p class="axis">{t.game}</p>
+      <div class="view">
+        <span class="sky" aria-hidden="true"><Sheets seed={6} /></span>
+        <svg viewBox="0 0 240 240" aria-hidden="true" data-land>
+          <defs>
+            <clipPath id="land-frame"><rect width={side} height={side} rx="14" /></clipPath>
+            <clipPath id="land-paper"><use href="#land-ground" /></clipPath>
+          </defs>
+          <g clip-path="url(#land-frame)">
+            <path class="even" d="M0 240 240 0" />
+            <path class="ground" id="land-ground" d={land.ground} data-ground />
+            <path class="grid" d="M60 0V240M120 0V240M180 0V240M0 60H240M0 120H240M0 180H240" />
+            <rect class="grain" width={side} height={side} fill="url(#pad-grain)" clip-path="url(#land-paper)" />
+            <path class="slope" d={land.line} data-slope />
+            <path class="drop" d={`M${at[0].toFixed(1)} ${side}V${at[1].toFixed(1)}H0`} data-drop />
+          </g>
+          <circle class="ball" r="8" cx={at[0].toFixed(1)} cy={at[1].toFixed(1)} data-ball />
+          <g class="grip" transform={`translate(${grips.inner[0]} ${grips.inner[1]})`} data-grip="inner"><circle r="24" /><circle class="knob" r="8" /></g>
+          <g class="grip" transform={`translate(${grips.outer[0]} ${grips.outer[1]})`} data-grip="outer"><circle r="24" /><circle class="knob" r="8" /></g>
+        </svg>
+      </div>
+      <figcaption class="axis along">{t.tilt}</figcaption>
+      <p class="live note here">{t.here}</p>
+    </figure>
+
+    <div class="settings live">
+      <fieldset>
+        <legend>{t.app}</legend>
+        <div class="choice">
+          <label><input type="radio" name="studio-app" value="android" checked data-app /><span>{t.android}</span></label>
+          <label><input type="radio" name="studio-app" value="other" data-app /><span>{t.other}</span></label>
+        </div>
+        <p class="note" data-app-note>{t.androidNote}</p>
+      </fieldset>
+      {
+        settings.map(({ key, name, note }) => (
+          <div class="setting">
+            <label for={`zone-${key}`}>{name}</label>
+            <output for={`zone-${key}`} data-zone-is={key}>{percent(zones[key] / 100)}</output>
+            <input id={`zone-${key}`} type="range" step="1" min={ranges[app][key][0]} max={ranges[app][key][1]} value={zones[key]} aria-describedby={`zone-${key}-note`} data-zone={key} />
+            <p class="note" id={`zone-${key}-note`}>{note}</p>
+            {key !== 'trigger' && <p class="note hint" data-hint={key} hidden />}
+          </div>
+        ))
+      }
+      <button type="button" class="button" data-reset>{t.reset}</button>
+    </div>
+
+    <div class="extras">
+      <div>
+        <h3>{t.triggers}</h3>
+        <Triggers names={['LT', 'RT']} dead={zones.trigger} travel={[pull, 0]} sent={[trigger(app, pull, zones.trigger) / 255, 0]} percent={percent} />
+      </div>
+      <div class="live">
+        <h3>{t.rumble}</h3>
+        <p class="motors"><button type="button" class="button" data-motor="strong">{t.strong}</button><button type="button" class="button" data-motor="light">{t.light}</button></p>
+        <p class="note" data-rumble-note>{t.paperRumble}</p>
+        <h3>{t.readings}</h3>
+        <p class="rate" data-rate hidden></p>
+        <p class="note" data-rate-note>{t.readingsPaper}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap app">
+    <div class="words">
+      <h3 class="subhead">{t.fullTitle}</h3>
+      <p>{t.full}</p>
+      <p>{t.works}</p>
+    </div>
+    <figure>
+      <Frame shot="desktop-controllers" lang={lang} sizes="(min-width: 1000px) 640px, 84vw" />
+      <figcaption class="fine">{words[lang].pictures.computer}</figcaption>
+    </figure>
+    <ul class="more" role="list">
+      {t.more.map(([title, text]) => <li><h4>{title}</h4><p>{text}</p></li>)}
+    </ul>
+  </div>
+</section>
+
+<script>
+  import './studio.ts'
+</script>
+
+<style>
+  .studio {
+    --mix: calc(var(--day) * 100%);
+    --paper-hi: color-mix(in oklab, #ffffff var(--mix), #f6ecda);
+    --paper-lo: color-mix(in oklab, #b9a9c0 var(--mix), #7d6d92);
+    --part-hi: color-mix(in oklab, #8a82bd var(--mix), #7a6dbb);
+    --part-lo: color-mix(in oklab, #35305f var(--mix), #272048);
+    --part-high: color-mix(in oklab, #a49dcf var(--mix), #9488cf);
+    --hole: color-mix(in oklab, #35305a var(--mix), #1b1634);
+    --hole-rim: color-mix(in oklab, #57507f var(--mix), #3a315f);
+    --shadow: color-mix(in srgb, rgb(52 40 84 / 34%) var(--mix), rgb(4 2 14 / 52%));
+    --thread: color-mix(in srgb, rgb(60 48 88 / 42%) var(--mix), rgb(239 230 210 / 34%));
+    --ruby-hi: #ff5d7f;
+    --ruby-lo: #8f0f33;
+    --ruby: #cf1c48;
+    --sheet-paper: color-mix(in oklab, #fffdf6 var(--mix), #f3ead7);
+    --sheet-shade: color-mix(in oklab, #e6dcd4 var(--mix), #d8cbbb);
+    --sheet-line: color-mix(in oklab, #cfc4cb var(--mix), #c3b5ad);
+    --sheet-ink: #2f2752;
+    --trail: #6a5cb0;
+  }
+
+  .intro {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+    padding-block: var(--section) var(--stack);
+  }
+
+  .need {
+    margin-block-start: var(--space-4);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* ---- The sky with the three of them ---- */
+
+  .scene {
+    --foot: 164px; /* the room below the words, for the tears and the hills */
+
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+    padding-block-end: var(--foot);
+  }
+
+  .scene :global(.moon) {
+    display: none;
+  }
+
+  /* It begins a little under the sheet above, or a hairline of it would show at that sheet's upper edge. */
+  .scene :global(.ridge) {
+    inset-block-start: 8px;
+  }
+
+  .stars {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    inline-size: 100%;
+    block-size: 420px;
+    fill: var(--orb);
+    opacity: calc((1 - var(--day)) * 0.75);
+  }
+
+  /* The sheet above ends here, and everything in the sky hangs from its edge. */
+  .cut {
+    position: absolute;
+    inset: -1px 0 auto;
+    z-index: 1;
+    pointer-events: none;
+    inline-size: 100%;
+    block-size: clamp(44px, 5.6vw, 80px);
+    filter: drop-shadow(0 6px 8px rgb(0 0 0 / 22%));
+  }
+
+  .cut path {
+    fill: var(--bg);
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-5);
+    padding-block-start: clamp(72px, 11vw, 150px);
+  }
+
+  .pad {
+    grid-column: 1 / -1;
+    position: relative;
+    margin-inline: calc(8px - var(--gutter));
+    border-radius: var(--radius-xl);
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* What is pressed, in the hollow between the grips */
+  .pressed {
+    position: absolute;
+    inset-inline: 26%;
+    inset-block-end: 5%;
+    display: grid;
+    place-items: center;
+    min-block-size: 2.4em;
+    color: var(--ink);
+    font-size: clamp(var(--text-sm), 2vw, var(--text-xl));
+    font-weight: var(--weight-bold);
+    line-height: 1.15;
+    letter-spacing: var(--tracking-tight);
+    text-align: center;
+    text-wrap: balance;
+    pointer-events: none;
+  }
+
+  .status {
+    grid-column: 1 / -1;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: var(--space-2);
+    color: var(--ink);
+    text-align: center;
+  }
+
+  .status > p,
+  .keys {
+    max-inline-size: 46ch;
+  }
+
+  /* The controller's name */
+  .status :global(strong) {
+    display: block;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+  }
+
+  .count {
+    min-block-size: 1.5em;
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tell {
+    color: var(--ink);
+  }
+
+  /* Says how the keyboard plays it, once it listens to the keyboard. */
+  .keys {
+    grid-column: 1 / -1;
+    justify-self: center;
+    color: var(--ink);
+    text-align: center;
+    opacity: 0;
+    transition: opacity var(--duration-base) var(--ease-standard);
+  }
+
+  .pad:focus ~ .keys {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .keys {
+      display: none;
+    }
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-1-5);
+  }
+
+  .chips :global(li) {
+    display: grid;
+    place-items: center;
+    min-inline-size: 36px;
+    block-size: 36px;
+    border-radius: var(--radius-sm);
+    background: var(--control);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .chips :global(.on) {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .dial h3,
+  .extras h3 {
+    font-size: var(--text-lg);
+  }
+
+  .dial h3 {
+    margin-block-start: var(--space-4);
+  }
+
+  dl {
+    display: grid;
+    gap: 2px;
+    margin-block-start: var(--space-2);
+    color: var(--ink);
+  }
+
+  dl > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  dt {
+    white-space: nowrap;
+  }
+
+  @media (max-width: 400px) {
+    dl {
+      font-size: var(--text-sm);
+    }
+  }
+
+  dt::before {
+    content: '';
+    display: inline-block;
+    inline-size: 11px;
+    block-size: 11px;
+    margin-inline-end: var(--space-2);
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+  }
+
+  dt.sent::before {
+    border-color: var(--ruby);
+    background: var(--ruby);
+  }
+
+  dd {
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tell {
+    min-block-size: 3em;
+    margin-block-start: var(--space-2);
+  }
+
+  /* ---- What Nightjar makes of it ---- */
+
+  .bench {
+    display: grid;
+    gap: var(--space-6);
+    padding-block: var(--space-4) var(--section);
+  }
+
+  .land {
+    inline-size: 100%;
+    max-inline-size: 440px;
+  }
+
+  .view {
+    position: relative;
+  }
+
+  .land svg {
+    position: relative;
+    inline-size: 100%;
+    block-size: auto;
+    overflow: visible;
+  }
+
+  .sky {
+    --edge-1: 66%;
+    --edge-2: 44%;
+    --edge-3: 22%;
+
+    position: absolute;
+    inset: 0;
+    container-type: inline-size;
+    border-radius: 5.8%;
+    background: var(--sky-low);
+    overflow: clip;
+  }
+
+  .axis {
+    margin-block-end: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .axis::after {
+    content: ' ↑';
+  }
+
+  .axis.along {
+    margin-block: var(--space-3) 0;
+    text-align: end;
+  }
+
+  .axis.along::after {
+    content: ' →';
+  }
+
+  .grid {
+    fill: none;
+    stroke: var(--sheet-line);
+    stroke-width: 0.6;
+    opacity: 0.55;
+  }
+
+  .grain {
+    mix-blend-mode: soft-light;
+    opacity: 0.7;
+  }
+
+  .even,
+  .drop {
+    fill: none;
+    stroke: var(--thread);
+    stroke-dasharray: 3 4;
+  }
+
+  .ground {
+    fill: var(--sheet-paper);
+  }
+
+  .slope {
+    fill: none;
+    stroke: var(--sheet-ink);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+
+  .drop {
+    stroke: var(--trail);
+  }
+
+  .ball {
+    fill: var(--ruby);
+    stroke: var(--sheet-paper);
+    stroke-width: 2;
+  }
+
+  .grip {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .grip circle {
+    fill: transparent;
+  }
+
+  .grip .knob {
+    fill: var(--bg);
+    stroke: var(--ink);
+    stroke-width: 2.5;
+    transition: r var(--duration-fast) var(--ease-standard);
+  }
+
+  .grip:is(:global(.held), :global(.near)) .knob {
+    r: 10px;
+  }
+
+  .settings {
+    display: grid;
+    align-content: start;
+    gap: var(--space-5);
+  }
+
+  legend {
+    padding: 0;
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .choice {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-1);
+    margin-block: var(--space-2) var(--space-3);
+    padding: var(--space-1);
+    border-radius: var(--radius);
+    background: var(--control);
+  }
+
+  .choice label {
+    position: relative;
+    display: grid;
+    cursor: pointer;
+  }
+
+  .choice input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .choice span {
+    display: grid;
+    place-items: center;
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: 9px;
+    color: var(--ink-2);
+    font-weight: var(--weight-medium);
+    text-align: center;
+  }
+
+  .choice :checked + span {
+    background: var(--ink);
+    color: var(--bg);
+    font-weight: var(--weight-semibold);
+  }
+
+  .choice :focus-visible + span {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .note {
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+
+  .hint {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .setting {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: var(--space-4);
+    align-items: baseline;
+  }
+
+  .setting label {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .setting output {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .setting > :is(input, p) {
+    grid-column: 1 / -1;
+  }
+
+  input[type='range'] {
+    --from: 0;
+    --to: 0;
+    --track: linear-gradient(90deg, var(--line) calc(var(--from) * 100%), var(--ink) 0 calc(var(--to) * 100%), var(--line) 0);
+    appearance: none;
+    inline-size: 100%;
+    block-size: var(--control-height);
+    margin: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  input[type='range']::-webkit-slider-runnable-track {
+    block-size: 4px;
+    border-radius: 2px;
+    background: var(--track);
+  }
+
+  input[type='range']::-moz-range-track {
+    block-size: 4px;
+    border-radius: 2px;
+    background: var(--track);
+  }
+
+  input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    inline-size: 24px;
+    block-size: 24px;
+    margin-block-start: -10px;
+    border: 2.5px solid var(--ink);
+    border-radius: 50%;
+    background: var(--bg);
+  }
+
+  input[type='range']::-moz-range-thumb {
+    box-sizing: border-box;
+    inline-size: 24px;
+    block-size: 24px;
+    border: 2.5px solid var(--ink);
+    border-radius: 50%;
+    background: var(--bg);
+  }
+
+  /* The ring goes around the knob: around the whole row it would run through the words. The outline is for the system's own
+     contrast colors, which leave shadows out. */
+  input[type='range']:focus-visible {
+    --ring: 0 0 0 3px var(--bg), 0 0 0 calc(3px + var(--focus-width)) var(--focus);
+    outline-color: transparent;
+  }
+
+  input[type='range']:focus-visible::-webkit-slider-thumb {
+    box-shadow: var(--ring);
+  }
+
+  input[type='range']:focus-visible::-moz-range-thumb {
+    box-shadow: var(--ring);
+  }
+
+  /* Contrast themes take the fills away that a slider consists of, so it is painted with their own colours. */
+  @media (forced-colors: active) {
+    input[type='range'] {
+      --line: GrayText;
+      --ink: ButtonText;
+      --bg: ButtonFace;
+      --focus: Highlight;
+      forced-color-adjust: none;
+    }
+  }
+
+  .settings > button {
+    justify-self: start;
+  }
+
+  .here {
+    max-inline-size: 34ch;
+    margin-block-start: var(--space-5);
+  }
+
+  .extras {
+    display: grid;
+    align-content: start;
+    gap: var(--space-6) var(--space-7);
+  }
+
+  .extras h3 {
+    margin-block-end: var(--space-3);
+  }
+
+  .extras h3:not(:first-child) {
+    margin-block-start: var(--space-6);
+  }
+
+  .motors {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2);
+    margin-block-end: var(--space-3);
+  }
+
+  .motors button {
+    padding-inline: var(--space-2);
+  }
+
+  .motors button:disabled {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--muted);
+    cursor: default;
+  }
+
+  .rate {
+    color: var(--ink);
+    font-size: var(--text-hero);
+    font-weight: var(--weight-bold);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    letter-spacing: var(--tracking-display);
+    margin-block-end: var(--space-2);
+  }
+
+  /* ---- And in the app ---- */
+
+  .app {
+    display: grid;
+    gap: var(--space-6) var(--space-7);
+    padding-block-end: var(--section);
+  }
+
+  .words p {
+    margin-block-start: var(--space-4);
+  }
+
+  .app figcaption {
+    margin-block-start: var(--space-4);
+    color: var(--ink-2);
+    text-align: center;
+  }
+
+  .more {
+    display: grid;
+    gap: var(--space-6) var(--space-7);
+  }
+
+  .more h4 {
+    font-size: var(--text-lg);
+  }
+
+  .more p {
+    margin-block-start: var(--space-2);
+  }
+
+  :global(html:not(.js)) .live {
+    display: none;
+  }
+
+  @media (min-width: 700px) {
+    .pad {
+      margin-inline: auto;
+      inline-size: min(100%, 680px);
+    }
+
+    .bench {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: var(--space-6) var(--space-7);
+    }
+
+    .bench > h3,
+    .extras {
+      grid-column: 1 / -1;
+    }
+
+    .extras {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .more {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (min-width: 1000px) {
+    .intro {
+      grid-template-columns: 1fr minmax(0, 52ch);
+      align-items: end;
+    }
+
+    /* The keyboard's words come and go in front of the hills. */
+    .scene {
+      --foot: clamp(196px, 17.5vw, 252px);
+      padding-block-end: clamp(110px, 11vw, 160px);
+    }
+
+    /* Without the lines that only a script fills, the sticks' readings are the lowest words. */
+    :global(html:not(.js)) .scene {
+      padding-block-end: clamp(196px, 19.5vw, 280px);
+    }
+
+    .stage {
+      grid-template-columns: minmax(0, 27fr) minmax(0, 62fr) minmax(0, 27fr);
+      grid-template-rows: auto auto 1fr;
+      column-gap: var(--space-5);
+      row-gap: var(--space-3);
+    }
+
+    .pad {
+      grid-area: 1 / 2;
+      inline-size: 100%;
+    }
+
+    .status {
+      grid-area: 2 / 2;
+    }
+
+    .keys {
+      grid-area: 3 / 2;
+    }
+
+    .d0 {
+      grid-area: 1 / 1 / span 3;
+    }
+
+    .d1 {
+      grid-area: 1 / 3 / span 3;
+    }
+
+    .bench {
+      grid-template-columns: minmax(0, 40fr) minmax(0, 46fr) minmax(0, 28fr);
+      gap: var(--space-5) clamp(40px, 5vw, 72px);
+    }
+
+    .extras {
+      grid-column: auto;
+      grid-template-columns: 1fr;
+    }
+
+    .stars {
+      display: block;
+    }
+
+    .app {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: clamp(56px, 6vw, 88px);
+      align-items: center;
+    }
+
+    .more {
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+    }
+  }
+</style>

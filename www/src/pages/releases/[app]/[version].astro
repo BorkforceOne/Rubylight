@@ -1,0 +1,72 @@
+---
+/** The notes of one version. */
+import Frame from '@/components/docs/Frame.astro'
+import Newer from '@/components/docs/Newer.astro'
+import Onward from '@/components/docs/Onward.astro'
+import Shelf from '@/components/docs/Shelf.astro'
+import Trail from '@/components/docs/Trail.astro'
+import { check, notesOf, releases } from '@/docs/index.ts'
+import { byMajor, dayOf, inOneLine, major, recent, type Release } from '@/docs/notes.ts'
+import { products } from '@/docs/places.ts'
+import { to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+
+export async function getStaticPaths() {
+  await check()
+  return (['rubylight', 'nightjar'] as const).flatMap((app) => releases(app).map((release) => ({ params: { app, version: release.version }, props: { release } })))
+}
+
+const { release } = Astro.props as { release: Release }
+const { product, version } = release
+const { name } = products[product]
+const text = await notesOf(release)
+const all = releases(product)
+const latest = all[0] ?? release
+const at = all.findIndex((one) => one.version === version)
+
+const homes = { rubylight: releases('rubylight')[0]?.address ?? to('releases', 'en'), nightjar: releases('nightjar')[0]?.address ?? to('releases', 'en') }
+const chapters = byMajor(all)
+const same = chapters.find((chapter) => chapter.major === major(release))
+const others = chapters.filter((chapter) => chapter !== same)
+const groups = [
+  { title: `Version ${same?.major}`, links: (same?.releases ?? []).map((one) => ({ text: one.version, href: one.address, about: dayOf(one, 'short') })) },
+  { title: 'Other versions', links: [...others.map((other) => ({ text: `Version ${other.major}`, href: `${to('releases', 'en')}#v${other.major}` })), { text: 'What’s new in both apps', href: to('releases', 'en') }] },
+]
+
+const link = (other?: Release) => other && { text: `${name} ${other.version}`, href: other.address }
+const description = [`What’s new in ${name} ${version}${release.date ? `, ${dayOf(release)}` : ''}`, inOneLine(text.highlights, 110)].filter(Boolean).join(': ')
+const source = release.github ? { text: `${name} ${version} on GitHub, with its files`, href: release.github } : undefined
+---
+
+<Page lang="en" route="releases" title={`${name} ${version}: what’s new`} description={description} path={release.address} other={null} hidden={!recent(release, all)} skip="text">
+  <Frame title={`${name} ${version}`} headings={text.headings} seed={14.5} shelf="Versions">
+    <Trail slot="crumbs" way={[{ text: 'What’s new', href: to('releases', 'en') }]} />
+    <div class="facts" slot="facts">
+      {release.date && <time datetime={release.date}>{dayOf(release)}</time>}
+      {at === 0 ? <a href={to('download', 'en')}>Download</a> : <a href={latest.address}>The newest is {latest.version}</a>}
+      {at === 0 && <Newer product={product} version={version} />}
+    </div>
+    <Shelf slot="shelf" name={`Versions of ${name}`} product={product} homes={homes} groups={groups} here={release.address} />
+    <Fragment set:html={text.html} />
+    <Onward slot="end" source={source} before={link(all[at + 1])} after={link(all[at - 1])} says={['Before this version', 'After this version']} />
+  </Frame>
+</Page>
+
+<style>
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-5);
+    margin-block-start: var(--space-2);
+    color: var(--ink);
+  }
+
+  .facts a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+    font-weight: var(--weight-medium);
+    text-decoration-color: currentColor;
+  }
+</style>

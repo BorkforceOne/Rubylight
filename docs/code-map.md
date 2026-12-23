@@ -36,6 +36,7 @@ Each Rust module opens with a `//!` header saying what it owns. The index is bui
 | `butterpollo-{stream, webrtc, web}`, `butterpollo` | `rust/host/` | The running host: it asks core what to do and windows to do it. `rust/host/` itself is the thin binary. |
 | `butterpollo-host-tests`, `rubylight-interop` | `tests/host/`, `tests/interop/` | Tests of the whole host, and of the host with Nightjar's engine. Both switch on the host crates' `test-support` feature. |
 | console | `rust/web/` | The Svelte console, served by the host from files. |
+| website | `www/` | rubylight.de: static pages built with Astro. `www/README.md` says how to work on it and how it goes online. Its addresses are in `www/src/i18n/routes.ts`, the help pages come from this repository's documents through `www/src/docs/`, the web server is in `www/deploy/`, `www/tools/verify.mjs` checks a finished build, and `www/tools/moved.mjs` makes the pages that stay at the old addresses on GitHub Pages. |
 | `butterpollo-vulkan-layer` | `rust/vulkan-layer/` | Vulkan layer and HDR probe inside the games Rubylight starts. |
 | service, setup, drivers, NVIDIA adapter | `rust/service/`, `rust/setup/`, `rust/drivers/`, `rust/truehdr-runtime/` | Workspaces or crates of their own. The adapter is an MSVC DLL between NVIDIA's NGX and the host, built by `build.ps1 -Nvidia`. |
 
@@ -123,7 +124,7 @@ The plan and what still needs a Windows check are in [Workstation mode](designs/
 Built with Svelte 5 and Vite into three bundles: `dist/` is the console, `dist/guest/` the player for invited guests, `dist/play/` the player for TVs and consoles. `npm run check`, `npm test` and `npm run build` verify it without a browser. The [design guide](../rust/web/DESIGN.md) has the direction, tokens and components.
 
 - Pages are in `rust/web/src/pages/`, routed by `rust/web/src/lib/navigation.ts`; what they show is in `rust/web/src/components/`, one folder per page.
-- Never edited by hand: `rust/web/src/lib/schema/*.gen.ts` (from `rust/core/config/settings.toml`) and `site/tokens.css` (from `rust/web/src/styles/tokens.css`, by `tools/sync_site_tokens.py`).
+- Never edited by hand: `rust/web/src/lib/schema/*.gen.ts` (from `rust/core/config/settings.toml`). The website uses `rust/web/src/styles/tokens.css` and the console's font too.
 - Settings open on `rust/web/src/components/settings/Essentials.svelte`; the search is `search.ts` beside it.
 - Texts are English in the code; [translations and their check](../rust/web/i18n/README.md).
 - `rust/web/scripts/screenshots.cjs` draws every page and state against fixtures.
@@ -163,7 +164,7 @@ The host says what it offers in three places: serverinfo fields ([`serverinfo_fi
 | Child playback timing and disconnect | [Diagnostic interval](../rust/probes/src/workstation/endpoints/interval.rs), [original output watch](../rust/windows/io/src/audio_route/workstation/properties.rs), [console mute and volume](../rust/probes/src/workstation/endpoints/volume.rs), [child playback pin](../rust/windows/io/src/audio_route/workstation/child.rs) and [assessment cases](../rust/probes/src/workstation/assess/interval_tests.rs). Run the `workstation_probe` tests matching `assess::interval_tests` before using the [Windows diagnostics](designs/32-workstation-mode.md#audio-and-input-checks). |
 | A real device or a second machine | A case in `tools/hw/catalog.yaml`, run by `tools/hw/run.py` (`tools\hw\run.ps1 -Batch <device>`). `tools/hw/laptop-host.ps1` makes the laptop the host and Nightjar on this PC the client; its laptop side is `tools/hw/laptop-host/start.ps1` (over ssh: locks, refusals, the Interactive task) and `tools/hw/laptop-host/host.ps1` (the test host and `motion_probe` in the console session). |
 
-`python3 tools/dev.py check --local` picks the checks for the changed paths (`plan()` in `tools/dev.py`; `--dry-run` prints them), `tools\dev.ps1 check` runs the full set on Windows. An ordinary Markdown change selects none. Locks, target slots, GitHub CI and the laptop: [build guide](building.md#tiered-workflow).
+`python3 tools/dev.py check --local` picks the checks for the changed paths (`plan()` in `tools/dev.py`; `--dry-run` prints them), `tools\dev.ps1 check` runs the full set on Windows. A Markdown change alone selects the website's check: the site shows the guides and links to the rest. Locks, target slots, GitHub CI and the laptop: [build guide](building.md#tiered-workflow).
 
 ## Evidence
 

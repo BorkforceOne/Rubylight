@@ -1,0 +1,353 @@
+---
+/** The frame of a guide: its title over the hills, the text on a sheet of paper, the way to other guides on the left
+ *  and the page's contents on the right. On narrow windows both open from a bar that stays at the top. */
+import '@/styles/docs.css'
+import Contents from './Contents.astro'
+import SearchBox from './SearchBox.astro'
+import SearchButton from './SearchButton.astro'
+import Icon from '@/components/Icon.astro'
+import Ridge from '@/components/Ridge.astro'
+import type { Heading } from '@/docs/markdown.ts'
+
+interface Props {
+  title: string
+  headings: readonly Heading[]
+  /** Which part of the hills. */
+  seed: number
+  /** What the left side leads to, on the button that opens it. */
+  shelf: string
+}
+
+const { title, headings, seed, shelf } = Astro.props
+const contents = headings.filter(({ depth }) => depth === 2).length > 1
+---
+
+<div class="guide-page" data-guide>
+  <header class="guide-head">
+    <Ridge seed={seed} />
+    <div class="wrap columns">
+      <div class="title">
+        <slot name="crumbs" />
+        <h1>{title}</h1>
+        <slot name="facts" />
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap columns body">
+    <div class="side shelf" id="guides" popover>
+      <button class="close" type="button" popovertarget="guides" popovertargetaction="hide"><Icon name="cross" size={22} /><span class="hush">Close</span></button>
+      <slot name="shelf" />
+    </div>
+
+    <div class="sheet">
+      <div class="guide-bar">
+        <button class="narrow" type="button" popovertarget="guides"><Icon name="menu" size={20} />{shelf}</button>
+        {contents && <button type="button" popovertarget="contents" data-where><span>On this page</span><Icon name="chevron" size={18} /></button>}
+        <span class="narrow"><SearchButton look="icon" /></span>
+      </div>
+      <article class="guide-text" id="text"><slot /></article>
+      <slot name="end" />
+    </div>
+
+    {
+      contents && (
+        <div class="side contents" id="contents" popover>
+          <button class="close" type="button" popovertarget="contents" popovertargetaction="hide"><Icon name="cross" size={22} /><span class="hush">Close</span></button>
+          <Contents headings={headings} />
+        </div>
+      )
+    }
+  </div>
+</div>
+<SearchBox />
+
+<script>
+  import { wireGuide } from '@/docs/browser/guide.ts'
+  wireGuide()
+</script>
+
+<style>
+  .guide-page {
+    --pad: clamp(20px, 4vw, 48px); /* from the sheet's edge to its text */
+    --rise: 84px; /* how far the sheet reaches up into the hills */
+  }
+
+  .guide-head {
+    position: relative;
+    isolation: isolate;
+    padding-block: calc(var(--head) + clamp(24px, 3vw, 44px)) calc(var(--rise) + clamp(28px, 3.4vw, 52px));
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr) 208px;
+    column-gap: 40px;
+  }
+
+  .title {
+    grid-column: 2 / 4;
+    padding-inline-start: var(--pad);
+  }
+
+  h1 {
+    max-inline-size: 24ch;
+    font-size: clamp(1.875rem, 1.45rem + 1.7vw, 2.75rem);
+    line-height: 1.1;
+    letter-spacing: var(--tracking-display);
+  }
+
+  .body {
+    align-items: start;
+  }
+
+  .sheet {
+    position: relative;
+    grid-column: 2;
+    margin-block: calc(-1 * var(--rise)) clamp(64px, 8vw, 120px);
+    padding: var(--pad);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--sheet-high);
+  }
+
+  /* it takes the focus only from "Skip to content" */
+  article:focus {
+    outline: none;
+  }
+
+  /* ---- Wide: both lists stand beside the sheet ---- */
+
+  .side {
+    position: sticky;
+    inset: calc(var(--head) + var(--space-3)) auto auto;
+    display: block;
+    inline-size: auto;
+    max-inline-size: none;
+    max-block-size: calc(100dvh - var(--head) - var(--space-3));
+    margin: 0 calc(-1 * var(--space-3)) 0 calc(-1 * var(--space-5));
+    padding: 0 var(--space-3) var(--space-6);
+    border: 0;
+    background: none;
+    color: inherit;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    /* the closing button's height and an entry's: otherwise Firefox is content with half an entry when the keyboard
+       reaches it */
+    scroll-padding-block: calc(2 * var(--control-height)) var(--control-height);
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .side:is(:hover, :focus-within) {
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  .shelf {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    padding-block-end: 0;
+    overflow: visible;
+  }
+
+  .contents {
+    grid-column: 3;
+    padding-block-start: var(--space-2);
+  }
+
+  .close,
+  .guide-bar {
+    display: none;
+  }
+
+  /* ---- Without room for the contents they open from the bar ---- */
+
+  @media (max-width: 1239px) {
+    .columns {
+      grid-template-columns: 236px minmax(0, 1fr);
+    }
+
+    .title {
+      grid-column: 2;
+    }
+
+    .contents {
+      grid-column: 1;
+    }
+
+    .guide-bar:has([data-where]) {
+      display: flex;
+      justify-content: flex-end;
+      margin-block: calc(var(--space-5) - var(--pad)) var(--space-2);
+      margin-inline-end: calc(-1 * var(--space-3));
+    }
+
+    .guide-bar > .narrow {
+      display: none;
+    }
+  }
+
+  .guide-bar :global(button) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-inline-size: var(--control-height);
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+
+  @media (hover: hover) {
+    .guide-bar :global(button:hover) {
+      background: var(--control);
+    }
+  }
+
+  @media (max-width: 1239px) {
+    .contents:not(:is(.open, :popover-open)) {
+      display: none;
+    }
+  }
+
+  /* ---- Narrow: the sheet takes the window's whole width, and the bar stays at its top ---- */
+
+  @media (max-width: 959px) {
+    .columns {
+      display: block;
+    }
+
+    .title {
+      padding-inline-start: 0;
+    }
+
+    .shelf:not(:is(.open, :popover-open)) {
+      display: none;
+    }
+
+    .sheet {
+      margin-inline: calc(-1 * var(--gutter));
+      margin-block-end: 0;
+      padding-inline: var(--gutter);
+      padding-block-start: 0;
+      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+
+    .guide-bar:is(*, :has([data-where])) {
+      position: sticky;
+      display: flex;
+      inset-block-start: 0;
+      z-index: var(--z-sticky);
+      justify-content: space-between;
+      gap: var(--space-1);
+      margin: 0 calc(-1 * var(--gutter)) var(--space-5);
+      padding: var(--space-1) calc(var(--gutter) - var(--space-3));
+      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+      background: var(--panel);
+      box-shadow: 0 1px 0 var(--line);
+    }
+
+    /* A long name of a section gives way, these don't. */
+    .guide-bar > .narrow {
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
+    .guide-bar > [data-where] {
+      flex: 0 1 auto;
+      min-inline-size: 0;
+      margin-inline-end: auto;
+    }
+
+    .guide-bar > [data-where] span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  /* ---- As a panel over the page ---- */
+
+  .side:is(.open, :popover-open) {
+    position: fixed;
+    overflow-y: auto;
+    inset: auto 0 0;
+    display: block;
+    inline-size: 100%;
+    max-block-size: 82dvh;
+    margin: 0;
+    padding: var(--space-3) var(--gutter) calc(var(--space-6) + env(safe-area-inset-bottom));
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: var(--panel-raised);
+    box-shadow: var(--shadow-pop), var(--edge);
+    opacity: 1;
+    translate: none;
+    transition:
+      opacity var(--duration-base) var(--ease-standard),
+      translate var(--duration-slow) var(--ease-enter);
+  }
+
+  @starting-style {
+    .side:is(.open, :popover-open) {
+      opacity: 0;
+      translate: 0 32px;
+    }
+  }
+
+  .side::backdrop {
+    background: var(--scrim, rgb(5 4 7 / 60%));
+  }
+
+  /* where lib/panel.ts opens it there is no backdrop, and nothing lifts it over the page */
+  .side.open {
+    z-index: var(--z-overlay);
+    outline: none;
+    box-shadow: var(--shadow-pop), var(--edge), 0 0 0 200vmax var(--scrim);
+  }
+
+  .side:is(.open, :popover-open) .close {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    inline-size: var(--control-height);
+    block-size: var(--control-height);
+    margin-inline-start: auto;
+    border-radius: var(--radius);
+    background: var(--control);
+    color: var(--ink);
+  }
+
+  @media (min-width: 640px) {
+    .side:is(.open, :popover-open) {
+      inset-inline: auto var(--gutter);
+      inset-block-end: var(--space-5);
+      inline-size: 420px;
+      border-radius: var(--radius-xl);
+    }
+
+    .shelf:is(.open, :popover-open) {
+      inset-inline: var(--gutter) auto;
+    }
+  }
+
+  @media print {
+    .side,
+    .guide-bar {
+      display: none !important;
+    }
+
+    .columns {
+      display: block;
+    }
+
+    .sheet {
+      margin: 0;
+      box-shadow: none;
+    }
+  }
+</style>

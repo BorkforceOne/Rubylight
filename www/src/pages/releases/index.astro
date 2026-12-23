@@ -1,0 +1,338 @@
+---
+/** What's new: the newest version of both apps, and below it every version before. */
+import '@/styles/docs.css'
+import Bird from '@/components/Bird.astro'
+import Button from '@/components/Button.astro'
+import Gem from '@/components/Gem.astro'
+import Icon from '@/components/Icon.astro'
+import PageHead from '@/components/PageHead.astro'
+import Newer from '@/components/docs/Newer.astro'
+import Versions from '@/components/docs/Versions.astro'
+import { links } from '@/data/links.ts'
+import { check, notesOf, releases } from '@/docs/index.ts'
+import { byMajor, dayOf, inOneLine, newest, type Release, tidy } from '@/docs/notes.ts'
+import { chapters, type Product, products } from '@/docs/places.ts'
+import { to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+
+await check()
+
+const all = { rubylight: releases('rubylight'), nightjar: releases('nightjar') }
+const top = await Promise.all(
+  (Object.keys(all) as Product[]).flatMap((product) => {
+    const [release] = all[product]
+    return release ? [notesOf(release).then((text) => ({ product, release, text }))] : []
+  }),
+)
+/** Both apps usually come out together. Then one number stands for both. */
+const [first] = top
+const together = first && top.every(({ release }) => release.version === first.release.version && release.date === first.release.date) ? first.release : undefined
+
+const earlier = byMajor([...all.rubylight.slice(1), ...all.nightjar.slice(1)].sort((a, b) => newest(a.version, b.version)))
+const current = first && Number.parseInt(first.release.version, 10)
+const oldest = all.nightjar.at(-1)
+
+/** '29 November to 17 December 2026' */
+function span(list: readonly Release[]): string {
+  const dated = list.filter(({ date }) => date)
+  const [last, start] = [dated[0], dated.at(-1)]
+  if (!last || !start || last.date === start.date) return last ? dayOf(last) : ''
+  const from = dayOf(start)
+  const to = dayOf(last)
+  return `${from.slice(-4) === to.slice(-4) ? from.slice(0, -5) : from} to ${to}`
+}
+
+const groups = await Promise.all(
+  earlier.map(async ({ major, releases }) => {
+    const begin = releases.find(({ version }) => version === `${major}.0.0`)
+    return { major, releases, about: chapters[major] ?? (begin ? inOneLine((await notesOf(begin)).highlights, 100) : '') }
+  }),
+)
+/** The other app stands beside it; its number needs no line of its own. */
+const own = (items: readonly { text: string; id: string }[]) => items.filter(({ text }) => !/^(Rubylight|Nightjar) [\d.]+$/.test(text))
+---
+
+<Page lang="en" route="releases" title="What’s new in Rubylight and Nightjar" description="The release notes of Rubylight and Nightjar: what is new, what was fixed, and every earlier version with its date." other={null}>
+  <PageHead title="What’s new" lead="Every version of Rubylight and Nightjar, the newest first." seed={2} low />
+
+  <section class="newest wrap" aria-label="The newest versions">
+    <header>
+      {together && <h2>{together.version}</h2>}
+      <p class="get">
+        {together?.date && <time datetime={together.date}>{dayOf(together)}</time>}
+        <Button href={to('download', 'en')} kind="primary" size="large" icon="down" lang="en">Download</Button>
+      </p>
+    </header>
+    <div class="apps">
+      {
+        top.map(({ product, release, text }) => (
+          <section>
+            <div class="name">
+              <h3>
+                {product === 'rubylight' ? <Gem size={26} /> : <Bird size={29} />}
+                {products[product].name} <span class:list={{ hush: together }}>{release.version}</span>
+              </h3>
+              <Newer product={product} version={release.version} />
+            </div>
+            {!together && release.date && <time datetime={release.date}>{dayOf(release)}</time>}
+            <p class="lead">{tidy(text.lead)}</p>
+            <ul role="list">
+              {own(text.highlights).map((item) => (
+                <li>
+                  <a href={`${release.address}#${item.id}`}>{tidy(item.text)}</a>
+                </li>
+              ))}
+            </ul>
+            <p>
+              <a class="whole" href={release.address}>
+                Everything in {products[product].name} {release.version}
+                <Icon name="right" size={22} />
+              </a>
+            </p>
+          </section>
+        ))
+      }
+    </div>
+  </section>
+
+  <section class="earlier wrap" aria-labelledby="earlier">
+    <h2 class="headline" id="earlier">Earlier versions</h2>
+    {
+      groups.map(({ major, releases, about }) =>
+        major === current ? (
+          <div class="chapter">
+            <h3 id={`v${major}`}><span class="hush">Version </span>{major}</h3>
+            <Versions releases={releases} />
+          </div>
+        ) : (
+          <details class="chapter">
+            <summary>
+              <h3><span class="hush">Version </span>{major}</h3>
+              <span class="about">
+                <strong>{about}</strong>
+                <small>{releases.length} versions, {span(releases)}</small>
+              </span>
+              <Icon name="chevron" size={26} />
+            </summary>
+            <div id={`v${major}`}>
+              <Versions releases={releases} />
+            </div>
+          </details>
+        ),
+      )
+    }
+    {oldest && <p class="rest">Nightjar’s versions before {oldest.version} are <a href={links.clientReleases} rel="noopener">on GitHub<Icon name="out" size={15} /><span class="hush"> (leads to another site)</span></a>.</p>}
+  </section>
+</Page>
+
+<style>
+  .newest {
+    padding-block: clamp(20px, 3.6vw, 56px) 0;
+  }
+
+  .newest header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--space-4) var(--space-7);
+    padding-block-end: clamp(20px, 2.6vw, 36px);
+    border-block-end: 2px solid var(--ink);
+  }
+
+  .newest h2 {
+    margin-inline-start: -0.05em;
+    font-size: clamp(5rem, 2.4rem + 11vw, 11.5rem);
+    line-height: 0.86;
+    letter-spacing: -0.055em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .get {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-6);
+    color: var(--ink);
+    font-size: var(--text-md);
+  }
+
+  .newest .apps {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--stack) clamp(40px, 8vw, 128px);
+    padding-block-start: clamp(28px, 3.6vw, 52px);
+  }
+
+  .name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-5);
+  }
+
+  .newest h3 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--subhead);
+  }
+
+  .newest section > time {
+    display: block;
+    margin-block-start: var(--space-1);
+    color: var(--muted);
+  }
+
+  .newest .lead {
+    margin-block: var(--space-4) var(--space-5);
+  }
+
+  .newest li a {
+    display: flex;
+    align-items: center;
+    min-block-size: 56px;
+    padding-block: var(--space-3);
+    border-block-start: 1px solid var(--line);
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    line-height: 1.35;
+    text-decoration-color: transparent;
+    text-wrap: balance;
+  }
+
+  .newest .whole {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-block-size: 56px;
+    border-block-start: 1px solid var(--line);
+    color: var(--ink-2);
+    font-size: var(--text-md);
+    text-decoration: none;
+  }
+
+  .whole :global(.icon),
+  summary > :global(.icon) {
+    color: var(--ink);
+    transition:
+      translate var(--duration-base) var(--ease-standard),
+      rotate var(--duration-base) var(--ease-standard);
+  }
+
+  .earlier {
+    padding-block: var(--section);
+  }
+
+  .earlier > h2 {
+    margin-block-end: var(--stack);
+  }
+
+  .chapter {
+    border-block-start: 1px solid var(--line);
+  }
+
+  div.chapter,
+  summary {
+    display: grid;
+    grid-template-columns: clamp(64px, 14vw, 200px) minmax(0, 1fr);
+    padding-block: clamp(20px, 2.6vw, 36px);
+  }
+
+  .chapter h3 {
+    font-size: clamp(3.25rem, 2.2rem + 4vw, 6rem);
+    line-height: 0.86;
+    letter-spacing: -0.05em;
+  }
+
+  div.chapter :global(li:first-child a) {
+    padding-block-start: 0;
+    border-block-start: 0;
+  }
+
+  summary {
+    grid-template-columns: clamp(64px, 14vw, 200px) minmax(0, 1fr) auto;
+    align-items: center;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .about {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .about strong {
+    font-size: var(--text-lg);
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  small {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  details[open] > summary > :global(.icon) {
+    rotate: 180deg;
+  }
+
+  details > div {
+    margin-inline-start: clamp(0px, 14vw, 200px);
+    padding-block-end: var(--space-6);
+    scroll-margin-block-start: 220px;
+  }
+
+  .rest {
+    padding-block-start: var(--space-5);
+    border-block-start: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  .rest a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  @media (hover: hover) {
+    .newest li a:hover,
+    .whole:hover {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+    }
+
+    .whole:hover :global(.icon) {
+      translate: 4px 0;
+    }
+
+    summary:hover strong {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .newest .apps {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 700px) {
+    details > div {
+      margin-inline-start: 0;
+    }
+
+    div.chapter {
+      grid-template-columns: 1fr;
+      gap: var(--space-4);
+    }
+  }
+</style>

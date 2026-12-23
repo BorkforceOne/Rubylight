@@ -1,0 +1,65 @@
+---
+/** The top of most pages: one sentence, one line below it, and the paper hills. The site's bar lies on their sky. */
+import Ridge from '@/components/Ridge.astro'
+
+interface Props {
+  title: string
+  lead?: string
+  seed?: number
+  /** Less tall, for pages people come back to: help, notes, small print. */
+  low?: boolean
+}
+const { title, lead, seed = 1, low = false } = Astro.props
+---
+
+<section class:list={['page-head', { low }]}>
+  <Ridge seed={seed} />
+  <div class="wrap">
+    <h1 class={low ? 'headline' : 'display'}>{title}</h1>
+    {lead && <p class="lead">{lead}</p>}
+    <slot />
+  </div>
+</section>
+
+<style>
+  .page-head {
+    --air: clamp(40px, 7vw, 104px); /* between the site's bar and the words */
+    --foot: clamp(150px, 17vw, 250px); /* below them, for the tears and the hills */
+
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    align-items: start;
+    padding-block: calc(var(--head) + var(--air)) var(--foot);
+  }
+
+  .page-head.low {
+    --air: clamp(28px, 4vw, 56px);
+    --foot: clamp(110px, 11vw, 170px);
+  }
+
+  /* On wide windows the bar has the first sheet of the sky for itself, as on the front page. */
+  @media (min-width: 560px) and (min-aspect-ratio: 1/1) {
+    .page-head {
+      --first: calc(100% - var(--head) - var(--air) * 0.3);
+    }
+  }
+
+  h1 {
+    max-inline-size: 17ch;
+  }
+
+  .low h1 {
+    max-inline-size: 26ch;
+  }
+
+  .lead {
+    max-inline-size: 52ch;
+    margin-block-start: var(--space-5);
+    color: var(--ink);
+  }
+
+  .low .lead {
+    margin-block-start: var(--space-4);
+  }
+</style>

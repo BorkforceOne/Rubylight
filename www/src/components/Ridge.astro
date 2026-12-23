@@ -1,0 +1,132 @@
+---
+/** Layered paper hills under the torn sky, the CSS cousin of the 3D world. Whoever puts words in front of it says how much room
+ *  there is below them: the tears and the hills keep to that (--foot). Purely decorative. */
+import Moon from './Moon.astro'
+import Sheets from './Sheets.astro'
+
+interface Props {
+  /** Which part of the hills: gives each page its own horizon. */
+  seed?: number
+}
+const { seed = 1 } = Astro.props
+
+/** A soft ridge as an SVG path across 1440 units, closed at the bottom. It goes on a little on both sides, or its shadow would
+ *  get pale at the window's edge. */
+function ridge(base: number, height: number, k: number): string {
+  const wave = (x: number) => base - height * (0.5 + 0.32 * Math.sin(x * 0.0043 * (1 + k * 0.22) + seed * 1.7 + k * 2.1) + 0.2 * Math.sin(x * 0.0101 + seed * 3.3 + k * 1.3) + 0.09 * Math.sin(x * 0.023 + seed + k * 5.1))
+  const points = Array.from({ length: 45 }, (_, i) => (i - 2) * 36).map((x) => [x, wave(x)] as const)
+  const d = points.map(([x, y], i) => {
+    if (i === 0) return `M${x} ${y.toFixed(1)}`
+    const [px, py] = points[i - 1] as readonly [number, number]
+    return `Q${px} ${py.toFixed(1)} ${((px + x) / 2).toFixed(1)} ${((py + y) / 2).toFixed(1)}`
+  })
+  return `${d.join('')}L1512 ${wave(1512).toFixed(1)}V320H-72Z`
+}
+const layers = [ridge(150, 120, 0), ridge(205, 105, 1), ridge(262, 90, 2), ridge(306, 84, 3)]
+---
+
+<div class="ridge" aria-hidden="true">
+  <Sheets seed={seed} />
+  <span class="moon"><Moon /></span>
+  {layers.map((d, i) => <svg class={`layer l${i}`} viewBox="0 0 1440 320" preserveAspectRatio="none"><path d={d} /></svg>)}
+  <span class="grain"></span>
+</div>
+
+<style>
+  .ridge {
+    /* the words stand on the first sheet, unless it ends above them (--first) */
+    --edge-1: var(--first, calc(var(--foot, 45%) - 8px));
+    --edge-2: calc(var(--foot, 45%) * 0.8);
+    --edge-3: calc(var(--foot, 45%) * 0.6);
+
+    position: absolute;
+    inset: 0;
+    container-type: inline-size;
+    overflow: hidden;
+    background: var(--sky-low);
+    z-index: -1;
+  }
+
+  .layer {
+    position: absolute;
+    inset: auto 0 -1px;
+    inline-size: 100%;
+    min-inline-size: 1080px;
+    block-size: calc(var(--foot, 45%) * 0.55);
+    overflow: visible;
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 16%));
+  }
+
+  path {
+    fill: color-mix(in oklab, var(--ground, var(--bg)) var(--mix), var(--sky-low));
+  }
+
+  .l0 {
+    --mix: 26%;
+  }
+
+  .l1 {
+    --mix: 46%;
+  }
+
+  .l2 {
+    --mix: 70%;
+  }
+
+  .l3 {
+    --mix: 100%;
+  }
+
+  .moon {
+    position: absolute;
+    inset-block-start: 21%;
+    inset-inline-end: max(12%, calc(50% - 460px));
+    inline-size: clamp(48px, 5vw, 72px);
+    aspect-ratio: 1;
+    view-transition-name: moon;
+  }
+
+  /* From page to page the moon glides to its new height. */
+  :global(::view-transition-group(moon)) {
+    animation-duration: var(--duration-slow);
+  }
+
+  /* where the words need the width, it hangs above them */
+  @media (max-width: 1099px) {
+    .moon {
+      inset-block-start: calc(var(--head) + 14px);
+    }
+  }
+
+  /* and on a phone beside the ruby in the bar */
+  @media (max-width: 760px) {
+    .moon {
+      inset: calc(var(--head) - 14px) auto auto 38%;
+      inline-size: 34px;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .moon {
+      inset-inline-start: 27%;
+    }
+  }
+
+  .moon::before {
+    content: '';
+    position: absolute;
+    inset: auto auto 96% 41%;
+    inline-size: 1px;
+    block-size: 100vh;
+    background: color-mix(in srgb, var(--orb) 32%, transparent);
+  }
+
+  .grain {
+    position: absolute;
+    inset: 0;
+    background: url('../assets/paper.webp') 0 0 / 220px;
+    mask-image: linear-gradient(#000 calc(100% - 80px), transparent);
+    mix-blend-mode: soft-light;
+    opacity: 0.2;
+  }
+</style>

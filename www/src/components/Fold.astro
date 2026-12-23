@@ -1,0 +1,70 @@
+---
+/** Something to unfold: a question, more details. */
+interface Props {
+  title: string
+}
+const { title } = Astro.props
+---
+
+<details class="fold">
+  <summary><span>{title}</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></summary>
+  <div class="inside"><slot /></div>
+</details>
+
+<style is:global>
+  .fold {
+    border-block-end: 1px solid var(--line);
+    interpolate-size: allow-keywords;
+  }
+
+  .fold > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-block-size: 64px;
+    padding-block: var(--space-3);
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+    text-wrap: balance;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .fold > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .fold > summary svg {
+    flex: none;
+    color: var(--muted);
+    transition: rotate var(--duration-base) var(--ease-standard);
+  }
+
+  .fold[open] > summary svg {
+    rotate: 180deg;
+  }
+
+  .fold::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size var(--duration-slow) var(--ease-standard),
+      content-visibility var(--duration-slow) allow-discrete;
+  }
+
+  .fold[open]::details-content {
+    block-size: auto;
+  }
+
+  .fold > .inside {
+    max-inline-size: var(--prose);
+    padding-block-end: var(--space-5);
+  }
+
+  .fold > .inside > * + * {
+    margin-block-start: var(--space-3);
+  }
+</style>

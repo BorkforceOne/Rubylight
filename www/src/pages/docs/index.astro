@@ -1,0 +1,282 @@
+---
+/** The entrance to the help pages: what somebody wants to do, what may be wrong, and every guide. */
+import '@/styles/docs.css'
+import Icon from '@/components/Icon.astro'
+import PageHead from '@/components/PageHead.astro'
+import SearchBox from '@/components/docs/SearchBox.astro'
+import SearchButton from '@/components/docs/SearchButton.astro'
+import Tasks from '@/components/docs/Tasks.astro'
+import { links } from '@/data/links.ts'
+import { check, guide, overview } from '@/docs/index.ts'
+import Page from '@/layouts/Page.astro'
+
+await check()
+
+/** The guides most people need, in both apps. */
+const wishes = [
+  {
+    text: 'Play for the first time',
+    href: guide('docs/getting-started.md'),
+    ways: [
+      ['Install Rubylight on your PC', guide('docs/getting-started.md', 'install-or-run-portable')],
+      ['Set up Nightjar on your device', guide('client/docs/quick-start.md')],
+      ['Pair the two', guide('client/docs/pairing.md')],
+    ],
+  },
+  {
+    text: 'Play away from home',
+    href: guide('docs/play-anywhere.md'),
+    ways: [
+      ['With Tailscale or another VPN', guide('docs/play-anywhere.md', 'tailscale-or-another-vpn')],
+      ['Without a VPN', guide('docs/play-anywhere.md', 'play-over-the-internet')],
+      ['Wake the PC while you’re away', guide('docs/play-anywhere.md', 'wake-the-pc-from-away')],
+    ],
+  },
+  {
+    text: 'Play with friends',
+    href: guide('docs/play-together.md'),
+    ways: [
+      ['On their own devices', guide('docs/multiclient.md')],
+      ['In their browser', guide('docs/browser-guests.md')],
+      ['In split-screen games, a picture each', guide('docs/nucleus-coop.md')],
+    ],
+  },
+  {
+    text: 'Get a smoother or sharper picture',
+    href: guide('docs/picture-and-smoothness.md'),
+    ways: [
+      ['HDR, codecs and sharp text', guide('docs/picture-and-smoothness.md', 'codec-hdr-and-sharp-text')],
+      ['Screens with a variable refresh rate', guide('client/docs/real-vrr.md')],
+      ['Weak Wi-Fi', guide('docs/picture-and-smoothness.md', 'an-unsteady-network')],
+    ],
+  },
+  {
+    text: 'Set up a controller',
+    href: guide('docs/controllers.md'),
+    ways: [
+      ['Buttons, gyro and touch in Nightjar', guide('client/docs/controls.md')],
+      ['DualSense haptics and sound', guide('docs/dualsense-haptics.md')],
+      ['Mouse, keyboard and pen', guide('docs/controllers.md', 'keyboard-mouse-touch-and-pen')],
+    ],
+  },
+  {
+    text: 'Look up a setting',
+    href: guide('docs/configuration.md'),
+    ways: [
+      ['Every setting on the PC', guide('docs/configuration.md')],
+      ['Every setting in Nightjar', guide('client/docs/settings.md')],
+      ['What each device may do', guide('docs/everyday-use.md', 'devices-and-permissions')],
+    ],
+  },
+] as const
+
+const troubles = (await overview('rubylight')).topics.find(({ id }) => id === 'troubleshooting')?.tasks ?? []
+---
+
+<Page lang="en" route="docs" title="Help for Rubylight and Nightjar" description="Guides for playing your PC games on another screen: set up, play away from home or with friends, tune the picture, use controllers and fix problems." other={null}>
+  <PageHead title="What do you want to do?" lead="Guides for Rubylight on your PC and Nightjar on your screens." seed={14} low>
+    <SearchButton look="large" />
+  </PageHead>
+
+  <section class="wishes wrap" aria-label="Most needed">
+    <ul role="list">
+      {
+        wishes.map(({ text, href, ways }) => (
+          <li>
+            <h2>
+              <a href={href}>
+                {text}
+                <Icon name="right" size={26} />
+              </a>
+            </h2>
+            <ul role="list">
+              {ways.map(([way, to]) => (
+                <li>
+                  <a href={to}>{way}</a>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
+  <section class="wrong wrap" id="troubleshooting" aria-labelledby="wrong">
+    <div class="sheet">
+      <div class="words">
+        <h2 class="headline" id="wrong">Something isn’t right?</h2>
+        <p class="lead">Find what you see. Each answer names the cause and what to do.</p>
+        <p class="both">
+          <a href={guide('docs/troubleshooting.md')}>All problems on the PC</a>
+          <a href={guide('client/docs/TROUBLESHOOTING.md')}>All problems in Nightjar</a>
+          <a href={guide('client/docs/stream-health.md')}>Why the stream stuttered</a>
+        </p>
+      </div>
+      <ul role="list">
+        {
+          troubles.map(({ text, href }) => (
+            <li>
+              <a href={href}>
+                {text}
+                <Icon name="right" size={20} />
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+    <p class="ask-us">Not listed? <a href={`${links.hostIssues}/new/choose`} rel="noopener">Ask on GitHub<Icon name="out" size={15} /><span class="hush"> (leads to another site)</span></a></p>
+  </section>
+
+  <Tasks product="rubylight" without={['troubleshooting']} />
+  <SearchBox />
+</Page>
+
+<script>
+  import { wireSearch } from '@/docs/browser/open.ts'
+  wireSearch()
+</script>
+
+<style>
+  .wishes {
+    padding-block: clamp(24px, 3vw, 48px) 0;
+  }
+
+  .wishes > ul {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: clamp(36px, 4.4vw, 64px) clamp(40px, 8vw, 128px);
+  }
+
+  .wishes h2 {
+    font-size: clamp(1.5rem, 1.2rem + 1vw, 2.125rem);
+    letter-spacing: var(--tracking-display);
+  }
+
+  .wishes h2 a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-block-size: var(--control-height);
+    padding-block-end: var(--space-3);
+    border-block-end: 2px solid var(--ink);
+    text-decoration: none;
+  }
+
+  .wishes h2 :global(.icon) {
+    transition: translate var(--duration-base) var(--ease-standard);
+  }
+
+  .wishes li li a {
+    display: flex;
+    align-items: center;
+    min-block-size: 48px;
+    border-block-end: 1px solid var(--line);
+    color: var(--ink-2);
+    font-size: var(--text-md);
+    text-decoration-color: transparent;
+  }
+
+  .wishes li li:last-child a {
+    border-block-end: 0;
+  }
+
+  .wrong {
+    padding-block: var(--section) 0;
+    scroll-margin-block-start: calc(-1 * var(--section) + var(--space-7));
+  }
+
+  .wrong .sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: var(--space-6) clamp(32px, 6vw, 96px);
+    padding: clamp(28px, 5vw, 72px);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--sheet-high);
+  }
+
+  .wrong .lead {
+    max-inline-size: 30ch;
+    margin-block-start: var(--space-4);
+  }
+
+  .both {
+    display: grid;
+    justify-items: start;
+    margin-block-start: var(--space-5);
+  }
+
+  .both a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+  }
+
+  .wrong li a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-block-size: 56px;
+    padding-block: var(--space-2);
+    border-block-end: 1px solid var(--line);
+    font-size: var(--text-md);
+    font-weight: var(--weight-medium);
+    line-height: 1.35;
+    text-decoration: none;
+  }
+
+  .wrong li:last-child a {
+    border-block-end: 0;
+  }
+
+  .wrong li :global(.icon) {
+    color: var(--muted);
+    transition: translate var(--duration-base) var(--ease-standard);
+  }
+
+  .ask-us {
+    margin-block-start: var(--space-4);
+    padding-inline: clamp(28px, 5vw, 72px);
+    color: var(--muted);
+  }
+
+  .ask-us a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-block-size: var(--control-height);
+  }
+
+  @media (hover: hover) {
+    .wishes li li a:hover {
+      color: var(--ink);
+      text-decoration-color: currentColor;
+    }
+
+    .wishes h2 a:hover :global(.icon),
+    .wrong li a:hover :global(.icon) {
+      color: var(--ink);
+      translate: 4px 0;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .wishes > ul,
+    .wrong .sheet {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .wrong .sheet {
+      margin-inline: calc(-1 * var(--gutter) + var(--space-2));
+    }
+
+    .ask-us {
+      padding-inline: 0;
+    }
+  }
+</style>

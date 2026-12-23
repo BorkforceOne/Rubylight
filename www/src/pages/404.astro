@@ -1,0 +1,90 @@
+---
+/** The page for addresses that lead nowhere. The server has only one, so it speaks both languages: English to the left
+ *  of the signpost, German to the right. */
+import Signpost from '@/components/legal/Signpost.astro'
+import Ridge from '@/components/Ridge.astro'
+import { to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+---
+
+<Page lang="en" route="missing" path="/404.html" other="/de/" title="No page here · Hier ist keine Seite" description="This address leads nowhere. Diese Adresse führt nirgendwohin." hidden>
+  <section class="lost">
+    <Ridge seed={11} />
+    <div class="wrap">
+      <div class="words">
+        <div>
+          <h1 class="headline">There is no page here.</h1>
+          <p class="lead">The bird got lost too.<br />The signpost knows the way.</p>
+        </div>
+        <div lang="de">
+          <h2 class="headline">Hier ist keine Seite.</h2>
+          <p class="lead">Der Vogel hat sich auch verflogen.<br />Der Wegweiser kennt den Weg.</p>
+        </div>
+      </div>
+      <Signpost
+        left={[['Home', to('home', 'en')], ['Download', to('download', 'en')], ['Devices', to('works', 'en')], ['Help', to('docs', 'en')]]}
+        right={[['Startseite', to('home', 'de')], ['Herunterladen', to('download', 'de')], ['Geräte', to('works', 'de')], ['Hilfe', to('docs', 'de')]]}
+      />
+    </div>
+    <svg class="mound" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true"><path d="M-72 86L0 74C180 40 330 66 520 50 640 38 700 20 820 24 980 28 1060 72 1220 62 1320 56 1390 44 1440 50L1512 56V120H-72Z"></path></svg>
+  </section>
+</Page>
+
+<style>
+  .lost {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    min-block-size: min(100svh, 1000px);
+    padding-block: calc(var(--head) + clamp(28px, 6vw, 88px)) clamp(110px, 12vw, 170px);
+    overflow: clip;
+  }
+
+  /* This page has its own moon, behind the bird. */
+  .lost > :global(.ridge .moon) {
+    display: none;
+  }
+
+  .words {
+    display: grid;
+    gap: var(--space-5);
+    margin-block-end: 176px;
+    text-align: center;
+  }
+
+  .words .lead {
+    margin-block-start: var(--space-3);
+    color: var(--ink);
+    text-wrap: balance;
+  }
+
+  .mound {
+    position: absolute;
+    inset: auto 0 -1px;
+    inline-size: 100%;
+    block-size: clamp(64px, 8vw, 120px);
+    overflow: visible;
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 16%));
+  }
+
+  .mound path {
+    fill: var(--bg);
+  }
+
+  @media (min-width: 900px) {
+    .words {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      column-gap: 272px;
+      margin-block-end: 104px;
+      text-align: start;
+    }
+
+    .words > :first-child {
+      text-align: end;
+    }
+
+    .words .headline {
+      font-size: clamp(2rem, 3.2vw, 2.875rem);
+    }
+  }
+</style>

@@ -1,0 +1,39 @@
+---
+/** The torn edge of a sheet of paper. It hangs down from its parent, which is the sheet (position: relative or absolute, in
+ *  the colour --paper), and has the pale line of a tear. --tear is its height. Decorative. */
+interface Props {
+  /** Which tear: every number has its own. */
+  seed?: number
+}
+const { seed = 1 } = Astro.props
+
+const dice = (n: number) => {
+  const s = Math.sin(n * 127.1) * 43758.5453
+  return s - Math.floor(s)
+}
+// a little wider than the sheet, and higher: its shadow is only wanted below the tear, and gets pale where the paper ends
+const edge = Array.from({ length: 27 }, (_, n) => n - 1).map((i) => `${i * 60} ${(26 + 9 * Math.sin(i * 0.42 + seed) + 7 * (dice(i + seed * 3) - 0.5)).toFixed(1)}`).join('L')
+---
+
+<svg class="torn" viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path d={`M-60 -60L${edge}L1500 -60Z`} /><path class="tear" d={`M${edge}`} /></svg>
+
+<style>
+  .torn {
+    position: absolute;
+    inset: calc(100% - 1px) 0 auto;
+    inline-size: 100%;
+    block-size: var(--tear, 30px);
+    overflow: visible;
+    fill: var(--paper);
+    filter: drop-shadow(0 4px 6px rgb(0 0 0 / calc(45% - 31% * var(--day))));
+    clip-path: inset(0 0 -24px);
+    pointer-events: none;
+  }
+
+  .tear {
+    fill: none;
+    stroke: color-mix(in srgb, rgb(255 250 244 / 85%) calc(100% * var(--day)), rgb(150 140 220 / 30%));
+    stroke-width: 1.2;
+    vector-effect: non-scaling-stroke;
+  }
+</style>
