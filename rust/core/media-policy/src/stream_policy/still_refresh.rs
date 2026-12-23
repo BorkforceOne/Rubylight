@@ -102,19 +102,13 @@ impl StillRefresh {
         }
     }
     /// Whether the pictures of a steady slower game are sent again between its
-    /// new ones, for a client that shows one picture per refresh and neither
-    /// keeps the game's rhythm itself nor follows the pictures with its
-    /// display. `said` is what it answered; one that says nothing (Moonlight,
-    /// Nightjar before 8.1) gets them unless its display or its browser shows
-    /// each picture as it comes. PyroWave codes every picture on its own: one
-    /// sent again costs a whole one.
-    pub fn repeats(said: SlowerGames, stream: &Negotiated, browser: bool) -> bool {
-        stream.codec != 3
-            && match said {
-                SlowerGames::Unsaid => !stream.vrr_low_latency && !browser,
-                SlowerGames::Even => false,
-                SlowerGames::Repeat => true,
-            }
+    /// new ones: only for a client that asks for it. They cost bitrate and a
+    /// few milliseconds, and not every device shows a gain, so one that says
+    /// nothing (Moonlight, a browser, Nightjar before 8.1) gets each picture
+    /// once. PyroWave codes every picture on its own: one sent again costs a
+    /// whole one.
+    pub fn repeats(said: SlowerGames, stream: &Negotiated) -> bool {
+        stream.codec != 3 && said == SlowerGames::Repeat
     }
     /// Before each look at [`Self::due`]: while `wanted`, a steady game's latest
     /// picture is due again on each beat of the stream until the next new one's.

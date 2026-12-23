@@ -493,7 +493,7 @@ fn the_client_may_change_its_answer_at_any_time() {
 }
 
 #[test]
-fn only_a_client_with_a_queue_gets_them() {
+fn only_a_client_that_asks_gets_them() {
     let vrr = Negotiated {
         vrr_low_latency: true,
         ..stream(60)
@@ -504,22 +504,20 @@ fn only_a_client_with_a_queue_gets_them() {
     };
     let plain = stream(60);
     use SlowerGames::{Even, Repeat, Unsaid};
-    for (said, stream, browser, repeats) in [
-        // Moonlight, and Nightjar before 8.1.
-        (Unsaid, &plain, false, true),
-        (Unsaid, &vrr, false, false),
-        (Unsaid, &plain, true, false),
-        (Even, &plain, false, false),
-        (Repeat, &plain, false, true),
-        // Nightjar found that the display doesn't follow the pictures after all.
-        (Repeat, &vrr, false, true),
-        (Repeat, &pyrowave, false, false),
-        (Unsaid, &pyrowave, false, false),
+    for (said, stream, repeats) in [
+        // Moonlight, a browser, and Nightjar before 8.1.
+        (Unsaid, &plain, false),
+        (Unsaid, &vrr, false),
+        (Even, &plain, false),
+        (Repeat, &plain, true),
+        // Its display doesn't follow the pictures after all.
+        (Repeat, &vrr, true),
+        (Repeat, &pyrowave, false),
     ] {
         assert_eq!(
-            StillRefresh::repeats(said, stream, browser),
+            StillRefresh::repeats(said, stream),
             repeats,
-            "{said:?}, browser {browser}, {stream:?}"
+            "{said:?}, {stream:?}"
         );
     }
 }

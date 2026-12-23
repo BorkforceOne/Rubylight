@@ -53,11 +53,11 @@ The request is 4 bytes: version `1`, a flags byte (bit 0 turns reports on, `0` t
 
 | Value | Meaning | The host |
 | --- | --- | --- |
-| 0 | Nothing said: Moonlight, which never sends this message, and Nightjar before 8.1 | goes by the stream: as `2`, or as `1` for a variable refresh rate stream and a browser |
-| 1 | The display shows each picture as it comes, or the client keeps the game's rhythm itself | sends each picture once |
-| 2 | The display takes one picture per refresh from a queue | sends the latest picture again on each beat of the stream until the next new one's |
+| 0 | Nothing said: Moonlight, which never sends this message, and Nightjar before 8.1 | as `1` |
+| 1 | The display shows each picture as it comes, the client keeps the game's rhythm itself, or repeats aren't known to help there | sends each picture once |
+| 2 | The display takes one picture per refresh from a queue, and repeats make such a game more even there | sends the latest picture again on each beat of the stream until the next new one's |
 
-Nightjar decides in one table, [`slower_games.rs`](../client/protocol/policy/src/slower_games.rs), by the display path, the frame pacing, whether the display follows the pictures and, on Android, whether the app evens the game out itself. It tells the host again when the answer changes during a stream. On Android with a screen of up to about 60 Hz it starts with `1`, says `2` once a slower game has run for 10 seconds without a rhythm the app can keep, and tries `1` again after 30 seconds, then after 60, 120 and 240 seconds, until the app has kept a rhythm for 30 seconds.
+Nightjar decides in one table, [`slower_games.rs`](../client/protocol/policy/src/slower_games.rs), by the display path, the frame pacing and whether the app evens the game out itself. It says `2` only on Android, because only there a device showed the gain, on the device's own screen at a fixed refresh rate of up to about 60 Hz and never with Lowest latency. Everywhere else it says `1`. It tells the host again when the answer changes during a stream. On such a screen it starts with `1`, says `2` once a slower game has run for 10 seconds without a rhythm the app can keep, and tries `1` again after 30 seconds, then after 60, 120 and 240 seconds, until the app has kept a rhythm for 30 seconds.
 
 The host repeats only while the game's new pictures come two, three or four stream periods apart and lie on one beat, judged over the last 30 of them; an uneven game's go out once, as they come. No new picture waits for a repeat's turn, at most for the encode of one that has just begun. The host leaves a repeat out whenever the pictures sent are one ahead of a display that is slower than the stream by one part in 150. So neither such a display nor a game slightly above that rate, such as 30.3 fps, fills the client's queue. Not covered: a game at half of a stream of 90 fps and more, one five or more periods apart (24 fps in a 120 fps stream), an uneven one, and a display at twice the stream's rate whose driver doesn't report when a picture was shown.
 

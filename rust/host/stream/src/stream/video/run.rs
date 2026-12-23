@@ -638,7 +638,6 @@ impl SessionThread<'_> {
                 butterpollo_media_policy::stream_policy::StillRefresh::repeats(
                     s.host_timings.slower_games(),
                     &stream,
-                    webrtc_sender.is_some(),
                 ),
             );
             let (admission_recovering, encoding, sending, encoding_limit) = match check_admission(

@@ -91,8 +91,8 @@ fn session(
 ) -> Vec<(f64, Option<usize>)> {
     session_of(false, stream, pacing, minimum_fps_target, ready, until)
 }
-/// `session` of the desktop, or of a game, with a client that says nothing of
-/// what it needs, as Moonlight.
+/// `session` of the desktop, or of a game, with a client that asks for a
+/// steady slower game's pictures again, unless its display follows them.
 fn session_of(
     desktop: bool,
     stream: &Negotiated,
@@ -102,7 +102,12 @@ fn session_of(
     until: f64,
 ) -> Vec<(f64, Option<usize>)> {
     let still = |start| StillRefresh::new(start, stream, minimum_fps_target, desktop);
-    let repeats = StillRefresh::repeats(SlowerGames::Unsaid, stream, false);
+    let said = if stream.vrr_low_latency {
+        SlowerGames::Even
+    } else {
+        SlowerGames::Repeat
+    };
+    let repeats = StillRefresh::repeats(said, stream);
     session_with(still, repeats, stream, pacing, ready, until)
 }
 /// The session loop with this refresh of still pictures, and the pictures
