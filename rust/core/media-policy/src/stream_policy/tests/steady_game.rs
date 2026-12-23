@@ -193,7 +193,7 @@ fn on_60_hz(rate: f64, late: usize) -> Vec<f64> {
 fn a_game_that_slips_by_a_refresh_now_and_then_keeps_them() {
     // 33, 50, 17, 33 ms: the picture after a late one is on time again. Once
     // in five seconds and once a second.
-    for (fps, rate, late) in [(60, 30., 150), (60, 30., 30), (60, 20., 60)] {
+    for (fps, rate, late) in [(60, 30., 150), (60, 30., 30), (60, 20., 60), (120, 30., 60)] {
         let name = format!("{rate} on {fps}, every {late}th late");
         let ready = on_60_hz(rate, late);
         let [with, without] = both(fps, Pacing::Arrival, &ready, 20_000.);
