@@ -347,7 +347,9 @@ async fn connection(
                         if encryption_mode == 2 { 7 } else { 1 },
                         flags & 0x100 != 0,
                         flags & 0x10000 != 0,
-                        flags & 0x800000 != 0,
+                        // A background game's worker has no PyroWave encoder. Without the offer
+                        // the device takes the next codec it knows, as above.
+                        flags & 0x800000 != 0 && !launch.isolated,
                         mic,
                         true,
                         offers_link_notice(&config),

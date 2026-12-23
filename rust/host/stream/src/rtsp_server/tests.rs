@@ -500,6 +500,67 @@ async fn announce_retains_mic_setup_until_play_and_clears_stale_config_on_refusa
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
 }
 
+/// Sends one request over a connection of its own, as a device does.
+async fn ask(
+    h: &Shared,
+    media: &Arc<crate::stream::Media>,
+    configs: &Arc<Mutex<HashMap<String, Negotiated>>>,
+    method: &str,
+    sdp: &str,
+) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (socket, accepted) = tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
+    let (server, peer) = accepted.unwrap();
+    let mut socket = socket.unwrap();
+    let task = tokio::spawn(connection(
+        server,
+        peer,
+        tokio::time::Instant::now(),
+        h.clone(),
+        media.clone(),
+        configs.clone(),
+        Arc::new(Mutex::new(HashSet::new())),
+    ));
+    let request = format!(
+        "{method} rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
+        addr.port(),
+        sdp.len()
+    );
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    socket.read_to_end(&mut reply).await.unwrap();
+    let _ = task.await;
+    String::from_utf8_lossy(&reply).into_owned()
+}
+
+/// Its worker can't encode PyroWave, and the game would already run when that shows. Without
+/// the offer a device that prefers it takes AV1 or HEVC.
+#[tokio::test]
+async fn a_background_game_is_not_offered_pyrowave() {
+    for isolated in [false, true] {
+        let f = crate::state::test_support::Fixture::new();
+        let h = f.host.clone();
+        h.codecs.store(
+            1 | 0x100 | 0x10000 | 0x800000,
+            std::sync::atomic::Ordering::Release,
+        );
+        let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+        launch.peer = "127.0.0.1".parse().unwrap();
+        launch.rtsp_encrypted = false;
+        launch.isolated = isolated;
+        let launch_id = launch.id.clone();
+        h.sessions.lock().unwrap().queue(launch).unwrap();
+        let media = media_fixture(&f, "");
+        let configs = Arc::default();
+        let described = ask(&h, &media, &configs, "DESCRIBE", "").await;
+        assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
+        assert_eq!(described.contains("PYROWAVE/90000"), !isolated);
+        assert!(described.contains("AV1/90000") && described.contains("sprop-parameter-sets"));
+        let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
+    }
+}
+
 /// A device whose own settings turn HEVC off is offered the other codecs only, and asking for
 /// HEVC anyway is refused with the setting named, not with a missing encoder.
 #[tokio::test]
@@ -522,36 +583,7 @@ async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
     h.sessions.lock().unwrap().queue(launch).unwrap();
     let media = media_fixture(&f, "");
     let configs = Arc::new(Mutex::new(HashMap::new()));
-    let send = |method: &'static str, sdp: &'static str| {
-        let (h, media, configs) = (h.clone(), media.clone(), configs.clone());
-        async move {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            let (socket, accepted) =
-                tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
-            let (server, peer) = accepted.unwrap();
-            let mut socket = socket.unwrap();
-            let task = tokio::spawn(connection(
-                server,
-                peer,
-                tokio::time::Instant::now(),
-                h,
-                media,
-                configs,
-                Arc::new(Mutex::new(HashSet::new())),
-            ));
-            let request = format!(
-                "{method} rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
-                addr.port(),
-                sdp.len()
-            );
-            socket.write_all(request.as_bytes()).await.unwrap();
-            let mut reply = Vec::new();
-            socket.read_to_end(&mut reply).await.unwrap();
-            let _ = task.await;
-            String::from_utf8_lossy(&reply).into_owned()
-        }
-    };
+    let send = |method, sdp| ask(&h, &media, &configs, method, sdp);
     let described = send("DESCRIBE", "").await;
     assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
     assert!(!described.contains("sprop-parameter-sets"), "{described}");

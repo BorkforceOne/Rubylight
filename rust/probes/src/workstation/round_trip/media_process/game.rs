@@ -94,6 +94,11 @@ fn launch() -> Launch {
 /// What the host reads from Nightjar's own ANNOUNCE. A format written by hand hid that a
 /// native connection never asks for whole pictures, and no background game had a picture.
 fn announced() -> Negotiated {
+    announced_as(sdp::VIDEO_FORMAT_H264, 0, 0)
+}
+
+/// The same with another codec, for a device that wants `hdr_format` of the `offered` ones.
+fn announced_as(video_format: u32, hdr_format: u8, offered: u8) -> Negotiated {
     let config = StreamConfig {
         width: 1280,
         height: 720,
@@ -110,7 +115,7 @@ fn announced() -> Negotiated {
         app_version: [7, 1, 431, -1],
         address: "127.0.0.1".parse().unwrap(),
         video_port: 47998,
-        negotiated_video_format: sdp::VIDEO_FORMAT_H264,
+        negotiated_video_format: video_format,
         video_capabilities: 0,
         encryption_supported: encryption,
         encryption_requested: encryption,
@@ -118,8 +123,8 @@ fn announced() -> Negotiated {
         mic_single_pkcs7: false,
         high_quality_surround_supported: false,
         pyrowave_records_enabled: false,
-        hdr_format: 0,
-        hdr_formats_offered: 0,
+        hdr_format,
+        hdr_formats_offered: offered,
         packed_hdr10_plus_offered: false,
         audio_codec: 0,
         audio_codecs_offered: 0,
@@ -172,6 +177,50 @@ fn receive(wire: &mut Loopback, packets: &[Vec<u8>], number: u32, idr: bool) -> 
 }
 
 // A pre-join capture, or a worker still encoding, must emit no packets.
+/// The worker takes every codec and depth a background game is offered. A device that would
+/// rather have Dolby Vision, HLG or PyroWave gets standard HDR in HEVC, and none is refused.
+#[test]
+fn background_game_worker_takes_whatever_a_device_makes_of_the_offer() {
+    use host::presentation::feed::video::WindowFormat;
+    use nightjar_core::rtsp::DescribeInfo;
+    use rubylight_protocol::hdr;
+    let fits = |mut n: Negotiated| {
+        n.whole_frames = true;
+        WindowFormat::from_negotiated(&n, (0, 0), (1280, 720), 96).is_ok()
+    };
+    let ten_bit = [sdp::VIDEO_FORMAT_H265_MAIN10, sdp::VIDEO_FORMAT_AV1_MAIN10];
+    for format in [
+        sdp::VIDEO_FORMAT_H264,
+        sdp::VIDEO_FORMAT_H265,
+        sdp::VIDEO_FORMAT_AV1_MAIN8,
+        ten_bit[0],
+        ten_bit[1],
+    ] {
+        for wanted in [0, hdr::PQ, hdr::HLG, hdr::DV_81, hdr::DV_101] {
+            let n = announced_as(format, wanted, hdr::PQ);
+            assert!(fits(n), "{format:#x} {wanted}");
+        }
+    }
+    // What the ordinary offer would lead to, so the narrow one is needed.
+    assert!(!fits(announced_as(ten_bit[0], hdr::DV_81, hdr::ALL)));
+    assert!(!fits(announced_as(ten_bit[0], hdr::HLG, hdr::ALL)));
+
+    let describe = |pyrowave| {
+        let (hevc, av1, mic) = (true, true, false);
+        DescribeInfo::parse(&butterpollo_media_policy::rtsp::describe_with_options(
+            0, 7, 7, hevc, av1, pyrowave, mic, true, true, true,
+        ))
+    };
+    let device = sdp::VIDEO_FORMAT_H264
+        | sdp::VIDEO_FORMAT_H265
+        | sdp::VIDEO_FORMAT_H265_MAIN10
+        | sdp::VIDEO_FORMAT_PYROWAVE
+        | sdp::VIDEO_FORMAT_PYROWAVE_MAIN10;
+    let picks = |pyrowave| describe(pyrowave).select_video_format(device, u32::MAX);
+    assert_eq!(picks(true), sdp::VIDEO_FORMAT_PYROWAVE_MAIN10);
+    assert_eq!(picks(false), sdp::VIDEO_FORMAT_H265_MAIN10);
+}
+
 fn expect_wait(
     window: &mut host::game::GameWindow<
         impl WindowSource<Encoded = host::presentation::bridge::AccessUnit>,
