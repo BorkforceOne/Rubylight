@@ -510,6 +510,18 @@ mod tests {
     }
 
     #[test]
+    fn the_last_crash_is_named_without_its_dump() {
+        let (f, dump) = fixture();
+        let last = || last_crash(&f.host, &Redactor::new());
+        // This one can't be read: still when it was.
+        let named = last();
+        assert!(named["at"].is_string(), "{named}");
+        assert_eq!(named["place"], Value::Null);
+        std::fs::remove_file(&dump).unwrap();
+        assert_eq!(last(), Value::Null);
+    }
+
+    #[test]
     fn a_log_longer_than_the_tail_starts_at_a_whole_line() {
         let (f, _) = fixture();
         let line = "2026-11-26T10:00:00Z  INFO butterpollo: tick peer=10.0.0.5\n";
