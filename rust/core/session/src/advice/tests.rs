@@ -122,7 +122,7 @@ fn a_stream_lowered_for_another_reason_than_loss_is_left_out() {
 
 #[test]
 fn only_a_nightjar_that_gives_tips_itself_silences_the_console() {
-    for agent in ["Nightjar", "Nightjar/8.0.3", "nightjar/9.1 (Android)"] {
+    for agent in ["Nightjar", "Nightjar/8.1.0", "nightjar/9.1 (Android)"] {
         assert!(app_gives_tips(Some(agent)), "{agent}");
     }
     for agent in ["Nightjar/8.0.2", "Nightjar/7.2.0", "Moonlight/6.1", ""] {

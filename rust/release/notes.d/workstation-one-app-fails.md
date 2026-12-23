@@ -1,1 +1,0 @@
-- **One application that can't be opened no longer keeps Work closed.** If an approved application was moved, or Windows doesn't let Work open it, Work starts with the others and **Workstations** names the one that is missing ([#341](https://github.com/RamazanKara/Rubylight/issues/341)).

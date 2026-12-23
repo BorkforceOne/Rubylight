@@ -1,1 +1,0 @@
-- **More than four controllers.** Windows shows most games only four Xbox controllers, so the fifth did nothing. From the fifth on, games now get a DualShock 4, which many of them also read. The first four stay as they are, and the console and Nightjar say what happened. A controller type you chose for a device or a game is kept.

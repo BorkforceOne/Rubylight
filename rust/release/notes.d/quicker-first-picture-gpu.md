@@ -1,2 +1,0 @@
-- **Rubylight gets the graphics card ready earlier.** Once a stream's display is in place, the PC opens the graphics card while the game starts and your device connects, instead of after that.
-- **NVIDIA and AMD: the encoder is tried once after Rubylight starts**, not beside a stream, so that the graphics driver loads what it needs before anyone presses Play. If a driver fails this test, Rubylight leaves it out until the driver or Rubylight is updated.

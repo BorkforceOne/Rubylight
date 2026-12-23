@@ -1,1 +1,0 @@
-- After a failed Workstation check, Rubylight could count as busy for hours although nobody used it, and updates kept waiting. It now notices by itself when Windows has closed the check's empty session, and then says what the check found. If only the late close was in the way, it checks once more, unless somebody is playing.

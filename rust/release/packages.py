@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the Rubylight host's winget, Scoop and Chocolatey files from a release's SHA256SUMS.
 
-  packages.py --version 8.0.3 --sha256sums SHA256SUMS --out packages
+  packages.py --version 8.1.0 --sha256sums SHA256SUMS --out packages
 
 It only writes files; client/packaging/README.md says who submits them where. Nightjar's are made
 by client/scripts/gen_packages.py, whose writers this uses.
@@ -20,7 +20,7 @@ REPOSITORY = "https://github.com/RamazanKara/Rubylight"
 DOCS = f"{REPOSITORY}/blob/main/docs/getting-started.md"
 # The first release whose setup knows --installed-by. An older one answers an unknown option with
 # a window, which an unattended install never closes, and would replace another host unasked.
-FIRST = (8, 0, 3)
+FIRST = (8, 1, 0)
 SUMMARY = "Moonlight-compatible game-streaming host with virtual displays and controllers"
 DESCRIPTION = (
     "Rubylight streams games and the desktop from a Windows PC to Moonlight-compatible apps such "

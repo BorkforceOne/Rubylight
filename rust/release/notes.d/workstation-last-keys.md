@@ -1,1 +1,0 @@
-- **The last keys before a window switch arrive.** In a Workstation session, keys typed just before you clicked into another app window could get lost while the first window was still drawing its next picture.

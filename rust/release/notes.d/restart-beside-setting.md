@@ -1,1 +1,0 @@
-- **A setting that needs a restart says so beside it.** Change one of the few settings Rubylight reads only when it starts, and the row tells you to restart. If you save and don't restart, the row keeps saying that the old value is still in use, also when you open the console again.

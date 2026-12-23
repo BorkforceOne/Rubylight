@@ -1,1 +1,0 @@
-- **Frame limit and display at the same time.** When a stream starts, the PC now sets the RTSS frame limit while it prepares the display, instead of one after the other.

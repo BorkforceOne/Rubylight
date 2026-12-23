@@ -39,7 +39,7 @@ When a device keeps losing pictures at its bitrate, **Home** shows one card afte
 - After four more evenings, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
 - **No thanks** ends that tip for good. So does leaving it unanswered on three days. **Why?** shows the numbers.
 
-A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.3 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
+A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.1 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
 
 The measurements and your answers stay on this PC in `stream-tips.json`, without device names. If that file is lost, the tips start over; a limit you accepted stays in the device's settings. **All settings → This PC › Stream tips** (`stream_tips`) turns the tips off and deletes the file.
 

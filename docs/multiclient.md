@@ -82,8 +82,9 @@ The PC's own mouse is watched only while a guest with keyboard and mouse is stre
 ## Kick, block and expiry
 
 - **Kick** ends the guest's stream, on both screens in Dual screen mode, with "The player removed you from the game". The device may ask to join again.
-- **Block** ends it with "The player does not let you join this game" and refuses that device's joins until the game ends. After a restart of Rubylight a block no longer counts.
+- **Block** ends it with "The player does not let you join this game" and refuses that device's joins until the game ends. After a restart of Rubylight a block no longer counts. It counts for that device only, not for another device or a browser of the same person.
 - **How long a guest may stay** is chosen when letting it in: until the game ends (default), or 1 hour or 24 hours in the console. The host accepts 5 minutes to 7 days through the API. When the time is up the stream ends with "Your time as a guest in this game ended".
+- Someone who joined as a guest stays a guest until the game ends, their time is up, you remove them or they take the game over with **Continue here**, even if you turn guests off meanwhile.
 - When the game ends, or another game starts, every guest's stream ends with "The game you joined ended".
 
 A guest that loses its connection keeps its place and can come back. If the player kicks or blocks it meanwhile, or its time runs out, the PC keeps that reason for the device's next `/serverinfo`: Nightjar says it instead of reconnecting by itself. Pressing the game again asks to join as usual.
