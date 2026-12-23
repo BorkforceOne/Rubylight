@@ -2,7 +2,7 @@
 //! exception's code, the module it happened in with its version, and the place there. A support
 //! file then says where Rubylight crashed without the memory dump, which can hold anything.
 
-use super::fault::{Crash, Dump, Exception, Place, dumps};
+use super::fault::{Crash, CrashPlace, Dump, Place, dumps};
 use std::{
     fs::File,
     io::{Read, Write},
@@ -15,19 +15,32 @@ const LOGGED: &str = "logged.txt";
 /// The names of many more dumps than are kept.
 const LONGEST_NOTE: u64 = 64 << 10;
 
+/// A crash of the host itself that no start had seen before.
+pub struct Crashed {
+    /// Unix time in milliseconds.
+    pub stamp: u64,
+    /// None: its dump can't be read.
+    pub place: Option<CrashPlace>,
+}
+
 /// Writes the lines that the dumps in the profile `directory` have not had yet, on a thread of
-/// its own: no start waits for a slow disk or a damaged dump.
-pub fn log_earlier(directory: &Path) {
+/// its own: no start waits for a slow disk or a damaged dump. `tell` then gets the newest of
+/// them that ended the host, and nothing about a helper: the host went on without it.
+pub fn log_earlier(directory: &Path, tell: impl FnOnce(Crashed) + Send + 'static) {
     let crashes = directory.join("crashes");
     let started = std::thread::Builder::new()
         .name("earlier-crashes".into())
-        .spawn(move || log_new(&crashes));
+        .spawn(move || {
+            if let Some(newest) = log_new(&crashes) {
+                tell(newest);
+            }
+        });
     if let Err(error) = started {
         tracing::debug!(%error, "earlier crashes could not be looked up");
     }
 }
 
-fn log_new(crashes: &Path) {
+fn log_new(crashes: &Path) -> Option<Crashed> {
     let mut dumps = dumps(crashes);
     let present: String = dumps.iter().map(|dump| dump.name() + "\n").collect();
     let note = crashes.join(LOGGED);
@@ -37,7 +50,7 @@ fn log_new(crashes: &Path) {
     }
     dumps.retain(|dump| logged.lines().all(|name| name != dump.name()));
     if dumps.is_empty() {
-        return;
+        return None;
     }
     // Before a dump is read: whatever that does to this host, the next start does not repeat it.
     // Removed, not written over: a link of that name must not lead the host to another file.
@@ -48,60 +61,71 @@ fn log_new(crashes: &Path) {
     if let Err(error) = noted {
         tracing::debug!(%error, "the next start logs the earlier crashes again");
     }
-    dumps.iter().for_each(log);
+    let mut newest = None;
+    for dump in &dumps {
+        let crash = dump.read();
+        log(dump, crash.as_ref());
+        if !dump.helper {
+            newest = Some(Crashed {
+                stamp: dump.stamp,
+                place: crash.as_ref().map(Crash::place),
+            });
+        }
+    }
+    newest
 }
 
 /// Text fields are quoted and escaped in the log, so nothing in a damaged dump breaks the line.
-fn log(dump: &Dump) {
+fn log(dump: &Dump, crash: Option<&Crash>) {
     let crashed_at = utc(dump.stamp);
     let pid = dump.pid;
-    let Some(Crash { version, exception }) = dump.read() else {
+    let helper = dump.helper.then_some(true);
+    let Some(Crash { version, exception }) = crash else {
         tracing::error!(
             crashed_at,
             pid,
+            helper,
             "an earlier Rubylight process crashed; its dump can't be read"
         );
         return;
     };
-    let Some(Exception {
-        code,
-        address,
-        place,
-        callers,
-    }) = exception
-    else {
+    let Some(exception) = exception else {
         tracing::error!(
             crashed_at,
             pid,
+            helper,
             rubylight = version,
             "an earlier Rubylight process crashed with a panic; the log of that time says where"
         );
         return;
     };
-    let code = format!("0x{code:08X}");
-    let callers = callers
+    let code = exception.code_text();
+    let callers = exception
+        .callers
         .iter()
         .map(Place::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    match place {
+    match &exception.place {
         Some(place) => tracing::error!(
             crashed_at,
             pid,
+            helper,
             rubylight = version,
             code,
             module = place.module,
             module_version = place.version,
-            offset = format!("{:#x}", place.offset),
+            offset = place.offset_text(),
             callers,
             "an earlier Rubylight process crashed"
         ),
         None => tracing::error!(
             crashed_at,
             pid,
+            helper,
             rubylight = version,
             code,
-            address = format!("{address:#x}"),
+            address = format!("{:#x}", exception.address),
             callers,
             "an earlier Rubylight process crashed at an address in no module"
         ),
@@ -135,6 +159,10 @@ mod tests {
     }
     /// What a start with the folder `crashes` writes into its log.
     fn lines(crashes: &Path) -> Vec<String> {
+        start(crashes).0
+    }
+    /// And the crash it tells the console of.
+    fn start(crashes: &Path) -> (Vec<String>, Option<Crashed>) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("log");
         let file = File::create(&path).unwrap();
@@ -148,9 +176,44 @@ mod tests {
                 file.try_clone().unwrap()
             })
             .finish();
-        tracing::subscriber::with_default(subscriber, || log_new(crashes));
+        let crash = tracing::subscriber::with_default(subscriber, || log_new(crashes));
         let log = std::fs::read_to_string(path).unwrap();
-        log.lines().map(|line| line.trim().to_owned()).collect()
+        let lines = log.lines().map(|line| line.trim().to_owned()).collect();
+        (lines, crash)
+    }
+
+    #[test]
+    fn the_console_hears_of_the_newest_crash_that_ended_the_host() {
+        let folder = tempfile::tempdir().unwrap();
+        let dump = |name: &str, bytes: &[u8]| {
+            std::fs::write(folder.path().join(name), bytes).unwrap();
+        };
+        let driver = dump_with(&paths(), base(2) + 0xd17, &[base(0) + 0x8f0]);
+        dump("butterpollo.7.1.dmp", b"MDMP");
+        dump("butterpollo.8.2.dmp", &driver);
+        dump("butterpollo.helper.9.3.dmp", &driver);
+        let (lines, crash) = start(folder.path());
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(!lines[1].contains("helper"), "{lines:?}");
+        assert!(lines[2].contains("pid=9 helper=true "), "{lines:?}");
+        let crash = crash.unwrap();
+        assert_eq!(crash.stamp, 2);
+        assert_eq!(
+            crash.place,
+            Some(CrashPlace {
+                rubylight: Some("v8.1.0.0".into()),
+                code: Some("0xC0000005".into()),
+                module: Some("nvwgf2umx.dll".into()),
+                module_version: Some("v32.0.15.9174".into()),
+                offset: Some("0xd17".into()),
+                own: false,
+            })
+        );
+        // Told once, and a helper's crash alone not at all.
+        dump("butterpollo.helper.9.4.dmp", &driver);
+        let (lines, crash) = start(folder.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(crash.is_none());
     }
 
     #[test]

@@ -240,13 +240,15 @@ const WARNING_TITLES: Record<string, string> = {
   display_driver_not_updated: 'The virtual display driver is not set up for this version',
   gamepad_driver_not_updated: 'The virtual gamepad driver is not set up for this version',
   service_restart_limit: 'Rubylight had stopped',
+  host_crashed: 'Rubylight had crashed',
   guest_port: 'Guest links don’t work',
   encoder_crash_focus: 'Static area sharpening is off',
   encoder_crash_codec: 'A codec is left out',
 };
 
-/** Where a warning's setting is. */
+/** Where a warning's setting is, or what there is to know about it. */
 const WARNING_LINKS: Record<string, { href: string; settings: string }> = {
+  host_crashed: { href: '/troubleshoot#crashes', settings: 'Crash reports' },
   webrtc_server: { href: '/settings/network?setting=webrtc_port', settings: 'WebRTC signaling port' },
 };
 

@@ -209,6 +209,9 @@ fn iso(time: SystemTime) -> String {
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default()
 }
+/// How long a crash report is offered.
+pub(crate) const REPORTED_FOR: Duration = Duration::from_secs(7 * 86400);
+
 struct Dump {
     path: PathBuf,
     size: u64,
@@ -239,7 +242,7 @@ fn newest_dump(h: &Shared) -> Option<Dump> {
             let modified = metadata.modified().ok()?;
             if !metadata.is_file()
                 || metadata.len() > 512 * 1024 * 1024
-                || SystemTime::now().duration_since(modified).ok()?.as_secs() > 7 * 86400
+                || SystemTime::now().duration_since(modified).ok()? > REPORTED_FOR
             {
                 return None;
             }
@@ -262,7 +265,7 @@ pub fn crash_status(h: &Shared) -> Result<Value> {
         json!({}),
     )?;
     Ok(
-        json!({"available":true,"filename":filename,"path":dump.path,"process":filename.split('.').next(),"size_bytes":dump.size,"captured_at":captured,"age_seconds":SystemTime::now().duration_since(dump.modified)?.as_secs(),"dismissed":dismissed["filename"].as_str()==Some(filename.as_ref()) && dismissed["captured_at"]==captured,"dismissed_at":dismissed["dismissed_at"]}),
+        json!({"available":true,"filename":filename,"path":dump.path,"process":filename.split('.').next(),"size_bytes":dump.size,"captured_at":captured,"age_seconds":SystemTime::now().duration_since(dump.modified)?.as_secs(),"dismissed":dismissed["filename"].as_str()==Some(filename.as_ref()) && dismissed["captured_at"]==captured,"dismissed_at":dismissed["dismissed_at"],"helper":filename.starts_with("butterpollo.helper."),"place":butterpollo_win_io::crash::crash_place(&dump.path)}),
     )
 }
 pub fn dismiss_crash(h: &Shared, data: &Value) -> Result<Value> {
@@ -278,6 +281,8 @@ pub fn dismiss_crash(h: &Shared, data: &Value) -> Result<Value> {
         &h.directory.join("crash-dismissal.json"),
         &json!({"filename":status["filename"],"captured_at":status["captured_at"],"dismissed_at":dismissed_at}),
     )?;
+    // Home's line about it goes too.
+    crate::host_warnings::withdraw(&h.directory, &h.warnings, crate::host_warnings::CRASHED);
     Ok(json!({"status":true,"dismissed_at":dismissed_at}))
 }
 pub fn golden_status(h: &Shared, compare: bool) -> Result<Value> {

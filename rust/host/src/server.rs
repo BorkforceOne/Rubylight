@@ -422,7 +422,16 @@ async fn run_logged(
             "crash reporting unavailable; the host runs without crash reports"
         );
     }
-    butterpollo_win_io::crash::log_earlier(&h.directory);
+    butterpollo_win_io::crash::log_earlier(&h.directory, {
+        let h = h.clone();
+        move |crash| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let now = now.as_millis() as u64;
+            host_warnings::crashed(&h.directory, &h.warnings, &crash, now);
+        }
+    });
     if let Some(error) = display_recovery {
         tracing::warn!(
             error = format!("{error:#}"),
@@ -1131,7 +1140,7 @@ mod shutdown_tests {
         let server = include_str!("server.rs").replace("\r\n", "\n");
         let (start, _) = server.split_once("\n#[cfg(test)]\n").unwrap();
         let at = |text: &str| start.find(text).unwrap_or_else(|| panic!("{text}"));
-        assert!(at("startup_writer.attach(") < at("crash::log_earlier(&h.directory);"));
+        assert!(at("startup_writer.attach(") < at("crash::log_earlier(&h.directory, {"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Reads back, at the next start, where an earlier host died: the crash reporter's minidump names
 //! the module and the place in it, and nothing but the dump survives the process.
 
+use serde::Serialize;
 use std::{
     fmt,
     fs::File,
@@ -26,7 +27,7 @@ pub enum Fault {
 pub fn fault(directory: &Path, pid: u32, since_ms: u64) -> Fault {
     let Some(newest) = dumps(&directory.join("crashes"))
         .into_iter()
-        .rfind(|dump| dump.pid == pid && dump.stamp >= since_ms)
+        .rfind(|dump| !dump.helper && dump.pid == pid && dump.stamp >= since_ms)
     else {
         return Fault::NoReport;
     };
@@ -38,35 +39,66 @@ pub fn fault(directory: &Path, pid: u32, since_ms: u64) -> Fault {
         .map_or(Fault::Unknown, Fault::Modules)
 }
 
+/// Before the process ID in the name of a helper's dump.
+pub(super) const HELPER: &str = "helper.";
+
 /// `butterpollo.<pid>.<stamp>.dmp`, as the crash reporter names what process `pid` left at `stamp`
-/// (Unix time in milliseconds).
+/// (Unix time in milliseconds), or `butterpollo.helper.<pid>.<stamp>.dmp` for a process the host
+/// started for one task: the host itself went on.
 pub(super) struct Dump {
     pub(super) stamp: u64,
     pub(super) pid: u32,
+    pub(super) helper: bool,
     pub(super) path: PathBuf,
 }
 impl Dump {
     fn of(path: PathBuf) -> Option<Self> {
-        let (pid, stamp) = path
+        let name = path
             .file_name()?
             .to_str()?
             .strip_prefix("butterpollo.")?
-            .strip_suffix(".dmp")?
-            .split_once('.')?;
+            .strip_suffix(".dmp")?;
+        let process = name.strip_prefix(HELPER);
+        let (pid, stamp) = process.unwrap_or(name).split_once('.')?;
         Some(Self {
             stamp: stamp.parse().ok()?,
             pid: pid.parse().ok()?,
+            helper: process.is_some(),
             path,
         })
     }
     pub(super) fn name(&self) -> String {
-        format!("butterpollo.{}.{}.dmp", self.pid, self.stamp)
+        let helper = if self.helper { HELPER } else { "" };
+        format!("butterpollo.{helper}{}.{}.dmp", self.pid, self.stamp)
     }
     /// `None`: cut short, damaged or not to be opened. However large the file is, or claims to
     /// be, a few megabytes of it are read at most.
     pub(super) fn read(&self) -> Option<Crash> {
         crash(&mut File::open(&self.path).ok()?)
     }
+}
+
+/// Where a crash happened, for the console and the support file: file names, versions and numbers,
+/// never a folder or anything the process had in memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CrashPlace {
+    /// The version of the program that crashed.
+    pub rubylight: Option<String>,
+    /// Such as `0xC0000005`. None after a panic of the program's own.
+    pub code: Option<String>,
+    /// None after a panic, and for an address in no module.
+    pub module: Option<String>,
+    pub module_version: Option<String>,
+    /// How far from the module's beginning.
+    pub offset: Option<String>,
+    /// The module is the program itself.
+    #[serde(skip)]
+    pub own: bool,
+}
+
+/// What the dump at `path` says of where its process crashed. None: it can't be read.
+pub fn crash_place(path: &Path) -> Option<CrashPlace> {
+    crash(&mut File::open(path).ok()?).map(|crash| crash.place())
 }
 
 /// The dumps in the folder `crashes`, oldest first.
@@ -89,6 +121,19 @@ pub(super) struct Crash {
     /// `None` after a panic of the program's own: Windows saw no exception.
     pub(super) exception: Option<Exception>,
 }
+impl Crash {
+    pub(super) fn place(&self) -> CrashPlace {
+        let place = self.exception.as_ref().and_then(|e| e.place.as_ref());
+        CrashPlace {
+            rubylight: self.version.clone(),
+            code: self.exception.as_ref().map(Exception::code_text),
+            module: place.map(|place| place.module.clone()),
+            module_version: place.and_then(|place| place.version.clone()),
+            offset: place.map(Place::offset_text),
+            own: place.is_some_and(|place| place.program),
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Exception {
@@ -102,6 +147,9 @@ pub(super) struct Exception {
     pub(super) callers: Vec<Place>,
 }
 impl Exception {
+    pub(super) fn code_text(&self) -> String {
+        format!("0x{:08X}", self.code)
+    }
     /// The names for [`Fault::Modules`].
     fn modules(self) -> Vec<String> {
         let callers = self.callers.into_iter().filter(|caller| !caller.program);
@@ -123,6 +171,11 @@ pub(super) struct Place {
     pub(super) offset: u64,
     /// The module is the program itself.
     program: bool,
+}
+impl Place {
+    pub(super) fn offset_text(&self) -> String {
+        format!("{:#x}", self.offset)
+    }
 }
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

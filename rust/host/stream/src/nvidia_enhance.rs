@@ -46,7 +46,7 @@ pub(crate) fn probe(h: &Shared) {
 /// crash in it leaves a report in `profile`'s crashes folder.
 pub fn probe_main(profile: &std::path::Path) -> i32 {
     // Without crash reports the check still runs; its exit code tells a crash.
-    let _ = butterpollo_win_io::crash::initialize(profile);
+    let _ = butterpollo_win_io::crash::initialize_helper(profile);
     let (offered, errors) = match crate::nvidia_component::component_for(profile) {
         Ok(component) => {
             butterpollo_win_graphics::nvidia_enhance::set_component(Some(component));

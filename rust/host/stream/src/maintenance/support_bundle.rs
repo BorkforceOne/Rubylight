@@ -3,7 +3,7 @@
 //! only when the console asks for it (`include_dump`): a memory dump holds whatever the host had in
 //! memory, which no redaction can reach.
 
-use super::{Dump, log_path, newest_dump};
+use super::{Dump, iso, log_path, newest_dump};
 use crate::state::{Host, Shared};
 use anyhow::{Context, Result};
 use butterpollo_session::log_redact::Redactor;
@@ -205,6 +205,19 @@ fn ensure_support_dir(directory: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// Where the newest crash of the last week happened, from its dump: when, the exception's code, the
+/// module, both versions and the offset. Null without one.
+fn last_crash(h: &Shared, redactor: &Redactor) -> Value {
+    let Some(dump) = newest_dump(h) else {
+        return Value::Null;
+    };
+    let mut place = butterpollo_win_io::crash::crash_place(&dump.path);
+    if let Some(module) = place.as_mut().and_then(|place| place.module.as_mut()) {
+        *module = redactor.line(module);
+    }
+    json!({"at": iso(dump.modified), "place": place})
+}
+
 pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) -> Result<PathBuf> {
     use zip::{ZipWriter, write::SimpleFileOptions};
     let directory = ensure_support_dir(&h.directory)?;
@@ -258,6 +271,8 @@ pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) 
         "platform": "windows",
         "redacted": "IP and MAC addresses, user names and folders, the PC's and devices' names, game titles, the host names of your own web addresses and secrets are replaced by marks such as [lan-ip], [ip], [mac], [user], [pc], [host], [device-1], [app-1] and [redacted].",
         "crash_dump_included": dump.is_some(),
+        // The log's line about it can have been rotated away.
+        "last_crash": last_crash(h, &redactor),
         "config": values,
         "codecs": h.codecs.load(std::sync::atomic::Ordering::Acquire),
     });

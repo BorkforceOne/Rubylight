@@ -18,7 +18,9 @@
     !crash
       ? ''
       : fresh
-        ? 'Rubylight crashed. The support bundle holds the report.'
+        ? crash.available && crash.helper
+          ? 'A helper of Rubylight crashed. Rubylight itself kept running.'
+          : 'Rubylight crashed. The support bundle holds the report.'
         : crash.available
           ? `No new crash reports. You dismissed the last one, from ${localTime(crash.captured_at)}.`
           : 'No crash reports from the last 7 days.',
@@ -71,6 +73,14 @@
       <dd class="mono">{crash.filename}</dd>
       <dt>Process</dt>
       <dd>{crash.process}</dd>
+      {#if crash.place?.module}
+        <dt>Crashed in</dt>
+        <dd class="mono">{crash.place.module}{crash.place.offset ? `+${crash.place.offset}` : ''} {crash.place.module_version ?? ''}</dd>
+      {/if}
+      {#if crash.place?.code}
+        <dt>Error code</dt>
+        <dd class="mono">{crash.place.code}</dd>
+      {/if}
       <dt>Captured</dt>
       <dd>{localTime(crash.captured_at)} <span class="muted">({age(crash.age_seconds)})</span></dd>
       <dt>Size</dt>

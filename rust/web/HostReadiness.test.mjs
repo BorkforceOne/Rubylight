@@ -119,6 +119,23 @@ test('host readiness lists the host warnings with a way to dismiss each', () => 
   assert.doesNotMatch(quiet, /Dismiss|Needs attention/);
 });
 
+test('a crash of an earlier run is named, leads to its report and can be dismissed', () => {
+  const crashed = { code: 'host_crashed', message: 'Rubylight crashed in nvwgf2umx.dll and was started again. If this comes back, download the support bundle under Help and report it.' };
+  const [found] = problems({ ...ready, warnings: [crashed] });
+  assert.equal(found.headline, 'Rubylight had crashed');
+  assert.equal(found.href, '/troubleshoot#crashes');
+  assert.equal(found.warning, 'host_crashed');
+  assert.equal(found.fix, undefined);
+  const shown = html({ ...ready, warnings: [crashed] });
+  assert.match(shown, /crashed in nvwgf2umx\.dll/);
+  assert.match(shown, /href="\/troubleshoot#crashes"/);
+  assert.match(shown, />Crash reports</);
+  assert.match(shown, />Dismiss</);
+  // Where it was is on the page it leads to.
+  const panel = readFileSync(new URL('./src/components/maintenance/CrashPanel.svelte', import.meta.url), 'utf8');
+  for (const field of ['place?.module', 'place.offset', 'place.module_version', 'place?.code']) assert.ok(panel.includes(`crash.${field}`), field);
+});
+
 test('a driver that stayed behind after an update has its own title, and Updates claims no plain success', async () => {
   const { hostWarnings } = await server.ssrLoadModule('/src/lib/host-readiness.ts');
   const warnings = ['display_driver_not_updated', 'gamepad_driver_not_updated'].map((code) => ({ code, message: 'Run setup again.' }));

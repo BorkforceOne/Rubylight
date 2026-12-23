@@ -32,8 +32,8 @@ use windows::Win32::{
 
 mod earlier;
 mod fault;
-pub use earlier::log_earlier;
-pub use fault::{Fault, fault};
+pub use earlier::{Crashed, log_earlier};
+pub use fault::{CrashPlace, Fault, crash_place, fault};
 
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
 static WRITING: AtomicU32 = AtomicU32::new(0);
@@ -76,6 +76,8 @@ struct Startup {
     parent: u32,
     completed: usize,
     directory: PathBuf,
+    /// Its dumps say so in their names.
+    helper: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,7 +152,15 @@ unsafe extern "system" fn unhandled(exceptions: *const EXCEPTION_POINTERS) -> i3
     dump(exceptions);
     1 // EXCEPTION_EXECUTE_HANDLER
 }
+/// Crash reports of the host itself.
 pub fn initialize(directory: &Path) -> Result<()> {
+    start(directory, false)
+}
+/// Crash reports of a process the host started for one task, beside the host's own.
+pub fn initialize_helper(directory: &Path) -> Result<()> {
+    start(directory, true)
+}
+fn start(directory: &Path, helper: bool) -> Result<()> {
     ensure!(
         REPORTER.get().is_none(),
         "crash reporting already initialized"
@@ -203,6 +213,7 @@ pub fn initialize(directory: &Path) -> Result<()> {
         parent: std::process::id(),
         completed: remote.0 as usize,
         directory: reporter.directory.clone(),
+        helper,
     };
     let input = reporter.child.stdin.as_mut().unwrap();
     serde_json::to_writer(&mut *input, &startup)?;
@@ -326,9 +337,11 @@ pub fn reporter() -> Result<()> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis();
-        let path = startup
-            .directory
-            .join(format!("butterpollo.{}.{stamp}.dmp", startup.parent));
+        let path = startup.directory.join(format!(
+            "butterpollo.{}{}.{stamp}.dmp",
+            if startup.helper { fault::HELPER } else { "" },
+            startup.parent
+        ));
         let mut result = Ok(());
         for attempt in 1..=3 {
             result = write(&process, startup.parent, thread, exceptions, &path)
@@ -483,16 +496,19 @@ mod tests {
         let directory = PathBuf::from(std::env::var_os("BUTTERPOLLO_CRASH_TEST_DIR").unwrap());
         // SAFETY: SetErrorMode only changes this process's error mode.
         unsafe { SetErrorMode(SEM_NOGPFAULTERRORBOX) };
-        initialize(&directory).unwrap();
+        let mode = std::env::var("BUTTERPOLLO_CRASH_TEST").unwrap();
+        start(&directory, mode == "helper").unwrap();
         std::fs::write(
             directory.join("thread.txt"),
             // SAFETY: GetCurrentThreadId has no preconditions.
             unsafe { GetCurrentThreadId() }.to_string(),
         )
         .unwrap();
-        match std::env::var("BUTTERPOLLO_CRASH_TEST").unwrap().as_str() {
+        match mode.as_str() {
             // SAFETY: `Some(&[0x1234, 0x5678])` lives for the call and RaiseException copies it.
-            "native" => unsafe { RaiseException(0xe042_5050, 1, Some(&[0x1234, 0x5678])) },
+            "native" | "helper" => unsafe {
+                RaiseException(0xe042_5050, 1, Some(&[0x1234, 0x5678]))
+            },
             "panic" => panic!("crash report regression"),
             "heap" => {
                 use windows::Win32::System::Memory::*;
@@ -590,7 +606,7 @@ mod tests {
         assert_eq!(
             status.code().unwrap() as u32,
             match mode {
-                "native" => 0xe042_5050,
+                "native" | "helper" => 0xe042_5050,
                 "panic" => 101,
                 "heap" => 0,
                 _ => unreachable!(),
@@ -687,6 +703,20 @@ mod tests {
         let program = program.file_name().unwrap().to_string_lossy();
         let raised = exception.callers.last().unwrap().to_string();
         assert!(raised.starts_with(&*program), "{raised} is not {program}");
+    }
+
+    /// The host goes on without a helper, so nobody may read a helper's end as the host's.
+    #[test]
+    fn a_helpers_report_says_so_in_its_name() {
+        let (directory, _) = report("helper");
+        let [dump] = &fault::dumps(&directory.path().join("crashes"))[..] else {
+            panic!("one crash, one dump");
+        };
+        assert!(dump.helper && dump.path.ends_with(dump.name()));
+        assert_eq!(fault(directory.path(), dump.pid, 0), Fault::NoReport);
+        let place = crash_place(&dump.path).unwrap();
+        assert_eq!(place.code.as_deref(), Some("0xE0425050"));
+        assert!(!place.own);
     }
 
     #[test]

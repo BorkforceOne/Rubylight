@@ -16,6 +16,8 @@ pub const FIREWALL: &str = "firewall_blocked";
 pub const GUEST_PORT: &str = "guest_port";
 /// An app's cover is on a network or device path, which the host no longer opens.
 pub const NETWORK_COVER: &str = "network_cover";
+/// An earlier host crashed, and no start before this one had seen it.
+pub const CRASHED: &str = "host_crashed";
 /// Graphics card on Automatic streams on a GPU Windows does not list first.
 pub const AUTOMATIC_GPU: &str = "automatic_gpu";
 
@@ -162,6 +164,31 @@ pub fn notice(directory: &Path, warnings: &Warnings, code: &str, message: &str) 
     }
 }
 
+/// Says that an earlier host crashed, and in whose module, until the console dismisses it.
+/// Older than a week, Troubleshoot has no report for it any more and it says nothing.
+pub fn crashed(
+    directory: &Path,
+    warnings: &Warnings,
+    crash: &butterpollo_win_io::crash::Crashed,
+    now_ms: u64,
+) {
+    if now_ms.saturating_sub(crash.stamp) > crate::maintenance::REPORTED_FOR.as_millis() as u64 {
+        return;
+    }
+    let module = crash
+        .place
+        .as_ref()
+        .filter(|place| !place.own)
+        .and_then(|place| place.module.as_deref());
+    let message = match module {
+        Some(module) => format!(
+            "Rubylight crashed in {module} and was started again. If this comes back, download the support bundle under Help and report it."
+        ),
+        None => "Rubylight crashed and was started again. If this comes back, download the support bundle under Help and report it.".into(),
+    };
+    notice(directory, warnings, CRASHED, &message);
+}
+
 /// Says which apps' covers are on a network or device path, which the host does not open
 /// ([`butterpollo_session::network_path`]): they show the default cover until the image is copied
 /// to this PC. Cleared when no app has one.
@@ -235,7 +262,8 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
 
 /// Warnings that report a change Rubylight made or what the graphics card can do. The console
 /// lists them; with nothing broken, the tray stays "Ready".
-const FOR_INFORMATION: [&str; 7] = [
+const FOR_INFORMATION: [&str; 8] = [
+    CRASHED,
     FOCUS_LEFT_OUT,
     CODEC_LEFT_OUT,
     "settings_retired",
@@ -432,6 +460,52 @@ mod tests {
         }
         assert_eq!(visible(directory.path(), &warnings).len(), 2);
         assert_eq!(problem(directory.path(), &warnings), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_crash_is_told_once_with_the_module_unless_it_is_rubylights_own() -> Result<()> {
+        use butterpollo_win_io::crash::{CrashPlace, Crashed};
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let now = 1_797_538_503_123;
+        let crash = |stamp, module: Option<(&str, bool)>| Crashed {
+            stamp,
+            place: module.map(|(module, own)| CrashPlace {
+                rubylight: None,
+                code: Some("0xC0000005".into()),
+                module: Some(module.into()),
+                module_version: None,
+                offset: Some("0xd17".into()),
+                own,
+            }),
+        };
+        let said = |crash: Crashed| -> Result<Option<String>> {
+            let (directory, warnings) = (tempdir()?, Warnings::default());
+            crashed(directory.path(), &warnings, &crash, now);
+            // The tray stays "Ready": it is over.
+            assert_eq!(problem(directory.path(), &warnings), None);
+            let restarted = Warnings::default();
+            restore(directory.path(), &restarted);
+            let shown = visible(directory.path(), &restarted);
+            if !shown.is_empty() {
+                dismiss(directory.path(), &restarted, CRASHED)?;
+                assert!(visible(directory.path(), &restarted).is_empty());
+            }
+            Ok(shown.into_iter().next().map(|warning| warning.message))
+        };
+        let driver = said(crash(now - DAY, Some(("nvwgf2umx.dll", false))))?.unwrap();
+        assert!(driver.starts_with("Rubylight crashed in nvwgf2umx.dll and was started again."));
+        for own in [Some(("butterpollo.exe", true)), None] {
+            let text = said(crash(now - DAY, own))?.unwrap();
+            assert!(
+                text.starts_with("Rubylight crashed and was started again."),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            said(crash(now - 8 * DAY, Some(("nvwgf2umx.dll", false))))?,
+            None
+        );
         Ok(())
     }
 
