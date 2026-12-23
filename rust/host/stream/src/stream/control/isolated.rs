@@ -297,6 +297,28 @@ mod tests {
         }
     }
 
+    /// The game's worker writes nothing else, and refuses the stream that asks for it.
+    #[test]
+    fn a_game_apart_is_offered_only_the_hdr_and_sound_its_worker_writes() {
+        use rubylight_protocol::{audio_ext, hdr};
+        let fixture = crate::state::test_support::Fixture::new();
+        // HEVC and AV1 with ten bits, which this host can also send as HLG.
+        fixture.host.codecs.store(0x3_0301, Ordering::Release);
+        let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        let offered = |launch: &Launch| {
+            let config = effective_config(&fixture.host, launch).unwrap();
+            let dolby = audio_ext::CODEC_AC3 | audio_ext::CODEC_EAC3;
+            crate::extensions::stream_offered(&fixture.host, &config, dolby, launch)
+        };
+        let usual = offered(&launch);
+        assert_ne!(usual.hdr_formats & !hdr::PQ, 0);
+        assert!(usual.audio_codecs != 0 && usual.hires_pcm.is_some());
+        launch.isolated = true;
+        let game = offered(&launch);
+        assert_eq!(game.hdr_formats, usual.hdr_formats & hdr::PQ);
+        assert!(game.audio_codecs == 0 && game.hires_pcm.is_none());
+    }
+
     /// The first controller's packet, as a device sends it.
     fn controller(buttons: u16, stick: i16) -> [u8; 34] {
         let mut packet = [0; 34];

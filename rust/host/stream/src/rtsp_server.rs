@@ -260,6 +260,7 @@ async fn connection(
                 .then(|| Negotiated::from_sdp(&req.body).ok())
                 .flatten();
             let host_header = req.headers.get("host").cloned();
+            let isolated = launch.isolated;
             #[cfg(any(test, feature = "test-support"))]
             let panics = h
                 .reconnect_fixture()
@@ -270,7 +271,12 @@ async fn connection(
                     panic!("the test's FFmpeg probe panics");
                 }
                 let directory = directory?;
-                let dolby = dolby_codecs(&directory, channels);
+                // A background game's sound is Opus.
+                let dolby = if isolated {
+                    0
+                } else {
+                    dolby_codecs(&directory, channels)
+                };
                 let check = announced.map(|mut n| {
                     butterpollo_media_policy::audio_passthrough::apply_announce_audio(
                         &mut n,

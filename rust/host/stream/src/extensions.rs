@@ -72,7 +72,8 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
 /// What a game in a Windows session of its own is offered: nothing about the PC's desktop,
 /// clipboard, devices or running game. Its control stream drops those messages
 /// (`stream::control::isolated::admits`), so a device that was offered them would wait, and
-/// would read its own clipboard for nothing.
+/// would read its own clipboard for nothing. Its worker writes standard HDR and Opus only: a
+/// device that was offered more and took it would lose the stream at the first picture or sound.
 fn only_the_games_own(offered: Offered) -> Offered {
     Offered {
         usb: false,
@@ -91,6 +92,9 @@ fn only_the_games_own(offered: Offered) -> Offered {
         quick_suspend: false,
         party_audio_stream: false,
         screen_change_stream: false,
+        hdr_formats: offered.hdr_formats & rubylight_protocol::hdr::PQ,
+        audio_codecs: 0,
+        hires_pcm: None,
         ..offered
     }
 }
