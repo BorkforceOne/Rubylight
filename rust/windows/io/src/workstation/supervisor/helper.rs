@@ -9,6 +9,7 @@ use crate::audio_route::workstation::{
     ChildPlaybackPin, FirstSound, Opening, PinRefusal, PlaybackCandidate,
 };
 use crate::workstation::{
+    Readback,
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
     controllers::WorkerDevices,
     desktop::{SignIn, child_desktop},
@@ -27,7 +28,8 @@ use butterpollo_session::workstation::{
     retained::RetainedDesktop,
     supervisor::{
         Application, Command, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue,
-        LaunchReply, LaunchRequest, Provision, Refusal, RefusalReason, Request, WorkerHandler,
+        LaunchReply, LaunchRequest, Provision, Refusal, RefusalReason, RefusalStep, Request,
+        WorkerHandler,
     },
 };
 pub use playback::PlaybackSource;
@@ -54,14 +56,13 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     ) -> Result<()>;
     fn withdraw(&mut self, id: u64);
     /// Serve the background game `game` and nothing else, before anything is
-    /// approved. `devices` is the worker's one look at its controllers, and `private` says
-    /// whether its sound still stays in here.
+    /// approved. `devices` is the worker's one look at its controllers, and `speakers` its one
+    /// look at the session's speakers: an error means that sound may no longer stay in here.
     fn enter_game(
         &mut self,
-        _worker: &WorkerIdentity,
         _game: u32,
         _devices: Rc<WorkerDevices>,
-        _private: Box<dyn Fn() -> bool>,
+        _speakers: Box<dyn Fn() -> Result<()>>,
     ) -> Result<()> {
         anyhow::bail!("not a game's worker")
     }
@@ -125,8 +126,10 @@ struct PrivateWorker {
     audio: ChildPlaybackPin,
     first_sound: Option<Opening>,
     playback: bool,
-    readback: Cell<Option<Instant>>,
+    readback: Readback,
     audio_checked: Cell<Option<Instant>>,
+    /// When the last [`Self::check_live`] that found everything in place began.
+    live: Cell<Option<Instant>>,
 }
 
 impl PrivateWorker {
@@ -139,34 +142,44 @@ impl PrivateWorker {
         self.clipboard.unchanged() && self.audio.unchanged()
     }
 
-    fn recheck(&self) -> Result<()> {
-        self.readback.set(None);
-        let started = Instant::now();
+    fn check_unchanged(&self) -> Result<()> {
         ensure!(self.unchanged(), "worker route changed");
-        // Both watches bracket their observations with live identity checks.
-        self.audio.recheck()?;
-        self.audio_checked.set(Some(Instant::now()));
-        self.clipboard.recheck()?;
-        ensure!(self.unchanged(), "worker route changed");
-        self.readback.set(Some(started));
         Ok(())
     }
 
+    fn read_speakers(&self) -> Result<()> {
+        self.audio.recheck()?;
+        self.audio_checked.set(Some(Instant::now()));
+        Ok(())
+    }
+
+    fn recheck(&self) -> Result<()> {
+        // Both watches bracket their observations with live identity checks.
+        self.readback.renew(
+            || self.check_unchanged(),
+            || {
+                self.read_speakers()?;
+                self.clipboard.recheck()
+            },
+        )
+    }
+
     fn check_live(&self) -> Result<()> {
-        let last = self.readback.take();
-        ensure!(self.unchanged(), "worker route changed");
+        let started = Instant::now();
+        self.live.set(None);
+        self.check_unchanged()?;
         self.identity.recheck()?;
         self.clipboard.maintain_feed()?;
-        let started = Instant::now();
-        if readback_due(last, started) {
-            self.audio.recheck()?;
-            self.audio_checked.set(Some(Instant::now()));
-            self.readback.set(Some(started));
-        } else {
-            self.readback.set(last);
-        }
-        ensure!(self.unchanged(), "worker route changed");
+        self.check_speakers()?;
+        self.live.set(Some(started));
         Ok(())
+    }
+
+    /// Also asked around every picture and sound packet of a background game. They are the
+    /// speakers this worker watches anyway, and a full look takes most of a picture's time.
+    fn check_speakers(&self) -> Result<()> {
+        self.readback
+            .check(|| self.check_unchanged(), || self.read_speakers())
     }
 
     /// Bounded-period playback verification. Runs on the helper control
@@ -235,12 +248,12 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
             let game = *game;
             let devices = private(self.devices())?;
             let live = Rc::downgrade(worker);
-            private(self.factory.enter_game(
-                &worker.identity,
-                game,
-                devices,
-                Box::new(move || live.upgrade().is_some_and(|worker| worker.unchanged())),
-            ))?;
+            let speakers = move || {
+                let worker = live.upgrade().context(RefusalStep::FeedPrivacy)?;
+                ensure!(worker.clipboard.unchanged(), RefusalStep::FeedPrivacy);
+                worker.check_speakers()
+            };
+            private(self.factory.enter_game(game, devices, Box::new(speakers)))?;
         }
         private(self.factory.approve(id, image, video))
     }
@@ -612,8 +625,9 @@ impl HelperPlatform for Windows {
             audio,
             first_sound,
             playback: self.playback,
-            readback: Cell::new(None),
+            readback: Readback::default(),
             audio_checked: Cell::new(None),
+            live: Cell::new(None),
         });
         worker
             .recheck()
@@ -674,6 +688,29 @@ mod tests {
         assert!(valid_setup_for_role(false, true, false, false, false));
         assert!(!valid_setup_for_role(false, true, false, true, true));
         assert!(!valid_setup_for_role(false, true, true, false, false));
+    }
+
+    #[test]
+    fn one_full_look_serves_all_who_ask_within_its_time_and_a_failed_one_nobody() {
+        let (readback, reads) = (Readback::default(), Cell::new(0));
+        let read = || {
+            reads.set(reads.get() + 1);
+            Ok(())
+        };
+        let began = Instant::now();
+        readback.renew(|| Ok(()), read).unwrap();
+        for _ in 0..20 {
+            readback.check(|| Ok(()), read).unwrap();
+        }
+        assert!(reads.get() <= 1 + began.elapsed().as_millis() / 100);
+
+        // After a reported change nothing older counts, also when it is reported no more.
+        let before = reads.get();
+        let changed = || anyhow::bail!("a change was reported");
+        assert!(readback.check(changed, read).is_err());
+        assert!(readback.check(|| Ok(()), || anyhow::bail!("lost")).is_err());
+        readback.check(|| Ok(()), read).unwrap();
+        assert_eq!(reads.get(), before + 1);
     }
 
     #[test]

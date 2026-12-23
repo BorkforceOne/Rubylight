@@ -5,6 +5,7 @@
 use anyhow::{Context, Result};
 use butterpollo_session::workstation::supervisor::RefusalStep;
 use serde::Serialize;
+use std::cell::Cell;
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
@@ -466,9 +467,45 @@ pub(crate) fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String
 // Neither a packet nor an identity check can extend the readback interval.
 const ROUTE_READBACK: Duration = Duration::from_millis(100);
 
-pub fn readback_due(last: Option<Instant>, now: Instant) -> bool {
+fn readback_due(last: Option<Instant>, now: Instant) -> bool {
     last.and_then(|at| now.checked_duration_since(at))
         .is_none_or(|age| age >= ROUTE_READBACK)
+}
+
+/// One such readback, shared by everything on its thread that depends on the same settings.
+#[derive(Default)]
+pub struct Readback(Cell<Option<Instant>>);
+
+impl Readback {
+    /// `unchanged` says whether Windows has reported a change, `read` asks for the settings.
+    pub fn check(
+        &self,
+        unchanged: impl Fn() -> Result<()>,
+        read: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let last = self.0.take();
+        if readback_due(last, Instant::now()) {
+            return self.renew(unchanged, read);
+        }
+        unchanged()?;
+        self.0.set(last);
+        Ok(())
+    }
+
+    /// Asks also when the last time was a moment ago. After a failure the next check does.
+    fn renew(
+        &self,
+        unchanged: impl Fn() -> Result<()>,
+        read: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.0.set(None);
+        let started = Instant::now();
+        unchanged()?;
+        read()?;
+        unchanged()?;
+        self.0.set(Some(started));
+        Ok(())
+    }
 }
 
 /// Identifies a sign-in across a child desktop's connect/disconnect sequence.

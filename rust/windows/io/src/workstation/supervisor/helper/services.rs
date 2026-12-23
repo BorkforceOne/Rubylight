@@ -7,7 +7,9 @@ use crate::workstation::{
     clipboard::bridge::Bridge,
     identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
-use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
+use butterpollo_media_policy::workstation::playback::{
+    PLAYBACK_FENCE_BOUND, PLAYBACK_VERIFY_INTERVAL, PlaybackGate,
+};
 use butterpollo_session::workstation::awake::Awake;
 use std::sync::{
     Arc,
@@ -139,6 +141,13 @@ impl Routes {
         service::during(HelperStep::Worker, w.recheck())
     }
 
+    /// Around the list of what runs. Work's decides what a device may open. For a background game
+    /// the host asks twice a second, between two pictures, and learns only whether the game is
+    /// still there. The worker's own checks around every request are enough for that.
+    fn check_list(&mut self, w: &PrivateWorker, game: bool) -> Result<()> {
+        if game { self.watch(w) } else { self.check(w) }
+    }
+
     fn read_devices(&mut self) -> Result<()> {
         self.device_readback = None;
         let started = Instant::now();
@@ -162,14 +171,31 @@ impl Routes {
     // Windows has already restored the original settings.
     fn observe(&mut self, w: &PrivateWorker) -> Result<()> {
         w.check_live()?;
-        if readback_due(self.device_readback, Instant::now()) {
-            self.read_devices()?;
-        }
-        self.check_routes(w)?;
+        self.watch(w)?;
         w.check_live()?;
         ensure!(self.devices.unchanged());
         Ok(())
     }
+
+    fn watch(&mut self, w: &PrivateWorker) -> Result<()> {
+        if readback_due(self.device_readback, Instant::now()) {
+            self.read_devices()?;
+        }
+        self.check_routes(w)
+    }
+}
+
+/// Whether a background game's worker has to look after itself. While the game streams, the host
+/// has all of it checked every 100 ms. One more look in between would hold up the pictures, so it
+/// comes only if the host's stays away.
+fn own_look_due(last: Option<Instant>, streams: bool, now: Instant) -> bool {
+    let limit = if streams {
+        PLAYBACK_FENCE_BOUND
+    } else {
+        PLAYBACK_VERIFY_INTERVAL
+    };
+    last.and_then(|at| now.checked_duration_since(at))
+        .is_none_or(|age| age >= limit)
 }
 
 struct PlaybackService {
@@ -195,6 +221,17 @@ impl PlaybackService {
         }
     }
 
+    fn start(&mut self, generation: u64) -> Result<()> {
+        if self.server.is_none() {
+            let pipe = self
+                .audio_pipe
+                .take()
+                .context("missing Work playback pipe")?;
+            self.server = Some(PlaybackServer::start(pipe, self.gate.clone(), generation)?);
+        }
+        Ok(())
+    }
+
     fn verify<F: WindowFactory>(
         &mut self,
         routes_ready: bool,
@@ -206,13 +243,7 @@ impl PlaybackService {
             self.gate.invalidate();
             return Ok(());
         }
-        if self.server.is_none() {
-            let pipe = self
-                .audio_pipe
-                .take()
-                .context("missing Work playback pipe")?;
-            self.server = Some(PlaybackServer::start(pipe, self.gate.clone(), generation)?);
-        }
+        self.start(generation)?;
         if !worker.playback || !routes_ready {
             self.gate.invalidate();
             return Ok(());
@@ -304,6 +335,16 @@ impl Server {
         generation: u64,
         video: &mut WindowsVideo<F>,
     ) -> Result<()> {
+        if self.game {
+            // Its sound goes out with its pictures and never through here. So nothing is
+            // published, the way stays shut, and only the look at the worker itself is left.
+            self.playback.start(generation)?;
+            let streams = !video.feeds.is_empty();
+            if self.routes.is_some() && own_look_due(worker.live.get(), streams, Instant::now()) {
+                worker.check_live()?;
+            }
+            return Ok(());
+        }
         self.playback
             .verify(self.routes.is_some(), worker, generation, video)
     }
@@ -417,10 +458,12 @@ impl Server {
             self.routes = Some(Routes::acquire(worker, &mut video.factory, devices)?);
         }
         let observing = matches!(request.body, Operation::Observe);
-        let watched = matches!(request.body, Operation::Clipboard);
+        let game = self.game;
+        let watched = request.body.checks_as_a_picture(game);
         let result = {
             let routes = self.routes.as_mut().context("missing Work routes")?;
-            // Sequence polls read no clipboard content. Process loopback runs
+            // Sequence polls read no clipboard content, and a game's list names
+            // nothing but the game. Process loopback runs
             // on its dedicated pipe and audio thread; these routes still
             // require fresh identity and uninterrupted endpoint and privacy
             // watches before and after each operation. Clipboard content
@@ -441,11 +484,11 @@ impl Server {
                     }
                 }
                 Operation::Inventory => {
-                    routes.check(worker)?;
+                    routes.check_list(worker, game)?;
                     let displays = routes.display.topology().encode();
                     let listed = video.factory.inventory(&worker.identity);
                     service::inventory_answer(displays, listed, || {
-                        routes.check(worker)?;
+                        routes.check_list(worker, game)?;
                         // Fails if a running program isn't the approved one any more.
                         video.factory.playback_sources(&worker.identity)?;
                         Ok(())
@@ -650,7 +693,7 @@ impl Server {
             result
         };
         ensure!(!auth_failed.get(), "workstation authorization channel lost");
-        if observing {
+        if observing && !game {
             self.playback
                 .verify(self.routes.is_some(), worker, generation, video)?;
         }
@@ -769,6 +812,20 @@ fn wait_for_resize<P: PartialEq>(
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn a_streaming_game_is_looked_after_by_the_host_and_a_paused_one_by_its_worker() {
+        let last = Instant::now();
+        let due = |streams, ms| own_look_due(Some(last), streams, last + Duration::from_millis(ms));
+        assert!(!due(false, 99) && due(false, 100));
+        assert!(
+            !due(true, 249) && due(true, 250),
+            "the host's look stays away"
+        );
+        for streams in [false, true] {
+            assert!(own_look_due(None, streams, last), "after a failure");
+        }
+    }
 
     #[test]
     fn resize_wait_tolerates_non_atomic_intermediate_transitions_and_classified_transient_changes()

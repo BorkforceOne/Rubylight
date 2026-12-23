@@ -52,8 +52,8 @@ use windows::{
 /// Opaque read-only worker-side pin of the child session's single active
 /// playback endpoint for the silent-audio diagnostic only.
 ///
-/// Retain and call [`Self::recheck`] on the same thread that called
-/// [`Self::acquire`]. Success confirms only that the verified worker and the
+/// Retain and call [`Self::recheck`] on the same thread that acquired it.
+/// Success confirms only that the verified worker and the
 /// exact observed audio topology remained unchanged without notifications; it
 /// never proves audio isolation or authorizes workstation use.
 pub struct ChildPlaybackPin {
@@ -79,12 +79,8 @@ pub struct InterruptedPlayback {
 impl ChildPlaybackPin {
     /// Verify the limited RDP worker on the default desktop, register an
     /// active endpoint notification watch for all changes, and pin the child's
-    /// single active render endpoint with all capture endpoints and defaults
-    /// positively absent.
-    pub fn acquire(worker: &WorkerIdentity) -> Result<Self> {
-        Self::acquire_mode(SettingsWorker::Verified(worker.clone()), Mode::Render, None)
-    }
-
+    /// single active render endpoint. Without `microphone` all capture
+    /// endpoints and defaults must be positively absent.
     pub(crate) fn acquire_watched(
         worker: &WorkerIdentity,
         microphone: bool,
@@ -325,7 +321,7 @@ impl ChildPlaybackPin {
 
     /// Fast rejection between full heartbeat checks on the worker thread.
     /// A quiet notification counter alone cannot prove a safe endpoint.
-    pub fn unchanged(&self) -> bool {
+    pub(crate) fn unchanged(&self) -> bool {
         pin_unchanged(
             self.worker.role(),
             WatchRole::VerifiedFeed,
@@ -361,7 +357,7 @@ impl ChildPlaybackPin {
 
     /// Re-verify the limited RDP worker and confirm that the requested
     /// playback topology, absent capture state, and notification watch remain
-    /// unchanged since [`Self::acquire`]. Any notification, drift, worker
+    /// unchanged since it was acquired. Any notification, drift, worker
     /// failure, query uncertainty, or wrong-thread call permanently
     /// invalidates this pin.
     pub fn recheck(&self) -> Result<()> {

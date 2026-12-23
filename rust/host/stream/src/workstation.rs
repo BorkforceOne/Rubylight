@@ -302,18 +302,15 @@ impl WindowFactory for WindowOffers {
 
     fn enter_game(
         &mut self,
-        worker: &WorkerIdentity,
         game: u32,
         devices: Rc<WorkerDevices>,
-        private: Box<dyn Fn() -> bool>,
+        speakers: Box<dyn Fn() -> Result<()>>,
     ) -> Result<()> {
         ensure!(
             self.game.is_none() && self.approved.is_empty(),
             "this worker already serves something else"
         );
-        self.game = Some(Rc::new(game_audio::Route::new(
-            worker, game, devices, private,
-        )?));
+        self.game = Some(Rc::new(game_audio::Route::new(game, devices, speakers)?));
         Ok(())
     }
 

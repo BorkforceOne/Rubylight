@@ -1,14 +1,14 @@
 //! A background game's whole start, from the private pad to the first sound of its stream. The
 //! state machine, the pad's proof and every check that the game's worker makes are the real ones.
 //! Only Windows, the game and the virtual speakers are stand-ins.
-use crate::workstation::game_audio::{Playback, Route, Speakers};
+use crate::workstation::game_audio::{Playback, Route};
 use butterpollo_session::workstation::game::{
     controllers::Owner,
     pad::{Maker, PrivatePad, Rumble, Seat, State, Witness},
     play::{Desk, Game, Lease, Plays, Sound, Stage, Want},
     refusal::Refusal,
 };
-use butterpollo_win_io::workstation::controllers::WorkerDevices;
+use butterpollo_win_io::workstation::{Readback, controllers::WorkerDevices};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -75,34 +75,37 @@ impl Witness for Seen {
 }
 
 /// What Windows says about the session's speakers, and how often it was asked in full.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Windows {
-    reads: Rc<Cell<u32>>,
-    reported: Rc<Cell<bool>>,
-    gone: Rc<Cell<bool>>,
+    readback: Readback,
+    reads: Cell<u32>,
+    reported: Cell<bool>,
+    gone: Cell<bool>,
 }
 
-impl Speakers for Windows {
-    fn read(&self) -> anyhow::Result<()> {
-        self.reads.set(self.reads.get() + 1);
-        anyhow::ensure!(!self.gone.get() && !self.reported.get(), "other speakers");
-        Ok(())
-    }
-    fn unchanged(&self) -> bool {
-        !self.reported.get()
+impl Windows {
+    fn check(&self) -> anyhow::Result<()> {
+        let unchanged = || {
+            anyhow::ensure!(!self.reported.get(), "a change was reported");
+            Ok(())
+        };
+        self.readback.check(unchanged, || {
+            self.reads.set(self.reads.get() + 1);
+            anyhow::ensure!(!self.gone.get(), "other speakers");
+            Ok(())
+        })
     }
 }
 
 type Up = (Rc<WorkerDevices>, Rc<Route>);
 
-/// The game's worker, as `supervisor::helper` puts it together: one look at the controllers,
-/// shared by its own checks and the sound's.
+/// The game's worker, as `supervisor::helper` puts it together: one look at the controllers and
+/// one at the speakers, shared by its own checks and the sound's.
 #[derive(Clone, Default)]
 struct Worker {
     seen: Seen,
     up: Rc<RefCell<Option<Up>>>,
-    speakers: Rc<Cell<bool>>,
-    windows: Windows,
+    windows: Rc<Windows>,
     started: Rc<Cell<bool>>,
 }
 
@@ -112,13 +115,8 @@ impl Worker {
         let devices = WorkerDevices::with_pads(SESSION, move || seen.pc().controllers.clone())
             .map_err(|exposure| anyhow::anyhow!("controllers: {exposure:?}"))?;
         let devices = Rc::new(devices);
-        let speakers = self.speakers.clone();
-        let route = Route::over(
-            APP,
-            devices.clone(),
-            Box::new(self.windows.clone()),
-            Box::new(move || speakers.get()),
-        )?;
+        let windows = self.windows.clone();
+        let route = Route::new(APP, devices.clone(), Box::new(move || windows.check()))?;
         *self.up.borrow_mut() = Some((devices, Rc::new(route)));
         Ok(())
     }
@@ -185,7 +183,6 @@ impl Sound for Worker {
 
 fn pc(controllers: &[Owner]) -> (Worker, Plays<Worker, Worker, Seat<Seen, Seen>>) {
     let worker = Worker::default();
-    worker.speakers.set(true);
     worker.seen.pc().controllers = controllers.to_vec();
     let seat = Seat::new(worker.seen.clone(), worker.seen.clone());
     let plays = Plays::new(worker.clone(), worker.clone(), seat);
@@ -224,7 +221,7 @@ fn a_controller_at_the_pc_or_lost_speakers_keep_the_game_closed() {
     assert!(!worker.started.get() && !plays.busy());
 
     let (worker, mut plays) = pc(&[]);
-    worker.speakers.set(false);
+    worker.windows.gone.set(true);
     assert_eq!(launch(&mut plays), Err(Refusal::Session));
     assert!(!worker.started.get() && !plays.busy());
 }

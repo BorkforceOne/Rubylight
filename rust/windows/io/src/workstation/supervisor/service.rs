@@ -118,6 +118,16 @@ impl Operation {
             _ => !game,
         }
     }
+
+    /// Whether the worker's own checks between two pictures are enough around this one. All
+    /// others get a full look at the session before and after.
+    pub(super) fn checks_as_a_picture(&self, game: bool) -> bool {
+        match self {
+            Self::Clipboard => true,
+            Self::Inventory => game,
+            _ => false,
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct Process {
@@ -1132,6 +1142,15 @@ mod tests {
         assert!(both.iter().all(|op| op.serves(true) && op.serves(false)));
         assert!(game.iter().all(|op| op.serves(true) && !op.serves(false)));
         assert!(work.iter().all(|op| !op.serves(true) && op.serves(false)));
+
+        // A look at whether the game still runs may not hold up its pictures. Work's list may.
+        let light = |in_game| {
+            let all = both.iter().chain(&game).chain(&work);
+            all.filter(|op| op.checks_as_a_picture(in_game)).count()
+        };
+        assert!(Operation::Inventory.checks_as_a_picture(true));
+        assert!(!Operation::Inventory.checks_as_a_picture(false));
+        assert_eq!((light(true), light(false)), (2, 1));
     }
 
     #[test]

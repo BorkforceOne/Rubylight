@@ -2,7 +2,7 @@
 //! never a device mix. A child render endpoint by itself says nothing about
 //! sound escaping to the console, so require a separate live route check.
 
-use super::{BoundWindow, WorkerIdentity};
+use super::BoundWindow;
 use anyhow::{Result, ensure};
 use butterpollo_session::{
     audio_scope::Identity,
@@ -17,9 +17,8 @@ use butterpollo_session::{
 use butterpollo_win_graphics::capture::{ComGuard, Priority};
 use butterpollo_win_io::{
     audio::{Loopback, Opus, ProcessActivation},
-    audio_route::workstation::ChildPlaybackPin,
     process::AudioProcess,
-    workstation::{controllers::WorkerDevices, readback_due, refusal::classify},
+    workstation::{controllers::WorkerDevices, refusal::classify},
 };
 use std::{
     cell::Cell,
@@ -33,32 +32,13 @@ use zeroize::Zeroizing;
 /// sound itself, and giving up early would only start the same wait again.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// The session's speakers, which have to stay the virtual ones.
-pub(super) trait Speakers {
-    /// Asks Windows for all of it.
-    fn read(&self) -> Result<()>;
-    /// Whether Windows has reported no change since the start. Costs nothing, proves nothing alone.
-    fn unchanged(&self) -> bool;
-}
-
-impl Speakers for ChildPlaybackPin {
-    fn read(&self) -> Result<()> {
-        self.recheck()
-    }
-    fn unchanged(&self) -> bool {
-        ChildPlaybackPin::unchanged(self)
-    }
-}
-
 pub(super) struct Route {
     game: u32,
     /// The worker's own look at its controllers, which knows the game's private pad.
     controllers: Rc<WorkerDevices>,
-    speakers: Box<dyn Speakers>,
-    /// When the last full look at them began. It takes milliseconds, and the route is checked
-    /// around every picture and sound packet, so it is due as often as Work's own.
-    read: Cell<Option<Instant>>,
-    private: Box<dyn Fn() -> bool>,
+    /// The worker's own look at the session's speakers, which have to stay the virtual ones.
+    /// It asks Windows in full every 100 ms. In between a change that Windows reports counts.
+    speakers: Box<dyn Fn() -> Result<()>>,
     lost: Cell<bool>,
 }
 
@@ -67,28 +47,15 @@ impl Route {
     /// including while detached. A Work worker never gets here: its host
     /// names no game in the setup it sends.
     pub(super) fn new(
-        worker: &WorkerIdentity,
         game: u32,
         controllers: Rc<WorkerDevices>,
-        private: Box<dyn Fn() -> bool>,
+        speakers: Box<dyn Fn() -> Result<()>>,
     ) -> Result<Self> {
-        ensure!(game != 0 && private(), "private game output unavailable");
-        let pin = ChildPlaybackPin::acquire(worker)?;
-        Self::over(game, controllers, Box::new(pin), private)
-    }
-
-    pub(super) fn over(
-        game: u32,
-        controllers: Rc<WorkerDevices>,
-        speakers: Box<dyn Speakers>,
-        private: Box<dyn Fn() -> bool>,
-    ) -> Result<Self> {
+        ensure!(game != 0, "no game");
         let route = Self {
             game,
             controllers,
             speakers,
-            read: Cell::new(None),
-            private,
             lost: Cell::new(false),
         };
         route.check(game.into())?;
@@ -110,27 +77,14 @@ impl Route {
         ensure!(id == u64::from(self.game), "different game");
         ensure!(!self.lost.replace(true), "game route retired");
         self.controllers.check()?;
-        self.check_speakers().map_err(|error| {
+        (self.speakers)().map_err(|error| {
             match classify(&error, RefusalReason::Application).step {
                 Some(_) => error,
                 None => error.context(RefusalStep::FeedSpeakers),
             }
         })?;
-        ensure!((self.private)(), RefusalStep::FeedPrivacy);
         self.controllers.check()?;
         self.lost.set(false);
-        Ok(())
-    }
-
-    fn check_speakers(&self) -> Result<()> {
-        let now = Instant::now();
-        if !readback_due(self.read.get(), now) && self.speakers.unchanged() {
-            return Ok(());
-        }
-        // Also after a change Windows reported: this read says what is wrong.
-        self.speakers.read()?;
-        ensure!(self.speakers.unchanged(), "the session's speakers changed");
-        self.read.set(Some(now));
         Ok(())
     }
 }
