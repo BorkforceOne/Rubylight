@@ -9,7 +9,7 @@ use windows::Win32::{
         },
         WindowsProgramming::ACTCTX_FLAG_RESOURCE_NAME_VALID,
     },
-    UI::Controls::{COMBOBOXINFO, GetComboBoxInfo},
+    UI::Controls::{CB_SETMINVISIBLE, COMBOBOXINFO, GetComboBoxInfo},
 };
 
 const G: u16 = 0x0a;
@@ -145,6 +145,29 @@ impl Lists {
             covered,
             stranger,
         }
+    }
+
+    /// More lines than the list shows at once, so it has a scroll bar.
+    fn fill(&self) {
+        for line in 0..30 {
+            let text = HSTRING::from(format!("Line {line}"));
+            let text = text.as_ptr() as isize;
+            self.form.ask(self.field, CB_ADDSTRING, 0, text);
+        }
+        // With the look of today it would otherwise be as long as the screen allows.
+        self.form.ask(self.field, CB_SETMINVISIBLE, 4, 0);
+    }
+
+    /// The lower arrow of the list's scroll bar.
+    fn scroll_arrow(&self, work: &Work) -> (u32, u32) {
+        let mut area = RECT::default();
+        // SAFETY: fills a live local with the place of this test's own window.
+        unsafe { GetWindowRect(hwnd_of(self.list), &mut area) }.unwrap();
+        let (left, top) = work.window.client_origin();
+        (
+            (area.right - left - 9) as u32,
+            (area.bottom - top - 9) as u32,
+        )
     }
 
     fn is_open(&self) -> bool {
@@ -367,6 +390,72 @@ fn on_the_full_desktop_a_line_of_the_open_list_can_be_clicked() {
 }
 
 #[test]
+fn on_the_full_desktop_the_scroll_bar_of_a_long_list_works() {
+    with_each_kind(|_, lists| {
+        lists.fill();
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let lower = lists.scroll_arrow(&work);
+        work.click(lower);
+        lists.is_open_with_the_mouse();
+        assert_eq!(lists.form.ask(lists.list, LB_GETTOPINDEX, 0, 0), 1);
+        let line = lists.line(&work, 2);
+        work.click(line);
+        assert!(!lists.is_open());
+        assert_eq!(lists.choice(), "Gamma");
+    });
+}
+
+#[test]
+fn on_the_full_desktop_the_button_can_stay_down_from_the_arrow_to_a_line() {
+    with_each_kind(|(_, themed), lists| {
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        assert!(work.button(arrow, true));
+        lists.wait_until("the list is there", || lists.is_open());
+        let line = lists.line(&work, 2);
+        for (x, y) in [(arrow.0, line.1), line] {
+            assert!(work.send(Event::Move { x, y }));
+        }
+        assert!(work.button(line, false));
+        // With the look of today the list stays open, and a click on the line chooses it.
+        assert_eq!(lists.is_open(), themed);
+        if themed {
+            lists.is_open_with_the_mouse();
+            work.click(line);
+        }
+        assert_eq!(lists.choice(), "Gamma");
+    });
+}
+
+#[test]
+fn a_field_that_has_named_its_list_is_not_asked_again() {
+    with_each_kind(|_, lists| {
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let ((x, y), button) = (lists.line(&work, 1), 1);
+        // As a device that asks for the input only now: the check comes first.
+        work.window.check_input_target().unwrap();
+        work.input = work.window.private_input().unwrap().for_monitor((0, 0));
+        // From here on the program says nothing for longer than anybody waits.
+        lists.form.keep_busy(400);
+        let began = Instant::now();
+        for down in [true, false] {
+            assert!(work.send_at_once(Event::Button { x, y, button, down }));
+            assert_eq!(work.input.recheck_input(), Ok(true));
+        }
+        let took = began.elapsed();
+        assert!(took < Duration::from_millis(200), "asked again: {took:?}");
+        lists.wait_until("the line is chosen", || !lists.is_open());
+        assert_eq!(lists.choice(), "Beta");
+    });
+}
+
+#[test]
 fn a_button_that_was_down_before_a_list_opened_comes_up_where_it_went_down() {
     with_each_kind(|_, lists| {
         let form = &lists.form;
@@ -431,13 +520,24 @@ fn any_other_window_with_the_mouse_or_under_the_pointer_still_ends_the_input() {
 fn the_list_of_a_field_without_the_keyboard_ends_the_input() {
     with_each_kind(|_, lists| {
         let form = &lists.form;
-        let work = Work::new(form);
-        form.ask(lists.field, CB_SHOWDROPDOWN, 1, 0);
-        lists.is_open_with_the_mouse();
-        assert!(form.has_focus(form.first));
-        let refused = work.window.check_input_target().unwrap_err();
-        assert_eq!(stop_of(&refused), Some(InputStop::PointerCovered));
-        form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+        let mut work = Work::new(form);
+        // First it's a list that nobody knows, then one that its field has named before.
+        for known in [false, true] {
+            if known {
+                let arrow = lists.arrow(&work);
+                work.click(arrow);
+                lists.is_open_with_the_mouse();
+                work.window.check_input_target().unwrap();
+                form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+                form.ask(form.dialog, WM_NEXTDLGCTL, form.first, 1);
+            }
+            form.ask(lists.field, CB_SHOWDROPDOWN, 1, 0);
+            lists.is_open_with_the_mouse();
+            assert!(form.has_focus(form.first));
+            let refused = work.window.check_input_target().unwrap_err();
+            assert_eq!(stop_of(&refused), Some(InputStop::PointerCovered));
+            form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+        }
     });
 }
 
@@ -456,12 +556,12 @@ fn a_program_that_answers_a_little_late_about_its_list_keeps_its_input() {
             let (x, y) = work.middle(lists.covered);
             lists.wait_until("the list is there", || lists.covers(&work, (x, y)));
             assert!(work.send_at_once(Event::Move { x, y }));
-            work.pointer = None;
             lists.is_open_with_the_mouse();
-            // The program is busy for a moment, as some are with every choice.
+            // The program is busy for a moment, as some are with every choice. Whoever asks for
+            // the input only now has never heard of this list.
+            let mut work = picture(&lists.form);
             lists.form.keep_busy(180);
             assert!(work.send(Event::Move { x, y }));
-            work.pointer = None;
             lists.is_open_with_the_mouse();
             lists.form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
         }
@@ -478,16 +578,33 @@ fn a_program_that_hangs_with_an_open_list_holds_nobody_up() {
     assert!(!lists.is_open() && lists.form.exists());
     work.click(arrow);
     lists.is_open_with_the_mouse();
+    work.window.check_input_target().unwrap();
     let form = Some(hwnd_of(lists.form.dialog));
     // SAFETY: a message without pointers to this test's own window. Its thread reads nothing
     // from then on, so no late answer can reach the place that asked.
     unsafe { PostMessageW(form, HANG, WPARAM(0), LPARAM(0)) }.unwrap();
     std::thread::sleep(PAUSE);
+    let on_the_list = work.middle(lists.covered);
+    // Whoever asks for the input only now has never heard of this list.
+    let (worker, program) = WorkerIdentity::of_this_test().unwrap();
+    for at in [None, Some(on_the_list)] {
+        let window = worker.bind_window(&program, lists.form.dialog).unwrap();
+        let began = Instant::now();
+        let refused = match at {
+            Some((x, y)) => window.pin_pointer_target(x, y).err().unwrap(),
+            None => window.check_input_target().unwrap_err(),
+        };
+        let took = began.elapsed();
+        assert_eq!(stop_of(&refused), Some(InputStop::PointerCovered));
+        assert!(
+            took < Duration::from_millis(450),
+            "asked once at {at:?}: {took:?}"
+        );
+    }
+    // Everybody else goes on, as with any other program that hangs.
     let began = Instant::now();
-    let refused = work.window.check_input_target().unwrap_err();
-    let took = began.elapsed();
-    assert_eq!(stop_of(&refused), Some(InputStop::PointerCovered));
-    assert!(took < Duration::from_millis(450), "asked once: {took:?}");
+    work.window.check_input_target().unwrap();
+    assert!(began.elapsed() < Duration::from_millis(200));
     // Nobody can close this form any more.
     std::mem::forget(lists);
     std::mem::forget(work);

@@ -3,8 +3,8 @@
 //! Windows makes this list a window of its own on the desktop and gives it the mouse until it
 //! closes. The keyboard stays in the field, which hands the keys on to its list. So an open list
 //! is no reason to refuse the window. Any other window with the mouse still is, and only the
-//! field with the keyboard can tell them apart: it is asked for its list, never the class or the
-//! place of the window alone.
+//! field with the keyboard can tell them apart: it is asked for its list once, and the class or
+//! the place of the window alone says nothing.
 
 use super::{
     input::{KEYBOARD_LIMIT, wait_until},
@@ -28,7 +28,7 @@ const ANSWER_LIMIT: Duration = Duration::from_millis(250);
 
 /// A field of the bound window that has the keyboard, and its open list.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct DropDown {
+pub(in super::super) struct DropDown {
     field: usize,
     list: usize,
 }
@@ -88,30 +88,6 @@ fn list_of(field: usize) -> Option<usize> {
 }
 
 impl DropDown {
-    /// The keyboard is in the field itself or in the text inside it. Both have to be controls of
-    /// the bound window, and the field has to name exactly this list.
-    fn of(
-        list: &ObservedWindow,
-        focus: Option<&ObservedWindow>,
-        expected: &WindowEvidence,
-    ) -> Option<Self> {
-        let focus = focus?;
-        // SAFETY: GetAncestor only reads the parent relationship and sends no message.
-        let parent = unsafe { GetAncestor(hwnd_of(focus.handle), GA_PARENT) };
-        let parent = observe_optional_window(parent).ok().flatten();
-        for field in [Some(focus), parent.as_ref()].into_iter().flatten() {
-            validate_eligible_window(field, expected, "field").ok()?;
-            // They share a thread. If one gives no answer, the other one won't either.
-            if list_of(field.handle)? == list.handle {
-                return Some(Self {
-                    field: field.handle,
-                    list: list.handle,
-                });
-            }
-        }
-        None
-    }
-
     pub(super) fn is_field(self, window: Option<&ObservedWindow>) -> bool {
         window.is_some_and(|window| window.handle == self.field)
     }
@@ -142,7 +118,44 @@ impl DropDown {
 }
 
 impl BoundWindow {
-    /// Whether this is the open list of the field with the keyboard, asked anew.
+    /// The field with the keyboard, if this is its list. The keyboard is in the field itself or
+    /// in the text inside it. Both have to be controls of the bound window, and the field has to
+    /// name exactly this list.
+    ///
+    /// Windows makes and removes the two together, so a field that has named its list isn't asked
+    /// again. With the button down on the arrow of the list's scroll bar it couldn't answer: the
+    /// program says nothing for half a second, unless the button comes up.
+    fn drop_down_of(
+        &self,
+        list: &ObservedWindow,
+        focus: Option<&ObservedWindow>,
+    ) -> Option<DropDown> {
+        let focus = focus?;
+        // SAFETY: GetAncestor only reads the parent relationship and sends no message.
+        let parent = unsafe { GetAncestor(hwnd_of(focus.handle), GA_PARENT) };
+        let parent = observe_optional_window(parent).ok().flatten();
+        let fields = [Some(focus), parent.as_ref()].into_iter().flatten();
+        let pair = |field: &ObservedWindow| DropDown {
+            field: field.handle,
+            list: list.handle,
+        };
+        let known = (fields.clone().map(pair)).find(|it| self.drop_down.get() == Some(*it));
+        for field in fields {
+            validate_eligible_window(field, &self.evidence, "field").ok()?;
+            let is_own = match known {
+                Some(known) => known == pair(field),
+                // They share a thread. If one gives no answer, the other one won't either.
+                None => list_of(field.handle)? == list.handle,
+            };
+            if is_own {
+                self.drop_down.set(Some(pair(field)));
+                return Some(pair(field));
+            }
+        }
+        None
+    }
+
+    /// Whether this is the open list of the field with the keyboard, looked at anew.
     pub(super) fn has_open_list(&self, list: &ObservedWindow) -> Result<bool> {
         let open = self.observe_checked_focus()?.drop_down;
         Ok(open.is_some_and(|open| open.is_list(Some(list))))
@@ -151,13 +164,14 @@ impl BoundWindow {
 
 /// Look at the focus and the mouse capture of the window's thread. The list can close at any
 /// moment, so nothing may have changed while its field was asked.
-pub(super) fn observe_holders(expected: &WindowEvidence) -> Result<Holders> {
+pub(super) fn observe_holders(bound: &BoundWindow) -> Result<Holders> {
+    let expected = &bound.evidence;
     let mut info = gui_thread_info(expected.thread_id)?;
     for _ in 0..LOOKS {
         let focus = observe_optional_window(info.hwndFocus)?;
         let capture = observe_optional_window(info.hwndCapture)?;
         let beside = capture.as_ref().filter(|it| is_beside(it, expected));
-        let drop_down = beside.and_then(|list| DropDown::of(list, focus.as_ref(), expected));
+        let drop_down = beside.and_then(|list| bound.drop_down_of(list, focus.as_ref()));
         let before = info;
         if beside.is_some() {
             info = gui_thread_info(expected.thread_id)?;
@@ -179,19 +193,22 @@ pub(super) fn observe_holders(expected: &WindowEvidence) -> Result<Holders> {
 pub(super) fn observe_hit(
     point: POINT,
     focus: &mut FocusObservation,
-    expected: &WindowEvidence,
+    bound: &BoundWindow,
 ) -> Result<Option<ObservedWindow>> {
+    let expected = &bound.evidence;
     // SAFETY: WindowFromPhysicalPoint is a read-only hit test for physical
     // screen coordinates and sends no messages.
     let under = || unsafe { WindowFromPhysicalPoint(point) };
+    // Its field has been asked already if something beside the bound window has the mouse.
+    let asked = (focus.capture.as_ref()).is_some_and(|it| is_beside(it, expected));
     let mut window = under();
     for _ in 0..LOOKS {
         let hit = observe_optional_window(window)?;
         let Some(beside) = hit.as_ref().filter(|it| is_beside(it, expected)) else {
             return Ok(hit);
         };
-        if focus.drop_down.is_none() {
-            focus.drop_down = DropDown::of(beside, focus.focus.as_ref(), expected);
+        if focus.drop_down.is_none() && !asked {
+            focus.drop_down = bound.drop_down_of(beside, focus.focus.as_ref());
         }
         let before = std::mem::replace(&mut window, under());
         if window == before {

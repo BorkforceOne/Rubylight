@@ -148,6 +148,8 @@ pub struct BoundWindow {
     process: BoundProcess,
     evidence: WindowEvidence,
     dialogs: std::cell::Cell<Dialogs>,
+    /// The last drop-down field in it that named its list.
+    drop_down: std::cell::Cell<Option<focus::DropDown>>,
     retired: std::cell::Cell<bool>,
 }
 
@@ -249,6 +251,7 @@ impl WorkerIdentity {
             worker: self.clone(),
             process: process.clone(),
             dialogs: std::cell::Cell::new(Dialogs::Ignored),
+            drop_down: Default::default(),
             evidence,
             retired: std::cell::Cell::new(false),
         })
