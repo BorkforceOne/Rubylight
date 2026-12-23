@@ -721,6 +721,31 @@ async fn a_successful_launch_reports_its_setup_fallback_and_a_failed_one_never_d
     assert!(!failed.contains("clientWarning"), "{failed}");
 }
 
+/// Nightjar shows words of its own for this one; every other client shows the host's.
+#[tokio::test]
+async fn a_refused_launch_names_the_other_account_beside_the_words() {
+    let refused = async |error: anyhow::Error| {
+        let reply = super::launch_response(Err(error), 1, "gamesession", false, false);
+        let body = axum::body::to_bytes(reply.into_body(), usize::MAX).await;
+        String::from_utf8(body.unwrap().to_vec()).unwrap()
+    };
+    let words = "Somebody else is signed in to Windows now. Start the game again if you want to stream there.";
+    let root = format!(r#"<root status_code="503" status_message="{words}">"#);
+    let named = refused(crate::session_return::OtherAccount.into()).await;
+    assert!(
+        named.ends_with(&format!(
+            "{root}<gamesession>0</gamesession><launchRefusal>other_account</launchRefusal></root>"
+        )),
+        "{named}"
+    );
+    // The words alone name nothing.
+    let other = refused(super::LaunchFailure(503, words).into()).await;
+    assert!(
+        other.ends_with(&format!("{root}<gamesession>0</gamesession></root>")),
+        "{other}"
+    );
+}
+
 #[test]
 fn client_bitrate_set_warning_names_codec_runtime_cap() {
     use crate::state::{Session, test_support::Fixture};

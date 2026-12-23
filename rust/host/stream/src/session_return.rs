@@ -16,9 +16,21 @@ use butterpollo_session::{
 use butterpollo_win_io::process::{console_session, own_session_owner, session_owner};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// Why a returning device's launch is refused; its next one is one somebody pressed.
-pub const OTHER_ACCOUNT: &str =
-    "Somebody else is signed in to Windows now. Start the game again if you want to stream there.";
+/// Why a returning device's launch is refused; its next one is one somebody pressed. The answer
+/// names it (`rubylight_protocol::session_switch::OTHER_ACCOUNT`), beside these words for a
+/// client that doesn't read the name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OtherAccount;
+
+impl std::fmt::Display for OtherAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Somebody else is signed in to Windows now. Start the game again if you want to stream there.",
+        )
+    }
+}
+
+impl std::error::Error for OtherAccount {}
 
 /// Whose session this host runs in, and the note from one host to the next.
 pub struct Returns {
@@ -87,7 +99,7 @@ fn goodbye_to(h: &Host, s: &Session, next: &Owner) -> Switch {
 }
 
 /// Holds the launch of a device that comes back by itself to the account it streamed before.
-pub fn bind(h: &Host, launch: &mut Launch) -> Result<(), &'static str> {
+pub fn bind(h: &Host, launch: &mut Launch) -> Result<(), OtherAccount> {
     hold(h, launch);
     allowed(h, launch)
 }
@@ -131,21 +143,21 @@ pub fn hold_game(h: &Host, launch: &Launch) {
 }
 
 /// Whether the launch may still show who is signed in now.
-pub fn allowed(h: &Host, launch: &Launch) -> Result<(), &'static str> {
+pub fn allowed(h: &Host, launch: &Launch) -> Result<(), OtherAccount> {
     if launch.returned().is_none() {
         return Ok(());
     }
     allowed_for(h, launch, &own_session_owner())
 }
 
-fn allowed_for(h: &Host, launch: &Launch, owner: &Owner) -> Result<(), &'static str> {
+fn allowed_for(h: &Host, launch: &Launch, owner: &Owner) -> Result<(), OtherAccount> {
     if !launch.returned().is_some_and(|r| r.ends_for(owner)) {
         return Ok(());
     }
     tracing::info!(client = %launch.client.name, "somebody else is signed in; the device does not come back by itself");
     // Not for its second screen: the first one's own try may still be under way.
     h.session_return.note.clear(&launch.client.uuid);
-    Err(OTHER_ACCOUNT)
+    Err(OtherAccount)
 }
 
 /// Whether [`watch`] has something to look for: a stream to remember the account for, or a stream
@@ -415,7 +427,7 @@ mod tests {
         }
         assert_eq!(
             allowed_for(&f.host, &launch, &account(BOB)),
-            Err(OTHER_ACCOUNT)
+            Err(OtherAccount)
         );
         // The next press is an ordinary start.
         let mut launch = f.launch(client, Role::Stream);

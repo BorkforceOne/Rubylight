@@ -2,6 +2,8 @@
 //! replacing a running game, and preparing the display and the app.
 
 use super::*;
+use crate::session_return::OtherAccount;
+use rubylight_protocol::session_switch;
 
 pub fn validate_launch_client(
     h: &Shared,
@@ -790,7 +792,7 @@ pub(super) fn prepare_launch_app(
             );
         }
         // Preparing the display took a while: somebody else may have signed in since.
-        crate::session_return::allowed(h, launch).map_err(|words| LaunchFailure(503, words))?;
+        crate::session_return::allowed(h, launch)?;
         if let Some(app) = app {
             crate::game_updates::note_at_start(h, app);
         }
@@ -932,11 +934,15 @@ pub fn launch_response(
                     .downcast_ref::<crate::nucleus::Refusal>()
                     .map_or(503, |refusal| refusal.status),
             };
-            xml(
-                status,
-                &[(reply, "0".into())],
-                Some(launch_failure_text(&error)),
-            )
+            let mut fields = vec![(reply, "0".into())];
+            // Additive, like the warning above.
+            if error.is::<OtherAccount>() {
+                fields.push((
+                    session_switch::REFUSAL,
+                    session_switch::OTHER_ACCOUNT.into(),
+                ));
+            }
+            xml(status, &fields, Some(launch_failure_text(&error)))
         }
     }
 }
@@ -944,7 +950,10 @@ pub fn launch_response(
 /// it where Help & diagnostics knows it. The host's own refusals say both already.
 fn launch_failure_text(error: &anyhow::Error) -> String {
     let text = format!("{error:#}");
-    if error.is::<LaunchFailure>() || error.is::<crate::nucleus::Refusal>() {
+    if error.is::<LaunchFailure>()
+        || error.is::<crate::nucleus::Refusal>()
+        || error.is::<OtherAccount>()
+    {
         return text;
     }
     match butterpollo_session::error_catalog::for_detail(&text) {
