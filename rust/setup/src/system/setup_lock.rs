@@ -299,7 +299,10 @@ mod tests {
         }
         let held = match try_setup_lock() {
             // A real setup runs on this PC.
-            Err(error) if setup_lock_contended(&error) => return Ok(()),
+            Err(error) if setup_lock_contended(&error) => {
+                eprintln!("not checked: a setup runs");
+                return Ok(());
+            }
             held => held?,
         };
         assert!(setup_lock_contended(&another_setup().unwrap_err()));

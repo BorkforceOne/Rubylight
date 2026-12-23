@@ -161,6 +161,9 @@ $install = Join-Path $env:ProgramFiles 'Rubylight'
 $settings = Join-Path $env:ProgramData 'Butterpollo\config\sunshine.conf'
 $portFile = Join-Path $env:ProgramData 'Butterpollo\config\port.conf'
 $setting = 'sunshine_name = check-installed'
+# The paired devices and the key, under names of their own, one of them in a folder.
+$own = @{ file_state = 'check-devices.json'; pkey = 'check/own.pem' }
+$ownFiles = @($own.Values | ForEach-Object { Join-Path (Split-Path $settings) $_ })
 
 function Invoke-Setup([string] $exe, [string[]] $arguments, [int[]] $ok) {
     "== $(Split-Path -Leaf $exe) $($arguments -join ' ')"
@@ -284,11 +287,16 @@ function Assert-Access([string] $when) {
     if ($task -ne 0) { $wrong += "the USB driver's shutdown task gives $task" }
     # The settings are for administrators; the port is for the launcher.
     if (@(Get-Content -LiteralPath $settings) -notcontains $setting) { $wrong += 'the settings did not stay' }
-    foreach ($file in @{ $settings = $denied; $portFile = 0 }.GetEnumerator()) {
+    $files = @{ $settings = $denied; $portFile = 0; (Join-Path (Split-Path $settings) 'credentials\cakey.pem') = $denied }
+    foreach ($file in $ownFiles) { $files[$file] = $denied }
+    foreach ($file in $files.GetEnumerator()) {
         $standard = [DeviceAccess]::OpenAs($user, $password, $file.Key, $accesses['read'])
         "$(Split-Path -Leaf $file.Key): standard account, read: $standard"
         if ($standard -ne $file.Value) { $wrong += "$($file.Key): a standard account gets $standard instead of $($file.Value)" }
     }
+    $standard = [DeviceAccess]::OpenAs($user, $password, $portFile, $accesses['write'])
+    "$(Split-Path -Leaf $portFile): standard account, write: $standard"
+    if ($standard -ne $denied) { $wrong += "$portFile`: a standard account gets $standard instead of $denied for writing" }
     if ($wrong) { throw "$when`: $($wrong -join '; ')" }
 }
 
@@ -302,8 +310,17 @@ $sid = ([Security.Principal.NTAccount]"$env:COMPUTERNAME\$user").Translate([Secu
 Install-Package $(if ($From) { $From } else { $Setup })
 Install-UsbDriver
 # Settings to keep, with the rights of the folder they are in.
-Set-Content -LiteralPath $settings -Value $setting -Encoding ascii
-icacls $settings /reset /Q | Out-Host
+Assert-HostAnswers
+New-Item -ItemType Directory -Force (Split-Path (Join-Path (Split-Path $settings) $own.pkey)) | Out-Null
+Set-Content -LiteralPath (Join-Path (Split-Path $settings) $own.file_state) -Value '{}' -Encoding ascii
+Copy-Item -LiteralPath (Join-Path (Split-Path $settings) 'credentials\cakey.pem') (Join-Path (Split-Path $settings) $own.pkey)
+Set-Content -LiteralPath $settings -Value (@($setting) + @($own.GetEnumerator() | ForEach-Object { "$($_.Key) = $($_.Value)" })) -Encoding ascii
+foreach ($file in @($settings) + $ownFiles) {
+    icacls $file /reset /Q | Out-Host
+    # The refusals below count only if the account could read the file before.
+    $standard = [DeviceAccess]::OpenAs($user, $password, $file, $accesses['read'])
+    if ($standard -ne 0) { throw "$file`: unexpected result $standard for a standard account while preparing the check" }
+}
 "the USB driver's shutdown task as it was installed: $(Get-ShutdownTaskResult)"
 Install-Package $Setup
 Assert-HostAnswers

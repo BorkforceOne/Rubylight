@@ -723,8 +723,35 @@ def host_sees_the_display_driver(test, label):
                found['virtual_display_status'])
 
 
+# As rust/core/session/src/private_files.rs has them.
+PRIVATE = ('sunshine.conf', 'sunshine_state.json', 'sunshine_credentials.json', 'vibeshine_state.json',
+           'credentials', 'backups', 'crashes')
+
+
+def allowed(sddl):
+    """Whom the access list of a security descriptor lets in."""
+    access = re.search(r'D:[A-Z]*((?:\([^)]*\))*)', sddl)
+    if not access:
+        raise ValueError(f'no access list in {sddl}')
+    entries = [entry.split(';') for entry in re.findall(r'\(([^)]*)\)', access[1])]
+    return {entry[5] for entry in entries if entry[0] not in ('D', 'OD')}
+
+
+def private_files_are_for_administrators(test, label):
+    for name in (*PRIVATE, 'port.conf'):
+        path = PROFILE / name
+        if not path.exists():
+            # Setup makes the folders; a host without the file has nothing to keep in it yet.
+            test.check(f'{label}: {name} is there', path.suffix in ('.conf', '.json') and name != 'port.conf', path)
+            continue
+        found = allowed(powershell(f"(Get-Acl -LiteralPath '{path}').Sddl"))
+        users = {'BU'} if name == 'port.conf' else set()
+        test.check(f'{label}: {name} is for {"everybody" if users else "SYSTEM and administrators"}',
+                   found == {'SY', 'BA'} | users, sorted(found))
+
+
 INSTALLED_CHECKS = [service_runs, host_answers, files_are_the_candidates, both_devices_run,
-                    host_sees_the_display_driver]
+                    host_sees_the_display_driver, private_files_are_for_administrators]
 
 
 # The two runs.
