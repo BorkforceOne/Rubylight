@@ -27,6 +27,8 @@ const ALT: u16 = 0xe2;
 const FOCUS: u32 = WM_APP;
 const BUSY: u32 = WM_APP + 1;
 const REPLACE: u32 = WM_APP + 2;
+const CAPTURE: u32 = WM_APP + 3;
+const HANG: u32 = WM_APP + 4;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
 
@@ -54,6 +56,13 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
                 let _ = DestroyWindow(hwnd_of(w.0));
                 return LRESULT(0);
             }
+            CAPTURE => {
+                SetCapture(hwnd_of(w.0));
+                return LRESULT(0);
+            }
+            HANG => loop {
+                std::thread::park();
+            },
             WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
@@ -67,6 +76,11 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
 
 impl Form {
     fn open() -> Self {
+        Self::open_with(|_| {})
+    }
+
+    /// `more` runs in the form's own thread and adds to the form.
+    fn open_with(more: impl FnOnce(HWND) + Send + 'static) -> Self {
         let (ready, opened) = mpsc::channel();
         let read = Arc::<Mutex<Vec<_>>>::default();
         let reads = read.clone();
@@ -118,6 +132,7 @@ impl Form {
                 let ok = IDOK.0 as usize;
                 make(w!("BUTTON"), "OK", default, [10, 100, 80, 24], ok, within);
                 SendMessageW(dialog, DM_SETDEFID, Some(WPARAM(ok)), None);
+                more(dialog);
 
                 // Only a thread that shares its input with the window in front may take over.
                 let own = GetCurrentThreadId();
@@ -213,6 +228,8 @@ struct Work {
     keys: Vec<u16>,
     keyboard: Option<FocusPin>,
     pointer: Option<FocusPin>,
+    /// Where the window lies on the full desktop, if that is what the device shows.
+    desktop: Option<(i32, i32)>,
 }
 
 impl Work {
@@ -226,7 +243,28 @@ impl Work {
             keys: vec![],
             keyboard: None,
             pointer: None,
+            desktop: None,
         }
+    }
+
+    /// The same with the whole screen in the picture instead of the window alone.
+    fn on_the_desktop(form: &Form) -> Self {
+        let mut work = Self::new(form);
+        work.input = work.window.private_input().unwrap().for_monitor((0, 0));
+        work.desktop = Some(work.window.client_origin());
+        work
+    }
+
+    /// Points count from the corner of the picture, and here from the corner of the window.
+    fn in_the_picture(&self, mut event: Event) -> Event {
+        let (left, top) = self.desktop.unwrap_or_default();
+        if let Event::Move { x, y } | Event::Button { x, y, .. } | Event::Wheel { x, y, .. } =
+            &mut event
+        {
+            *x = x.checked_add_signed(left).unwrap();
+            *y = y.checked_add_signed(top).unwrap();
+        }
+        event
     }
 
     fn pinned(&self, at: Option<(u32, u32)>) -> bool {
@@ -247,7 +285,9 @@ impl Work {
     /// The same without giving the program any time.
     fn send_at_once(&mut self, event: Event) -> bool {
         let at = match event {
-            Event::Move { x, y } | Event::Button { x, y, .. } => Some((x, y)),
+            Event::Move { x, y } | Event::Button { x, y, .. } | Event::Wheel { x, y, .. } => {
+                Some((x, y))
+            }
             _ => None,
         };
         match at {
@@ -265,11 +305,13 @@ impl Work {
             }
             _ => {}
         }
-        let sent = self.pinned(at) && self.input.deliver(event) == Ok(true) && self.pinned(at);
+        let sent = self.pinned(at)
+            && self.input.deliver(self.in_the_picture(event)) == Ok(true)
+            && self.pinned(at);
         match event {
             Event::Key { code, down: true } => self.keys.push(code),
             Event::Key { code, .. } => self.keys.retain(|&held| held != code),
-            Event::Button { down: false, .. } => self.pointer = None,
+            Event::Button { down: false, .. } | Event::Wheel { .. } => self.pointer = None,
             _ => {}
         }
         if self.keys.is_empty() {
@@ -319,7 +361,16 @@ impl Work {
             down,
         })
     }
+
+    #[track_caller]
+    fn click(&mut self, at: (u32, u32)) {
+        for down in [true, false] {
+            assert!(self.button(at, down), "button {down} at {at:?}");
+        }
+    }
 }
+
+mod lists;
 
 #[test]
 fn typing_goes_on_wherever_the_keyboard_moves_the_focus() {

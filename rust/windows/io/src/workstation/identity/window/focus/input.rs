@@ -1,6 +1,7 @@
 //! Window-addressed input inside the supervised child. A focus transition
 //! never redirects a release to the new foreground window.
 
+use super::dropdown::DropDown;
 use super::keys::{Control, Message, Modifiers, SharedKeys, key};
 use super::*;
 use butterpollo_session::workstation::{
@@ -56,6 +57,14 @@ impl Held {
             Control::Button(_) => VK_XBUTTON2.0,
         }
     }
+}
+/// What the mouse does at a point.
+#[derive(Clone, Copy)]
+enum Mouse {
+    Moves,
+    /// A button goes down or the wheel turns.
+    Acts,
+    ComesUp(u16),
 }
 /// State tracked for one isolated child-session `PT_PEN` synthetic pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -390,10 +399,10 @@ pub struct WindowInput {
 
 /// How long a program may take to accept the keyboard. The pictures of Work's other windows wait
 /// for it, so a program that is busy for longer gets the keyboard with the next request.
-const KEYBOARD_LIMIT: Duration = Duration::from_millis(100);
+pub(super) const KEYBOARD_LIMIT: Duration = Duration::from_millis(100);
 
 /// Wait until `done`, but no longer than `limit`.
-fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) {
+pub(super) fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() && start.elapsed() < limit {
         std::thread::sleep(Duration::from_millis(1));
@@ -540,11 +549,14 @@ impl WindowInput {
         self.window.worker.require_supervised_child()
     }
     /// The target is still the same control of the approved window, in the window's own thread.
+    /// On the full desktop it may also be the open list of the field with the keyboard.
     fn check_target(&self, target: &ObservedWindow) -> Result<()> {
         self.check()?;
+        let within = target.root == self.window.handle()
+            || self.shows_lists() && self.window.has_open_list(target)?;
         ensure!(
-            target.pid == self.window.pid()
-                && target.root == self.window.handle()
+            within
+                && target.pid == self.window.pid()
                 && target.thread_id == self.window.evidence.thread_id
                 && observe_window_metadata(target.handle)? == *target
         );
@@ -567,9 +579,9 @@ impl WindowInput {
         Ok(())
     }
     /// The control as it is now, if it still takes input and belongs to the approved window.
-    fn eligible(&self, handle: usize) -> Result<ObservedWindow> {
+    fn eligible(&self, handle: usize, drop_down: Option<DropDown>) -> Result<ObservedWindow> {
         let now = observe_window_metadata(handle)?;
-        validate_eligible_window(&now, &self.window.evidence, "held control")?;
+        validate_mouse_window(&now, &self.window.evidence, drop_down, "held control")?;
         Ok(now)
     }
     /// The focus is at this control of the approved window. Held keys go on there and come up
@@ -658,19 +670,51 @@ impl WindowInput {
         Ok(p)
     }
 
+    /// Only the full desktop shows the open list of a drop-down field. The picture of a window
+    /// lacks it, and whoever points there means what the picture shows.
+    fn shows_lists(&self) -> bool {
+        self.desktop_origin.is_some()
+    }
+
+    /// The open list that keeps the mouse from what the person means.
+    fn list_in_the_way(&self, p: &PointerObservation) -> Option<DropDown> {
+        (p.focus.drop_down).filter(|open| !(self.shows_lists() && open.is_list(p.hit.as_ref())))
+    }
+
     /// The control that gets the mouse at this point: as Windows does it, the one that captured
     /// it, else the one under it. A button comes up at the control that got its press.
+    ///
+    /// Beside an open list a press first closes the list, and on its field that is all it does.
+    /// A move means nothing there: it would choose something that nobody sees.
     fn point(
         &self,
         x: u32,
         y: u32,
-        comes_up: Option<u16>,
-    ) -> Result<(ObservedWindow, isize, isize)> {
-        let p = self.checked_pointer(x, y)?;
+        mouse: Mouse,
+    ) -> Result<Option<(ObservedWindow, isize, isize)>> {
+        let mut p = self.checked_pointer(x, y)?;
+        if let Some(open) = self.list_in_the_way(&p) {
+            match mouse {
+                Mouse::Moves => return Ok(None),
+                Mouse::Acts => {
+                    open.close()?;
+                    if open.is_field(p.hit.as_ref()) {
+                        return Ok(None);
+                    }
+                    p = self.checked_pointer(x, y)?;
+                    ensure!(p.focus.drop_down.is_none(), InputStop::PointerCovered);
+                }
+                Mouse::ComesUp(_) => p.focus.capture = None,
+            }
+        }
+        let drop_down = p.focus.drop_down;
         let pressed = || {
+            let Mouse::ComesUp(code) = mouse else {
+                return Ok(None);
+            };
             (self.held.iter())
-                .find(|held| comes_up.is_some_and(|code| held.control == Control::Button(code)))
-                .map(|held| self.eligible(held.target.handle))
+                .find(|held| held.control == Control::Button(code))
+                .map(|held| self.eligible(held.target.handle, drop_down))
                 .transpose()
         };
         // Only without a capture: the control that got the press may be gone by now.
@@ -684,7 +728,11 @@ impl WindowInput {
         };
         // SAFETY: this is a live local point and a control checked just now.
         ensure!(unsafe { ScreenToClient(hwnd_of(hit.handle), &mut pt) }.as_bool());
-        Ok((hit, packed(pt.x, pt.y)?, packed(p.screen_x, p.screen_y)?))
+        Ok(Some((
+            hit,
+            packed(pt.x, pt.y)?,
+            packed(p.screen_x, p.screen_y)?,
+        )))
     }
 
     fn inject_pen_steps(&mut self, steps: Vec<(POINTER_PEN_INFO, PenState)>) -> Result<()> {
@@ -777,7 +825,13 @@ impl WindowInput {
         flags: u8,
     ) -> Result<()> {
         self.check()?;
-        let p = self.checked_pointer(x, y)?;
+        let mut p = self.checked_pointer(x, y)?;
+        // Windows itself takes the pen to whatever is there, also to a list that nobody sees.
+        if let Some(open) = p.focus.drop_down.filter(|_| !self.shows_lists()) {
+            open.close()?;
+            p = self.checked_pointer(x, y)?;
+            ensure!(p.focus.drop_down.is_none(), InputStop::PointerCovered);
+        }
         let hit = p.hit.context(InputStop::PointerCovered)?;
         let (origin_x, origin_y) = virtual_screen_origin();
         let (steps, _) = self.pen_state.plan(
@@ -798,7 +852,9 @@ impl WindowInput {
         self.refresh_desktop()?;
         self.check()?;
         ensure!(delta != 0);
-        let (target, _, point) = self.point(x, y, None)?;
+        let Some((target, _, point)) = self.point(x, y, Mouse::Acts)? else {
+            return Ok(());
+        };
         self.post(
             &target,
             Message(
@@ -864,7 +920,9 @@ impl WindowInput {
                 Ok(())
             }
             Event::Move { x, y } => {
-                let (target, point, _) = self.point(x, y, None)?;
+                let Some((target, point, _)) = self.point(x, y, Mouse::Moves)? else {
+                    return Ok(());
+                };
                 self.post(&target, Message(WM_MOUSEMOVE, self.held_mask(), point))
             }
             Event::Button {
@@ -878,10 +936,15 @@ impl WindowInput {
                 if self.shared.swallows(control, down, held) || !down && !held {
                     return Ok(());
                 }
-                if down {
+                let mouse = if down {
                     self.shared.wait_until_moved();
-                }
-                let (target, point, _) = self.point(x, y, (!down).then_some(code))?;
+                    Mouse::Acts
+                } else {
+                    Mouse::ComesUp(code)
+                };
+                let Some((target, point, _)) = self.point(x, y, mouse)? else {
+                    return Ok(());
+                };
                 let held = self.held_mask();
                 let within = self.is_within(&target);
                 self.apply(

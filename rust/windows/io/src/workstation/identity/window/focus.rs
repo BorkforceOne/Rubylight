@@ -2,21 +2,24 @@
 //!
 //! The guards observe only window metadata: foreground/active/focus/capture and
 //! menu/move-size state, enabled/visible/minimized/cloaked state, client bounds
-//! and a physical-point hit test. They never activate a window, send messages,
-//! inject input, install hooks, read titles or content, log identifiers, or
-//! enumerate unrelated windows.
+//! and a physical-point hit test. They never activate a window, inject input,
+//! install hooks, read titles or content, log identifiers, or enumerate
+//! unrelated windows. The one message they send asks a field for its open list,
+//! see [`dropdown`], and only while another window of its thread is in the way.
 //!
 //! [`FocusPin`] pins the exact window, foreground, active window, owning thread
 //! and client geometry on a pinned [`BoundWindow`] and permanently refuses after
 //! any change or error. Within that window the focus, the mouse capture and the
 //! control under the pointer may change: Tab, a click in another field or a drag
 //! moves them while a key or button is held. Each of them must be an eligible
-//! control of the same window, process and thread in every look.
+//! control of the same window, process and thread in every look. The mouse may
+//! also be with the open list of a drop-down field that has the keyboard.
 //!
 //! These are point-in-time checks bracketed by fresh binding/process checks.
 //! They cannot close the race between a passing check and a later input action,
 //! nor prove that content or child controls inside the exact target are safe.
 
+mod dropdown;
 mod input;
 mod keys;
 mod menu;
@@ -29,6 +32,7 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::workstation::supervisor::InputStop;
+use dropdown::{DropDown, validate_mouse_window};
 use std::{cell::Cell, mem::size_of};
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -40,7 +44,6 @@ use windows::Win32::{
             GUITHREADINFO, GW_ENABLEDPOPUP, GetAncestor, GetForegroundWindow, GetGUIThreadInfo,
             GetLastActivePopup, GetWindow, GetWindowInfo, GetWindowThreadProcessId, IsIconic,
             IsWindow, IsWindowVisible, WINDOWINFO, WS_CHILD, WS_DISABLED, WS_VISIBLE,
-            WindowFromPhysicalPoint,
         },
     },
 };
@@ -69,6 +72,7 @@ struct FocusObservation {
     active: usize,
     focus: Option<ObservedWindow>,
     capture: Option<ObservedWindow>,
+    drop_down: Option<DropDown>,
     menu_owner: usize,
     move_size: usize,
     gui_flags: u32,
@@ -330,16 +334,12 @@ impl BoundWindow {
         // SAFETY: GetForegroundWindow takes no arguments and only reads the
         // current foreground window handle.
         let foreground = handle_usize(unsafe { GetForegroundWindow() });
-        let mut info = GUITHREADINFO {
-            cbSize: size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info` is a live local with `cbSize` set; GetGUIThreadInfo
-        // reads only GUI thread metadata into it and sends no messages.
-        unsafe { GetGUIThreadInfo(expected.thread_id, &mut info) }
-            .context("workstation target GUI thread information is unavailable")?;
-        let focus = observe_optional_window(info.hwndFocus)?;
-        let capture = observe_optional_window(info.hwndCapture)?;
+        let dropdown::Holders {
+            info,
+            focus,
+            capture,
+            drop_down,
+        } = dropdown::observe_holders(expected)?;
         let target_handle = hwnd_of(expected.handle);
         // SAFETY: GetLastActivePopup is a read-only owned-popup query on the
         // validated target handle; it sends no messages.
@@ -359,6 +359,7 @@ impl BoundWindow {
             active: handle_usize(info.hwndActive),
             focus,
             capture,
+            drop_down,
             menu_owner: handle_usize(info.hwndMenuOwner),
             move_size: handle_usize(info.hwndMoveSize),
             gui_flags: info.flags.0,
@@ -368,7 +369,7 @@ impl BoundWindow {
     }
 
     fn observe_pointer_target(&self, x: u32, y: u32) -> Result<PointerObservation> {
-        let focus = self.observe_focus_target()?;
+        let mut focus = self.observe_focus_target()?;
         let expected = &self.evidence;
         let handle = hwnd_of(expected.handle);
         let mut info = WINDOWINFO {
@@ -381,24 +382,11 @@ impl BoundWindow {
             .context("cannot read workstation target window information")?;
         let client = window_client_geometry(handle, &info)?;
         let (screen_x, screen_y) = client_to_screen(&client, x, y)?;
-        // SAFETY: WindowFromPhysicalPoint is a read-only hit test for physical
-        // screen coordinates and sends no messages.
-        let hit_window = unsafe {
-            WindowFromPhysicalPoint(POINT {
-                x: screen_x,
-                y: screen_y,
-            })
+        let point = POINT {
+            x: screen_x,
+            y: screen_y,
         };
-        let hit = if hit_window.is_invalid() {
-            None
-        } else {
-            let value = handle_usize(hit_window);
-            ensure!(
-                valid_window_handle(value),
-                "workstation pointer target handle is malformed"
-            );
-            Some(observe_window_metadata(value)?)
-        };
+        let hit = dropdown::observe_hit(point, &mut focus, expected)?;
         Ok(PointerObservation {
             focus,
             client,
@@ -587,7 +575,7 @@ fn validate_focus_observation(
     validate_eligible_window(focus, expected, "keyboard focus")
         .context(InputStop::NoKeyboardFocus)?;
     if let Some(capture) = &observation.capture {
-        validate_eligible_window(capture, expected, "mouse capture")
+        validate_mouse_window(capture, expected, observation.drop_down, "mouse capture")
             .context(InputStop::PointerCovered)?;
     }
     Ok(())
@@ -614,7 +602,8 @@ fn validate_pointer_observation(
         .hit
         .as_ref()
         .context(InputStop::PointerCovered)?;
-    validate_eligible_window(hit, expected, "pointer target").context(InputStop::PointerCovered)
+    validate_mouse_window(hit, expected, observation.focus.drop_down, "pointer target")
+        .context(InputStop::PointerCovered)
 }
 
 fn validate_expected_window(expected: &WindowEvidence) -> Result<()> {
@@ -678,6 +667,31 @@ fn validate_eligible_window(
         observed.root == expected.handle,
         "workstation {role} belongs to another root"
     );
+    validate_own_and_usable(observed, expected, role)?;
+    if observed.handle == expected.handle {
+        ensure!(
+            observed.style & WS_CHILD.0 == 0,
+            "workstation {role} is not a top-level root"
+        );
+        ensure!(
+            same_style(observed.style, expected.style) && observed.ex_style == expected.ex_style,
+            "workstation {role} style changed"
+        );
+    } else {
+        ensure!(
+            observed.style & WS_CHILD.0 != 0,
+            "workstation {role} is not a child control"
+        );
+    }
+    Ok(())
+}
+
+/// It belongs to the window's own process and thread and takes input right now.
+fn validate_own_and_usable(
+    observed: &ObservedWindow,
+    expected: &WindowEvidence,
+    role: &'static str,
+) -> Result<()> {
     ensure!(
         valid_process_pid(observed.pid) && observed.pid == expected.process.pid,
         "workstation {role} belongs to another process"
@@ -696,21 +710,6 @@ fn validate_eligible_window(
     );
     ensure!(!observed.iconic, "workstation {role} is minimized");
     ensure!(observed.cloaked == 0, "workstation {role} is cloaked");
-    if observed.handle == expected.handle {
-        ensure!(
-            observed.style & WS_CHILD.0 == 0,
-            "workstation {role} is not a top-level root"
-        );
-        ensure!(
-            same_style(observed.style, expected.style) && observed.ex_style == expected.ex_style,
-            "workstation {role} style changed"
-        );
-    } else {
-        ensure!(
-            observed.style & WS_CHILD.0 != 0,
-            "workstation {role} is not a child control"
-        );
-    }
     Ok(())
 }
 
@@ -954,6 +953,7 @@ mod tests {
             active: HANDLE,
             focus: Some(valid_observed(HANDLE)),
             capture: None,
+            drop_down: None,
             menu_owner: 0,
             move_size: 0,
             gui_flags: 0,
