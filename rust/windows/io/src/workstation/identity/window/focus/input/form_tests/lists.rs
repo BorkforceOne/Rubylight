@@ -38,6 +38,11 @@ fn with_each_kind(test: impl Fn((i32, bool), &Lists)) {
     }
 }
 
+/// From here on no field has named its list yet.
+fn forget() {
+    *dropdown::last_named() = None;
+}
+
 /// Controls that a thread makes meanwhile have the look of today.
 struct Themed(usize);
 
@@ -438,14 +443,20 @@ fn a_field_that_has_named_its_list_is_not_asked_again() {
         work.click(arrow);
         lists.is_open_with_the_mouse();
         let ((x, y), button) = (lists.line(&work, 1), 1);
-        // As a device that asks for the input only now: the check comes first.
-        work.window.check_input_target().unwrap();
-        work.input = work.window.private_input().unwrap().for_monitor((0, 0));
+        let on_the_line = Event::Move { x, y };
+        assert!(work.send(on_the_line));
         // From here on the program says nothing for longer than anybody waits.
         lists.form.keep_busy(400);
         let began = Instant::now();
-        for down in [true, false] {
-            assert!(work.send_at_once(Event::Button { x, y, button, down }));
+        // Another device asks for the input only now.
+        work.input = work.window.private_input().unwrap().for_monitor((0, 0));
+        let [press, release] = [true, false].map(|down| Event::Button { x, y, button, down });
+        for (what, event) in [
+            ("press", press),
+            ("move", on_the_line),
+            ("release", release),
+        ] {
+            assert!(work.send_at_once(event), "{what}");
             assert_eq!(work.input.recheck_input(), Ok(true));
         }
         let took = began.elapsed();
@@ -576,6 +587,7 @@ fn a_program_that_answers_a_little_late_about_its_list_keeps_its_input() {
     let pictures: [fn(&Form) -> Work; 2] = [Work::new, Work::on_the_desktop];
     with_each_kind(|_, lists| {
         for picture in pictures {
+            forget();
             let mut work = picture(&lists.form);
             // The pointer is on the list while it slides open.
             let (x, y) = lists.arrow(&work);
@@ -587,9 +599,8 @@ fn a_program_that_answers_a_little_late_about_its_list_keeps_its_input() {
             lists.wait_until("the list is there", || lists.covers(&work, (x, y)));
             assert!(work.send_at_once(Event::Move { x, y }));
             lists.is_open_with_the_mouse();
-            // The program is busy for a moment, as some are with every choice. Whoever asks for
-            // the input only now has never heard of this list.
-            let mut work = picture(&lists.form);
+            // The program is busy for a moment, as some are with every choice.
+            forget();
             lists.form.keep_busy(180);
             assert!(work.send(Event::Move { x, y }));
             lists.is_open_with_the_mouse();
@@ -614,15 +625,17 @@ fn a_program_that_hangs_with_an_open_list_holds_nobody_up() {
     // from then on, so no late answer can reach the place that asked.
     unsafe { PostMessageW(form, HANG, WPARAM(0), LPARAM(0)) }.unwrap();
     std::thread::sleep(PAUSE);
-    let on_the_list = work.middle(lists.covered);
-    // Whoever asks for the input only now has never heard of this list.
-    let (worker, program) = WorkerIdentity::of_this_test().unwrap();
-    for at in [None, Some(on_the_list)] {
-        let window = worker.bind_window(&program, lists.form.dialog).unwrap();
+    // A list that is known goes on, as any other program that hangs.
+    let began = Instant::now();
+    work.window.check_input_target().unwrap();
+    assert!(began.elapsed() < Duration::from_millis(200));
+    // One that isn't gets a single wait.
+    forget();
+    for at in [None, Some(work.middle(lists.covered))] {
         let began = Instant::now();
         let refused = match at {
-            Some((x, y)) => window.pin_pointer_target(x, y).err().unwrap(),
-            None => window.check_input_target().unwrap_err(),
+            Some((x, y)) => work.window.pin_pointer_target(x, y).err().unwrap(),
+            None => work.window.check_input_target().unwrap_err(),
         };
         let took = began.elapsed();
         assert_eq!(stop_of(&refused), Some(InputStop::PointerCovered));
@@ -631,10 +644,6 @@ fn a_program_that_hangs_with_an_open_list_holds_nobody_up() {
             "asked once at {at:?}: {took:?}"
         );
     }
-    // Everybody else goes on, as with any other program that hangs.
-    let began = Instant::now();
-    work.window.check_input_target().unwrap();
-    assert!(began.elapsed() < Duration::from_millis(200));
     // Nobody can close this form any more.
     std::mem::forget(lists);
     std::mem::forget(work);

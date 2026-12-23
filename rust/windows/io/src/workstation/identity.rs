@@ -317,6 +317,10 @@ impl WorkerIdentity {
     /// itself and invalid PID are rejected, and the process instance is pinned
     /// by an open query-only handle plus its creation time.
     pub fn bind_process(&self, pid: u32) -> Result<BoundProcess> {
+        #[cfg(test)]
+        if matches!(self.relationship, supervised::Relationship::Test) {
+            return Ok(Self::of_this_test()?.1);
+        }
         self.recheck()?;
         ensure!(
             valid_process_pid(pid) && pid != self.evidence.process.pid && pid != std::process::id(),

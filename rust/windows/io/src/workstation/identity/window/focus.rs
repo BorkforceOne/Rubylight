@@ -23,7 +23,6 @@ mod dropdown;
 mod input;
 mod keys;
 mod menu;
-pub(super) use dropdown::DropDown;
 pub use input::{WindowInput, stop_of};
 
 use super::{
@@ -33,7 +32,7 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::workstation::supervisor::InputStop;
-use dropdown::validate_mouse_window;
+use dropdown::{DropDown, validate_mouse_window};
 use std::{cell::Cell, mem::size_of};
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -316,7 +315,6 @@ impl BoundWindow {
             process: self.process.clone(),
             evidence: self.evidence.clone(),
             dialogs: self.dialogs.clone(),
-            drop_down: self.drop_down.clone(),
             retired: Cell::new(false),
         })
     }
@@ -342,7 +340,7 @@ impl BoundWindow {
             focus,
             capture,
             drop_down,
-        } = dropdown::observe_holders(self)?;
+        } = dropdown::observe_holders(expected)?;
         let target_handle = hwnd_of(expected.handle);
         // SAFETY: GetLastActivePopup is a read-only owned-popup query on the
         // validated target handle; it sends no messages.
@@ -379,7 +377,7 @@ impl BoundWindow {
             x: screen_x,
             y: screen_y,
         };
-        let hit = dropdown::observe_hit(point, &mut focus, self)?;
+        let hit = dropdown::observe_hit(point, &mut focus, expected)?;
         Ok(PointerObservation {
             focus,
             client,

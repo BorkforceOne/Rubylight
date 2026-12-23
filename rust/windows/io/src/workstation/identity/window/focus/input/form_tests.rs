@@ -293,6 +293,18 @@ impl Work {
         self.send_at_once(event) && self.stands()
     }
 
+    /// The target of an event, looked for anew, also while a key or a button is down. On the
+    /// full desktop even the window is.
+    fn target(&mut self, at: Option<(u32, u32)>) -> Result<FocusPin> {
+        if self.desktop.is_some() {
+            self.window = self.window.worker.desktop_foreground()?;
+        }
+        match at {
+            None => self.window.pin_keyboard_target(),
+            Some((x, y)) => self.window.pin_pointer_target(x, y),
+        }
+    }
+
     /// The same without giving the program any time.
     fn send_at_once(&mut self, event: Event) -> bool {
         let at = match event {
@@ -301,21 +313,14 @@ impl Work {
             }
             _ => None,
         };
-        match at {
-            None if self.keyboard.is_none() => {
-                self.keyboard = self.window.pin_keyboard_target().ok();
-                if self.keyboard.is_none() {
-                    return false;
-                }
-            }
-            Some((x, y)) if self.pointer.is_none() => {
-                self.pointer = self.window.pin_pointer_target(x, y).ok();
-                if self.pointer.is_none() {
-                    return false;
-                }
-            }
-            _ => {}
-        }
+        let Ok(target) = self.target(at) else {
+            return false;
+        };
+        let held = match at {
+            None => &mut self.keyboard,
+            Some(_) => &mut self.pointer,
+        };
+        held.get_or_insert(target);
         let sent = self.pinned(at)
             && self.input.deliver(self.in_the_picture(event)) == Ok(true)
             && self.pinned(at);
