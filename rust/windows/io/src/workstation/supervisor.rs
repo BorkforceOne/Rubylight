@@ -428,13 +428,10 @@ impl Helper {
     /// Why the helper ended, if it still said so.
     fn last_words(&mut self) -> Option<LastWords> {
         self.last_words.take().or_else(|| {
-            // An answer that nobody waited for can be in front of it.
-            while let Ok(Some(bytes)) = self.pipe.receive_bytes() {
-                if let Ok(last) = serde_json::from_slice(&bytes) {
-                    return Some(last);
-                }
-            }
-            None
+            // Answers that nobody waited for can be in front of it.
+            (0..8)
+                .map_while(|_| self.pipe.receive_bytes().ok().flatten())
+                .find_map(|bytes| serde_json::from_slice(&bytes).ok())
         })
     }
 
