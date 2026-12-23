@@ -914,9 +914,17 @@ mod hsc16_tests {
         );
         assert_blocked(h, "runtime pending cleanup");
 
-        // Once cleanup succeeds, the ended session finishes shutting down and host returns to idle.
+        // Once Windows lets go, the runtime ends the session by itself and the host returns to
+        // idle: an update never waits for somebody to press "Retry cleanup".
         services_stub.fail_effects.store(false, Ordering::Release);
-        runtime.retry_cleanup().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while h.workstation_busy() {
+            assert!(
+                std::time::Instant::now() < until,
+                "nobody asked Windows again"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let ended_status = runtime
             .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
             .unwrap();

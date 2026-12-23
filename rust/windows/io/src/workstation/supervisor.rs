@@ -637,6 +637,11 @@ impl Channel for Helper {
             }
         }
     }
+
+    fn stop(&mut self) {
+        // Its job holds no program of the user's: those run in the worker's.
+        let _ = private_stage("stop_owner_err", Instant::now(), self.process.stop());
+    }
 }
 
 impl Port for WorkstationMedia {
@@ -806,7 +811,11 @@ impl Launcher for Installed {
         self.apps.retain(|app| app.id != id);
     }
 
-    fn verify_closed(&self, owner: &Helper) -> ProviderResult<()> {
+    fn verify_closed(&self, owner: &Helper, patient: bool) -> ProviderResult<()> {
+        if !patient {
+            // Asked again and again until it is so, which is nothing for the log.
+            return private(owner.target.recheck());
+        }
         let started = Instant::now();
         // The limited owner may already see an empty slot while SYSTEM
         // still sees the signed-out child's WTSDown row. Never issue a

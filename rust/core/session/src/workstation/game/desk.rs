@@ -139,8 +139,8 @@ impl<L: Launcher> Launcher for Seated<L> {
     ) -> Result<AccountKey, ProviderError> {
         self.launcher.verify(owner, worker, pair, stamp)
     }
-    fn verify_closed(&self, owner: &L::Handle) -> Result<(), ProviderError> {
-        self.launcher.verify_closed(owner)
+    fn verify_closed(&self, owner: &L::Handle, patient: bool) -> Result<(), ProviderError> {
+        self.launcher.verify_closed(owner, patient)
     }
     fn application_ids(&self) -> Vec<u64> {
         self.launcher.application_ids()

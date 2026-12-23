@@ -1130,19 +1130,57 @@ fn disconnect_sample(
     }
 }
 
+/// What a sign-out has established so far. A later try goes on from here and
+/// starts no proof anew.
+#[derive(Default)]
+struct Closing {
+    /// Whether the child was ours and live when the control let go of it.
+    verified: Option<bool>,
+    transition: Option<Instant>,
+    detached: Option<Instant>,
+    /// Why the newest try failed.
+    failed: Option<&'static str>,
+}
+
+impl Closing {
+    /// Windows was slow or gave no answer before it was asked to sign anybody
+    /// out. Nothing was seen to change, and a new try checks all of it again.
+    /// Any drift, and everything after the request, stays final.
+    fn may_go_on(&self) -> bool {
+        matches!(
+            self.failed,
+            Some(
+                "control_disconnect_timeout"
+                    | "inventory"
+                    | "child_transition_timeout"
+                    | "disconnect_timeout"
+                    | "logoff_request"
+            )
+        )
+    }
+}
+
 fn cleanup(
     rdp: &Rdp,
     parent: ProbeLogon,
     owned: Option<ProbeLogon>,
     observe: bool,
+    closing: &mut Closing,
 ) -> std::result::Result<bool, &'static str> {
     // Disconnect our control on every path. A lost connection or ambiguous
     // logon cannot be reacquired as ours from the post-disconnect inventory.
-    let state = rdp.state().map_err(|_| "control_state")?;
-    let verified = state == 1 && owned.is_some_and(|child| check_live_child(parent, child).is_ok());
-    if state != 0 {
-        rdp.disconnect().map_err(|_| "control_disconnect")?;
-    }
+    let verified = match closing.verified {
+        Some(verified) => verified,
+        None => {
+            let state = rdp.state().map_err(|_| "control_state")?;
+            let verified =
+                state == 1 && owned.is_some_and(|child| check_live_child(parent, child).is_ok());
+            if state != 0 {
+                rdp.disconnect().map_err(|_| "control_disconnect")?;
+            }
+            *closing.verified.insert(verified)
+        }
+    };
     let deadline = Instant::now() + DISCONNECT_TIMEOUT;
     while rdp.state().map_err(|_| "control_state")? != 0 {
         if Instant::now() >= deadline {
@@ -1163,8 +1201,11 @@ fn cleanup(
         return Err("before_disconnect");
     }
     let child = logon.session();
-    let mut detached = None;
-    let mut transition = None;
+    let Closing {
+        transition,
+        detached,
+        ..
+    } = closing;
     let wts_deadline = Instant::now() + WTS_DISCONNECT_TIMEOUT;
     // The local control can finish disconnecting before WTS publishes
     // the transition. A still-connected desktop must never be signed out.
@@ -1210,12 +1251,14 @@ fn cleanup(
     unsafe { WTSLogoffSession(None, child, false) }.map_err(|_| "logoff_request")?;
     let deadline = Instant::now() + CHILD_LOGOFF_TIMEOUT;
     loop {
-        let after = inventory().map_err(|_| "inventory")?;
-        if !console_active(&after, parent) {
-            return Err("parent_after_logoff");
-        }
-        if after.check_child_parent().is_ok() {
-            return Ok(observe);
+        // The request is out, so an answer that fails once is only waited for.
+        if let Ok(after) = inventory() {
+            if !console_active(&after, parent) {
+                return Err("parent_after_logoff");
+            }
+            if after.check_child_parent().is_ok() {
+                return Ok(observe);
+            }
         }
         if Instant::now() >= deadline {
             return Err("logoff_timeout");
@@ -1353,6 +1396,7 @@ fn retained(
                 connection: None,
                 display: display.clone(),
                 child_identity_uncertain: false,
+                closing: None,
             })
         },
         sign_in.timeout() + Duration::from_secs(8),
@@ -1368,6 +1412,8 @@ struct Owner {
     connection: Option<Connection>,
     /// True only when child identity verification itself failed during `open`/`check`.
     child_identity_uncertain: bool,
+    /// From the first `finish` on.
+    closing: Option<Closing>,
 }
 
 // Field order ensures all control references and the window are destroyed
@@ -1575,7 +1621,14 @@ impl Owner {
         let Some(connection) = self.connection.take() else {
             return;
         };
-        match cleanup(&connection.rdp, connection.parent, connection.child, false) {
+        // The connection goes with it, so there is no second try.
+        match cleanup(
+            &connection.rdp,
+            connection.parent,
+            connection.child,
+            false,
+            &mut Closing::default(),
+        ) {
             Ok(_) => {
                 let _ = observation.remained.set(false);
             }
@@ -1633,6 +1686,11 @@ impl DesktopOwner for Owner {
 
     fn pump(&mut self) -> Result<(), ProviderError> {
         let connection = self.connection.as_ref().ok_or(ProviderError::Unavailable)?;
+        if self.closing.is_some() {
+            // Our own disconnect is not a lost connection. The window still gets its messages.
+            pump_messages();
+            return Ok(());
+        }
         if !pump_messages() || TIMED_OUT.get() {
             return Err(RefusalReason::OwnerControl
                 .at(RefusalStep::ConnectionLost)
@@ -1690,12 +1748,15 @@ impl DesktopOwner for Owner {
         if let Some(keys) = &connection.keys {
             keys.stop()
         }
+        let closing = self.closing.get_or_insert_default();
         let result = cleanup(
             &connection.rdp,
             connection.parent,
             connection.child,
             self.display.is_none() && self.observation.is_some() && connection.child.is_some(),
+            closing,
         );
+        closing.failed = result.err();
         if self.microphone() {
             super::microphone::reset();
         }
@@ -1710,11 +1771,43 @@ impl DesktopOwner for Owner {
         }
         Ok(())
     }
+
+    fn may_finish_again(&self) -> bool {
+        self.closing.as_ref().is_some_and(Closing::may_go_on)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_sign_out_that_windows_was_not_asked_for_yet_goes_on() {
+        let after = |failed| {
+            Closing {
+                failed,
+                ..Default::default()
+            }
+            .may_go_on()
+        };
+        assert!(after(Some("disconnect_timeout")) && after(Some("inventory")));
+        for done in [
+            // Another sign-in, or a session that came back.
+            "before_disconnect",
+            "parent_logon",
+            "child_logon",
+            "child_binding",
+            "child_reattached",
+            "child_reconnected",
+            "before_logoff",
+            // Windows is at it.
+            "parent_after_logoff",
+            "logoff_timeout",
+        ] {
+            assert!(!after(Some(done)), "{done}");
+        }
+        assert!(!after(None));
+    }
 
     #[test]
     fn owner_refusal_uses_typed_context_only() {

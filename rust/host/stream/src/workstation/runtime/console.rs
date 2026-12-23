@@ -40,6 +40,32 @@ pub(super) struct IdleTimer {
     detached: Option<(u64, Instant)>,
 }
 
+/// When Windows is asked again after a session that did not provably end. Without it Work and
+/// every update waited until somebody pressed "Retry cleanup".
+#[derive(Default)]
+pub(super) struct SignOut {
+    round: u32,
+    at: Option<Instant>,
+}
+
+impl SignOut {
+    fn retry(&mut self, pending: bool, now: Instant, ask: impl FnOnce()) {
+        if !pending {
+            *self = Self::default();
+            return;
+        }
+        if let Some(at) = self.at {
+            if now < at {
+                return;
+            }
+            ask();
+            self.round += 1;
+        }
+        // An answer can take a while. The pause begins after it.
+        self.at = Some(now.max(Instant::now()) + super::super::services::settle_pause(self.round));
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum IdleAction {
     Detach,
@@ -217,6 +243,15 @@ impl Book {
             preferences,
             ..Default::default()
         })
+    }
+    pub(super) fn sign_out_again<D: ChildDesktop>(&mut self, live: &mut Live<D>) {
+        let pending = live.sign_out_pending();
+        self.sign_out.retry(pending, Instant::now(), || {
+            // Asked for hours if need be, so only the end is worth a line.
+            if live.retry_cleanup().is_ok() {
+                tracing::info!("Windows confirmed the end of Work's session after all");
+            }
+        });
     }
     pub(super) fn idle<D: ChildDesktop>(&mut self, live: &mut Live<D>) {
         let Some(ws) = live.workstation() else {
@@ -700,6 +735,24 @@ mod tests {
             timeout_minutes: Some(1),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_pending_sign_out_is_asked_again_after_a_pause_and_only_while_it_is_pending() {
+        let start = Instant::now() + Duration::from_secs(1000);
+        let mut again = SignOut::default();
+        let mut asked = Vec::new();
+        for s in 0..300 {
+            again.retry(true, start + Duration::from_secs(s), || asked.push(s));
+        }
+        // Not at once: whoever ended it has just waited for the same answer.
+        assert_eq!(asked, [2, 4, 6, 8, 10, 20, 30, 40, 50, 60, 120, 180, 240]);
+        again.retry(false, start + Duration::from_secs(301), || {
+            panic!("nothing is pending")
+        });
+        again.retry(true, start + Duration::from_secs(302), || {
+            panic!("the next one waits again")
+        });
     }
 
     #[test]

@@ -52,6 +52,8 @@ The default **Preserve indefinitely** keeps applications and background jobs run
 
 **End workstation after idle timeout** signs out the child session. Its timer starts when the last controller or viewer leaves. Reconnecting stops the timer and the next disconnect starts a new one. Save your work before disconnecting if you enable this option.
 
+However Work ends, Windows sometimes needs longer to sign the session out. Rubylight then keeps asking until the session is gone. Until then the PC counts as busy, so an update waits.
+
 **Disconnect on PC lock**, on at first, disconnects every device from Work as soon as somebody locks this PC, also through a stream of its desktop. Your programs stay open. Nightjar then says **The PC was locked.** and doesn't come back by itself. A permitted device can open Work again at any time, also while the PC is still locked; only a device that needs approval at the PC has to wait for the unlock. If you use **End workstation after idle timeout**, its timer starts with the lock too. A lock that Windows starts by itself after a while without input disconnects nobody. The same goes for the sign-in after a screen saver or a dark display, and for Dynamic Lock or a lock from afar when the PC had no input in the 10 seconds before. Windows doesn't say which of them it was, so if you wake a dark display and press Windows + L within the first 3 seconds, or right after you ended a screen saver, devices stay connected, too.
 
 ### Copy text and pictures

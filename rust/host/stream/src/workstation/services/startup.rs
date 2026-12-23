@@ -536,7 +536,7 @@ fn settle(
 /// The rounds of the first minute. A session that is still there then may stay for hours.
 const SOON: u32 = 10;
 /// Close together at first, for a session that is just signing out, then once a minute.
-fn settle_pause(round: u32) -> Duration {
+pub(in crate::workstation) fn settle_pause(round: u32) -> Duration {
     Duration::from_secs(match round {
         0..=4 => 2,
         5..SOON => 10,

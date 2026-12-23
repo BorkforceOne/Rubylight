@@ -882,6 +882,13 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.pending_cleanup.is_some()
     }
 
+    /// Someone ended this session, or its start failed, and it is not proven gone yet.
+    pub fn sign_out_pending(&self) -> bool {
+        self.pending_cleanup
+            .as_ref()
+            .is_some_and(|pending| pending.shutdown)
+    }
+
     /// An admission may be awaiting a local decision while the underlying
     /// session is still detached. Automatic cleanup must wait for that decision.
     pub fn admission_pending(&self) -> bool {

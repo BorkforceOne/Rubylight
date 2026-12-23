@@ -31,6 +31,11 @@ pub trait DesktopOwner {
     fn verify(&mut self) -> Result<ChildSessions>;
     /// Recheck sign-out authority locally, including the original logon.
     fn finish(&mut self) -> Result<()>;
+    /// Whether the failed `finish` may be tried once more: Windows was not asked to sign
+    /// anybody out yet, and all that was proven about the session still stands.
+    fn may_finish_again(&self) -> bool {
+        false
+    }
 }
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(25);
@@ -43,10 +48,17 @@ enum Command {
     Finish,
 }
 
+enum Ended {
+    /// The thread is over, and with it every proof that this session is ours.
+    Over(Result<()>),
+    /// This try failed. The owner still holds the session and takes another one.
+    Again(ProviderError),
+}
+
 struct Running {
     generation: u64,
     commands: Option<SyncSender<Command>>,
-    finished: Receiver<Result<()>>,
+    finished: Receiver<Ended>,
     ending: bool,
     fenced: bool,
     failed: Option<ProviderError>,
@@ -54,6 +66,7 @@ struct Running {
 
 /// At most one thread may own a generation. A timeout fences the caller
 /// without forgetting the pending cleanup or posting a second sign-out.
+/// Only an owner that says so is asked again after a try that failed.
 pub struct RetainedDesktop {
     factory: Arc<dyn Fn() -> Box<dyn DesktopOwner> + Send + Sync>,
     open_timeout: Duration,
@@ -86,7 +99,7 @@ impl Drop for RetainedDesktop {
         // finish dropping its control and COM apartment.
         if let Some(mut running) = self.running.take() {
             running.commands.take();
-            let _ = running.finished.recv_timeout(DROP_JOIN_TIMEOUT);
+            while let Ok(Ended::Again(_)) = running.finished.recv_timeout(DROP_JOIN_TIMEOUT) {}
         }
     }
 }
@@ -95,6 +108,7 @@ fn drive(
     mut owner: Box<dyn DesktopOwner>,
     commands: Receiver<Command>,
     opened: SyncSender<Result<ChildSessions>>,
+    ended: &SyncSender<Ended>,
     deadline: Instant,
 ) -> Result<()> {
     let pair = if Instant::now() >= deadline {
@@ -115,12 +129,14 @@ fn drive(
         Ok(fresh)
     };
     let mut last = Instant::now();
+    // From the first try to sign out the owner is disconnected, and only `finish` checks it.
+    let mut ending = false;
     loop {
         if pair.is_ok() {
             // A missed heartbeat is never repaired by finding an apparently
             // identical session later. Drop only the local connection.
             owner.pump()?;
-            if last.elapsed() >= HEARTBEAT {
+            if !ending && last.elapsed() >= HEARTBEAT {
                 verify(owner.as_mut())?;
                 last = Instant::now();
             }
@@ -133,10 +149,16 @@ fn drive(
                 last = Instant::now();
             }
             Ok(Command::Finish) => {
-                if pair.is_ok() {
+                if pair.is_ok() && !ending {
                     verify(owner.as_mut())?;
                 }
-                return owner.finish();
+                match owner.finish() {
+                    Err(error) if owner.may_finish_again() => {
+                        ending = true;
+                        let _ = ended.send(Ended::Again(error));
+                    }
+                    done => return done,
+                }
             }
             Err(RecvTimeoutError::Disconnected) => return Err(ProviderError::Unavailable),
             Err(RecvTimeoutError::Timeout) => {}
@@ -152,7 +174,8 @@ impl ChildDesktop for RetainedDesktop {
         self.last_generation = generation;
         let (commands, requests) = mpsc::sync_channel(2);
         let (ready, opened) = mpsc::sync_channel(1);
-        let (done, finished) = mpsc::sync_channel(1);
+        // One failed try that nobody waited for, and the end of the thread.
+        let (done, finished) = mpsc::sync_channel(2);
         let factory = Arc::clone(&self.factory);
         let deadline = Instant::now()
             .checked_add(self.open_timeout)
@@ -160,9 +183,9 @@ impl ChildDesktop for RetainedDesktop {
         thread::Builder::new()
             .name("workstation-desktop".into())
             .spawn(move || {
-                let result = drive(factory(), requests, ready, deadline);
+                let result = drive(factory(), requests, ready, &done, deadline);
                 // drive has already dropped the control and COM apartment.
-                let _ = done.send(result);
+                let _ = done.send(Ended::Over(result));
             })
             .map_err(|_| ProviderError::Unavailable)?;
         let running = self.running.insert(Running {
@@ -192,7 +215,8 @@ impl ChildDesktop for RetainedDesktop {
             };
             running.fenced = true;
             if error == ProviderError::Unavailable
-                && let Ok(Err(cause)) = running.finished.recv_timeout(DROP_JOIN_TIMEOUT)
+                && let Ok(Ended::Over(Err(cause))) =
+                    running.finished.recv_timeout(DROP_JOIN_TIMEOUT)
             {
                 running.failed = Some(cause.clone());
                 return cause;
@@ -247,12 +271,16 @@ impl ChildDesktop for RetainedDesktop {
             running.ending = true;
         }
         match running.finished.recv_timeout(self.end_timeout) {
-            Ok(Ok(())) => {
+            Ok(Ended::Over(Ok(()))) => {
                 self.running = None;
                 Ok(())
             }
+            Ok(Ended::Again(error)) => {
+                running.ending = false;
+                Err(error)
+            }
             Err(RecvTimeoutError::Timeout) => Err(ProviderError::failed("desktop cleanup pending")),
-            Ok(Err(error)) => {
+            Ok(Ended::Over(Err(error))) => {
                 running.failed = Some(error.clone());
                 Err(error)
             }
@@ -290,6 +318,10 @@ mod tests {
         fail_open: AtomicBool,
         replacement: AtomicBool,
         fail_pump: AtomicBool,
+        /// How many tries to sign out fail before Windows is asked.
+        slow_ends: AtomicU32,
+        /// The next one fails for good.
+        drift: AtomicBool,
         stall: Mutex<Option<Receiver<()>>>,
     }
 
@@ -298,6 +330,7 @@ mod tests {
         thread: Rc<thread::ThreadId>,
         seen: Arc<Observations>,
         dropped: mpsc::Sender<()>,
+        again: bool,
     }
 
     impl Local {
@@ -339,7 +372,21 @@ mod tests {
             if let Some(wait) = self.seen.stall.lock().unwrap().take() {
                 wait.recv_timeout(WAIT).unwrap();
             }
+            let slow = &self.seen.slow_ends;
+            self.again = slow.load(SeqCst) > 0;
+            if self.again {
+                slow.fetch_sub(1, SeqCst);
+                // Disconnected by now, so a heartbeat would find something else.
+                self.seen.replacement.store(true, SeqCst);
+                return Err(ProviderError::failed("Windows was slow"));
+            }
+            if self.seen.drift.load(SeqCst) {
+                return Err(ProviderError::failed("another session"));
+            }
             Ok(())
+        }
+        fn may_finish_again(&self) -> bool {
+            self.again
         }
     }
 
@@ -362,6 +409,7 @@ mod tests {
                     thread: Rc::new(thread::current().id()),
                     seen: observer.clone(),
                     dropped: dropped.clone(),
+                    again: false,
                 })
             },
             WAIT,
@@ -501,6 +549,61 @@ mod tests {
         resume.send(()).unwrap();
         owner.end_timeout = WAIT;
         owner.end(1).unwrap();
+        assert_eq!(seen.ends.load(SeqCst), 1);
+    }
+
+    #[test]
+    fn a_sign_out_that_windows_was_too_slow_for_can_be_asked_for_again() {
+        let (mut owner, seen, dropped) = fixture();
+        owner.connect(1).unwrap();
+        seen.slow_ends.store(2, SeqCst);
+        for tries in 1..=2 {
+            assert_eq!(owner.end(1), Err(ProviderError::failed("Windows was slow")));
+            assert_eq!(seen.ends.load(SeqCst), tries);
+            assert!(owner.recheck(1).is_err() && owner.connect(2).is_err());
+            // Longer than a heartbeat: the owner waits for the next try and asks nothing itself.
+            thread::sleep(HEARTBEAT + PUMP_INTERVAL * 4);
+            assert_eq!(seen.ends.load(SeqCst), tries);
+            assert!(dropped.try_recv().is_err());
+        }
+        owner.end(1).unwrap();
+        assert_eq!(seen.ends.load(SeqCst), 3);
+        dropped.try_recv().unwrap();
+    }
+
+    #[test]
+    fn a_session_that_changed_after_a_slow_try_is_never_asked_for_again() {
+        let (mut owner, seen, dropped) = fixture();
+        owner.connect(1).unwrap();
+        seen.slow_ends.store(1, SeqCst);
+        seen.drift.store(true, SeqCst);
+        assert!(owner.end(1).is_err());
+        for _ in 0..3 {
+            assert_eq!(owner.end(1), Err(ProviderError::failed("another session")));
+        }
+        dropped.try_recv().unwrap();
+        assert_eq!(seen.ends.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn a_failed_try_that_nobody_waited_for_is_told_before_the_next_one() {
+        let (mut owner, seen, dropped) = fixture();
+        owner.connect(1).unwrap();
+        seen.slow_ends.store(1, SeqCst);
+        let (resume, wait) = mpsc::channel();
+        *seen.stall.lock().unwrap() = Some(wait);
+        owner.end_timeout = Duration::ZERO;
+        assert_eq!(
+            owner.end(1),
+            Err(ProviderError::failed("desktop cleanup pending"))
+        );
+        resume.send(()).unwrap();
+        owner.end_timeout = WAIT;
+        assert_eq!(owner.end(1), Err(ProviderError::failed("Windows was slow")));
+        assert_eq!(seen.ends.load(SeqCst), 1);
+        // Dropped in the middle of it, it signs nobody out.
+        drop(owner);
+        dropped.try_recv().unwrap();
         assert_eq!(seen.ends.load(SeqCst), 1);
     }
 }

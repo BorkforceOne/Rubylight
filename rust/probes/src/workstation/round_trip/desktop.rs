@@ -156,6 +156,9 @@ impl Channel for LocalPipe {
         }
         Ok(())
     }
+    fn stop(&mut self) {
+        panic!("this owner always answers and leaves");
+    }
 }
 impl Platform {
     fn pipe(&self, role: Role) -> LocalPipe {
@@ -211,7 +214,7 @@ impl Launcher for Platform {
         host::supervisor::Provision::new(id, 12, [22; 32], video).map(Some)
     }
 
-    fn verify_closed(&self, _: &LocalPipe) -> Result<(), ProviderError> {
+    fn verify_closed(&self, _: &LocalPipe, _: bool) -> Result<(), ProviderError> {
         assert!(self.0.signed_out.load(SeqCst));
         Ok(())
     }

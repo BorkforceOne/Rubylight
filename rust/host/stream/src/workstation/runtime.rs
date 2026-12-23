@@ -946,6 +946,7 @@ struct Book {
     receipts: VecDeque<Receipt>,
     preferences: console::Preferences,
     idle_timer: console::IdleTimer,
+    sign_out: console::SignOut,
     /// Devices that the PC's last lock disconnected from this generation of Work and that
     /// have not come back since.
     locked_out: (u64, BTreeSet<String>),
@@ -1821,9 +1822,11 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             }
         }
         let phase_before = live.phase();
+        book.sign_out_again(&mut live);
         book.idle(&mut live);
         if live.phase() != phase_before {
-            self.bump_auth_epoch();
+            // Whoever shows Work's state hears of it, as after an End by hand.
+            book.update(h);
         }
         book.prune(h, &mut live);
     }

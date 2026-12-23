@@ -10,6 +10,7 @@ use butterpollo_session::workstation::setup::WorkstationProvisioning;
 pub(super) use startup::for_game;
 #[cfg(test)]
 pub(crate) use startup::set_cleanup_pending_for_test;
+pub(super) use startup::settle_pause;
 pub use startup::{
     STALE_SETUP, StartupBlocker, blocker, checking, cleanup_pending, configure,
     host_reserved_ports, provisioning, provisioning_revision, readiness, setup_state, start,

@@ -363,6 +363,8 @@ pub trait Channel {
     /// no program that it started for the user. An unacknowledged desktop
     /// sign-out is never inferred.
     fn reap(&mut self) -> Result<()>;
+    /// End a desktop owner that nothing can be asked of any more. Signs nobody out.
+    fn stop(&mut self);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -410,7 +412,9 @@ pub trait Launcher {
         pair: ChildSessions,
         stamp: WorkerStamp,
     ) -> Result<AccountKey>;
-    fn verify_closed(&self, owner: &Self::Handle) -> Result<()>;
+    /// Windows' own answer that nothing of the session is left. Only looks, for a while if
+    /// `patient`, as Windows needs a moment after a sign-out.
+    fn verify_closed(&self, owner: &Self::Handle, patient: bool) -> Result<()>;
 
     /// Local pins only. An empty registry grants no launch authority.
     fn application_ids(&self) -> Vec<u64> {
@@ -498,7 +502,8 @@ impl<H: Channel> Link<H> {
 pub struct SupervisedDesktop<L: Launcher> {
     launcher: L,
     prompt: bool,
-    cleanup_uncertain: bool,
+    /// An End of this generation failed before.
+    end_failed: bool,
     generation: u64,
     owner: Option<Link<L::Handle>>,
     worker: Option<Link<L::Handle>>,
@@ -513,7 +518,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
         Self {
             launcher,
             prompt,
-            cleanup_uncertain: false,
+            end_failed: false,
             generation: 0,
             owner: None,
             worker: None,
@@ -691,13 +696,9 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
     }
 
     fn connect(&mut self, generation: u64) -> Result<ChildSessions> {
-        require(
-            !self.cleanup_uncertain
-                && generation > self.generation
-                && self.owner.is_none()
-                && self.worker.is_none(),
-        )?;
+        require(generation > self.generation && self.owner.is_none() && self.worker.is_none())?;
         self.generation = generation;
+        self.end_failed = false;
         let (handle, parent) = self.launcher.owner()?;
         require(!matches!(parent, 0 | u32::MAX))?;
         let owner = self.owner.insert(Link::new(handle, generation));
@@ -795,7 +796,7 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
     }
 
     fn end(&mut self, generation: u64) -> Result<()> {
-        require(!self.cleanup_uncertain && generation != 0 && generation == self.generation)?;
+        require(generation != 0 && generation == self.generation)?;
         self.evidence = None;
         // The authority and encoder settings are for one worker lifetime.
         // Leave no pins for a later sign-in, even on failed initialization.
@@ -807,22 +808,19 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
             self.worker = None;
         }
         if let Some(owner) = &mut self.owner {
-            if let Err(error) = owner.finish(Role::Owner) {
-                if owner.lost {
-                    // The trusted channel cannot be recovered. Release the
-                    // helper job, never replay End, and surface uncertainty
-                    // until local recovery rather than adopting a new child.
-                    self.cleanup_uncertain = true;
-                    self.owner = None;
-                    return Err(error);
-                }
-                // Windows can close the session later than the helper waits for it, and the
-                // helper then repeats its refusal for good. Only look, never sign out again.
-                if owner.acknowledged || self.launcher.verify_closed(&owner.handle).is_err() {
-                    return Err(error);
-                }
-            } else {
-                self.launcher.verify_closed(&owner.handle)?;
+            let ended = owner.finish(Role::Owner);
+            if ended.is_err() && (owner.lost || owner.acknowledged) {
+                // End is never replayed: the channel can't be recovered, or the sign-out is
+                // confirmed and only the helper itself does not leave.
+                owner.handle.stop();
+            }
+            // The helper may refuse for good a session that Windows closes a little later, and
+            // its answer may be lost. Then Windows' own answer decides, now or at a later try.
+            // Until then the generation stays, so that nothing opens beside its session.
+            let patient = ended.is_ok() || !self.end_failed;
+            if let Err(open) = self.launcher.verify_closed(&owner.handle, patient) {
+                self.end_failed = true;
+                return Err(ended.err().unwrap_or(open));
             }
             self.owner = None;
         }

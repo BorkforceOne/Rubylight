@@ -294,8 +294,8 @@ struct State {
     left_out: RefCell<Vec<u64>>,
     events: RefCell<Vec<&'static str>>,
     fail: Cell<&'static str>,
-    /// The helper repeats a refused End for good, as the real one does.
-    end_refused: Cell<bool>,
+    /// Windows still shows the session.
+    open: Cell<bool>,
     open_error: Cell<Option<ProviderError>>,
     verifies: Cell<usize>,
     account: Cell<Option<&'static str>>,
@@ -362,15 +362,7 @@ impl Channel for Handle {
                 Command::End {} => ("end", Status::Ended {}),
                 _ => panic!("unexpected operation"),
             };
-            state
-                .event(step)
-                .inspect_err(|_| state.end_refused.set(step == "end"))?;
-            if step == "end" {
-                if state.fail.get() == "late_end" {
-                    state.end_refused.set(true);
-                }
-                require(!state.end_refused.get())?;
-            }
+            state.event(step)?;
             if step == "open"
                 && let Some(error) = state.open_error.take()
             {
@@ -397,6 +389,10 @@ impl Channel for Handle {
         } else {
             "reap_worker"
         })
+    }
+    fn stop(&mut self) {
+        assert!(self.0 == Role::Owner);
+        self.2.events.borrow_mut().push("stop_owner");
     }
 }
 const STAMP: WorkerStamp = WorkerStamp {
@@ -467,9 +463,9 @@ impl Launcher for Fake {
     fn forget_application(&mut self, id: u64) {
         self.0.apps.borrow_mut().retain(|other| *other != id);
     }
-    fn verify_closed(&self, _: &Handle) -> Result<()> {
-        require(self.0.fail.get() != "late_end")?;
-        self.0.event("closed")
+    fn verify_closed(&self, _: &Handle, patient: bool) -> Result<()> {
+        self.0.event(if patient { "closed" } else { "look" })?;
+        require(!self.0.open.get())
     }
 }
 fn fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
@@ -676,46 +672,74 @@ fn only_explicit_cleanup_sends_end_and_lost_acknowledgement_is_never_replayed() 
     d.connect(4).unwrap();
     drop(d);
     assert!(!s.events.borrow().contains(&"end"));
-    for fail in [
-        "reap_worker",
-        "reap_owner",
-        "closed",
-        "lost_end",
-        "wrong_end",
+    // Whatever fails, the next tries go on while Windows still shows the session, and end with it.
+    for (fail, stopped) in [
+        ("reap_worker", false),
+        ("reap_owner", true),
+        ("closed", false),
+        ("lost_end", true),
+        ("wrong_end", true),
     ] {
         let (mut d, s) = fixture();
         d.connect(4).unwrap();
         s.fail.set(fail);
+        s.open.set(true);
         assert!(d.end(4).is_err());
         assert_eq!(s.events.borrow().contains(&"end"), fail != "reap_worker");
         s.fail.set("");
-        assert!(d.recheck(4).is_err());
-        let uncertain = matches!(fail, "wrong_end" | "lost_end");
-        assert_eq!(d.end(4).is_err(), uncertain);
-        if uncertain {
-            assert!(d.owner.is_none() && d.worker.is_none());
-            assert!(d.connect(5).is_err());
+        for _ in 0..2 {
+            assert!(d.recheck(4).is_err());
+            assert!(d.end(4).is_err(), "{fail}: Windows still shows the session");
+            assert!(d.owner.is_some() && d.connect(5).is_err());
         }
-        assert_eq!(s.events.borrow().iter().filter(|e| **e == "end").count(), 1);
+        s.open.set(false);
+        d.end(4).unwrap();
+        assert!(d.owner.is_none() && d.worker.is_none());
+        let events = s.events.borrow();
+        assert_eq!(events.iter().filter(|e| **e == "end").count(), 1, "{fail}");
+        assert_eq!(events.contains(&"stop_owner"), stopped, "{fail}");
     }
 }
 
 #[test]
 fn a_sign_out_that_windows_finishes_late_still_ends_work() {
-    // Closed by the time the host looks itself, or only at a later try.
-    for (fail, first_try) in [("end", true), ("late_end", false)] {
+    for fail in ["end", "lost_end", "reap_owner"] {
+        // Closed by the time the host looks itself.
         let (mut d, s) = fixture();
         d.connect(4).unwrap();
         s.fail.set(fail);
-        assert_eq!(d.end(4).is_ok(), first_try, "{fail}");
-        if !first_try {
-            assert!(d.end(4).is_err(), "still open");
-            s.fail.set("");
-            d.end(4).unwrap();
-        }
+        d.end(4).unwrap();
+        assert_eq!(s.events.borrow().last(), Some(&"closed"), "{fail}");
         assert!(d.owner.is_none() && d.recheck(4).is_err());
-        assert_eq!(s.events.borrow().last(), Some(&"closed"));
+        // Closed only at a later try. Only the first one waits for it.
+        let (mut d, s) = fixture();
+        d.connect(4).unwrap();
+        s.fail.set(fail);
+        s.open.set(true);
+        assert!(d.end(4).is_err());
+        assert_eq!(s.events.borrow().last(), Some(&"closed"), "{fail}");
+        assert!(d.end(4).is_err());
+        assert_eq!(s.events.borrow().last(), Some(&"look"), "{fail}");
+        s.open.set(false);
+        d.end(4).unwrap();
+        assert!(d.owner.is_none());
     }
+}
+
+#[test]
+fn a_helper_that_could_not_sign_out_yet_is_asked_again() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    s.fail.set("end");
+    s.open.set(true);
+    assert!(d.end(4).is_err());
+    s.fail.set("");
+    s.open.set(false);
+    d.end(4).unwrap();
+    let events = s.events.borrow();
+    assert_eq!(events.iter().filter(|e| **e == "end").count(), 2);
+    assert!(events.ends_with(&["end", "reap_owner", "closed"]));
+    assert!(!events.contains(&"stop_owner"));
 }
 
 #[test]
