@@ -149,9 +149,10 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
   - 1.5 window units in stream pixels.
 
   This covers the rounding in the chain: client reference size → host stream size → desktop pixels → `SendInput` 0..65535 over the virtual desktop → capture → picture → u16, plus window-unit rounding of a warp on macOS points or a small window. A tolerance that is slightly too large costs nothing, because the local cursor is already within it. One that is too small makes echoes look like moves and pulls the cursor back, so the tolerance errs large.
-- **The client's own warps** are not echoed back. The motion event a warp produces (`WIN_WarpMouse` emits one) is dropped by target, so it is neither sent nor recorded.
+- **The client's own warps** are not echoed back. The motion events a warp produces (`WIN_WarpMouse` emits one; Wayland gives SDL's own at once and the compositor's later, with an old time) are dropped by target, for every warp still on its way and not only the last, so none is sent or recorded.
 - **Host warps.** A game placing its cursor, Windows' "snap to default button", someone at the PC, or another streaming client are all host moves, so the local cursor follows them.
-- **Gamepad mouse emulation.** Nightjar's controller mouse sends relative packets. The host cursor moves without matching client positions, so the reports are host moves and the local cursor follows the gamepad, as wanted.
+- **Gamepad mouse emulation, computers.** While the pointer is drawn here, the stick moves it here at once and sends absolute positions, like the mouse (`stick_pointer.rs`). The host's reports are then echoes. A host move under a held stick is followed once, when the reports no longer match what was sent. While a game hides, locks or re-centres the cursor, the stick sends relative packets.
+- **Gamepad mouse emulation, Android, or a PC that reports no state.** The controller mouse sends relative packets. The host cursor moves without matching client positions, so the reports are host moves and the local cursor follows the gamepad.
   - This motion is not local mouse motion, so it never triggers the switch to relative.
   - If the mouse and the gamepad move at once, absolute input wins, as today.
 - **Known gap.** When the PC letterboxes, that is when the PC's display aspect differs from the stream's (rare with Rubylight's virtual display), a position sent in the PC-side bars echoes clamped to the picture edge and is followed as a host move. The local cursor then sits where the PC's cursor really is.
@@ -243,7 +244,7 @@ In automatic mode the sprite hides on the state at once, with no `HIDE_DELAY`. W
   3. The one motion Windows reports for that warp is dropped by target.
 
   The host's cursor is already at the target, so nothing is sent.
-- **Following host moves.** `SDL_WarpMouseInWindow` in absolute mode, with its motion dropped by target. Only when focused, with the mouse over the video, and with no switch pending.
+- **Following host moves.** `SDL_WarpMouseInWindow` in absolute mode, with its motions dropped by target. Only when focused, with the mouse over the video, and with no switch pending.
 - **Confinement.** `SDL_SetWindowMouseRect` with the mapped clip when `clip_confines_cursor()`, otherwise `NULL`. Relative mode ignores it anyway (`SDL_HINT_MOUSE_RELATIVE_MODE_CENTER`).
 - **Held buttons.** The existing `mouse_down` tracking feeds `set_buttons_held` after each button event is sent, so a release reaches the PC before any switch.
 - **Hotkeys, toast, overlay line.**
