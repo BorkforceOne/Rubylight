@@ -13,7 +13,7 @@ Render each affected surface. Inspect every screenshot directly. Withhold approv
 - Render Couch Menu focus, cards and sliders at 720p and 1080p. Capture Windows installer welcome, progress, gamepad, pairing and tray in both themes.
 - In `client/design/prototype/`, run `node tokens-css.mjs`, `node check-tokens.mjs`, `node shoot.mjs` and `python check-contrast.py`. Cover Home, Control Center, settings and pairing across Night/Day/OLED/high contrast, reduced motion, German, remote/gamepad and lens/live/baked tiers.
 - Desktop uses `client/protocol/desktop-ui/src/shot.rs` and UI tests at 1280×800, 720p and 4K. Include German and Japanese. Android uses `client/scripts/demo/capture-stills.ps1` and `client/scripts/emulator-smoke.py`. Check 393/412 dp, 1×/1.3×/2× fonts, both landscapes, cutouts, handheld, 1080p TV, virtual controls and overlay transitions.
-- Websites at 360/768/1440 px, both themes. Run `python3 site/build.py` or `node client/site/preview.mjs` and `node client/site/check-links.mjs` (all pages including German, non-video assets <6 MB). For READMEs use `client/scripts/demo/readme-preview.ps1` at 393/1440 px.
+- Websites at 360/768/1440 px, both themes. In `www/`, run `npm run build`, `npm run verify` and `npm run preview` (all pages including German). For READMEs use `client/scripts/demo/readme-preview.ps1` at 393/1440 px.
 
 ## Reject
 

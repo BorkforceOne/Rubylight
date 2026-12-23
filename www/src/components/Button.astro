@@ -1,0 +1,78 @@
+---
+/** A link that looks like a button. One primary (ruby) button per view. `out` marks another site. */
+import Icon from '@/components/Icon.astro'
+import { shared } from '@/i18n/shared.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import type { ComponentProps, HTMLAttributes } from 'astro/types'
+
+interface Props extends Omit<HTMLAttributes<'a'>, 'href'> {
+  href: string
+  kind?: 'primary' | 'plain' | 'quiet'
+  size?: 'normal' | 'large'
+  icon?: ComponentProps<typeof Icon>['name']
+  lang: Lang
+}
+
+const { href, kind = 'plain', size = 'normal', icon, lang, class: className, ...rest } = Astro.props
+const out = /^https?:/.test(href)
+---
+
+<a href={href} class:list={['button', kind, size, className]} rel={out ? 'noopener' : undefined} {...rest}>
+  {icon && <Icon name={icon} />}<span><slot /></span>{out && icon !== 'down' && <Icon name="out" size={16} />}{out && <span class="hush"> ({shared[lang].leaves})</span>}
+</a>
+
+<style is:global>
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: var(--control-height);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--control);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+    line-height: 1.25;
+    text-align: center;
+    text-decoration: none;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      scale var(--duration-fast) var(--ease-standard);
+  }
+
+  .button:active {
+    scale: 0.985;
+  }
+
+  .button.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .button.quiet {
+    background: transparent;
+    padding-inline: var(--space-2);
+  }
+
+  .button.large {
+    min-height: 56px;
+    padding: var(--space-3) var(--space-5);
+    border-radius: 14px;
+    font-size: var(--text-md);
+  }
+
+  @media (hover: hover) {
+    .button:hover {
+      background: var(--control-hover);
+    }
+
+    .button.primary:hover {
+      background: var(--accent-strong);
+    }
+
+    .button.quiet:hover {
+      background: var(--control);
+    }
+  }
+</style>

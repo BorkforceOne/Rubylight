@@ -1,0 +1,9 @@
+# Asks for a name and a password before anybody sees the site: for looking at it on the real server before it opens.
+# .env.example says how to switch it on and off.
+services:
+  site:
+    labels:
+      traefik.http.routers.rubylight-www.middlewares: rubylight-www-name,rubylight-www-share,rubylight-www-lock,rubylight-www-hsts
+      traefik.http.middlewares.rubylight-www-lock.basicauth.users: ${SITE_LOCK:?is missing in .env}
+      traefik.http.middlewares.rubylight-www-lock.basicauth.realm: rubylight.de
+      traefik.http.middlewares.rubylight-www-lock.basicauth.removeheader: 'true'

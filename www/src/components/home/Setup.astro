@@ -1,0 +1,30 @@
+---
+/** One's own card and screen in one sentence, with the answer. */
+import More from '@/components/More.astro'
+import Choice from '@/components/works/Choice.astro'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { setup } from './later.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<section class="setup section" id="setup" aria-labelledby="setup-title">
+  <div class="wrap">
+    <h2 class="headline" id="setup-title">{setup.title[lang]}</h2>
+    <Choice lang={lang}><p><More href={to('works', lang)} text={setup.more[lang]} lang={lang} /></p></Choice>
+    <noscript><p><More href={to('works', lang)} text={setup.more[lang]} lang={lang} /></p></noscript>
+  </div>
+</section>
+
+<style>
+  .setup {
+    background: var(--bg);
+  }
+
+  .headline {
+    margin-block-end: var(--space-6);
+  }
+</style>

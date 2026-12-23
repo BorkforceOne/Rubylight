@@ -1,0 +1,152 @@
+---
+/** Continue here: the living room and the bedroom of the paper house. One press, and the game moves from one screen to
+ *  the other. Without JavaScript it has already moved. The rooms are pictures of the site's 3D house. */
+import type { ImageMetadata } from 'astro'
+import { Image } from 'astro:assets'
+import type { Lang } from '@/i18n/routes.ts'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].move
+
+const pictures = import.meta.glob<ImageMetadata>('../works/rooms/{tv,handheld}-*.avif', { eager: true, import: 'default' })
+const times = ['night', 'day'] as const
+const room = (name: string, time: (typeof times)[number], off = '') => pictures[`../works/rooms/${name}-${time}${off}.avif`]
+const rooms = [
+  { name: 'tv', alt: t.sofa, on: false },
+  { name: 'handheld', alt: t.bed, on: true },
+] as const
+// Both are cut from pictures a little wider than what shows of them.
+const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
+---
+
+<section class="move" aria-labelledby="move-title">
+  <div class="wrap">
+    <div class="text">
+      <h2 class="headline" id="move-title">{t.title.map((line) => <span>{line} </span>)}</h2>
+      <p class="lead">{t.lead}</p>
+    </div>
+    <div class="rooms" data-move>
+      {
+        rooms.map(({ name, alt, on }) => (
+          <figure class:list={['room', name, { on }]} data-room={name}>
+            {times.map((time) => {
+              const lit = room(name, time)
+              const dark = room(name, time, '-off')
+              return (
+                lit &&
+                dark && (
+                  <div class={`time by-${time}`}>
+                    <Image src={dark} alt={alt} widths={[640, 960, 1280]} sizes={sizes} loading="lazy" />
+                    <Image class="lit" src={lit} alt="" widths={[640, 960, 1280]} sizes={sizes} loading="lazy" />
+                  </div>
+                )
+              )
+            })}
+            <button type="button" class="button" data-take={name} hidden>{name === 'tv' ? t.back : t.here}</button>
+          </figure>
+        ))
+      }
+    </div>
+    <p class="fine">{t.tag}</p>
+  </div>
+</section>
+
+<script>
+  import './move.ts'
+</script>
+
+<style>
+  .move {
+    padding-block-end: var(--section);
+  }
+
+  .text {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+  }
+
+  h2 span {
+    display: block;
+  }
+
+  .rooms {
+    display: grid;
+    gap: var(--space-4);
+    margin-block: var(--stack) var(--space-5);
+  }
+
+  .room {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-xl);
+    background: var(--media-panel);
+  }
+
+  .time {
+    block-size: 100%;
+  }
+
+  .time :global(img) {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+
+  .time :global(.lit) {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 0.7s var(--ease-standard);
+  }
+
+  .on .time :global(.lit) {
+    opacity: 1;
+  }
+
+  .room .button {
+    position: absolute;
+    inset-block-end: clamp(16px, 2.4vw, 32px);
+    inset-inline-start: 50%;
+    translate: -50% 0;
+    background: var(--media-ink);
+    color: var(--media-bg);
+    white-space: nowrap;
+    box-shadow: var(--media-shadow);
+  }
+
+  /* Close to the hands: the bed on the left says nothing, and the game gets larger. */
+  .handheld {
+    aspect-ratio: 0.94;
+  }
+
+  .handheld .time :global(img) {
+    object-position: 100% 50%;
+  }
+
+  .fine {
+    max-inline-size: 90ch;
+  }
+
+  @media (min-width: 560px) {
+    .rooms {
+      grid-template: minmax(0, 1fr) / 3fr 2fr;
+      aspect-ratio: 2.36;
+    }
+
+    .handheld {
+      aspect-ratio: auto;
+    }
+  }
+
+  @media (min-width: 800px) {
+    .text {
+      grid-template-columns: 1fr minmax(0, 46ch);
+      align-items: end;
+    }
+  }
+</style>

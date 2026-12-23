@@ -1,0 +1,73 @@
+---
+/** What players wrote in public, word for word and in the language they wrote it in. */
+import More from '@/components/More.astro'
+import { links } from '@/data/links.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { voices } from './later.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<section class="voices section" id="voices" aria-labelledby="voices-title">
+  <div class="wrap">
+    <h2 class="headline" id="voices-title">{voices.title[lang]}</h2>
+    <ul role="list">
+      {
+        voices.list.map(({ words, who }) => (
+          <li>
+            <figure>
+              <blockquote lang={lang === 'en' ? undefined : 'en'}>“{words}”</blockquote>
+              <figcaption>{who}</figcaption>
+            </figure>
+          </li>
+        ))
+      }
+    </ul>
+    <p><More href={`${links.host}#what-players-are-saying`} text={voices.more[lang]} lang={lang} /></p>
+  </div>
+</section>
+
+<style>
+  .voices {
+    background: var(--bg);
+    padding-block-start: 0;
+  }
+
+  ul {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-6) clamp(24px, 4vw, 56px);
+    margin-block: var(--stack) var(--space-5);
+  }
+
+  blockquote {
+    color: var(--ink);
+    font-size: var(--subhead);
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    text-wrap: pretty;
+  }
+
+  /* the first mark hangs in the margin */
+  blockquote {
+    text-indent: -0.42em;
+  }
+
+  figcaption {
+    margin-block-start: var(--space-3);
+    font-size: var(--text-sm);
+  }
+
+  @media (max-width: 899px) {
+    ul {
+      grid-template-columns: minmax(0, 36rem);
+    }
+
+    blockquote {
+      font-size: var(--text-lg);
+    }
+  }
+</style>

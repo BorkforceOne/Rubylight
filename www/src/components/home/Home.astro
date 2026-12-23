@@ -1,0 +1,59 @@
+---
+/** The home page: the house at night, a flat black part about how it works, everything else it can do, and the morning. */
+import Data from '@/components/Data.astro'
+import Wall from '@/components/features/Wall.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import Torn from '@/components/Torn.astro'
+import Page from '@/layouts/Page.astro'
+import Apps from './Apps.astro'
+import Journey from './Journey.astro'
+import Maker from './Maker.astro'
+import Morning from './Morning.astro'
+import Questions from './Questions.astro'
+import Setup from './Setup.astro'
+import Switching from './Switching.astro'
+import Voices from './Voices.astro'
+import { wall } from './later.ts'
+import { meta } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<Page lang={lang} route="home" start="night" morning title={meta.title[lang]} description={meta.description[lang]}>
+  <Data slot="head" lang={lang} about={['site', 'rubylight', 'nightjar']} />
+  <Journey lang={lang} />
+  <Apps lang={lang} />
+  <Wall lang={lang} id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} />
+  <Voices lang={lang} />
+  <Switching lang={lang} />
+  <Setup lang={lang} />
+  <Maker lang={lang} />
+  <Questions lang={lang} />
+  <div class="edge"><Torn seed={12} /></div>
+  <Morning lang={lang} />
+  <div class="edge under in-the-light"><Torn seed={9} /></div>
+</Page>
+
+<script>
+  import '@/scripts/home.ts'
+</script>
+
+<style>
+  /* the page's own paper, torn above and below the morning */
+  .edge {
+    --paper: var(--bg);
+    --tear: clamp(28px, 4.500vw, 76px);
+    position: relative;
+    z-index: 2;
+    clip-path: inset(0 0 -100px); /* the sheet has no shadow at its other end */
+  }
+
+  .under {
+    --day: 1; /* it is morning there */
+    inset-block-start: 1px; /* over the line that the footer begins with */
+    scale: 1 -1;
+  }
+</style>

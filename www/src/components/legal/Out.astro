@@ -1,0 +1,30 @@
+---
+/** A link in running text that leads to another site, with an arrow to say so. The arrow is drawn into the padding of an
+ *  invisible letter that joins its neighbours (a word joiner). So no line ever ends between the link and its arrow, or
+ *  between the arrow and a comma. Pictures in a text can't promise that. */
+import type { Lang } from '@/i18n/routes.ts'
+import { shared } from '@/i18n/shared.ts'
+
+interface Props {
+  href: string
+  lang: Lang
+}
+const { href, lang } = Astro.props
+---
+
+<a class="outward" href={href} rel="noopener"><slot /><span class="arrow" role="img" aria-label={` (${shared[lang].leaves})`}>&#8288;</span></a>
+
+<style is:global>
+  .outward > .arrow {
+    padding-inline-start: 0.68em;
+    background: var(--muted);
+    mask: url('./out.svg') -0.1em 0.175em / 0.875em no-repeat;
+  }
+
+  @media (forced-colors: active) {
+    .outward > .arrow {
+      forced-color-adjust: none;
+      background: LinkText;
+    }
+  }
+</style>

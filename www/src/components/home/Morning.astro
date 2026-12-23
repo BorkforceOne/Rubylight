@@ -1,0 +1,105 @@
+---
+/** The end of the page: it gets light, and the house was white paper all along. The two downloads stand beside it.
+ *  The live picture is the journey's own canvas, moved here while nobody can see it (scripts/home/dawn.ts). */
+import { megabytes, pick, releases, version } from '@/data/releases.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import Actions from './Actions.astro'
+import still from '@/assets/stills/morning-day.avif'
+import { morning } from './later.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const setup = pick(releases, 'setup')
+---
+
+<section class="end in-the-light" id="start" data-morning aria-labelledby="start-title">
+  <div class="picture" role="img" aria-label={morning.label[lang]} data-host="morning"><img class="still morning" src={still.src} width={still.width} height={still.height} alt="" loading="lazy" decoding="async" /></div>
+  <div class="wrap">
+    <div class="words">
+      <h2 class="headline" id="start-title">{morning.title[lang]}</h2>
+      <p class="lead">{morning.lead[lang]}</p>
+      <Actions lang={lang} />
+      {setup && <p class="small version" data-file="setup">Rubylight <span data-part="version">{version(setup.release)}</span> · <span data-part="size">{megabytes(setup.file.size)} MB</span> · {morning.signed[lang]}</p>}
+    </div>
+  </div>
+</section>
+
+<script>
+  import { refresh } from '@/lib/releases.ts'
+  refresh()
+</script>
+
+<style>
+  .end {
+    display: grid;
+    min-block-size: 145svh;
+    background: var(--sky-low);
+  }
+
+  .picture {
+    grid-area: 1 / 1;
+    position: sticky;
+    inset-block-start: 0;
+    container-type: size;
+    block-size: 100svh;
+    overflow: clip;
+  }
+
+  /* only while there is no live picture; its place is in stills.css */
+  :global(:root:not(.live)) .still {
+    display: block;
+  }
+
+  .wrap {
+    grid-area: 1 / 1;
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: grid;
+    align-items: center;
+    block-size: 100svh;
+    padding-block-start: var(--head);
+    pointer-events: none;
+  }
+
+  /* the words come with the light (scripts/home/dawn.ts); without the script it is day */
+  .words {
+    --control: rgb(255 255 255 / 72%);
+    --control-hover: rgb(255 255 255 / 92%);
+    pointer-events: auto;
+    inline-size: clamp(22rem, 46%, 34rem);
+    opacity: calc((var(--light, 1) - 0.55) / 0.4);
+  }
+
+  .words > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .lead {
+    max-inline-size: 28rem;
+  }
+
+  @media (max-width: 899px), (max-height: 540px), (pointer: coarse) {
+    .version {
+      display: none;
+    }
+  }
+
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .wrap {
+      align-items: start;
+      padding-block-start: calc(var(--space-6) + var(--space-3)); /* clear of the torn edge */
+    }
+
+    .words {
+      inline-size: 100%;
+      max-inline-size: 34rem;
+    }
+
+    .words > * + * {
+      margin-block-start: var(--space-3);
+    }
+  }
+</style>

@@ -1,0 +1,199 @@
+---
+/** It knows the device: a paper window in the shape of the visitor's own screen, with what the browser says about it.
+ *  Without JavaScript three common screens stand there instead. measure.ts fills it in. */
+import Ridge from '@/components/Ridge.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { startKbps } from './screen.ts'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].screen
+const mbps = (kbps: number) => Math.round(kbps / 1000)
+const examples = [
+  [1920, 1080, 60],
+  [2560, 1440, 120],
+  [3840, 2160, 120],
+] as const
+---
+
+<section class="screen" aria-labelledby="screen-title">
+  <div class="wrap">
+    <div class="text">
+      <h2 class="headline" id="screen-title">{t.title}</h2>
+      <p class="lead">{t.lead}</p>
+      <p>{t.more}</p>
+    </div>
+    <div class="window" data-screen data-start={t.start}>
+      <div class="view" data-view>
+        <Ridge seed={8} />
+        <dl class="mine">
+          <div class="wide"><dt>{t.yours}</dt><dd><b data-size></b> {t.size}</dd></div>
+          <div><dd><b data-hertz></b> {t.rate}</dd></div>
+          <div><dd><b data-range data-high={t.high} data-standard={t.standard}></b> {t.range}</dd></div>
+        </dl>
+        <div class="examples">
+          <p>{t.examples}</p>
+          {examples.map(([w, h, rate]) => <p><b>{w} × {h}</b> {rate} Hz, {mbps(startKbps(w, h, rate))} {lang === 'de' ? 'Mbit/s' : 'Mbps'}</p>)}
+        </div>
+      </div>
+      <p class="under"><b data-bitrate></b> {t.kept}</p>
+    </div>
+  </div>
+</section>
+
+<script>
+  import './measure.ts'
+</script>
+
+<style>
+  .screen .wrap {
+    display: grid;
+    gap: var(--stack);
+    align-items: center;
+  }
+
+  .text > * + * {
+    margin-block-start: var(--space-5);
+  }
+
+  .lead {
+    color: var(--ink);
+  }
+
+  /* As wide and as high as the screen it speaks of */
+  .view {
+    --ratio: 1.6;
+    --ground: color-mix(in oklab, var(--bg) 78%, var(--sky-low));
+    container-type: inline-size;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden; /* for old browsers */
+    overflow: clip; /* and grows when its words need more room */
+    display: grid;
+    inline-size: min(100%, calc(var(--ratio) * 460px));
+    aspect-ratio: var(--ratio);
+    margin-inline: auto;
+    border-radius: 20px;
+    box-shadow: 0 0 0 10px var(--media-panel-raised), 0 0 0 11px var(--media-line-strong), var(--sheet-high);
+    color: var(--ink);
+  }
+
+  .view :global(.moon) {
+    display: none;
+  }
+
+  .view :global(.layer) {
+    min-inline-size: 640px;
+    block-size: 38%;
+  }
+
+  .mine,
+  .examples {
+    grid-area: 1 / 1;
+    display: grid;
+    align-content: space-between;
+    gap: var(--space-3);
+    padding: clamp(18px, 6cqi, 44px);
+    line-height: var(--leading-snug);
+  }
+
+  .mine {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .mine .wide {
+    grid-column: 1 / -1;
+  }
+
+  dt {
+    margin-block-end: var(--space-2);
+  }
+
+  b {
+    display: block;
+    font-weight: var(--weight-bold);
+    line-height: 1.05;
+    letter-spacing: var(--tracking-display);
+    white-space: nowrap;
+  }
+
+  .mine b {
+    font-size: clamp(1.75rem, 8.4cqi, 3.5rem);
+  }
+
+  .mine .wide b {
+    font-size: clamp(1.75rem, 13cqi, 5.75rem);
+  }
+
+  .examples b {
+    font-size: clamp(1.5rem, 8cqi, 3.25rem);
+  }
+
+  /* An ultrawide has no room below, but plenty beside. */
+  .view:global(.long) .mine {
+    grid-template-columns: 2fr 1.3fr 1fr;
+    column-gap: var(--space-5);
+    align-content: center;
+  }
+
+  .view:global(.long) .wide {
+    display: contents;
+  }
+
+  .view:global(.long) dt {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .view:global(.long) .mine b {
+    font-size: clamp(1.25rem, 6.6cqi, 3rem);
+  }
+
+  /* A phone held upright */
+  .view:global(.tall) .mine {
+    grid-template-columns: 1fr;
+    align-content: start;
+    gap: var(--space-5);
+  }
+
+  .under {
+    max-inline-size: 46ch;
+    margin: var(--space-6) auto 0;
+    text-align: center;
+  }
+
+  /* one line where there is room for it */
+  .under b {
+    display: inline-block;
+    line-height: inherit;
+    letter-spacing: normal;
+    font-weight: var(--weight-semibold);
+    text-wrap: balance;
+    white-space: normal;
+  }
+
+  /* Without a script there are only the examples. With one the visitor's own numbers have their room from the start, and
+     the examples lie over it until the refresh rate is counted, so that nothing moves then. */
+  :global(html:not(.js)) :is(.mine, .under),
+  .window:global(.known) .examples {
+    display: none;
+  }
+
+  :global(.js) .window:not(:global(.known)) :is(.mine, .under) {
+    visibility: hidden;
+  }
+
+  :global(.js) .window:not(:global(.busy)) .examples {
+    position: absolute;
+    inset: 0;
+  }
+
+  @media (min-width: 1000px) {
+    .screen .wrap {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    }
+  }
+</style>

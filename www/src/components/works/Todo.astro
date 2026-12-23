@@ -1,0 +1,81 @@
+---
+/** The things to do for an answer, numbered; or, as notes, the things worth knowing. */
+import Command from '@/components/Command.astro'
+import Steps from '@/components/Steps.astro'
+import type { Step } from '@/data/works.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Go from './Go.astro'
+import Words from './Words.astro'
+
+interface Props {
+  steps: Step[]
+  lang: Lang
+  notes?: boolean
+}
+const { steps, lang, notes = false } = Astro.props
+const List = notes ? 'ul' : Steps
+---
+
+<List {...(notes ? { class: 'notes', role: 'list' } : {})}>
+  {
+    steps.map((step) => (
+      <li data-rubylight={step.link?.href.en === to('pc', 'en') ? '' : undefined} data-last={step.last ? '' : undefined}>
+        <p>
+          <Words text={step[lang]} />
+        </p>
+        {step.code && <p class:list={['type', { long: step.code[lang].length > 12 }]}><span>{step.code[lang]}</span></p>}
+        {step.copy && <Command text={step.copy} lang={lang} />}
+        {step.link && (
+          <p class="link">
+            <Go link={step.link} lang={lang} />
+          </p>
+        )}
+      </li>
+    ))
+  }
+</List>
+
+<style>
+  .notes {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  :global(.steps) > li {
+    padding-block-start: 8px;
+  }
+
+  li > :global(* + *) {
+    margin-block-start: var(--space-2);
+  }
+
+  li > :global(* + .command) {
+    margin-block-start: var(--space-3);
+  }
+
+  p {
+    max-inline-size: 60ch;
+  }
+
+  /* typed with a remote, so it is read from across the room */
+  .type {
+    color: var(--ink);
+    font: var(--weight-semibold) var(--text-xl) / 1.3 var(--mono);
+    letter-spacing: 0.02em;
+    overflow-wrap: anywhere;
+  }
+
+  /* an address stays on one line, also on a small phone */
+  .long {
+    container-type: inline-size;
+  }
+
+  .long > span {
+    font-size: clamp(0.8125rem, 6cqi, var(--text-xl));
+  }
+
+  /* the target is taller than the line it stands on */
+  li > .link {
+    margin-block: -6px -10px;
+  }
+</style>

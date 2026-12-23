@@ -1,0 +1,63 @@
+---
+/** The frame of the credits page: its hills, and the axis everything on it is set along. */
+import PageHead from '@/components/PageHead.astro'
+import Roll from '@/components/legal/Roll.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+
+interface Props {
+  lang: Lang
+  title: string
+  description: string
+  headline: string
+  lead: string
+}
+const { lang, title, description, headline, lead } = Astro.props
+const roll = { en: ['Let them roll', 'Stop'], de: ['Abspielen', 'Anhalten'] } as const
+---
+
+<Page lang={lang} route="credits" title={title} description={description}>
+  <PageHead title={headline} lead={lead} seed={3}>
+    <Roll start={roll[lang][0]} stop={roll[lang][1]} />
+  </PageHead>
+  <div class="wrap credits"><slot /></div>
+</Page>
+
+<style is:global>
+  .credits {
+    --axis: minmax(0, 5fr) minmax(0, 7fr);
+    --axis-gap: clamp(24px, 3.4vw, 48px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(80px, 9vw, 136px);
+    padding-block: clamp(72px, 9vw, 136px) var(--section);
+  }
+
+  .thanks {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-4);
+    text-align: center;
+  }
+
+  .thanks > p {
+    max-inline-size: 38rem;
+    text-wrap: balance;
+  }
+
+  .thanks > .everybody {
+    max-inline-size: 66rem;
+    margin-block: var(--space-5);
+  }
+
+  .brands li + li {
+    margin-block-start: var(--space-2);
+  }
+
+  .again {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-5);
+    text-align: center;
+  }
+</style>

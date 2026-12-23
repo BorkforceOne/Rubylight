@@ -1,0 +1,201 @@
+---
+/** The Control Center over the running game, its eight sections, and how it opens on each device. */
+import type { Lang } from '@/i18n/routes.ts'
+import Frame from './Frame.astro'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].center
+---
+
+<section class="center" aria-labelledby="center-title">
+  <div class="stage">
+    <figure>
+      <Frame shot="handheld-center" lang={lang} sizes="(min-width: 1000px) 50vw, 66vw" />
+      <figcaption class="fine">{words[lang].pictures.game}</figcaption>
+    </figure>
+    <div class="text">
+      <h2 class="headline" id="center-title">{t.title.map((line) => <span>{line} </span>)}</h2>
+      <p class="lead">{t.lead}</p>
+      <p>{t.ways}</p>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <ul class="sections" role="list">
+      {t.sections.map(([name, line]) => <li><b>{name}</b> <span>{line}</span></li>)}
+    </ul>
+    <div class="open">
+      <h3 class="subhead">{t.open}</h3>
+      <dl>
+        {
+          t.openings.map(({ on, ways, hold }) => (
+            <div>
+              <dt>{on}</dt>
+              <dd>
+                {ways.map((keys, i) => (
+                  <>
+                    {i > 0 && <span class="or"> {t.or} </span>}
+                    <span class="keys">{keys.map((key, k) => <>{k > 0 && <span class="plus">+</span>}<kbd>{key}</kbd></>)}</span>
+                  </>
+                ))}
+                {hold && <span class="or"> {t.hold}</span>}
+              </dd>
+            </div>
+          ))
+        }
+      </dl>
+      <p class="fine">{t.guide}</p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .center {
+    overflow: clip;
+    padding-block-end: var(--section);
+  }
+
+  .stage {
+    display: grid;
+    gap: var(--space-6);
+    padding-inline: var(--gutter);
+  }
+
+  figcaption {
+    margin-block-start: var(--space-4);
+    color: var(--ink-2);
+  }
+
+  h2 span {
+    display: block;
+  }
+
+  .text > * + * {
+    margin-block-start: var(--space-5);
+  }
+
+  .lead {
+    color: var(--ink);
+  }
+
+  .sections {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-5) clamp(20px, 4vw, 32px);
+    margin-block-start: clamp(56px, 8vw, 112px);
+  }
+
+  .sections li {
+    line-height: var(--leading-snug);
+    text-wrap: balance;
+  }
+
+  .sections b {
+    display: block;
+    margin-block-end: var(--space-1);
+    font-size: var(--subhead);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .open {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+    margin-block-start: clamp(56px, 8vw, 112px);
+  }
+
+  dl > div {
+    display: grid;
+    gap: var(--space-2) var(--space-5);
+    align-items: center;
+    padding-block: var(--space-3);
+  }
+
+  dl > div + div {
+    border-block-start: 1px solid var(--line);
+  }
+
+  dt {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .keys {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+  }
+
+  .plus,
+  .or {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  kbd {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 36px;
+    min-block-size: 34px;
+    padding-inline: var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    box-shadow: var(--sheet);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  .open > .fine {
+    max-inline-size: 60ch;
+  }
+
+  @media (min-width: 620px) {
+    dl > div {
+      grid-template-columns: 11rem 1fr;
+    }
+  }
+
+  @media (min-width: 1000px) {
+    /* The picture runs off the page on the left; the menu in it sits on its right side. */
+    .stage {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 25rem);
+      gap: clamp(40px, 5vw, 80px);
+      align-items: center;
+      padding-inline: 0 max(var(--gutter), calc((100vw - var(--wide)) / 2));
+    }
+
+    figure {
+      margin-inline-start: -7vw;
+    }
+
+    figcaption {
+      padding-inline-start: calc(7vw + max(var(--gutter), (100vw - var(--wide)) / 2));
+    }
+
+    .sections {
+      grid-template-columns: repeat(4, 1fr);
+    }
+
+    .open {
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    }
+
+    .open > .fine {
+      grid-column: 2;
+    }
+  }
+</style>

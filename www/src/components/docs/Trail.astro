@@ -1,0 +1,82 @@
+---
+/** Where a page stands, above its title. */
+import Bird from '@/components/Bird.astro'
+import Gem from '@/components/Gem.astro'
+import type { Product } from '@/docs/places.ts'
+
+interface Props {
+  way: readonly { text: string; href: string; mark?: Product }[]
+}
+---
+
+<nav class="trail" aria-label="Where this page stands">
+  {
+    Astro.props.way.map(({ text, href, mark }, i) => (
+      <>
+        {i > 0 && <i aria-hidden="true">/</i>}
+        <a href={href}>
+          {mark === 'rubylight' && <Gem size={18} />}
+          {mark === 'nightjar' && <Bird size={20} />}
+          <span>{text}</span>
+        </a>
+      </>
+    ))
+  }
+</nav>
+
+<style>
+  .trail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-2);
+    margin-block-end: var(--space-1);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-block-size: var(--control-height);
+    text-decoration: none;
+  }
+
+  i {
+    font-style: normal;
+  }
+
+  /* On phones the app's mark stands for its name, and the sun has its place beside the line. */
+  @media (max-width: 520px) {
+    .trail {
+      max-inline-size: calc(100% - 64px);
+    }
+
+    /* the finger's target is wider than the mark */
+    a:first-child:not(:last-child) {
+      position: relative;
+    }
+
+    a:first-child:not(:last-child)::before {
+      content: '';
+      position: absolute;
+      inset: 0 -12px;
+    }
+
+    a:first-child:not(:last-child) span {
+      position: absolute;
+      inline-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
+  @media (hover: hover) {
+    a:hover {
+      text-decoration: underline;
+    }
+  }
+</style>

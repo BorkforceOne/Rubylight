@@ -1,0 +1,211 @@
+---
+/** The way of one picture, along a thread with a knot for every millisecond. Scrolling lets the time pass; each step
+ *  stands where it happens. The picture itself is on the stage beside it (engine/trip.ts). */
+import Icon from '@/components/Icon.astro'
+import Torn from '@/components/Torn.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { one } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+// a row is as long as its step takes; it grows if its words need more room
+const rows = one.moments.map(({ at }, i) => {
+  const after = one.moments[i + 1]
+  return after ? `.one li[data-at="${at}"]{min-block-size:calc(${(after.at - at).toFixed(1)}*var(--ms))}` : ''
+})
+---
+
+<section class="one in-the-dark" id="one-picture" data-one aria-labelledby="one-title">
+  <div class="wrap">
+    <div class="opening">
+      <h2 class="headline" id="one-title">{one.title[lang]}</h2>
+      <p class="lead">{one.lead[lang]}</p>
+    </div>
+    <div class="line" data-line>
+      <div class="bead" data-bead aria-hidden="true"></div>
+      <ol role="list">
+        {
+          one.moments.map(({ at, title, text, method, lose }) => (
+            <li data-at={at}>
+              {!lose && <p class="time">{one.said(at)[lang]}</p>}
+              <h3 class="subhead">{title[lang]}</h3>
+              <p>{text[lang]}</p>
+              {method && (
+                <details class="fine how">
+                  <summary>{one.measured[lang]}{' '}<span>{one.how[lang]}</span></summary>
+                  <p>{one.method[lang]} <a href="/docs/performance/">{one.more[lang]}</a></p>
+                </details>
+              )}
+              {lose && <button type="button" class="button" data-lose hidden><Icon name="cross" size={18} />{one.lose[lang]}</button>}
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </div>
+  <Torn seed={4} />
+</section>
+
+<style is:inline set:html={rows.join('')}></style>
+<style>
+  .one {
+    /* how far one scrolls for a millisecond, and where in the window the present is */
+    --ms: 140px;
+    --now: 38svh;
+    position: relative;
+    padding-block-end: 30svh;
+  }
+
+  /* the dark is a sheet as well: by day it ends with a tear */
+  .one > :global(.torn) {
+    --paper: var(--bg);
+    --tear: clamp(36px, 4.500vw, 76px);
+    z-index: 1;
+    opacity: var(--day);
+  }
+
+  .wrap {
+    pointer-events: none;
+  }
+
+  .opening,
+  li {
+    pointer-events: auto;
+    inline-size: min(40%, 27rem);
+  }
+
+  .opening {
+    margin-inline-start: 2.75rem;
+    padding-block-end: 24svh;
+  }
+
+  .opening > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .line {
+    position: relative;
+  }
+
+  .line::before,
+  .line::after {
+    content: '';
+    position: absolute;
+    inset-block: -30svh 0;
+    inset-inline-start: 0;
+    inline-size: 8px;
+    background: url('@/assets/thread.svg') repeat-y 0 0 / 8px 24px;
+    mask-image: linear-gradient(transparent, #000 30svh, #000 calc(100% - 26svh), transparent);
+  }
+
+  .line::after {
+    inset-block: -8px 0;
+    inset-inline-start: -4px;
+    inline-size: 16px;
+    background: url('@/assets/knot.svg') repeat-y 0 0 / 16px var(--ms);
+    mask-image: linear-gradient(#000 calc(100% - 26svh), transparent);
+  }
+
+  /* the present */
+  .bead {
+    position: sticky;
+    inset-block-start: calc(var(--now) - 11px);
+    z-index: 1;
+    inline-size: 22px;
+    block-size: 22px;
+    margin-inline-start: -7px;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: 0 0 0 5px var(--bg);
+  }
+
+  ol {
+    position: relative;
+    display: grid;
+    padding-inline-start: 2.75rem;
+    margin-block-start: -22px;
+  }
+
+  li {
+    padding-block-end: var(--space-5);
+  }
+
+  li > :first-child {
+    margin-block-start: -0.55em;
+  }
+
+  li > * + * {
+    margin-block-start: var(--space-2);
+  }
+
+  li .button {
+    margin-block-start: var(--space-4);
+  }
+
+  .how summary {
+    padding-block: 10px;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .how summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .how summary span {
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    white-space: nowrap;
+  }
+
+  .time {
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  li:last-child {
+    min-block-size: calc(100svh - var(--now) - 12svh);
+  }
+
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .one {
+      --ms: 128px;
+      --now: calc(56svh + 44px);
+      background: var(--bg);
+      padding-block-end: 0;
+    }
+
+    /* here the picture's own sheet ends below it */
+    .one > :global(.torn) {
+      display: none;
+    }
+
+    .opening {
+      margin-inline-start: 0;
+      padding-block: var(--space-6) 26svh;
+      inline-size: 100%;
+    }
+
+    li {
+      inline-size: min(100%, 27rem);
+    }
+
+    ol {
+      padding-inline-start: 2.25rem;
+    }
+
+    .line::before {
+      inset-block-start: 0;
+    }
+
+    .line::before,
+    .line::after {
+      mask-image: linear-gradient(#000 calc(100% - 12svh), transparent);
+    }
+  }
+</style>

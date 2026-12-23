@@ -1,0 +1,329 @@
+---
+/** The bar on every page. It lies over the page's first picture, see-through until the page scrolls. */
+import Bird from '@/components/Bird.astro'
+import Button from '@/components/Button.astro'
+import Gem from '@/components/Gem.astro'
+import Icon from '@/components/Icon.astro'
+import ThemeSwitch from '@/components/ThemeSwitch.astro'
+import { links } from '@/data/links.ts'
+import { type Lang, type Route, routes, to } from '@/i18n/routes.ts'
+import { shared } from '@/i18n/shared.ts'
+
+interface Props {
+  lang: Lang
+  route: Route
+  other?: string | undefined
+}
+
+const { lang, route, other } = Astro.props
+const t = shared[lang]
+const otherLang: Lang = lang === 'en' ? 'de' : 'en'
+// a page without a counterpart, like a guide, leads to the start in the other language
+const alone = !other && routes[route].en === routes[route].de
+const translated = other ?? (alone ? to('home', otherLang) : to(route, otherLang))
+const items = [
+  { route: 'features', text: t.nav.features },
+  { route: 'nightjar', text: t.nav.nightjar },
+  { route: 'works', text: t.nav.works },
+  { route: 'docs', text: t.nav.docs },
+] as const
+---
+
+<header class="site-head" data-head>
+  <div class="wrap bar">
+    <a class="brand" href={to('home', lang)} aria-current={route === 'home' ? 'page' : undefined}><Gem size={28} />Rubylight</a>
+    <nav class="links" aria-label={t.nav.main}>
+      {items.map((item) => <a href={to(item.route, lang)} aria-current={route === item.route ? 'page' : undefined}>{item.route === 'nightjar' && <Bird size={20} />}{item.text}</a>)}
+      <a href={links.host} rel="noopener">{t.nav.source}<Icon name="out" size={14} /><span class="hush"> ({t.leaves})</span></a>
+    </nav>
+    <div class="tools">
+      <a class="lang" href={translated} hreflang={otherLang} lang={otherLang} data-same={!alone}>{otherLang.toUpperCase()}<span class="hush">: {alone ? t.language.home : t.language.label}</span></a>
+      <ThemeSwitch lang={lang} />
+      <Button href={to('download', lang)} lang={lang} class="get">{t.nav.get}</Button>
+      <button class="more" type="button" popovertarget="menu" aria-label={t.menu}><Icon name="menu" size={24} /></button>
+    </div>
+  </div>
+  <div class="menu" id="menu" popover>
+    <nav aria-label={t.menu}>
+      {items.map((item) => <a href={to(item.route, lang)} aria-current={route === item.route ? 'page' : undefined}>{item.text}</a>)}
+      <a href={to('play', lang)} aria-current={route === 'play' ? 'page' : undefined}>{t.footer.links.play}</a>
+      <a href={to('releases', lang)}>{t.footer.links.releases}</a>
+      <a href={links.host} rel="noopener">{t.nav.source}<Icon name="out" size={16} /><span class="hush"> ({t.leaves})</span></a>
+      <a href={translated} hreflang={otherLang} lang={otherLang} data-same={!alone}>{t.language.other}</a>
+    </nav>
+  </div>
+</header>
+
+<script>
+  import { wirePanels } from '@/lib/panel.ts'
+
+  const head = document.querySelector<HTMLElement>('[data-head]')
+  if (head) {
+    const mark = document.createElement('div')
+    mark.className = 'head-mark'
+    head.before(mark)
+    new IntersectionObserver(([entry]) => head.classList.toggle('moved', !entry?.isIntersecting)).observe(mark)
+    // on a small window it makes room while one goes down, and is back as soon as one goes up
+    let last = scrollY
+    addEventListener('scroll', () => {
+      const way = scrollY - last
+      if (Math.abs(way) < 6) return
+      head.classList.toggle('away', way > 0 && scrollY > 200)
+      last = scrollY
+    }, { passive: true })
+    // the other language opens at the same place, with the same choice
+    for (const kind of ['click', 'auxclick']) {
+      head.addEventListener(kind, (event) => {
+        const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-same]')
+        if (link) [link.search, link.hash] = [location.search, location.hash]
+      }, true)
+    }
+  }
+  wirePanels()
+
+  // "Skip to content" takes the focus along. The text can't hold it for good: in Chrome a click anywhere in it would then
+  // send the next Tab back to where the text begins.
+  const skip = document.querySelector<HTMLAnchorElement>('.skip')
+  skip?.addEventListener('click', () => {
+    const text = document.querySelector<HTMLElement>(skip.hash)
+    if (!text) return
+    text.tabIndex = -1
+    text.addEventListener('blur', () => text.removeAttribute('tabindex'), { once: true })
+  })
+</script>
+
+<style>
+  .site-head {
+    position: fixed;
+    inset-block-start: 0;
+    inset-inline: 0;
+    z-index: var(--z-dock);
+    color: var(--ink-2);
+    view-transition-name: head;
+    transition:
+      background-color var(--duration-base) var(--ease-standard),
+      translate var(--duration-slow) var(--ease-standard);
+  }
+
+  .site-head::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    block-size: 1px;
+    background: var(--line);
+    opacity: 0;
+    transition: opacity var(--duration-base) var(--ease-standard);
+  }
+
+  /* without scripts it can't tell when it leaves the picture, so it stays there */
+  :global(html:not(.js)) .site-head {
+    position: absolute;
+  }
+
+  .site-head:global(.moved) {
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(18px) saturate(1.3);
+  }
+
+  .site-head:global(.moved)::after {
+    opacity: 1;
+  }
+
+  :global(.head-mark) {
+    position: absolute;
+    inset-block-start: 0;
+    block-size: 24px;
+    inline-size: 1px;
+    pointer-events: none;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    block-size: var(--head);
+  }
+
+  .brand :global(svg) {
+    flex: none;
+  }
+
+  .brand {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    min-block-size: var(--control-height);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+    text-decoration: none;
+  }
+
+  .links {
+    display: flex;
+    gap: var(--space-1);
+    margin-inline-start: var(--space-3);
+  }
+
+  .links a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius);
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    text-decoration: none;
+  }
+
+  .links a[aria-current] {
+    color: var(--ink);
+    background: var(--control);
+  }
+
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline-start: auto;
+  }
+
+  .lang {
+    display: grid;
+    place-items: center;
+    min-inline-size: var(--control-height);
+    min-block-size: var(--control-height);
+    border-radius: var(--radius);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+  }
+
+  .tools :global(.get) {
+    margin-inline-start: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .more {
+    display: none;
+    place-items: center;
+    inline-size: var(--control-height);
+    block-size: var(--control-height);
+    border-radius: var(--radius);
+    color: var(--ink);
+  }
+
+  @media (hover: hover) {
+    .links a:hover,
+    .lang:hover,
+    .more:hover {
+      color: var(--ink);
+      background: var(--control);
+    }
+  }
+
+  .menu {
+    position: fixed;
+    inset: var(--head) var(--space-3) auto;
+    inline-size: auto;
+    max-block-size: calc(100dvh - var(--head) - var(--space-3));
+    margin: 0;
+    padding: var(--space-3);
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--panel-raised);
+    color: var(--ink);
+    box-shadow: var(--shadow-pop), var(--edge);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* an entry's height: otherwise Firefox is content with half an entry when the keyboard reaches it */
+    scroll-padding-block: 52px;
+    opacity: 0;
+    translate: 0 -8px;
+    transition:
+      opacity var(--duration-base) var(--ease-standard),
+      translate var(--duration-base) var(--ease-standard),
+      display var(--duration-base) allow-discrete,
+      overlay var(--duration-base) allow-discrete;
+  }
+
+  .menu:not(:is(.open, :popover-open)) {
+    display: none;
+  }
+
+  .menu:is(.open, :popover-open) {
+    opacity: 1;
+    translate: none;
+  }
+
+  @starting-style {
+    .menu:is(.open, :popover-open) {
+      opacity: 0;
+      translate: 0 -8px;
+    }
+  }
+
+  .menu::backdrop {
+    background: var(--scrim, rgb(5 4 7 / 60%));
+  }
+
+  /* where lib/panel.ts opens it there is no backdrop */
+  .menu.open {
+    outline: none;
+    box-shadow: var(--shadow-pop), var(--edge), 0 0 0 200vmax var(--scrim);
+  }
+
+  .menu a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 52px;
+    padding-inline: var(--space-3);
+    border-radius: var(--radius);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+  }
+
+  .menu a[aria-current] {
+    background: var(--control);
+  }
+
+  @media (max-width: 899px), (max-height: 540px) {
+    .site-head:global(.away):not(:focus-within):not(:has(:is(.open, :popover-open))) {
+      translate: 0 -100%;
+    }
+  }
+
+  @media (max-width: 899px) {
+    .links {
+      display: none;
+    }
+
+    .more {
+      display: grid;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .lang {
+      display: none;
+    }
+
+    .bar {
+      gap: var(--space-2);
+    }
+  }
+
+  /* the smallest phones: the ruby alone; the link keeps its name */
+  @media (max-width: 420px) {
+    .brand {
+      gap: 0;
+      min-inline-size: var(--control-height);
+      font-size: 0;
+    }
+  }
+</style>

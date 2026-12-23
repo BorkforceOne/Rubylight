@@ -1,0 +1,33 @@
+# What Docker leaves out when somebody builds the image by hand, from the repository's root:
+#   docker buildx build -f www/Dockerfile .
+# deploy/build.sh doesn't need it: it sends only what Git knows. The rest of the repository has to be there, because the
+# help pages are made from its documents, and a link in them becomes plain text when the file it leads to is missing.
+
+# Old builds, tools and caches
+.git
+.cache
+.claude
+.idea
+.vscode
+_site
+drafts
+**/.astro
+**/.cxx
+**/.gradle
+**/__pycache__
+**/build
+**/dist
+**/node_modules
+**/out
+**/target
+**/venv
+
+# Keys and addresses
+**/.env
+**/*.env
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/keystore.properties
+**/local.properties

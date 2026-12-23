@@ -1,0 +1,100 @@
+---
+/** Home: the television on the front hill, a phone leaning on it, the last game filling both. */
+import type { Lang } from '@/i18n/routes.ts'
+import Frame from './Frame.astro'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang].home
+---
+
+<section class="home" aria-labelledby="home-title">
+  <div class="wrap">
+    <figure>
+      <Frame shot="tv-home" lang={lang} sizes="(min-width: 1240px) 1120px, 92vw" soon />
+      <div class="phone"><Frame shot="phone-home" lang={lang} sizes="(min-width: 1240px) 190px, (min-width: 700px) 16vw, 42vw" soon /></div>
+      <figcaption class="fine">{words[lang].pictures.home}</figcaption>
+    </figure>
+    <div class="text">
+      <h2 class="headline" id="home-title">{t.title}</h2>
+      <div>
+        <p class="lead">{t.lead}</p>
+        <p>{t.more}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  /* Up onto the hills of the page's head */
+  .home {
+    position: relative;
+    margin-block-start: clamp(-190px, -12.5vw, -96px);
+  }
+
+  figure {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 44%;
+    max-inline-size: 1120px;
+    margin-inline: auto;
+  }
+
+  figure > :global(.tv) {
+    grid-column: 1 / -1;
+  }
+
+  /* On a narrow page the phone comes further forward, and the caption stands beside it. */
+  .phone {
+    margin: -26% 4% 0 0;
+  }
+
+  figcaption {
+    grid-area: 2 / 1;
+    align-self: end;
+    padding-inline-end: var(--space-5);
+    color: var(--ink-2);
+  }
+
+  .text {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+    padding-block: clamp(48px, 7vw, 104px) var(--section);
+  }
+
+  h2 {
+    max-inline-size: 13ch;
+  }
+
+  .lead {
+    color: var(--ink);
+  }
+
+  p + p {
+    margin-block-start: var(--space-4);
+  }
+
+  @media (min-width: 700px) {
+    .phone {
+      position: absolute;
+      inset: auto 4.6% -1% auto;
+      inline-size: 17%;
+      margin: 0;
+    }
+
+    figcaption {
+      grid-column: 1 / -1;
+      margin-block-start: var(--space-4);
+      padding: 0;
+    }
+  }
+
+  @media (min-width: 900px) {
+    .text {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    }
+  }
+</style>

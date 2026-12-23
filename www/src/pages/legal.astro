@@ -1,0 +1,47 @@
+---
+/** The legal notice in English. Name and address come from the build's environment (src/data/imprint.ts). */
+import Letter from '@/components/legal/Letter.astro'
+import Out from '@/components/legal/Out.astro'
+import Points from '@/components/legal/Points.astro'
+import TextPage from '@/components/legal/TextPage.astro'
+import Where from '@/components/legal/Where.astro'
+import { links } from '@/data/links.ts'
+import { to } from '@/i18n/routes.ts'
+
+const lang = 'en'
+---
+
+<TextPage
+  lang={lang}
+  route="legal"
+  title="Legal notice"
+  description="Who runs rubylight.de, Rubylight and Nightjar, and how to reach them."
+  lead="Who runs rubylight.de, Rubylight and Nightjar, and where a letter or a message finds them."
+  seed={9}
+>
+  <Letter lang={lang} title={'Information under section\u00a05 of the German DDG and section\u00a018(1) of the German MStV'} />
+  <Where title="What goes where">
+    <Points>
+      <div>
+        <dt>Something doesn’t work</dt>
+        <dd>
+          <p>Have a look at the <a href="/docs/troubleshooting/">known problems and their fixes</a> first. If yours isn’t there, report it on GitHub, for <Out lang={lang} href={`${links.hostIssues}/new/choose`}>Rubylight</Out> or for <Out lang={lang} href={`${links.clientIssues}/new/choose`}>Nightjar</Out>. Everybody can read what you write there.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>A security problem</dt>
+        <dd>
+          <p>Please keep it out of the public lists. GitHub has a private form for <Out lang={lang} href={links.security}>Rubylight</Out> and one for <Out lang={lang} href={`${links.client}/security/advisories/new`}>Nightjar</Out>.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Names, marks, licenses</dt>
+        <dd><p>All of that is in the <a href={to('credits', lang)}>credits</a>, along with everybody who helped.</p></dd>
+      </div>
+      <div>
+        <dt>Your data</dt>
+        <dd><p>What this website and the two apps learn about you is on the <a href={to('privacy', lang)}>privacy page</a>.</p></dd>
+      </div>
+    </Points>
+  </Where>
+</TextPage>

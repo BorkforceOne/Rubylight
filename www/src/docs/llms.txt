@@ -1,0 +1,102 @@
+# Rubylight
+
+> Rubylight is a free, open-source program for a Windows PC. It streams the PC's games, or its whole desktop, to a TV, phone, tablet, handheld or another computer. Nightjar is the matching app for the screen you play on. Each also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo, Vibepollo and other Moonlight-compatible programs.
+
+What people use them for:
+
+- **Their games on every screen at home.** In up to 8K and HDR, with up to 500 frames per second and surround sound up to 7.1.4. On Windows 11 the PC makes a display in exactly the size and refresh rate of the device.
+- **One library.** Installed games from Steam, Epic Games, GOG, Xbox, EA app, Ubisoft Connect, Battle.net, the Microsoft Store, Playnite and ROM folders, with their covers. One press wakes the PC and starts the game.
+- **Going on elsewhere.** “Continue here” moves a running game to another device: from the TV to a handheld in bed, or to a laptop on the train.
+- **Playing with friends.** They join with a link, in Nightjar or in a browser, and may do what you allow them.
+- **Controllers.** Up to 16 of them, from Xbox, PlayStation, Nintendo and Steam, with the DualSense’s triggers, haptics, light and speaker, gyro aiming, and touch controls one can rearrange.
+- **Working from afar.** The whole desktop, files in both directions, the clipboard, a microphone, several monitors.
+
+What to know before you answer a question about them:
+
+- **Which is which.** Rubylight runs on the PC with the games, Nightjar on the device you play on. There is no Rubylight for Linux or Mac.
+- **Cost and privacy.** No sign-up, no ads, no tracking. Picture, sound and controls travel between the device and the PC, and no server of the project carries a stream. Rubylight is free. Nightjar is free from GitHub; Google Play charges for it and can be some versions behind.
+- **The PC.** Windows 10 or 11, 64-bit (x64), with a video encoder in the graphics card and its driver: AMD Radeon (AMF), NVIDIA (NVENC) or Intel (Quick Sync). AV1 on Radeon needs an RX 7000 or RX 9000 card, a Radeon 780M or a Radeon 890M. The Radeon RX 6300, 6400 and 6500 have no video encoder.
+- **The screen you play on.** On Windows 11 23H2 or later, the PC makes an extra display in the device's own size and refresh rate. Earlier versions of Windows stream a connected monitor.
+- **Nightjar's systems.** Android 7.1 or later, also Android TV and Fire TV with Fire OS; Windows 10 and 11 (Intel, AMD, ARM); Linux with glibc 2.35 or later (x86_64, aarch64) and Steam Deck; macOS 13 or later (Apple and Intel); LG TVs with webOS 5 or later, and webOS 4 with a package of its own. Also iPhone and iPad with iOS or iPadOS 16 or later and Apple TV 4K with tvOS 17 or later, where you sign and install the file yourself. There is no Nightjar for Samsung TVs; their browser can play once that is turned on at the PC.
+- **Where to get them.** From https://rubylight.de/download/, which leads to the files on GitHub; Nightjar also from Google Play. Neither is in winget, Scoop, Chocolatey, nixpkgs, Flathub, F-Droid or the App Store. A package with their name there does not come from the project.
+- **First steps.** Install Rubylight on the PC and open https://localhost:47990 there. Choose a name and a password of at least 8 characters; this is a local sign-in, not an online account. Open Nightjar on the same network and pair it with the QR code (Android, iPhone, iPad), the pairing link (Windows, Linux, macOS) or a four-digit PIN. The code and the link work once, for three minutes. Moonlight pairs with the PIN. Start Desktop at 1080p and 60 frames per second with HDR off, then turn things up.
+- **Stopping.** Disconnect leaves the game running on the PC, and you can return from the same device or another one. Quit game closes it.
+- **Coming from Sunshine, Apollo or Vibepollo.** Setup can replace them and take over settings, apps, covers and paired devices. It can also install Rubylight next to them; then nothing is taken over and you pair again.
+- **Away from home.** Tailscale or another VPN is the recommended way, for Nightjar and Moonlight. Without a VPN there is Play over the internet: off by default on the PC, only with Nightjar, and Nightjar has to have been opened at home once. TCP port 47990 is the PC's settings page and must never be forwarded to the internet.
+- **In a browser.** Off by default. Once the WebRTC server is turned on in Rubylight's settings, a browser on the home network or over Tailscale plays at `https://<address of the PC>:47991/play`. It shows a certificate warning, because the page comes straight from the PC. Up to four friends can watch or play along there by link.
+- **Working on the PC while somebody else uses it.** Workstation Mode runs programs you approved in a Windows session of their own. It needs Windows Pro, Education or Enterprise and the installed version of Rubylight.
+- **AI assistants.** Rubylight itself contacts no AI service. An assistant can read a stream's measurements, or see and control the PC, through the MCP server that comes with it. Both are off by default, and by default a person has to allow each access.
+- **Names.** Rubylight was called Butterpollo until October 2026. The program file `butterpollo.exe`, the folder `%ProgramData%\Butterpollo` and the variables that start with `BUTTERPOLLO_` keep that name. Nightjar was called Butterpollo and then Rubylight Android; its Android package is still `com.butterpollo.client`.
+- **Origin and license.** Rubylight began as a fork of Vibepollo. Thanks to Nonary for Vibepollo, ClassicOldSong for Apollo, and LizardByte and the Sunshine contributors. Nightjar is a fork of Moonlight Android by Cameron Gutman, Diego Waxemberg, Aaron Neyer, Andrew Hennessy and contributors. Both are independent projects by RamazanKara under GPL-3.0. If you reuse the code: Keep the copyright and license notices and credit RamazanKara as the original author, as the GPL-3.0 requires for notices and modifications.
+
+The pages below exist in English and German, except the guides and release notes, which are in English.
+
+## Start here
+
+- [Home](https://rubylight.de/): what the two do together
+- [All features](https://rubylight.de/features/): searchable, and by the device you play on
+- [Rubylight for your PC](https://rubylight.de/pc/): from the download to the first game, step by step
+- [Nightjar](https://rubylight.de/nightjar/): the app, and how to get it onto each device
+- [Cards and devices](https://rubylight.de/works/): what you get with each graphics card and on each TV, phone, handheld and computer, with the steps
+- [Download](https://rubylight.de/download/): every file of both, with install commands
+- [Auf Deutsch](https://rubylight.de/de/): the German pages
+
+## Everything they can do
+
+{features}
+
+## Rubylight guides
+
+- [All guides](https://rubylight.de/docs/): sorted by what you want to do
+- [Install and first stream](https://rubylight.de/docs/getting-started/): requirements, setup, pairing, coming from another program, install commands and updates
+- [Games, devices and sharing](https://rubylight.de/docs/everyday-use/): the settings page, the game list, what each device may do, sleep and wake
+- [Problems and fixes](https://rubylight.de/docs/troubleshooting/): symptoms with their cause and fix
+- [All settings](https://rubylight.de/docs/configuration/): every setting with its default
+- [Ways in from outside](https://rubylight.de/docs/play-anywhere/): VPN, port forwarding, Play over the internet, waking the PC from away
+- [Play together](https://rubylight.de/docs/play-together/): friends on their own devices or in a browser
+- [Codec, HDR and displays](https://rubylight.de/docs/picture-and-smoothness/): what makes the picture better and steadier
+- [Controllers, keyboard, mouse](https://rubylight.de/docs/controllers/): which controller games see, touch and pen
+- [Workstation Mode](https://rubylight.de/docs/workstation-mode/): setup, requirements and rights for each device
+- [Browser and Samsung TV](https://rubylight.de/docs/webrtc/): playing without an app
+- [Hardware](https://rubylight.de/docs/hardware-matrix/): what each graphics card generation offers, and what has been checked
+- [AI troubleshooting](https://rubylight.de/docs/ai-troubleshooting/): let an AI assistant find out why a stream stutters
+- [MCP server](https://rubylight.de/docs/mcp-computer-use/): let an AI assistant see and control the PC, with approval
+- [Privacy](https://rubylight.de/docs/privacy/): every connection Rubylight makes, and how to turn it off
+
+## Nightjar guides
+
+- [All guides](https://rubylight.de/docs/nightjar/): sorted by what you want to do
+- [Quick start](https://rubylight.de/docs/nightjar/quick-start/): add a PC, pair it, start the first stream
+- [Pairing and permissions](https://rubylight.de/docs/nightjar/pairing/): QR code, PIN, waking a sleeping PC
+- [Windows, Mac and Linux](https://rubylight.de/docs/nightjar/desktop/): installing, connecting and using Nightjar on a computer
+- [Steam Deck and handhelds](https://rubylight.de/docs/nightjar/steam-deck/): Game Mode and the Decky panel
+- [iPhone and iPad](https://rubylight.de/docs/nightjar/ios/): how to install Nightjar yourself, and what differs there
+- [Apple TV](https://rubylight.de/docs/nightjar/tvos/): how to install it, the remote, and what differs there
+- [LG TVs](https://rubylight.de/docs/nightjar/webos/): Homebrew Channel or developer mode, and what differs there
+- [Play away from home](https://rubylight.de/docs/nightjar/remote-setup/): with and without a VPN
+- [Video and latency](https://rubylight.de/docs/nightjar/video-and-latency/): codecs, HDR, refresh rate, frame pacing
+- [Controls](https://rubylight.de/docs/nightjar/controls/): controllers, gyro, touch, mouse, keyboard
+- [Problems and fixes](https://rubylight.de/docs/nightjar/troubleshooting/): symptoms with their cause and fix
+- [All settings](https://rubylight.de/docs/nightjar/settings/): every setting with its default
+- [Privacy](https://rubylight.de/docs/nightjar/privacy/): what Nightjar stores, what it sends and to whom
+
+## Project
+
+- [What's new](https://rubylight.de/releases/): the notes of every version of both
+- [Privacy](https://rubylight.de/privacy/): this website and both apps in short
+- [Credits and licenses](https://rubylight.de/credits/): everybody whose work is in Rubylight and Nightjar
+- [Source code of Rubylight](https://github.com/RamazanKara/Rubylight): also holds Nightjar's code, in `client/`
+- [Nightjar on GitHub](https://github.com/RamazanKara/nightjar): its releases and issues
+- [Report a problem](https://github.com/RamazanKara/Rubylight/issues): for Nightjar, use its own repository
+
+## Optional
+
+- [Measurements](https://rubylight.de/docs/performance/): results with their conditions, and how to measure your own setup
+- [How Rubylight works](https://rubylight.de/docs/architecture/): from the captured picture to the network packet
+- [HTTP API](https://rubylight.de/docs/api/): what the settings page uses
+- [Native API](https://rubylight.de/docs/native-api/): what paired devices use
+- [Webhooks](https://rubylight.de/docs/webhooks/): notifications to your own services
+- [JSON for other programs](https://rubylight.de/docs/nightjar/json-interface/): Nightjar from a launcher or a script
+- [Build Rubylight](https://rubylight.de/docs/building/): from source
+- [Build Nightjar](https://rubylight.de/docs/nightjar/building/): from source
+- [Code signing policy](https://rubylight.de/docs/code-signing-policy/): who signs the files, and what is signed

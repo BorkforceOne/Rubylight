@@ -2677,7 +2677,7 @@ Every run decoded all received frames with zero failures. The differences
 are within the spread of the runs. The fixes themselves (a reset during
 accept, a session that loses its control peer, a 5-10 s Wi-Fi drop, a launch
 before sign-in) are covered by code review and unit tests; they still need a
-network test on 192.168.4.10 and a signed-out launch on this host.
+network test on 192.168.1.21 and a signed-out launch on this host.
 
 ### Native size beside a game, and two rejected settings
 

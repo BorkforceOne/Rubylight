@@ -1,0 +1,145 @@
+---
+/** The cast list, set as at the end of a film: what somebody did on the left of the page's axis, who it was on the right. */
+import type { Lang } from '@/i18n/routes.ts'
+import { cast, read } from './cast.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<div class="casts">
+  {
+    cast.map((group) => (
+      <section class="cast" aria-labelledby={`cast-${group.id}`}>
+        <div class="title">
+          <h2 id={`cast-${group.id}`}>{read(group.title, lang)}</h2>
+          {group.line && <p>{read(group.line, lang)}</p>}
+        </div>
+        <dl>
+          {group.credits.map((credit) => (
+            <div>
+              <dt>{read(credit.role, lang)}</dt>
+              <dd class:list={{ many: credit.by.length > 5 }}>
+                {credit.by.map(([who, address, work]) => (
+                  <a href={address} rel="noopener">
+                    <b>{read(who, lang)}</b> {work && <span>{read(work, lang)}</span>}
+                  </a>
+                ))}
+                {credit.note && <p>{read(credit.note, lang)}</p>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    ))
+  }
+</div>
+
+<style is:global>
+  .casts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(56px, 7vw, 104px);
+  }
+
+  .cast .title {
+    margin-block-end: var(--space-5);
+  }
+
+  .cast h2 {
+    font-size: var(--subhead);
+  }
+
+  .cast .title p,
+  .cast dd > p {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .cast .title p {
+    margin-block-start: var(--space-1);
+  }
+
+  .cast dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .cast dt {
+    color: var(--muted);
+    line-height: var(--leading-snug);
+    text-wrap: balance;
+  }
+
+  .cast dd {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .cast dd.many {
+    grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr));
+    column-gap: var(--space-3);
+    max-inline-size: 38rem;
+  }
+
+  .cast dd > p {
+    margin-block-end: var(--space-2);
+  }
+
+  .cast dd > a {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75em;
+    padding-block: 4px;
+    color: var(--ink-2);
+    line-height: var(--leading-snug);
+    text-decoration: none;
+  }
+
+  .cast dd b {
+    font-size: var(--text-md);
+  }
+
+  @media (hover: hover) {
+    .cast dd > a:hover b {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .cast dd > a {
+      align-items: center;
+      min-block-size: var(--control-height);
+    }
+  }
+
+  @media (min-width: 800px) {
+    .cast .title,
+    .cast dl > div {
+      display: grid;
+      grid-template-columns: var(--axis);
+      column-gap: var(--axis-gap);
+    }
+
+    .cast .title > *,
+    .cast dd {
+      grid-column: 2;
+    }
+
+    .cast dt {
+      padding-block: 5px;
+      text-align: end;
+    }
+
+    .cast dl {
+      gap: var(--space-2);
+    }
+  }
+</style>

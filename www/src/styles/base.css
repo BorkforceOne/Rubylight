@@ -1,0 +1,310 @@
+@import '@repo/rust/web/src/styles/tokens.css';
+@import './site.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink-2);
+  font: var(--weight-regular) var(--text) / var(--leading) var(--font);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: calc(var(--head) + var(--space-4));
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+main {
+  flex: 1;
+}
+
+main:focus {
+  outline: none;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+blockquote,
+fieldset {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+}
+
+ul[role='list'],
+ol[role='list'] {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tight);
+  text-wrap: balance;
+}
+
+p,
+li,
+dd {
+  text-wrap: pretty;
+}
+
+strong,
+b {
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+
+img,
+picture,
+video,
+canvas,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+img,
+video {
+  height: auto;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  transition: text-decoration-color var(--duration-fast) var(--ease-standard);
+}
+
+@media (hover: hover) {
+  a:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-xs);
+}
+
+::selection {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ---- Shared building blocks ---- */
+
+.wrap {
+  width: 100%;
+  max-width: calc(var(--wide) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.section {
+  padding-block: var(--section);
+}
+
+.display {
+  font-size: var(--display);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+.headline {
+  font-size: var(--headline);
+  line-height: 1.06;
+  letter-spacing: var(--tracking-display);
+}
+
+.subhead {
+  font-size: var(--subhead);
+  line-height: 1.2;
+}
+
+.lead {
+  font-size: var(--lead);
+  line-height: 1.5;
+}
+
+.small {
+  font-size: var(--text-sm);
+}
+
+.fine {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.hush {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip {
+  position: fixed;
+  inset-block-start: var(--space-3);
+  inset-inline-start: var(--space-3);
+  z-index: var(--z-skip);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--bg);
+  translate: 0 -200%;
+}
+
+.skip:focus {
+  translate: none;
+}
+
+/* Night and day versions of one picture: only the right one is shown, and only that one is loaded. */
+:root[data-theme='light'] .by-night,
+:root[data-theme='dark'] .by-day {
+  display: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme='system'] .by-night {
+    display: none;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .by-day {
+    display: none;
+  }
+}
+
+/* A part that is dark in the morning too, like the tunnel: the dark theme's own values, for this part only. */
+.in-the-dark {
+  color-scheme: dark;
+  --bg: #0b0a0e;
+  --panel: #131217;
+  --control: #25232a;
+  --control-hover: #302e36;
+  --ink: #f6f5f8;
+  --ink-2: #cac7cf;
+  --muted: #a4a1ab;
+  --line: #25232a;
+  --line-strong: #76727d;
+  --accent: #ce1e49;
+  --focus: #f6f5f8;
+  --edge: inset 0 0 0 1px rgb(255 255 255 / 4%);
+  color: var(--ink-2);
+}
+
+/* And one that is in daylight by night as well, like the end of the home page: the light theme's own values. */
+.in-the-light {
+  color-scheme: light;
+  --bg: #f5f4f7;
+  --panel: #ffffff;
+  --control: #e8e6ec;
+  --control-hover: #dfdde4;
+  --ink: #18161d;
+  --ink-2: #45424b;
+  --muted: #64616c;
+  --line: #e3e2e7;
+  --line-strong: #84818c;
+  --accent: #c81942;
+  --accent-strong: #a51236;
+  --focus: #18161d;
+  --edge: 0 0 0 1px rgb(24 22 29 / 5%);
+  color: var(--ink-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: var(--motion-none) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--motion-none) !important;
+  }
+}
+
+@media print {
+  .site-head,
+  .site-foot,
+  .skip {
+    display: none;
+  }
+}
+
+/* A sheet of paper lying on the page */
+.sheet {
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--sheet);
+}

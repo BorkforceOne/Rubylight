@@ -1,0 +1,270 @@
+---
+/** "Your PC. Your screen. Your steps.": the sentence with its answer, then every answer, each with a link of its own. */
+import Button from '@/components/Button.astro'
+import PageHead from '@/components/PageHead.astro'
+import { links } from '@/data/links.ts'
+import { checked, checkedOn } from '@/data/version.ts'
+import { cards, controls, devices, network, places, type Topic, windows } from '@/data/works.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+import Choice from './Choice.astro'
+import Entry from './Entry.astro'
+import Plan from './Plan.astro'
+import Still from './Still.astro'
+import { words } from './words.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang]
+/** The shorter groups at the end. */
+const rest: { id: string; words: (typeof t.groups)['pc']; topics: Topic[] }[] = [
+  { id: 'your-windows', words: t.groups.windows, topics: windows },
+  { id: 'your-network', words: t.groups.network, topics: network },
+  { id: 'your-hands', words: t.groups.hands, topics: controls },
+]
+const jumps = [
+  { id: 'your-pc', name: t.groups.pc.short },
+  ...places.map((place) => ({ id: place.id, name: place.name[lang] })),
+  ...rest.map((group) => ({ id: group.id, name: group.words.short })),
+]
+---
+
+<Page lang={lang} route="works" title={t.tab} description={t.description}>
+  <PageHead title={t.title} seed={5} low>
+    <div class="ask"><Choice lang={lang} address /></div>
+    <p class="lead below">{t.below}</p>
+  </PageHead>
+
+  <Plan lang={lang} />
+
+  <section class="wrap columns all" data-words data-copied={t.copied} data-there={t.there}>
+    <div>
+      <h2 class="headline">{t.all}</h2>
+      <p class="lead">{t.allLead}</p>
+    </div>
+    <nav aria-label={t.jump}>
+      <ul role="list">
+        {jumps.map((jump) => <li><a href={`#${jump.id}`}>{jump.name}</a></li>)}
+      </ul>
+    </nav>
+  </section>
+
+  <section class="wrap group" id="your-pc">
+    <div class="columns opening">
+      <div>
+        <h2 class="headline">{t.groups.pc.name}</h2>
+        <p class="lead">{t.groups.pc.text}</p>
+      </div>
+      <Still name="desk" />
+    </div>
+    <div class="list">{cards.map((card) => <Entry topic={card} lang={lang} />)}</div>
+  </section>
+
+  <section class="wrap group" id="your-screen">
+    <Still name="house" />
+    <div class="columns heading">
+      <h2 class="headline">{t.groups.screen.name}</h2>
+      <p class="lead">{t.groups.screen.text}</p>
+    </div>
+    {
+      places.map((place) => (
+        <div class="place" id={place.id}>
+          <h3>{place.name[lang]}</h3>
+          <div class="list">
+            {devices.filter((device) => place.screens.includes(device.screen)).map((device) => (
+              <Entry topic={device} lang={lang} level={4} />
+            ))}
+          </div>
+        </div>
+      ))
+    }
+  </section>
+
+  {
+    rest.map((group) => (
+      <section class="wrap columns group side" id={group.id}>
+        <div class="about">
+          <h2 class="headline">{group.words.name}</h2>
+          <p>{group.words.text}</p>
+        </div>
+        <div class="list">
+          {group.topics.map((topic) => (
+            <Entry topic={topic} lang={lang} />
+          ))}
+        </div>
+      </section>
+    ))
+  }
+
+  <section class="wrap columns missing">
+    <h2 class="headline">{t.missing}</h2>
+    <div>
+      <p class="lead">{t.missingText}</p>
+      <p class="ways"><Button href={links.hostIssues} size="large" lang={lang}>{t.ask}</Button></p>
+      <p class="fine">{t.checked.replace('{version}', checked.version).replace('{day}', checkedOn(lang))}</p>
+    </div>
+  </section>
+</Page>
+
+<script>
+  /** Opens the steps of the answer somebody was sent to. */
+  function arrive() {
+    const answer = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null
+    const steps = answer?.querySelector('details')
+    if (steps) steps.open = true
+  }
+  addEventListener('hashchange', arrive)
+  arrive()
+
+  document.addEventListener('click', async (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-link]')
+    const label = button?.querySelector<HTMLElement>('[data-says]')
+    if (!button || !label || label.dataset['before'] !== undefined) return
+    const link = button.dataset['link'] ?? ''
+    const words = document.querySelector<HTMLElement>('[data-words]')?.dataset ?? {}
+    label.dataset['before'] = label.textContent ?? ''
+    try {
+      await navigator.clipboard.writeText(location.origin + location.pathname + link)
+      label.textContent = words['copied'] ?? ''
+    } catch {
+      // no clipboard here: the address bar has the link then
+      if (link.startsWith('#')) location.hash = link
+      else history.replaceState(history.state, '', link)
+      label.textContent = words['there'] ?? ''
+    }
+    setTimeout(() => {
+      label.textContent = label.dataset['before'] ?? ''
+      delete label.dataset['before']
+    }, 1600)
+  })
+</script>
+
+<style>
+  .ask {
+    margin-block-start: clamp(16px, 2.4vw, 32px);
+  }
+
+  .below {
+    max-inline-size: 48ch;
+  }
+
+  :global(.js) .below {
+    display: none;
+  }
+
+  /* One set of columns for the whole page: what something is called on the left, what is said about it on the right. */
+  .columns {
+    display: grid;
+    gap: var(--space-5);
+  }
+
+  .lead {
+    max-inline-size: 44ch;
+    text-wrap: balance;
+  }
+
+  .headline + .lead {
+    margin-block-start: var(--space-4);
+  }
+
+  .all {
+    padding-block-start: var(--section);
+  }
+
+  nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-4);
+  }
+
+  nav a {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+    font-weight: var(--weight-medium);
+  }
+
+  .group {
+    padding-block-start: clamp(72px, 9vw, 136px);
+  }
+
+  .opening {
+    margin-block-end: var(--space-5);
+  }
+
+  .list > :global(.entry + .entry) {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .list > :global(.entry:target),
+  .list > :global(.entry:target + .entry) {
+    border-color: transparent;
+  }
+
+  .heading {
+    gap: var(--space-4) var(--space-5);
+    margin-block-start: clamp(32px, 4vw, 56px);
+  }
+
+  .heading > .lead {
+    margin-block-start: 0;
+  }
+
+  .place {
+    padding-block-start: var(--stack);
+  }
+
+  h3 {
+    margin-block-end: var(--space-2);
+    font-size: clamp(1.625rem, 1.4rem + 1vw, 2.25rem);
+  }
+
+  .about p {
+    max-inline-size: 36ch;
+    margin-block-start: var(--space-4);
+  }
+
+  .missing {
+    padding-block: var(--section);
+  }
+
+  .ways {
+    margin-block: var(--space-5);
+  }
+
+  @media (width >= 60rem) {
+    .columns,
+    .group:not(.side) .list > :global(.entry) {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+
+    .columns > :global(:first-child),
+    .group:not(.side) .list > :global(.entry > :first-child) {
+      grid-column: 1 / span 5;
+    }
+
+    .columns > :global(:last-child),
+    .group:not(.side) .list > :global(.entry > :last-child) {
+      grid-column: 6 / -1;
+    }
+
+    .all,
+    .opening,
+    .heading {
+      align-items: end;
+    }
+
+    .about {
+      position: sticky;
+      inset-block-start: calc(var(--head) + var(--space-5));
+      align-self: start;
+    }
+
+    /* the first answer begins on the line of the heading beside it */
+    .side .list > :global(.entry:first-child:not(:target)) {
+      padding-block-start: var(--space-2);
+    }
+  }
+</style>

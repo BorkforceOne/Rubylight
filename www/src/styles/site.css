@@ -1,0 +1,99 @@
+/* What this site adds to the shared design tokens (rust/web/src/styles/tokens.css, imported in base.css).
+   Colours, radii, durations and the small type sizes come from there; never write them again here, except in
+   .in-the-dark and .in-the-light in base.css: tests/tokens.test.ts compares those. */
+
+@font-face {
+  font-family: 'Figtree';
+  src: url('@repo/rust/web/src/assets/fonts/Figtree.woff2') format('woff2');
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Headlines grow with the window; everything from --text-xl down keeps the shared sizes. */
+  --display: clamp(2.5rem, 1.35rem + 4.7vw, 5.25rem);
+  --headline: clamp(2rem, 1.45rem + 2.3vw, 3.5rem);
+  --subhead: clamp(1.375rem, 1.2rem + 0.7vw, 1.75rem);
+  --lead: clamp(1.0625rem, 1rem + 0.35vw, 1.3125rem);
+
+  /* Page */
+  --wide: 1240px;
+  --prose: 68ch;
+  --gutter: clamp(20px, 5vw, 64px);
+  --section: clamp(80px, 11vw, 168px); /* above and below a section */
+  --stack: clamp(32px, 5vw, 72px); /* between a section's heading and its content */
+  --head: 72px; /* the header's height */
+
+  /* Paper: the shadow a sheet throws on the one below it. */
+  --sheet: 0 1px 1px rgb(24 22 29 / 5%), 0 10px 24px -8px rgb(24 22 29 / 14%);
+  --sheet-high: 0 2px 3px rgb(24 22 29 / 6%), 0 28px 60px -18px rgb(24 22 29 / 26%);
+
+  /* The sky over the paper house, the same in every place that continues it in CSS: its four sheets of torn paper from
+     the top to the horizon (engine/mood.ts) */
+  --sky-top: #a9c6e6;
+  --sky-high: #cfd3ea;
+  --sky-mid: #f3d3d2;
+  --sky-low: #fdeedd;
+  --orb: #ffffff; /* the paper moon, and its part below the fold */
+  --orb-fold: #ebe9ef;
+  --day: 1;
+}
+
+/* a phone or a handheld held sideways: wide, but with little room above the edge */
+@media (max-height: 540px) and (min-aspect-ratio: 7/5) {
+  :root {
+    --display: clamp(1.625rem, 0.6rem + 3.1vw, 3rem);
+    --headline: clamp(1.5rem, 0.7rem + 2.4vw, 2.375rem);
+    --lead: clamp(1rem, 0.85rem + 0.4vw, 1.0625rem);
+    --section: 64px;
+    --head: 56px;
+  }
+}
+
+:root[data-theme='dark'] {
+  --sheet: inset 0 0 0 1px rgb(255 255 255 / 4%), 0 12px 32px -12px rgb(0 0 0 / 60%);
+  --sheet-high: inset 0 0 0 1px rgb(255 255 255 / 5%), 0 32px 72px -20px rgb(0 0 0 / 75%);
+  --sky-top: #100d19;
+  --sky-high: #171325;
+  --sky-mid: #201a34;
+  --sky-low: #2b2446;
+  --orb: #f8d098;
+  --orb-fold: #e0b888;
+  --day: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    --sheet: inset 0 0 0 1px rgb(255 255 255 / 4%), 0 12px 32px -12px rgb(0 0 0 / 60%);
+    --sheet-high: inset 0 0 0 1px rgb(255 255 255 / 5%), 0 32px 72px -20px rgb(0 0 0 / 75%);
+    --sky-top: #100d19;
+    --sky-high: #171325;
+    --sky-mid: #201a34;
+    --sky-low: #2b2446;
+    --orb: #f8d098;
+    --orb-fold: #e0b888;
+    --day: 0;
+  }
+}
+
+/* What is chosen is a fill on every page, and contrast themes take fills away. The console has the same rule. The ring of the
+   keyboard is often around the chosen one, so it needs a colour of the theme again too. */
+@media (forced-colors: active) {
+  :is([aria-selected='true'], [aria-pressed='true'], [aria-current]:not(.brand), input:checked + span) {
+    forced-color-adjust: none;
+    outline-color: CanvasText !important;
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+
+  :is([aria-selected='true'], [aria-pressed='true'], [aria-current]:not(.brand), input:checked + span) * {
+    color: HighlightText !important;
+  }
+
+  /* over a picture, words get a plate from the browser; the icons beside them need one as well */
+  .icon:not(button *),
+  [data-theme-switch] > svg {
+    background: Canvas;
+  }
+}

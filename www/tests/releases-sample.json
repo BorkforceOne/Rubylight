@@ -1,0 +1,72 @@
+{
+  "rubylight": [
+    {
+      "tag_name": "v8.0.4-rc.2",
+      "draft": false,
+      "prerelease": true,
+      "published_at": "2027-01-04T08:00:00Z",
+      "body": "A preview.",
+      "assets": [{ "name": "rubylight-setup-8.0.4.exe", "state": "uploaded", "size": 67000001, "download_count": 3 }]
+    },
+    {
+      "tag_name": "v7.9.10",
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2027-01-03T08:00:00Z",
+      "body": "A late repair of an older version. It must not become the newest one.",
+      "assets": [{ "name": "rubylight-setup-7.9.10.exe", "state": "uploaded", "size": 59000000, "download_count": 1 }]
+    },
+    {
+      "tag_name": "v8.0.3",
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2027-01-02T18:30:00Z",
+      "body": "Größer, „schöner“ 🐦",
+      "assets": [
+        { "name": "VALIDATION.json", "state": "uploaded", "size": 26202, "download_count": 0 },
+        { "name": "SHA256SUMS", "state": "uploaded", "size": 300, "download_count": 9 },
+        { "name": "SHA256SUMS-nvidia", "state": "uploaded", "size": 100, "download_count": 9 },
+        { "name": "rubylight-setup-8.0.3.exe", "state": "uploaded", "size": 67706784, "download_count": 120 },
+        { "name": "rubylight-8.0.3-windows-x64.zip", "state": "uploaded", "size": 65821672, "download_count": 30 },
+        { "name": "rubylight-nvidia-component-8.0.3.zip", "state": "open", "size": 16973643, "download_count": 0 },
+        { "name": "REAL-CLIENT.json", "state": "uploaded", "size": 0, "download_count": 0 }
+      ]
+    },
+    { "tag_name": "v9.0.0", "draft": true, "prerelease": false, "published_at": null, "body": "Not published yet.", "assets": [{ "name": "rubylight-setup-9.0.0.exe", "state": "uploaded", "size": 68000000, "download_count": 0 }] },
+    { "tag_name": "v8.1.0", "draft": false, "prerelease": true, "published_at": "2027-01-05T08:00:00Z", "body": "A preview without a preview's name.", "assets": [{ "name": "rubylight-setup-8.1.0.exe", "state": "uploaded", "size": 68000000, "download_count": 2 }] },
+    {
+      "tag_name": "driver-2027-01",
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2027-01-01T08:00:00Z",
+      "body": "Not a version of the program.",
+      "assets": [{ "name": "driver.zip", "state": "uploaded", "size": 1000, "download_count": 0 }]
+    },
+    { "tag_name": "v8.0.2", "draft": false, "prerelease": false, "published_at": "2026-12-22T10:34:45Z", "body": null, "assets": [{ "name": "SHA256SUMS", "state": "uploaded", "size": 300, "download_count": 0 }] },
+    { "tag_name": "v8.0.1", "draft": false, "prerelease": false, "published_at": "2026-12-21T17:23:10Z", "body": "", "assets": [{ "name": "rubylight-setup-8.0.1.exe", "state": "uploaded", "size": 67299144, "download_count": 800 }] },
+    { "tag_name": "v7.9.9", "draft": false, "prerelease": false, "published_at": "2026-12-19T10:18:20Z", "body": "", "assets": [{ "name": "rubylight-setup-7.9.9.exe", "state": "uploaded", "size": 59143888, "download_count": 700 }] },
+    { "tag_name": "v7.9.8", "draft": false, "prerelease": false, "published_at": "2026-12-17T15:39:47Z", "body": "", "assets": [{ "name": "rubylight-setup-7.9.8.exe", "state": "uploaded", "size": 59132808, "download_count": 600 }] },
+    { "tag_name": "v7.9.7", "draft": false, "prerelease": false, "published_at": "2026-12-16T15:39:47Z", "body": "", "assets": [{ "name": "rubylight-setup-7.9.7.exe", "state": "uploaded", "size": 59132807, "download_count": 500 }] },
+    { "tag_name": "v7.9.6", "draft": false, "prerelease": false, "published_at": "2026-12-15T15:39:47Z", "body": "", "assets": [{ "name": "rubylight-setup-7.9.6.exe", "state": "uploaded", "size": 59132806, "download_count": 400 }] }
+  ],
+  "nightjar": [
+    {
+      "tag_name": "v8.0.3",
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2027-01-02T18:00:00Z",
+      "body": "",
+      "assets": [
+        { "name": "nightjar.apk", "state": "uploaded", "size": 36372695, "download_count": 50 },
+        { "name": "nightjar-8.0.3.aab", "state": "uploaded", "size": 36000000, "download_count": 0 },
+        { "name": "nightjar-8.0.3-mapping.txt", "state": "uploaded", "size": 9000000, "download_count": 0 },
+        { "name": "nightjar-8.0.3-play-mapping.txt", "state": "uploaded", "size": 9000000, "download_count": 0 },
+        { "name": "nightjar-8.0.3-native-debug-symbols.zip", "state": "uploaded", "size": 90000000, "download_count": 0 },
+        { "name": "SHA256SUMS-8.0.3.txt", "state": "uploaded", "size": 2000, "download_count": 4 },
+        { "name": "nightjar-desktop-8.0.3-x86_64.AppImage", "state": "uploaded", "size": 28514808, "download_count": 11 },
+        { "name": "com.butterpollo.nightjar_8.0.3_arm.ipk", "state": "uploaded", "size": 12945650, "download_count": 2 },
+        { "name": "com.butterpollo.nightjar_8.0.3_arm-webos44.ipk", "state": "uploaded", "size": 13261976, "download_count": 1 }
+      ]
+    }
+  ]
+}

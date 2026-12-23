@@ -1,0 +1,47 @@
+---
+/** Das Impressum. Name und Anschrift kommen aus der Umgebung des Builds (src/data/imprint.ts). */
+import Letter from '@/components/legal/Letter.astro'
+import Out from '@/components/legal/Out.astro'
+import Points from '@/components/legal/Points.astro'
+import TextPage from '@/components/legal/TextPage.astro'
+import Where from '@/components/legal/Where.astro'
+import { links } from '@/data/links.ts'
+import { to } from '@/i18n/routes.ts'
+
+const lang = 'de'
+---
+
+<TextPage
+  lang={lang}
+  route="legal"
+  title="Impressum"
+  description="Wer hinter rubylight.de, Rubylight und Nightjar steht, mit Anschrift und Kontakt."
+  lead="Wer hinter rubylight.de, Rubylight und Nightjar steht und wohin du schreiben kannst."
+  seed={9}
+>
+  <Letter lang={lang} title={'Angaben nach §\u00a05 DDG und §\u00a018 Abs.\u00a01 MStV'} />
+  <Where title="Was wohin gehört">
+    <Points>
+      <div>
+        <dt>Etwas klappt nicht</dt>
+        <dd>
+          <p>Schau zuerst bei den <a href="/docs/troubleshooting/">bekannten Problemen und ihren Lösungen</a> nach (auf Englisch). Steht deins nicht dabei, melde es bei GitHub, für <Out lang={lang} href={`${links.hostIssues}/new/choose`}>Rubylight</Out> oder für <Out lang={lang} href={`${links.clientIssues}/new/choose`}>Nightjar</Out>. Was du dort schreibst, können alle lesen.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Eine Sicherheitslücke</dt>
+        <dd>
+          <p>Bitte nicht in die öffentlichen Listen. Bei GitHub gibt es ein vertrauliches Formular für <Out lang={lang} href={links.security}>Rubylight</Out> und eins für <Out lang={lang} href={`${links.client}/security/advisories/new`}>Nightjar</Out>.</p>
+        </dd>
+      </div>
+      <div>
+        <dt>Namen, Marken, Lizenzen</dt>
+        <dd><p>Das alles steht im <a href={to('credits', lang)}>Abspann</a>, zusammen mit allen, die geholfen haben.</p></dd>
+      </div>
+      <div>
+        <dt>Deine Daten</dt>
+        <dd><p>Was diese Website und die beiden Programme über dich erfahren, steht unter <a href={to('privacy', lang)}>Datenschutz</a>.</p></dd>
+      </div>
+    </Points>
+  </Where>
+</TextPage>

@@ -1,0 +1,200 @@
+---
+/** The paper controller on /nightjar/: a drawing without a make, folded from a few sheets. Every part a player can move
+ *  carries its number in the browser's standard layout, so studio.ts can move it. */
+import paper from '@/assets/paper.webp'
+import Facets from '../Facets.astro'
+import { type Corner, disc, face, mirrored } from '../paper.ts'
+
+const middle = 320
+const both = (sheets: Corner[][]) => sheets.flatMap((corners) => [face(corners), face(mirrored(corners, middle))])
+
+// The body: right half, corner by corner. The left half is its mirror image, lit from its own side.
+const edge = {
+  top: [320, 84, 3], topIn: [398, 78, 4], shoulder: [470, 74, 2], bend: [532, 98, 0], side: [572, 158, 0], hip: [604, 250, 0], tip: [620, 336, 0],
+  foot: [600, 392, 0], sole: [556, 404, 0], heel: [514, 372, 0], thigh: [474, 322, 0], under: [420, 304, 1], base: [320, 299, 3],
+} satisfies Record<string, Corner>
+const top = {
+  a: [320, 110, 22], b: [398, 105, 24], c: [484, 112, 26], d: [540, 178, 27], ridge: [568, 276, 34], end: [566, 350, 24], inner: [478, 282, 24], low: [408, 277, 23], mid: [320, 275, 22],
+} satisfies Record<string, Corner>
+const body = both([
+  [edge.top, edge.topIn, top.b, top.a], [edge.topIn, edge.shoulder, top.c, top.b], [edge.shoulder, edge.bend, top.c], [edge.bend, top.d, top.c],
+  [edge.bend, edge.side, top.d], [edge.side, edge.hip, top.ridge, top.d], [edge.hip, edge.tip, top.ridge], [edge.tip, top.end, top.ridge],
+  [edge.tip, edge.foot, top.end], [edge.foot, edge.sole, top.end], [edge.sole, edge.heel, top.end], [edge.heel, top.ridge, top.end],
+  [edge.heel, top.inner, top.ridge], [edge.heel, edge.thigh, top.inner], [top.d, top.ridge, top.inner], [edge.thigh, edge.under, top.low, top.inner],
+  [edge.under, edge.base, top.mid, top.low], [top.a, top.b, top.low, top.mid], [top.b, top.c, top.d, top.inner, top.low],
+])
+const outline = (() => {
+  const right = Object.values(edge) as Corner[]
+  const left = mirrored(right, middle).reverse()
+  return `M${[...right, ...left].map(([x, y]) => `${x} ${y}`).join('L')}Z`
+})()
+
+const bumper: Corner[][] = [
+  [[400, 96, 0], [410, 58, 9], [488, 52, 12], [480, 112, 2]],
+  [[488, 52, 12], [548, 80, 7], [480, 112, 2]],
+  [[548, 80, 7], [568, 124, 0], [480, 112, 2]],
+]
+const pull: Corner[][] = [
+  [[424, 72, 0], [431, 30, 8], [460, 10, 15], [488, 82, 9]],
+  [[460, 10, 15], [508, 14, 13], [488, 82, 9]],
+  [[508, 14, 13], [533, 46, 7], [538, 88, 0], [488, 82, 9]],
+]
+const side = (sheets: Corner[][], left: boolean) => sheets.map((corners) => face(left ? mirrored(corners, middle) : corners))
+
+const cap = disc(32, 23, 9)
+const dish = disc(23, 16, -6)
+const round = disc(17.5, 13, 5, 10, 0.5)
+const guide = disc(19, 15, 4, 12, 0.5)
+const arms = [
+  { id: 12, corners: [[-12.5, -38, 0], [0, -38, 5], [0, 0, 5], [-12.5, -12.5, 0]], other: [[0, -38, 5], [12.5, -38, 0], [12.5, -12.5, 0], [0, 0, 5]] },
+  { id: 13, corners: [[-12.5, 38, 0], [-12.5, 12.5, 0], [0, 0, 5], [0, 38, 5]], other: [[0, 38, 5], [0, 0, 5], [12.5, 12.5, 0], [12.5, 38, 0]] },
+  { id: 14, corners: [[-38, -12.5, 0], [-12.5, -12.5, 0], [0, 0, 5], [-38, 0, 5]], other: [[-38, 0, 5], [0, 0, 5], [-12.5, 12.5, 0], [-38, 12.5, 0]] },
+  { id: 15, corners: [[38, -12.5, 0], [38, 0, 5], [0, 0, 5], [12.5, -12.5, 0]], other: [[38, 0, 5], [38, 12.5, 0], [12.5, 12.5, 0], [0, 0, 5]] },
+] as { id: number; corners: Corner[]; other: Corner[] }[]
+const buttons = [
+  { id: 0, x: 0, y: 35 },
+  { id: 1, x: 35, y: 0 },
+  { id: 2, x: -35, y: 0 },
+  { id: 3, x: 0, y: -35 },
+]
+// Nightjar's folded bird, small, on the button in the middle.
+const bird = 'M1 3 39 24 48 16 54 18 63 25 52 24 46 41 36 45 4 61 24 39Z'
+---
+
+<svg class="pad-art" viewBox="0 0 640 420" aria-hidden="true" data-art>
+  <defs>
+    <pattern id="pad-grain" width="220" height="220" patternUnits="userSpaceOnUse"><image href={paper.src} width="220" height="220" /></pattern>
+    <radialGradient id="pad-hole"><stop offset="0.55" stop-color="var(--hole)" /><stop offset="1" stop-color="var(--hole-rim)" /></radialGradient>
+    <radialGradient id="pad-shade"><stop offset="0.5" stop-color="var(--hole)" stop-opacity="0.75" /><stop offset="1" stop-color="var(--hole)" stop-opacity="0" /></radialGradient>
+    <filter id="pad-lift" x="-15%" y="-10%" width="130%" height="140%" color-interpolation-filters="sRGB"><feDropShadow class="lift" dx="0" dy="18" stdDeviation="18" /></filter>
+    <clipPath id="pull-6"><rect x="80" y="0" width="160" height="0" data-fill="6"></rect></clipPath>
+    <clipPath id="pull-7"><rect x="400" y="0" width="160" height="0" data-fill="7"></rect></clipPath>
+  </defs>
+  <path class="threads" d="M206 40V-900M434 40V-900" />
+  {
+    [6, 7].map((id) => (
+      <g class="part" data-pull={id}>
+        <Facets faces={side(pull, id === 6)} />
+        <g class="part on" clip-path={`url(#pull-${id})`}><Facets faces={side(pull, id === 6)} /></g>
+      </g>
+    ))
+  }
+  {[4, 5].map((id) => <g class="part high" data-part={id}><Facets faces={side(bumper, id === 4)} /></g>)}
+  <g class="body" filter="url(#pad-lift)">
+    <Facets faces={body} />
+    <path class="grain" d={outline} fill="url(#pad-grain)" />
+  </g>
+  <g class="wells">
+    <g class="well" data-swap="stick" transform="translate(170 170)"><circle class="hole" r="43" fill="url(#pad-hole)" /><g data-cap><circle class="under" r="40" cx="5" cy="8" fill="url(#pad-shade)" /><g class="part" data-part="10"><Facets faces={cap} /></g><g class="part low" data-part="10"><Facets faces={dish} /></g></g></g>
+    <g class="well" transform="translate(389 228)"><circle class="hole" r="43" fill="url(#pad-hole)" /><g data-cap><circle class="under" r="40" cx="5" cy="8" fill="url(#pad-shade)" /><g class="part" data-part="11"><Facets faces={cap} /></g><g class="part low" data-part="11"><Facets faces={dish} /></g></g></g>
+    <g class="well cross" data-swap="cross" transform="translate(251 228)">
+      <circle class="hole soft" r="46" />
+      {arms.map(({ id, corners, other }) => <g class="part" data-part={id}><Facets faces={[face(corners), face(other)]} /></g>)}
+    </g>
+  </g>
+  <g transform="translate(470 170)">
+    {
+      buttons.map(({ id, x, y }) => (
+        <g transform={`translate(${x} ${y})`}>
+          <circle class="under" r="22" cx="3" cy="5" fill="url(#pad-shade)" />
+          <g class="part" data-part={id}><Facets faces={round} /><text class="letter" y="0.5" data-letter={id}></text></g>
+        </g>
+      ))
+    }
+  </g>
+  <g class="part" data-part="8"><path class="slot" d="M263 141h20a8 8 0 0 1 0 16h-20a8 8 0 0 1 0-16Z" /></g>
+  <g class="part" data-part="9"><path class="slot" d="M357 141h20a8 8 0 0 1 0 16h-20a8 8 0 0 1 0-16Z" /></g>
+  <g transform="translate(320 143)"><g class="part guide" data-part="16"><Facets faces={guide} /><path class="bird" transform="translate(-10.5 -10.5) scale(0.33)" d={bird} /></g></g>
+  <g class="hits">
+    <path data-hit="6" d="M102 92V0H222V52H152L108 82Z" /><path data-hit="7" d="M538 92V0H418V52H488L532 82Z" />
+    <path data-hit="4" d="M72 128 92 78 152 48H234L242 96H170L110 100Z" /><path data-hit="5" d="M568 128 548 78 488 48H406L398 96H470L530 100Z" />
+    <g data-swap="stick" transform="translate(170 170)"><circle class="round" data-hit="stick-0" r="48" /></g><circle class="round" data-hit="stick-1" cx="389" cy="228" r="48" />
+    <g data-swap="cross" transform="translate(251 228)">
+      <path data-hit="12" d="M0 0-23-23V-48H23V-23Z" /><path data-hit="13" d="M0 0 23 23V48H-23V23Z" /><path data-hit="14" d="M0 0-23 23H-48V-23H-23Z" /><path data-hit="15" d="M0 0 23-23H48V23H23Z" />
+    </g>
+    <circle data-hit="0" cx="470" cy="205" r="24" /><circle data-hit="1" cx="505" cy="170" r="24" /><circle data-hit="2" cx="435" cy="170" r="24" /><circle data-hit="3" cx="470" cy="135" r="24" />
+    <path data-hit="8" d="M250 128H296V170H250Z" /><path data-hit="9" d="M344 128H390V170H344Z" /><circle data-hit="16" cx="320" cy="143" r="23" />
+  </g>
+</svg>
+
+<style>
+  .pad-art {
+    inline-size: 100%;
+    block-size: auto;
+    overflow: visible;
+  }
+
+  .part {
+    --hi: var(--part-hi);
+    --lo: var(--part-lo);
+  }
+
+  .part.high {
+    --hi: var(--part-high);
+  }
+
+  .part.low {
+    --hi: color-mix(in oklab, var(--part-hi) 72%, var(--part-lo));
+  }
+
+  .part.on,
+  .part.on .part {
+    --hi: var(--ruby-hi);
+    --lo: var(--ruby-lo);
+  }
+
+  .body {
+    --hi: var(--paper-hi);
+    --lo: var(--paper-lo);
+  }
+
+  /* As a filter in the drawing itself: WebKit leaves out CSS filters on parts of an SVG. */
+  .lift {
+    flood-color: var(--shadow);
+  }
+
+  .grain {
+    mix-blend-mode: soft-light;
+    opacity: 0.6;
+  }
+
+  .threads {
+    fill: none;
+    stroke: var(--thread);
+    stroke-width: 1.2;
+  }
+
+  .soft {
+    fill: var(--hole);
+    opacity: 0.16;
+  }
+
+  .slot {
+    fill: var(--part-lo);
+    stroke: color-mix(in oklab, var(--part-hi) 60%, var(--part-lo));
+    stroke-width: 1.5;
+  }
+
+  .on .slot {
+    fill: var(--ruby-lo);
+    stroke: var(--ruby-hi);
+  }
+
+  .bird {
+    fill: var(--paper-hi);
+    opacity: 0.92;
+  }
+
+  .letter {
+    fill: var(--paper-hi);
+    font-size: 15px;
+    font-weight: var(--weight-bold);
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+
+  .hits > * {
+    fill: transparent;
+    cursor: pointer;
+  }
+</style>

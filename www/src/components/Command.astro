@@ -1,0 +1,100 @@
+---
+/** A line to copy: a command, an address, a code. It is always there in full, because some of these are typed with a
+ *  remote: a long one goes on in the next line, after a slash or before a capital rather than inside a word or an option. */
+import Icon from '@/components/Icon.astro'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  text: string
+  lang: Lang
+}
+const { text, lang } = Astro.props
+const parts = text.split(/(?<=\w\/)(?=\w)|(?<=\w\.)(?=[A-Z])/).map((part) => part.split(/(--[\w-]+)/))
+const words = lang === 'de' ? { copy: 'Kopieren', done: 'Kopiert' } : { copy: 'Copy', done: 'Copied' }
+---
+
+<div class="command">
+  <code>{parts.map((part, i) => <>{i > 0 && <wbr />}{part.map((bit, j) => (j % 2 ? <span>{bit}</span> : bit))}</>)}</code>
+  <button type="button" data-copy={text} data-done={words.done}><Icon name="copy" size={18} /><span aria-live="polite">{words.copy}</span></button>
+</div>
+
+<script>
+  import { copy } from '@/lib/copy.ts'
+
+  document.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-copy]')
+    const code = button?.previousElementSibling
+    if (button && code) void copy(button, code, button.dataset['copy'])
+  })
+</script>
+
+<style>
+  .command {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+    border-radius: var(--radius);
+    background: var(--sunken);
+    color: var(--ink);
+  }
+
+  code {
+    flex: 1;
+    min-inline-size: 0;
+    padding-block: var(--space-3);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+    overflow-wrap: anywhere;
+  }
+
+  code span {
+    white-space: nowrap;
+  }
+
+  button {
+    display: none;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: 9px;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  :global(.js) button {
+    display: inline-flex;
+  }
+
+  @media (hover: hover) {
+    button:hover {
+      background: var(--control);
+    }
+  }
+
+  /* the button moves under the line */
+  @media (max-width: 559px) {
+    .command {
+      display: grid;
+      gap: 0;
+      padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+    }
+
+    code {
+      padding-block: var(--space-2) 0;
+    }
+
+    button {
+      justify-self: end;
+    }
+  }
+
+  /* https://ramazankara.github.io/ fits into one line */
+  @media (max-width: 339px) {
+    code {
+      font-size: var(--text-xs);
+    }
+  }
+</style>

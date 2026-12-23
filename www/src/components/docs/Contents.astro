@@ -1,0 +1,90 @@
+---
+/** "On this page": the sections, and below the one being read its parts. */
+import type { Heading } from '@/docs/markdown.ts'
+
+interface Props {
+  headings: readonly Heading[]
+}
+
+const sections: { heading: Heading; parts: Heading[] }[] = []
+for (const heading of Astro.props.headings) {
+  if (heading.depth === 2) sections.push({ heading, parts: [] })
+  else if (heading.depth === 3) sections.at(-1)?.parts.push(heading)
+}
+---
+
+<nav aria-labelledby="contents-title">
+  <h2 id="contents-title">On this page</h2>
+  <ul role="list" data-contents>
+    {
+      sections.map(({ heading, parts }) => (
+        <li>
+          <a href={`#${heading.id}`}>{heading.text}</a>
+          {parts.length > 0 && (
+            <ul role="list">
+              {parts.map((part) => (
+                <li>
+                  <a href={`#${part.id}`}>{part.text}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))
+    }
+  </ul>
+</nav>
+
+<style>
+  h2 {
+    padding: 0 var(--space-3) var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0;
+  }
+
+  a {
+    display: flex;
+    align-items: center;
+    min-block-size: 32px;
+    padding: 5px var(--space-3);
+    border-radius: var(--radius-sm);
+    color: var(--ink-2);
+    font-size: 14px;
+    line-height: 1.35;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+
+  ul ul a {
+    padding-inline-start: calc(var(--space-3) + 14px);
+    color: var(--muted);
+  }
+
+  a[aria-current] {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* Beside the text only the section being read shows its parts; a script says which one that is. */
+  @media (min-width: 1240px) {
+    :global(.js) li:not(.open) > ul {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1239px), (pointer: coarse) {
+    a {
+      min-block-size: var(--control-height);
+      font-size: var(--text-sm);
+    }
+  }
+
+  @media (hover: hover) {
+    a:hover {
+      background: var(--control);
+      color: var(--ink);
+    }
+  }
+</style>

@@ -1,0 +1,18 @@
+---
+/** The lines other companies ask for when their names are used. They stay in English on every page. */
+const lines = [
+  '©2026 Valve Corporation. Steam and the Steam logo are trademarks and/or registered trademarks of Valve Corporation in the U.S. and/or other countries.',
+  'Microsoft, Windows and Xbox are trademarks of the Microsoft group of companies.',
+  'PlayStation, DualSense and DUALSHOCK are registered trademarks or trademarks of Sony Interactive Entertainment Inc.',
+  'Android is a trademark of Google LLC.',
+  'iPhone, iPad, Apple TV and Mac are trademarks of Apple Inc., registered in the U.S. and other countries and regions.',
+  'LG and webOS are trademarks of LG Electronics Inc.',
+  'Fire TV is a trademark of Amazon.com, Inc. or its affiliates.',
+  'NVIDIA, NVIDIA RTX, GeForce RTX, and related marks are trademarks and/or registered trademarks of NVIDIA Corporation in the United States and other countries.',
+  'All other trademarks are the property of their respective owners. Rubylight and Nightjar are independent projects and are not affiliated with or endorsed by them.',
+]
+---
+
+<ul class="brands fine" role="list" lang="en">
+  {lines.map((line) => <li>{line}</li>)}
+</ul>

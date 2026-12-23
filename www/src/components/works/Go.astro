@@ -1,0 +1,14 @@
+---
+/** A link on a line of its own. Only one to another site has an arrow. */
+import More from '@/components/More.astro'
+import type { Link } from '@/data/works.ts'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  link: Link
+  lang: Lang
+}
+const { link, lang } = Astro.props
+---
+
+<More href={link.href[lang]} text={link.text[lang]} lang={lang} bare />

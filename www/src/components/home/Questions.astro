@@ -1,0 +1,61 @@
+---
+/** What people ask before they install, each with its answer behind one press. */
+import Fold from '@/components/Fold.astro'
+import More from '@/components/More.astro'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { type Way, questions } from './later.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const address = ({ guide, route, anchor }: Way) => (guide ? `/docs/${guide}/${anchor ? `#${anchor}` : ''}` : to(route ?? 'docs', lang, anchor))
+---
+
+<section class="questions section" id="questions" aria-labelledby="questions-title">
+  <div class="wrap">
+    <h2 class="headline" id="questions-title">{questions.title[lang]}</h2>
+    <div class="list">
+      {
+        questions.list.map(({ ask, say, more }) => (
+          <Fold title={ask[lang]}>
+            <p>{say[lang]}</p>
+            {more && <p><More href={address(more)} text={more.text[lang]} lang={lang} /></p>}
+          </Fold>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .questions {
+    background: var(--bg);
+  }
+
+  .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
+    gap: var(--space-6) clamp(40px, 7vw, 112px);
+  }
+
+  h2 {
+    align-self: start;
+    position: sticky;
+    inset-block-start: calc(var(--head) + var(--space-5));
+  }
+
+  .list {
+    border-block-start: 1px solid var(--line);
+  }
+
+  @media (max-width: 899px) {
+    .wrap {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    h2 {
+      position: static;
+    }
+  }
+</style>

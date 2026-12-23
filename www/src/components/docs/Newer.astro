@@ -1,0 +1,40 @@
+---
+/** "Version 8.2.0 is out": stands beside the newest version's notes. They are as old as the site's last build, and the
+ *  server hears of a new version sooner. Its room is there from the start, so that nothing moves when it appears. */
+import type { Product } from '@/docs/places.ts'
+
+interface Props {
+  product: Product
+  /** The version the notes are about. */
+  version: string
+}
+const { product, version } = Astro.props
+---
+
+<p class="newer" data-newer={product} data-version={version}></p>
+
+<script>
+  import { type Product, page, version } from '@/data/releases.ts'
+  import { fresh, newer } from '@/lib/releases.ts'
+
+  void fresh().then((from) => {
+    for (const line of document.querySelectorAll<HTMLElement>('[data-newer]')) {
+      const product = line.dataset['newer'] as Product
+      const release = from && newer(from, product, line.dataset['version'] ?? '')
+      if (!release) continue
+      const link = document.createElement('a')
+      link.href = page(product, release)
+      link.textContent = 'Its notes are on GitHub'
+      line.append(`Version ${version(release)} is out. `, link, '.')
+    }
+  })
+</script>
+
+<style>
+  .newer {
+    min-inline-size: min(20em, 100%);
+    min-block-size: 1lh;
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+</style>

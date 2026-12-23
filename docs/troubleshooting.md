@@ -6,13 +6,29 @@ Start with the stream card on **Home**, **Help → Log analysis** and the host l
 
 | Area | Symptoms |
 | --- | --- |
-| Install and start | [This PC cannot run Rubylight](#setup-or-the-host-says-this-pc-cannot-run-rubylight) · [Console or port](#the-console-will-not-open-or-a-port-is-occupied) · [Setup stops because of a folder](#setup-stops-because-of-a-folder) · [Queued update](#an-update-stays-queued) · [Drivers](#a-driver-is-missing-or-out-of-date) |
+| Install and start | [Windows or antivirus warning](#windows-or-an-antivirus-warns-about-the-setup-file) · [This PC cannot run Rubylight](#setup-or-the-host-says-this-pc-cannot-run-rubylight) · [Console or port](#the-console-will-not-open-or-a-port-is-occupied) · [Setup stops because of a folder](#setup-stops-because-of-a-folder) · [Queued update](#an-update-stays-queued) · [Drivers](#a-driver-is-missing-or-out-of-date) |
 | Connecting | [Pairing](#moonlight-cannot-find-or-pair-with-the-pc) · [Outside your network](#clients-outside-your-network-cannot-connect) · [Browser stream or guest link](#the-browser-stream-or-a-guest-link-fails-to-connect) · [os error 10035](#the-stream-disconnects-after-a-second-with-os-error-10035) · [Drops and timeouts](#the-stream-breaks-up-drops-or-times-out-on-the-network) |
 | Picture | [Stream card warnings](#what-the-stream-card-warnings-mean) · [Codec not available](#the-client-asks-for-a-codec-this-gpu-cannot-encode) · [Black screen](#black-picture-no-display-or-wgc-fails) · [HDR colour](#hdr-looks-washed-out-too-bright-or-different-between-clients) · [Rainbow bands](#rainbow-bands-or-wrong-colours-on-the-virtual-display-with-a-radeon-gpu) · [Blurred PyroWave](#pyrowave-shows-blurred-grey-blocks) · [Stutter](#low-latency-is-reported-but-motion-still-stutters) · [Frozen picture](#the-picture-freezes-while-audio-and-input-continue) · [GPU reset](#the-picture-freezes-and-the-gpu-resets-during-a-stream) |
 | Displays | [Layout not restored](#monitors-stay-on-or-the-display-layout-does-not-return) · [Mode refused](#windows-refuses-the-virtual-displays-requested-mode) · [Display not active](#virtual-display-did-not-become-active-before-the-deadline) |
 | Sound and input | [Audio](#audio-cuts-out-or-lags) · [Controllers](#a-controller-or-other-input-does-nothing) · [reWASD](#rewasd-or-another-tool-doesnt-see-the-virtual-controller) · [Two controllers in Steam](#steam-shows-two-controllers) · [DualSense keeps vibrating](#a-dualsense-keeps-vibrating-after-steam-stops-it) · [Xbox button prompts](#games-show-xbox-button-prompts-with-a-dualsense) · [Steam Deck](#a-steam-deck-has-no-gyro-trackpads-or-back-grips) |
 | Games | [Playnite](#playnite-does-not-launch) · [RTSS](#rtss-does-not-start-or-the-game-ignores-the-cap) · [Nightjar host control](#nightjar-cannot-close-a-game-or-change-radeon-settings) |
 | Reporting | [Logs and a useful report](#logs-and-a-useful-report) |
+
+## Windows or an antivirus warns about the setup file
+
+**"Windows protected your PC"** comes from Microsoft Defender SmartScreen. It appears when Windows has not seen a file often enough to know it. New versions get it until enough people have installed them; it does not say that something bad was found in the file. For the same reason an antivirus can mistake a new version for a virus or a trojan.
+
+Leave the protection on and check whether the file is ours:
+
+1. **Its source.** Get the file from the [latest release](https://github.com/RamazanKara/Rubylight/releases/latest), not a copy from somewhere else.
+2. **Its signature.** Right-click the setup file and choose **Properties → Digital Signatures**. The name there has to be **Open Source Developer Ramazan Kara**. SmartScreen shows the same name as the publisher under **More info**. Only versions up to 4.7.1 have no signature.
+3. **Its checksum.** Open PowerShell in the folder with the file and run `Get-FileHash .\rubylight-setup-<version>.exe`. The result has to match the one beside the file's name in [`SHA256SUMS`](https://github.com/RamazanKara/Rubylight/releases/latest/download/SHA256SUMS), a list that every release carries.
+
+If the name or the checksum is a different one, don't run the file. Delete it and download it again.
+
+If both are right, it is the file we published. In SmartScreen's window, choose **More info**, then **Run anyway**. If your antivirus holds the file back, report it to the maker of the antivirus as a false alarm, and tell us in an [issue](https://github.com/RamazanKara/Rubylight/issues) which program it was and what it called the file.
+
+Nightjar's setup for Windows is signed with the same name. Its checksums are beside the files of [its latest release](https://github.com/RamazanKara/nightjar/releases/latest), in `SHA256SUMS-<version>.txt`. The [code signing policy](code-signing-policy.md) says what is signed and how.
 
 ## Setup or the host says this PC cannot run Rubylight
 

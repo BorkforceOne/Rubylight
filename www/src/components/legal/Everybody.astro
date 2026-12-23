@@ -1,0 +1,25 @@
+---
+/** The names from both contributor lists, as they run past at the very end of a film. */
+import client from '@repo/client/CONTRIBUTORS.md?raw'
+import host from '@repo/CONTRIBUTORS.md?raw'
+import { everybody, names } from './people.ts'
+
+const all = everybody(names(host, 'Testers and bug reporters'), names(client, 'Testers and bug reporters'))
+---
+
+<ul class="everybody" role="list">
+  {all.map((name) => <li>{name}</li>)}
+</ul>
+
+<style is:global>
+  .everybody {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2) clamp(14px, 1.8vw, 26px);
+    color: var(--ink-2);
+    font-size: var(--text-md);
+    line-height: var(--leading-snug);
+    overflow-wrap: anywhere;
+  }
+</style>

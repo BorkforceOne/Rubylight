@@ -1,0 +1,37 @@
+---
+/** A list on the open page below the sheets, with its heading in the same place as theirs. */
+interface Props {
+  title: string
+}
+const { title } = Astro.props
+---
+
+<section class="where" aria-labelledby="where-title">
+  <h2 id="where-title" class="subhead">{title}</h2>
+  <slot />
+</section>
+
+<style is:global>
+  .where {
+    display: grid;
+    gap: var(--space-6) var(--space-7);
+    padding-block-start: clamp(56px, 8vw, 112px);
+  }
+
+  .where > .points {
+    max-inline-size: 44rem;
+  }
+
+  /* In line with the text on the sheets */
+  @media (min-width: 700px) {
+    .where {
+      padding-inline: clamp(20px, 5.5vw, 80px);
+    }
+  }
+
+  @media (min-width: 1000px) {
+    .where {
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    }
+  }
+</style>

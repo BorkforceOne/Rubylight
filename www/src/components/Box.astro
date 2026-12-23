@@ -1,0 +1,97 @@
+---
+/** A little room of folded paper with one thing in it. It is a film of twelve pictures side by side (scene/boxes.py): dark
+ *  first, then the light goes on and the thing moves. That happens once when it comes into view, and again whenever one
+ *  points at it. The words beside it say everything it shows, so it is only decoration. */
+
+interface Props {
+  name: string
+}
+const { name } = Astro.props
+const sheets = import.meta.glob<string>('../assets/boxes/*.avif', { eager: true, query: '?url', import: 'default' })
+const sheet = (time: 'night' | 'day') => {
+  const file = sheets[`../assets/boxes/${name}-${time}.avif`]
+  if (!file) throw new Error(`There is no src/assets/boxes/${name}-${time}.avif. scene/boxes.py makes it.`)
+  return file
+}
+---
+
+<div class="box" data-box>
+  <img class="by-night" src={sheet('night')} width="6048" height="420" alt="" loading="lazy" decoding="async" />
+  <img class="by-day" src={sheet('day')} width="6048" height="420" alt="" loading="lazy" decoding="async" />
+</div>
+
+<script>
+  /** Lets the film run, from the dark. */
+  async function light(box: HTMLElement) {
+    const picture = [...box.querySelectorAll('img')].find((image) => image.offsetWidth > 0)
+    await picture?.decode().catch(() => undefined)
+    box.classList.remove('lit')
+    // the dark picture has to be there once, or nothing would seem to happen
+    requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('lit')))
+  }
+
+  const boxes = [...document.querySelectorAll<HTMLElement>('[data-box]')]
+  // those that come into view together light up one after the other, as in a house in the evening
+  let last = 0
+  const seen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue
+      seen.unobserve(target)
+      last = Math.max(performance.now(), last + 160)
+      setTimeout(() => light(target as HTMLElement), last - performance.now())
+    }
+  }, { threshold: 0.55 })
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  /** Nothing moves on this computer, or somebody has paused the page. */
+  const still = () => calm.matches || document.documentElement.classList.contains('held')
+  for (const box of boxes) {
+    seen.observe(box)
+    const about = box.closest<HTMLElement>('[data-about-box]') ?? box
+    about.addEventListener('pointerenter', ({ pointerType }) => {
+      if (pointerType === 'mouse' && !still() && box.classList.contains('lit')) light(box)
+    })
+  }
+</script>
+
+<style>
+  .box {
+    position: relative;
+    aspect-ratio: 6 / 5;
+    overflow: clip;
+    background: #34335a;
+  }
+
+  :global(:root[data-theme='light']) .box {
+    background: #dcd9d6;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :global(:root[data-theme='system']) .box {
+      background: #dcd9d6;
+    }
+  }
+
+  .box img {
+    --end: calc(-100% * 11 / 12) 0;
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    block-size: 100%;
+    inline-size: 1200%;
+    max-inline-size: none;
+  }
+
+  .box:global(.lit) img {
+    translate: var(--end);
+    transition: translate 0.92s steps(11, end);
+  }
+
+  :global(:root.held) .box img {
+    transition: none;
+  }
+
+  /* without scripts the light is on */
+  :global(:root:not(.js)) .box img {
+    translate: var(--end);
+  }
+</style>

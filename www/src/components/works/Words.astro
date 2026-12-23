@@ -1,0 +1,16 @@
+---
+/** A text in which *words read off a screen* stand out, and in which things that belong together stay on one line. */
+interface Props {
+  text: string
+}
+const space = '\u00a0'
+const parts = Astro.props.text
+  .replaceAll(' →', `${space}→`)
+  .replace(/→ (\S+) (?=\S+\*)/g, `→ $1${space}`)
+  .replace(/ (?=\(x64\)|GHz|Mbps|Mbit|fps)/g, space)
+  .replace(/(\d) (and|or|und|oder) (?=\d\d?\b)/g, `$1${space}$2${space}`)
+  .replace(/\b(Windows|macOS|tvOS|iPadOS|Android|Fire OS|Ubuntu|Debian|Fedora|RX|GTX|RTX|Stick) (?=\d)/g, `$1${space}`)
+  .split('*')
+---
+
+{parts.map((part, i) => (i % 2 ? <b>{part}</b> : part))}

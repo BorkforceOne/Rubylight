@@ -1,0 +1,240 @@
+---
+/** The owner's address on a paper envelope, with a stamp from the paper hills. The stamp and the postmark are drawn
+ *  here and say nothing that isn't in the text. */
+import Bird from '@/components/Bird.astro'
+import Owner from '@/components/legal/Owner.astro'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  lang: Lang
+  /** Small, where the sender would stand: which law asks for this. */
+  title: string
+}
+const { lang, title } = Astro.props
+
+/** A stamp's outline: a rectangle with round bites along each side. */
+function perforated(width: number, height: number, across: number, down: number, bite: number): string {
+  const side = (length: number, count: number, x: number, y: number) => {
+    const flat = (length / count - 2 * bite) / 2
+    return `l${x * flat} ${y * flat}a${bite} ${bite} 0 0 0 ${x * 2 * bite} ${y * 2 * bite}l${x * flat} ${y * flat}`.repeat(count)
+  }
+  return `M0 0${side(width, across, 1, 0)}${side(height, down, 0, 1)}${side(width, across, -1, 0)}${side(height, down, 0, -1)}Z`
+}
+
+/** One line of a postmark: gentle waves that run off to the left. */
+const wave = (y: number) => `M196 ${y}${'q-7 -7 -14 0t-14 0'.repeat(6)}`
+---
+
+<section class="letter" aria-labelledby="letter-title">
+  <h2 id="letter-title">{title}</h2>
+  <Owner lang={lang} show={['name', 'street', 'city', 'country', 'mail', 'phone', 'contact', 'tax']} />
+  <div class="post" aria-hidden="true">
+    <svg class="postmark" viewBox="0 0 300 120" fill="none" stroke="currentColor" stroke-width="2">
+      {[34, 48, 62, 76].map((y) => <path d={wave(y)}></path>)}
+      <circle cx="244" cy="58" r="50"></circle>
+      <circle cx="244" cy="58" r="31"></circle>
+      <path id="postmark-ring" d="M206.500 58a37.500 37.500 0 1 1 75 0a37.500 37.500 0 1 1 -75 0" stroke="none"></path>
+      <text stroke="none" fill="currentColor"><textPath href="#postmark-ring" startOffset="1%">RUBYLIGHT · NIGHTJAR · </textPath></text>
+      <path d="m244 40 18 18-18 18-18-18Zm-18 18h36m-18-18-5 18 5 18 5-18Z" stroke-linejoin="round"></path>
+    </svg>
+    <div class="stamp">
+      <svg viewBox="0 0 132 164">
+        <path class="paper" d={perforated(132, 164, 9, 11, 4)}></path>
+        <svg x="12" y="12" width="108" height="140" viewBox="0 0 108 140">
+          <rect class="sky" width="108" height="140"></rect>
+          <circle class="moon" cx="80" cy="30" r="13"></circle>
+          <path class="far" d="M0 88q18-20 38-12t34-4 36 6v62H0Z"></path>
+          <path class="mid" d="M0 106q24-16 46-6t62-10v50H0Z"></path>
+          <path class="near" d="M0 122q30-10 56 0t52-6v24H0Z"></path>
+        </svg>
+      </svg>
+      <Bird size={58} />
+    </div>
+  </div>
+</section>
+
+<style is:global>
+  .letter {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    gap: var(--space-5) var(--space-7);
+    padding: clamp(32px, 6vw, 80px) clamp(26px, 5.5vw, 80px);
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--panel), var(--sky-low) 16%);
+    box-shadow: var(--sheet-high);
+  }
+
+  /* The striped edge of an airmail letter */
+  .letter::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    padding: clamp(7px, 0.8vw, 10px);
+    border-radius: inherit;
+    background: repeating-linear-gradient(-45deg, #ce1e49 0 16px, transparent 0 32px, #54489a 0 48px, transparent 0 64px);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+
+  .letter::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: url('../../assets/paper.webp') 0 0 / 220px;
+    mix-blend-mode: soft-light;
+    opacity: calc(0.3 + 0.4 * var(--day));
+  }
+
+  .letter > h2 {
+    grid-row: 2;
+    max-inline-size: 17rem;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    letter-spacing: 0;
+    line-height: var(--leading);
+  }
+
+  .letter > .owner {
+    grid-row: 3;
+    font-size: clamp(1.25rem, 1rem + 1.2vw, 1.875rem);
+    letter-spacing: var(--tracking-tight);
+    line-height: 1.4;
+  }
+
+  .letter .name {
+    font-weight: var(--weight-bold);
+  }
+
+  .letter :is(.mail, .phone, .contact, .tax) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    font-size: clamp(1rem, 0.9rem + 0.5vw, 1.25rem);
+    letter-spacing: 0;
+  }
+
+  .letter .mail {
+    margin-block-start: var(--space-5);
+  }
+
+  .letter :is(.phone, .contact, .tax) {
+    margin-block-start: var(--space-2);
+  }
+
+  .letter .what {
+    inline-size: 100%;
+  }
+
+  .letter .owner a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+  }
+
+  .post {
+    position: relative;
+    grid-row: 1;
+    justify-self: end;
+    inline-size: clamp(92px, 11vw, 148px);
+  }
+
+  .stamp {
+    position: relative;
+    rotate: 2deg;
+  }
+
+  .stamp > svg:first-child {
+    inline-size: 100%;
+    block-size: auto;
+    filter: drop-shadow(0 1px 2px rgb(24 22 29 / 45%));
+  }
+
+  .stamp > svg:last-child {
+    position: absolute;
+    inset: 27% auto auto 16%;
+    inline-size: 48%;
+    block-size: auto;
+    filter: drop-shadow(0 3px 3px rgb(0 0 0 / 35%));
+  }
+
+  .stamp .paper {
+    fill: #fbf8f1;
+  }
+
+  .stamp .sky {
+    fill: #221b45;
+  }
+
+  .stamp .moon {
+    fill: #efe6d2;
+  }
+
+  .stamp .far {
+    fill: #4a3f86;
+  }
+
+  .stamp .mid {
+    fill: #352c66;
+  }
+
+  .stamp .near {
+    fill: #15112b;
+  }
+
+  .postmark {
+    position: absolute;
+    inset-block-start: 14%;
+    inset-inline-end: 66%;
+    inline-size: 224%;
+    max-inline-size: none;
+    color: var(--muted);
+    opacity: 0.5;
+    rotate: -7deg;
+  }
+
+  .postmark text {
+    font: var(--weight-semibold) 12.5px var(--font);
+    letter-spacing: 0.09em;
+  }
+
+  @media (min-width: 700px) {
+    .letter {
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+      row-gap: var(--space-4);
+    }
+
+    .letter > h2 {
+      grid-area: 1 / 1;
+    }
+
+    .letter > .owner {
+      grid-area: 2 / 1 / auto / -1;
+    }
+
+    .letter :is(.phone, .contact) {
+      margin-block-start: 0;
+    }
+
+    .letter .what {
+      inline-size: auto;
+      min-inline-size: 4.1em;
+    }
+
+    .post {
+      grid-area: 1 / 2;
+      margin: -16px -12px 0 0;
+    }
+  }
+
+  @media (min-width: 1000px) {
+    .letter > .owner {
+      grid-column: 2;
+    }
+  }
+</style>

@@ -1,0 +1,78 @@
+---
+/** Small print: the paper hills, the ways into its parts, then its sheets of paper. These pages name the owner, so they
+ *  ask search engines to leave them out; every page links to them in its foot. */
+import PageHead from '@/components/PageHead.astro'
+import type { Lang, Route } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+
+interface Props {
+  lang: Lang
+  route: Route
+  title: string
+  description: string
+  lead: string
+  /** Which hills: PageHead's seed. */
+  seed: number
+  /** The parts by their id, in order, when the text is long. */
+  parts?: Record<string, string>
+}
+const { lang, route, title, description, lead, seed, parts } = Astro.props
+---
+
+<Page lang={lang} route={route} title={title} description={description} hidden>
+  <PageHead title={title} lead={lead} seed={seed} low>
+    {
+      parts && (
+        <nav class="ways" aria-label={lang === 'de' ? 'Auf dieser Seite' : 'On this page'}>
+          {Object.entries(parts).map(([id, name]) => (
+            <a href={`#${id}`}>{name}</a>
+          ))}
+        </nav>
+      )
+    }
+  </PageHead>
+  <div class="wrap papers"><slot /></div>
+</Page>
+
+<style is:global>
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-5);
+    margin-block-start: var(--space-4);
+  }
+
+  .ways a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-height);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* The first sheet lies on the last hill. */
+  .papers {
+    position: relative;
+    margin-block-start: calc(-1 * clamp(28px, 5vw, 72px));
+    padding-block-end: var(--section);
+  }
+
+  .part .more {
+    margin-block-start: var(--space-6);
+  }
+
+  .part > .text > .object {
+    margin-block: var(--space-6);
+    padding: var(--space-5) clamp(20px, 3vw, 32px);
+    border-radius: var(--radius-lg);
+    background: var(--sunken);
+  }
+
+  .object h3 {
+    font-size: var(--text-lg);
+  }
+
+  .object p {
+    margin-block-start: var(--space-2);
+    color: var(--ink);
+  }
+</style>

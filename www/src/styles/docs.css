@@ -1,0 +1,588 @@
+/* The text of guides and release notes. Its HTML comes from the documents (src/docs/markdown.ts), so everything here
+   goes by element. The frame around it has its styles in src/components/docs. */
+
+/* The site's bar scrolls away on narrow windows: the guide's own bar takes its place. */
+@media (max-width: 959px) {
+  html .site-head.site-head.site-head {
+    position: absolute;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  html .site-head.site-head.site-head::after {
+    display: none;
+  }
+
+  html {
+    scroll-padding-top: 68px;
+  }
+}
+
+/* The sky of a guide's title, laid around the words as in PageHead.astro: --air and --foot are the title's room above and
+   below, as its padding in Frame.astro has them. */
+.guide-head {
+  --air: clamp(24px, 3vw, 44px);
+  --foot: calc(var(--rise) + clamp(28px, 3.4vw, 52px));
+}
+
+@media (min-width: 560px) and (min-aspect-ratio: 1/1) {
+  .guide-head {
+    --first: calc(100% - var(--head) - var(--air) * 0.3);
+  }
+}
+
+.guide-text {
+  container: text / inline-size;
+  font-size: var(--text-md);
+  line-height: 1.62;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 620px) {
+  .guide-text {
+    font-size: var(--text);
+  }
+}
+
+/* ---- Paragraphs, headings, lists ---- */
+
+.guide-text > * + * {
+  margin-block-start: 1em;
+}
+
+.guide-text :is(h2, h3, h4) {
+  position: relative;
+  scroll-margin-block-start: var(--space-3);
+}
+
+.guide-text > :is(h2, h3, h4) + * {
+  margin-block-start: var(--space-3);
+}
+
+.guide-text h2 {
+  font-size: var(--text-xl);
+  letter-spacing: var(--tracking-display);
+}
+
+.guide-text > * + h2 {
+  margin-block-start: 2.1em;
+}
+
+.guide-text h3 {
+  font-size: var(--text-lg);
+}
+
+.guide-text > * + h3 {
+  margin-block-start: 1.9em;
+}
+
+.guide-text > h2 + h3 {
+  margin-block-start: 1.1em;
+}
+
+.guide-text h4 {
+  font-size: var(--text-md);
+}
+
+.guide-text > * + h4 {
+  margin-block-start: 1.7em;
+}
+
+.guide-text :is(ul, ol) {
+  padding-inline-start: 1.35em;
+}
+
+.guide-text li + li {
+  margin-block-start: 0.45em;
+}
+
+.guide-text li > :is(ul, ol) {
+  margin-block-start: 0.45em;
+}
+
+.guide-text li > * + :is(p, .code, .table) {
+  margin-block-start: 0.7em;
+}
+
+.guide-text li::marker {
+  color: var(--muted);
+}
+
+.guide-text blockquote {
+  padding-inline-start: var(--space-5);
+  border-inline-start: 3px solid var(--line-strong);
+}
+
+.guide-text hr {
+  block-size: 1px;
+  margin-block: var(--space-7);
+  border: 0;
+  background: var(--line);
+}
+
+.guide-text a {
+  font-weight: inherit;
+}
+
+/* Where a link leaves this site */
+.guide-text a[rel~='noopener']::after {
+  content: '\2197';
+  content: '\2197' / ' (leads to another site)';
+  margin-inline-start: 0.12em;
+  color: var(--muted);
+  font-size: 0.78em;
+  text-decoration: none;
+  display: inline-block;
+}
+
+.guide-text a.here {
+  padding-inline: 0.35em;
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+  text-decoration: none;
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .guide-text :is(h2, h3, h4):hover > .here {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
+  .guide-text a.here {
+    display: none;
+  }
+}
+
+/* The place a link led to */
+.guide-text :is(h2, h3, h4):is(:target, :has(:target))::before {
+  content: '';
+  position: absolute;
+  inset: -6px -12px;
+  z-index: -1;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.guide-text {
+  isolation: isolate;
+}
+
+/* ---- Code ---- */
+
+.guide-text :is(code, kbd, samp) {
+  padding: 0.12em 0.36em;
+  border-radius: var(--radius-xs);
+  background: var(--sunken);
+  color: var(--ink);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
+.guide-text a code {
+  text-decoration: inherit;
+}
+
+.guide-text .code {
+  position: relative;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.guide-text pre {
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-x: auto;
+  border-radius: inherit;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.62;
+  tab-size: 4;
+  scrollbar-width: thin;
+}
+
+.guide-text pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+
+.guide-text pre .c {
+  color: var(--muted);
+}
+
+.guide-text pre .k {
+  color: var(--viz-2);
+}
+
+.guide-text pre .s {
+  color: var(--viz-4);
+}
+
+.guide-text pre .n,
+.guide-text pre .l {
+  color: var(--viz-1);
+}
+
+.guide-text pre .f {
+  color: var(--viz-3);
+}
+
+.guide-text pre .v {
+  color: var(--ink-2);
+}
+
+.guide-text .take {
+  display: none;
+  position: absolute;
+  inset: 5px 5px auto auto;
+  min-inline-size: var(--control-height);
+  min-block-size: var(--control-height);
+  padding-inline: var(--space-3);
+  border-radius: 9px;
+  background: var(--sunken);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.js .guide-text .take {
+  display: block;
+}
+
+.js .guide-text .take + *,
+.js .guide-text .code pre {
+  padding-inline-end: 84px;
+}
+
+@media (hover: hover) {
+  .guide-text .take:hover {
+    background: var(--control-hover);
+  }
+}
+
+/* ---- Tables ---- */
+
+.guide-text .table {
+  margin-block: 1.5em;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.guide-text table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.guide-text :is(th, td) {
+  padding: 11px var(--space-4) 11px 0;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.guide-text :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.guide-text th {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  vertical-align: bottom;
+}
+
+.guide-text th code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.94em;
+  font-weight: var(--weight-regular);
+  overflow-wrap: normal;
+}
+
+.guide-text td:first-child {
+  color: var(--ink);
+}
+
+.guide-text tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.guide-text :is(th, td).right {
+  text-align: end;
+}
+
+.guide-text :is(th, td).center {
+  text-align: center;
+}
+
+.guide-text td.short {
+  white-space: nowrap;
+}
+
+.guide-text td.text {
+  min-inline-size: 15em;
+}
+
+.guide-text td.long {
+  min-inline-size: 22em;
+}
+
+.guide-text .wraps td {
+  min-inline-size: 0;
+  white-space: normal;
+}
+
+.guide-text .table.wide {
+  /* the shadow says that there is more to the side */
+  background:
+    linear-gradient(to right, var(--panel) 30%, transparent) 0 0 / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--panel) 30%, transparent) 100% 0 / 48px 100% no-repeat local,
+    linear-gradient(to right, var(--line), transparent) 0 0 / 14px 100% no-repeat scroll,
+    linear-gradient(to left, var(--line), transparent) 100% 0 / 14px 100% no-repeat scroll;
+}
+
+/* Set as a list: the names on the left, the details on the right, each with its column's title. */
+.guide-text .spread {
+  overflow: visible;
+}
+
+.guide-text .spread :is(table, tbody, td) {
+  display: block;
+}
+
+.guide-text .spread :is(th, td) {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  text-align: start;
+  white-space: normal;
+}
+
+.guide-text .spread thead {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.guide-text .spread tr {
+  display: grid;
+  grid-template-columns: minmax(0, 30fr) minmax(0, 70fr);
+  column-gap: var(--space-5);
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--line);
+}
+
+.guide-text .spread td:first-child {
+  grid-row: 1 / span 12;
+  font-weight: var(--weight-medium);
+}
+
+.guide-text .spread td:nth-child(n + 3) {
+  margin-block-start: 6px;
+}
+
+.guide-text .spread td[data-label] {
+  --label: 7rem;
+  display: flow-root;
+  grid-column: 2;
+  padding-inline-start: calc(var(--label) + var(--space-3));
+}
+
+.guide-text .stacks td[data-label]::before {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 22px;
+}
+
+/* Beside the text and not in a grid with it: there, every piece of code in the text would be a cell of its own. */
+.guide-text .spread td[data-label]::before {
+  content: attr(data-label);
+  float: left;
+  inline-size: var(--label);
+  margin-inline-start: calc(-1 * (var(--label) + var(--space-3)));
+  overflow-wrap: anywhere;
+}
+
+.guide-text .spread td:empty {
+  display: none;
+}
+
+.guide-text .spread tbody tr:first-child {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+/* On narrow sheets every table of sentences is a list, and one of numbers keeps the width it needs. */
+@container text (max-width: 560px) {
+  .guide-text .wraps:not(.stacks) table {
+    min-inline-size: 500px;
+  }
+
+  .guide-text .stacks {
+    overflow: visible;
+  }
+
+  .guide-text .stacks :is(table, tbody, tr, td, td[data-label]) {
+    display: block;
+    min-inline-size: 0;
+    white-space: normal;
+  }
+
+  .guide-text .stacks thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .guide-text .stacks tr {
+    padding-block: var(--space-4);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .guide-text .stacks tbody tr:first-child {
+    padding-block-start: 0;
+    border-block-start: 0;
+  }
+
+  .guide-text .stacks td {
+    padding: 0;
+    border: 0;
+    text-align: start;
+  }
+
+  .guide-text .stacks td:empty {
+    display: none;
+  }
+
+  .guide-text .stacks td + td {
+    margin-block-start: var(--space-2);
+  }
+
+  .guide-text .stacks td:first-child {
+    font-weight: var(--weight-semibold);
+  }
+
+  .guide-text .stacks td[data-label] {
+    padding-inline-start: 0;
+  }
+
+  .guide-text .stacks td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    float: none;
+    inline-size: auto;
+    margin-inline-start: 0;
+  }
+}
+
+/* ---- Pictures ---- */
+
+.guide-text figure {
+  margin-block: 1.9em;
+}
+
+.guide-text .zoom {
+  display: block;
+  inline-size: fit-content;
+  margin-inline: auto;
+}
+
+.guide-text figure img {
+  border-radius: var(--radius);
+  box-shadow: var(--sheet);
+}
+
+.guide-text .gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: var(--space-5);
+  margin-block: 1.9em;
+}
+
+.guide-text .gallery figure {
+  margin: 0;
+}
+
+.guide-text figcaption {
+  margin-block-start: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.guide-text :is(.by-night, .by-day) {
+  display: block;
+}
+
+/* ---- Set apart, and folded away ---- */
+
+.guide-text .alert {
+  margin-block: 1.5em;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.guide-text .alert:is(.warning, .careful) {
+  background: var(--warn-soft);
+}
+
+.guide-text .alert > * + * {
+  margin-block-start: 0.6em;
+}
+
+.guide-text .alert .kind {
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+
+.guide-text details {
+  border-block: 1px solid var(--line);
+}
+
+.guide-text details + details {
+  margin-block-start: -1px;
+}
+
+.guide-text summary {
+  min-block-size: 56px;
+  padding-block: 14px;
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.guide-text summary::marker {
+  color: var(--muted);
+}
+
+.guide-text details > * + * {
+  margin-block-start: 0.8em;
+}
+
+.guide-text details[open] {
+  padding-block-end: var(--space-5);
+}
+
+.guide-text details[open] > summary + * {
+  margin-block-start: 0;
+}
+
+@media print {
+  .guide-text .take,
+  .guide-text .here {
+    display: none !important;
+  }
+}

@@ -1,0 +1,172 @@
+---
+/** All devices in a row on a paper hill, each a link to its files. The screen of the visitor's own one is lit; the
+ *  others wake up when they are pointed at. */
+import type { Lang } from '@/i18n/routes.ts'
+import { downloadText } from './download-text.ts'
+import Device, { type Kind } from './Device.astro'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = downloadText[lang].shelf
+const kinds = { rubylight: 'pc', android: 'phone', tv: 'tv', lg: 'lgtv', windows: 'desktop', linux: 'handheld', mac: 'mac', iphone: 'ipad' } as const satisfies Record<keyof typeof t.names, Kind>
+const ids = Object.keys(kinds) as (keyof typeof kinds)[]
+---
+
+<nav class="shelf" aria-label={t.label}>
+  <div class="hill" aria-hidden="true"><svg viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M-72 48L0 34C44 24 92 12 170 9 420 2 1020 3 1270 9 1350 12 1396 24 1440 34L1512 48V120H-72Z"></path></svg></div>
+  <ul role="list">
+    {ids.map((id) => <li class={id}><a href={`#${id}`}><Device kind={kinds[id]} /><span>{t.names[id]}</span></a></li>)}
+  </ul>
+</nav>
+
+<style>
+  .shelf {
+    /* how much of a drawing's own size the devices have, and how high the hill reaches */
+    --scale: clamp(0.62px, 0.0695vw, 1px);
+    --rise: 96px;
+    --curve: 96px;
+
+    position: relative;
+    margin-block-start: clamp(52px, 5.4vw, 80px);
+    font-size: var(--text-sm);
+  }
+
+  /* As wide as the window; the page's head cuts off what is too much. */
+  .hill {
+    position: absolute;
+    inset-block-end: -1px;
+    inset-inline-start: calc(50% - 50vw);
+    z-index: -1;
+    inline-size: 100vw;
+    block-size: var(--rise);
+    background: linear-gradient(var(--bg), var(--bg)) bottom / 100% calc(100% - var(--curve) / 2) no-repeat;
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 16%));
+  }
+
+  .hill svg {
+    inline-size: 100%;
+    max-inline-size: none;
+    overflow: visible;
+    block-size: var(--curve);
+    fill: var(--bg);
+  }
+
+  ul {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+
+  a {
+    display: grid;
+    justify-items: center;
+    gap: 14px;
+    padding-block-end: 22px;
+    color: var(--ink-2);
+    font-weight: var(--weight-semibold);
+    line-height: 1.25;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  a :global(.device) {
+    inline-size: calc(var(--wide-by) * var(--scale));
+  }
+
+  .rubylight {
+    --wide-by: 92;
+  }
+
+  .android {
+    --wide-by: 56;
+  }
+
+  .tv {
+    --wide-by: 184;
+  }
+
+  .lg {
+    --wide-by: 172;
+  }
+
+  .windows {
+    --wide-by: 146;
+  }
+
+  .linux {
+    --wide-by: 152;
+  }
+
+  .mac {
+    --wide-by: 158;
+  }
+
+  .iphone {
+    --wide-by: 128;
+  }
+
+  /* As soon as the visitor's device is known, only its own screen and the PC stay on. */
+  :global(html:is([data-visitor='windows'], [data-visitor='windows-arm'], [data-visitor='mac'], [data-visitor='linux'], [data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor='androidtv'], [data-visitor='firetv'], [data-visitor='lgtv'])) li:not(.rubylight) {
+    --lit: 0.16;
+  }
+
+  :global(html:is([data-visitor='windows'], [data-visitor='windows-arm'])) li.windows,
+  :global(html[data-visitor='mac']) li.mac,
+  :global(html[data-visitor='linux']) li.linux,
+  :global(html[data-visitor='android']) li.android,
+  :global(html:is([data-visitor='iphone'], [data-visitor='ipad'])) li.iphone,
+  :global(html:is([data-visitor='androidtv'], [data-visitor='firetv'])) li.tv,
+  :global(html[data-visitor='lgtv']) li.lg {
+    --lit: 1;
+  }
+
+  li:has(:focus-visible) {
+    --lit: 1 !important;
+  }
+
+  @media (hover: hover) {
+    li:hover {
+      --lit: 1 !important;
+    }
+
+    a:hover {
+      color: var(--ink);
+    }
+  }
+
+  /* Two rows of four, and the hill high enough for both. */
+  @media (max-width: 900px) {
+    .shelf {
+      --scale: clamp(0.44px, 0.118vw, 1px);
+      --label: calc(14px + 2.5em + var(--space-5));
+      --rise: calc(115 * var(--scale) + 2 * var(--label) + 20px);
+      --curve: 64px;
+
+      font-size: clamp(var(--text-xs), 2vw, var(--text-sm));
+    }
+
+    /* The tears in the sky behind them lie above the hill as well. */
+    :global(.download .page-head:has(.shelf)) {
+      --foot: max(290px, 190px + 28vw);
+    }
+
+    ul {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      align-items: end;
+      column-gap: var(--space-2);
+    }
+
+    a {
+      padding-block-end: var(--space-5);
+      white-space: normal;
+    }
+
+    a span {
+      min-block-size: 2.5em;
+    }
+  }
+</style>

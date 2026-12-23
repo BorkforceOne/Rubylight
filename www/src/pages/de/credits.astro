@@ -1,0 +1,69 @@
+---
+/** Der Abspann auf Deutsch: woher beide Programme kommen, wer was gemacht hat und was mit dem Code erlaubt ist.
+ *  Same parts in the same order as ../credits.astro. */
+import Button from '@/components/Button.astro'
+import Brands from '@/components/legal/Brands.astro'
+import Cast from '@/components/legal/Cast.astro'
+import CreditsPage from '@/components/legal/CreditsPage.astro'
+import Everybody from '@/components/legal/Everybody.astro'
+import Origin from '@/components/legal/Origin.astro'
+import Out from '@/components/legal/Out.astro'
+import Part from '@/components/legal/Part.astro'
+import { links } from '@/data/links.ts'
+import { to } from '@/i18n/routes.ts'
+
+const lang = 'de'
+---
+
+<CreditsPage
+  lang={lang}
+  title="Abspann"
+  description="Die Menschen und Projekte hinter Rubylight und Nightjar, die Lizenz und der Weg zum Quellcode."
+  headline="Abspann ab."
+  lead="Rubylight und Nightjar schreibt und pflegt RamazanKara. Ohne die Menschen auf dieser Seite gäbe es beide nicht. Danke euch allen."
+>
+  <Origin name="Rubylight">
+    <p>Rubylight, früher Butterpollo, begann als Fork von <Out lang={lang} href="https://github.com/Nonary/Vibepollo">Vibepollo</Out>. Danke an Nonary für Vibepollo, ClassicOldSong für <Out lang={lang} href="https://github.com/ClassicOldSong/Apollo">Apollo</Out> sowie LizardByte und alle, die an <Out lang={lang} href="https://github.com/SunshineStream/Sunshine">Sunshine</Out> mitgewirkt haben. Dass der AMD-Encoder von Haus aus so wenig verzögert, beruht auf der Arbeit von qiin2333 an <Out lang={lang} href="https://github.com/AlkaidLab/foundation-sunshine">Foundation Sunshine</Out> von AlkaidLab. PyroWave und Granite sind von Themaister. Das PyroWave-Protokoll für Moonlight und die Clients dazu stammen von joemossjr16.</p>
+    <p class="aside">Den Namen Butterpollo verdankt das Projekt dem Urteil eines Testers: „smooth as butter“, geschmeidig wie Butter.</p>
+  </Origin>
+  <Origin name="Nightjar">
+    <p>Nightjar ist ein Fork von <Out lang={lang} href="https://github.com/moonlight-stream/moonlight-android">Moonlight Android</Out> von Cameron Gutman, Diego Waxemberg, Aaron Neyer, Andrew Hennessy und weiteren. Sein Kern entstand aus <Out lang={lang} href="https://github.com/moonlight-stream/moonlight-common-c">moonlight-common-c</Out>, und die App für Computer baut auf <Out lang={lang} href="https://github.com/moonlight-stream/moonlight-qt">moonlight-qt</Out> auf, beide von Cameron Gutman und Mitwirkenden.</p>
+    <p class="aside">Moonlight begann als Projekt von Studierenden der Case Western Reserve University beim Hackathon MHacks.</p>
+  </Origin>
+
+  <Cast lang={lang} />
+
+  <section class="thanks" aria-labelledby="thanks">
+    <h2 id="thanks" class="headline">Besonderer Dank</h2>
+    <p class="lead">an alle, die Versionen getestet, Fehler gemeldet und sich mehr gewünscht haben</p>
+    <Everybody />
+    <p>Auch alle, deren Code über Vibepollo, Apollo, Sunshine und Moonlight dazugekommen ist, stehen in den vollständigen Listen, für <Out lang={lang} href={links.contributors}>Rubylight</Out> und für <Out lang={lang} href={links.clientContributors}>Nightjar</Out>.</p>
+  </section>
+
+  <div>
+    <Part id="licence" title="Schau hinein" line="Lizenz und Quellcode">
+      <h3>Quelloffen</h3>
+      <p>Rubylight und Nightjar sind quelloffen unter der <Out lang={lang} href={links.licence}>GPL-3.0</Out>. Du darfst sie benutzen, hineinschauen, sie verändern und weitergeben. Was hier verbessert wird, bleibt unter GPL-3.0, und Vibepollo kann es übernehmen.</p>
+      <p>Der Quellcode von beiden liegt bei GitHub: <Out lang={lang} href={links.host}>Rubylight</Out> und <Out lang={lang} href={links.client}>Nightjar</Out>.</p>
+
+      <h3>Wenn du auf diesem Code aufbaust</h3>
+      <p>Behalte die Hinweise zu Urheberrecht und Lizenz bei und nenne RamazanKara als ursprünglichen Autor. So verlangt es die GPL-3.0 für Hinweise und Änderungen.</p>
+
+      <h3>Was aus anderen Projekten kommt</h3>
+      <p>Die Datei <Out lang={lang} href={`${links.host}/blob/main/NOTICE`}>NOTICE</Out> nennt jeden übernommenen Teil, Datei für Datei, mit seinen Autoren und seiner Lizenz. Dazu gibt es eine <a href="/docs/third-party/">Liste für Rubylight</a> und eine <a href="/docs/nightjar/#license-and-credits">Liste für Nightjar</a>, beide auf Englisch.</p>
+      <p>RTX HDR und RTX Video nutzen das NVIDIA RTX Video SDK. Rubylight lädt es nur herunter, wenn du das möchtest.</p>
+
+      <h3>Die Schrift</h3>
+      <p>Diese Website und beide Programme sind in Figtree gesetzt. Copyright 2022 The Figtree Project Authors (<Out lang={lang} href="https://github.com/erikdkennedy/figtree">github.com/erikdkennedy/figtree</Out>), unter der <a href="/Figtree-OFL.txt">SIL Open Font License 1.1</a>.</p>
+    </Part>
+    <Part id="brands" title="Andere Namen">
+      <p>Rubylight und Nightjar sind unabhängige Projekte. Steht hier der Name eines anderen Produkts, sagt das nur, was zusammen funktioniert.</p>
+      <Brands />
+    </Part>
+  </div>
+
+  <section class="again" aria-labelledby="again">
+    <h2 id="again" class="headline">Neues Spiel?</h2>
+    <Button lang={lang} href={to('download', lang)} kind="primary" size="large" icon="down">Rubylight herunterladen</Button>
+  </section>
+</CreditsPage>

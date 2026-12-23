@@ -1,0 +1,37 @@
+---
+/** A QR code, made when the site is built: dark on light with its quiet zone in both themes. */
+import { encode } from 'uqr'
+
+interface Props {
+  text: string
+  label: string
+}
+const { text, label } = Astro.props
+const quiet = 4
+const { data, size } = encode(text, { ecc: 'M', border: 0 })
+const d = data
+  .map((row, y) => {
+    let line = ''
+    for (let x = 0; x < size; x++) {
+      if (!row[x]) continue
+      const start = x
+      while (row[x + 1]) x++
+      line += `M${start + quiet} ${y + quiet}h${x - start + 1}v1h-${x - start + 1}z`
+    }
+    return line
+  })
+  .join('')
+const whole = size + 2 * quiet
+---
+
+<svg class="qr" viewBox={`0 0 ${whole} ${whole}`} role="img" aria-label={label} shape-rendering="crispEdges"><path class="paper" d={`M0 0h${whole}v${whole}H0z`}></path><path class="ink" d={d}></path></svg>
+
+<style>
+  .paper {
+    fill: var(--qr-paper);
+  }
+
+  .ink {
+    fill: var(--qr-ink);
+  }
+</style>

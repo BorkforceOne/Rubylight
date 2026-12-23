@@ -1,0 +1,65 @@
+---
+/** Name, address and contact of whoever runs this site (src/data/imprint.ts). While the build doesn't know them, a gap
+ *  names the missing variable; a build for the public stops there instead. */
+import { contactLink, country, type Field, mailLink, owner, phoneLink, taxName, variables } from '@/data/imprint.ts'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  lang: Lang
+  show?: readonly Field[]
+}
+const { lang, show = ['name', 'street', 'city', 'country', 'mail', 'phone', 'contact'] } = Astro.props
+const found = owner()
+const words = {
+  en: { mail: 'E-mail', phone: 'Phone', contact: 'Quick contact', missing: 'missing' },
+  de: { mail: 'E-Mail', phone: 'Telefon', contact: 'Schneller Kontakt', missing: 'fehlt' },
+}[lang]
+const lines = show.filter((field) => found[field] !== '').map((field) => {
+  const value = found[field]
+  if (!value) return { field, gap: `${variables[field]} ${words.missing}` }
+  if (field === 'mail') return { field, what: words.mail, html: mailLink(value) }
+  if (field === 'phone') return { field, what: words.phone, html: phoneLink(value) }
+  if (field === 'contact') return { field, what: words.contact, html: contactLink(value) }
+  if (field === 'tax') return { field, what: taxName(value, lang), text: value }
+  return { field, text: field === 'country' ? country(value, lang) : value }
+})
+---
+
+<address class="owner">
+  {
+    lines.map((line) => (
+      <span class={`line ${line.field}`}>
+        {line.what && <span class="what">{line.what}</span>}
+        {line.gap ? <mark class="gap">{line.gap}</mark> : line.html ? <Fragment set:html={line.html} /> : line.text}
+      </span>
+    ))
+  }
+</address>
+
+<style is:global>
+  .owner {
+    color: var(--ink);
+    font-style: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .owner .line {
+    display: block;
+  }
+
+  .owner .what {
+    margin-inline-end: 0.5em;
+    color: var(--muted);
+  }
+
+  .gap {
+    display: inline-block;
+    margin-block: 2px;
+    padding: 1px 8px;
+    border: 1.5px dashed var(--warn);
+    border-radius: var(--radius-xs);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font: var(--weight-medium) 0.85em / 1.6 var(--mono);
+  }
+</style>

@@ -8,7 +8,7 @@
     <title>Rubylight</title>
     <authors>RamazanKara</authors>
     <projectUrl>https://github.com/RamazanKara/Rubylight</projectUrl>
-    <iconUrl>https://cdn.jsdelivr.net/gh/RamazanKara/Rubylight@v@VERSION@/site/favicon.svg</iconUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/RamazanKara/Rubylight@v@VERSION@/www/public/favicon.svg</iconUrl>
     <copyright>2026 RamazanKara</copyright>
     <licenseUrl>https://github.com/RamazanKara/Rubylight/blob/v@VERSION@/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>

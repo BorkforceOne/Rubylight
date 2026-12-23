@@ -1,0 +1,5 @@
+# rubylight.de: everything here may be read and found.
+User-agent: *
+Allow: /
+
+Sitemap: https://rubylight.de/sitemap-index.xml

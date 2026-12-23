@@ -1,0 +1,7 @@
+# Found a security problem in Rubylight, Nightjar or this website? Please tell us in private first. GitHub's forms
+# below reach only the people who can fix it. The first is for Rubylight and the website, the second for Nightjar.
+Contact: https://github.com/RamazanKara/Rubylight/security/advisories/new
+Contact: https://github.com/RamazanKara/nightjar/security/advisories/new
+Expires: 2027-12-21T12:00:00.000Z
+Preferred-Languages: en, de
+Canonical: https://rubylight.de/.well-known/security.txt

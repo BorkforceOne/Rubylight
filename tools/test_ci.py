@@ -2487,15 +2487,6 @@ class NightjarAutomationScripts(unittest.TestCase):
             _git(seed, 'push', '-q', 'origin', 'main')
             main_before = _git(origin, 'rev-parse', 'refs/heads/main')
 
-            pages = root / 'pages'
-            pages.mkdir()
-            _git(pages, 'init', '-q', '-b', 'gh-pages')
-            (pages / 'index.html').write_text('ok\n', encoding='utf-8')
-            _git(pages, 'add', '-A')
-            _git(pages, 'commit', '-q', '-m', 'seed pages')
-            _git(pages, 'remote', 'add', 'origin', str(origin))
-            _git(pages, 'push', '-q', 'origin', 'gh-pages')
-
             work = root / 'work'
             _git(root, 'clone', '-q', str(origin), 'work')
 
@@ -2525,18 +2516,20 @@ class NightjarAutomationScripts(unittest.TestCase):
             ok = subprocess.run(['node', script, '--event', str(event), '--today', '2026-11-25'],
                                 cwd=str(work), env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-            # main stayed untouched while device-results branch & gh-pages were updated.
+            # main stayed untouched while the device-results branch was updated.
             self.assertEqual(_git(origin, 'rev-parse', 'refs/heads/main'), main_before)
             data_tip = _git(origin, 'rev-parse', 'refs/heads/device-results')
             self.assertNotEqual(data_tip, main_before)
             self.assertIn('Pixel Test Device', _git(origin, 'show', f'{data_tip}:site/data/device-results.json'))
-            self.assertIn('Pixel Test Device', _git(origin, 'show', 'gh-pages:data/device-results.json'))
             self.assertEqual(len(comments), 1)
             self.assertIn('<!-- device-results-bot -->', comments[0]['body'])
             self.assertTrue(any(p[0].endswith('/issues/99') and p[1]['state'] == 'closed' for p in patches))
 
-            # Now test unexpected push/pages failure posts an explanatory failure comment.
-            _git(origin, 'branch', '-D', 'gh-pages')
+            # When the server refuses the push, a comment explains it.
+            refuse = origin / 'hooks/pre-receive'
+            refuse.parent.mkdir(exist_ok=True)
+            refuse.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+            refuse.chmod(0o755)
             fail_results = json.loads(json.dumps(fresh_results))
             fail_results['model'] = 'Pixel Fail Case'
             fail_results['decoderBenchmark']['results'][0]['medianDecodeMs'] = 3.7

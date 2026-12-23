@@ -1,0 +1,61 @@
+---
+/** The faces of a folded piece of paper. Its colours are --hi (in the light) and --lo (in the shade) of whatever is around it. */
+import type { Face } from './paper.ts'
+
+interface Props {
+  faces: Face[]
+}
+const { faces } = Astro.props
+---
+
+{faces.map(({ d, light }) => <path class={`fold-face l${light}`} d={d} />)}
+
+<style is:global>
+  /* The outline in the same colour closes the hairline gaps between neighbours. */
+  .fold-face {
+    fill: var(--face);
+    stroke: var(--face);
+    stroke-width: 0.6;
+    stroke-linejoin: round;
+  }
+
+  .fold-face.l0 {
+    --face: var(--lo);
+  }
+
+  .fold-face.l1 {
+    --face: color-mix(in oklab, var(--hi) 11%, var(--lo));
+  }
+
+  .fold-face.l2 {
+    --face: color-mix(in oklab, var(--hi) 22%, var(--lo));
+  }
+
+  .fold-face.l3 {
+    --face: color-mix(in oklab, var(--hi) 33%, var(--lo));
+  }
+
+  .fold-face.l4 {
+    --face: color-mix(in oklab, var(--hi) 44%, var(--lo));
+  }
+
+  .fold-face.l5 {
+    --face: color-mix(in oklab, var(--hi) 56%, var(--lo));
+  }
+
+  .fold-face.l6 {
+    --face: color-mix(in oklab, var(--hi) 67%, var(--lo));
+  }
+
+  .fold-face.l7 {
+    --face: color-mix(in oklab, var(--hi) 78%, var(--lo));
+  }
+
+  .fold-face.l8 {
+    --face: color-mix(in oklab, var(--hi) 89%, var(--lo));
+  }
+
+  .fold-face.l9 {
+    --face: var(--hi);
+  }
+</style>
