@@ -581,28 +581,22 @@ impl CapturePin {
     /// `lost` gets the reason when the pin or a later look through it fails.
     fn focus_pin(&self, target: InputTarget, lost: &TargetLost) -> Result<TargetPin> {
         let result = self.focus(|w, origin| {
-            let (cx, cy) = w.client_origin();
-            let (left, top) = origin.unwrap_or((cx, cy));
-            let point = move |x: u32, y: u32| -> Result<(u32, u32)> {
-                Ok((
-                    (i64::from(x) + i64::from(left) - i64::from(cx)).try_into()?,
-                    (i64::from(y) + i64::from(top) - i64::from(cy)).try_into()?,
-                ))
-            };
-            let pin = match target {
-                InputTarget::Keyboard {} => w.pin_keyboard_target()?,
-                InputTarget::Pointer { x, y } => {
-                    let (x, y) = point(x, y)?;
-                    w.pin_pointer_target(x, y)?
+            let pin = match (target, origin) {
+                (InputTarget::Keyboard {}, _) => w.pin_keyboard_target()?,
+                (InputTarget::Pointer { x, y }, None) => w.pin_pointer_target(x, y)?,
+                (InputTarget::Pointer { x, y }, Some(origin)) => {
+                    w.pin_desktop_pointer(origin, x, y)?
                 }
             };
             let lost = lost.clone();
             Ok(Box::new(move |next| {
                 let look = match next {
                     None => pin.recheck(),
-                    Some(InputTarget::Pointer { x, y }) => {
-                        point(x, y).and_then(|(x, y)| pin.recheck_pointer(x, y))
+                    Some(InputTarget::Pointer { x, y }) if origin.is_none() => {
+                        pin.recheck_pointer(x, y)
                     }
+                    // The pin is about the program in front, wherever the pointer goes.
+                    Some(InputTarget::Pointer { .. }) => pin.recheck(),
                     Some(InputTarget::Keyboard {}) => {
                         if !matches!(target, InputTarget::Keyboard {}) {
                             return false;
@@ -817,6 +811,10 @@ impl WindowSource for WindowVideo {
 
     fn target_lost_by(&self) -> Option<InputStop> {
         self.target_lost.get()
+    }
+
+    fn shows_desktop(&self) -> bool {
+        matches!(*self.target, CapturePin::Monitor(..))
     }
 
     fn capture_lead(&self) -> std::time::Duration {

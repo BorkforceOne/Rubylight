@@ -1,8 +1,21 @@
 //! Boundary and retirement tests for the private worker transport.
 
+use super::super::{
+    Receiver,
+    feed::input::{Error as InputError, Event, Link, Outcome, Request as InputRequest},
+};
 use super::*;
-use crate::workstation::{AccessPath, Attachment, Role};
-use std::{cell::RefCell, rc::Rc};
+use crate::workstation::{
+    AccessPath, Attachment, LockPolicy, Permissions, Role, SessionIdentity,
+    provider::{Coordinator, DeviceSession, StartRequest},
+    test_provider::FakeProvider,
+};
+use rubylight_wire::work_input::Channel;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{atomic::AtomicBool, mpsc},
+};
 
 #[test]
 fn approvals_are_one_use_and_cannot_move_across_pipes_sessions_or_presentations() {
@@ -1030,39 +1043,141 @@ fn worker_rejects_disappearance_during_capture_encode_or_poll_before_any_reply()
     }
 }
 
-/// Both ends of the private pipe on two threads, with a live coordinator.
+/// The private pipe between two threads.
+struct Duplex(mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>);
+impl Port for Duplex {
+    fn try_send(&mut self, data: &[u8]) -> Result<bool> {
+        self.0
+            .send(data.to_owned())
+            .map_err(|_| ProviderError::Unavailable)?;
+        Ok(true)
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+        match self.1.try_recv() {
+            Ok(data) => Ok(Some(data)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(ProviderError::Unavailable),
+        }
+    }
+}
+
+/// A device that has the picture and the input of `source`, whose worker runs in a thread of its
+/// own, with a live coordinator between them.
+pub(super) struct Live<S: WindowSource> {
+    pub(super) host: Coordinator<FakeProvider>,
+    pub(super) feed: Feed<S>,
+    receiver: Receiver,
+    link: Link,
+    client: Channel,
+    leases: Leases,
+    worker: std::thread::JoinHandle<()>,
+}
+
+/// The worker crashes as soon as `crashed` is set.
+pub(super) fn live<S>(
+    source: S,
+    crashed: &Arc<AtomicBool>,
+) -> Live<impl WindowSource<Encoded = AccessUnit> + use<S>>
+where
+    S: WindowSource<Encoded = Vec<u8>> + Send + 'static,
+{
+    let presentation = PresentationId::new();
+    let mut host = Coordinator::new(
+        FakeProvider::new()
+            .with_identity(SessionIdentity {
+                provider: "test".into(),
+                session_id: 2,
+                account: "S-1-5-21-1000".into(),
+                logon_id: 7,
+                desktop: r"WinSta0\Default".into(),
+                worker_pid: 42,
+                worker_created: 99,
+            })
+            .with_simple_leases(),
+    );
+    let owner = host
+        .start(StartRequest {
+            device: DeviceSession::new("dev-a", true, true),
+            role: Role::Control,
+            path: AccessPath::Lan,
+            presentation,
+            grant: Permissions {
+                viewer: Some(presentation),
+                control: true,
+                ..Default::default()
+            },
+            lock_policy: LockPolicy::DisconnectOnLock,
+        })
+        .unwrap()
+        .attachment;
+    let surface = Surface::open(&mut host, &owner, presentation).unwrap();
+    let session = surface.provider.clone();
+    let selection =
+        Selection::new(session.generation, ApprovalScope::for_surface(&surface)).unwrap();
+    let binding = Binding::new(session.generation, selection, [3; 16]).unwrap();
+
+    let (to_worker, from_host) = mpsc::channel();
+    let (to_host, from_worker) = mpsc::channel();
+    let crash = crashed.clone();
+    let worker = std::thread::spawn(move || {
+        let mut worker = Worker::new(Duplex(to_host, from_host), binding, source).unwrap();
+        while !crash.load(Ordering::SeqCst) && worker.pump().is_ok() {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+    });
+    let mut leases = Leases::default();
+    let port = Duplex(to_worker, from_worker);
+    let lease = leases.reserve(&owner, None).unwrap();
+    let mut feed = connect(lease, port, binding, &session, surface).unwrap();
+    let mut receiver = feed.subscribe(&mut host, &owner).unwrap();
+    while !feed.advance(&mut host, 6000).unwrap() {}
+    assert!(
+        feed.deliver(&mut host, &mut receiver, |_, _, _| true)
+            .unwrap()
+    );
+    let (window, incarnation) = receiver.window_key();
+    let request = InputRequest {
+        window,
+        incarnation,
+        challenge: [0x33; 16],
+        first_picture: 1,
+    };
+    let (link, invitation) = feed.bind_input(&mut host, &mut receiver, request).unwrap();
+    let client = invitation
+        .accept(&owner.workspace_token(), owner.generation, request)
+        .unwrap();
+    Live {
+        host,
+        feed,
+        receiver,
+        link,
+        client,
+        leases,
+        worker,
+    }
+}
+
+impl<S: WindowSource<Encoded = AccessUnit>> Live<S> {
+    /// The device sends this event.
+    pub(super) fn send(&mut self, event: Event) -> std::result::Result<Outcome, InputError> {
+        let record = self.client.seal(1, event).unwrap();
+        self.feed
+            .dispatch_input(&mut self.host, &self.receiver, self.link, &record)
+    }
+
+    /// The worker ends with its pipe.
+    pub(super) fn end(self) {
+        drop((self.feed, self.leases));
+        self.worker.join().unwrap();
+    }
+}
+
 mod ended_window {
     use super::*;
     use crate::workstation::{
-        AccessPath, LockPolicy, Permissions, Role, SessionIdentity,
-        presentation::feed::{
-            TargetPin,
-            input::{Endpoint, Error, Event, Request as InputRequest},
-        },
-        provider::{Coordinator, CoordinatorPhase, DeviceSession, StartRequest},
-        test_provider::FakeProvider,
+        presentation::feed::{TargetPin, input::Endpoint},
+        provider::CoordinatorPhase,
     };
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    };
-
-    struct Duplex(mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>);
-    impl Port for Duplex {
-        fn try_send(&mut self, data: &[u8]) -> Result<bool> {
-            self.0
-                .send(data.to_owned())
-                .map_err(|_| ProviderError::Unavailable)?;
-            Ok(true)
-        }
-        fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
-            match self.1.try_recv() {
-                Ok(data) => Ok(Some(data)),
-                Err(mpsc::TryRecvError::Empty) => Ok(None),
-                Err(mpsc::TryRecvError::Disconnected) => Err(ProviderError::Unavailable),
-            }
-        }
-    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Found {
@@ -1148,44 +1263,6 @@ mod ended_window {
         ] {
             for release in [Release::Confirmed, Release::Failed, Release::WorkerCrashed] {
                 let case = format!("{found:?}, {release:?}");
-                let presentation = PresentationId::new();
-                let mut host = Coordinator::new(
-                    FakeProvider::new()
-                        .with_identity(SessionIdentity {
-                            provider: "test".into(),
-                            session_id: 2,
-                            account: "S-1-5-21-1000".into(),
-                            logon_id: 7,
-                            desktop: r"WinSta0\Default".into(),
-                            worker_pid: 42,
-                            worker_created: 99,
-                        })
-                        .with_simple_leases(),
-                );
-                let owner = host
-                    .start(StartRequest {
-                        device: DeviceSession::new("dev-a", true, true),
-                        role: Role::Control,
-                        path: AccessPath::Lan,
-                        presentation,
-                        grant: Permissions {
-                            viewer: Some(presentation),
-                            control: true,
-                            ..Default::default()
-                        },
-                        lock_policy: LockPolicy::DisconnectOnLock,
-                    })
-                    .unwrap()
-                    .attachment;
-                let surface = Surface::open(&mut host, &owner, presentation).unwrap();
-                let session = surface.provider.clone();
-                let selection =
-                    Selection::new(session.generation, ApprovalScope::for_surface(&surface))
-                        .unwrap();
-                let binding = Binding::new(session.generation, selection, [3; 16]).unwrap();
-
-                let (to_worker, from_host) = mpsc::channel();
-                let (to_host, from_worker) = mpsc::channel();
                 let ends_itself = matches!(
                     found,
                     Found::AfterInput | Found::RefusingInput | Found::ClosingInput
@@ -1197,36 +1274,7 @@ mod ended_window {
                 };
                 let gone = window.gone.clone();
                 let crashed = Arc::new(AtomicBool::new(false));
-                let crash = crashed.clone();
-                let worker = std::thread::spawn(move || {
-                    let mut worker =
-                        Worker::new(Duplex(to_host, from_host), binding, window).unwrap();
-                    while !crash.load(Ordering::SeqCst) && worker.pump().is_ok() {
-                        std::thread::sleep(Duration::from_micros(100));
-                    }
-                });
-                let mut leases = Leases::default();
-                let port = Duplex(to_worker, from_worker);
-                let lease = leases.reserve(&owner, None).unwrap();
-                let mut feed = connect(lease, port, binding, &session, surface).unwrap();
-                let mut receiver = feed.subscribe(&mut host, &owner).unwrap();
-                while !feed.advance(&mut host, 6000).unwrap() {}
-                assert!(
-                    feed.deliver(&mut host, &mut receiver, |_, _, _| true)
-                        .unwrap()
-                );
-                let (window, incarnation) = receiver.window_key();
-                let request = InputRequest {
-                    window,
-                    incarnation,
-                    challenge: [0x33; 16],
-                    first_picture: 1,
-                };
-                let (link, invitation) =
-                    feed.bind_input(&mut host, &mut receiver, request).unwrap();
-                let mut client = invitation
-                    .accept(&owner.workspace_token(), owner.generation, request)
-                    .unwrap();
+                let mut live = live(window, &crashed);
 
                 match release {
                     Release::WorkerCrashed => crashed.store(true, Ordering::SeqCst),
@@ -1235,19 +1283,21 @@ mod ended_window {
                 let confirmed = release == Release::Confirmed;
                 match found {
                     Found::Capturing => {
-                        while feed.advance(&mut host, 6000).is_ok() {}
-                        assert_eq!(host.recheck_isolation().is_ok(), confirmed, "{case}");
+                        while live.feed.advance(&mut live.host, 6000).is_ok() {}
+                        let isolated = live.host.recheck_isolation();
+                        assert_eq!(isolated.is_ok(), confirmed, "{case}");
                         let phase = if confirmed {
                             CoordinatorPhase::Active
                         } else {
                             CoordinatorPhase::Blocked
                         };
-                        assert_eq!(host.phase(), phase, "{case}");
+                        assert_eq!(live.host.phase(), phase, "{case}");
                     }
                     Found::CheckingInput => {
                         // The worker may take a moment to crash.
+                        let input = live.host.window_input.as_ref().unwrap();
                         let checked = loop {
-                            match host.window_input.as_ref().unwrap().recheck(link) {
+                            match input.recheck(live.link) {
                                 Ok(true) => std::thread::yield_now(),
                                 checked => break checked,
                             }
@@ -1255,10 +1305,10 @@ mod ended_window {
                         assert_eq!(checked.is_ok(), confirmed, "{case}");
                     }
                     Found::ClosingInput => {
-                        while release == Release::WorkerCrashed && !worker.is_finished() {
+                        while release == Release::WorkerCrashed && !live.worker.is_finished() {
                             std::thread::yield_now();
                         }
-                        let closed = host.release_window_input();
+                        let closed = live.host.release_window_input();
                         assert_eq!(closed.is_ok(), confirmed, "{case}");
                     }
                     Found::BeforeInput | Found::AfterInput | Found::RefusingInput => {
@@ -1267,27 +1317,25 @@ mod ended_window {
                             down: true,
                         };
                         let result = loop {
-                            let record = client.seal(1, event).unwrap();
-                            match feed.dispatch_input(&mut host, &receiver, link, &record) {
+                            match live.send(event) {
                                 Ok(_) => std::thread::yield_now(),
                                 Err(error) => break error,
                             }
                         };
                         let expected = if confirmed {
-                            Error::Stale
+                            InputError::Stale
                         } else {
-                            Error::Unavailable
+                            InputError::Unavailable
                         };
                         assert_eq!(result, expected, "{case}");
                     }
                 }
                 if confirmed {
-                    assert!(host.release_window_input().is_ok(), "{case}");
-                    assert!(host.recheck_isolation().is_ok(), "{case}");
-                    assert_eq!(host.phase(), CoordinatorPhase::Active, "{case}");
+                    assert!(live.host.release_window_input().is_ok(), "{case}");
+                    assert!(live.host.recheck_isolation().is_ok(), "{case}");
+                    assert_eq!(live.host.phase(), CoordinatorPhase::Active, "{case}");
                 }
-                drop((feed, leases));
-                worker.join().unwrap();
+                live.end();
             }
         }
     }

@@ -12,19 +12,32 @@ use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod desktop_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod status_tests;
 
+/// Somebody who clicks beside the program may do so again and again. The log names the reason once
+/// in this time.
+const SAID_LATELY: Duration = Duration::from_secs(5);
+
 /// One line each time the worker let go of a window's input: the reason, never what was typed.
-fn log_stop(goes_on: bool, stop: Option<InputStop>) {
-    if !goes_on {
-        let reason = stop.map_or("unknown", InputStop::code);
-        tracing::info!(reason, "the worker let go of the input of a window of Work");
+fn log_stop(stop: Option<InputStop>) {
+    let reason = stop.map_or("unknown", InputStop::code);
+    tracing::info!(reason, "the worker let go of the input of a window of Work");
+}
+
+/// Whether the log should say now that a press did nothing. `said` is when it last did.
+fn says_again(said: &mut Option<Instant>, now: Instant) -> bool {
+    let lately = said.is_some_and(|said| now.saturating_duration_since(said) < SAID_LATELY);
+    if !lately {
+        *said = Some(now);
     }
+    !lately
 }
 
 struct Sender<P: Port> {
@@ -32,6 +45,8 @@ struct Sender<P: Port> {
     released: Arc<AtomicU64>,
     stream: u64,
     live: bool,
+    /// When the log last said why a press did nothing.
+    said: Option<Instant>,
 }
 
 pub(super) fn open<P: Port + Send + 'static>(
@@ -52,6 +67,7 @@ pub(super) fn open<P: Port + Send + 'static>(
             released,
             stream,
             live: true,
+            said: None,
         }) as Box<dyn Endpoint>
     }))
 }
@@ -69,7 +85,9 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                     active,
                     stop,
                 } if checked == stream => {
-                    log_stop(active, stop);
+                    if !active {
+                        log_stop(stop);
+                    }
                     Ok(active)
                 }
                 _ => Err(ProviderError::Unavailable),
@@ -90,7 +108,7 @@ impl<P: Port + Send> Endpoint for Sender<P> {
         require(self.live && event != Event::Release)?;
         let event = event.encode().map_err(|_| ProviderError::Unavailable)?;
         self.live = false;
-        let delivered = self.exchange(|channel| {
+        let (delivered, stop) = self.exchange(|channel| {
             let image = channel.last_picture.ok_or(ProviderError::Unavailable)?;
             let request = Request::SendInput {
                 stream: self.stream,
@@ -103,13 +121,22 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                     delivered,
                     stop,
                 } if stream == self.stream => {
-                    log_stop(delivered, stop);
                     channel.input_checked = true;
-                    Ok(delivered)
+                    Ok((delivered, stop))
                 }
                 _ => Err(ProviderError::Unavailable),
             }
         })?;
+        if !delivered {
+            log_stop(stop);
+        } else if let Some(stop) = stop
+            && says_again(&mut self.said, Instant::now())
+        {
+            tracing::info!(
+                reason = stop.code(),
+                "a press on Work's full desktop did nothing, it was beside the program in front"
+            );
+        }
         // A refusal also dropped the worker endpoint before replying.
         self.live = delivered;
         Ok(delivered)
@@ -175,6 +202,8 @@ pub(super) struct Route {
     unconfirmed: bool,
     /// Why the input ended, for the host's log.
     stop: Option<InputStop>,
+    /// Why the last press did nothing, for the same log.
+    missed: Option<InputStop>,
 }
 
 struct Muted {
@@ -243,12 +272,18 @@ impl Route {
             muted: Muted::NOTHING,
             unconfirmed: false,
             stop: None,
+            missed: None,
         }
     }
 
     /// Why the input ended. The endpoint knows best, else the window's own look at it.
     pub(super) fn stopped_by(&self, source: &impl WindowSource) -> Option<InputStop> {
         self.stop.or_else(|| source.target_lost_by())
+    }
+
+    /// Why the press that was just taken did nothing. Asking clears it.
+    pub(super) fn missed(&mut self) -> Option<InputStop> {
+        self.missed.take()
     }
 
     /// Keep what the endpoint says before it is closed.
@@ -395,11 +430,61 @@ impl Route {
                 return Ok(false);
             };
             *held = Some(pin);
-        } else if source.observe_target(target)? != TargetObservation::Matched {
-            return Ok(false);
+        } else {
+            // On the full desktop the pointer may leave the program with a button held. Only the
+            // program still has to be there.
+            let looked_at = if source.shows_desktop() {
+                InputTarget::Keyboard {}
+            } else {
+                target
+            };
+            if source.observe_target(looked_at)? != TargetObservation::Matched {
+                return Ok(false);
+            }
         }
         source.recheck()?;
         Ok(self.focus_matches(Some(target)))
+    }
+
+    /// On the full desktop the pointer also comes to what isn't the program in front. Nobody gets
+    /// anything there. While no button is held nothing is left behind either, so the input goes on:
+    /// always after a mere move, and after a press only if nothing else was wrong.
+    fn passes_by(&mut self, source: &impl WindowSource, event: Event) -> Result<bool> {
+        let beside = source.target_lost_by().filter(|stop| stop.is_beside());
+        let passes = match event {
+            Event::Move { .. } | Event::Pen { buttons: 0, .. } => true,
+            Event::Button { .. } | Event::Wheel { .. } | Event::Pen { .. } => beside.is_some(),
+            Event::Key { .. } | Event::Release => false,
+        };
+        if !passes || !source.shows_desktop() {
+            return Ok(false);
+        }
+        // A held key has a pin of its own, which still has to pass.
+        self.pointer = None;
+        if !self.focus_matches(None) {
+            return Ok(false);
+        }
+        match event {
+            Event::Button { button, .. } => {
+                // Its release finds nothing held and does nothing either.
+                self.buttons[usize::from(button)] = false;
+                self.missed = beside;
+            }
+            Event::Pen { buttons, .. } => {
+                // It may have hovered over the program until now.
+                if !self.operate(|endpoint| endpoint.release_pen())? {
+                    return Ok(false);
+                }
+                self.pen_buttons = 0;
+                self.pen_in_range = false;
+                if buttons != 0 {
+                    self.muted.pen = true;
+                    self.missed = beside;
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
     }
 
     /// True while a menu of the program is open. Nothing goes to the program then, but the route
@@ -489,13 +574,18 @@ impl Route {
             self.muted.add(event);
             return Ok(true);
         }
+        // A pin lives as long as something is held, so this is about earlier events.
+        let holds = self.pointer.is_some();
         let pinned = self.pin(source, target)?;
         if !pinned || !self.operate(|endpoint| endpoint.deliver(event))? {
-            let withheld = self.withheld_by_menu(press)?;
-            if pinned && !withheld {
-                self.note_stop();
+            if self.withheld_by_menu(press)? {
+                return Ok(true);
             }
-            return Ok(withheld);
+            if pinned {
+                self.note_stop();
+                return Ok(false);
+            }
+            return Ok(!holds && self.passes_by(source, event)?);
         }
         // A change during delivery leaves an uncertain outcome. Stop the
         // endpoint and never report that the event can be safely replayed.
@@ -504,6 +594,11 @@ impl Route {
         // Only a menu that the program opened because of the event is no change of the target.
         if !self.focus_matches(Some(target)) {
             if self.withheld_by_menu(false)? {
+                return Ok(true);
+            }
+            // A mere move has no outcome that could be uncertain.
+            let moves = matches!(event, Event::Move { .. } | Event::Pen { buttons: 0, .. });
+            if moves && !holds && self.passes_by(source, event)? {
                 return Ok(true);
             }
             self.close_endpoint()?;

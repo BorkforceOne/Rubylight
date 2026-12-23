@@ -370,9 +370,11 @@ where
                 require(self.last_picture == Some(image))?;
                 let route = self.input.as_mut().ok_or(ProviderError::Unavailable)?;
                 let delivered = route.deliver(stream, &mut self.source, event)?;
-                let stop = (!delivered)
-                    .then(|| route.stopped_by(&self.source))
-                    .flatten();
+                let stop = if delivered {
+                    route.missed()
+                } else {
+                    route.stopped_by(&self.source)
+                };
                 if !delivered {
                     // A refusal also acknowledges release of prior held
                     // controls. Do not send it if cleanup is uncertain.
@@ -598,7 +600,13 @@ mod tests {
                 Ok(Some(Box::new(Sink(self.delivered.clone(), self.fault))))
             }
             fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
-                Ok(Some(Box::new(|_| true)))
+                Ok((self.fault != "beside").then(|| Box::new(|_| true) as TargetPin))
+            }
+            fn target_lost_by(&self) -> Option<InputStop> {
+                (self.fault == "beside").then_some(InputStop::PointerOutside)
+            }
+            fn shows_desktop(&self) -> bool {
+                self.fault == "beside"
             }
             fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
                 unreachable!()
@@ -610,7 +618,7 @@ mod tests {
                 unreachable!()
             }
         }
-        for fault in ["none", "refused", "topology", "source"] {
+        for fault in ["none", "refused", "beside", "topology", "source"] {
             let delivered = Arc::new(AtomicBool::new(false));
             let binding = Binding::new(
                 5,
@@ -642,33 +650,36 @@ mod tests {
                     Request::SendInput {
                         stream: 4,
                         image: 3,
-                        event: Event::Move { x: 2, y: 3 }.encode().unwrap(),
+                        event: Event::Button {
+                            x: 2,
+                            y: 3,
+                            button: 1,
+                            down: true,
+                        }
+                        .encode()
+                        .unwrap(),
                     },
                 )
                 .unwrap(),
             );
             assert!(worker.pump().unwrap());
-            assert!(delivered.load(Ordering::SeqCst));
-            if fault == "none" {
+            assert_eq!(delivered.load(Ordering::SeqCst), fault != "beside");
+            // The host's log gets the reason with it.
+            let answer = match fault {
+                "none" => Some((true, None)),
+                "refused" => Some((false, Some(InputStop::PointerCovered))),
+                "beside" => Some((true, Some(InputStop::PointerOutside))),
+                _ => None,
+            };
+            if let Some(answer) = answer {
                 let reply = worker.active.unwrap().port.reply.unwrap();
                 assert!(matches!(
                     decode::<Reply>(key, 5, &reply),
                     Ok(Reply::InputResult {
                         stream: 4,
-                        delivered: true,
-                        stop: None
-                    })
-                ));
-            } else if fault == "refused" {
-                // The host's log gets the reason with it.
-                let reply = worker.active.unwrap().port.reply.unwrap();
-                assert!(matches!(
-                    decode::<Reply>(key, 5, &reply),
-                    Ok(Reply::InputResult {
-                        stream: 4,
-                        delivered: false,
-                        stop: Some(InputStop::PointerCovered),
-                    })
+                        delivered,
+                        stop,
+                    }) if (delivered, stop) == answer
                 ));
             } else {
                 // No delivery result, only the release of this stream.

@@ -497,6 +497,22 @@ impl BoundWindow {
 fn packed(x: i32, y: i32) -> Result<isize> {
     Ok((i16::try_from(x)? as u16 as u32 | ((i16::try_from(y)? as u16 as u32) << 16)) as isize)
 }
+/// The mouse as this control counts its place.
+fn place_in(control: &ObservedWindow, p: &PointerObservation) -> Result<isize> {
+    let is_open_list = |open: DropDown| open.is_list(Some(control));
+    if p.hit.is_none() && p.focus.drop_down.is_some_and(is_open_list) {
+        // An open list may hang over the program's edge, but nobody means a line of it out there.
+        // This is how Windows tells it so.
+        return packed(-1, -1);
+    }
+    let mut pt = POINT {
+        x: p.screen_x,
+        y: p.screen_y,
+    };
+    // SAFETY: this is a live local point, and the call only reads the control's place.
+    ensure!(unsafe { ScreenToClient(hwnd_of(control.handle), &mut pt) }.as_bool());
+    packed(pt.x, pt.y)
+}
 fn button(code: u16, down: bool, point: isize, mask: usize) -> Result<Message> {
     let (press, release, extra) = match code {
         1 => (WM_LBUTTONDOWN, WM_LBUTTONUP, 0),
@@ -610,6 +626,10 @@ impl WindowInput {
     fn is_held(&self, control: Control) -> bool {
         self.held.iter().any(|held| held.control == control)
     }
+    fn holds_button(&self) -> bool {
+        let mut held = self.held.iter();
+        held.any(|held| matches!(held.control, Control::Button(_)))
+    }
     fn modifiers(&self) -> Modifiers {
         Modifiers::of(self.held.iter().filter_map(|held| match held.control {
             Control::Key(code) => Some(code),
@@ -658,18 +678,64 @@ impl WindowInput {
         Ok(())
     }
     fn checked_pointer(&self, x: u32, y: u32) -> Result<PointerObservation> {
-        let (x, y) = if let Some((left, top)) = self.desktop_origin {
-            let (cx, cy) = self.window.client_origin();
-            (
-                (i64::from(x) + i64::from(left) - i64::from(cx)).try_into()?,
-                (i64::from(y) + i64::from(top) - i64::from(cy)).try_into()?,
-            )
-        } else {
-            (x, y)
+        let (x, y) = match self.desktop_origin {
+            Some(origin) => from_desktop(&self.window.evidence.client, origin, (x, y))?,
+            None => (x, y),
         };
         let p = self.window.observe_checked_pointer(x, y)?;
         ensure!(p.hit.is_some(), InputStop::PointerCovered);
         Ok(p)
+    }
+
+    /// The same for the mouse. On the full desktop it may leave the program while a button is held.
+    /// It then goes along right outside the program's edge with nothing under it. So only the
+    /// control that has the mouse or got the press hears of it, and letting go out there doesn't
+    /// press what lies at the edge. The same goes for a button that comes up because the input ends.
+    fn checked_mouse(&mut self, x: u32, y: u32) -> Result<PointerObservation> {
+        let seen = self.checked_pointer(x, y);
+        let beside = seen.as_ref().is_err_and(is_beside);
+        let Some(origin) = self
+            .desktop_origin
+            .filter(|_| beside && self.holds_button())
+        else {
+            return seen;
+        };
+        let client = self.window.evidence.client.clone();
+        let (screen_x, screen_y) = beside_edge(&client, origin, (x, y))?;
+        let mut focus = self.window.observe_checked_focus()?;
+        // An open list may hang over the edge there. It counts as in the way, because this isn't
+        // the line that the person points at.
+        let at = POINT {
+            x: screen_x,
+            y: screen_y,
+        };
+        let _ = dropdown::observe_hit(at, &mut focus, &self.window.evidence);
+        let p = PointerObservation {
+            focus,
+            client,
+            screen_x,
+            screen_y,
+            hit: None,
+        };
+        for held in &mut self.held {
+            // A control that is gone has nothing to come up in.
+            if let (Control::Button(_), Ok(place)) = (held.control, place_in(&held.target, &p)) {
+                held.up.2 = place;
+            }
+        }
+        Ok(p)
+    }
+
+    /// Where the pen goes. Windows itself takes it to whatever is there, so on the full desktop a
+    /// pen in contact stays where it left the program.
+    fn pen_point(&self, x: u32, y: u32) -> (u32, u32) {
+        let draws = self.desktop_origin.is_some() && self.pen_state.in_contact;
+        let last = self.pen_target.as_ref().filter(|_| draws);
+        let left = |_: &&PenTarget| {
+            let seen = self.checked_pointer(x, y);
+            seen.as_ref().is_err_and(is_beside)
+        };
+        last.filter(left).map_or((x, y), |last| (last.x, last.y))
     }
 
     /// Only the full desktop shows the open list of a drop-down field. The picture of a window
@@ -689,12 +755,12 @@ impl WindowInput {
     /// Beside an open list a press first closes the list, and on its field that is all it does.
     /// A move means nothing there: it would choose something that nobody sees.
     fn point(
-        &self,
+        &mut self,
         x: u32,
         y: u32,
         mouse: Mouse,
     ) -> Result<Option<(ObservedWindow, isize, isize)>> {
-        let mut p = self.checked_pointer(x, y)?;
+        let mut p = self.checked_mouse(x, y)?;
         if let Some(open) = self.list_in_the_way(&p) {
             match mouse {
                 Mouse::Moves => return Ok(None),
@@ -703,38 +769,36 @@ impl WindowInput {
                     if open.is_field(p.hit.as_ref()) {
                         return Ok(None);
                     }
-                    p = self.checked_pointer(x, y)?;
+                    p = self.checked_mouse(x, y)?;
                     ensure!(p.focus.drop_down.is_none(), InputStop::PointerCovered);
                 }
                 Mouse::ComesUp(_) => p.focus.capture = None,
             }
         }
         let drop_down = p.focus.drop_down;
-        let pressed = || {
-            let Mouse::ComesUp(code) = mouse else {
-                return Ok(None);
-            };
-            (self.held.iter())
-                .find(|held| held.control == Control::Button(code))
-                .map(|held| self.eligible(held.target.handle, drop_down))
-                .transpose()
-        };
+        let pressed = |held: &Held| self.eligible(held.target.handle, drop_down);
+        let mut held = self.held.iter();
         // Only without a capture: the control that got the press may be gone by now.
-        let hit = match p.focus.capture {
-            Some(capture) => capture,
-            None => pressed()?.or(p.hit).context(InputStop::PointerCovered)?,
+        let hit = match (&p.focus.capture, mouse) {
+            (Some(capture), _) => Some(capture.clone()),
+            (None, Mouse::ComesUp(code)) => held
+                .find(|held| held.control == Control::Button(code))
+                .map(pressed)
+                .transpose()?
+                .or_else(|| p.hit.clone()),
+            // A busy program may not have read the press yet. Its control has to learn that the
+            // mouse has left, or it takes letting go out there for a click.
+            (None, Mouse::Moves) if p.hit.is_none() => held
+                .rfind(|held| matches!(held.control, Control::Button(_)))
+                .and_then(|held| pressed(held).ok()),
+            (None, _) => p.hit.clone(),
         };
-        let mut pt = POINT {
-            x: p.screen_x,
-            y: p.screen_y,
+        // Beside the program nobody may be left who wants to hear of it.
+        let Some(hit) = hit else {
+            return Ok(None);
         };
-        // SAFETY: this is a live local point and a control checked just now.
-        ensure!(unsafe { ScreenToClient(hwnd_of(hit.handle), &mut pt) }.as_bool());
-        Ok(Some((
-            hit,
-            packed(pt.x, pt.y)?,
-            packed(p.screen_x, p.screen_y)?,
-        )))
+        let place = place_in(&hit, &p)?;
+        Ok(Some((hit, place, packed(p.screen_x, p.screen_y)?)))
     }
 
     fn inject_pen_steps(&mut self, steps: Vec<(POINTER_PEN_INFO, PenState)>) -> Result<()> {
@@ -880,11 +944,24 @@ impl WindowInput {
     pub fn send(&mut self, event: Event) -> Result<()> {
         let sent = self.send_checked(event);
         if let Err(error) = &sent {
+            if self.only_roams(event, error) {
+                return Ok(());
+            }
             self.stop = Some(stop_of(error).unwrap_or(InputStop::NotDelivered));
             // The key that it was shown for may never have arrived.
             self.shared.let_go();
         }
         sent
+    }
+    /// A mere move on the full desktop that reached nobody. While nothing is held it may fail for
+    /// any reason, also in the moment in which the program in front changes. While something is
+    /// held the pointer may only be beside the program.
+    fn only_roams(&self, event: Event, error: &anyhow::Error) -> bool {
+        matches!(event, Event::Move { .. })
+            && self.desktop_origin.is_some()
+            && !self.retired
+            && !self.pen_state.is_active()
+            && (self.held.is_empty() || is_beside(error))
     }
     fn send_checked(&mut self, event: Event) -> Result<()> {
         if !matches!(event, Event::Release) {
@@ -994,7 +1071,10 @@ impl WindowInput {
                 tilt_y,
                 buttons,
                 flags,
-            } => self.pen(x, y, pressure, tilt_x, tilt_y, buttons, flags),
+            } => {
+                let (x, y) = self.pen_point(x, y);
+                self.pen(x, y, pressure, tilt_x, tilt_y, buttons, flags)
+            }
             Event::Release => self.release(),
         }
     }
@@ -1069,6 +1149,11 @@ impl WindowInput {
 /// The fixed reason in an error. Its text never leaves the worker.
 pub fn stop_of(error: &anyhow::Error) -> Option<InputStop> {
     error.downcast_ref::<InputStop>().copied()
+}
+
+/// The pointer isn't over the window, and nothing else is wrong.
+fn is_beside(error: &anyhow::Error) -> bool {
+    stop_of(error).is_some_and(InputStop::is_beside)
 }
 
 /// How long Windows may take to show that nothing is held any more. A busy PC needs a while, and

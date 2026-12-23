@@ -276,6 +276,18 @@ impl Lists {
         // SAFETY: only asks which window is at a point.
         unsafe { WindowFromPhysicalPoint(POINT { x, y }) }.0 as usize == self.list
     }
+
+    /// The field moves down until only the first line of its open list lies within the form.
+    fn hang_over_the_edge(&self, work: &Work) {
+        let mut place = RECT::default();
+        // SAFETY: fills a live local with the place of this test's own window.
+        unsafe { GetWindowRect(hwnd_of(self.field), &mut place) }.unwrap();
+        let line = self.form.ask(self.list, LB_GETITEMHEIGHT, 0, 0) as i32;
+        let y = work.window.size().1 as i32 - (place.bottom - place.top) - line - 2;
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        // SAFETY: moves this test's own window.
+        unsafe { SetWindowPos(hwnd_of(self.field), None, 220, y, 0, 0, flags) }.unwrap();
+    }
 }
 
 #[test]
@@ -588,6 +600,43 @@ fn a_button_that_was_down_before_a_list_opened_comes_up_where_it_went_down() {
         work.chord(&[DOWN]);
         assert_eq!(lists.choice(), "Alpha");
         form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+    });
+}
+
+/// The part of a list that hangs over the edge of the form isn't the form's own area. Nobody may
+/// take a place at the edge for the line that the pointer is really on.
+#[test]
+fn on_the_full_desktop_letting_go_beside_the_form_chooses_no_line() {
+    with_each_kind(|_, lists| {
+        let mut work = Work::on_the_desktop(&lists.form);
+        lists.hang_over_the_edge(&work);
+        let arrow = lists.arrow(&work);
+        for from_the_arrow in [true, false] {
+            let start = if from_the_arrow {
+                arrow
+            } else {
+                work.click(arrow);
+                lists.is_open_with_the_mouse();
+                lists.line(&work, 0)
+            };
+            assert!(work.button(start, true));
+            lists.wait_until("the list is there", || lists.is_open());
+            let marked = lists.marked();
+            let (x, y) = lists.line(&work, 2);
+            assert!(y > work.window.size().1 && lists.covers(&work, (x, y)));
+            assert!(work.send(Event::Move { x, y }));
+            assert_eq!(lists.marked(), marked, "{from_the_arrow}");
+            assert!(work.button((x, y), false));
+            lists.form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+            assert_eq!(lists.choice(), "", "{from_the_arrow}");
+        }
+        // The next line that somebody clicks is chosen as ever.
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let first = lists.line(&work, 0);
+        work.click(first);
+        assert!(!lists.is_open());
+        assert_eq!(lists.choice(), "Alpha");
     });
 }
 

@@ -290,6 +290,16 @@ impl BoundWindow {
         Ok(FocusPin::new(self.clone_pinned_window()?, target))
     }
 
+    /// The same for a point of the full desktop, whose corner is at `origin`. The pointer has to
+    /// meet the program here. From then on the pin is about the program alone, because with a
+    /// button held the pointer may go anywhere on the desktop.
+    pub fn pin_desktop_pointer(&self, origin: (i32, i32), x: u32, y: u32) -> Result<FocusPin> {
+        let (x, y) = from_desktop(&self.evidence.client, origin, (x, y))?;
+        let observation = self.observe_checked_pointer(x, y)?;
+        let target = PinnedTarget::keyboard(&self.evidence, &observation.focus)?;
+        Ok(FocusPin::new(self.clone_pinned_window()?, target))
+    }
+
     fn observe_checked_focus(&self) -> Result<FocusObservation> {
         self.guarded_target_check(|bound| {
             observe_stable_with(
@@ -651,6 +661,44 @@ fn validate_own_and_usable(
     Ok(())
 }
 
+/// A point of the full desktop, whose corner is at `origin`, as a point of a window's own area.
+/// What lies around that area is refused with the same reason on all four sides.
+fn from_desktop(
+    client: &ClientGeometry,
+    origin: (i32, i32),
+    (x, y): (u32, u32),
+) -> Result<(u32, u32)> {
+    let within = |at: u32, origin: i32, start: i32, size: u32| {
+        u32::try_from(i64::from(at) + i64::from(origin) - i64::from(start))
+            .ok()
+            .filter(|at| *at < size)
+            .context(InputStop::PointerOutside)
+    };
+    Ok((
+        within(x, origin.0, client.origin_x, client.width)?,
+        within(y, origin.1, client.origin_y, client.height)?,
+    ))
+}
+
+/// The point of the screen that is nearest to a point of the full desktop and no more than one
+/// pixel outside of the window's own area.
+fn beside_edge(
+    client: &ClientGeometry,
+    origin: (i32, i32),
+    (x, y): (u32, u32),
+) -> Result<(i32, i32)> {
+    validate_client_geometry(client)?;
+    let near = |at: u32, origin: i32, start: i32, size: u32| {
+        let (start, size) = (i64::from(start), i64::from(size));
+        i32::try_from((i64::from(at) + i64::from(origin)).clamp(start - 1, start + size))
+            .context(InputStop::PointerOutside)
+    };
+    Ok((
+        near(x, origin.0, client.origin_x, client.width)?,
+        near(y, origin.1, client.origin_y, client.height)?,
+    ))
+}
+
 fn client_to_screen(client: &ClientGeometry, x: u32, y: u32) -> Result<(i32, i32)> {
     validate_client_geometry(client)?;
     ensure!(
@@ -902,6 +950,46 @@ mod tests {
         let mut child_hit = pointer.clone();
         child_hit.hit = Some(valid_child(CHILD + 2));
         validate_pointer_observation(&expected, 10, 20, &child_hit).unwrap();
+    }
+
+    #[test]
+    fn a_point_of_the_full_desktop_is_refused_on_every_side_of_the_window() {
+        // The PC's second screen may begin left of the first one and below its top.
+        let origin = (-1920, 100);
+        let client = ClientGeometry {
+            origin_x: -1820,
+            origin_y: 120,
+            width: 640,
+            height: 480,
+        };
+        let at = |x, y| from_desktop(&client, origin, (x, y));
+        assert_eq!(at(100, 20).unwrap(), (0, 0));
+        assert_eq!(at(739, 499).unwrap(), (639, 479));
+        for beside in [(99, 20), (740, 20), (100, 19), (100, 500), (0, 0)] {
+            let refused = at(beside.0, beside.1).unwrap_err();
+            assert_eq!(
+                stop_of(&refused),
+                Some(InputStop::PointerOutside),
+                "{beside:?}"
+            );
+        }
+        assert!(at(u32::MAX, u32::MAX).is_err());
+    }
+
+    #[test]
+    fn a_pointer_that_leaves_with_a_button_held_goes_along_right_outside_the_window() {
+        let client = valid_evidence().client;
+        for (at, near) in [
+            ((0, 300), (99, 300)),
+            ((5000, 300), (740, 300)),
+            ((300, 0), (300, 119)),
+            ((300, u32::MAX), (300, 600)),
+            ((0, 0), (99, 119)),
+            // Something else lies over the window here.
+            ((300, 400), (300, 400)),
+        ] {
+            assert_eq!(beside_edge(&client, (0, 0), at).unwrap(), near, "{at:?}");
+        }
     }
 
     #[test]

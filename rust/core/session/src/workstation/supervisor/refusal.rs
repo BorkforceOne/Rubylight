@@ -131,7 +131,8 @@ codes! {
 }
 
 codes! {
-    /// Why the PC ended the input of a window. Only the host log shows it.
+    /// Why the PC ended the input of a window, or why a press on the full desktop did nothing.
+    /// Only the host log shows it.
     InputStop {
         /// The window is another one now, or was moved, resized, hidden or closed.
         WindowChanged = "window_changed",
@@ -150,6 +151,13 @@ codes! {
         Protocol = "protocol",
         /// Windows refused to hand the event over.
         NotDelivered = "not_delivered",
+    }
+}
+
+impl InputStop {
+    /// The pointer isn't over the window. The window itself can be fine.
+    pub const fn is_beside(self) -> bool {
+        matches!(self, Self::PointerOutside | Self::PointerCovered)
     }
 }
 

@@ -34,11 +34,14 @@ const CAPTURE: u32 = WM_APP + 3;
 const HANG: u32 = WM_APP + 4;
 const LEAVE: u32 = WM_APP + 5;
 const ACTIVATE: u32 = WM_APP + 6;
+const READ: u32 = WM_APP + 7;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
 
 thread_local! {
     static BETWEEN_THE_LOOKS: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::default();
+    /// Where the thread of a form says that it came to a `READ`.
+    static HAS_READ: RefCell<Option<mpsc::Sender<()>>> = RefCell::default();
 }
 
 /// The input calls this after the first look at a target and before the second one. What a test
@@ -49,6 +52,9 @@ pub(super) fn between_the_looks() {
     }
 }
 
+/// A button or a turn of the wheel as a window got it: the window, the message and the point.
+type Click = (usize, u32, (i32, i32));
+
 /// A dialog with two fields and a default button that closes it.
 struct Form {
     dialog: usize,
@@ -56,6 +62,8 @@ struct Form {
     second: usize,
     /// Each key that a control read: the control, whether it went down, and which one.
     read: Arc<Mutex<Vec<(usize, bool, usize)>>>,
+    clicked: Arc<Mutex<Vec<Click>>>,
+    has_read: mpsc::Receiver<()>,
     running: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -89,6 +97,9 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
                 std::thread::park();
             },
             ACTIVATE => return LRESULT(SetForegroundWindow(hwnd_of(w.0)).as_bool() as isize),
+            READ => {
+                let _ = HAS_READ.with_borrow(|test| test.as_ref().map(|test| test.send(())));
+            }
             WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
@@ -109,8 +120,11 @@ impl Form {
     fn open_with(more: impl FnOnce(HWND) + Send + 'static) -> Self {
         let (ready, opened) = mpsc::channel();
         let read = Arc::<Mutex<Vec<_>>>::default();
-        let reads = read.clone();
+        let clicked = Arc::<Mutex<Vec<_>>>::default();
+        let (reads, clicks) = (read.clone(), clicked.clone());
+        let (reached, has_read) = mpsc::channel();
         let running = std::thread::spawn(move || {
+            HAS_READ.set(Some(reached));
             // SAFETY: windows and messages of this thread alone, all with live locals.
             unsafe {
                 let instance = GetModuleHandleW(None).unwrap().into();
@@ -180,6 +194,15 @@ impl Form {
                         let key = (message.hwnd.0 as usize, down, message.wParam.0);
                         reads.lock().unwrap().push(key);
                     }
+                    // Without moves, as Windows makes some of its own.
+                    let buttons = WM_LBUTTONDOWN..=WM_MOUSELAST;
+                    let at_the_frame = WM_NCLBUTTONDOWN..=WM_NCXBUTTONDBLCLK;
+                    let kind = message.message;
+                    if buttons.contains(&kind) || at_the_frame.contains(&kind) {
+                        let [x, y] = [0, 16].map(|half| (message.lParam.0 >> half) as i16 as i32);
+                        let click = (message.hwnd.0 as usize, kind, (x, y));
+                        clicks.lock().unwrap().push(click);
+                    }
                     if !IsDialogMessageW(dialog, &message).as_bool() {
                         let _ = TranslateMessage(&message);
                         DispatchMessageW(&message);
@@ -197,6 +220,8 @@ impl Form {
             first,
             second,
             read,
+            clicked,
+            has_read,
             running: Some(running),
         }
     }
@@ -223,6 +248,20 @@ impl Form {
     fn texts(&self) -> [String; 2] {
         std::thread::sleep(PAUSE);
         [self.text(self.first), self.text(self.second)]
+    }
+
+    /// Until it has read all that was posted before. It may be busy for longer than a `PAUSE`.
+    fn reads_all(&self) {
+        let form = Some(hwnd_of(self.dialog));
+        // SAFETY: a message without pointers to this test's own window.
+        unsafe { PostMessageW(form, READ, WPARAM(0), LPARAM(0)) }.unwrap();
+        self.has_read.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    /// What its windows got from the mouse since the last call.
+    fn clicks(&self) -> Vec<Click> {
+        self.reads_all();
+        std::mem::take(&mut self.clicked.lock().unwrap())
     }
 
     fn has_focus(&self, field: usize) -> bool {
@@ -281,19 +320,33 @@ impl Work {
         work
     }
 
-    /// Points count from the corner of the picture, and here from the corner of the window.
-    fn in_the_picture(&self, mut event: Event) -> Event {
+    /// Points count from the corner of the picture, and here from the corner of the window. On
+    /// the full desktop they may also lie left of it or above it, as negative numbers.
+    fn point(&self, (x, y): (u32, u32)) -> (u32, u32) {
         let (left, top) = self.desktop.unwrap_or_default();
+        (x.wrapping_add_signed(left), y.wrapping_add_signed(top))
+    }
+
+    fn in_the_picture(&self, mut event: Event) -> Event {
         if let Event::Move { x, y } | Event::Button { x, y, .. } | Event::Wheel { x, y, .. } =
             &mut event
         {
-            *x = x.checked_add_signed(left).unwrap();
-            *y = y.checked_add_signed(top).unwrap();
+            (*x, *y) = self.point((*x, *y));
         }
         event
     }
 
+    fn pin_pointer(&self, at: (u32, u32)) -> Result<FocusPin> {
+        let (x, y) = self.point(at);
+        match self.desktop {
+            None => self.window.pin_pointer_target(x, y),
+            Some(_) => self.window.pin_desktop_pointer((0, 0), x, y),
+        }
+    }
+
     fn pinned(&self, at: Option<(u32, u32)>) -> bool {
+        // On the full desktop the pin is about the window, wherever the pointer goes.
+        let at = at.filter(|_| self.desktop.is_none());
         self.keyboard
             .as_ref()
             .is_none_or(|pin| pin.recheck().is_ok())
@@ -315,8 +368,9 @@ impl Work {
             self.window = self.window.worker.desktop_foreground()?;
         }
         match at {
-            None => self.window.pin_keyboard_target(),
-            Some((x, y)) => self.window.pin_pointer_target(x, y),
+            // With a button down the pointer may go anywhere on the full desktop.
+            Some(at) if self.desktop.is_none() || self.pointer.is_none() => self.pin_pointer(at),
+            _ => self.window.pin_keyboard_target(),
         }
     }
 
@@ -401,6 +455,7 @@ impl Work {
     }
 }
 
+mod desktop;
 mod lists;
 mod owned;
 

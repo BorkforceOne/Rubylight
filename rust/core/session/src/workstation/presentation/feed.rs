@@ -77,7 +77,9 @@ pub enum TargetObservation {
 
 /// Worker-local check of one exact control. None checks a held target without
 /// another event. A new point must still address the pinned control while a
-/// button is held. A pin cannot authorize an event or cross the media pipe.
+/// button is held. On the full desktop the pointer may leave it then, and only
+/// its program has to be there still. A pin cannot authorize an event or cross
+/// the media pipe.
 pub type TargetPin = Box<dyn Fn(Option<InputTarget>) -> bool>;
 
 /// A worker returns either one complete access unit or a pending submission.
@@ -127,9 +129,14 @@ pub trait WindowSource {
         }
         self.pin_target(target)
     }
-    /// Why this source gave no target pin last, or why such a pin failed. For the log only.
+    /// Why this source gave no target pin last, or why such a pin failed.
     fn target_lost_by(&self) -> Option<InputStop> {
         None
+    }
+    /// The picture is the full desktop. The pointer then also comes to what isn't the program in
+    /// front: its title bar, the taskbar or another window.
+    fn shows_desktop(&self) -> bool {
+        false
     }
     fn application_id(&self) -> Option<u64> {
         None
