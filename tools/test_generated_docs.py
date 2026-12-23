@@ -205,18 +205,18 @@ class NightjarSettingsCodegen(unittest.TestCase):
 
     def test_nightjar_token_check_reports_only_actually_stale_target(self):
         token_docs = [d for d in generated_docs.DOCS if generated_docs._is_nightjar_tokens_doc(d)]
-        self.assertEqual(len(token_docs), 5)
+        self.assertEqual(len(token_docs), 4)
         self.assertIn('client/app/src/main/res/drawable/ic_home_nightjar.xml', [d.path for d in token_docs])
         fake_out = subprocess.CompletedProcess(
             args=[],
             returncode=1,
-            stdout='stale: site/assets/design-tokens.css (run python scripts/gen_design_tokens.py)\n',
+            stdout='stale: app/src/main/res/values/design_tokens.xml (run python scripts/gen_design_tokens.py)\n',
             stderr='',
         )
         with mock.patch.object(generated_docs.subprocess, 'run', return_value=fake_out) as run_mock:
             stale = generated_docs.run_all(check=True, docs=token_docs, root=ROOT)
         self.assertEqual(run_mock.call_count, 1)
-        self.assertEqual(stale, ['client/site/assets/design-tokens.css'])
+        self.assertEqual(stale, ['client/app/src/main/res/values/design_tokens.xml'])
 
 
 if __name__ == '__main__':

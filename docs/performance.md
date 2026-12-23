@@ -311,7 +311,7 @@ PyroWave streams carry 10-bit 4:4:4, validated here with encrypted 1080p/120 tra
 
 Video error correction uses **21–29% less CPU time** than the original C++ implementation on the recorded video blocks, with byte-identical parity. [FEC sources and reproduction](../rust/performance/2026-10.md#controlled-comparison-with-the-original-c-fec) keep this component result separate from stream latency.
 
-The [Windows workflow](../.github/workflows/rust-windows.yml) runs the Rust and release-script tests, web-console checks, formatting and Clippy for relevant code changes. Documentation-only changes run the [Pages build](../.github/workflows/pages.yml). These checks validate software and documentation; they do not replace hardware measurements. [Build and validation guide](building.md#development-checks).
+The [Windows workflow](../.github/workflows/rust-windows.yml) runs the Rust and release-script tests, web-console checks, formatting and Clippy for relevant code changes. Documentation-only changes run the [website build](../.github/workflows/www.yml). These checks validate software and documentation; they do not replace hardware measurements. [Build and validation guide](building.md#development-checks).
 
 ## Measure your setup
 

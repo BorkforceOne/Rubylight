@@ -509,9 +509,8 @@ class CliAndDevIntegrationTests(unittest.TestCase):
         self.assertEqual([c.name for c in planned_cpp], ['arch-check'])
         self.assertEqual(unchecked_cpp, [])
 
-        planned_docs, unchecked_docs = dev.plan(['docs/architecture.md', 'client/site/index.html'], ROOT, fast=False)
-        self.assertEqual(planned_docs, [])
-        self.assertEqual(len(unchecked_docs), 2)
+        planned_docs, _ = dev.plan(['docs/architecture.md', 'client/site/README.md'], ROOT, fast=False)
+        self.assertNotIn('arch-check', [c.name for c in planned_docs])
 
         log_text = (
             'client/app/src/main/jni/pyrowave-renderer/pyrowave_renderer.cpp:1: raw-config-read: bad read\n'
