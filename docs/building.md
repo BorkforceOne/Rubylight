@@ -124,6 +124,19 @@ cargo +1.98.1-x86_64-pc-windows-gnu clippy --workspace --all-targets --locked --
 
 The service is a separate workspace: `rust/build.ps1` runs the same three commands for it with `--manifest-path rust/service/Cargo.toml`.
 
+### Check the Windows code on Linux or a Mac
+
+```sh
+python3 tools/dev.py wincheck                       # what CI's Windows Clippy checks
+python3 tools/dev.py wincheck -p butterpollo-host   # one package; other Clippy arguments work too
+```
+
+[wincheck.py](../tools/wincheck.py) type-checks the host workspace and the service for `x86_64-pc-windows-gnu`, tests included, and runs Clippy with warnings denied. It needs no Windows SDK, only libclang (Linux: `libclang-dev`, Mac: Xcode's tools). The first run adds the Rust target and downloads the pinned Vulkan headers. On an eight-thread build that takes 2.5 minutes cold, 40 to 60 seconds after a change to a core crate and 2 seconds when nothing changed.
+
+It checks and builds nothing. Clippy never links, so empty stand-ins replace the C compiler, windres, the linker and the shaders, and bindgen reads the vendored encoder headers with `rust/windows/abi/include/check` in place of the Windows SDK. The build script accepts them only with `BUTTERPOLLO_SHADER_PLACEHOLDERS=1` in the debug profile, `rust/build.ps1 -Package` refuses that variable, and the results stay in a target folder of their own. Tests, linking, C code, resources and the drivers still need a Windows PC, and so does Nightjar's desktop: its FFmpeg bindings need the real Direct3D headers and Windows packages.
+
+On GitHub the `wincheck` job in `rust-windows.yml` runs beside the Windows jobs and is only an early warning: it reports code that doesn't compile sooner than they do. Nothing waits for it. The `checks` job doesn't ask for it, because `lint` covers the same on Windows, with the real bindings and the build scripts' Windows parts. A red `wincheck` still turns the run red.
+
 ### Faster local builds
 
 From the repository root, preview the checks for your changes, run them, or focus on a few files and directories.
@@ -271,7 +284,9 @@ commit. main always builds its own host package. The `checks` job says what the
 results rest on, links the earlier run, and fails for anything skipped, partial
 or from another commit; release candidates and releases need it. Every Monday
 main runs the host's tests afresh. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
-watches the runs of the branch's head on origin and prints the result;
+watches the runs of the branch's head on origin and prints the result, or stops at the first
+red job and names it while the rest still runs (`python3 tools/ci.py --keep-going` waits for all;
+`gh run cancel <id>` saves the remaining runners);
 `-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
 push touched only docs, since GitHub filters each push by its own changes.
 
@@ -305,9 +320,9 @@ The dev and test profiles keep only line tables for the workspace crates (panics
 - **sccache** caches compiled crates across target folders and checkouts: `cargo install sccache --locked --no-default-features`, then set `RUSTC_WRAPPER=sccache`, `SCCACHE_DIR` (not under `%LOCALAPPDATA%` if it is virtualized) and `CARGO_INCREMENTAL=0`.
 - **lld** links the test binaries faster than GNU ld: install `mingw-w64-ucrt-x86_64-lld` in MSYS2 and set `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-Clink-arg=-fuse-ld=lld`. Not `RUSTFLAGS`: it would replace the display driver's `+crt-static`. Rust flags are part of every artifact's fingerprint and cache key, so set them the same way for every build or each change rebuilds everything.
 
-Keep target folders between runs instead of deleting them. Two checkouts may reuse one target folder one after the other but never at the same time, and the second must make Cargo rebuild its own packages first: Cargo compares modification times, so a checkout whose files are older than the folder's artifacts would test the other checkout's build. `tools\dev.ps1 check` does this itself (`claim_target` in `tools/dev.py`); for a hand-run Cargo command, use `python tools/dev.py cargo -- <args>`, which claims a pool slot the same way.
+Keep target folders between runs instead of deleting them, and don't share one between checkouts by hand: the [warm target slots](#build-locks-and-lanes) do it safely (`claim_target` in `tools/dev.py`), for a single Cargo command too with `python tools/dev.py cargo -- <args>`.
 
-The display driver (`rust/drivers/rubylight-vdisplay`) is outside the main workspace; the build script builds it separately with the Windows Driver Kit. The NVIDIA adapter (`rust/truehdr-runtime`) is outside it too; only `-Nvidia` checks and builds it, for `x86_64-pc-windows-msvc`. Nightjar (`client/`) keeps its own workspace in `client/protocol`; the host takes only its `rubylight-protocol` crate, by path.
+The display driver (`rust/drivers/rubylight-vdisplay`) is outside the main workspace; the build script builds it separately with the Windows Driver Kit. The NVIDIA adapter (`rust/truehdr-runtime`) is outside it too; only `-Nvidia` checks and builds it, for `x86_64-pc-windows-msvc`. Nightjar (`client/`) keeps its own workspace in `client/protocol`; the host takes the four crates it shares with it by path: `rubylight-protocol`, `rubylight-wire`, `rubylight-native-api` and `rubylight-traverse`.
 
 Hardware and environment-dependent tests are selected separately. Their fixtures can exercise capture, controllers or displays; choose a fixture for the intended machine and preserve its restoration checks. [PERFORMANCE.md](../rust/PERFORMANCE.md) records measured workloads.
 

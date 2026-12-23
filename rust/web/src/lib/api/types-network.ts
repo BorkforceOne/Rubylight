@@ -282,7 +282,13 @@ export interface UpdatesState {
   downloaded_bytes?: number;
   download_size?: number;
   error?: string | null;
-  last_install?: { version: string; phase: string; error?: string } | null;
+  last_install?: {
+    version: string;
+    phase: string;
+    error?: string;
+    /** Drivers that `version` could not set up: the one before still works, or none does. */
+    drivers_failed?: { version: string } & Partial<Record<'display' | 'gamepad', 'older' | 'missing'>> | null;
+  } | null;
 }
 export interface BrowseEntry {
   name: string;

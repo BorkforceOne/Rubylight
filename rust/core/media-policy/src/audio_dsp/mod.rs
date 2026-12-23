@@ -214,6 +214,23 @@ impl Live {
             Key::HeadphoneSurround => self.headphone_surround,
         }
     }
+
+    /// What to remember of a session launched with `options`. A client that chose a setting at
+    /// its launch says so at each one, and its live changes follow what the player listens on:
+    /// none of them is the player's choice for a launch without the parameter.
+    pub fn worth_remembering(self, options: &BTreeMap<String, String>) -> Self {
+        let keep = |key: Key, live| {
+            if options.contains_key(key.parameter()) {
+                None
+            } else {
+                live
+            }
+        };
+        Self {
+            night_mode: keep(Key::NightMode, self.night_mode),
+            headphone_surround: keep(Key::HeadphoneSurround, self.headphone_surround),
+        }
+    }
 }
 
 /// The last live choice of each client (its paired uuid) and app, which their

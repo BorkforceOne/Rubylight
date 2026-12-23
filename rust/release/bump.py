@@ -125,5 +125,7 @@ for path in fragment_files:
     path.unlink()
 if fragment_files:
     print(f'{len(fragment_files)} fragments from {fragments.NOTES_D} are in the notes and deleted')
+if old.split('.')[:2] != new.split('.')[:2]:
+    print('the logo in README.md names the release: python docs/media/wordmark.py')
 print(f'{old} -> {new}; {count} crates in Cargo.lock; fill in "## New in {label(new)}" in rust/RELEASE_NOTES.md'
       if not args.notes else f'{old} -> {new}; {count} crates in Cargo.lock')

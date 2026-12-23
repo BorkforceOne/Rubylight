@@ -13,7 +13,10 @@
 //! `butterpollo_session::game_files::Access`). Restores run on a thread of their own, so a file
 //! that is slow to open never holds the session lock; one that fails stays journaled and is
 //! tried again.
-use crate::state::{Host, Shared};
+use crate::{
+    session_control::locked,
+    state::{Host, Shared},
+};
 use butterpollo_session::{
     game_files::{self, JOURNAL_FILE, Report, Scope, Unusable},
     state::App,
@@ -22,7 +25,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Condvar, Mutex, PoisonError, Weak,
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     time::{Duration, Instant},
@@ -40,7 +43,7 @@ const SIGN_IN_POLL: Duration = Duration::from_secs(5);
 
 /// How game files are reached: as the signed-in Windows user; the tests reach theirs as the
 /// test process.
-const ACCESS: game_files::Access = if cfg!(test) {
+pub(crate) const ACCESS: game_files::Access = if cfg!(test) {
     game_files::as_host
 } else {
     as_user
@@ -50,10 +53,6 @@ const ACCESS: game_files::Access = if cfg!(test) {
 fn as_user(work: &mut dyn FnMut()) -> std::io::Result<()> {
     butterpollo_win_io::user_folder::as_user(work)
         .map_err(|error| std::io::Error::other(error.to_string()))
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Default)]

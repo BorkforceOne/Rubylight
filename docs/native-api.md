@@ -35,7 +35,7 @@ GET /api/native/v1/capabilities
 {
   "api_version": 1,
   "host": { "name": "GAMING-PC", "version": "4.3.3", "unique_id": "5E0F4B1C-..." },
-  "features": ["library", "session", "session.close_game", "session.launcher", "wake",
+  "features": ["library", "session", "session.close_game", "session.launcher", "session.launch_step", "wake",
                "audio.night_mode", "audio.headphone_surround", "session.mic_only",
                "session.continue_here", "power.restart", "power.shutdown",
                "radeon.read", "radeon.write", "radeon.profile", "session.couch_menu",
@@ -53,7 +53,7 @@ GET /api/native/v1/capabilities
 
 | Feature | Listed | Section |
 | --- | --- | --- |
-| `library`, `session`, `session.close_game`, `session.launcher`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
+| `library`, `session`, `session.close_game`, `session.launcher`, `session.launch_step`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
 | `library.updates` | always | [Updates of games](#updates-of-games-libraryupdates) |
 | `wake`, `audio.night_mode`, `audio.headphone_surround` | always | [Wake targets](#wake-targets-wake), [Audio processing](#audio-processing-audionight_mode-audioheadphone_surround) |
 | `power.restart`, `power.shutdown` | always | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
@@ -198,6 +198,7 @@ The entries are the host's configured apps (`h.apps`), in console order. The syn
 - `collections`: the names of the Steam collections or Playnite categories the game is in, absent when none. Steam's come from its cloud-storage file, read only: that of the account `loginusers.vdf` marks `MostRecent`, or where it marks none or that account has no file, the one Steam wrote last of any account. When the file can't be read, the last collections it gave stay for two more scans at most; the third failed scan in a row drops them. At most 20 names a game, 100 bytes a name and 1 MiB of JSON for all of a scan's names; the host logs what it cuts. Part of `revision`.
 - `update`: what the game's store still has to download, absent when there is nothing to say. See [Updates of games](#updates-of-games-libraryupdates).
 - `revision` is a hash of the whole response body without `running`, `last_played`, `playtime_minutes` and `update`. Clients refetch when it changes.
+- The answer carries an `ETag` of its exact bytes. A client that sends it back in `If-None-Match` gets 304 and no body while nothing changed, `running`, the play times and `update` included. Older hosts send no `ETag`.
 
 ### Updates of games (`library.updates`)
 
@@ -317,6 +318,8 @@ Only asking for the game shares: `/resume`, or a `/launch` of a Resume tile. Any
 ```
 
 `kind` is `update` (an update, install or download is in the way), `sign_in` (a sign in, a verification code or Steam Guard) or `prompt` (a launcher window in front for more than 20 s with a title that names nothing; a client shows `window_title`). An unknown kind reads as `prompt`. The host reads the visible windows every 2 s while the game has not shown up (`rust/host/src/launcher_watch.rs`, classifier in `rust/core/src/launcher_prompt.rs`). A note needs two looks in a row, goes when two looks in a row find no launcher window, and goes at once when the game's process or window appears. It is a note, not a state: the session state does not change, and the host never clicks or types into a launcher. Only the owner sees it, and an app that starts no program of its own (a desktop tile) or only opens a launcher (Steam Big Picture, a bare `steam.exe`) is not watched, because the launcher is the app. A Playnite-started game counts as seen when Playnite reports it running. A windowed game that the host cannot tell from the launcher can leave a note up until the launcher window closes or the watch's 10-minute limit passes, after which the host stops looking. The fixture is `client/protocol/native-api/tests/fixtures/session_launcher.json`.
+
+**Launch step (`session.launch_step`).** A launch can wait before its game starts. While it does, the owner's Session says for what: `"launch_step": "steam_account"` means that Steam closes and starts again with the account the PC's owner chose for the device ([Steam account per device](configuration.md#steam-account-per-device)). Which account is never said. The field is absent otherwise; a client that does not know a step shows its usual line. `/launch` answers when the wait is over. If Steam kept the PC's own account, the reply carries `<clientWarning>steam_account_kept</clientWarning>` and the reason in `<clientWarningMessage>`; it fails, with the reason as its `status_message`, only while Steam is in another device's account or would sign in to it. The fixture is `client/protocol/native-api/tests/fixtures/session_launch_step.json`.
 
 **Radeon profile (`radeon.profile`).** An app with `radeon-profile` set (see [Radeon settings per game](configuration.md#radeon-settings-per-game)) puts `radeon_profile` in the owner's Session: `profile` (`competitive`, `smoothness`, `quality` or `custom`), `state` (`applying`, `applied` or `failed`), `settings` (the ids written, which go back when the session ends) and, when something was left out or failed, `message`. A failed profile does not stop the launch: the game runs without it, the host log names the setting with `ERROR`, and the session shows `failed` with the reason. The profile goes through the same journaled path as `POST /radeon/settings` and is restored by the same session-end hooks. It needs no `host_control` on the device: the app's config is the consent.
 
@@ -617,6 +620,7 @@ GET /api/native/v1/audio
 ```json
 {
   "revision": 3,
+  "changes_end_with_stream": true,
   "settings": [
     { "id": "audio.night_mode", "group": "sound", "kind": "toggle",
       "state": "configurable", "value": true },
@@ -629,6 +633,7 @@ GET /api/native/v1/audio
 
 - The settings are Radeon `Setting` objects, `kind: toggle`, `group: sound`, with the ids `audio.night_mode` and `audio.headphone_surround`. Each appears only when the host lists its feature.
 - `value` is the caller's session choice, resolved highest first: a live change in this session, the session's launch parameter, the app, the device, then the host. `revision` goes up with every change.
+- `changes_end_with_stream` (8.1): a live change of a setting that the stream's launch named ends with the stream. Without it (up to 8.0.2) the host starts the device's next stream of the same app with the last value written, so a client writes only what the player picked there, never by itself.
 - A `reason` with `message` (plain English) is a note on a setting this stream doesn't apply. The owner can still write it, so it stays `state: configurable` with `value`, the choice. Only a setting the caller can't write is `temporarily_unavailable`, without a `value`: in 3.0 that is `no_session`. The reasons:
 
 | `reason` | Meaning |
@@ -648,7 +653,7 @@ POST /api/native/v1/audio/settings
 ```
 
 - For a device with its own live Stream session (also a second device streaming beside the PC's main session), with View or Launch. Host control isn't needed: the change affects only the caller's own stream. A Remote Monitor or input-only session has no settings here; GET reports them `temporarily_unavailable` (`no_session`) as without a stream.
-- It applies to this session from the next audio packet and isn't saved. It answers the new Audio object.
+- It applies to this session from the next audio packet and isn't saved. Until the host restarts, the device's next stream of the same app starts with it, unless this stream's launch named the setting. It answers the new Audio object.
 - Refusals: `no_session` when the caller has no live Stream session of its own (none, a suspended one, only another device's, or only a monitor or input session); `not_found` for an id the host doesn't list; `invalid_value` for a value that isn't a boolean; `invalid_request` for unknown fields.
 
 **Launch parameters.** `/launch` and `/resume` take `audioNightMode=on|off` and `audioHeadphoneSurround=on|off`, the session choice above. A client sends them only when the host lists the feature and the user picked something other than the host setting. Other values are logged and ignored, and hosts without the features ignore the parameters.

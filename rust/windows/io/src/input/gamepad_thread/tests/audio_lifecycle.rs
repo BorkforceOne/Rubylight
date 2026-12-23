@@ -19,23 +19,12 @@ fn controller_audio_readiness_excludes_pending_and_fallback_pads() {
             }
             Ok(())
         }
+        idle!(refresh feedback motion_supported release_all);
         fn audio_ready(&self) -> u16 {
             if self.usb_audio { self.active } else { 0 }
         }
-        fn refresh(&mut self) -> Result<()> {
-            Ok(())
-        }
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            vec![]
-        }
-        fn motion_supported(&self, _: u16) -> bool {
-            false
-        }
         fn plugged(&self) -> bool {
             self.active != 0
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
     }
     for usb_audio in [false, true] {
@@ -54,12 +43,7 @@ fn controller_audio_readiness_excludes_pending_and_fallback_pads() {
             Default::default(),
         )
         .unwrap();
-        pads.send(Event::Arrival {
-            id: 0,
-            kind: 2,
-            capabilities: haptics::CAPABILITY,
-            buttons: 0,
-        });
+        pads.send(arrival(0, 2, haptics::CAPABILITY));
         gate.wait_entered(1);
         assert!(!pads.controller_audio_ready(0));
         gate.open();
@@ -82,12 +66,7 @@ fn controller_audio_readiness_excludes_pending_and_fallback_pads() {
 #[test]
 fn controller_audio_status_outlives_pcm_and_stalled_arrival() {
     let (pads, gate, log) = fake();
-    pads.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
-    });
+    pads.send(arrival(0, 2, 0));
     // The USB driver is still attaching when reliable status and PCM arrive.
     gate.wait_entered(1);
     let status = [1, 1, 0, 0, 7, 0, 0, 0];
@@ -141,12 +120,7 @@ fn controller_audio_status_outlives_pcm_and_stalled_arrival() {
 /// (the next Nucleus Co-op launch) beyond the bound.
 #[test]
 fn stopping_within_a_bound_unplugs_or_gives_up_on_a_stuck_driver() {
-    let arrival = Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
-    };
+    let arrival = arrival(0, 2, 0);
     let (pads, gate, log) = fake();
     gate.open();
     pads.send(arrival.clone());
@@ -191,12 +165,7 @@ fn plugged_pads_count_parked_ones_until_the_client_releases_them() {
     let (pads, gate, _) = fake();
     gate.open();
     assert_eq!(pads.plugged_pads(), 0);
-    pads.send(Event::Arrival {
-        id: 1,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
-    });
+    pads.send(arrival(1, 2, 0));
     assert!(pads.wait_ready(2, Duration::from_secs(1)));
     assert_eq!(pads.plugged_pads(), 1);
     pads.park();
@@ -209,12 +178,7 @@ fn plugged_pads_count_parked_ones_until_the_client_releases_them() {
 fn controller_audio_status_does_not_cross_removal_or_park() {
     let (pads, gate, log) = fake();
     gate.open();
-    let arrival = Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
-    };
+    let arrival = arrival(0, 2, 0);
     pads.send(arrival.clone());
     assert!(pads.wait_ready(1, Duration::from_secs(1)));
     let status = [1, 1, 0, 0, 7, 0, 0, 0];
@@ -289,12 +253,7 @@ fn controller_audio_status_replays_when_its_controller_arrives_later() {
 fn parking_releases_controls_without_unplugging_and_arrival_becomes_ready() {
     let (pads, gate, log) = fake();
     gate.open();
-    let arrival = Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0,
-        buttons: 0,
-    };
+    let arrival = arrival(0, 2, 0);
     pads.send(arrival.clone());
     assert!(pads.wait_ready(1, Duration::from_secs(1)));
     pads.park();
@@ -564,12 +523,7 @@ fn feedback_and_motion_are_reported_back() {
     sender.set_nonblocking(true).unwrap();
     pads.set_feedback_waker(Arc::new(sender));
     gate.open();
-    pads.send(Event::Arrival {
-        id: 2,
-        kind: 3,
-        capabilities: 0x30,
-        buttons: 0,
-    });
+    pads.send(arrival(2, 3, 0x30));
     let mut wake = [0];
     receiver.recv(&mut wake).unwrap();
     receiver.recv(&mut wake).unwrap();
@@ -603,12 +557,7 @@ fn merging_keeps_transitions_arrivals_and_other_pads_in_place() {
         motion(0, 1, 2.),  // merges past both states
         state(0, 1, 0, 3), // pad 1 leaves: a new active mask
         state(0, 1, 0, 4), // merges with the state above only
-        Event::Arrival {
-            id: 1,
-            kind: 1,
-            capabilities: 0,
-            buttons: 0,
-        },
+        arrival(1, 1, 0),
         motion(0, 1, 3.), // never passes the arrival
     ] {
         assert!(enqueue(&mut events, event));
@@ -621,12 +570,7 @@ fn merging_keeps_transitions_arrivals_and_other_pads_in_place() {
             motion(0, 1, 2.),
             state(1, 3, 2, 2),
             state(0, 1, 0, 4),
-            Event::Arrival {
-                id: 1,
-                kind: 1,
-                capabilities: 0,
-                buttons: 0,
-            },
+            arrival(1, 1, 0),
             motion(0, 1, 3.),
         ]
     );
@@ -719,12 +663,7 @@ fn idle_reports_fast_path_skips_mutexes_and_audio_input_wakes_outside_poll_inter
     }
 
     // Plug controller 0 so the worker enters its 5 s feedback sleep.
-    pads.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: 0x30,
-        buttons: 0,
-    });
+    pads.send(arrival(0, 2, 0x30));
     assert!(pads.wait_ready(1, Duration::from_secs(1)));
     // Arrival emits a Motion report which must set `feedback_pending` and drain cleanly.
     gate.wait_until(|| pads.shared.feedback_pending.load(Ordering::Acquire));
@@ -761,12 +700,7 @@ fn dualsense_audio_out_wakes_worker_outside_poll_interval() {
             self.plugged = true;
             Ok(())
         }
-        fn refresh(&mut self) -> Result<()> {
-            Ok(())
-        }
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            vec![]
-        }
+        idle!(refresh feedback motion_supported release_all);
         fn speaker(&mut self) -> Vec<haptics::Frame> {
             let frames = std::mem::take(&mut *self.speaker.lock().unwrap());
             self.ready.store(false, Ordering::Release);
@@ -778,14 +712,8 @@ fn dualsense_audio_out_wakes_worker_outside_poll_interval() {
         fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
             *self.wake.lock().unwrap() = Some(wake);
         }
-        fn motion_supported(&self, _: u16) -> bool {
-            false
-        }
         fn plugged(&self) -> bool {
             self.plugged
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
     }
 
@@ -814,12 +742,7 @@ fn dualsense_audio_out_wakes_worker_outside_poll_interval() {
     )
     .unwrap();
 
-    pads.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: haptics::CAPABILITY,
-        buttons: 0,
-    });
+    pads.send(arrival(0, 2, haptics::CAPABILITY));
     assert!(pads.wait_ready(1, Duration::from_secs(1)));
     // Wait briefly so the worker enters its 5 s feedback sleep.
     let deadline = Instant::now() + Duration::from_secs(1);

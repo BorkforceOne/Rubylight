@@ -1,17 +1,21 @@
 use super::*;
+use windows::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WS_MINIMIZE, WS_POPUP,
+    },
+};
 
-#[test]
-fn a_window_that_will_send_no_frame_ends_the_wait_for_its_first() -> Result<()> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WS_POPUP,
-    };
+/// A hidden window of the predefined STATIC class: nothing appears. The caller destroys it.
+fn hidden_window(style: WINDOW_STYLE) -> windows::core::Result<HWND> {
     // SAFETY: The class and title are static NUL-terminated literals; no other pointers.
-    let window = unsafe {
+    unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             windows::core::w!("STATIC"),
             windows::core::w!("Rubylight capture test"),
-            WS_POPUP,
+            style,
             0,
             0,
             64,
@@ -21,7 +25,12 @@ fn a_window_that_will_send_no_frame_ends_the_wait_for_its_first() -> Result<()> 
             None,
             None,
         )
-    }?;
+    }
+}
+
+#[test]
+fn a_window_that_will_send_no_frame_ends_the_wait_for_its_first() -> Result<()> {
+    let window = hidden_window(WS_POPUP)?;
     let handle = window.0 as usize;
     let error = check_awaited(handle).unwrap_err().to_string();
     assert!(error.starts_with("the game window is hidden"), "{error}");
@@ -170,31 +179,8 @@ fn a_closed_or_minimised_window_is_refused_loudly() {
 
 #[test]
 fn windows_are_checked_until_they_close() -> Result<()> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_MINIMIZE, WS_POPUP,
-    };
-    // Hidden windows of the predefined STATIC class: nothing appears.
-    let open = |style| {
-        // SAFETY: The class and title are static NUL-terminated literals; no other pointers.
-        unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                windows::core::w!("STATIC"),
-                windows::core::w!("Rubylight capture test"),
-                style,
-                0,
-                0,
-                64,
-                64,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-    };
-    let normal = open(WS_POPUP)?;
-    let minimised = open(WS_POPUP | WS_MINIMIZE)?;
+    let normal = hidden_window(WS_POPUP)?;
+    let minimised = hidden_window(WS_POPUP | WS_MINIMIZE)?;
     let result = (|| -> Result<()> {
         check(normal.0 as usize)?;
         let error = check(minimised.0 as usize).unwrap_err().to_string();
@@ -236,26 +222,7 @@ fn a_window_on_another_display_than_named_is_refused() -> Result<()> {
     );
     // A real (hidden) window: its own display passes, a name no display
     // has is refused, never captured on the display it is on.
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
-    };
-    // SAFETY: The class and title are static NUL-terminated literals; no other pointers.
-    let window = unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            windows::core::w!("STATIC"),
-            windows::core::w!("Rubylight capture test"),
-            WS_POPUP,
-            0,
-            0,
-            64,
-            64,
-            None,
-            None,
-            None,
-            None,
-        )
-    }?;
+    let window = hidden_window(WS_POPUP)?;
     let handle = window.0 as usize;
     let result = (|| -> Result<()> {
         let shown_on = display_of(handle)?;

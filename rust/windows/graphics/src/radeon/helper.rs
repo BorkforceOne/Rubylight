@@ -326,15 +326,11 @@ impl std::fmt::Debug for HelperBackend {
     }
 }
 impl HelperBackend {
-    /// The running host exe in helper mode.
-    pub fn host() -> Result<Self, BackendError> {
+    /// The running host exe in helper mode, with a user-session launcher for SYSTEM hosts.
+    pub fn host_with(launcher: Arc<dyn UserLauncher>) -> Result<Self, BackendError> {
         let program = std::env::current_exe()
             .map_err(|e| BackendError(format!("cannot locate the host exe for the helper: {e}")))?;
-        Ok(Self::with_command(program, vec![FLAG.into()]))
-    }
-    /// The running host exe in helper mode with a user-session launcher for SYSTEM hosts.
-    pub fn host_with(launcher: Arc<dyn UserLauncher>) -> Result<Self, BackendError> {
-        let mut backend = Self::host()?;
+        let mut backend = Self::with_command(program, vec![FLAG.into()]);
         backend.user_launcher = Some(launcher);
         Ok(backend)
     }

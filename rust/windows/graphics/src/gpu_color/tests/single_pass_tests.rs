@@ -96,43 +96,7 @@ fn compute_planes_match_the_pyrowave_graphics_planes() -> Result<()> {
     let _com = ComGuard::new()?;
     let gpu = Device::new("")?;
     let compute = crate::compute::Compute::for_device(&gpu.device)?;
-    let colors = [
-        [0., 0., 0.],
-        [1., 1., 1.],
-        [12.5, 12.5, 12.5],
-        [1.2, 0.1, 0.05],
-        [0.05, 0.8, 0.3],
-        [0.2, 0.3, 4.0],
-    ];
-    let hdr_image = GpuImage::upload_settled(&gpu, &make_image(&colors, 16, 40))?;
-    let mut bytes = vec![0u8; 96 * 40 * 4];
-    for (index, pixel) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = (index % 96, index / 96);
-        *pixel = [(x * 2) as u8, (y * 6) as u8, (255 - x * 2) as u8, 255];
-    }
-    let sdr_image = GpuImage::upload_settled(
-        &gpu,
-        &Image {
-            width: 96,
-            height: 40,
-            stride: 96 * 4,
-            bytes,
-            pixel: Pixel::Bgra8,
-            captured: Instant::now(),
-        },
-    )?;
-    let mut pointer = crate::cursor::Cursor::new(
-        &gpu,
-        &windows::Win32::Graphics::Dxgi::DXGI_OUTDUPL_POINTER_SHAPE_INFO {
-            Type: windows::Win32::Graphics::Dxgi::DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME.0
-                as u32,
-            Width: 4,
-            Height: 2,
-            Pitch: 1,
-            ..Default::default()
-        },
-        &[0b00110000, 0b01010000],
-    )?;
+    let (hdr_image, sdr_image, mut pointer) = hdr_and_desktop(&gpu)?;
     pointer.position = [20, 10];
     // SAFETY: `compute.device` is a live D3D12 device.
     let fence: ID3D12Fence = unsafe { compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? };

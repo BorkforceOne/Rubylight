@@ -1,9 +1,6 @@
-//! Procedural world, HUD, and barcode HLSL shader and compiler for `look_probe`.
+//! Procedural world, HUD, and barcode HLSL shader for `look_probe`.
 
-use anyhow::{Context, Result, bail};
-use windows::{Win32::Graphics::Direct3D::Fxc::*, core::PCSTR};
-
-const SHADER: &str = r#"
+pub(crate) const SHADER: &str = r#"
 cbuffer Frame : register(b0) {
     float cameraX;      // wrapped into [0, worldWidth)
     float cameraY;      // pixels, down; 0 puts the horizon at the screen's centre
@@ -226,40 +223,3 @@ float4 picture(float4 position : SV_Position) : SV_Target {
     return float4(ground(w), 1);
 }
 "#;
-
-pub(crate) unsafe fn compile(entry: &'static [u8], target: &'static [u8]) -> Result<Vec<u8>> {
-    unsafe {
-        let mut code = None;
-        let mut errors = None;
-        let result = D3DCompile(
-            SHADER.as_ptr().cast(),
-            SHADER.len(),
-            PCSTR::null(),
-            None,
-            None,
-            PCSTR(entry.as_ptr()),
-            PCSTR(target.as_ptr()),
-            D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code,
-            Some(&mut errors),
-        );
-        if let Err(error) = result {
-            let details = errors
-                .map(|blob| {
-                    String::from_utf8_lossy(std::slice::from_raw_parts(
-                        blob.GetBufferPointer().cast(),
-                        blob.GetBufferSize(),
-                    ))
-                    .into_owned()
-                })
-                .unwrap_or_default();
-            bail!("look shader: {error}: {details}");
-        }
-        let code = code.context("shader compiler returned no bytecode")?;
-        Ok(
-            std::slice::from_raw_parts(code.GetBufferPointer().cast(), code.GetBufferSize())
-                .to_vec(),
-        )
-    }
-}

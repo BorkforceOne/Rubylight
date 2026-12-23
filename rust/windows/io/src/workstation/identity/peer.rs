@@ -545,6 +545,7 @@ fn observe_peer_with_handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::refuses_each;
     use crate::workstation::{
         SessionInfo, SessionProtocol,
         identity::{
@@ -638,8 +639,6 @@ mod tests {
 
     #[test]
     fn parent_session_inventory_requires_active_console_parent_and_active_rdp_child() {
-        check_parent_snapshot(&valid_parent_snapshot()).unwrap();
-
         for (parent, child) in [(0, 2), (u32::MAX, 2), (1, 0), (1, u32::MAX), (2, 2)] {
             assert!(
                 validate_parent_session_inventory(
@@ -682,97 +681,42 @@ mod tests {
             );
         }
 
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.current_session_id = 2;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.console_session_id = None;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.console_session_id = Some(2);
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.child_sessions_enabled = Some(false);
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.child_sessions_enabled = None;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.child_session_id_known = false;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.child_session_id = None;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.child_session_id = Some(3);
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        // Parent console account proof must be explicitly known as true.
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[0].belongs_to_console_account = None;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[0].belongs_to_console_account = Some(false);
-        assert!(check_parent_snapshot(&snapshot).is_err());
+        refuses_each!(valid_parent_snapshot(), check_parent_snapshot, |snapshot| [
+            snapshot.current_session_id = 2,
+            snapshot.console_session_id = None,
+            snapshot.console_session_id = Some(2),
+            snapshot.child_sessions_enabled = Some(false),
+            snapshot.child_sessions_enabled = None,
+            snapshot.child_session_id_known = false,
+            snapshot.child_session_id = None,
+            snapshot.child_session_id = Some(3),
+            // Parent console account proof must be explicitly known as true.
+            snapshot.sessions[0].belongs_to_console_account = None,
+            snapshot.sessions[0].belongs_to_console_account = Some(false),
+        ]);
 
         // Child account match may be unknown in WTS inventory (proven via process tokens
         // and WTS logon separately) or explicitly true, never false.
         let mut snapshot = valid_parent_snapshot();
         snapshot.sessions[1].belongs_to_console_account = Some(true);
         check_parent_snapshot(&snapshot).unwrap();
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[1].belongs_to_console_account = Some(false);
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        // Conflicting, duplicated, missing, disconnected or wrong-protocol entries.
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions.push(session(4, true));
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions.push(session(1, true));
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions.push(session(2, false));
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions.remove(0);
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions.pop();
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[0].connection_status = ConnectionStatus::Disconnected;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[0].protocol = SessionProtocol::RemoteDesktop;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[0].protocol_type = Some(PROTOCOL_RDP);
-        assert!(check_parent_snapshot(&snapshot).is_err());
-
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[1].is_console_session = true;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[1].connection_status = ConnectionStatus::Disconnected;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[1].connection_status = ConnectionStatus::Unknown;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[1].protocol = SessionProtocol::Console;
-        assert!(check_parent_snapshot(&snapshot).is_err());
-        let mut snapshot = valid_parent_snapshot();
-        snapshot.sessions[1].protocol = SessionProtocol::Unknown;
-        assert!(check_parent_snapshot(&snapshot).is_err());
+        refuses_each!(valid_parent_snapshot(), check_parent_snapshot, |snapshot| [
+            snapshot.sessions[1].belongs_to_console_account = Some(false),
+            // Conflicting, duplicated, missing, disconnected or wrong-protocol entries.
+            snapshot.sessions.push(session(4, true)),
+            snapshot.sessions.push(session(1, true)),
+            snapshot.sessions.push(session(2, false)),
+            snapshot.sessions.remove(0),
+            snapshot.sessions.pop(),
+            snapshot.sessions[0].connection_status = ConnectionStatus::Disconnected,
+            snapshot.sessions[0].protocol = SessionProtocol::RemoteDesktop,
+            snapshot.sessions[0].protocol_type = Some(PROTOCOL_RDP),
+            snapshot.sessions[1].is_console_session = true,
+            snapshot.sessions[1].connection_status = ConnectionStatus::Disconnected,
+            snapshot.sessions[1].connection_status = ConnectionStatus::Unknown,
+            snapshot.sessions[1].protocol = SessionProtocol::Console,
+            snapshot.sessions[1].protocol = SessionProtocol::Unknown,
+        ]);
         for protocol in [None, Some(PROTOCOL_CONSOLE), Some(1), Some(3)] {
             let mut snapshot = valid_parent_snapshot();
             snapshot.sessions[1].protocol_type = protocol;
@@ -840,88 +784,39 @@ mod tests {
             mismatch.worker.executable = bad_exe.into();
             assert!(validate_peer_evidence(&mismatch, mismatch.worker.process.created).is_err());
         }
-
-        let mut cases: Vec<(&str, PeerEvidence)> = Vec::new();
-        let mut peer = valid.clone();
-        peer.worker.process.pid = peer.parent_side.process.pid;
-        cases.push(("self-bind parent pid", peer));
-        let mut peer = valid.clone();
-        peer.worker.process.pid = 0;
-        cases.push(("zero worker pid", peer));
-        let mut peer = valid.clone();
-        peer.worker.process.pid = u32::MAX;
-        cases.push(("sentinel worker pid", peer));
-        let mut peer = valid.clone();
-        peer.worker.process.created = 0;
-        cases.push(("zero worker created", peer));
-        let mut peer = valid.clone();
-        peer.worker.process.session_id = valid.parent;
-        cases.push(("worker process in parent session", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.process.pid = 0;
-        cases.push(("zero parent pid", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.process.created = 0;
-        cases.push(("zero parent created", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.process.session_id = valid.child;
-        cases.push(("parent process in child session", peer));
-        let mut peer = valid.clone();
-        peer.worker.token.account_sid = OTHER_SID.into();
-        cases.push(("different worker SID", peer));
-        let mut peer = valid.clone();
-        peer.worker.token.elevated = true;
-        cases.push(("elevated worker", peer));
-        let mut peer = valid.clone();
-        peer.worker.token.primary = false;
-        cases.push(("impersonation worker token", peer));
-        let mut peer = valid.clone();
-        peer.worker.token.authentication_id = 0;
-        cases.push(("missing worker auth id", peer));
-        let mut peer = valid.clone();
-        peer.worker.token.session_id = valid.parent;
-        cases.push(("worker token in parent session", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.token.elevated = true;
-        cases.push(("elevated parent", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.token.primary = false;
-        cases.push(("impersonation parent token", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.token.authentication_id = 0;
-        cases.push(("missing parent auth id", peer));
-        let mut peer = valid.clone();
-        peer.parent_side.token.session_id = valid.child;
-        cases.push(("parent token in child session", peer));
-        let mut peer = valid.clone();
-        peer.worker.token.authentication_id = peer.parent_side.token.authentication_id;
-        cases.push(("ambiguous shared logon luid", peer));
-        let mut peer = valid.clone();
-        peer.parent_logon.time = 0;
-        cases.push(("missing parent logon time", peer));
-        let mut peer = valid.clone();
-        peer.parent_logon.time = -1;
-        cases.push(("negative parent logon time", peer));
-        let mut peer = valid.clone();
-        peer.parent_logon.session_id = valid.child;
-        cases.push(("wrong parent logon session", peer));
-        let mut peer = valid.clone();
-        peer.child_logon.time = 0;
-        cases.push(("missing child logon time", peer));
-        let mut peer = valid.clone();
-        peer.child_logon.time = -5;
-        cases.push(("negative child logon time", peer));
-        let mut peer = valid.clone();
-        peer.child_logon.session_id = valid.parent;
-        cases.push(("wrong child logon session", peer));
-
-        for (label, candidate) in cases {
-            let expected_created = candidate.worker.process.created;
-            assert!(
-                validate_peer_evidence(&candidate, expected_created).is_err(),
-                "{label}"
-            );
-        }
+        refuses_each!(
+            valid.clone(),
+            |checked: &PeerEvidence| validate_peer_evidence(
+                checked,
+                checked.worker.process.created
+            ),
+            |peer| [
+                peer.worker.process.pid = peer.parent_side.process.pid,
+                peer.worker.process.pid = 0,
+                peer.worker.process.pid = u32::MAX,
+                peer.worker.process.created = 0,
+                peer.worker.process.session_id = valid.parent,
+                peer.parent_side.process.pid = 0,
+                peer.parent_side.process.created = 0,
+                peer.parent_side.process.session_id = valid.child,
+                peer.worker.token.account_sid = OTHER_SID.into(),
+                peer.worker.token.elevated = true,
+                peer.worker.token.primary = false,
+                peer.worker.token.authentication_id = 0,
+                peer.worker.token.session_id = valid.parent,
+                peer.parent_side.token.elevated = true,
+                peer.parent_side.token.primary = false,
+                peer.parent_side.token.authentication_id = 0,
+                peer.parent_side.token.session_id = valid.child,
+                peer.worker.token.authentication_id = peer.parent_side.token.authentication_id,
+                peer.parent_logon.time = 0,
+                peer.parent_logon.time = -1,
+                peer.parent_logon.session_id = valid.child,
+                peer.child_logon.time = 0,
+                peer.child_logon.time = -5,
+                peer.child_logon.session_id = valid.parent,
+            ]
+        );
     }
 
     #[test]
@@ -939,63 +834,30 @@ mod tests {
     #[test]
     fn peer_recheck_rejects_replacements_stale_logon_and_any_identity_drift() {
         let expected = valid_peer();
-        validate_peer_recheck(&expected, &expected.clone()).unwrap();
-
-        let mut cases: Vec<(&str, PeerEvidence)> = Vec::new();
-        let mut fresh = expected.clone();
-        fresh.parent = 3;
-        cases.push(("parent session changed", fresh));
-        let mut fresh = expected.clone();
-        fresh.child = 4;
-        cases.push(("child session changed", fresh));
-        let mut fresh = expected.clone();
-        fresh.parent_side.process.pid += 1;
-        cases.push(("parent pid changed", fresh));
-        let mut fresh = expected.clone();
-        fresh.parent_side.process.created += 1;
-        cases.push(("parent creation changed", fresh));
-        let mut fresh = expected.clone();
-        fresh.parent_side.token.authentication_id += 1;
-        cases.push(("parent logon luid changed", fresh));
-        let mut fresh = expected.clone();
-        fresh.parent_side.token.elevated = true;
-        cases.push(("parent elevated", fresh));
-        let mut fresh = expected.clone();
-        fresh.parent_side.executable =
-            r"\Device\HarddiskVolume3\Program Files\Rubylight\RUBYLIGHT.EXE".into();
-        cases.push(("parent executable drift", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.process.pid += 1;
-        cases.push(("worker pid replaced", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.process.created += 1;
-        cases.push(("worker pid reused with new creation time", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.token.account_sid = OTHER_SID.into();
-        cases.push(("worker account changed", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.token.authentication_id += 1;
-        cases.push(("worker logon luid replaced", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.token.elevated = true;
-        cases.push(("worker became elevated", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.token.primary = false;
-        cases.push(("worker token no longer primary", fresh));
-        let mut fresh = expected.clone();
-        fresh.worker.executable =
-            r"\Device\HarddiskVolume3\Program Files\Rubylight\other.exe".into();
-        cases.push(("worker executable replaced", fresh));
-        let mut fresh = expected.clone();
-        fresh.parent_logon.time += 1;
-        cases.push(("stale parent logon time", fresh));
-        let mut fresh = expected.clone();
-        fresh.child_logon.time += 1;
-        cases.push(("stale child logon time", fresh));
-
-        for (label, fresh) in cases {
-            assert!(validate_peer_recheck(&expected, &fresh).is_err(), "{label}");
-        }
+        refuses_each!(
+            expected.clone(),
+            |checked: &PeerEvidence| validate_peer_recheck(&expected, checked),
+            |fresh| [
+                fresh.parent = 3,
+                fresh.child = 4,
+                fresh.parent_side.process.pid += 1,
+                fresh.parent_side.process.created += 1,
+                fresh.parent_side.token.authentication_id += 1,
+                fresh.parent_side.token.elevated = true,
+                fresh.parent_side.executable =
+                    r"\Device\HarddiskVolume3\Program Files\Rubylight\RUBYLIGHT.EXE".into(),
+                fresh.worker.process.pid += 1,
+                fresh.worker.process.created += 1,
+                fresh.worker.token.account_sid = OTHER_SID.into(),
+                fresh.worker.token.authentication_id += 1,
+                fresh.worker.token.elevated = true,
+                fresh.worker.token.primary = false,
+                fresh.worker.executable =
+                    r"\Device\HarddiskVolume3\Program Files\Rubylight\other.exe".into(),
+                fresh.parent_logon.time += 1,
+                fresh.child_logon.time += 1,
+            ]
+        );
     }
 
     #[test]

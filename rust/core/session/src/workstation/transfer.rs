@@ -474,6 +474,17 @@ struct ActiveTransfer {
     hasher: Sha256,
 }
 
+/// What a transfer was bound to when it began, and how far it is.
+struct BoundTransfer {
+    id: TransferId,
+    spec: TransferSpec,
+    offset: u64,
+    device: String,
+    attachment: Attachment,
+    continuity: ActionContinuity,
+    session_identity: SessionIdentity,
+}
+
 impl ActiveTransfer {
     fn verify_token(&self, token: TransferToken) -> Result<(), TransferError> {
         if token == self.current_token {
@@ -609,21 +620,7 @@ impl TransferEngine {
             TransferDirection::ReadFromWorkspace,
             sink,
         )?;
-        if let Err(err) = verify_source_state(source, &spec) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = sink
-            .verify_destination(spec.share, spec.destination, spec.file_version)
-            .map_err(map_storage_error)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = verify_staged_offset(sink, request.id, expected_offset) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
+        self.verify_unchanged(request.id, &spec, expected_offset, Some(&*source), sink)?;
 
         let mut buf = zeroize::Zeroizing::new(vec![0u8; request.size]);
         let read_result = source
@@ -672,17 +669,7 @@ impl TransferEngine {
             TransferDirection::WriteToWorkspace,
             sink,
         )?;
-        if let Err(err) = sink
-            .verify_destination(spec.share, spec.destination, spec.file_version)
-            .map_err(map_storage_error)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = verify_staged_offset(sink, request.id, expected_offset) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
+        self.verify_unchanged(request.id, &spec, expected_offset, None::<&NoSource>, sink)?;
 
         let mut buf = zeroize::Zeroizing::new(vec![0u8; request.size]);
         if read_exact_bounded(reader, &mut buf).is_err() {
@@ -829,59 +816,24 @@ impl TransferEngine {
         expected_direction: TransferDirection,
         sink: &mut impl StagingSink,
     ) -> Result<(TransferSpec, u64), TransferError> {
-        let (
-            spec,
-            expected_offset,
-            bound_device,
-            bound_attachment,
-            bound_continuity,
-            bound_identity,
-        ) = {
-            let record = self
-                .transfers
-                .get(&request.id)
-                .ok_or(TransferError::UnknownTransfer)?;
-            if record.spec.direction != expected_direction {
-                return Err(TransferError::DirectionMismatch);
-            }
-            record.verify_token(request.token)?;
-            (
-                record.spec,
-                record.offset,
-                record.device.clone(),
-                record.attachment.clone(),
-                record.continuity,
-                record.session_identity.clone(),
-            )
-        };
+        let bound = self.bound(request.id, request.token, expected_direction)?;
 
         if request.size == 0 || request.size > self.limits.max_chunk_bytes {
             return Err(TransferError::InvalidChunkSize);
         }
-        if request.offset != expected_offset {
+        if request.offset != bound.offset {
             return Err(TransferError::OffsetMismatch);
         }
         let end_offset = request
             .offset
             .checked_add(request.size as u64)
             .ok_or(TransferError::SizeExceeded)?;
-        if end_offset > spec.total_size {
+        if end_offset > bound.spec.total_size {
             return Err(TransferError::SizeExceeded);
         }
 
-        self.authorize_existing(
-            coordinator,
-            attachment,
-            request.id,
-            spec.direction,
-            &bound_device,
-            &bound_attachment,
-            bound_continuity,
-            &bound_identity,
-            false,
-            sink,
-        )?;
-        Ok((spec, expected_offset))
+        self.authorize_existing(coordinator, attachment, &bound, false, sink)?;
+        Ok((bound.spec, bound.offset))
     }
 
     fn stage_and_advance(
@@ -927,6 +879,55 @@ impl TransferEngine {
         })
     }
 
+    /// The transfer behind `id`, when it goes in `direction` and `token` is its current one.
+    fn bound(
+        &self,
+        id: TransferId,
+        token: TransferToken,
+        direction: TransferDirection,
+    ) -> Result<BoundTransfer, TransferError> {
+        let record = self
+            .transfers
+            .get(&id)
+            .ok_or(TransferError::UnknownTransfer)?;
+        if record.spec.direction != direction {
+            return Err(TransferError::DirectionMismatch);
+        }
+        record.verify_token(token)?;
+        Ok(BoundTransfer {
+            id,
+            spec: record.spec,
+            offset: record.offset,
+            device: record.device.clone(),
+            attachment: record.attachment.clone(),
+            continuity: record.continuity,
+            session_identity: record.session_identity.clone(),
+        })
+    }
+
+    /// Source, destination and staged bytes are still what the transfer recorded; anything else
+    /// aborts it.
+    fn verify_unchanged<S: TransferSource>(
+        &mut self,
+        id: TransferId,
+        spec: &TransferSpec,
+        staged: u64,
+        source: Option<&S>,
+        sink: &mut impl StagingSink,
+    ) -> Result<(), TransferError> {
+        let checked = source
+            .map_or(Ok(()), |source| verify_source_state(source, spec))
+            .and_then(|()| {
+                sink.verify_destination(spec.share, spec.destination, spec.file_version)
+                    .map_err(map_storage_error)
+            })
+            .and_then(|()| verify_staged_offset(sink, id, staged));
+        if checked.is_err() {
+            self.abort_internal(id, sink);
+        }
+        checked
+    }
+
     fn resume_internal<P: WorkstationProvider, S: TransferSource>(
         &mut self,
         coordinator: &mut Coordinator<P>,
@@ -935,69 +936,18 @@ impl TransferEngine {
         source: Option<&S>,
         sink: &mut impl StagingSink,
     ) -> Result<TransferHandle, TransferError> {
-        let (
-            spec,
-            current_offset,
-            bound_device,
-            bound_attachment,
-            bound_continuity,
-            bound_identity,
-        ) = {
-            let record = self
-                .transfers
-                .get(&request.id)
-                .ok_or(TransferError::UnknownTransfer)?;
-            if record.spec.direction != request.spec.direction {
-                return Err(TransferError::DirectionMismatch);
-            }
-            record.verify_token(request.token)?;
-            (
-                record.spec,
-                record.offset,
-                record.device.clone(),
-                record.attachment.clone(),
-                record.continuity,
-                record.session_identity.clone(),
-            )
-        };
-
+        let bound = self.bound(request.id, request.token, request.spec.direction)?;
         // Check authorization and continuity before revealing target/offset mismatches.
-        self.authorize_existing(
-            coordinator,
-            attachment,
-            request.id,
-            spec.direction,
-            &bound_device,
-            &bound_attachment,
-            bound_continuity,
-            &bound_identity,
-            true,
-            sink,
-        )?;
+        self.authorize_existing(coordinator, attachment, &bound, true, sink)?;
+        let spec = bound.spec;
 
         if request.spec != spec {
             return Err(classify_spec_mismatch(&spec, &request.spec));
         }
-        if request.expected_offset != current_offset {
+        if request.expected_offset != bound.offset {
             return Err(TransferError::OffsetMismatch);
         }
-        if let Some(source) = source
-            && let Err(err) = verify_source_state(source, &spec)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = sink
-            .verify_destination(spec.share, spec.destination, spec.file_version)
-            .map_err(map_storage_error)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = verify_staged_offset(sink, request.id, current_offset) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
+        self.verify_unchanged(request.id, &spec, bound.offset, source, sink)?;
 
         let record = self
             .transfers
@@ -1021,69 +971,18 @@ impl TransferEngine {
         source: Option<&S>,
         sink: &mut impl StagingSink,
     ) -> Result<CompletedTransfer, TransferError> {
-        let (
-            spec,
-            current_offset,
-            bound_device,
-            bound_attachment,
-            bound_continuity,
-            bound_identity,
-        ) = {
-            let record = self
-                .transfers
-                .get(&request.id)
-                .ok_or(TransferError::UnknownTransfer)?;
-            if record.spec.direction != request.spec.direction {
-                return Err(TransferError::DirectionMismatch);
-            }
-            record.verify_token(request.token)?;
-            (
-                record.spec,
-                record.offset,
-                record.device.clone(),
-                record.attachment.clone(),
-                record.continuity,
-                record.session_identity.clone(),
-            )
-        };
-
+        let bound = self.bound(request.id, request.token, request.spec.direction)?;
         // Reauthorize publication live before checking/publishing final destination.
-        self.authorize_existing(
-            coordinator,
-            attachment,
-            request.id,
-            spec.direction,
-            &bound_device,
-            &bound_attachment,
-            bound_continuity,
-            &bound_identity,
-            false,
-            sink,
-        )?;
+        self.authorize_existing(coordinator, attachment, &bound, false, sink)?;
+        let spec = bound.spec;
 
         if request.spec != spec {
             return Err(classify_spec_mismatch(&spec, &request.spec));
         }
-        if current_offset != spec.total_size {
+        if bound.offset != spec.total_size {
             return Err(TransferError::IncompleteTransfer);
         }
-        if let Some(source) = source
-            && let Err(err) = verify_source_state(source, &spec)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = sink
-            .verify_destination(spec.share, spec.destination, spec.file_version)
-            .map_err(map_storage_error)
-        {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
-        if let Err(err) = verify_staged_offset(sink, request.id, spec.total_size) {
-            self.abort_internal(request.id, sink);
-            return Err(err);
-        }
+        self.verify_unchanged(request.id, &spec, spec.total_size, source, sink)?;
 
         // Remove the transfer record now so no delayed commit can ever replay; abort staging on any
         // integrity or commit failure so partial/corrupted destinations are never published.
@@ -1106,7 +1005,9 @@ impl TransferEngine {
             sink.verify_destination(spec.share, spec.destination, spec.file_version)
                 .map_err(map_storage_error)?;
             let live = authorize_fresh(coordinator, attachment, spec.direction.action_kind())?;
-            if live.continuity != bound_continuity || live.session_identity != bound_identity {
+            if live.continuity != bound.continuity
+                || live.session_identity != bound.session_identity
+            {
                 return Err(TransferError::ContinuityLost);
             }
             Ok(())
@@ -1130,24 +1031,19 @@ impl TransferEngine {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn authorize_existing<P: WorkstationProvider>(
         &mut self,
         coordinator: &mut Coordinator<P>,
         attachment: &Attachment,
-        id: TransferId,
-        direction: TransferDirection,
-        bound_device: &str,
-        bound_attachment: &Attachment,
-        bound_continuity: ActionContinuity,
-        bound_identity: &SessionIdentity,
+        bound: &BoundTransfer,
         is_resume: bool,
         sink: &mut impl StagingSink,
     ) -> Result<(), TransferError> {
+        let (id, direction) = (bound.id, bound.spec.direction);
         let kind = direction.action_kind();
-        let terminal_policy_loss = is_terminal_policy_loss(coordinator, bound_device, direction);
+        let terminal_policy_loss = is_terminal_policy_loss(coordinator, &bound.device, direction);
 
-        if attachment.device != bound_device {
+        if attachment.device != bound.device {
             if terminal_policy_loss {
                 self.abort_internal(id, sink);
             }
@@ -1155,25 +1051,26 @@ impl TransferEngine {
         }
 
         if terminal_policy_loss {
-            let reason = terminal_loss_error(coordinator, attachment, kind, bound_identity);
+            let reason =
+                terminal_loss_error(coordinator, attachment, kind, &bound.session_identity);
             self.abort_internal(id, sink);
             return Err(reason);
         }
 
         if is_resume {
-            if attachment.id == bound_attachment.id {
+            if attachment.id == bound.attachment.id {
                 return Err(TransferError::FreshAttachmentRequired);
             }
-        } else if attachment != bound_attachment {
+        } else if *attachment != bound.attachment {
             // If the fresh attachment is valid on the coordinator, check continuity/identity first
             // so rotated continuity or a restarted workstation aborts staging immediately instead
             // of prompting a doomed resume.
             if let Ok(live) = authorize_live_snapshot(coordinator, attachment, kind) {
-                if live.session_identity != *bound_identity {
+                if live.session_identity != bound.session_identity {
                     self.abort_internal(id, sink);
                     return Err(TransferError::SessionIdentityChanged);
                 }
-                if live.continuity != bound_continuity {
+                if live.continuity != bound.continuity {
                     self.abort_internal(id, sink);
                     return Err(TransferError::ContinuityLost);
                 }
@@ -1189,17 +1086,17 @@ impl TransferEngine {
         let pre = match authorize_live_snapshot(coordinator, attachment, kind) {
             Ok(pre) => pre,
             Err(err) => {
-                if is_terminal_policy_loss(coordinator, bound_device, direction) {
+                if is_terminal_policy_loss(coordinator, &bound.device, direction) {
                     self.abort_internal(id, sink);
                 }
                 return Err(err);
             }
         };
-        if pre.session_identity != *bound_identity {
+        if pre.session_identity != bound.session_identity {
             self.abort_internal(id, sink);
             return Err(TransferError::SessionIdentityChanged);
         }
-        if pre.continuity != bound_continuity {
+        if pre.continuity != bound.continuity {
             self.abort_internal(id, sink);
             return Err(TransferError::ContinuityLost);
         }
@@ -1209,17 +1106,17 @@ impl TransferEngine {
         let post = match dispatch_live_action(coordinator, attachment, kind) {
             Ok(post) => post,
             Err(err) => {
-                if is_terminal_policy_loss(coordinator, bound_device, direction) {
+                if is_terminal_policy_loss(coordinator, &bound.device, direction) {
                     self.abort_internal(id, sink);
                 }
                 return Err(err);
             }
         };
-        if post.session_identity != *bound_identity {
+        if post.session_identity != bound.session_identity {
             self.abort_internal(id, sink);
             return Err(TransferError::SessionIdentityChanged);
         }
-        if post.continuity != bound_continuity {
+        if post.continuity != bound.continuity {
             self.abort_internal(id, sink);
             return Err(TransferError::ContinuityLost);
         }

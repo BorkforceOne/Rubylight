@@ -377,15 +377,14 @@ mod on_pc;
 mod registry;
 mod stream;
 
-pub use apps::{
-    CoopApp, configured, entries_of, entry_name, names_executable, starts_exe, starts_launcher,
-};
 #[cfg(any(test, feature = "test-support"))]
-pub use apps::{executable, file_name, steam_arguments};
-pub use registry::Registry;
-pub use stream::{
-    Held, PLAYER, Player, Watch, audio, end_streams, isolate, player, prepare, resize,
+pub use apps::steam_arguments;
+pub use apps::{
+    CoopApp, configured, entries_of, entry_name, executable, file_name, names_executable,
+    starts_exe, starts_launcher,
 };
+pub use registry::Registry;
+pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 
 use apps::*;
 #[cfg(any(test, feature = "test-support"))]

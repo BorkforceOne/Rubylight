@@ -12,7 +12,7 @@
 //!
 //! Usage:
 //!   udp_shaper [--loss PERCENT[:SECONDS]] [--loss-up PERCENT] [--gaps MIN_MS-MAX_MS:PER_MINUTE | --gaps FILE.csv]
-//!              LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]...
+//!              [--steps FILE.csv] LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]...
 //!   udp_shaper --selftest [RATE_KBPS]
 //! RATE_KBPS 0 relays without shaping (the control). `--loss` drops that share
 //! of the shaped ports' datagrams at random (a fixed pattern), with or without
@@ -22,12 +22,14 @@
 //! `--gaps` silences all UDP ports together, both ways, as a radio that hears
 //! nothing does: at fixed pseudo-random times, or the `start_ms,length_ms` rows
 //! of a recording, repeated from its end. They count from the relay's start.
+//! `--steps` writes, for each port without a rate and each tenth of a second, the longest time
+//! between two datagrams from the host, between two passed on, and from the one to the other.
 //! UPSTREAM may be another PC: the relay then runs beside the client, and the
 //! host sees the client's own address.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::VecDeque,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
         Arc, Mutex,
@@ -229,6 +231,8 @@ struct Air {
     started: Instant,
     /// Share of the client's datagrams lost, per million.
     up_ppm: u64,
+    /// Rows for `--steps`, kept here until the statistics thread takes them.
+    steps: Option<Arc<Mutex<Vec<Step>>>>,
 }
 
 impl Air {
@@ -237,10 +241,61 @@ impl Air {
             gaps: Arc::default(),
             started: Instant::now(),
             up_ppm: 0,
+            steps: None,
         }
     }
     fn silent(&self) -> bool {
         self.gaps.silent(self.started.elapsed())
+    }
+}
+
+/// The longest waits of one port within one tenth of a second, in microseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Step {
+    port: u16,
+    /// Tenths of a second since the relay's start.
+    tenth: u128,
+    came_us: u128,
+    left_us: u128,
+    held_us: u128,
+}
+
+/// Finds a port's steps as its datagrams pass.
+struct Stepper {
+    now: Step,
+    started: Instant,
+    last: Option<(Instant, Instant)>,
+}
+
+impl Stepper {
+    fn new(port: u16, started: Instant) -> Self {
+        let now = Step {
+            port,
+            tenth: 0,
+            came_us: 0,
+            left_us: 0,
+            held_us: 0,
+        };
+        Self {
+            now,
+            started,
+            last: None,
+        }
+    }
+    /// A datagram that came and left at these times; gives the step that ended before it.
+    fn passed(&mut self, came: Instant, left: Instant) -> Option<Step> {
+        let tenth = came.duration_since(self.started).as_millis() / 100;
+        let done = (tenth != self.now.tenth).then(|| self.now.clone());
+        if done.is_some() {
+            self.now = Self::new(self.now.port, self.started).now;
+            self.now.tenth = tenth;
+        }
+        let (last_came, last_left) = self.last.replace((came, left)).unwrap_or((came, left));
+        let step = &mut self.now;
+        step.came_us = step.came_us.max((came - last_came).as_micros());
+        step.left_us = step.left_us.max((left - last_left).as_micros());
+        step.held_us = step.held_us.max((left - came).as_micros());
+        done
     }
 }
 
@@ -320,9 +375,12 @@ fn downward_plain(
     air: Air,
 ) {
     let mut buffer = vec![0; 65536];
+    let port = listen.local_addr().map_or(0, |address| address.port());
+    let mut stepper = Stepper::new(port, air.started);
     loop {
         match upstream.recv(&mut buffer) {
             Ok(n) => {
+                let came = Instant::now();
                 counters.packets_in.fetch_add(1, Ordering::Relaxed);
                 counters.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
                 if air.silent() {
@@ -339,6 +397,11 @@ fn downward_plain(
                 {
                     counters.packets_out.fetch_add(1, Ordering::Relaxed);
                     counters.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
+                    if let Some(steps) = &air.steps
+                        && let Some(step) = stepper.passed(came, Instant::now())
+                    {
+                        steps.lock().unwrap().push(step);
+                    }
                 }
             }
             Err(error) if ignorable(&error) => {}
@@ -756,6 +819,7 @@ fn main() -> Result<()> {
         args.drain(..2);
     }
     let mut air = Air::quiet();
+    let mut steps_file = None;
     while let Some(option) = args.first().filter(|arg| arg.starts_with("--")).cloned() {
         let value = args
             .get(1)
@@ -770,13 +834,19 @@ fn main() -> Result<()> {
                 air.up_ppm = (percent * 10_000.).round() as u64;
             }
             "--gaps" => air.gaps = Arc::new(Gaps::parse(value)?),
+            "--steps" => {
+                let mut file = std::io::BufWriter::new(std::fs::File::create(value)?);
+                writeln!(file, "unix_ms,port,came_us,left_us,held_us")?;
+                steps_file = Some(file);
+                air.steps = Some(Arc::default());
+            }
             other => bail!("unknown option {other}; --loss comes first"),
         }
         args.drain(..2);
     }
     ensure!(
         args.len() >= 6,
-        "usage: udp_shaper [--loss PERCENT[:SECONDS]] [--loss-up PERCENT] [--gaps MIN-MAX:PER_MINUTE|FILE] LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]..."
+        "usage: udp_shaper [--loss PERCENT[:SECONDS]] [--loss-up PERCENT] [--gaps MIN-MAX:PER_MINUTE|FILE] [--steps FILE] LISTEN UPSTREAM RATE_KBPS QUEUE_BYTES STATS PORT[:shape|:tcp]..."
     );
     let listen: IpAddr = args[0].parse()?;
     let upstream: IpAddr = args[1].parse()?;
@@ -800,8 +870,25 @@ fn main() -> Result<()> {
         loss_window.map_or(0., |window| window.as_secs_f64())
     );
     let temporary = stats.with_extension("tmp");
+    let began = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .saturating_sub(air.started.elapsed())
+        .as_millis();
     loop {
         thread::sleep(Duration::from_millis(250));
+        if let (Some(file), Some(steps)) = (&mut steps_file, &air.steps) {
+            for step in std::mem::take(&mut *steps.lock().unwrap()) {
+                let (at, port) = (began + step.tenth * 100, step.port);
+                let Step {
+                    came_us,
+                    left_us,
+                    held_us,
+                    ..
+                } = step;
+                writeln!(file, "{at},{port},{came_us},{left_us},{held_us}")?;
+            }
+            file.flush()?;
+        }
         std::fs::write(
             &temporary,
             serde_json::to_vec_pretty(&relay.json(started, bps, capacity))?,
@@ -812,8 +899,34 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Gaps, RandomLoss};
+    use super::{Gaps, RandomLoss, Step, Stepper};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_step_names_the_side_that_waited() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut stepper = Stepper::new(9, start);
+        assert_eq!(stepper.passed(at(10), at(10)), None);
+        // The host falls silent for 60 ms.
+        assert_eq!(stepper.passed(at(70), at(71)), None);
+        let step = |tenth, came_us, left_us, held_us| Step {
+            port: 9,
+            tenth,
+            came_us,
+            left_us,
+            held_us,
+        };
+        // The relay holds the next one for 40 ms.
+        assert_eq!(
+            stepper.passed(at(110), at(150)),
+            Some(step(0, 60_000, 61_000, 1_000))
+        );
+        assert_eq!(
+            stepper.passed(at(200), at(200)),
+            Some(step(1, 40_000, 79_000, 40_000))
+        );
+    }
 
     #[test]
     fn random_loss_drops_about_its_share_and_none_at_zero() {

@@ -372,9 +372,10 @@ async function shoot(browser, base, name, { width, height: frame, scale, file })
 async function serve() {
   const { createServer } = await import(pathToFileURL(fromWeb.resolve('vite')).href);
   const { svelte } = await import(pathToFileURL(fromWeb.resolve('@sveltejs/vite-plugin-svelte')).href);
+  const { texts } = await import(pathToFileURL(path.join(web, 'i18n/plugin.mjs')).href);
   // configFile: false leaves out the dev proxy, so nothing can reach a host.
   const server = await createServer({
-    root: web, configFile: false, plugins: [svelte()], logLevel: 'error',
+    root: web, configFile: false, plugins: [texts(), svelte()], logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, hmr: false },
   });
   await server.listen();

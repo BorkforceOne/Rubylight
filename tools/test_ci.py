@@ -1,5 +1,5 @@
 import hashlib
-import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
+import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest, zipfile
 from unittest import mock
 
 import yaml
@@ -240,13 +240,26 @@ chmod +x "$2"/configure"""
         look = next(s for s in jobs['gate']['steps'] if s.get('id') == 'green')
         self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint'])
         self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
-                         {'test', 'lint', 'web-lint'})
+                         {'wincheck', 'test', 'lint', 'web-lint'})
         # main's own package is always built here: a branch's is for validation only.
         self.assertNotIn('gate', jobs['windows']['needs'])
         checks = jobs['checks']
         self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}')
         for job in ('test', 'lint', 'web-lint'):
             self.assertNotIn('continue-on-error', jobs[job])
+
+    def test_the_linux_check_of_the_windows_code_holds_nothing_up(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        check = jobs['wincheck']
+        self.assertEqual(check['runs-on'], 'ubuntu-24.04')
+        self.assertNotIn('continue-on-error', check)
+        self.assertIn('python3 tools/dev.py wincheck', [step.get('run') for step in check['steps']])
+        # It starts with lint, which covers the same on Windows and which checks asks for instead.
+        self.assertEqual((check['needs'], check['if']), (jobs['lint']['needs'], jobs['lint']['if']))
+        self.assertIn('lint', jobs['checks']['needs'])
+        for name, job in jobs.items():
+            self.assertNotIn('wincheck', job.get('needs', []), name)
+            self.assertNotIn('wincheck', job.get('if', ''), name)
 
     # On Windows, bash may be the WSL starter without a Linux behind it.
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with bash')
@@ -627,6 +640,8 @@ class Watch(unittest.TestCase):
                                 event=event, url=f'https://x/{i}', createdAt='2026-11-18T00:00:00Z',
                                 updatedAt='2026-11-18T00:10:00Z') for i, (name, status, conclusion, event) in enumerate(items)])
 
+    lint = 'failure'
+
     def main(self, gh_outputs, *argv):
         calls = []
 
@@ -635,7 +650,7 @@ class Watch(unittest.TestCase):
             if args[0] == 'run' and args[1] == 'list':
                 return gh_outputs.pop(0) if len(gh_outputs) > 1 else gh_outputs[0]
             if args[0] == 'run' and args[1] == 'view':
-                return json.dumps(dict(jobs=[dict(name='lint', conclusion='failure'), dict(name='test', conclusion='success')]))
+                return json.dumps(dict(jobs=[dict(name='lint', conclusion=self.lint), dict(name='test', conclusion='success')]))
             return ''
         out = io.StringIO()
         with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
@@ -646,6 +661,7 @@ class Watch(unittest.TestCase):
         return code, out.getvalue(), calls
 
     def test_passed_runs_exit_zero(self):
+        self.lint = None  # still running
         code, out, _ = self.main([self.runs(('Rubylight Windows', 'in_progress', '', 'push'),
                                             ('Developer workflow checks', 'completed', 'success', 'push')),
                                   self.runs(('Rubylight Windows', 'completed', 'success', 'push'),
@@ -658,6 +674,40 @@ class Watch(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('failed job: lint', out)
         self.assertNotIn('failed job: test', out)
+
+    def test_the_first_red_job_ends_the_wait_and_is_named(self):
+        going = self.runs(('Rubylight Windows', 'in_progress', '', 'push'))
+        beside = self.runs(('Rubylight Windows', 'in_progress', '', 'push'),
+                           ('Developer workflow checks', 'completed', 'success', 'push'))
+        done = self.runs(('Rubylight Windows', 'completed', 'success', 'push'),
+                         ('Developer workflow checks', 'completed', 'success', 'push'))
+        log = '2026-12-22T17:00:12.7911684Z error[E0053]: method `start` has an incompatible type for trait\n'
+        with mock.patch.object(ci, 'run', return_value=log) as asked:
+            code, out, calls = self.main([beside])
+        self.assertEqual(code, 1, out)
+        self.assertIn('failed job: lint', out)
+        self.assertIn('Still running: Rubylight Windows (', out)
+        self.assertIn('error[E0053]', out)
+        self.assertIn('/logs', asked.call_args_list[0].args[2])
+        with mock.patch.object(ci, 'run', side_effect=SystemExit('HTTP 404')):
+            code, out, _ = self.main([beside])
+        self.assertEqual(code, 1, 'no log is no reason to wait on')
+        self.assertIn('failed job: lint', out)
+        self.assertFalse([call for call in calls if 'cancel' in call or 'rerun' in call])
+        self.assertEqual(self.main([beside, done], '--keep-going')[0], 0)
+
+        def looks(conclusion):
+            jobs = json.dumps(dict(jobs=[dict(name='lint', conclusion=conclusion, databaseId=7)]))
+            with mock.patch.object(ci, 'gh', return_value=jobs):
+                return [job['id'] for job in ci.red_jobs(json.loads(going)[0])]
+        self.assertEqual([looks(c) for c in ('failure', 'timed_out', 'cancelled', 'skipped', 'success', None)],
+                         [[7], [7], [], [], [], []])
+
+    def test_a_failed_run_ends_the_wait_for_the_others(self):
+        code, out, _ = self.main([self.runs(('Rubylight Windows', 'completed', 'failure', 'push'),
+                                            ('Developer workflow checks', 'queued', '', 'push'))])
+        self.assertEqual(code, 1, out)
+        self.assertIn('Still running: Developer workflow checks', out)
 
     def test_no_run_says_how_to_start_one(self):
         code, out, _ = self.main(['[]'])
@@ -734,6 +784,53 @@ class Watch(unittest.TestCase):
             code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))])
         self.assertEqual(code, 2, out)
         self.assertIn('Not started: Rubylight Windows', out)
+
+    def test_mac_jobs_without_a_machine_wait_again_and_real_failures_do_not(self):
+        failed = self.runs(('Nightjar macOS', 'completed', 'failure', 'workflow_dispatch'))
+        passed = self.runs(('Nightjar macOS', 'completed', 'success', 'workflow_dispatch'))
+        none = dict(name='DMG', conclusion='cancelled', steps=[])
+        built = dict(name='gate', conclusion='success', steps=[{}])
+
+        def watch(lists, *jobs, name='Nightjar macOS', heads=lambda: 'abc'):
+            calls = []
+
+            def gh(*args, check=True):
+                self.assertFalse(check and args[:2] == ('run', 'rerun'), 'a refused restart ends no wait')
+                calls.append(args)
+                if args[:2] == ('run', 'list'):
+                    return (lists.pop(0) if len(lists) > 1 else lists[0]).replace('Nightjar macOS', name)
+                return json.dumps(dict(jobs=jobs)) if args[:2] == ('run', 'view') else ''
+            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', side_effect=lambda _: heads()), \
+                    mock.patch.object(ci, 'branch_files', return_value=[]), mock.patch.object(ci.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--digest-lines', '0'])
+            return code, calls.count(('run', 'rerun', '0', '--failed'))
+
+        self.assertEqual(watch([failed, passed], built, none), (0, 1))
+        self.assertEqual(watch([failed], built, none), (1, 3), 'no more than three times')
+        self.assertEqual(watch([failed], none, dict(none, conclusion='failure', steps=[{}])), (1, 0))
+        self.assertEqual(watch([failed], built, dict(none, steps=[{}])), (1, 0), 'stopped while it ran')
+        self.assertEqual(watch([failed], built, none, name='Nightjar Windows'), (1, 0))
+        moved = iter(['abc', 'def'])
+        self.assertEqual(watch([failed], built, none, heads=lambda: next(moved)), (1, 0), "a newer commit's Macs go on")
+
+    def test_a_question_outlives_a_short_outage_and_a_start_is_never_repeated(self):
+        def answers(*items):
+            return mock.patch.object(ci.subprocess, 'run', side_effect=[
+                mock.Mock(returncode=code, stdout=out, stderr=err) for code, out, err in items])
+        away = (1, '', 'failed to get runs: HTTP 503: No server is currently available')
+        with mock.patch.object(ci.time, 'sleep') as sleep:
+            with answers(away, away, (0, '[]', '')):
+                self.assertEqual(ci.gh('run', 'list'), '[]')
+            self.assertEqual(sleep.call_count, 2)
+            sleep.reset_mock()
+            for args, answer in ((('run', 'list'), (1, '', 'HTTP 404: Not Found')), (('workflow', 'run', 'x.yml'), away)):
+                with answers(answer), self.assertRaises(SystemExit):
+                    ci.gh(*args)
+            with answers(*[away] * 6), self.assertRaises(SystemExit) as end:
+                ci.gh('run', 'list')
+            self.assertIn('503', str(end.exception))
+            self.assertEqual(sleep.call_count, 5)
 
     def test_an_unpushed_branch_pushes_nothing(self):
         out = io.StringIO()
@@ -1021,7 +1118,7 @@ class NightjarPlayWorkflow(unittest.TestCase):
 
 
 class MirrorAndReleaseWorkflows(unittest.TestCase):
-    def _apple_retry(self, workflow_path, *, release_build):
+    def _apple_retry(self, workflow_path, *, release_build, attempts=4):
         workflow = yaml.safe_load((ci.ROOT / workflow_path).read_text(encoding='utf-8'))
         step, = workflow['jobs']['retry']['steps']
         self.assertEqual(step['shell'], 'python')
@@ -1035,14 +1132,14 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             self.assertIn("github.event.workflow_run.conclusion == 'failure'", gate)
             self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", gate)
         run = dict(id=42, workflow_id=99, event='workflow_dispatch' if release_build else 'push',
-                   head_branch='main', run_attempt=1,
+                   head_branch='main', run_attempt=1, status='completed', path='.github/workflows/release-apple.yml',
                    conclusion='failure', html_url='https://example.org/run', head_commit=dict(message='fix: a thing'))
         mac = dict(id=7, name='desktop-macos-universal', conclusion='cancelled',
                    runner_name='', steps=[], labels=['macos-26'])
         ios = dict(mac, id=8, name='ios', labels=['xcode-27'])
         message = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 
-        def replay(*jobs, annotation=message, stale=False, latest=42, **changes):
+        def replay(*jobs, annotation=message, stale=False, latest=42, busy=0, **changes):
             event = dict(run, **changes)
             jobs = [*jobs, dict(name='desktop', conclusion='success')]
             responses = {
@@ -1050,19 +1147,23 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                 'actions/runs/42/jobs?per_page=100': dict(total_count=len(jobs), jobs=jobs),
                 'check-runs/7/annotations': [dict(message=annotation)],
                 'check-runs/8/annotations': [dict(message=annotation)],
-                'actions/runs/42': dict(event, run_attempt=event['run_attempt'] + int(stale)),
                 'actions/runs/42/rerun-failed-jobs': {},
             }
 
+            # The release's retry asks for the run first, and until it has ended.
+            states = [dict(event, status='in_progress', conclusion=None)] * busy + [event] * release_build
+            states.append(dict(event, run_attempt=event['run_attempt'] + int(stale)))
+
             def gh(command):
                 self.assertEqual(command[:2], ['gh', 'api'])
-                return json.dumps(responses[command[2].removeprefix('repos/test/nightjar/')])
+                path = command[2].removeprefix('repos/test/nightjar/')
+                return json.dumps(states.pop(0) if path == 'actions/runs/42' else responses[path])
 
             with tempfile.TemporaryDirectory() as folder:
                 path = pathlib.Path(folder) / 'event.json'
                 path.write_text(json.dumps(dict(workflow_run=event)))
-                with mock.patch.dict(os.environ, GITHUB_EVENT_PATH=str(path), GITHUB_REPOSITORY='test/nightjar'), \
-                     mock.patch.object(subprocess, 'check_output', side_effect=gh) as api, \
+                with mock.patch.dict(os.environ, GITHUB_EVENT_PATH=str(path), GITHUB_REPOSITORY='test/nightjar', RUN='42'), \
+                     mock.patch.object(subprocess, 'check_output', side_effect=gh) as api, mock.patch('time.sleep'), \
                      contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
                     exec(step['run'], {})
             return [c.args[0][2:] for c in api.call_args_list if 'POST' in c.args[0]]
@@ -1070,7 +1171,8 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         retry = [['repos/test/nightjar/actions/runs/42/rerun-failed-jobs', '--method', 'POST']]
         self.assertEqual(replay(mac, ios), retry)
         self.assertEqual(replay(), [])
-        self.assertEqual(replay(mac, run_attempt=4), [])
+        self.assertEqual(replay(mac, run_attempt=attempts - 1), retry)
+        self.assertEqual(replay(mac, run_attempt=attempts), [])
         self.assertEqual(replay(mac, stale=True), [])
         self.assertEqual(replay(mac, annotation='Cancelled by user'), [])
         self.assertEqual(replay(mac, dict(ios, conclusion='failure')), [])
@@ -1080,19 +1182,46 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         return replay, mac, retry
 
     def test_retry_only_unassigned_apple_release_jobs(self):
-        replay, mac, retry = self._apple_retry('client/.github/workflows/retry-apple-runner.yml', release_build=True)
-        self.assertEqual(replay(mac, run_attempt=3), retry)
+        replay, mac, retry = self._apple_retry('client/.github/workflows/retry-apple-runner.yml', release_build=True, attempts=10)
         self.assertEqual(replay(mac, event='repository_dispatch'), retry)
+        self.assertEqual(replay(mac, busy=3), retry)
+        self.assertEqual(replay(mac, conclusion='cancelled'), [])
+        self.assertEqual(replay(mac, path='.github/workflows/release.yml'), [])
         # What was built is published by then; only the jobs without a Mac run again.
         self.assertEqual(replay(mac, dict(name='publish', conclusion='success')), retry)
         self.assertEqual(replay(mac, dict(name='publish', conclusion='failure', runner_name='x', steps=[{}],
                                           labels=['ubuntu-latest'])), [])
 
+    def test_a_release_asks_for_its_own_retry_when_it_got_no_mac(self):
+        # GitHub sends no workflow_run event for a run that was started with GITHUB_TOKEN, as release.yml
+        # starts this one. On 21 and 22 December 2026 such runs lost their Macs and nothing retried them.
+        workflows = ci.ROOT / 'client/.github/workflows'
+        apple, retry, release = (yaml.safe_load((workflows / f'{name}.yml').read_text(encoding='utf-8'))
+                                 for name in ('release-apple', 'retry-apple-runner', 'release'))
+        self.assertEqual(release['jobs']['apple']['steps'][0]['env'], {'GH_TOKEN': '${{ github.token }}'})
+        triggers = retry.get('on') or retry[True]
+        self.assertEqual(list(triggers), ['workflow_dispatch'])
+        job = apple['jobs']['retry']
+        macs = [name for name, other in apple['jobs'].items() if re.match('macos|xcode', other['runs-on'])]
+        self.assertEqual(sorted(job['needs']), sorted(macs))
+        self.assertEqual(job['if'], "${{ always() && contains(needs.*.result, 'cancelled') }}")
+        self.assertNotRegex(job['runs-on'], 'macos|xcode')
+        # GITHUB_TOKEN may start a workflow_dispatch, and nothing else here needs the right to.
+        self.assertEqual(job['permissions'], {'actions': 'write'})
+        command = shlex.split(job['steps'][0]['run'])
+        self.assertEqual(command[:4], ['gh', 'workflow', 'run', 'retry-apple-runner.yml'])
+        given = [value.split('=')[0] for flag, value in zip(command, command[1:]) if flag == '-f']
+        self.assertEqual(given, list(triggers['workflow_dispatch']['inputs']))
+
     def test_retry_unassigned_apple_jobs_on_latest_main_push(self):
         replay, mac, retry = self._apple_retry('.github/workflows/retry-apple-runner.yml', release_build=False)
         self.assertEqual(replay(dict(mac, name='KosmicKrisp on macos-26'), run_attempt=3), retry)
         self.assertEqual(replay(mac, latest=43), [])
-        self.assertEqual(replay(mac, latest=43, head_commit=dict(message='release(8.0.3): Rubylight & Nightjar')), retry)
+        release = dict(message='release(8.0.3): Rubylight & Nightjar')
+        self.assertEqual(replay(mac, latest=43, head_commit=release), retry)
+        # The Apple packages wait for a release's run, so it is given more time.
+        self.assertEqual(replay(mac, head_commit=release, run_attempt=9), retry)
+        self.assertEqual(replay(mac, head_commit=release, run_attempt=10), [])
 
     def test_only_optional_packages_may_be_missing_and_no_release_waits_for_a_mac(self):
         workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
@@ -1116,6 +1245,33 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                     check(required, version)
             for optional in ('_arm-webos44.ipk', 'nightjar-decky.zip', 'linux-aarch64.deb'):
                 check(optional, version)
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with a stand-in for gh')
+    def test_an_android_prerelease_ships_the_pictures_of_its_smoke_test(self):
+        client = ci.ROOT / 'client'
+        workflow = yaml.safe_load((client / '.github/workflows/android.yml').read_text(encoding='utf-8'))
+        step = next(s for s in workflow['jobs']['build']['steps'] if s.get('name') == 'Publish pre-release')
+        smoke = (client / 'scripts/emulator-smoke.py').read_text(encoding='utf-8')
+        shots = re.search(r'(?m)^SHOTS = ROOT / "([^"]+)"', smoke)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            # Both builds are tested, and their pictures carry the same names.
+            for name in ('home.png', 'release/home.png'):
+                (work / shots / name).parent.mkdir(parents=True, exist_ok=True)
+                (work / shots / name).write_text(name, encoding='utf-8')
+            (work / 'bin').mkdir()
+            gh = work / 'bin/gh'
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > gh.txt\n', encoding='utf-8')
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}", TAG='v9.9.9-test.1',
+                       NOTES='', GITHUB_REPOSITORY='example/nightjar', GITHUB_SHA='0' * 40)
+            run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], cwd=work, env=env,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn('smoke-screenshots.zip', (work / 'gh.txt').read_text(encoding='utf-8').splitlines())
+            with zipfile.ZipFile(work / 'smoke-screenshots.zip') as pictures:
+                packed = sorted(pictures.read(name).decode() for name in pictures.namelist() if name.endswith('.png'))
+        self.assertEqual(packed, ['home.png', 'release/home.png'])
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
@@ -2473,6 +2629,32 @@ class NightjarAutomationScripts(unittest.TestCase):
         self.assertIn('--signing-note "$SIGNING_NOTE"', publish)
         self.assertIn('--out release-notes.md', publish)
         self.assertTrue((ci.ROOT / 'client/scripts/extract_release_notes.py').is_file())
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with bash')
+    def test_the_release_job_checks_out_everything_its_scripts_read(self):
+        release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
+        steps = release['jobs']['release']['steps']
+        checkout = next(s for s in steps if s.get('name') == 'Check out release scripts and changelog')
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            for name in checkout['with']['sparse-checkout'].split():
+                source, target = ci.ROOT / 'client' / name, work / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (shutil.copytree if source.is_dir() else shutil.copy)(source, target)
+            scripts = set(re.findall(r'python3 (scripts/\S+)', '\n'.join(s.get('run', '') for s in steps)))
+            self.assertIn('scripts/gen_packages.py', scripts)
+            for script in sorted(scripts):
+                run = subprocess.run([sys.executable, script, '--help'], cwd=work, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, f'{script}: {run.stderr}')
+            # This step may fail without stopping a release, so nobody would see that a file is missing.
+            (work / 'out').mkdir()
+            shutil.copy(ci.ROOT / 'client/scripts/fixtures/SHA256SUMS-8.0.1.txt', work / 'out')
+            step = next(s['run'] for s in steps if s.get('id') == 'packages')
+            run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step], cwd=work, env=dict(os.environ, VERSION='8.0.1'),
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            made = {path.relative_to(work / 'packages').parts[0] for path in (work / 'packages').rglob('*') if path.is_file()}
+        self.assertEqual(made, {'winget', 'scoop', 'chocolatey', 'nixpkgs', 'obtainium'})
 
 
 if __name__ == '__main__':

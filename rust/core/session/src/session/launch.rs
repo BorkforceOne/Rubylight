@@ -73,6 +73,10 @@ pub struct Launch<P = (), A = ()> {
     /// The Nucleus Co-op session and slot this launch streams, fixed when the
     /// host admits it; `None` for every other launch.
     pub nucleus: Option<Seat>,
+    /// The game runs in a Windows session of its own. The adapter that opened
+    /// it carries the whole stream: the host never captures the PC's desktop,
+    /// plays its sound or sends input to it for this launch.
+    pub isolated: bool,
     /// What the launch holds for the host (a co-op launch's slot), given back
     /// when its last copy is dropped: an expired, replaced or failed launch
     /// at once, a started one with its stream's session. RTSP's snapshots
@@ -118,6 +122,7 @@ impl<P, A> Clone for Launch<P, A> {
             roaming_offered: self.roaming_offered.clone(),
             claimed_until: self.claimed_until,
             nucleus: self.nucleus,
+            isolated: self.isolated,
             held: self.held.clone(),
             timeline: self.timeline.clone(),
         }
@@ -131,6 +136,12 @@ pub const GUEST_ROOM_OPTION: &str = "rlGuestRoom";
 pub const GUEST_ROOM_OUTPUT_OPTION: &str = "rlGuestRoomOutput";
 
 impl<P, A> Launch<P, A> {
+    /// Its game runs beside the host's own app and the PC's desktop, in a
+    /// co-op instance or a Windows session of its own. It neither ends the
+    /// host's streams nor ends with them.
+    pub fn runs_apart(&self) -> bool {
+        self.nucleus.is_some() || self.isolated
+    }
     /// Whether this launch is a PC-owned browser guest room (`rlGuestRoom=1`): streams a physical
     /// display directly to browser guests without a local browser-tab receiver or display changes.
     pub fn is_guest_room(&self) -> bool {
@@ -215,7 +226,7 @@ impl<P, A> Launch<P, A> {
     /// A stream of the host's session: not Nucleus Co-op's or a background one, which stream a
     /// game window of their own, and not an Input-only or Remote Monitor session.
     pub fn plain_stream(&self) -> bool {
-        self.role == Role::Stream && self.nucleus.is_none() && self.background != Some(true)
+        self.role == Role::Stream && !self.runs_apart() && self.background != Some(true)
     }
     /// The guest id this launch streams as, when it joined another device's game as a guest
     /// ([`crate::multiclient`]). The host sets it; it removes the option from every request.

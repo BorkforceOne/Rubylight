@@ -118,6 +118,22 @@ test('host readiness lists the host warnings with a way to dismiss each', () => 
   assert.doesNotMatch(quiet, /Dismiss|Needs attention/);
 });
 
+test('a driver that stayed behind after an update has its own title, and Updates claims no plain success', async () => {
+  const { hostWarnings } = await server.ssrLoadModule('/src/lib/host-readiness.ts');
+  const warnings = ['display_driver_not_updated', 'gamepad_driver_not_updated'].map((code) => ({ code, message: 'Run setup again.' }));
+  assert.deepEqual(hostWarnings({ warnings }).map((warning) => warning.title), [
+    'The virtual display driver is not set up for this version',
+    'The virtual gamepad driver is not set up for this version',
+  ]);
+  const panel = readFileSync(new URL('./src/components/maintenance/UpdatesPanel.svelte', import.meta.url), 'utf8');
+  const behind = panel.indexOf("{#if lastInstall.phase === 'installed' && driversFailed}Rubylight");
+  assert.ok(behind > 0 && behind < panel.indexOf('successfully.'));
+  // Null or gone once every driver is repaired.
+  assert.match(panel, /driversFailed = \$derived\(Boolean\(lastInstall\?\.drivers_failed\)\)/);
+  // Who updates here has only the installer first downloaded, and that one refuses.
+  assert.match(panel, /Run the installer of this version from the release page on this PC\./);
+});
+
 // A PC whose checks all pass, for the tests below to break one thing at a time.
 const ready = {
   paired_devices: 1,

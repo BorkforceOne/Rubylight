@@ -3540,6 +3540,19 @@ mod tests {
         // Pass 1: External reload introduces a newly pending record after empty startup.
         let first_root = h.directory.join("m3-first");
         let (key, name) = RECORDS[0];
+        // The worker looks every 15 ms: the folder comes whole, never with its file but without its record.
+        let appear = |root: &Path| {
+            let stage = root.with_extension("stage");
+            fs::create_dir_all(&stage).unwrap();
+            fs::write(stage.join("dxgi.dll"), b"old").unwrap();
+            fs::write(
+                stage.join(name),
+                json!({ "by": "Rubylight", "proxy": "dxgi.dll", "files": { "dxgi.dll": placed() } })
+                    .to_string(),
+            )
+            .unwrap();
+            fs::rename(&stage, root).unwrap();
+        };
         fs::write(
             &h.apps_path,
             json!({
@@ -3564,14 +3577,7 @@ mod tests {
         assert!(!h.ensure_legacy_cleanup_retry());
 
         // Bring first folder online; worker scheduled by `reload_apps` drains it and exits.
-        fs::create_dir_all(&first_root).unwrap();
-        fs::write(first_root.join("dxgi.dll"), b"old").unwrap();
-        fs::write(
-            first_root.join(name),
-            json!({ "by": "Rubylight", "proxy": "dxgi.dll", "files": { "dxgi.dll": placed() } })
-                .to_string(),
-        )
-        .unwrap();
+        appear(&first_root);
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while (has_pending(&h.app_document.read().unwrap()) || h.legacy_cleanup_retry_running())
             && std::time::Instant::now() < deadline
@@ -3606,14 +3612,7 @@ mod tests {
         assert!(has_pending(&h.app_document.read().unwrap()));
         assert!(h.legacy_cleanup_retry_running());
 
-        fs::create_dir_all(&second_root).unwrap();
-        fs::write(second_root.join("dxgi.dll"), b"old").unwrap();
-        fs::write(
-            second_root.join(name),
-            json!({ "by": "Rubylight", "proxy": "dxgi.dll", "files": { "dxgi.dll": placed() } })
-                .to_string(),
-        )
-        .unwrap();
+        appear(&second_root);
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while (has_pending(&h.app_document.read().unwrap()) || h.legacy_cleanup_retry_running())
             && std::time::Instant::now() < deadline

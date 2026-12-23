@@ -9,59 +9,22 @@ fn decode_av1(
     stream: &Path,
     strict: bool,
 ) -> Result<(Vec<String>, String)> {
-    let hashes = stream.with_extension("framemd5");
-    let errors = stream.with_extension("decode.log");
     let mut command = Command::new(ffmpeg);
     command.args(["-v", "error"]);
     if strict {
         command.args(["-xerror", "-err_detect", "explode"]);
     }
-    let mut child = command
-        .args(["-c:v", "libdav1d", "-f", "obu", "-i"])
-        .arg(stream)
-        .args([
-            "-map",
-            "0:v:0",
-            "-fps_mode",
-            "passthrough",
-            "-f",
-            "framemd5",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .creation_flags(0x08000000)
-        .stdout(fs::File::create(&hashes)?)
-        .stderr(fs::File::create(&errors)?)
-        .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("independent decoder timed out: {}", stream.display());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let stderr = fs::read_to_string(errors)?;
+    let (status, md5s, stderr) = crate::amf::tests::frame_md5s(
+        command.args(["-c:v", "libdav1d", "-f", "obu", "-i"]),
+        stream,
+        Duration::from_secs(120),
+        ["framemd5", "decode.log"],
+    )?;
     anyhow::ensure!(
         status.success() || !strict,
         "independent decoder failed on {}: {stderr}",
         stream.display()
     );
-    let md5s = fs::read_to_string(hashes)?
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            line.rsplit(',')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        })
-        .collect();
     Ok((md5s, stderr))
 }
 

@@ -76,7 +76,9 @@ impl StartupWriter {
 }
 
 impl std::io::Write for StartupWriterGuard {
+    /// `buf` is one whole event: the log library writes each with one call.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let event = butterpollo_session::logfile::one_event(buf);
         let mut sink = self
             .0
             .lock()
@@ -84,12 +86,12 @@ impl std::io::Write for StartupWriterGuard {
         match &mut *sink {
             StartupSink::Buffer(pending) => {
                 let room = STARTUP_LOG_BUFFER_MAX.saturating_sub(pending.len());
-                let take = buf.len().min(room);
-                pending.extend_from_slice(&buf[..take]);
-                Ok(buf.len())
+                let take = event.len().min(room);
+                pending.extend_from_slice(&event[..take]);
             }
-            StartupSink::Live(writer) => writer.write(buf),
+            StartupSink::Live(writer) => writer.write_all(&event)?,
         }
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -621,27 +623,13 @@ async fn run_logged(
     // Start the local MCP bridge when opted in via CLI flags or host config,
     // and track config_version so guard settings apply live without restart.
     let mcp_watcher = {
-        use butterpollo_session::config_ext::ConfigExt;
-        let read_guard_cfg = |host: &state::Shared, force_control: bool| {
-            let mut cfg = host.config.read().unwrap().mcp_guard_config();
-            if force_control {
-                cfg.enabled = true;
-            }
-            cfg
+        let start = mcp_bridge::BridgeStart {
+            force: args.enable_mcp_bridge,
+            control: args.mcp_allow_control,
+            dev: args.mcp_allow_dev,
+            endpoint: args.mcp_socket.clone(),
         };
-        let force_start = args.enable_mcp_bridge || args.mcp_allow_control || args.mcp_allow_dev;
-        let force_control = args.mcp_allow_control;
-        let allow_dev = args.mcp_allow_dev;
-        let endpoint_override = args.mcp_socket.clone();
-        let initial_cfg = read_guard_cfg(&h, force_control);
-        if (force_start || initial_cfg.enabled)
-            && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
-                h.clone(),
-                initial_cfg,
-                allow_dev,
-                endpoint_override.clone(),
-            )
-        {
+        if let Err(err) = mcp_bridge::sync_bridge(&h, &start) {
             tracing::error!(%err, "host MCP bridge failed to start");
         }
         let host_watch = h.clone();
@@ -657,17 +645,10 @@ async fn run_logged(
                     continue;
                 }
                 last_ver = ver;
-                let next_cfg = read_guard_cfg(&host_watch, force_control);
-                if let Some(bridge) = mcp_bridge::active_bridge(&host_watch) {
-                    let _ = bridge.update_config(next_cfg);
-                } else if next_cfg.enabled
-                    && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
-                        host_watch.clone(),
-                        next_cfg,
-                        allow_dev,
-                        endpoint_override.clone(),
-                    )
-                {
+                let (host, start) = (host_watch.clone(), start.clone());
+                let synced =
+                    tokio::task::spawn_blocking(move || mcp_bridge::sync_bridge(&host, &start));
+                if let Ok(Err(err)) = synced.await {
                     tracing::error!(%err, "host MCP bridge failed to start after config update");
                 }
             }
@@ -792,6 +773,17 @@ async fn run_logged(
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
     h.rehearsal_note.host_stops();
+    // A background game closes with its own Windows session, which can take longer than the
+    // host has. It gets all the time there is, and nothing below waits behind it.
+    let games = h.background_games.get().and_then(|games| {
+        step("background game stop at shutdown", move || {
+            games.stop(butterpollo_session::workstation::game::refusal::End::HostStopping);
+            // Windows may confirm the end later, and a helper that hangs is ended first.
+            while games.busy() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+    });
     game_settings::wake_shutdown();
     h.invites.wake_shutdown();
     // UPnP mappings and IPv6 pinholes come down while the rest shuts down.
@@ -958,6 +950,14 @@ async fn run_logged(
             tracing::warn!("the tray had not ended when the host's shutdown wait ran out");
         }
     }
+    // Last: only this step may be waiting for Windows alone.
+    if let Some(games) = games
+        && !finished(games, left(SHUTDOWN_WAITS)).await
+    {
+        tracing::warn!(
+            "a background game's Windows session had not closed when the host's shutdown time ran out; the next start says what is left"
+        );
+    }
     drop(session_end_watch);
     let reason = stop_source.or_else(|| h.stop_reason()).unwrap_or("unknown");
     if let Some(code) = session_end::exit_code(supervised, session_ended) {
@@ -997,18 +997,26 @@ const SHUTDOWN_MARGIN: Duration = Duration::from_secs(1);
 /// then ends with the host, and does not hold up the runtime's shutdown as a blocking task
 /// would. True when it finished.
 async fn within(wait: Duration, name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+    match step(name, work) {
+        Some(step) => finished(step, wait).await,
+        None => false,
+    }
+}
+/// The start of [`within`], for a step that runs beside the ones after it.
+fn step(name: &str, work: impl FnOnce() + Send + 'static) -> Option<std::sync::mpsc::Receiver<()>> {
     let (done, finished) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             work();
             let _ = done.send(());
-        });
-    if let Err(error) = spawned {
-        tracing::error!(%error, name, "a shutdown step could not start");
-        return false;
-    }
-    tokio::task::spawn_blocking(move || finished.recv_timeout(wait).is_ok())
+        })
+        .map_err(|error| tracing::error!(%error, name, "a shutdown step could not start"))
+        .ok()
+        .map(|_| finished)
+}
+async fn finished(step: std::sync::mpsc::Receiver<()>, wait: Duration) -> bool {
+    tokio::task::spawn_blocking(move || step.recv_timeout(wait).is_ok())
         .await
         .unwrap_or(false)
 }
@@ -1030,6 +1038,31 @@ mod shutdown_tests {
         assert!(!slow);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(within(Duration::from_secs(5), "quick step", || {}).await);
+    }
+
+    #[tokio::test]
+    async fn a_background_game_that_closes_slowly_holds_up_no_other_step() {
+        let (release, hold) = std::sync::mpsc::channel::<()>();
+        let games = step("background game", move || {
+            let _ = hold.recv();
+        })
+        .unwrap();
+        let (told, app) = std::sync::mpsc::channel();
+        let closed = within(Duration::from_secs(5), "application", move || {
+            told.send(()).unwrap();
+        });
+        assert!(closed.await && app.try_recv().is_ok());
+        release.send(()).unwrap();
+        assert!(finished(games, Duration::from_secs(5)).await);
+
+        let server = include_str!("server.rs").replace("\r\n", "\n");
+        let at = |text: &str| server.find(text).unwrap_or_else(|| panic!("{text}"));
+        let begun = at("step(\"background game stop at shutdown\"");
+        assert!(at("h.stop.store(true, Ordering::Release);") < begun);
+        assert!(begun < at("\"application stop at shutdown\""));
+        assert!(at("while games.busy()") < at("\"application stop at shutdown\""));
+        // The host waits for it only after everything it has to put back.
+        assert!(at("files.game_files.shutdown(") < at("!finished(games, left("));
     }
 
     #[test]

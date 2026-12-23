@@ -26,13 +26,147 @@ impl Drop for InstallFixture {
     }
 }
 
+fn driver(len: u64) -> SteamInf {
+    SteamInf {
+        len,
+        modified: None,
+    }
+}
+
+/// The console, multimedia and communications defaults; an empty name is none.
+fn roles(ids: [&str; 3]) -> [Option<String>; 3] {
+    ids.map(|id| (!id.is_empty()).then(|| id.to_owned()))
+}
+
+/// Runs a route with no endpoint listed, whose install `succeeds` or not and never
+/// brings one. Returns how often it installed and whether the route says it did.
+fn install(
+    directory: &Path,
+    driver: &SteamInf,
+    before: &[Option<String>; 3],
+    succeeds: bool,
+    restored: bool,
+) -> Result<(u32, bool)> {
+    let mut installs = 0;
+    let (_, installed) = steam_speakers_with(
+        directory,
+        Some(driver),
+        before,
+        Vec::new(),
+        |_| {
+            installs += 1;
+            succeeds
+        },
+        || Ok(Vec::new()),
+        Duration::ZERO,
+        |_, _| restored,
+    )?;
+    Ok((installs, installed))
+}
+
+/// Runs a route that must neither install, for the reason `why`, nor wait for an endpoint.
+fn no_install(
+    directory: &Path,
+    driver: Option<&SteamInf>,
+    before: &[Option<String>; 3],
+    available: Vec<Endpoint>,
+    wait: Duration,
+    why: &str,
+    restore: impl FnMut(&[Option<String>; 3], &mut Vec<Endpoint>) -> bool,
+) -> Result<()> {
+    let (_, installed) = steam_speakers_with(
+        directory,
+        driver,
+        before,
+        available,
+        |_| panic!("{why}"),
+        || unreachable!("nor wait for an endpoint"),
+        wait,
+        restore,
+    )?;
+    assert!(!installed, "{why}");
+    Ok(())
+}
+
+/// Makes the disabled `sink` visible again, with nothing pending and Windows listing it at once.
+fn reenable(
+    directory: &Path,
+    sink: &Endpoint,
+    before: &[Option<String>; 3],
+    headless: bool,
+) -> Result<Vec<Endpoint>> {
+    try_reenable_disabled_virtual_sink_with(
+        directory,
+        sink,
+        None,
+        before,
+        Default::default(),
+        headless,
+        |_| Ok(()),
+        |_, _| Ok(()),
+        || Ok(vec![sink.clone()]),
+        Duration::from_millis(50),
+    )
+    .map_err(|e| e.error)
+}
+
+/// A PC whose defaults and active playback endpoints the test sets.
+struct HeadlessBackend {
+    playback: Mutex<[Option<String>; 3]>,
+    active_playback: Mutex<std::result::Result<Vec<Endpoint>, String>>,
+    visibility_calls: Mutex<Vec<(String, bool)>>,
+}
+
+impl HeadlessBackend {
+    /// `sink` is the default for every role and the only active endpoint.
+    fn with_only(sink: &Endpoint) -> Self {
+        Self {
+            playback: Mutex::new(roles([&sink.id; 3])),
+            active_playback: Mutex::new(Ok(vec![sink.clone()])),
+            visibility_calls: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl RestoreBackend for HeadlessBackend {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        Ok(if flow == eRender {
+            self.playback.lock().unwrap().clone()
+        } else {
+            Default::default()
+        })
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        let index = ROLES.iter().position(|r| *r == role).unwrap();
+        self.playback.lock().unwrap()[index] = Some(id.to_owned());
+        Ok(())
+    }
+    fn format(&self, _id: &str) -> Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+    fn set_format(&self, _id: &str, _format: &[u8]) -> Result<()> {
+        Ok(())
+    }
+    fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
+        self.visibility_calls
+            .lock()
+            .unwrap()
+            .push((id.to_owned(), visible));
+        Ok(())
+    }
+    fn active_playback_endpoints(&self) -> Result<Vec<Endpoint>> {
+        self.active_playback
+            .lock()
+            .unwrap()
+            .clone()
+            .map_err(|msg| anyhow::anyhow!(msg))
+    }
+}
+
 #[test]
 fn a_futile_install_is_not_repeated_for_the_same_driver_only() {
     let profile = Path::new("C:/profile");
-    let driver = SteamInf {
-        len: 1,
-        modified: None,
-    };
+    let driver = driver(1);
     let newer = SteamInf {
         len: 2,
         modified: None,
@@ -65,70 +199,41 @@ fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let _fixture = install_fixture();
     let before = [None, None, None];
-    let driver = SteamInf {
-        len: 1,
-        modified: None,
-    };
-    let mut installs = 0;
-    let (_, installed) = steam_speakers_with(
-        directory.path(),
-        Some(&driver),
-        &before,
-        Vec::new(),
-        |_| {
-            installs += 1;
-            true
-        },
-        || Ok(Vec::new()),
-        Duration::ZERO,
-        |_, _| true,
-    )?;
-    assert_eq!((installs, installed), (1, true));
+    let driver = driver(1);
+    assert_eq!(
+        install(directory.path(), &driver, &before, true, true)?,
+        (1, true)
+    );
     assert!(matches!(
         STEAM_INSTALL.lock().unwrap().as_ref(),
         Some(SteamInstall::Futile { .. })
     ));
     // No endpoint for the same driver: not installed again.
-    let (_, installed) = steam_speakers_with(
+    no_install(
         directory.path(),
         Some(&driver),
         &before,
         Vec::new(),
-        |_| panic!("a futile install must not run again"),
-        || unreachable!("nor wait for an endpoint"),
         Duration::ZERO,
+        "a futile install must not run again",
         |_, _| true,
     )?;
-    assert!(!installed);
     // Windows lists the endpoint: the futile record is dropped.
-    let (_, installed) = steam_speakers_with(
+    no_install(
         directory.path(),
         Some(&driver),
         &before,
         vec![steam_endpoint("{steam}")],
-        |_| panic!("a listed endpoint needs no install"),
-        || unreachable!("nor wait for one"),
         Duration::ZERO,
+        "a listed endpoint needs no install",
         |_, _| true,
     )?;
-    assert!(!installed);
     assert!(STEAM_INSTALL.lock().unwrap().is_none());
     // Gone again: the driver is installed for again.
-    let mut installs = 0;
-    let (_, installed) = steam_speakers_with(
-        directory.path(),
-        Some(&driver),
-        &before,
-        Vec::new(),
-        |_| {
-            installs += 1;
-            false
-        },
-        || Ok(Vec::new()),
-        Duration::ZERO,
-        |_, _| true,
-    )?;
-    assert_eq!((installs, installed), (1, false));
+    assert_eq!(
+        install(directory.path(), &driver, &before, false, true)?,
+        (1, false)
+    );
     Ok(())
 }
 
@@ -136,10 +241,7 @@ fn a_futile_install_runs_again_after_its_endpoint_appears() -> Result<()> {
 fn a_newer_steam_driver_is_installed_again() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let _fixture = install_fixture();
-    let driver = SteamInf {
-        len: 1,
-        modified: None,
-    };
+    let driver = driver(1);
     let newer = SteamInf {
         len: 2,
         modified: Some(std::time::SystemTime::UNIX_EPOCH),
@@ -148,21 +250,10 @@ fn a_newer_steam_driver_is_installed_again() -> Result<()> {
         directory: directory.path().into(),
         inf: Some(driver.clone()),
     });
-    let mut installs = 0;
-    let (_, installed) = steam_speakers_with(
-        directory.path(),
-        Some(&newer),
-        &[None, None, None],
-        Vec::new(),
-        |_| {
-            installs += 1;
-            false
-        },
-        || Ok(Vec::new()),
-        Duration::ZERO,
-        |_, _| true,
-    )?;
-    assert_eq!((installs, installed), (1, false));
+    assert_eq!(
+        install(directory.path(), &newer, &[None, None, None], false, true)?,
+        (1, false)
+    );
     Ok(())
 }
 
@@ -172,21 +263,19 @@ fn a_launch_does_not_wait_for_a_running_install() -> Result<()> {
     let _fixture = install_fixture();
     *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Installing {
         directory: directory.path().into(),
-        before: [Some("speakers".into()), Some("speakers".into()), None],
+        before: roles(["speakers", "speakers", ""]),
         inf: None,
     });
     let began = std::time::Instant::now();
-    let (_, installed) = steam_speakers_with(
+    no_install(
         directory.path(),
         None,
         &[None, None, None],
         Vec::new(),
-        |_| panic!("a launch must not install beside a running install"),
-        || unreachable!("nor wait for its endpoint"),
         STEAM_ENDPOINT_WAIT,
+        "a launch must not install beside a running install",
         |_, _| true,
     )?;
-    assert!(!installed);
     assert!(
         began.elapsed() < Duration::from_secs(1),
         "the launch waited"
@@ -203,57 +292,37 @@ fn a_launch_does_not_wait_for_a_running_install() -> Result<()> {
 fn an_install_that_could_not_put_the_defaults_back_is_retried_by_the_next_route() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let _fixture = install_fixture();
-    let users = [
-        Some("{physical}".to_owned()),
-        Some("{physical}".to_owned()),
-        None,
-    ];
-    let driver = SteamInf {
-        len: 1,
-        modified: None,
-    };
-    let mut installs = 0;
-    let (_, installed) = steam_speakers_with(
-        directory.path(),
-        Some(&driver),
-        &users,
-        Vec::new(),
-        |_| {
-            installs += 1;
-            true
-        },
-        || Ok(Vec::new()),
-        Duration::ZERO,
-        // The restore cannot put the moved defaults back now.
-        |_, _| false,
-    )?;
-    assert_eq!((installs, installed), (1, true));
+    let users = roles(["{physical}", "{physical}", ""]);
+    let driver = driver(1);
+    // The restore cannot put the moved defaults back now.
+    assert_eq!(
+        install(directory.path(), &driver, &users, true, false)?,
+        (1, true)
+    );
     assert!(matches!(
         STEAM_INSTALL.lock().unwrap().as_ref(),
         Some(SteamInstall::Unrestored { .. })
     ));
     // A route snapshot meanwhile still keeps the user's devices.
     let all = [steam_endpoint("{steam}")];
-    let moved = [Some("{steam}".to_owned()), Some("{steam}".to_owned()), None];
+    let moved = roles(["{steam}", "{steam}", ""]);
     let left = STEAM_INSTALL.lock().unwrap().clone();
     assert_eq!(snapshot_defaults(moved, None, &all, left.as_ref()), users);
     // The next route puts them back from the install's own snapshot, and the
     // same driver is not installed again.
     let mut retried = None;
-    let (_, installed) = steam_speakers_with(
+    no_install(
         directory.path(),
         Some(&driver),
         &[None, None, None],
         Vec::new(),
-        |_| panic!("the driver found no endpoint; it is not installed again"),
-        || unreachable!("nor waited for"),
         Duration::ZERO,
+        "the driver found no endpoint; it is not installed again",
         |before, _| {
             retried = Some(before.to_vec());
             true
         },
     )?;
-    assert!(!installed);
     assert_eq!(retried.as_deref(), Some(&users[..]));
     assert!(matches!(
         STEAM_INSTALL.lock().unwrap().as_ref(),
@@ -322,18 +391,10 @@ impl Defaults for FakeDefaults {
 
 #[test]
 fn an_install_that_moves_the_defaults_puts_the_users_back() -> Result<()> {
-    let users = [
-        Some("speakers".to_owned()),
-        Some("speakers".to_owned()),
-        Some("headset mic".to_owned()),
-    ];
+    let users = roles(["speakers", "speakers", "headset mic"]);
     let steam = |id: &str| id == "steam";
     // Installation moved console and multimedia to the Steam speakers.
-    let audio = FakeDefaults::new([
-        Some("steam".to_owned()),
-        Some("steam".to_owned()),
-        Some("headset mic".to_owned()),
-    ]);
+    let audio = FakeDefaults::new(roles(["steam", "steam", "headset mic"]));
     assert!(restore_install_defaults(&users, &audio, steam)?);
     assert_eq!(audio.defaults()?, users);
     assert_eq!(audio.switches.borrow().len(), 2);
@@ -343,31 +404,19 @@ fn an_install_that_moves_the_defaults_puts_the_users_back() -> Result<()> {
     assert!(audio.switches.borrow().is_empty());
     // A stream or the user moved a role to another device meanwhile: theirs is
     // left alone.
-    let audio = FakeDefaults::new([
-        Some("TV".to_owned()),
-        Some("TV".to_owned()),
-        Some("headset mic".to_owned()),
-    ]);
+    let audio = FakeDefaults::new(roles(["TV", "TV", "headset mic"]));
     assert!(!restore_install_defaults(&users, &audio, steam)?);
     assert!(audio.switches.borrow().is_empty());
     // Windows refuses: the caller keeps the snapshot and tries again later.
-    let audio = FakeDefaults::refusing([
-        Some("steam".to_owned()),
-        Some("steam".to_owned()),
-        Some("headset mic".to_owned()),
-    ]);
+    let audio = FakeDefaults::refusing(roles(["steam", "steam", "headset mic"]));
     assert!(restore_install_defaults(&users, &audio, steam).is_err());
     Ok(())
 }
 
 #[test]
 fn a_snapshot_taken_during_an_install_keeps_the_users_defaults() {
-    let users = [
-        Some("{physical}".to_owned()),
-        Some("{physical}".to_owned()),
-        None,
-    ];
-    let moved = [Some("{steam}".to_owned()), Some("{steam}".to_owned()), None];
+    let users = roles(["{physical}", "{physical}", ""]);
+    let moved = roles(["{steam}", "{steam}", ""]);
     let running = SteamInstall::Installing {
         directory: "C:/profile".into(),
         before: users.clone(),
@@ -392,66 +441,44 @@ fn a_snapshot_taken_during_an_install_keeps_the_users_defaults() {
 fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let _fixture = install_fixture();
-    let users = [
-        Some("{physical}".to_owned()),
-        Some("{physical}".to_owned()),
-        None,
-    ];
-    let driver = SteamInf {
-        len: 3,
-        modified: None,
-    };
+    let users = roles(["{physical}", "{physical}", ""]);
+    let driver = driver(3);
 
     // Case 1: restore fails after refresh() errors -> `before` is preserved in `Unrestored`.
-    let mut restored_calls = 0;
-    let err = steam_speakers_with(
-        directory.path(),
-        Some(&driver),
-        &users,
-        Vec::new(),
-        |_| true,
-        || bail!("endpoint enumeration failed"),
-        Duration::ZERO,
-        |before, _| {
-            restored_calls += 1;
-            assert_eq!(before, &users);
-            false
-        },
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("endpoint enumeration failed"));
-    assert_eq!(restored_calls, 1);
-    assert_eq!(
-        *STEAM_INSTALL.lock().unwrap(),
-        Some(SteamInstall::Unrestored {
-            directory: directory.path().into(),
-            before: users.clone(),
-            inf: Some(driver.clone()),
-            appeared: true,
-        })
-    );
-
     // Case 2: restore succeeds after refresh() errors -> state is abandoned cleanly.
-    *STEAM_INSTALL.lock().unwrap() = None;
-    let mut restored_calls = 0;
-    let err = steam_speakers_with(
-        directory.path(),
-        Some(&driver),
-        &users,
-        Vec::new(),
-        |_| true,
-        || bail!("endpoint enumeration failed"),
-        Duration::ZERO,
-        |before, _| {
-            restored_calls += 1;
-            assert_eq!(before, &users);
-            true
-        },
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("endpoint enumeration failed"));
-    assert_eq!(restored_calls, 1);
-    assert!(STEAM_INSTALL.lock().unwrap().is_none());
+    for (restored, left) in [
+        (
+            false,
+            Some(SteamInstall::Unrestored {
+                directory: directory.path().into(),
+                before: users.clone(),
+                inf: Some(driver.clone()),
+                appeared: true,
+            }),
+        ),
+        (true, None),
+    ] {
+        *STEAM_INSTALL.lock().unwrap() = None;
+        let mut restored_calls = 0;
+        let err = steam_speakers_with(
+            directory.path(),
+            Some(&driver),
+            &users,
+            Vec::new(),
+            |_| true,
+            || bail!("endpoint enumeration failed"),
+            Duration::ZERO,
+            |before, _| {
+                restored_calls += 1;
+                assert_eq!(before, &users);
+                restored
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("endpoint enumeration failed"));
+        assert_eq!(restored_calls, 1);
+        assert_eq!(*STEAM_INSTALL.lock().unwrap(), left);
+    }
     Ok(())
 }
 
@@ -459,11 +486,8 @@ fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Re
 fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let _fixture = install_fixture();
-    let users = [Some("{physical}".to_owned()), None, None];
-    let driver = SteamInf {
-        len: 4,
-        modified: None,
-    };
+    let users = roles(["{physical}", "", ""]);
+    let driver = driver(4);
     *STEAM_INSTALL.lock().unwrap() = Some(SteamInstall::Unrestored {
         directory: directory.path().into(),
         before: users.clone(),
@@ -472,18 +496,17 @@ fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Res
     });
     let concurrent = SteamInstall::Installing {
         directory: directory.path().into(),
-        before: [Some("{other}".to_owned()), None, None],
+        before: roles(["{other}", "", ""]),
         inf: Some(driver.clone()),
     };
     let concurrent_expected = concurrent.clone();
-    let (_, installed) = steam_speakers_with(
+    no_install(
         directory.path(),
         Some(&driver),
         &users,
         Vec::new(),
-        |_| panic!("must not install while another thread is Installing"),
-        || unreachable!(),
         Duration::ZERO,
+        "must not install while another thread is Installing",
         |_, _| {
             // Simulate another thread transitioning STEAM_INSTALL to Installing
             // while our unrestored retry was restoring defaults.
@@ -491,7 +514,6 @@ fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Res
             true
         },
     )?;
-    assert!(!installed);
     assert_eq!(
         *STEAM_INSTALL.lock().unwrap(),
         Some(concurrent_expected),
@@ -543,10 +565,7 @@ fn restore_if_idle_skips_when_stream_is_active_and_runs_when_idle() {
 #[test]
 fn steam_speakers_install_decisions_and_unlocked_execution() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let driver = SteamInf {
-        len: 1,
-        modified: None,
-    };
+    let driver = driver(1);
     // With a virtual sink already present and no unrestored install, no install work is needed.
     assert!(!needs_steam_speakers_install_with(
         None,
@@ -566,7 +585,7 @@ fn steam_speakers_install_decisions_and_unlocked_execution() -> Result<()> {
     // With an unrestored install pending, `needs_steam_speakers_install_with` triggers unlocked work.
     let unrestored = SteamInstall::Unrestored {
         directory: dir.path().into(),
-        before: [Some("{speakers}".into()), None, None],
+        before: roles(["{speakers}", "", ""]),
         inf: Some(driver),
         appeared: false,
     };
@@ -757,7 +776,7 @@ fn post_enable_enumeration_failure_with_failed_rollback_preserves_armed_recovery
 -> Result<()> {
     let dir = tempfile::tempdir()?;
     let steam_disabled = steam_endpoint("{steam-disabled}");
-    let before = std::array::from_fn(|_| Some("{speakers}".into()));
+    let before = roles(["{speakers}"; 3]);
 
     // 1. Post-enable enumeration error + FAILED rollback: rollback is attempted,
     //    `journal_must_remain_armed` is true, and `audio-recovery.json` keeps
@@ -824,7 +843,7 @@ fn post_enable_enumeration_failure_with_failed_rollback_preserves_armed_recovery
 #[test]
 fn refuses_second_disabled_sink_while_earlier_reenabled_endpoint_remains_armed() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let before = std::array::from_fn(|_| Some("{speakers}".into()));
+    let before = roles(["{speakers}"; 3]);
     let armed_journal = Journal {
         before: before.clone(),
         reenabled_endpoint: Some("{steam-disabled-a}".into()),
@@ -888,46 +907,6 @@ fn refuses_second_disabled_sink_while_earlier_reenabled_endpoint_remains_armed()
 #[test]
 fn headless_baseline_allows_redisabling_sole_reenabled_sink_while_preserving_deferrals()
 -> Result<()> {
-    struct HeadlessRestoreBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        active_playback: Mutex<std::result::Result<Vec<Endpoint>, String>>,
-        visibility_calls: Mutex<Vec<(String, bool)>>,
-    }
-    impl RestoreBackend for HeadlessRestoreBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(Vec::new())
-        }
-        fn set_format(&self, _id: &str, _format: &[u8]) -> Result<()> {
-            Ok(())
-        }
-        fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
-            self.visibility_calls
-                .lock()
-                .unwrap()
-                .push((id.to_owned(), visible));
-            Ok(())
-        }
-        fn active_playback_endpoints(&self) -> Result<Vec<Endpoint>> {
-            self.active_playback
-                .lock()
-                .unwrap()
-                .clone()
-                .map_err(|msg| anyhow::anyhow!(msg))
-        }
-    }
-
     let steam = steam_endpoint("{steam}");
     let usb_mic = Endpoint {
         id: "{usb-mic}".into(),
@@ -948,19 +927,7 @@ fn headless_baseline_allows_redisabling_sole_reenabled_sink_while_preserving_def
 
     // 1. Pre-enable on a verified headless PC records `had_no_playback_endpoints = true`.
     let dir = tempfile::tempdir()?;
-    let active = try_reenable_disabled_virtual_sink_with(
-        dir.path(),
-        &steam,
-        None,
-        &[None, None, None],
-        Default::default(),
-        true,
-        |_| Ok(()),
-        |_, _| Ok(()),
-        || Ok(vec![steam.clone()]),
-        Duration::from_millis(50),
-    )
-    .map_err(|e| e.error)?;
+    let active = reenable(dir.path(), &steam, &[None, None, None], true)?;
     assert_eq!(active.len(), 1);
     let pre_journal = read_journal(dir.path())?;
     assert!(pre_journal.had_no_playback_endpoints);
@@ -978,11 +945,7 @@ fn headless_baseline_allows_redisabling_sole_reenabled_sink_while_preserving_def
     };
     save(dir.path(), &journal)?;
     let all_with_mic = vec![steam.clone(), usb_mic];
-    let backend = HeadlessRestoreBackend {
-        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
-        active_playback: Mutex::new(Ok(vec![steam.clone()])),
-        visibility_calls: Mutex::new(Vec::new()),
-    };
+    let backend = HeadlessBackend::with_only(&steam);
     restore_with(dir.path(), &all_with_mic, false, &backend)?;
     assert_eq!(
         *backend.visibility_calls.lock().unwrap(),
@@ -1018,29 +981,13 @@ fn headless_baseline_allows_redisabling_sole_reenabled_sink_while_preserving_def
 #[test]
 fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_second_acquire()
 -> Result<()> {
-    let speakers = [
-        Some("{hdmi-speakers}".to_owned()),
-        Some("{hdmi-speakers}".to_owned()),
-        Some("{hdmi-speakers}".to_owned()),
-    ];
+    let speakers = roles(["{hdmi-speakers}"; 3]);
 
     // Case 1: Steam Streaming Speakers disabled -> re-enabled, then host crashes BEFORE
     // writing `applied` (journal has `applied: ""`, `reenabled_endpoint: Some("{steam}")`).
     let dir = tempfile::tempdir()?;
     let steam_disabled = steam_endpoint("{steam}");
-    let _ = try_reenable_disabled_virtual_sink_with(
-        dir.path(),
-        &steam_disabled,
-        None,
-        &speakers,
-        Default::default(),
-        false,
-        |_| Ok(()),
-        |_, _| Ok(()),
-        || Ok(vec![steam_disabled.clone()]),
-        Duration::from_millis(50),
-    )
-    .map_err(|e| e.error)?;
+    reenable(dir.path(), &steam_disabled, &speakers, false)?;
 
     let pending_after_crash = pending(dir.path()).expect("pre-enable journal must be pending");
     assert!(pending_after_crash.applied.is_empty());
@@ -1054,11 +1001,7 @@ fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_secon
     // made `{steam}` the default playback endpoint: `originals()` and `snapshot_defaults()`
     // MUST preserve `{hdmi-speakers}` instead of overwriting `before` with empty / `{steam}` (#322).
     let all_steam_only = [steam_disabled];
-    let current_on_steam = [
-        Some("{steam}".to_owned()),
-        Some("{steam}".to_owned()),
-        Some("{steam}".to_owned()),
-    ];
+    let current_on_steam = roles(["{steam}"; 3]);
     assert_eq!(
         snapshot_defaults(
             current_on_steam,
@@ -1071,7 +1014,7 @@ fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_secon
     // Also preserved if Windows reports `None` for an offline role.
     assert_eq!(
         snapshot_defaults(
-            [Some("{steam}".to_owned()), None, None],
+            roles(["{steam}", "", ""]),
             Some(&pending_after_crash),
             &all_steam_only,
             None
@@ -1081,20 +1024,12 @@ fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_secon
     // A role the user explicitly moved to another device keeps the user's choice.
     assert_eq!(
         snapshot_defaults(
-            [
-                Some("{steam}".to_owned()),
-                Some("{steam}".to_owned()),
-                Some("{usb-headset}".to_owned()),
-            ],
+            roles(["{steam}", "{steam}", "{usb-headset}"]),
             Some(&pending_after_crash),
             &all_steam_only,
             None
         ),
-        [
-            Some("{hdmi-speakers}".to_owned()),
-            Some("{hdmi-speakers}".to_owned()),
-            Some("{usb-headset}".to_owned()),
-        ]
+        roles(["{hdmi-speakers}", "{hdmi-speakers}", "{usb-headset}"])
     );
 
     // Case 2: Custom third-party disabled virtual sink (`{vb-cable}`, NOT host-owned by name)
@@ -1102,19 +1037,7 @@ fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_secon
     // `reenabled_endpoint` as owned and STILL preserves `{hdmi-speakers}`!
     let custom_dir = tempfile::tempdir()?;
     let cable = user_sink_endpoint("{vb-cable}");
-    let _ = try_reenable_disabled_virtual_sink_with(
-        custom_dir.path(),
-        &cable,
-        None,
-        &speakers,
-        Default::default(),
-        false,
-        |_| Ok(()),
-        |_, _| Ok(()),
-        || Ok(vec![cable.clone()]),
-        Duration::from_millis(50),
-    )
-    .map_err(|e| e.error)?;
+    reenable(custom_dir.path(), &cable, &speakers, false)?;
     let custom_pending = pending(custom_dir.path()).expect("custom pre-enable journal pending");
     assert!(custom_pending.applied.is_empty());
     assert_eq!(
@@ -1122,11 +1045,7 @@ fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_secon
         Some("{vb-cable}")
     );
     let all_cable_only = [cable];
-    let current_on_cable = [
-        Some("{vb-cable}".to_owned()),
-        Some("{vb-cable}".to_owned()),
-        Some("{vb-cable}".to_owned()),
-    ];
+    let current_on_cable = roles(["{vb-cable}"; 3]);
     assert_eq!(
         snapshot_defaults(
             current_on_cable,
@@ -1142,42 +1061,6 @@ fn crash_after_reenabling_disabled_sink_preserves_original_speakers_across_secon
 #[test]
 fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_redisables()
 -> Result<()> {
-    struct CustomHeadlessBackend {
-        playback: Mutex<[Option<String>; 3]>,
-        active_playback: Mutex<Vec<Endpoint>>,
-        visibility_calls: Mutex<Vec<(String, bool)>>,
-    }
-    impl RestoreBackend for CustomHeadlessBackend {
-        fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
-            Ok(if flow == eRender {
-                self.playback.lock().unwrap().clone()
-            } else {
-                Default::default()
-            })
-        }
-        fn set_default(&self, id: &str, role: ERole) -> Result<()> {
-            let index = ROLES.iter().position(|r| *r == role).unwrap();
-            self.playback.lock().unwrap()[index] = Some(id.to_owned());
-            Ok(())
-        }
-        fn format(&self, _id: &str) -> Result<Vec<u8>> {
-            Ok(Vec::new())
-        }
-        fn set_format(&self, _id: &str, _format: &[u8]) -> Result<()> {
-            Ok(())
-        }
-        fn set_visibility(&self, id: &str, visible: bool) -> Result<()> {
-            self.visibility_calls
-                .lock()
-                .unwrap()
-                .push((id.to_owned(), visible));
-            Ok(())
-        }
-        fn active_playback_endpoints(&self) -> Result<Vec<Endpoint>> {
-            Ok(self.active_playback.lock().unwrap().clone())
-        }
-    }
-
     let dir = tempfile::tempdir()?;
     let cable = user_sink_endpoint("{vb-cable}");
     assert!(!cable.virtual_sink);
@@ -1185,19 +1068,7 @@ fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_red
 
     // 1. First acquire on verified headless PC re-enables disabled custom sink `{vb-cable}`,
     //    recording `before: [None, None, None]` and `had_no_playback_endpoints: true`.
-    let active = try_reenable_disabled_virtual_sink_with(
-        dir.path(),
-        &cable,
-        None,
-        &[None, None, None],
-        Default::default(),
-        true,
-        |_| Ok(()),
-        |_, _| Ok(()),
-        || Ok(vec![cable.clone()]),
-        Duration::from_millis(50),
-    )
-    .map_err(|e| e.error)?;
+    let active = reenable(dir.path(), &cable, &[None, None, None], true)?;
     assert_eq!(active.len(), 1);
     let pending_pre_apply = pending(dir.path()).expect("headless pre-enable journal pending");
     assert!(pending_pre_apply.had_no_playback_endpoints);
@@ -1210,11 +1081,7 @@ fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_red
     // 2. Windows activates `{vb-cable}` and makes it default for all 3 roles. Reacquisition
     //    (both after pre-enable crash with `applied: ""` and with `applied: "{vb-cable}"`)
     //    MUST preserve `[None, None, None]` instead of promoting `{vb-cable}` to `before`.
-    let current_on_cable = [
-        Some("{vb-cable}".to_owned()),
-        Some("{vb-cable}".to_owned()),
-        Some("{vb-cable}".to_owned()),
-    ];
+    let current_on_cable = roles(["{vb-cable}"; 3]);
     let all_cable_only = [cable.clone()];
     let reacquired_before = snapshot_defaults(
         current_on_cable.clone(),
@@ -1234,7 +1101,7 @@ fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_red
     };
     assert_eq!(
         snapshot_defaults(
-            current_on_cable.clone(),
+            current_on_cable,
             Some(&pending_applied),
             &all_cable_only,
             None
@@ -1246,16 +1113,12 @@ fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_red
     // still on `{vb-cable}` remain `None`.
     assert_eq!(
         snapshot_defaults(
-            [
-                Some("{vb-cable}".to_owned()),
-                Some("{usb-dac}".to_owned()),
-                Some("{vb-cable}".to_owned()),
-            ],
+            roles(["{vb-cable}", "{usb-dac}", "{vb-cable}"]),
             Some(&pending_applied),
             &all_cable_only,
             None,
         ),
-        [None, Some("{usb-dac}".to_owned()), None]
+        roles(["", "{usb-dac}", ""])
     );
 
     // 3. Teardown with the reacquired journal cleanly re-disables `{vb-cable}` and clears
@@ -1268,11 +1131,7 @@ fn headless_custom_non_steam_sink_reacquisition_preserves_empty_baseline_and_red
         ..Journal::default()
     };
     save(dir.path(), &reacquired_journal)?;
-    let backend = CustomHeadlessBackend {
-        playback: Mutex::new(current_on_cable),
-        active_playback: Mutex::new(vec![cable]),
-        visibility_calls: Mutex::new(Vec::new()),
-    };
+    let backend = HeadlessBackend::with_only(&cable);
     restore_with(dir.path(), &all_cable_only, false, &backend)?;
     assert_eq!(
         *backend.visibility_calls.lock().unwrap(),

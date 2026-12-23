@@ -17,6 +17,9 @@
 //! above the band that change every frame, sizing the frames between cuts.
 
 #[cfg(windows)]
+#[path = "support/hlsl.rs"]
+mod hlsl;
+#[cfg(windows)]
 #[path = "motion_probe/repainter.rs"]
 mod repainter;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -35,6 +38,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(windows)]
 mod probe {
+    use crate::hlsl::compile;
     use crate::repainter::{Front, Paint, Painter, Window, paint};
     use anyhow::{Context, Result, bail};
     use butterpollo_win_graphics::capture::{ComGuard, displays, enable_dpi_awareness};
@@ -49,14 +53,14 @@ mod probe {
         Win32::{
             Foundation::*,
             Graphics::{
-                Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::*},
+                Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST},
                 Direct3D11::*,
                 Dxgi::{Common::*, *},
             },
             System::{LibraryLoader::GetModuleHandleW, Performance::*, Threading::*},
             UI::WindowsAndMessaging::*,
         },
-        core::{Interface, PCSTR, w},
+        core::{Interface, w},
     };
 
     const SHADER: &str = r#"
@@ -124,42 +128,6 @@ float4 picture(float4 p : SV_Position) : SV_Target {
             DISPLAY_CHANGED.store(true, Ordering::Relaxed);
         }
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
-    }
-    unsafe fn compile(entry: &'static [u8], target: &'static [u8]) -> Result<Vec<u8>> {
-        unsafe {
-            let mut code = None;
-            let mut errors = None;
-            let result = D3DCompile(
-                SHADER.as_ptr().cast(),
-                SHADER.len(),
-                PCSTR::null(),
-                None,
-                None,
-                PCSTR(entry.as_ptr()),
-                PCSTR(target.as_ptr()),
-                D3DCOMPILE_OPTIMIZATION_LEVEL3,
-                0,
-                &mut code,
-                Some(&mut errors),
-            );
-            if let Err(error) = result {
-                let details = errors
-                    .map(|blob| {
-                        String::from_utf8_lossy(std::slice::from_raw_parts(
-                            blob.GetBufferPointer().cast(),
-                            blob.GetBufferSize(),
-                        ))
-                        .into_owned()
-                    })
-                    .unwrap_or_default();
-                bail!("motion shader: {error}: {details}");
-            }
-            let code = code.context("shader compiler returned no bytecode")?;
-            Ok(
-                std::slice::from_raw_parts(code.GetBufferPointer().cast(), code.GetBufferSize())
-                    .to_vec(),
-            )
-        }
     }
 
     pub fn run() -> Result<()> {
@@ -320,12 +288,12 @@ float4 picture(float4 p : SV_Position) : SV_Target {
             let mut vertex = None;
             let mut picture = None;
             device.CreateVertexShader(
-                &compile(b"vertex\0", b"vs_5_0\0")?,
+                &compile("motion", SHADER, c"vertex", c"vs_5_0")?,
                 None,
                 Some(&mut vertex),
             )?;
             device.CreatePixelShader(
-                &compile(b"picture\0", b"ps_5_0\0")?,
+                &compile("motion", SHADER, c"picture", c"ps_5_0")?,
                 None,
                 Some(&mut picture),
             )?;

@@ -200,9 +200,15 @@ fn send(pads: &mut Gamepads, touchpad: u8, event: u8, pointer: u32, x: f32, y: f
     pads.apply(&butterpollo_input_policy::input::decode(&packet)?)
 }
 
-#[test]
-#[ignore = "creates temporary neutral VHF controllers; requires the installed signed driver and a coordinated idle input session"]
-fn primary_multitouch_and_secondary_isolation_match_native_hid_reports() -> Result<()> {
+/// Runs `test` on a new DualShock 4 and a new DualSense whose client announces `capabilities`,
+/// with a reader for the contacts in the device's native report and the height of its surface.
+/// `test` must end with every finger lifted. Explicit profile selection exercises both supported
+/// HID layouts.
+fn on_each_touchpad(
+    capabilities: u16,
+    verified: &str,
+    test: impl Fn(&mut Gamepads, &dyn Fn() -> Result<[Contact; 2]>, u16) -> Result<()>,
+) -> Result<()> {
     // Absolute system path avoids loading a lookalike DLL from the working dir.
     let system = std::env::var("SystemRoot").context("SystemRoot is missing")?;
     // SAFETY: This loads the Windows HID DLL, whose initialization/cleanup needs no
@@ -211,25 +217,37 @@ fn primary_multitouch_and_secondary_isolation_match_native_hid_reports() -> Resu
     for (profile, product, height) in [(5, 0x09cc, 942u16), (6, 0x0ce6, 1080)] {
         let before = hid_paths()?;
         let mut pads = Gamepads::open(profile)?;
-        // The client announces one touchpad, so events for a second one must
-        // not touch the device's only surface. Explicit profile selection
-        // exercises both supported HID layouts.
         pads.apply(&Event::Arrival {
             id: 15,
             kind: 4,
-            capabilities: 0x08,
+            capabilities,
             buttons: 0,
         })?;
         let (path, hid) = new_hid(&before, 0x054c, product, GENERIC_READ.0, &library)?;
-        assert!(
-            contacts(&hid, &library, profile)?
-                .iter()
-                .all(|point| !point.active)
-        );
+        let read = || contacts(&hid, &library, profile);
+        test(&mut pads, &read, height)?;
+        assert!(read()?.iter().all(|point| !point.active));
 
-        send(&mut pads, 0, 1, 100, 0.0, 1.0)?;
-        send(&mut pads, 0, 1, 200, 1.0, 0.0)?;
-        let two = contacts(&hid, &library, profile)?;
+        drop(hid);
+        drop(pads);
+        wait_removed(&path)?;
+        println!("profile={profile}: {verified}, and removal verified");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "creates temporary neutral VHF controllers; requires the installed signed driver and a coordinated idle input session"]
+fn primary_multitouch_and_secondary_isolation_match_native_hid_reports() -> Result<()> {
+    // The client announces one touchpad, so events for a second one must
+    // not touch the device's only surface.
+    let verified = "two contacts, secondary isolation, move/release/reuse/cancel";
+    on_each_touchpad(0x08, verified, |pads, contacts, height| {
+        assert!(contacts()?.iter().all(|point| !point.active));
+
+        send(pads, 0, 1, 100, 0.0, 1.0)?;
+        send(pads, 0, 1, 200, 1.0, 0.0)?;
+        let two = contacts()?;
         assert!(two.iter().all(|point| point.active));
         assert_ne!(two[0].tracking, two[1].tracking);
         assert_eq!((two[0].x, two[0].y), (0, height - 1));
@@ -238,43 +256,31 @@ fn primary_multitouch_and_secondary_isolation_match_native_hid_reports() -> Resu
         // Same pointer IDs on another surface must not move, release, or
         // cancel either primary contact in the actual Windows report.
         for event in [1, 3, 2, 4, 6, 7] {
-            send(&mut pads, 1, event, 100, 0.5, 0.5)?;
-            assert_eq!(contacts(&hid, &library, profile)?, two);
+            send(pads, 1, event, 100, 0.5, 0.5)?;
+            assert_eq!(contacts()?, two);
         }
         // A third primary contact cannot overwrite either of the two slots.
-        send(&mut pads, 0, 1, 300, 0.5, 0.5)?;
-        assert_eq!(contacts(&hid, &library, profile)?, two);
-        send(&mut pads, 0, 3, 100, 1.0, 1.0)?;
-        let moved = contacts(&hid, &library, profile)?;
+        send(pads, 0, 1, 300, 0.5, 0.5)?;
+        assert_eq!(contacts()?, two);
+        send(pads, 0, 3, 100, 1.0, 1.0)?;
+        let moved = contacts()?;
         assert_eq!(moved[0].tracking, two[0].tracking);
         assert_eq!((moved[0].x, moved[0].y), (1919, height - 1));
         assert_eq!(moved[1], two[1]);
 
-        send(&mut pads, 0, 2, 100, 1.0, 1.0)?;
-        let released = contacts(&hid, &library, profile)?;
+        send(pads, 0, 2, 100, 1.0, 1.0)?;
+        let released = contacts()?;
         assert!(!released[0].active);
         assert_eq!(released[1], two[1]);
-        send(&mut pads, 0, 1, 300, 0.0, 0.0)?;
-        let reused = contacts(&hid, &library, profile)?;
+        send(pads, 0, 1, 300, 0.0, 0.0)?;
+        let reused = contacts()?;
         assert!(reused[0].active);
         assert_ne!(reused[0].tracking, two[0].tracking);
         assert_eq!((reused[0].x, reused[0].y), (0, 0));
         assert_eq!(reused[1], two[1]);
-        send(&mut pads, 0, 7, 0, 0.0, 0.0)?;
-        assert!(
-            contacts(&hid, &library, profile)?
-                .iter()
-                .all(|point| !point.active)
-        );
-
-        drop(hid);
-        drop(pads);
-        wait_removed(&path)?;
-        println!(
-            "profile={profile}: two contacts, secondary isolation, move/release/reuse/cancel, and removal verified"
-        );
-    }
-    Ok(())
+        send(pads, 0, 7, 0, 0.0, 0.0)?;
+        Ok(())
+    })
 }
 
 pub(super) fn wait_removed(path: &str) -> Result<()> {
@@ -292,37 +298,24 @@ pub(super) fn wait_removed(path: &str) -> Result<()> {
 #[test]
 #[ignore = "creates temporary neutral VHF controllers; requires the installed signed driver and a coordinated idle input session"]
 fn two_announced_touchpads_share_one_native_surface_side_by_side() -> Result<()> {
-    let system = std::env::var("SystemRoot").context("SystemRoot is missing")?;
-    // SAFETY: This loads the Windows HID DLL, whose initialization/cleanup needs no
-    // caller setup; library retains the module for all borrowed symbol calls below.
-    let library = unsafe { libloading::Library::new(format!("{system}\\System32\\hid.dll"))? };
-    for (profile, product, height) in [(5, 0x09cc, 942u16), (6, 0x0ce6, 1080)] {
-        let before = hid_paths()?;
-        let mut pads = Gamepads::open(profile)?;
-        // A Steam Deck announces both trackpads.
-        pads.apply(&Event::Arrival {
-            id: 15,
-            kind: 4,
-            capabilities: 0x108,
-            buttons: 0,
-        })?;
-        let (path, hid) = new_hid(&before, 0x054c, product, GENERIC_READ.0, &library)?;
-
+    let verified = "two announced touchpads land on the left and right halves";
+    // A Steam Deck announces both trackpads.
+    on_each_touchpad(0x108, verified, |pads, contacts, height| {
         // The same finger id on each touchpad is two contacts: the left
         // touchpad's corner is the surface's left edge, the right one's
         // opposite corner its right edge.
-        send(&mut pads, 0, 1, 7, 0.0, 0.0)?;
-        send(&mut pads, 1, 1, 7, 1.0, 1.0)?;
-        let two = contacts(&hid, &library, profile)?;
+        send(pads, 0, 1, 7, 0.0, 0.0)?;
+        send(pads, 1, 1, 7, 1.0, 1.0)?;
+        let two = contacts()?;
         assert!(two.iter().all(|point| point.active));
         assert_ne!(two[0].tracking, two[1].tracking);
         assert_eq!((two[0].x, two[0].y), (0, 0));
         assert_eq!((two[1].x, two[1].y), (1919, height - 1));
 
         // Each touchpad's inner edge meets the surface's middle.
-        send(&mut pads, 0, 3, 7, 1.0, 0.5)?;
-        send(&mut pads, 1, 3, 7, 0.0, 0.5)?;
-        let inner = contacts(&hid, &library, profile)?;
+        send(pads, 0, 3, 7, 1.0, 0.5)?;
+        send(pads, 1, 3, 7, 0.0, 0.5)?;
+        let inner = contacts()?;
         assert!(inner.iter().all(|point| point.active));
         for point in &inner {
             assert!((950..=970).contains(&point.x), "inner edge at {}", point.x);
@@ -331,23 +324,11 @@ fn two_announced_touchpads_share_one_native_surface_side_by_side() -> Result<()>
         assert_eq!(inner[1].tracking, two[1].tracking);
 
         // Lifting the right finger leaves the left one alone.
-        send(&mut pads, 1, 2, 7, 0.0, 0.5)?;
-        let lifted = contacts(&hid, &library, profile)?;
+        send(pads, 1, 2, 7, 0.0, 0.5)?;
+        let lifted = contacts()?;
         assert_eq!(lifted[0], inner[0]);
         assert!(!lifted[1].active);
-        send(&mut pads, 1, 7, 0, 0.0, 0.0)?;
-        assert!(
-            contacts(&hid, &library, profile)?
-                .iter()
-                .all(|point| !point.active)
-        );
-
-        drop(hid);
-        drop(pads);
-        wait_removed(&path)?;
-        println!(
-            "profile={profile}: two announced touchpads land on the left and right halves, and removal verified"
-        );
-    }
-    Ok(())
+        send(pads, 1, 7, 0, 0.0, 0.0)?;
+        Ok(())
+    })
 }

@@ -190,6 +190,9 @@ pub struct WorkstationProvisioning {
     pub applications: Vec<ApprovedAppConfig>,
     #[serde(default)]
     pub shared_folders: Vec<SharedFolderConfig>,
+    /// Background games in a Windows session of their own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_games: bool,
 }
 
 impl Default for WorkstationProvisioning {
@@ -202,6 +205,7 @@ impl Default for WorkstationProvisioning {
             presentation_default: PresentationMode::Apps,
             applications: Vec::new(),
             shared_folders: Vec::new(),
+            background_games: false,
         }
     }
 }
@@ -830,6 +834,7 @@ mod tests {
             port: DEFAULT_WORK_PORT,
             playback: true,
             microphone: true,
+            background_games: true,
             presentation_default: PresentationMode::Desktop,
             applications: vec![
                 ApprovedAppConfig {
@@ -1161,5 +1166,21 @@ mod tests {
             assert!(!action.title.is_empty());
             assert!(!action.detail.is_empty());
         }
+    }
+
+    #[test]
+    fn background_games_stay_off_and_unmentioned_until_somebody_turns_them_on() {
+        let saved = serde_json::to_value(WorkstationProvisioning::default()).unwrap();
+        assert!(saved.get("background_games").is_none());
+        let old: WorkstationProvisioning =
+            serde_json::from_value(serde_json::json!({ "enabled": true, "port": 55421 })).unwrap();
+        assert!(!old.background_games);
+        let on = WorkstationProvisioning {
+            background_games: true,
+            ..Default::default()
+        };
+        let read: WorkstationProvisioning =
+            serde_json::from_value(serde_json::to_value(&on).unwrap()).unwrap();
+        assert!(read.background_games);
     }
 }

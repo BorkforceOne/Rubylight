@@ -298,12 +298,11 @@ fn reattach(p: &mut Pair) {
     let request = p.client.begin_attach(SCOPE).unwrap().request;
     p.owner = p
         .host
-        .resume(AttachRequest {
-            device: DeviceSession::new("device", true, true),
-            role: host::Role::Control,
-            path: host::AccessPath::Lan,
-            presentation: p.owner.presentation,
-        })
+        .resume(over_lan(
+            "device",
+            host::Role::Control,
+            p.owner.presentation,
+        ))
         .unwrap()
         .attachment;
     p.stamp = accept(
@@ -610,12 +609,7 @@ fn owner_handoff_drops_uncommitted_upload_and_viewers_never_inherit_files() {
         .unwrap()
         .clone();
     p.host.grant("other", permissions).unwrap();
-    let target = AttachRequest {
-        device: DeviceSession::new("other", true, true),
-        role: host::Role::Viewer,
-        path: host::AccessPath::Lan,
-        presentation: p.owner.presentation,
-    };
+    let target = over_lan("other", host::Role::Viewer, p.owner.presentation);
     let viewer = p.host.admit(target.clone()).unwrap();
     let (session, stamp) = client_for(&p.host, &viewer);
     assert!(session.begin_file(stamp, ()).is_err());

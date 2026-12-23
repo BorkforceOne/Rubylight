@@ -158,11 +158,9 @@ fn save_webhooks(
         |(prior, _, _)| {
             let restore = match prior {
                 Some(bytes) => butterpollo_session::state::atomic_write(&secrets_path, &bytes),
-                None => match std::fs::remove_file(&secrets_path) {
-                    Ok(()) => Ok(()),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                    Err(error) => Err(error.into()),
-                },
+                None => {
+                    butterpollo_session::state::remove_if_there(&secrets_path).map_err(Into::into)
+                }
             };
             if let Err(error) = restore {
                 tracing::warn!(%error, "could not roll back webhook secrets after config save failure");

@@ -52,6 +52,8 @@ const OWNER_SECURITY_KEY: &str = "The private Remote Desktop security key channe
 const CHILD_AUDIO: &str = "Windows could not verify the isolated audio route inside the child session. Check your virtual audio devices or turn off isolated audio/microphone in Setup, then try again.";
 const CHILD_MICROPHONE: &str = "Windows could not verify the microphone inside the child session. Check microphone redirection or turn off isolated microphone in Setup and retry.";
 const CHILD_DESKTOP: &str = "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying.";
+/// The host crashed or was ended while a background game ran.
+const GAME_LEFT: &str = "A background game from before Rubylight restarted is still open on this PC, in a Windows session of its own that shows no window. To close it, save your work, sign out of Windows and sign in again. What the game has not saved is lost.";
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
 
 /// Which readiness check row best explains the last startup refusal.
@@ -403,6 +405,7 @@ fn provider(
         microphone_route: Arc::default(),
         listening: Arc::default(),
         observed: Mutex::default(),
+        silence: Mutex::default(),
         counters: Mutex::default(),
         epoch: Arc::new(AtomicU64::new(1)),
         uploads: Mutex::default(),
@@ -413,7 +416,38 @@ fn provider(
         browser_viewers: Mutex::default(),
         browser_drivers: Mutex::default(),
         decision: Mutex::default(),
+        for_game: false,
+        games: OnceLock::new(),
     }
+}
+
+struct NoBrowser;
+impl BrowserPeers for NoBrowser {
+    fn signal(&self, _: u64, _: BrowserSession, _: &Value) -> anyhow::Result<Option<Value>> {
+        anyhow::bail!("a background game has no browser")
+    }
+    fn video(&self, _: &Attachment, _: &AccessUnit) -> bool {
+        false
+    }
+    fn pending(&self, _: &Attachment) -> bool {
+        false
+    }
+    fn close(&self, _: u64) {}
+    fn interrupt(&self) {}
+}
+
+/// The services of one background game. Its worker refuses everything that
+/// belongs to Work, and no device can attach to them.
+pub(in crate::workstation) fn for_game(
+    host: Weak<Host>,
+    app: u32,
+    video: butterpollo_media_policy::workstation::app_video::AppVideo,
+) -> WindowsServices {
+    let apps = Approved::from([(app.into(), Default::default())]);
+    let mut services = provider(host, true, false, app.into(), apps, Arc::new(NoBrowser));
+    services.worker = services.worker.with_video(video).for_game(app);
+    services.for_game = true;
+    services
 }
 
 fn install(
@@ -456,6 +490,15 @@ fn install(
     if !butterpollo_win_io::process::is_system() {
         return Err("Start the installed host service in the signed-in console session.");
     }
+    let desk = provider(
+        Arc::downgrade(h),
+        false,
+        false,
+        0,
+        Approved::new(),
+        browser.clone(),
+    );
+    check_left_game(&h.directory, &desk)?;
     workstation::inventory()
         .and_then(|i| i.check_child_parent())
         .map_err(|error| refused_check("child_parent_err", &error, PARENT))?;
@@ -515,10 +558,37 @@ fn install(
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED);
     }
+    // The game's sound needs the same isolated output, just measured.
+    if policy.background_games
+        && policy.playback
+        && let Some(games) = crate::workstation::games::windows::provide(h, &proof)
+    {
+        let _ = services.games.set(games);
+    }
     let socket = TcpListener::bind((bind, policy.port)).map_err(|_| PORT_TAKEN)?;
     WorkstationRuntime::register(h, &proof, services, socket, SignIn::Automatic, images).map_err(
         |_| "Work registration failed. Check the TLS identity, local policy and recovery journal.",
     )
+}
+
+/// Asked before the general check, which only says that some session is open.
+fn check_left_game(
+    profile: &Path,
+    desk: &impl crate::workstation::recovery::Recovery,
+) -> std::result::Result<(), &'static str> {
+    match crate::workstation::games::windows::left_behind(profile, desk) {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            tracing::warn!(
+                "a background game of an earlier run is still open in its own Windows session; Work and background games stay off until the PC's user signs out of Windows"
+            );
+            Err(GAME_LEFT)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the background game's recovery journal can't be read");
+            Err(RECOVER)
+        }
+    }
 }
 
 /// Log which step and Windows number refused a check that runs before the
@@ -849,6 +919,51 @@ mod tests {
         j.prepare(1, vec![unowned]).unwrap();
         assert!(j.unwind(0, &provider).is_err());
         assert_eq!(RecoveryJournalV2::open(&dir).unwrap().checkpoint(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_game_left_by_a_crashed_host_is_named_with_the_way_to_end_it() {
+        use crate::workstation::recovery::{Mutation, Outcome, Recovery};
+        struct Pc(bool);
+        impl Recovery for Pc {
+            fn restore_if_owned(&self, m: &Mutation) -> anyhow::Result<Outcome> {
+                assert_eq!(*m, desktop(1));
+                ensure!(!self.0, "its session is still there");
+                Ok(Outcome::AlreadyReleased)
+            }
+        }
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let games = dir.join("background-game");
+        std::fs::create_dir(&dir).unwrap();
+        // No game ever ran: nothing is looked at or written, whatever else is open.
+        assert_eq!(check_left_game(&dir, &Pc(true)), Ok(()));
+        assert!(!games.exists());
+
+        std::fs::create_dir(&games).unwrap();
+        let note = || {
+            let mut journal = RecoveryJournalV2::open(&games).unwrap();
+            journal.prepare(1, vec![desktop(1)]).unwrap();
+        };
+        note();
+        for _ in 0..2 {
+            assert_eq!(check_left_game(&dir, &Pc(true)), Err(GAME_LEFT));
+        }
+        report(&dir, GAME_LEFT);
+        assert_eq!(blocker(&dir), Some(StartupBlocker::Provider));
+        assert!(GAME_LEFT.contains("background game") && GAME_LEFT.contains("sign out of Windows"));
+        // After the sign-out the note goes, so a later session is not blamed on a game.
+        assert_eq!(check_left_game(&dir, &Pc(false)), Ok(()));
+        assert_eq!(check_left_game(&dir, &Pc(true)), Ok(()));
+
+        std::fs::write(games.join("workstation-recovery-v2.json"), b"{").unwrap();
+        assert_eq!(check_left_game(&dir, &Pc(true)), Err(RECOVER));
+        // Windows says that no such session is open: a damaged note must not
+        // keep Work closed for ever. It stays beside the new one.
+        assert_eq!(check_left_game(&dir, &Pc(false)), Ok(()));
+        assert!(!games.exists() && dir.join("background-game.damaged").exists());
+        std::fs::create_dir(&games).unwrap();
+        note();
+        assert_eq!(check_left_game(&dir, &Pc(true)), Err(GAME_LEFT));
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

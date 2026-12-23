@@ -5,7 +5,6 @@ use super::playback::PlaybackServer;
 use super::*;
 use crate::workstation::{
     clipboard::bridge::Bridge,
-    controllers::ControllerWatch,
     identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
 use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
@@ -24,7 +23,7 @@ use windows::{
 
 pub(super) struct Routes {
     pub display: ChildDisplayPin,
-    devices: ControllerWatch,
+    devices: Rc<WorkerDevices>,
     device_readback: Option<Instant>,
     clipboard: Bridge,
     leases: [u64; 5],
@@ -112,9 +111,11 @@ fn measure(worker: &PrivateWorker, factory: &mut impl WindowFactory) -> Result<(
 }
 
 impl Routes {
-    fn acquire(worker: &PrivateWorker, factory: &mut impl WindowFactory) -> Result<Self> {
-        let devices = ControllerWatch::acquire()
-            .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
+    fn acquire(
+        worker: &PrivateWorker,
+        factory: &mut impl WindowFactory,
+        devices: Rc<WorkerDevices>,
+    ) -> Result<Self> {
         let display = ChildDisplayPin::desktop(&worker.identity)?;
         let clipboard = Bridge::new(&worker.identity)?;
         measure(worker, factory)?;
@@ -269,6 +270,7 @@ pub(super) struct Server {
     pipe: WorkstationMedia,
     fence: Arc<WorkstationMedia>,
     playback: PlaybackService,
+    game: bool,
     sequence: u64,
     routes: Option<Routes>,
 }
@@ -278,9 +280,11 @@ impl Server {
         ids: (String, String, String),
         host: u32,
         playback: bool,
+        game: bool,
         gate: PlaybackGate<Vec<PlaybackSource>>,
     ) -> Result<Self> {
         Ok(Self {
+            game,
             pipe: WorkstationMedia::client(&ids.0, host)?,
             fence: Arc::new(WorkstationMedia::client(&ids.1, host)?),
             playback: PlaybackService::new(
@@ -394,6 +398,10 @@ impl Server {
             }
         };
         let _fence_scope = service::FenceScope::enter(fence_tripped);
+        if !request.body.serves(self.game) {
+            send(Answer::Denied)?;
+            return Ok(true);
+        }
         if let Operation::Release { input, media } = request.body {
             if media {
                 self.playback.stop_all();
@@ -404,7 +412,8 @@ impl Server {
         }
         if self.routes.is_none() {
             ensure!(matches!(request.body, Operation::Observe));
-            self.routes = Some(Routes::acquire(worker, &mut video.factory)?);
+            let devices = video.devices()?;
+            self.routes = Some(Routes::acquire(worker, &mut video.factory, devices)?);
         }
         let observing = matches!(request.body, Operation::Observe);
         let watched = matches!(request.body, Operation::Clipboard);
@@ -552,6 +561,22 @@ impl Server {
                         .context("frame counter exhausted")?;
                     Answer::Frame(routes.frames)
                 }
+                Operation::GameProbe {
+                    generation: requested,
+                } => {
+                    ensure!(requested == generation);
+                    routes.check(worker)?;
+                    measure(worker, &mut video.factory)?;
+                    routes.check(worker)?;
+                    routes.frames = routes
+                        .frames
+                        .checked_add(1)
+                        .context("frame counter exhausted")?;
+                    Answer::Frame(routes.frames)
+                }
+                // A stream that is still open keeps what it agreed on.
+                Operation::GameVideo { .. } if !video.feeds.is_empty() => Answer::Denied,
+                Operation::GamePad => Answer::Pad(crate::workstation::controllers::only_pad()),
                 Operation::ClearClipboard { pending } => routes
                     .clipboard
                     .clear_except_pending(pending)

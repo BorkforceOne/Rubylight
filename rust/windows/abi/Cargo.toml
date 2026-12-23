@@ -5,8 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[target.'cfg(windows)'.build-dependencies]
+[build-dependencies]
+# Also on Linux and Mac, for `tools/dev.py wincheck`.
 bindgen = "0.72"
+
+[target.'cfg(windows)'.build-dependencies]
 sha2 = "0.10"
 windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D_Fxc"] }
 

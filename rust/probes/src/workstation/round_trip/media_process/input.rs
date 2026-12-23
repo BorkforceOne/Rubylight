@@ -7,7 +7,7 @@ use super::super::TestHost;
 use super::super::binding::Paired;
 use super::RunDue;
 use super::{
-    ApprovalScope, Arc, AttachRequest, Calls, DeviceSession, Mutex, ProviderError, connected, host,
+    ApprovalScope, Arc, Calls, Mutex, ProviderError, admit_guest, connected, host, over_lan,
 };
 use host::presentation::{
     Receiver,
@@ -428,22 +428,7 @@ fn viewer_cannot_send_or_inherit_input_when_original_controller_detaches() {
     let (calls, mut host, _, live) = connected();
     let owner = live.attachment;
     let presentation = owner.presentation;
-    host.grant(
-        "guest",
-        host::Permissions {
-            viewer: Some(presentation),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let guest = host
-        .admit(AttachRequest {
-            device: DeviceSession::new("guest", true, true),
-            role: host::Role::Viewer,
-            path: host::AccessPath::Lan,
-            presentation,
-        })
-        .unwrap();
+    let guest = admit_guest(&mut host, presentation);
     let (mut feed, mut receiver) = open(&calls, &mut host, &owner, MARKER);
     let mut viewer = feed.subscribe(&mut host, &guest).unwrap();
     assert_eq!(picture(&mut feed, &mut host, &mut receiver), [0; 5]);
@@ -751,12 +736,7 @@ fn live_owner_loss_fences_in_flight_input_without_another_video_poll() {
                 .unwrap();
                 host.handoff_control(
                     &owner,
-                    AttachRequest {
-                        device: DeviceSession::new("second", true, true),
-                        role: host::Role::Control,
-                        path: host::AccessPath::Lan,
-                        presentation: owner.presentation,
-                    },
+                    over_lan("second", host::Role::Control, owner.presentation),
                 )
                 .map(|live| assert_eq!(live.attachment.device, "second"))
             }

@@ -462,6 +462,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::ScreenChange => Unsupported(None),
         // The launch curtain is off by default (`launch_curtain`).
         Feature::LaunchCurtain => Unsupported(None),
+        // Always listed; the device has every permission, View and Launch among them.
+        Feature::HeadphoneSurround => Supported,
         // Host Hub Sync is always listed when the host supports it.
         Feature::HubSync => Supported,
         // 7.4 transport, crypto, and recovery parity: offered by default on Rubylight 7.4+.

@@ -228,6 +228,39 @@ fn a_live_choice_carries_to_the_clients_next_session_of_the_app() {
 }
 
 #[test]
+fn a_change_in_a_stream_whose_launch_chose_is_not_the_next_streams() {
+    let f = crate::state::test_support::Fixture::new();
+    let config = Config::parse("").unwrap();
+    let memory = Memory::default();
+    let client = f.client(u32::MAX);
+    let session = |choice: Option<&str>| {
+        let mut launch = f.launch(client.clone(), butterpollo_session::session::Role::Stream);
+        if let Some(choice) = choice {
+            launch
+                .options
+                .insert(Key::HeadphoneSurround.parameter().into(), choice.into());
+        }
+        crate::state::Session::new(
+            launch,
+            butterpollo_media_policy::rtsp::Negotiated {
+                audio_channels: 2,
+                ..Default::default()
+            },
+        )
+    };
+    // Nightjar's Spatial sound: off at the launch on loudspeakers, on as headphones come.
+    let first = session(Some("off"));
+    let mut audio = CouchAudio::start(&first, &config, &memory, false, false).unwrap();
+    audio.set_source((2, 3)).unwrap();
+    first.audio.set(Key::HeadphoneSurround, true);
+    audio.process(&first.audio, &Warnings::default(), &mut vec![0.; 480]);
+    drop(audio);
+    let next = session(None);
+    CouchAudio::start(&next, &config, &memory, false, false).unwrap();
+    assert!(!next.audio.settings(OFF).headphone_surround);
+}
+
+#[test]
 fn a_live_toggle_takes_effect_on_the_next_packet() {
     // Night mode on a stereo stream: off, then on for the next packet, then off again.
     let controls = Controls::default();

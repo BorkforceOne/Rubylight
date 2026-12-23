@@ -1546,6 +1546,10 @@ def run_release_prep(
         notes_sources["client/RELEASE_NOTES.md"] = nightjar_section_now
         credit_sources["client/RELEASE_NOTES.md"] = nightjar_section_now
     else:
+        warnings.append(
+            f"client/RELEASE_NOTES.md has no `## New in {version}` yet; write it from nightjar-changelog-draft.md "
+            f"before the release commit. The dry run only warns about it, and the tag's build stops there"
+        )
         if nightjar_draft_text:
             notes_sources["nightjar-changelog-draft.md"] = nightjar_draft_text
             credit_sources["nightjar-changelog-draft.md"] = nightjar_draft_text

@@ -3,7 +3,7 @@
  * with interactive drag-and-drop snapping, overlap prevention, contiguity validation, and
  * keyboard arrow nudging.
  */
-import { lower } from '../../lib/i18n';
+import { lower, percent } from '../../lib/i18n';
 import type { ArrangeDisplayItem, DisplayDevice } from '../../lib/api';
 
 export interface Tile {
@@ -529,7 +529,7 @@ export function topology(displays: readonly DisplayDevice[], target?: string): T
       pxWidth: Math.round(box.width),
       pxHeight: Math.round(box.height),
       mode: modeText(display),
-      scale: finite(display.scale) && display.scale > 0 ? `${display.scale}%` : '',
+      scale: finite(display.scale) && display.scale > 0 ? percent(display.scale) : '',
       primary: display.primary,
       hdr: display.hdr_supported ? (display.hdr_enabled ? 'on' : 'off') : null,
       virtual: display.virtual === true,

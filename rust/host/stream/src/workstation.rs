@@ -33,6 +33,7 @@ use butterpollo_win_graphics::{
     encoder::{Encoded, Encoder, Unit},
 };
 use butterpollo_win_io::workstation::{
+    controllers::WorkerDevices,
     identity::{
         ApprovedExecutable, BoundProcess, BoundWindow, ChildDisplayPin, PreparedApplication,
         WorkerIdentity,
@@ -287,6 +288,23 @@ impl WindowFactory for WindowOffers {
 
     fn withdraw(&mut self, id: u64) {
         self.remove(id);
+    }
+
+    fn enter_game(
+        &mut self,
+        worker: &WorkerIdentity,
+        game: u32,
+        devices: Rc<WorkerDevices>,
+        private: Box<dyn Fn() -> bool>,
+    ) -> Result<()> {
+        ensure!(
+            self.game.is_none() && self.approved.is_empty(),
+            "this worker already serves something else"
+        );
+        self.game = Some(Rc::new(game_audio::Route::new(
+            worker, game, devices, private,
+        )?));
+        Ok(())
     }
 
     fn prove_capture(&self, w: &WorkerIdentity, hwnd: usize, size: (u32, u32)) -> Result<()> {

@@ -459,7 +459,7 @@ fn main() {
                     // drivers up, so hosts updated from the console since
                     // rc.22 had none.
                     update::run(&folder, true, end_streams, &progress, &mut || {
-                        restart_needed |= install::install_drivers(
+                        let drivers = install::install_drivers(
                             &folder,
                             !install::display_driver_declined(),
                             !install::gamepad_driver_declined(),
@@ -467,6 +467,8 @@ fn main() {
                             &progress,
                             &mut notes,
                         );
+                        restart_needed |= drivers.restart;
+                        drivers.failed
                     })?;
                     if let Err(error) = usbip::remember_answer(&install::profile(), usbip_answer) {
                         notes.push(format!(

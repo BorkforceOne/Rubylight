@@ -49,15 +49,21 @@ def match(played, watched, offset, window_us):
 
 
 def clock_offset(played, watched):
-    """Watched minus played time: the shift at which most presses coincide, to 5 ms."""
-    shifts, by_code = collections.Counter(), collections.defaultdict(list)
+    """Watched minus played time, to 5 ms. The taps come round again every few seconds, and a shift by
+    whole rounds makes nearly as many presses coincide. So the likeliest shifts are gathered 100 ms
+    apart, and the one counts that leaves the fewest presses without a partner."""
+    shifts, by_code = collections.defaultdict(collections.Counter), collections.defaultdict(list)
     for w in watched:
         by_code[w[0]].append(w[1])
-    if not played or not watched:
-        return 0
     for p in played[:: max(1, len(played) // 200)]:
-        shifts.update({round((t - p[1]) / 5000) for t in by_code[p[0]]})
-    return shifts.most_common(1)[0][0] * 5000 if shifts else 0
+        for t in by_code[p[0]]:
+            fine = round((t - p[1]) / 5000)
+            shifts[fine // 20][fine] += 1
+    best = (0, 0)
+    for near in sorted(shifts.values(), key=lambda near: -near.total())[:20]:
+        offset = near.most_common(1)[0][0] * 5000
+        best = max(best, (sum(1 for _, w in match(played, watched, offset, 700_000)[0] if w), offset))
+    return best[1]
 
 
 def percentile(values, share):

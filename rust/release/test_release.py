@@ -515,6 +515,21 @@ class ServiceInputs(unittest.TestCase):
         readme = (ROOT / 'rust/release/README.md').read_text(encoding='utf-8')
         self.assertIn('service_inputs.py --update', readme)
 
+    def test_the_packaged_pages_link_nothing_the_package_lacks(self):
+        # The install folder has the notes and the measurements, not the pages they link to.
+        build = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        pages = re.search(r"foreach \(\$page in ([^)]+)\)", build)[1].replace("'", '').split(', ')
+        pattern, link = re.search(r"\$text -replace '([^']+)', '([^']+)'", build).groups()
+        base = '](https://github.com/RamazanKara/Rubylight/blob/main/'
+        self.assertEqual(link, base + 'rust/')
+        for page in pages:
+            source = (ROOT / 'rust' / page).read_text(encoding='utf-8')
+            packaged = re.sub(pattern, lambda _: link, source)
+            for target in re.findall(r'\]\((?!https?:|#)([^)#\s]+)', packaged):
+                self.assertIn(target, pages, page)
+            for target in re.findall(re.escape(link) + r'([^)#\s]+)', packaged):
+                self.assertTrue((ROOT / 'rust' / target).exists(), f'{page}: {target}')
+
     def test_build_script_loops_never_reuse_a_parameter_name(self):
         # PowerShell names are case-insensitive: `foreach ($package ...)` in
         # rust/build.ps1 assigned to its [switch]$Package and stopped packaging.
@@ -878,10 +893,13 @@ class Signing(unittest.TestCase):
         test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
         self.assertIn('-n not-a-release-signed-test-files ', test)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
-        self.assertIn('[ValidateRange(1, 2)][int]$Attempts = 2', login)
-        self.assertIn('$attempt -le $Attempts', login)
+        # Wrong codes lock the account: one code is sent, outside any loop, and no caller can ask for more.
+        self.assertEqual(login.count('Send-Text (Get-Totp $key'), 1)
+        self.assertIn("\n$shell.SendKeys('{ENTER}')\n", login)
+        nightjar = (ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8')
+        for text in (login, self.workflow, check, nightjar):
+            self.assertNotRegex(text, r'\$?Attempts\b')
         self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
-        self.assertIn('certum-login.ps1 -Attempts 1', check)
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
 
     def test_certum_totp_matches_rfc_6238(self):

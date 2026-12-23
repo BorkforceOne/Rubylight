@@ -3,6 +3,7 @@
 usage: python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
+       python3 tools/dev.py wincheck [cargo clippy arguments]   (tools/wincheck.py, not on Windows)
 
 The changed files are those between the merge base of HEAD and --base
 (default origin/main) and the working tree, plus untracked files. Each maps to
@@ -625,7 +626,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(Check('workstation', 'host', [host['rust/probes'][0]], binary='workstation_probe'))
         if windows:
             skipped = sorted(host[d][0] for d in windows)
-            checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)))
+            checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)
+                                + ('' if is_windows else '; compile and lint them with `dev.py wincheck`')))
     if wdk_drivers:
         ordered_drivers = sorted(wdk_drivers)
         skip_reason = ('windows-only: ' if not is_windows else 'WDK build required (rust\\build.ps1): ') + ', '.join(ordered_drivers)
@@ -2058,6 +2060,9 @@ def main(argv=None):
     if argv[:1] == ['cargo']:
         import dev_cargo  # it imports this module
         return dev_cargo.main(argv[1:])
+    if argv[:1] == ['wincheck']:
+        import wincheck
+        return wincheck.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')

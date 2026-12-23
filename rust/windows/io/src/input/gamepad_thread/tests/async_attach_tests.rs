@@ -22,14 +22,12 @@ fn controller_audio_status_replays_when_usb_audio_becomes_ready_after_poll() {
             }
             Ok(())
         }
+        idle!(feedback motion_supported release_all);
         fn refresh(&mut self) -> Result<()> {
             if self.attach_pending.swap(false, Ordering::AcqRel) {
                 self.audio_ready |= 1;
             }
             Ok(())
-        }
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            vec![]
         }
         fn audio(&mut self, id: u16, kind: u16, payload: &[u8]) {
             if self.audio_ready & (1 << id) != 0 {
@@ -44,9 +42,6 @@ fn controller_audio_status_replays_when_usb_audio_becomes_ready_after_poll() {
         fn audio_ready(&self) -> u16 {
             self.audio_ready
         }
-        fn motion_supported(&self, _: u16) -> bool {
-            false
-        }
         fn plugged(&self) -> bool {
             self.plugged
         }
@@ -55,9 +50,6 @@ fn controller_audio_status_replays_when_usb_audio_becomes_ready_after_poll() {
         }
         fn attach_ready(&self) -> bool {
             self.attach_pending.load(Ordering::Acquire)
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
     }
 
@@ -89,12 +81,7 @@ fn controller_audio_status_replays_when_usb_audio_becomes_ready_after_poll() {
     .unwrap();
 
     // Arrival plugs a temporary VHF pad (`plugged() == true`) before USB/IP audio is ready.
-    pads.send(Event::Arrival {
-        id: 0,
-        kind: 2,
-        capabilities: haptics::CAPABILITY,
-        buttons: 0,
-    });
+    pads.send(arrival(0, 2, haptics::CAPABILITY));
     assert!(pads.wait_ready(1, Duration::from_secs(2)));
     assert!(!pads.controller_audio_ready(0));
 
@@ -132,6 +119,7 @@ fn motion_is_requested_after_async_attach_completes() {
         fn apply(&mut self, _: &Event) -> Result<()> {
             Ok(())
         }
+        idle!(feedback release_all);
         fn refresh(&mut self) -> Result<()> {
             if self.attach_pending.swap(false, Ordering::AcqRel) {
                 self.attached = true;
@@ -141,9 +129,6 @@ fn motion_is_requested_after_async_attach_completes() {
         }
         fn motion_requests(&mut self) -> Vec<(u8, u16)> {
             std::mem::take(&mut self.pending_motion)
-        }
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            vec![]
         }
         fn motion_supported(&self, _: u16) -> bool {
             self.attached
@@ -156,9 +141,6 @@ fn motion_is_requested_after_async_attach_completes() {
         }
         fn attach_ready(&self) -> bool {
             self.attach_pending.load(Ordering::Acquire)
-        }
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
         }
     }
 
@@ -181,12 +163,7 @@ fn motion_is_requested_after_async_attach_completes() {
     .unwrap();
 
     // Arrival before USB/IP finishes has no motion-capable pad yet.
-    pads.send(Event::Arrival {
-        id: 0,
-        kind: 3,
-        capabilities: 0x30,
-        buttons: 0,
-    });
+    pads.send(arrival(0, 3, 0x30));
     assert!(pads.wait_ready(1, Duration::from_secs(2)));
     assert!(pads.reports().next().is_none());
 

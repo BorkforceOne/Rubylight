@@ -67,7 +67,7 @@ fn rc23_upgrade_keeps_the_entire_profile_and_only_replaces_package_files() -> Re
         work.canonicalize()?
             .starts_with(root.path().canonicalize()?)
     );
-    finish_update(&install, &work, &result, &previous, &entries, None)?;
+    finish_update(&install, &work, &result, &previous, &entries, None, &[])?;
     expected_profile.insert(
         "update-result.json".into(),
         serde_json::to_vec_pretty(
@@ -316,7 +316,10 @@ fn an_update_cut_off_in_the_driver_step_tells_that_the_drivers_may_be_newer() ->
         replace_package(&staged, &install, &entries)?;
         if in_driver_step {
             let mut during = Vec::new();
-            set_up_drivers(&result, &backup, &install, &mut || during.push(read()))?;
+            set_up_drivers(&result, &backup, &install, &mut || {
+                during.push(read());
+                Vec::new()
+            })?;
             // On disk before the first driver changes, and still enough to roll back from.
             let [Ok(record)] = &during[..] else {
                 panic!("the drivers are set up once: {during:?}");
@@ -665,13 +668,13 @@ fn a_complete_installation_replaces_the_record_of_a_failed_update() -> Result<()
     write_record(&result, &failed)?;
     {
         let _other = open_lock(root.path())?;
-        record_installed(root.path());
+        record_installed(root.path(), &[]);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&std::fs::read(&result)?)?,
             failed
         );
     }
-    record_installed(root.path());
+    record_installed(root.path(), &[]);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&std::fs::read(&result)?)?,
         json!({"version":env!("CARGO_PKG_VERSION"),"phase":"installed","error":null})
@@ -753,12 +756,120 @@ fn a_service_left_disabled_is_a_warning_on_the_installed_record() -> Result<()> 
             &[],
             &[],
             warning,
+            &[],
         )?;
         let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&result)?)?;
         assert_eq!(record["phase"], "installed");
         assert!(record["error"].is_null());
         assert_eq!(record["warning"], expected);
     }
+    Ok(())
+}
+const OLDER_DISPLAY: FailedDriver = FailedDriver {
+    driver: Driver::Display,
+    older_works: true,
+};
+const NO_GAMEPAD: FailedDriver = FailedDriver {
+    driver: Driver::Gamepad,
+    older_works: false,
+};
+/// The files are this version's, a driver is not: the record says so, until a repair or another
+/// installation brings the driver along.
+#[test]
+fn the_record_names_the_drivers_that_were_not_updated_until_they_are() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let result = root.path().join("update-result.json");
+    let version = env!("CARGO_PKG_VERSION");
+    let finish = |failed: &[FailedDriver]| {
+        finish_update(
+            root.path(),
+            &root.path().join("work"),
+            &result,
+            &[],
+            &[],
+            None,
+            failed,
+        )
+    };
+    let both = json!({"version":version,"display":"older","gamepad":"missing"});
+    // What the driver step returns is what the update records.
+    let failed = set_up_drivers(&result, root.path(), root.path(), &mut || {
+        vec![OLDER_DISPLAY, NO_GAMEPAD]
+    })?;
+    finish(&failed)?;
+    let record = read_result(&result);
+    assert_eq!(record["phase"], "installed");
+    assert_eq!(record[DRIVERS_FAILED], both);
+    // One of them works again; the other is still named.
+    drivers_settled(root.path(), &[Driver::Gamepad]);
+    let record = read_result(&result);
+    assert_eq!(
+        record[DRIVERS_FAILED],
+        json!({"version":version,"display":"older"})
+    );
+    assert_eq!(record["version"], version);
+    drivers_settled(root.path(), &[Driver::Display]);
+    assert!(read_result(&result)[DRIVERS_FAILED].is_null());
+    // A repair that has nothing to correct leaves the record alone, also where there is none.
+    let untouched = std::fs::read(&result)?;
+    drivers_settled(root.path(), &Driver::ALL);
+    assert_eq!(std::fs::read(&result)?, untouched);
+    std::fs::remove_file(&result)?;
+    drivers_settled(root.path(), &Driver::ALL);
+    assert!(!result.exists());
+    // The next update succeeds, and so does a complete installation.
+    for complete in [false, true] {
+        record_installed(root.path(), &[OLDER_DISPLAY, NO_GAMEPAD]);
+        assert_eq!(read_result(&result)[DRIVERS_FAILED], both);
+        if complete {
+            record_installed(root.path(), &[]);
+        } else {
+            finish(&[])?;
+        }
+        assert!(read_result(&result)[DRIVERS_FAILED].is_null());
+    }
+    Ok(())
+}
+/// An update that is refused, fails or is rolled back sets no driver up, unless it got so far.
+#[test]
+fn a_failed_update_keeps_naming_the_drivers_an_earlier_one_left() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let result = root.path().join("update-result.json");
+    let left = json!({"version":"7.0.0","display":"older","gamepad":"missing"});
+    let earlier = json!({"version":"7.0.0","phase":"installed","drivers_failed":left});
+    write_record(&result, &earlier)?;
+    refuse(&result, &anyhow::anyhow!("Disconnect all streams"))?;
+    let record = read_result(&result);
+    assert_eq!(record["phase"], "failed");
+    assert_eq!(record[DRIVERS_FAILED], left);
+    // The driver step: the display driver fails again, the gamepad's works now. Then the host
+    // does not start.
+    write_record(&result, &started(root.path()))?;
+    write_record(&result, &installing(root.path(), root.path()))?;
+    assert_eq!(read_result(&result)[DRIVERS_FAILED], left);
+    for (failed, still) in [
+        (
+            vec![OLDER_DISPLAY],
+            json!({"version":"7.0.0","display":"older"}),
+        ),
+        (vec![], json!(null)),
+    ] {
+        let returned = set_up_drivers(&result, root.path(), root.path(), &mut || failed.clone())?;
+        assert_eq!(returned, failed);
+        let error = anyhow::anyhow!("The host did not start");
+        let (_, record) = failed_record(read_result(&result), &error, &Ok(()), root.path());
+        write_record(&result, &record)?;
+        assert_eq!(record["phase"], "rolled_back");
+        assert_eq!(read_result(&result)[DRIVERS_FAILED], still);
+    }
+    // Repaired for good: what comes next does not bring them back.
+    refuse(&result, &anyhow::anyhow!("Disconnect all streams"))?;
+    assert!(read_result(&result)[DRIVERS_FAILED].is_null());
+    // A damaged record is written anew.
+    std::fs::write(&result, b"[]")?;
+    drivers_settled(root.path(), &Driver::ALL);
+    write_record(&result, &started(root.path()))?;
+    assert_eq!(read_result(&result)["phase"], "installing");
     Ok(())
 }
 /// Power loss while a package file was replaced leaves the new one half
@@ -783,7 +894,7 @@ fn a_finished_update_clears_what_a_cut_off_one_left_half_written() -> Result<()>
     }
     let work = root.path().join("work");
     let result = root.path().join("update-result.json");
-    finish_update(&install, &work, &result, &[], &entries, None)?;
+    finish_update(&install, &work, &result, &[], &entries, None, &[])?;
     assert!(left.iter().all(|path| !path.exists()));
     assert!(kept.iter().all(|path| path.exists()));
     Ok(())

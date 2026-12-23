@@ -54,7 +54,9 @@ export const NOT_TEXT = {
   'Another app is running; switch to this one or stop the host session first': ['lib/webrtc/client.ts'],
   'This device may not start streams': ['lib/webrtc/access.ts'],
   // The words printed on a controller's buttons.
-  View: ['play/play-input-source.ts'],
+  View: ['play/play-input-source.ts', 'play/PlayScreenPad.svelte'],
+  Guide: ['play/PlayScreenPad.svelte'],
+  Menu: ['play/PlayScreenPad.svelte'],
   Create: ['play/play-input-source.ts'],
   // Languages are listed by their own names.
   English: ['lib/schema/'],
@@ -84,6 +86,7 @@ export const SMALL_WORDS = {
   now: ['components/overview/TelemetrySparklines.svelte'],
   forwarded: ['lib/guests.ts', 'components/stream/InternetReach.svelte'],
   them: ['work/WorkFilesPanel.svelte'],
+  nothing: ['components/settings/AssistantCard.svelte'],
   capture: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
   conversion: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
   encoding: ['components/overview/LiveCommandStage.svelte', 'components/overview/StreamCard.svelte'],
@@ -99,6 +102,8 @@ export const AMBIGUOUS = {
   // Titles of the commands that run when a device connects or disconnects; elsewhere they are buttons.
   Connect: { event: ['components/devices/DeviceEditor.svelte'] },
   Disconnect: { event: ['components/devices/DeviceEditor.svelte'] },
+  // Forgets what an earlier change left behind; elsewhere it empties or deletes something.
+  Clear: { tidy: ['components/settings/SteamAccountSelect.svelte'] },
   // What kind of clip it is; as a `label` and in the browser desktop it says that something records now.
   Recording: { kind: [{ file: 'components/dvr/dvr-view.ts', place: '' }] },
 };

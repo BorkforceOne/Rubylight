@@ -533,14 +533,6 @@ Copyright (c) 2002-2020 Lee Salzman, MIT. A copy changed by Rubylight and Nightj
 client/protocol/vendor/rusty_enet; its Cargo.toml lists the changes and its LICENSE holds the full
 notice.
 
-Spleen font
-
-The couch menu embeds bitmaps converted from Spleen 2.2.0 (8x16 and 16x32) by
-Frederic Cambus, Copyright (c) 2018-2026 Frederic Cambus. BSD 2-Clause; the full
-notice, source URL and SHA-256 are in
-rust/core/input-policy/src/couch_menu/font/LICENSE-spleen.txt.
-https://github.com/fcambus/spleen
-
 SADIE II HRTF data
 
 Headphone surround uses head-related impulse responses from the SADIE II database,
@@ -745,9 +737,16 @@ These components ship with their license texts beside them:
   text in client/app/src/main/assets/pyrowave_notices.txt.
 - AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): text in
   client/app/src/main/assets/NOTICE-FSR1.txt.
-- Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors):
-  text in client/app/src/main/assets/Figtree-OFL.txt and, for the web console and the browser
-  players, in rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them.
+- Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors,
+  https://github.com/erikdkennedy/figtree), in Nightjar and in the Rubylight host:
+  - Nightjar's Android, desktop and website copies: text in
+    client/app/src/main/assets/Figtree-OFL.txt, client/protocol/desktop/assets/Figtree-OFL.txt
+    and client/site/assets/Figtree-OFL.txt;
+  - the web console and browser players, rust/web/src/assets/fonts/Figtree.woff2: text in
+    rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them;
+  - the couch menu, which embeds client/protocol/desktop/assets/Figtree-400.ttf, -600.ttf and
+    -700.ttf in the host through rust/core/input-policy/src/couch_menu/font.rs. Host packages
+    carry the same text as licenses/Figtree-OFL.txt.
 - dav1d (BSD-2-Clause), linked by the desktop FFmpeg builds: its COPYING is copied into
   desktop packages as licenses-dav1d/COPYING by
   client/protocol/desktop-media/ffmpeg-decode-only.sh, and as licenses/dav1d/COPYING by
@@ -821,3 +820,23 @@ HID-PCM wire-format facts originally documented by Geocld/PeaSyo (AGPL-3.0; wire
 no code copied). Nightjar Android's in-stream microphone input switcher and opt-in classic
 Bluetooth headset capture UX (MicRoute.java, MicrophoneCapture.java, MicInputSheet.java) draw
 inspiration from qiin2333/moonlight-vplus (#727, GPL-3.0).
+
+Rumble for GameSir controllers over their second USB interface (Nightjar Android)
+
+GameSirHidRumbleSink.java, GameSirRumbleChoice.java (client/app/src/main/java/com/limelight/binding/
+input/haptics/) and ControllerRumbleTrial.java (client/app/src/main/java/com/limelight/preferences/)
+were written for Nightjar on 2026-12-22. No code was copied. The bytes of the rumble command, its
+time unit and how a frame is written are facts documented by these projects:
+- tb322fc-linux (https://github.com/h0cheung/tb322fc-linux, commit 4f0310a,
+  packages/inputplumber-g9-2026/legion_g9.rs, GPL-3.0-only, and
+  packages/y700-g9/VALIDATION-20261029.md, GPL-3.0-or-later), Copyright (C) 2026 GEEKiDoS and
+  h0cheung: the six-byte command of the Legion G9 2026, its 250 ms and the renewal every 100 ms.
+- Consolize (https://github.com/andradereyes/Consolize, commit 70a7cf8, Gcm.kt, GPL-3.0) by Diego
+  Andrade Reyes: the nine-byte command Lenovo's app sends to the Legion G9 2025, strengths 0 to 255.
+- g8-lab (https://github.com/s1mptom/g8-lab, commit 5906146, app/src/lab/rumble/Gcm.java, MIT),
+  Copyright (c) 2026 s1mptom: the nine-byte command and its time unit on the G8+ MFi.
+- padsquire (https://github.com/Magniswerfer/padsquire, commit b705cf2, src/padsquire/gcm.py,
+  AGPL-3.0-or-later, and PROTOCOL.md, CC BY-SA 4.0) by Magniswerfer: the nine-byte command on the
+  Nova 2 Lite, strengths 0 to 100, and that command 04 vibrates at once.
+- G9 Control documentation by JRobertoMA (https://github.com/JRobertoMA/g9-control-center, commit
+  f280a2e, docs/, CC BY-SA 4.0): frames are written without a report ID or padding.

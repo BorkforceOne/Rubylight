@@ -2,6 +2,7 @@
   /** How the connection does and what this browser may do, for whoever looks for a cause. */
   import WorkButton from './WorkButton.svelte';
   import WorkPanel from './WorkPanel.svelte';
+  import { percent } from '../lib/i18n';
   import { statText, type StreamStats } from '../lib/webrtc/stats';
   import type { WorkDiagnosticItem } from '../lib/webrtc/work';
 
@@ -42,7 +43,7 @@
           ['Frame rate', `${statText(stats.fps, 0)} fps`, stats.framesDropped ? `${stats.framesDropped} dropped` : ''],
           ['Bitrate', `${statText(stats.mbps, 1)} Mbps`, ''],
           ['Round trip', `${statText(stats.rttMs, 0)} ms`, stats.jitterMs === null ? '' : `${statText(stats.jitterMs, 1)} ms jitter`],
-          ['Packet loss', stats.lossPercent === null ? '–' : `${statText(stats.lossPercent, 1)}%`, ''],
+          ['Packet loss', stats.lossPercent === null ? '–' : percent(statText(stats.lossPercent, 1)), ''],
           ['Decoding', stats.decodeMs === null ? '–' : `${statText(stats.decodeMs, 1)} ms`, ''],
           // Few browsers count these two, so they show only where one does.
           ...(stats.chroma ? [['Chroma', stats.chroma, '']] : []),

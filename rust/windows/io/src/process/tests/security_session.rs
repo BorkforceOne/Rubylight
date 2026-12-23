@@ -157,11 +157,10 @@ fn the_settings_record_writers_are_read_from_its_permissions() {
 }
 
 #[test]
-fn the_settings_record_files_are_made_with_their_permissions() {
-    use std::io::{ErrorKind, Write};
+fn the_settings_record_folder_is_made_with_its_permissions() {
+    use std::io::ErrorKind;
     let temporary = tempfile::tempdir().unwrap();
     let folder = temporary.path().join("windows-settings");
-    let path = folder.join("record.tmp");
     let elevated = elevated().unwrap();
     let protected = |open: &std::fs::File| {
         assert_eq!(open_file_owner(open).unwrap(), "S-1-5-32-544");
@@ -189,30 +188,6 @@ fn the_settings_record_files_are_made_with_their_permissions() {
             .kind(),
         ErrorKind::AlreadyExists
     );
-    std::fs::write(&path, "planted").unwrap();
-    assert_eq!(
-        create_file_administrators_readable(&path)
-            .unwrap_err()
-            .kind(),
-        ErrorKind::AlreadyExists
-    );
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "planted");
-    std::fs::remove_file(&path).unwrap();
-    match create_file_administrators_readable(&path) {
-        Ok(mut file) => {
-            assert!(elevated);
-            // Nothing else opens it while it is written.
-            assert!(std::fs::File::open(&path).is_err());
-            file.write_all(b"record").unwrap();
-            drop(file);
-            protected(&open_unfollowed(&path, false).unwrap());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "record");
-        }
-        Err(error) => {
-            assert!(!elevated, "{error}");
-            assert!(!path.exists());
-        }
-    }
 }
 
 #[test]

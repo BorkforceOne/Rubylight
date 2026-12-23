@@ -8,6 +8,7 @@ use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
 use crate::audio_route::workstation::{ChildPlaybackPin, PinRefusal, PlaybackCandidate};
 use crate::workstation::{
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
+    controllers::WorkerDevices,
     desktop::{SignIn, child_desktop},
     identity::{ApprovedExecutable, WorkerIdentity, WorkerPeer},
     readback_due,
@@ -50,6 +51,18 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
         video: butterpollo_media_policy::workstation::app_video::AppVideo,
     ) -> Result<()>;
     fn withdraw(&mut self, id: u64);
+    /// Serve the background game `game` and nothing else, before anything is
+    /// approved. `devices` is the worker's one look at its controllers, and `private` says
+    /// whether its sound still stays in here.
+    fn enter_game(
+        &mut self,
+        _worker: &WorkerIdentity,
+        _game: u32,
+        _devices: Rc<WorkerDevices>,
+        _private: Box<dyn Fn() -> bool>,
+    ) -> Result<()> {
+        anyhow::bail!("not a game's worker")
+    }
     fn select(
         &mut self,
         worker: &WorkerIdentity,
@@ -164,10 +177,26 @@ impl PrivateWorker {
 type PrivateFeed<S> = Worker<WatchedPort<WorkstationMedia>, S>;
 
 struct WindowsVideo<F: WindowFactory> {
+    /// The one game of a background game's worker, and whether it is set up.
+    game: Option<(u32, bool)>,
+    /// What this worker knows about the controllers it can see. Whoever asks first looks, and
+    /// everybody after that shares the look: a second one could disagree with it.
+    devices: Option<Rc<WorkerDevices>>,
     host: u32,
     factory: F,
     pending: LaunchQueue<F::Prepared>,
     feeds: VecDeque<PrivateFeed<F::Source>>,
+}
+
+impl<F: WindowFactory> WindowsVideo<F> {
+    fn devices(&mut self) -> Result<Rc<WorkerDevices>> {
+        if let Some(devices) = &self.devices {
+            return Ok(devices.clone());
+        }
+        let devices = WorkerDevices::acquire(self.game.is_some())
+            .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
+        Ok(self.devices.insert(Rc::new(devices)).clone())
+    }
 }
 
 impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
@@ -180,6 +209,22 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
         // approval key before handing it to this sole consumer.
         let image = private(unsafe { ApprovedExecutable::accept_from_host(handle, fingerprint) })?;
         private(worker.recheck())?;
+        if let Some((game, entered)) = &mut self.game {
+            // One game, once. Its sound needs the isolated output.
+            if *entered || id != u64::from(*game) || !worker.playback {
+                return Err(ProviderError::Unavailable);
+            }
+            *entered = true;
+            let game = *game;
+            let devices = private(self.devices())?;
+            let live = Rc::downgrade(worker);
+            private(self.factory.enter_game(
+                &worker.identity,
+                game,
+                devices,
+                Box::new(move || live.upgrade().is_some_and(|worker| worker.unchanged())),
+            ))?;
+        }
         private(self.factory.approve(id, image, video))
     }
 
@@ -241,6 +286,7 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         pipes,
         display,
         microphone,
+        game,
     } = loop {
         // Setup fields are bounded and still authenticated by the private
         // control pipe before any role-specific request is served.
@@ -278,7 +324,15 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         .transpose()?;
     let playback_gate: PlaybackGate<Vec<PlaybackSource>> = PlaybackGate::new(Instant::now());
     let mut services = pipes
-        .map(|ids| services::Server::new(ids, args.host, playback, playback_gate.clone()))
+        .map(|ids| {
+            services::Server::new(
+                ids,
+                args.host,
+                playback,
+                game.is_some(),
+                playback_gate.clone(),
+            )
+        })
         .transpose()?;
     // Keep a failed pin as a refusal for Open. Exiting before reading the
     // request would turn this into an unexplained broken pipe at the host.
@@ -302,6 +356,8 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         },
     );
     let mut video = WindowsVideo {
+        game: game.map(|game| (game, false)),
+        devices: None,
         host: args.host,
         factory,
         pending: LaunchQueue::default(),

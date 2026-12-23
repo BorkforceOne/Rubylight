@@ -3,8 +3,8 @@
 
 use super::binding::Paired;
 use super::{
-    AttachRequest, Calls, CoordinatorPhase, DeviceSession, ProviderError, SCOPE, STAMP, TestHost,
-    Worker, accept, client, connected, host,
+    Calls, CoordinatorPhase, ProviderError, SCOPE, STAMP, TestHost, Worker, accept, admit_guest,
+    client, connected, host, over_lan,
 };
 use Direction::{Microphone, Playback};
 use host::PeripheralClass::{Microphone as MicGrant, Playback as PlaybackGrant};
@@ -396,12 +396,7 @@ fn queued_audio_expires_and_handoff_cannot_redirect_queued_samples() {
         .host
         .handoff_control(
             &p.owner,
-            AttachRequest {
-                device: DeviceSession::new("next", true, true),
-                role: host::Role::Control,
-                path: host::AccessPath::Lan,
-                presentation,
-            },
+            over_lan("next", host::Role::Control, presentation),
         )
         .unwrap();
     p.client
@@ -425,24 +420,7 @@ fn viewers_cannot_open_routes_and_unsupported_endpoints_never_use_a_default() {
     let mut p = Pair::new();
     p.grant(&[PlaybackGrant, MicGrant]);
     let presentation = p.owner.presentation;
-    p.host
-        .grant(
-            "guest",
-            host::Permissions {
-                viewer: Some(presentation),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let viewer = p
-        .host
-        .admit(AttachRequest {
-            device: DeviceSession::new("guest", true, true),
-            role: host::Role::Viewer,
-            path: host::AccessPath::Lan,
-            presentation,
-        })
-        .unwrap();
+    let viewer = admit_guest(&mut p.host, presentation);
     p.calls.audio.unavailable.store(true, SeqCst);
     for direction in [Playback, Microphone] {
         let pending = Pending::new(&mut p.client, p.stamp, direction).unwrap();
@@ -496,12 +474,11 @@ fn disconnect_and_network_change_require_fresh_consent_without_restarting_child(
         let req = p.client.begin_attach(SCOPE).unwrap().request;
         let new = p
             .host
-            .resume(AttachRequest {
-                device: DeviceSession::new("device", true, true),
-                role: host::Role::Control,
-                path: host::AccessPath::Lan,
-                presentation: p.owner.presentation,
-            })
+            .resume(over_lan(
+                "device",
+                host::Role::Control,
+                p.owner.presentation,
+            ))
             .unwrap();
         p.owner = new.attachment;
         p.stamp = accept(p.host.workstation().unwrap(), &mut p.client, req, &p.owner);
@@ -711,12 +688,11 @@ fn tls_loss_discards_buffered_audio_without_detaching_a_replacement() {
     let req = p.client.begin_attach(SCOPE).unwrap().request;
     p.owner = p
         .host
-        .resume(AttachRequest {
-            device: DeviceSession::new("device", true, true),
-            role: host::Role::Control,
-            path: host::AccessPath::Lan,
-            presentation: p.owner.presentation,
-        })
+        .resume(over_lan(
+            "device",
+            host::Role::Control,
+            p.owner.presentation,
+        ))
         .unwrap()
         .attachment;
     p.stamp = accept(p.host.workstation().unwrap(), &mut p.client, req, &p.owner);

@@ -20,6 +20,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) pads_wait: PadsWait,
     /// A co-op player's slot, which takes its input instead of an injector.
     pub(super) coop: Option<crate::nucleus::Player>,
+    /// The pad of a background game in its own Windows session.
+    pub(super) isolated: Option<super::isolated::Seat>,
     /// Whether finding the co-op player was tried.
     pub(super) coop_tried: bool,
     pub(super) seq_state: Arc<Mutex<super::super::ControlSeqState>>,
@@ -123,6 +125,7 @@ impl ControlPeer {
             injector_tried: false,
             pads_wait: PadsWait::default(),
             coop: None,
+            isolated: None,
             coop_tried: false,
             seq_state: control_seqs.for_launch(&launch.id, launch.key),
             ciphers: Default::default(),
@@ -192,9 +195,12 @@ impl ControlPeer {
     /// Queues the controller releases that waited for their press to last.
     pub(super) fn pass_due_taps(&mut self, now: Instant) {
         if let Some(taps) = &mut self.pad_taps {
-            // Only presses let through earlier have releases here: the queue has room for them.
-            taps.due(now, |event| {
-                queue_input(&mut self.inputs, event);
+            taps.due(now, |event| match &self.isolated {
+                Some(seat) => seat.pass(&self.id, &event),
+                // Only presses let through earlier have releases here: the queue has room for them.
+                None => {
+                    queue_input(&mut self.inputs, event);
+                }
             });
         }
     }

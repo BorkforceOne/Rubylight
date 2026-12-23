@@ -212,6 +212,9 @@ impl Services for EpochServices {
         self.bump();
         self.inner.effects(generation, effects)
     }
+    fn hung(&self) -> bool {
+        self.inner.hung()
+    }
     fn shutdown(&self, generation: u64) -> super::worker::Result<()> {
         self.bump();
         self.inner.shutdown(generation)
@@ -751,6 +754,10 @@ impl WorkstationRuntime {
                 !*gate && self.engine.game_available(),
                 "End Work before changing the provider"
             );
+            ensure!(
+                !self.resources.services.games().is_some_and(|g| g.busy()),
+                "End the background game before changing the provider"
+            );
             self.resources
                 .recover()
                 .map_err(|_| anyhow::anyhow!("Work recovery is pending"))?;
@@ -1101,6 +1108,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             .try_lock()
             .is_ok_and(|journal| journal.checkpoint() == 0);
         journal_clean
+            && !self.resources.services.games().is_some_and(|g| g.busy())
             && self.live.try_lock().is_ok_and(|live| {
                 matches!(
                     live.phase(),

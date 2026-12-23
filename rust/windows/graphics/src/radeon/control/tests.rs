@@ -443,18 +443,7 @@ fn restore_drops_an_entry_whose_write_never_happened() {
     let fake = panel();
     let (mut c, _dir) = controller(&fake);
     // A crash between the journal and the write leaves the original in place.
-    let mut journal = Journal::default();
-    journal.record(Entry {
-        user: me(),
-        gpu: 1,
-        id: "pacing.limit".into(),
-        session: "s1".into(),
-        original: Value::Int(140),
-        written: Value::Int(150),
-        side_effect: false,
-        raw: None,
-    });
-    journal.save(&c.journal).unwrap();
+    leave_journal(&c, "pacing.limit", 140, 150);
     let report = c.recover_on_startup().unwrap();
     assert_eq!(report.outcomes[0].result, RestoreResult::AlreadyOriginal);
     // Startup writes the original once more, which changes nothing here.
@@ -660,6 +649,21 @@ fn restore_batches_driver_reads_once_per_gpu_for_multiple_unchanged_entries() {
     );
 }
 
+/// Leaves the journal of a session "s1" that changed `id` on GPU 1 and never put it back.
+fn leave_journal(c: &Controller<Fake>, id: &str, original: i64, written: i64) {
+    let mut journal = Journal::default();
+    journal.record(Entry {
+        user: me(),
+        gpu: 1,
+        id: id.into(),
+        session: "s1".into(),
+        original: Value::Int(original),
+        written: Value::Int(written),
+        side_effect: false,
+        raw: None,
+    });
+    journal.save(&c.journal).unwrap();
+}
 fn entry_of<'a>(journal: &'a Journal, id: &str) -> &'a Entry {
     journal.entries.iter().find(|e| e.id == id).unwrap()
 }

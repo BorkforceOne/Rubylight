@@ -2,7 +2,7 @@
 //! never a device mix. A child render endpoint by itself says nothing about
 //! sound escaping to the console, so require a separate live route check.
 
-use super::{BoundWindow, WindowOffers, WorkerIdentity};
+use super::{BoundWindow, WorkerIdentity};
 use anyhow::{Result, ensure};
 use butterpollo_session::{
     audio_scope::Identity,
@@ -11,7 +11,7 @@ use butterpollo_session::{
 use butterpollo_win_io::{
     audio::{Loopback, Opus, ProcessActivation},
     audio_route::workstation::ChildPlaybackPin,
-    workstation::controllers::ControllerWatch,
+    workstation::controllers::WorkerDevices,
 };
 use std::{
     cell::Cell,
@@ -23,39 +23,46 @@ use zeroize::Zeroizing;
 
 pub(super) struct Route {
     game: u32,
-    controllers: ControllerWatch,
-    endpoint: ChildPlaybackPin,
+    /// The worker's own look at its controllers, which knows the game's private pad.
+    controllers: Rc<WorkerDevices>,
+    endpoint: Box<dyn Fn() -> Result<()>>,
     private: Box<dyn Fn() -> bool>,
     lost: Cell<bool>,
 }
 
-impl WindowOffers {
-    /// Local provider entry point. The provider must pin a private sink and
-    /// check it continuously, including while detached. The installed Work
-    /// helper uses Default and has no access to this route through IPC.
-    pub fn for_background_game(
+impl Route {
+    /// The provider must pin a private sink and check it continuously,
+    /// including while detached. A Work worker never gets here: its host
+    /// names no game in the setup it sends.
+    pub(super) fn new(
         worker: &WorkerIdentity,
         game: u32,
-        private: impl Fn() -> bool + 'static,
+        controllers: Rc<WorkerDevices>,
+        private: Box<dyn Fn() -> bool>,
     ) -> Result<Self> {
         ensure!(game != 0 && private(), "private game output unavailable");
-        let route = Route {
+        let pin = ChildPlaybackPin::acquire(worker)?;
+        Self::over(game, controllers, Box::new(move || pin.recheck()), private)
+    }
+
+    /// `endpoint` says whether the session's speakers are still the virtual ones.
+    pub(super) fn over(
+        game: u32,
+        controllers: Rc<WorkerDevices>,
+        endpoint: Box<dyn Fn() -> Result<()>>,
+        private: Box<dyn Fn() -> bool>,
+    ) -> Result<Self> {
+        let route = Self {
             game,
-            controllers: ControllerWatch::acquire()
-                .map_err(|_| anyhow::anyhow!("controller access could not be verified"))?,
-            endpoint: ChildPlaybackPin::acquire(worker)?,
-            private: Box::new(private),
+            controllers,
+            endpoint,
+            private,
             lost: Cell::new(false),
         };
         route.check(game.into())?;
-        Ok(Self {
-            game: Some(Rc::new(route)),
-            ..Self::default()
-        })
+        Ok(route)
     }
-}
 
-impl Route {
     /// Only at launch and capture boundaries. The provider must separately
     /// maintain private routing throughout play and while detached.
     pub(super) fn check_devices(&self, id: u64) -> Result<()> {
@@ -71,7 +78,7 @@ impl Route {
         ensure!(id == u64::from(self.game), "different game");
         ensure!(!self.lost.replace(true), "game route retired");
         ensure!(self.controllers.unchanged(), "input devices changed");
-        self.endpoint.recheck()?;
+        (self.endpoint)()?;
         ensure!((self.private)(), "private game output lost");
         ensure!(self.controllers.unchanged(), "input devices changed");
         self.lost.set(false);

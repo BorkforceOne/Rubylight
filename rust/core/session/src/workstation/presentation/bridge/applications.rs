@@ -51,6 +51,13 @@ impl<T, Window> Applications<T, Window> {
         self.running.get(&application_id).map(|app| &app.target)
     }
 
+    /// Changes what later selections use. A claimed window keeps its own.
+    pub fn target_mut(&mut self, application_id: u64) -> Option<&mut T> {
+        self.running
+            .get_mut(&application_id)
+            .map(|app| &mut app.target)
+    }
+
     /// A reused PID is safe to register only after the pinned handle has
     /// signalled exit. Uncertain queries must retain the original binding.
     pub fn prune_exited(&mut self, mut exited: impl FnMut(&T) -> bool) {

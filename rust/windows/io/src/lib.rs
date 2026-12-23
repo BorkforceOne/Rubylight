@@ -37,6 +37,8 @@ pub mod service;
 pub mod session_end;
 pub mod shared_folder;
 pub mod steam;
+#[cfg(test)]
+mod test_support;
 mod text;
 pub mod text_focus;
 pub mod tray;

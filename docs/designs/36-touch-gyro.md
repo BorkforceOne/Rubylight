@@ -1,6 +1,6 @@
 # Android touch gyro aim (Nightjar #433)
 
-A player can turn the phone for fine camera corrections while continuing to drag, move and fire. The modern Android Look Mouse or Look Stick inspector owns this choice. One Look zone per layout can opt in, always during play or while any selected custom button is physically down. Choosing another zone transfers ownership. A latched action or delayed release cannot keep aim active. Sensitivity starts at 100%, acceleration starts off and vertical direction follows the zone. Sampling costs power and main-thread deliveries only while aiming.
+A player can turn the phone for fine camera corrections while continuing to drag, move and fire. The modern Android Look Mouse or Look Stick inspector owns this choice. One Look zone per layout can opt in, always during play or while any selected custom button is physically down. Choosing another zone transfers ownership. A latched action or delayed release cannot keep aim active. Sensitivity starts at 100%, acceleration starts at Linear and vertical direction follows the zone. Sampling costs power and main-thread deliveries only while aiming.
 
 ## Layout and compatibility
 

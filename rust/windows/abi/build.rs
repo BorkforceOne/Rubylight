@@ -10,16 +10,28 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    #[cfg(windows)]
     generate_abi(&out);
 }
 
-#[cfg(windows)]
+/// Bindings for the Windows target. On Linux and Mac only `tools/dev.py wincheck` gets here
+/// (`shaders::compile` stops every other build): `include/check` stands in for the Windows SDK there.
+fn bindings() -> bindgen::Builder {
+    let builder = bindgen::Builder::default();
+    if cfg!(windows) {
+        return builder;
+    }
+    println!("cargo:rerun-if-changed=include/check");
+    let include = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("include/check");
+    builder
+        .clang_arg("-ffreestanding")
+        .clang_arg(format!("-I{}", include.display()))
+}
+
 fn generate_abi(out: &std::path::Path) {
     // AMD's AMF headers, vendored in include/AMF.
     println!("cargo:rerun-if-changed=include/AMF");
     let amf_include = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("include");
-    let amf = bindgen::Builder::default()
+    let amf = bindings()
         .header_contents(
             "amf.h",
             "#include <AMF/core/Factory.h>\n#include <AMF/components/VideoEncoderVCE.h>\n#include <AMF/components/VideoEncoderHEVC.h>\n#include <AMF/components/VideoEncoderAV1.h>\n#include <AMF/components/VideoConverter.h>\n#include <AMF/components/DisplayCapture.h>\n",
@@ -50,7 +62,7 @@ fn generate_abi(out: &std::path::Path) {
             "CU.*|CUDA.*",
         ),
     ] {
-        let bindings = bindgen::Builder::default()
+        let bindings = bindings()
             .header(format!("include/{header}"))
             .allowlist_type(types)
             .allowlist_var(vars)
@@ -94,7 +106,7 @@ fn generate_abi(out: &std::path::Path) {
         .join("mfxvideo.h")
         .to_string_lossy()
         .into_owned();
-    let qsv = bindgen::Builder::default()
+    let qsv = bindings()
         .header(qsv_header)
         .clang_arg(format!("-I{}", qsv_include.display()))
         .allowlist_type("mfx.*|MFX_.*")
@@ -114,7 +126,7 @@ fn generate_abi(out: &std::path::Path) {
     );
     let vulkan = env::var("BUTTERPOLLO_VULKAN_INCLUDE")
         .expect("set BUTTERPOLLO_VULKAN_INCLUDE to Vulkan's include directory");
-    let bindings = bindgen::Builder::default()
+    let bindings = bindings()
         .header_contents(
             "pyro.h",
             "#include <vulkan/vulkan.h>\n#include <pyrowave/pyrowave.h>\n",

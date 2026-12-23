@@ -745,7 +745,8 @@ mod interactive;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::bail;
+    use anyhow::{bail, ensure};
+    use std::cell::Cell;
     use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, E_INVALIDARG};
 
     fn disabled_snapshot() -> ClipboardPrivacySnapshot {
@@ -792,72 +793,101 @@ mod tests {
         );
     }
 
+    fn this_and_another_thread() -> (ThreadId, ThreadId) {
+        let other = std::thread::spawn(|| std::thread::current().id());
+        (std::thread::current().id(), other.join().unwrap())
+    }
+
+    fn valid(_: usize, _: &AtomicU64) -> Result<()> {
+        Ok(())
+    }
+
+    fn disabled(_: usize, _: &AtomicU64) -> Result<ClipboardPrivacySnapshot> {
+        Ok(disabled_snapshot())
+    }
+
+    /// Acquires a watch, or rechecks a new one on the thread `recheck`: the refusal, if any, and
+    /// how often it checked the worker and read the settings. `worker` and `read` get the number
+    /// of their call, from 1, and the notifications, `notified` of which came before. A refused
+    /// recheck must stay refused when nothing is wrong any more.
+    fn watch(
+        recheck: Option<ThreadId>,
+        notified: u64,
+        worker: impl Fn(usize, &AtomicU64) -> Result<()>,
+        read: impl Fn(usize, &AtomicU64) -> Result<ClipboardPrivacySnapshot>,
+    ) -> (Option<ClipboardRefusal>, usize, usize) {
+        let events = AtomicU64::new(notified);
+        let (mut checks, mut reads) = (0, 0);
+        let worker = || {
+            checks += 1;
+            worker(checks, &events)
+        };
+        let read = || {
+            reads += 1;
+            read(reads, &events)
+        };
+        let refusal = |result: Result<()>| result.err().map(|e| ClipboardRefusal::classify(&e));
+        let refused = match recheck {
+            None => refusal(run_acquire(&events, worker, read).map(drop)),
+            Some(thread) => {
+                let owner = std::thread::current().id();
+                let mut core = ClipboardWatchCore::new(disabled_snapshot(), 0).unwrap();
+                let refused = refusal(run_recheck(owner, thread, &mut core, &events, worker, read));
+                assert_eq!(core.is_invalid(), refused.is_some());
+                let invalid = refused.is_some().then_some(ClipboardRefusal::Invalid);
+                let clean = AtomicU64::new(0);
+                let again = run_recheck(
+                    owner,
+                    owner,
+                    &mut core,
+                    &clean,
+                    || Ok(()),
+                    || Ok(disabled_snapshot()),
+                );
+                assert_eq!(refusal(again), invalid);
+                assert_eq!(refusal(core.verify(disabled_snapshot(), 0)), invalid);
+                refused
+            }
+        };
+        (refused, checks, reads)
+    }
+
+    /// Acquiring a watch, and rechecking one on its own thread.
+    fn acquire_and_recheck() -> [Option<ThreadId>; 2] {
+        [None, Some(std::thread::current().id())]
+    }
+
     #[test]
     fn accepts_repeated_disabled_checks_and_brackets_worker_rechecks() {
-        let base = disabled_snapshot();
-        let mut core = ClipboardWatchCore::new(base, 0).unwrap();
-        assert!(core.verify(base, 0).is_ok());
-        assert!(core.verify(base, 0).is_ok());
-        assert!(!core.is_invalid());
-
         let events = AtomicU64::new(0);
-        let mut worker_checks = 0;
-        let mut history_reads = 0;
-        let mut roaming_reads = 0;
-        let mut watch = run_acquire(
-            &events,
-            || {
-                worker_checks += 1;
-                Ok(())
-            },
-            || {
-                read_snapshot_with(
-                    || {
-                        history_reads += 1;
-                        SettingState::Disabled
-                    },
-                    || {
-                        roaming_reads += 1;
-                        SettingState::Disabled
-                    },
-                )
-            },
-        )
-        .unwrap();
-        assert_eq!(worker_checks, 2);
-        assert_eq!(history_reads, 4);
-        assert_eq!(roaming_reads, 4);
-
+        let calls = [const { Cell::new(0) }; 3];
+        let count = |index: usize| calls[index].set(calls[index].get() + 1);
+        let worker = || {
+            count(0);
+            Ok(())
+        };
+        let read = || {
+            read_snapshot_with(
+                || {
+                    count(1);
+                    SettingState::Disabled
+                },
+                || {
+                    count(2);
+                    SettingState::Disabled
+                },
+            )
+        };
+        let mut core = run_acquire(&events, worker, read).unwrap();
         let owner = std::thread::current().id();
-        for round in 1..=3 {
-            assert!(
-                run_recheck(
-                    owner,
-                    owner,
-                    &mut watch,
-                    &events,
-                    || {
-                        worker_checks += 1;
-                        Ok(())
-                    },
-                    || {
-                        read_snapshot_with(
-                            || {
-                                history_reads += 1;
-                                SettingState::Disabled
-                            },
-                            || {
-                                roaming_reads += 1;
-                                SettingState::Disabled
-                            },
-                        )
-                    },
-                )
-                .is_ok()
+        for round in 1..=4 {
+            assert_eq!(
+                calls.each_ref().map(Cell::get),
+                [2, 4, 4].map(|n| n * round)
             );
-            assert_eq!(worker_checks, 2 + round * 2);
-            assert_eq!(history_reads, 4 + round * 4);
-            assert_eq!(roaming_reads, 4 + round * 4);
+            assert!(core.verify(disabled_snapshot(), 0).is_ok());
+            assert!(!core.is_invalid());
+            run_recheck(owner, owner, &mut core, &events, worker, read).unwrap();
         }
     }
 
@@ -874,507 +904,139 @@ mod tests {
     }
 
     #[test]
-    fn rejects_enabled_or_unknown_history_or_roaming_and_stays_sticky() {
-        let owner = std::thread::current().id();
-        let events = AtomicU64::new(0);
-        let invalid_cases = [
-            ClipboardPrivacySnapshot {
-                history: SettingState::Enabled,
-                roaming: SettingState::Disabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Disabled,
-                roaming: SettingState::Enabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Enabled,
-                roaming: SettingState::Enabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Unknown,
-                roaming: SettingState::Disabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Disabled,
-                roaming: SettingState::Unknown,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Unknown,
-                roaming: SettingState::Unknown,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Enabled,
-                roaming: SettingState::Unknown,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Unknown,
-                roaming: SettingState::Enabled,
-            },
-        ];
-
-        for bad in invalid_cases {
-            assert!(validate_snapshot(bad).is_err());
-            assert!(ClipboardWatchCore::new(bad, 0).is_err());
-            assert!(run_acquire(&events, || Ok(()), || Ok(bad)).is_err());
-
-            // Even with zero notifications (lost notification), observing an
-            // enabled or unknown state during recheck permanently invalidates.
-            let mut watch = ClipboardWatchCore::new(disabled_snapshot(), 0).unwrap();
-            assert!(run_recheck(owner, owner, &mut watch, &events, || Ok(()), || Ok(bad)).is_err());
-            assert!(watch.is_invalid());
-            assert!(
-                run_recheck(
-                    owner,
-                    owner,
-                    &mut watch,
-                    &events,
-                    || Ok(()),
-                    || Ok(disabled_snapshot()),
-                )
-                .is_err(),
-                "returning to disabled must not revive an invalidated watch"
-            );
-        }
-    }
-
-    #[test]
-    fn lost_notifications_and_bracketing_drift_invalidate_and_stay_sticky() {
-        let owner = std::thread::current().id();
-        let events = AtomicU64::new(0);
-
-        // Lost notification: first read disabled, second read drifted or unknown.
-        for second_state in [
-            ClipboardPrivacySnapshot {
-                history: SettingState::Enabled,
-                roaming: SettingState::Disabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Disabled,
-                roaming: SettingState::Enabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Unknown,
-                roaming: SettingState::Disabled,
-            },
-            ClipboardPrivacySnapshot {
-                history: SettingState::Disabled,
-                roaming: SettingState::Unknown,
-            },
+    fn settings_that_are_not_disabled_are_refused_for_their_reason() {
+        use ClipboardRefusal::{
+            HistoryEnabled, RoamingEnabled, SettingsQueryUnavailable as Unavailable,
+        };
+        use SettingState::*;
+        for (history, roaming, refusal) in [
+            (Enabled, Disabled, HistoryEnabled),
+            (Enabled, Enabled, HistoryEnabled),
+            (Enabled, Unknown, HistoryEnabled),
+            (Disabled, Enabled, RoamingEnabled),
+            (Disabled, Unknown, Unavailable),
+            (Unknown, Disabled, Unavailable),
+            (Unknown, Enabled, Unavailable),
+            (Unknown, Unknown, Unavailable),
         ] {
-            let mut reads = 0;
-            let acquire_drift = run_acquire(
-                &events,
-                || Ok(()),
-                || {
-                    reads += 1;
-                    Ok(if reads == 1 {
-                        disabled_snapshot()
-                    } else {
-                        second_state
-                    })
-                },
-            );
-            assert!(acquire_drift.is_err());
-            assert_eq!(reads, 2);
-
-            let mut watch = ClipboardWatchCore::new(disabled_snapshot(), 0).unwrap();
-            let mut recheck_reads = 0;
-            assert!(
-                run_recheck(
-                    owner,
-                    owner,
-                    &mut watch,
-                    &events,
-                    || Ok(()),
-                    || {
-                        recheck_reads += 1;
-                        Ok(if recheck_reads == 1 {
-                            disabled_snapshot()
+            let bad = ClipboardPrivacySnapshot { history, roaming };
+            assert_eq!(classified(validate_snapshot(bad)), refusal);
+            assert_eq!(classified(ClipboardWatchCore::new(bad, 0)), refusal);
+            for recheck in acquire_and_recheck() {
+                // No notification came with it. It shows from the first or the second read.
+                for from in [1, 2] {
+                    let read = |call: usize, events: &AtomicU64| {
+                        if call < from {
+                            disabled(call, events)
                         } else {
-                            second_state
-                        })
-                    },
-                )
-                .is_err()
-            );
-            assert!(watch.is_invalid());
-            assert!(
-                run_recheck(
-                    owner,
-                    owner,
-                    &mut watch,
-                    &events,
-                    || Ok(()),
-                    || Ok(disabled_snapshot()),
-                )
-                .is_err()
-            );
+                            Ok(bad)
+                        }
+                    };
+                    assert_eq!(watch(recheck, 0, valid, read), (Some(refusal), 1, from));
+                }
+            }
         }
-
-        // Lost notification with intra-snapshot drift between before/after reads.
-        let mut history_calls = 0;
-        let history_flip = read_snapshot_with(
-            || {
-                history_calls += 1;
-                if history_calls == 1 {
-                    SettingState::Disabled
-                } else {
-                    SettingState::Enabled
-                }
-            },
-            || SettingState::Disabled,
-        );
-        assert!(history_flip.is_err());
-
-        let mut roaming_calls = 0;
-        let roaming_flip = read_snapshot_with(
-            || SettingState::Disabled,
-            || {
-                roaming_calls += 1;
-                if roaming_calls == 1 {
-                    SettingState::Disabled
-                } else {
-                    SettingState::Unknown
-                }
-            },
-        );
-        assert!(roaming_flip.is_err());
-
-        // Intra-snapshot drift during recheck is sticky.
-        let mut watch = ClipboardWatchCore::new(disabled_snapshot(), 0).unwrap();
-        let mut calls = 0;
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || {
-                    read_snapshot_with(
-                        || {
-                            calls += 1;
-                            if calls == 2 {
-                                SettingState::Enabled
-                            } else {
-                                SettingState::Disabled
-                            }
-                        },
-                        || SettingState::Disabled,
-                    )
-                },
-            )
-            .is_err()
-        );
-        assert!(watch.is_invalid());
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || Ok(disabled_snapshot()),
-            )
-            .is_err()
-        );
     }
 
     #[test]
-    fn transient_notifications_before_during_and_between_checks_stay_sticky() {
-        let base = disabled_snapshot();
-        let owner = std::thread::current().id();
-
-        // Notification already arrived during registration before initial reads.
-        let pre_event = AtomicU64::new(1);
-        let mut worker_calls = 0;
-        let mut reads = 0;
-        assert!(
-            run_acquire(
-                &pre_event,
-                || {
-                    worker_calls += 1;
-                    Ok(())
-                },
-                || {
-                    reads += 1;
-                    Ok(base)
-                },
-            )
-            .is_err()
-        );
-        assert_eq!(worker_calls, 0);
-        assert_eq!(reads, 0);
-
-        // Notification arriving during the first read aborts before the second.
-        let events = AtomicU64::new(0);
-        let mut reads = 0;
-        let between_reads = stable_snapshot(&events, 0, || {
-            reads += 1;
-            if reads == 1 {
-                events.fetch_add(1, Ordering::SeqCst);
+    fn a_setting_that_changes_while_it_is_read_is_drift() {
+        use SettingState::*;
+        for recheck in acquire_and_recheck() {
+            for (history, roaming) in [
+                ([Disabled, Enabled], [Disabled; 2]),
+                ([Disabled; 2], [Disabled, Unknown]),
+            ] {
+                let read = |_: usize, _: &AtomicU64| {
+                    let (mut history, mut roaming) = (history.into_iter(), roaming.into_iter());
+                    read_snapshot_with(|| history.next().unwrap(), || roaming.next().unwrap())
+                };
+                let drift = Some(ClipboardRefusal::Drift);
+                assert_eq!(watch(recheck, 0, valid, read), (drift, 1, 1));
             }
-            Ok(base)
-        });
-        assert!(between_reads.is_err());
-        assert_eq!(reads, 1);
-
-        // Notification arriving during the second read fails acquire.
-        let events = AtomicU64::new(0);
-        let mut reads = 0;
-        let during_second = stable_snapshot(&events, 0, || {
-            reads += 1;
-            if reads == 2 {
-                events.fetch_add(1, Ordering::SeqCst);
-            }
-            Ok(base)
-        });
-        assert!(during_second.is_err());
-        assert_eq!(reads, 2);
-
-        // Notification arriving during post-read worker recheck fails acquire.
-        let events = AtomicU64::new(0);
-        let mut calls = 0;
-        let late_acquire_event = run_acquire(
-            &events,
-            || {
-                calls += 1;
-                if calls == 2 {
-                    events.fetch_add(1, Ordering::SeqCst);
-                }
-                Ok(())
-            },
-            || Ok(base),
-        );
-        assert!(late_acquire_event.is_err());
-
-        // Transient enable+disable between acquire and recheck: both settings
-        // read Disabled again, but two notifications fired -> sticky failure.
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        let events = AtomicU64::new(2);
-        let mut reads = 0;
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || {
-                    reads += 1;
-                    Ok(base)
-                },
-            )
-            .is_err()
-        );
-        assert_eq!(reads, 0);
-        assert!(watch.is_invalid());
-        assert!(watch.verify(base, 0).is_err());
-
-        // Notification arriving during post-read worker check of recheck is sticky.
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        let events = AtomicU64::new(0);
-        let mut calls = 0;
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || {
-                    calls += 1;
-                    if calls == 2 {
-                        events.fetch_add(1, Ordering::SeqCst);
-                    }
-                    Ok(())
-                },
-                || Ok(base),
-            )
-            .is_err()
-        );
-        assert!(watch.is_invalid());
-        let clean_events = AtomicU64::new(0);
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &clean_events,
-                || Ok(()),
-                || Ok(base),
-            )
-            .is_err()
-        );
+        }
     }
 
     #[test]
-    fn worker_invalidation_read_error_and_wrong_thread_permanently_invalidate() {
-        let base = disabled_snapshot();
-        let owner = std::thread::current().id();
-        let other = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
-        let events = AtomicU64::new(0);
-
-        // Pre-read worker failure in acquire never reads clipboard settings.
-        let mut reads = 0;
-        assert!(
-            run_acquire(
-                &events,
-                || bail!("worker lost"),
-                || {
-                    reads += 1;
-                    Ok(base)
-                },
-            )
-            .is_err()
-        );
-        assert_eq!(reads, 0);
-
-        // Post-read worker failure in acquire fails.
-        let mut calls = 0;
-        assert!(
-            run_acquire(
-                &events,
-                || {
-                    calls += 1;
-                    if calls == 2 {
-                        bail!("worker desktop lost");
-                    }
+    fn a_notification_at_any_point_is_refused() {
+        let refusal = Some(ClipboardRefusal::Notification);
+        for recheck in acquire_and_recheck() {
+            // One before it starts, or two that end where they began: nothing is asked.
+            for notified in [1, 2] {
+                assert_eq!(watch(recheck, notified, valid, disabled), (refusal, 0, 0));
+            }
+            for at in [1, 2] {
+                let read = |call: usize, events: &AtomicU64| {
+                    events.fetch_add(u64::from(call == at), Ordering::SeqCst);
+                    disabled(call, events)
+                };
+                assert_eq!(watch(recheck, 0, valid, read), (refusal, 1, at));
+            }
+            for (at, reads) in [(1, 0), (2, 2)] {
+                let worker = |call: usize, events: &AtomicU64| {
+                    events.fetch_add(u64::from(call == at), Ordering::SeqCst);
                     Ok(())
-                },
-                || Ok(base),
-            )
-            .is_err()
-        );
+                };
+                assert_eq!(watch(recheck, 0, worker, disabled), (refusal, at, reads));
+            }
+        }
+    }
 
-        // Pre-read worker failure in recheck is sticky.
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || bail!("worker desktop lost"),
-                || Ok(base),
-            )
-            .is_err()
-        );
-        assert!(watch.is_invalid());
-        assert!(run_recheck(owner, owner, &mut watch, &events, || Ok(()), || Ok(base)).is_err());
-
-        // Post-read worker failure in recheck is sticky.
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        let mut calls = 0;
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || {
-                    calls += 1;
-                    if calls == 2 {
-                        bail!("worker session lost");
-                    }
+    #[test]
+    fn a_lost_worker_a_failed_read_and_the_wrong_thread_are_refused() {
+        for recheck in acquire_and_recheck() {
+            for (at, reads) in [(1, 0), (2, 2)] {
+                let worker = |call: usize, _: &AtomicU64| {
+                    ensure!(call != at, "worker lost");
                     Ok(())
-                },
-                || Ok(base),
-            )
-            .is_err()
+                };
+                let lost = Some(ClipboardRefusal::WorkerIdentity);
+                assert_eq!(watch(recheck, 0, worker, disabled), (lost, at, reads));
+            }
+            let unavailable = Some(ClipboardRefusal::SettingsQueryUnavailable);
+            let read = |_: usize, _: &AtomicU64| bail!("clipboard query failed");
+            assert_eq!(watch(recheck, 0, valid, read), (unavailable, 1, 1));
+        }
+        let (_, other) = this_and_another_thread();
+        assert_eq!(
+            watch(Some(other), 0, valid, disabled),
+            (Some(ClipboardRefusal::WrongThread), 0, 0)
         );
-        assert!(watch.is_invalid());
-        assert!(run_recheck(owner, owner, &mut watch, &events, || Ok(()), || Ok(base)).is_err());
-
-        // Read uncertainty during recheck is sticky.
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        assert!(
-            run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || bail!("clipboard query failed"),
-            )
-            .is_err()
-        );
-        assert!(watch.is_invalid());
-        assert!(run_recheck(owner, owner, &mut watch, &events, || Ok(()), || Ok(base)).is_err());
-
-        // Wrong-thread recheck permanently invalidates even back on owner thread.
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        let mut worker_calls = 0;
-        let mut reads = 0;
-        assert!(
-            run_recheck(
-                owner,
-                other,
-                &mut watch,
-                &events,
-                || {
-                    worker_calls += 1;
-                    Ok(())
-                },
-                || {
-                    reads += 1;
-                    Ok(base)
-                },
-            )
-            .is_err()
-        );
-        assert_eq!(worker_calls, 0);
-        assert_eq!(reads, 0);
-        assert!(watch.is_invalid());
-        assert!(run_recheck(owner, owner, &mut watch, &events, || Ok(()), || Ok(base)).is_err());
     }
 
     #[test]
     fn subscription_guard_rejects_zero_token_and_revokes_in_reverse_on_owner_thread() {
-        let owner = std::thread::current().id();
-        let other = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
-        let revoked = RefCell::new(Vec::new());
+        let (owner, other) = this_and_another_thread();
+        let revoked = &RefCell::new(Vec::new());
+        let subscribe = |owner, token| {
+            SubscriptionGuard::new(owner, token, move |token| revoked.borrow_mut().push(token))
+        };
 
         // Zero token is rejected without invoking revoke.
-        assert!(
-            SubscriptionGuard::new(owner, 0, |token| revoked.borrow_mut().push(token)).is_err()
+        assert_eq!(
+            classified(subscribe(owner, 0)),
+            ClipboardRefusal::InvalidSubscriptionToken
         );
-        assert!(revoked.borrow().is_empty());
+        assert!(revoked.take().is_empty());
 
         // Two subscriptions drop in reverse order on the owner thread.
         {
-            let _history =
-                SubscriptionGuard::new(owner, 11, |token| revoked.borrow_mut().push(token))
-                    .unwrap();
-            let _roaming =
-                SubscriptionGuard::new(owner, 22, |token| revoked.borrow_mut().push(token))
-                    .unwrap();
+            let _history = subscribe(owner, 11).unwrap();
+            let _roaming = subscribe(owner, 22).unwrap();
         }
-        assert_eq!(*revoked.borrow(), vec![22, 11]);
-        revoked.borrow_mut().clear();
+        assert_eq!(revoked.take(), [22, 11]);
 
         // Failed second subscription immediately revokes the first.
         let partial: Result<()> = (|| {
-            let _history =
-                SubscriptionGuard::new(owner, 33, |token| revoked.borrow_mut().push(token))?;
-            let _roaming =
-                SubscriptionGuard::new(owner, 0, |token| revoked.borrow_mut().push(token))?;
+            let _history = subscribe(owner, 33)?;
+            let _roaming = subscribe(owner, 0)?;
             Ok(())
         })();
         assert!(partial.is_err());
-        assert_eq!(*revoked.borrow(), vec![33]);
-        revoked.borrow_mut().clear();
+        assert_eq!(revoked.take(), [33]);
 
         // Guard whose owner does not match the dropping thread skips revoke.
-        {
-            let _foreign =
-                SubscriptionGuard::new(other, 44, |token| revoked.borrow_mut().push(token))
-                    .unwrap();
-        }
-        assert!(revoked.borrow().is_empty());
+        drop(subscribe(other, 44).unwrap());
+        assert!(revoked.take().is_empty());
     }
 
     #[test]
@@ -1425,301 +1087,9 @@ mod tests {
     }
 
     #[test]
-    fn acquire_and_recheck_classify_real_failure_stages() {
-        let owner = std::thread::current().id();
-        let other = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
-        let base = disabled_snapshot();
-        let events = AtomicU64::new(0);
-
-        let subscription = SubscriptionGuard::new(owner, 0, |_: i64| {})
-            .err()
-            .expect("zero subscription token must be refused");
-        assert_eq!(
-            ClipboardRefusal::classify(&subscription),
-            ClipboardRefusal::InvalidSubscriptionToken
-        );
-
-        assert_eq!(
-            classified(run_acquire(&events, || bail!("worker lost"), || Ok(base))),
-            ClipboardRefusal::WorkerIdentity
-        );
-        assert_eq!(
-            classified(run_acquire(
-                &events,
-                || Ok(()),
-                || Ok(ClipboardPrivacySnapshot {
-                    history: SettingState::Enabled,
-                    roaming: SettingState::Disabled,
-                })
-            )),
-            ClipboardRefusal::HistoryEnabled
-        );
-        assert_eq!(
-            classified(run_acquire(
-                &events,
-                || Ok(()),
-                || Ok(ClipboardPrivacySnapshot {
-                    history: SettingState::Disabled,
-                    roaming: SettingState::Enabled,
-                })
-            )),
-            ClipboardRefusal::RoamingEnabled
-        );
-        assert_eq!(
-            classified(run_acquire(
-                &events,
-                || Ok(()),
-                || Ok(ClipboardPrivacySnapshot {
-                    history: SettingState::Unknown,
-                    roaming: SettingState::Disabled,
-                })
-            )),
-            ClipboardRefusal::SettingsQueryUnavailable
-        );
-        assert_eq!(
-            classified(run_acquire(
-                &events,
-                || Ok(()),
-                || Ok(ClipboardPrivacySnapshot {
-                    history: SettingState::Disabled,
-                    roaming: SettingState::Unknown,
-                })
-            )),
-            ClipboardRefusal::SettingsQueryUnavailable
-        );
-        assert_eq!(
-            classified(run_acquire(&events, || Ok(()), || bail!("query failed"))),
-            ClipboardRefusal::SettingsQueryUnavailable
-        );
-
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || bail!("worker lost"),
-                || Ok(base)
-            )),
-            ClipboardRefusal::WorkerIdentity
-        );
-        assert!(watch.is_invalid());
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || Ok(base)
-            )),
-            ClipboardRefusal::Invalid
-        );
-
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                other,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || Ok(base)
-            )),
-            ClipboardRefusal::WrongThread
-        );
-        assert!(watch.is_invalid());
-    }
-
-    #[test]
-    fn notification_refusals_are_classified_and_stay_sticky() {
-        let owner = std::thread::current().id();
-        let base = disabled_snapshot();
-
-        let pre_event = AtomicU64::new(1);
-        let mut worker_calls = 0;
-        let mut reads = 0;
-        assert_eq!(
-            classified(run_acquire(
-                &pre_event,
-                || {
-                    worker_calls += 1;
-                    Ok(())
-                },
-                || {
-                    reads += 1;
-                    Ok(base)
-                },
-            )),
-            ClipboardRefusal::Notification
-        );
-        assert_eq!(worker_calls, 0);
-        assert_eq!(reads, 0);
-
-        let events = AtomicU64::new(0);
-        let mut reads = 0;
-        assert_eq!(
-            classified(stable_snapshot(&events, 0, || {
-                reads += 1;
-                if reads == 1 {
-                    events.fetch_add(1, Ordering::SeqCst);
-                }
-                Ok(base)
-            })),
-            ClipboardRefusal::Notification
-        );
-        assert_eq!(reads, 1);
-
-        let events = AtomicU64::new(1);
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || Ok(base),
-            )),
-            ClipboardRefusal::Notification
-        );
-        assert!(watch.is_invalid());
-
-        let events = AtomicU64::new(0);
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        let mut calls = 0;
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || {
-                    calls += 1;
-                    if calls == 2 {
-                        events.fetch_add(1, Ordering::SeqCst);
-                    }
-                    Ok(())
-                },
-                || Ok(base),
-            )),
-            ClipboardRefusal::Notification
-        );
-        assert!(watch.is_invalid());
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || Ok(base),
-            )),
-            ClipboardRefusal::Invalid
-        );
-    }
-
-    #[test]
-    fn drift_refusals_are_classified_and_stay_sticky() {
-        let owner = std::thread::current().id();
-        let base = disabled_snapshot();
-        let events = AtomicU64::new(0);
-
-        let mut history_calls = 0;
-        assert_eq!(
-            classified(run_acquire(
-                &events,
-                || Ok(()),
-                || {
-                    read_snapshot_with(
-                        || {
-                            history_calls += 1;
-                            if history_calls == 1 {
-                                SettingState::Disabled
-                            } else {
-                                SettingState::Enabled
-                            }
-                        },
-                        || SettingState::Disabled,
-                    )
-                }
-            )),
-            ClipboardRefusal::Drift
-        );
-        assert_eq!(history_calls, 2);
-
-        let mut roaming_calls = 0;
-        assert_eq!(
-            classified(run_acquire(
-                &events,
-                || Ok(()),
-                || {
-                    read_snapshot_with(
-                        || SettingState::Disabled,
-                        || {
-                            roaming_calls += 1;
-                            if roaming_calls == 1 {
-                                SettingState::Disabled
-                            } else {
-                                SettingState::Unknown
-                            }
-                        },
-                    )
-                }
-            )),
-            ClipboardRefusal::Drift
-        );
-        assert_eq!(roaming_calls, 2);
-
-        let mut watch = ClipboardWatchCore::new(base, 0).unwrap();
-        let mut calls = 0;
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || {
-                    read_snapshot_with(
-                        || {
-                            calls += 1;
-                            if calls == 2 {
-                                SettingState::Enabled
-                            } else {
-                                SettingState::Disabled
-                            }
-                        },
-                        || SettingState::Disabled,
-                    )
-                },
-            )),
-            ClipboardRefusal::Drift
-        );
-        assert!(watch.is_invalid());
-        assert_eq!(
-            classified(run_recheck(
-                owner,
-                owner,
-                &mut watch,
-                &events,
-                || Ok(()),
-                || Ok(base),
-            )),
-            ClipboardRefusal::Invalid
-        );
-    }
-
-    #[test]
     fn clipboard_notification_checks_require_the_original_role_thread_and_live_monitor() {
         use WatchRole::{Diagnostic, VerifiedFeed};
-        let owner = std::thread::current().id();
-        let other = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
+        let (owner, other) = this_and_another_thread();
         let events = AtomicU64::new(0);
         let state = RefCell::new(ClipboardWatchCore::new(disabled_snapshot(), 0).unwrap());
         let check = |actual, expected, thread, healthy| {

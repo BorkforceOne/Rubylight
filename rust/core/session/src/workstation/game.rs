@@ -5,6 +5,11 @@
 
 pub mod audio;
 pub mod controllers;
+pub mod desk;
+pub mod fit;
+pub mod pad;
+pub mod play;
+pub mod refusal;
 
 use super::{
     Attachment,

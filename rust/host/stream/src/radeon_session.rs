@@ -20,6 +20,7 @@
 //!
 //! Restores run on a thread of their own: they take seconds, and `sync` runs under the session
 //! lock.
+use crate::session_control::locked;
 use butterpollo_win_graphics::radeon::{
     BackendError, Change, Driver, Entry, ErrorKind, RestoreReport, Setting, WriteError,
     control::RestoreResult,
@@ -30,7 +31,7 @@ use rubylight_native_api::radeon::{self as api, ControlState, Gpu};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
+    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
     time::{Duration, Instant},
 };
 
@@ -91,10 +92,6 @@ pub struct Reading {
     pub at: Instant,
     pub view: Arc<View>,
     pub revision: u64,
-}
-
-pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 mod release;

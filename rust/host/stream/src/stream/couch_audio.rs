@@ -15,6 +15,8 @@ pub(super) struct CouchAudio<'a> {
     start: Settings,
     /// Where the session's live changes are kept for the client's next session of the app.
     memory: Option<(&'a Memory, String, u32)>,
+    /// The launch's parameters: a setting chosen there isn't remembered.
+    options: std::collections::BTreeMap<String, String>,
     /// The live changes last kept there.
     remembered: Live,
     conditions: Conditions,
@@ -44,6 +46,7 @@ impl<'a> CouchAudio<'a> {
             muted,
         )?;
         audio.memory = Some((memory, client, app));
+        audio.options = s.launch.options.clone();
         Ok(audio)
     }
 
@@ -72,6 +75,7 @@ impl<'a> CouchAudio<'a> {
         Ok(Self {
             start,
             memory: None,
+            options: Default::default(),
             remembered: Live::default(),
             conditions: Conditions {
                 client_channels,
@@ -144,7 +148,7 @@ impl<'a> CouchAudio<'a> {
         let live = controls.live();
         if live != self.remembered {
             if let Some((memory, client, app)) = &self.memory {
-                memory.remember(client, *app, live);
+                memory.remember(client, *app, live.worth_remembering(&self.options));
             }
             self.remembered = live;
         }

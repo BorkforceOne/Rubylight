@@ -95,6 +95,97 @@ fn the_failed_update_warning_goes_once_that_release_is_installed() -> Result<()>
     assert!(!shown(&f.host.warnings));
     Ok(())
 }
+/// Setup's record names a driver that did not come along (`installed_record` in
+/// rust/setup/src/update.rs): the console says so once, until it is repaired.
+#[test]
+fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Result<()> {
+    let f = Fixture::new();
+    // As the maintenance loop does, each time its turn has come. The time is the test's own:
+    // other tests poll at the same moment and would take the turn.
+    let shown = || {
+        poll_reporting(&f.host, &AtomicU64::new(0));
+        crate::host_warnings::visible(&f.directory, &f.host.warnings)
+            .into_iter()
+            .filter(|warning| [DISPLAY_DRIVER, GAMEPAD_DRIVER].contains(&warning.code.as_str()))
+            .map(|warning| (warning.code, warning.message))
+            .collect::<Vec<_>>()
+    };
+    let write = |record: &Value| {
+        butterpollo_session::state::write_json(&f.directory.join("update-result.json"), record)
+    };
+    let record = |version: &str, failed: Value| {
+        write(&json!({"version":version,"phase":"installed","error":null,"drivers_failed":failed}))
+    };
+    let both = || json!({"version":"8.1.0","display":"older","gamepad":"missing"});
+    // No record, and an update that went well.
+    assert!(shown().is_empty());
+    record("8.1.0", Value::Null)?;
+    assert!(shown().is_empty());
+
+    record("8.1.0", both())?;
+    let told = shown();
+    let [(display, first), (gamepad, second)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((&**display, &**gamepad), (DISPLAY_DRIVER, GAMEPAD_DRIVER));
+    assert!(first.contains(
+        "could not be updated for Rubylight 8.1.0. Streams go on with the older driver."
+    ));
+    assert!(second.contains(
+        "could not be set up for Rubylight 8.1.0. Until it works, controllers may not work"
+    ));
+    // An older installer, all that someone who updates in the console has, would refuse.
+    assert!(told.iter().all(|(_, text)| {
+        text.contains("Run the Rubylight 8.1.0 installer from the release page on this PC")
+    }));
+    let record_shown = status(&f.host)["last_install"].clone();
+    assert_eq!(
+        record_shown["drivers_failed"],
+        both(),
+        "the Updates panel reads it"
+    );
+
+    // The next update starts, is refused or is rolled back: nothing was repaired.
+    let before = check_recovery(&f.directory)?;
+    let mut next = installing_record("8.1.1", std::path::Path::new("installed"), None, &before);
+    for phase in ["installing", "failed", "rolled_back"] {
+        next["phase"] = json!(phase);
+        write(&next)?;
+        assert_eq!(shown(), told, "{phase}");
+    }
+    let clean = json!({"version":"8.1.0","phase":"installed"});
+    let next = installing_record("8.1.1", std::path::Path::new("installed"), None, &clean);
+    assert!(next.get("drivers_failed").is_none());
+
+    // Dismissed, it does not come back: not at the next look, not after a restart, and not when
+    // the same version is installed again with the same outcome.
+    record("8.1.0", both())?;
+    crate::host_warnings::dismiss(&f.directory, &f.host.warnings, DISPLAY_DRIVER)?;
+    assert_eq!(shown(), told[1..]);
+    f.host.warnings.clear(DISPLAY_DRIVER);
+    f.host.warnings.clear(GAMEPAD_DRIVER);
+    record("8.1.0", both())?;
+    assert_eq!(shown(), told[1..]);
+    // Nothing is left that an older host would show after a way back.
+    let restored = butterpollo_session::session::Warnings::default();
+    crate::host_warnings::restore(&f.directory, &restored);
+    assert!(restored.snapshot().is_empty());
+
+    // The repair took the gamepad driver out of the record.
+    record("8.1.0", json!({"version":"8.1.0","display":"older"}))?;
+    assert!(shown().is_empty());
+    // Another update that leaves a driver behind is news.
+    record("8.2.0", json!({"version":"8.2.0","display":"older"}))?;
+    assert_eq!(shown().len(), 1);
+    record("8.2.1", Value::Null)?;
+    assert!(shown().is_empty());
+    // A damaged record names nothing.
+    for damaged in [json!([]), json!("8.1.0"), json!({"drivers_failed":[1]})] {
+        write(&damaged)?;
+        assert!(shown().is_empty(), "{damaged}");
+    }
+    Ok(())
+}
 /// The service rolled back an update that was cut off in the driver step
 /// (`set_up_drivers` in rust/setup/src/update.rs).
 #[test]
@@ -596,7 +687,7 @@ fn an_update_the_host_started_but_setup_never_took_over_ends_as_failed() -> Resu
     let me = std::process::id();
     let started = butterpollo_win_io::process::creation_time(me);
     assert_ne!(started, 0);
-    let live = installing_record("9.9.9", &install, Some((me, started)));
+    let live = installing_record("9.9.9", &install, Some((me, started)), &Value::Null);
     assert_eq!(live["setup_pid"], me);
     assert_eq!(live["setup_started"], started);
     butterpollo_session::state::write_json(&path, &live)?;
@@ -610,7 +701,10 @@ fn an_update_the_host_started_but_setup_never_took_over_ends_as_failed() -> Resu
     );
 
     // Once setup is gone (or a legacy record has no setup identity), recovery ends it as failed.
-    butterpollo_session::state::write_json(&path, &installing_record("9.9.9", &install, None))?;
+    butterpollo_session::state::write_json(
+        &path,
+        &installing_record("9.9.9", &install, None, &Value::Null),
+    )?;
     // Another installation's service leaves it alone.
     let other = f.directory.join("other");
     std::fs::create_dir_all(&other)?;

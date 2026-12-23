@@ -6,6 +6,7 @@
   import Icon from '../components/Icon.svelte';
   import WorkButton from './WorkButton.svelte';
   import WorkPanel from './WorkPanel.svelte';
+  import { percent } from '../lib/i18n';
   import {
     formatTransferBytes,
     resolveWorkUploadDestination,
@@ -122,7 +123,7 @@
         return [
           up ? 'Uploading' : 'Downloading',
           size ? `${formatTransferBytes(record.bytesTransferred)} of ${size}` : formatTransferBytes(record.bytesTransferred),
-          size && `${percentFor(record)}%`,
+          size && percent(percentFor(record)),
         ]
           .filter(Boolean)
           .join(' · ');

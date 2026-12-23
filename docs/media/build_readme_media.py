@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the pictures and short films of both READMEs from real captures.
+"""Builds the pictures and short films of the console in the README, the guides and the website from real captures.
 
-    python docs/media/build_readme_media.py <captures> [console] [browser] [guides] [showcase] [cover] [couch] [mcp-demo] [nightjar] [mcp]
+    python docs/media/build_readme_media.py <captures> [console] [browser] [guides] [showcase] [cover] [couch] [mcp-demo]
 
 <captures> holds what the capture steps wrote:
 
@@ -9,15 +9,14 @@
     console/browser/browser-{play,guest}.png node docs/media/capture_readme.cjs <captures>/console browser
     console/tour/frame-*.jpg, frames.txt     node docs/media/capture_readme.cjs <captures>/console tour
     console/mcp-demo/frame-*.jpg, frames.txt node docs/media/capture_readme.cjs <captures>/console mcp-demo
-    couch/1920x1080-switches-on-focused.png  RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch cargo test ...
-    android/                                 Android JVM previews with NIGHTJAR_PREVIEW_OUTPUT=<captures>/android
-    desktop/                                 NIGHTJAR_SHOTS=<captures>/desktop, desktop-ui screenshot tests
+    couch/readme.png                         RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch cargo test ...
 
-Everything shown is a demo: the console runs against made-up answers (no host, no token, no address), Nightjar
-plays its bundled sample scene with a made-up library. Nothing here is a measurement.
+Everything shown is a demo: the console runs against made-up answers (no host, no token, no address) and
+the couch menu stands over a drawn scene. Nothing here is a measurement. Nightjar's pictures come from
+client/scripts/demo/pictures.py; the first picture takes its phone from there, so run that one first.
 
-Outputs: docs/media/readme/ and docs/media/showcase/ (Rubylight) and client/docs/assets/readme/ (Nightjar), below
-README_OUT when it is set, for a trial that leaves the repository's pictures alone. Needs Pillow and FFmpeg.
+Outputs: docs/media/readme/ and docs/media/showcase/, below README_OUT when it is set, for a trial that leaves the
+repository's pictures alone. Needs Pillow and FFmpeg.
 """
 import os
 import re
@@ -31,7 +30,6 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get('README_OUT', REPO)).resolve()
 HOST_OUT = OUT / 'docs/media/readme'
 GUIDE_OUT = OUT / 'docs/media/showcase'
-NIGHTJAR_OUT = OUT / 'client/docs/assets/readme'
 REDLINE = REPO / 'client/site/assets/redline.webp'
 FONT = REPO / 'client/site/assets/Figtree-700.ttf'
 
@@ -46,8 +44,8 @@ def token(name, theme):
 # Console pages the README shows, each in the dark and the light theme.
 CONSOLE_STILLS = [
     'home', 'stream', 'details', 'games', 'game', 'displays', 'settings',
-    'workstations', 'access', 'active', 'mcp-settings', 'mcp-active',
-    'devices', 'clips', 'coop', 'sessions',
+    'workstations', 'access', 'active', 'mcp-active',
+    'devices', 'clips', 'sessions',
 ]
 CONSOLE_BORDERS = {theme: token('--line', theme) for theme in ('dark', 'light')}
 
@@ -61,33 +59,6 @@ GUIDE_STILLS = {
     'guide-coop-ready': ('coop-ready.png', (1440, 900)),
     'guide-coop-home': ('coop-home.png', (1440, 619)),
 }
-
-NIGHTJAR_STILLS = {
-    'desktop-home': 'desktop/games.png',
-    'desktop-work': 'desktop/work-attached.png',
-    'desktop-game': 'desktop/game-1280x800.png',
-    'desktop-pcs': 'desktop/pcs.png',
-    'desktop-settings': 'desktop/settings-1280x800.png',
-    'desktop-controls': 'desktop/settings-section-3-1280x800.png',
-    'desktop-center': 'desktop/control_center.png',
-    'tv-home': 'android/hero/tv.png',
-    'tablet-home': 'android/hero/tablet.png',
-    'handheld-home': 'android/hero/handheld.png',
-    'handheld-light': 'android/hero/day.png',
-    'phone-home': 'android/hero/home-phone-running.png',
-    'phone-game': 'android/game_detail.png',
-    'phone-settings': 'android/settings.png',
-    'phone-work': 'android/work/phone-fixture-workspace.png',
-    'control-center': 'android/hero/control-center.png',
-}
-
-# Use captures of the actual pages throughout. Keep their aspect ratios when switching devices.
-NIGHTJAR_FILM = [
-    'desktop-home', 'desktop-work', 'desktop-pcs', 'desktop-settings', 'desktop-controls',
-    'desktop-center', 'tablet-home', 'tv-home', 'handheld-home', 'control-center',
-]
-HOLD = 2.65
-CROSSFADE = 0.32
 
 
 def ffmpeg(*args):
@@ -259,61 +230,25 @@ def browser(captures):
 
 
 def couch(captures):
-    """Composites the real 8.0 CPU-rasterized Couch Menu panel over the 16:9 Redline backdrop."""
-    dump = captures / 'couch/1920x1080-switches-on-focused.png'
+    """Puts the couch menu, drawn by the host's own renderer for a 1600x1000 stream, over the demo game."""
+    dump = captures / 'couch/readme.png'
     backdrop_path = REDLINE
     if not dump.exists() or not backdrop_path.exists():
         return
-    src_dump = Image.open(dump).convert('RGBA')
-    # Measure exact obsidian panel bounding box (produced deterministically by couch_menu_model).
-    w, h = src_dump.size
-    px = src_dump.load()
-    xs, ys = [], []
-    for y in range(h):
-        for x in range(w):
-            r, g, b, _ = px[x, y]
-            if r < 40 and g < 40 and b < 45:
-                xs.append(x)
-                ys.append(y)
-    box = (min(xs), min(ys), max(xs) + 1, max(ys) + 1)
-    panel = src_dump.crop(box)
-    # Build a crisp 8px rounded-rectangle mask matching render.rs corner geometry.
-    mask = Image.new('L', panel.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, panel.width - 1, panel.height - 1), radius=8, fill=255)
-    panel.putalpha(mask)
-
-    # Prepare 1600x1000 16:10 backdrop cropped cleanly from client/site/assets/redline.webp
-    # so it sits flush beside 16:10 Console stills in the README.
-    canvas_w, canvas_h = 1600, 1000
-    bg = Image.open(backdrop_path).convert('RGBA')
-    scale = max(canvas_w / bg.width, canvas_h / bg.height)
-    bg_resized = bg.resize((round(bg.width * scale), round(bg.height * scale)), Image.LANCZOS)
-    left = (bg_resized.width - canvas_w) // 2
-    top = round((bg_resized.height - canvas_h) * 0.42)
-    canvas = bg_resized.crop((left, top, left + canvas_w, top + canvas_h))
-    # Subtle cinematic vignette so the centered Couch Menu pops with crisp contrast.
-    dim = Image.new('RGBA', canvas.size, (8, 10, 16, 62))
-    canvas = Image.alpha_composite(canvas, dim)
-
-    # Scale panel gently so every pixel-aligned glyph stays super legible at README display widths.
-    panel_w = round(panel.width * 1.18)
-    panel_h = round(panel.height * 1.18)
-    panel_scaled = panel.resize((panel_w, panel_h), Image.LANCZOS)
-
-    # Soft drop shadow under the rounded panel.
-    shadow = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
-    px_x = (canvas_w - panel_w) // 2
-    px_y = (canvas_h - panel_h) // 2
-    ImageDraw.Draw(shadow).rounded_rectangle(
-        (px_x, px_y + 10, px_x + panel_w, px_y + panel_h + 10), radius=10, fill=(0, 0, 0, 175)
-    )
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=22))
-    canvas = Image.alpha_composite(canvas, shadow)
-    canvas.paste(panel_scaled, (px_x, px_y), panel_scaled)
+    panel = Image.open(dump).convert('RGBA')
+    # 16:10, so it sits flush beside the console's stills in the README.
+    width, height = panel.size
+    game = Image.open(backdrop_path).convert('RGBA')
+    scale = max(width / game.width, height / game.height)
+    game = game.resize((round(game.width * scale), round(game.height * scale)), Image.LANCZOS)
+    left = (game.width - width) // 2
+    top = round((game.height - height) * 0.42)
+    canvas = game.crop((left, top, left + width, top + height))
+    canvas = Image.alpha_composite(canvas, panel)
 
     target = HOST_OUT / 'couch-menu.webp'
     canvas.convert('RGB').save(target, 'WEBP', quality=91, method=6)
-    print(f'{target.relative_to(OUT)}  {canvas_w}x{canvas_h}  {target.stat().st_size // 1024} KB')
+    print(f'{target.relative_to(OUT)}  {width}x{height}  {target.stat().st_size // 1024} KB')
 
 
 def mcp_demo(captures):
@@ -328,55 +263,6 @@ def mcp_demo(captures):
             webp_fps=10,
             webp_quality=64,
         )
-
-
-def nightjar(captures):
-    for name, source in NIGHTJAR_STILLS.items():
-        still(captures / source, NIGHTJAR_OUT / f'{name}.webp')
-
-    inputs, filters = [], []
-    previous = 'v0'
-    for i, name in enumerate(NIGHTJAR_FILM):
-        inputs += ['-loop', '1', '-framerate', '24', '-t', str(HOLD), '-i', captures / NIGHTJAR_STILLS[name]]
-        filters.append(f'[{i}:v]scale=1440:900:force_original_aspect_ratio=decrease:flags=lanczos,'
-                       f'pad=1440:900:(ow-iw)/2:(oh-ih)/2:color=0x090a0d,setsar=1,format=yuv420p[v{i}]')
-        if i:
-            offset = i * (HOLD - CROSSFADE)
-            filters.append(f'[{previous}][v{i}]xfade=transition=fade:duration={CROSSFADE}:offset={offset:.3f}[x{i}]')
-            previous = f'x{i}'
-    film = NIGHTJAR_OUT / 'nightjar-tour.mp4'
-    ffmpeg(*inputs, '-filter_complex_threads', 3, '-filter_complex', ';'.join(filters), '-map', f'[{previous}]',
-           '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 17, '-movflags', '+faststart', '-an', film)
-    print(f'{film.relative_to(OUT)}  {film.stat().st_size // 1024} KB  {duration(film):.1f} s')
-    animated(film, NIGHTJAR_OUT / 'nightjar-tour.webp', 1000, 10, 68)
-
-
-def mcp(captures):
-    """Encodes the flagship MCP Remote Computer Use stills, MP4, and dark/light animated WebPs."""
-    for name in ('mcp-settings', 'mcp-active'):
-        for theme, border in CONSOLE_BORDERS.items():
-            still(captures / f'console/stills/{name}-{theme}.png', HOST_OUT / f'console-{name}-{theme}.webp',
-                  border=border)
-
-    for theme in ('dark', 'light'):
-        for state in ('active', 'paused'):
-            still(captures / f'desktop/desktop-mcp-{state}-{theme}.png',
-                  NIGHTJAR_OUT / f'desktop-mcp-{state}-{theme}.webp', width=1280)
-            still(captures / f'android/work/android-mcp-{state}-{theme}.png',
-                  NIGHTJAR_OUT / f'android-mcp-{state}-{theme}.webp', width=1600)
-
-    film_dark = NIGHTJAR_OUT / 'mcp-takeover.mp4'
-    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'desktop/mcp-seq/dark/frames.txt',
-           '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 18,
-           '-movflags', '+faststart', '-an', film_dark)
-    print(f'{film_dark.relative_to(OUT)}  {film_dark.stat().st_size // 1024} KB  {duration(film_dark):.1f} s')
-    animated(film_dark, NIGHTJAR_OUT / 'mcp-takeover.webp', 960, 12, 62)
-
-    film_light_tmp = captures / 'desktop/mcp-takeover-light.mp4'
-    ffmpeg('-f', 'concat', '-safe', 0, '-i', captures / 'desktop/mcp-seq/light/frames.txt',
-           '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', 18,
-           '-movflags', '+faststart', '-an', film_light_tmp)
-    animated(film_light_tmp, NIGHTJAR_OUT / 'mcp-takeover-light.webp', 960, 12, 62)
 
 
 def main():
@@ -398,10 +284,6 @@ def main():
         couch(captures)
     if 'mcp-demo' in parts:
         mcp_demo(captures)
-    if 'nightjar' in parts:
-        nightjar(captures)
-    if 'mcp' in parts:
-        mcp(captures)
 
 
 if __name__ == '__main__':

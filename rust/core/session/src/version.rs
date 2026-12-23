@@ -58,5 +58,11 @@ mod version_tests {
         assert!(!newer("2.0.0-rc.1", "2.0.0-rc.1"));
         assert!(!newer("1.9.9", "2.0.0-rc.1"));
         assert!(!newer("2.0.0-rc.1", "v2.0.0"));
+        // By number, not by text, and with fewer parts the same.
+        for old in ["7.9.7", "8.0.0", "8.0.1", "8.0.2", "8.1.0-rc.2"] {
+            assert!(newer("v8.1.0", old) && !newer(old, "v8.1.0"), "{old}");
+        }
+        assert!(newer("8.10.0", "8.9.0"));
+        assert!(!newer("8.1", "8.1.0") && !newer("8.1.0", "8.1"));
     }
 }

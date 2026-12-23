@@ -130,6 +130,8 @@ jobs:
           - part: fresh
           - part: update from 7.9.7
             old: 7.9.7
+          - part: update from 8.0.0
+            old: 8.0.0
           - part: update from 8.0.1
             old: 8.0.1
           - part: update from 8.0.2

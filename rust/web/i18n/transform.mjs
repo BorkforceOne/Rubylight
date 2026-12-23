@@ -16,6 +16,7 @@ const TEXT_ATTRIBUTES = new Set([
 const PLAIN_PROPS = new Set([
   'class', 'id', 'href', 'icon', 'tone', 'variant', 'size', 'type', 'value', 'key', 'style', 'src', 'for', 'role',
   'target', 'rel', 'autocomplete', 'inputmode', 'pattern', 'method', 'action', 'form', 'slot', 'as', 'kind',
+  'describedby',
 ]);
 /** Elements that sit inside a sentence. */
 const INLINE = new Set(['a', 'abbr', 'b', 'bdi', 'button', 'cite', 'code', 'em', 'i', 'kbd', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var']);
