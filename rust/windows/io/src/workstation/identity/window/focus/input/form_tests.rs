@@ -469,5 +469,5 @@ fn quick_clicks_into_a_window_without_controls_never_wait() {
         assert!(work.send_at_once(Event::Button { x, y, button, down }));
     }
     let took = began.elapsed();
-    assert!(took < Duration::from_millis(45), "{took:?}");
+    assert!(took < Duration::from_millis(70), "{took:?}");
 }

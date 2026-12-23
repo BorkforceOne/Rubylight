@@ -16,7 +16,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
-    System::Threading::{AttachThreadInput, GetCurrentThreadId},
+    System::Threading::{AttachThreadInput, GetCurrentThreadId, SwitchToThread},
     UI::{
         Input::KeyboardAndMouse::{
             GetKeyboardLayout, GetKeyboardState, HKL, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW,
@@ -40,8 +40,9 @@ const MOST_UNREAD: usize = 20;
 /// A program asks for its next message up to this often for each one: a key also becomes a
 /// character, and many look before they take it.
 const TURNS_PER_MESSAGE: usize = 3;
-/// A program that answers for this long has read what is older than `READ_LIMIT`, even if it asks
-/// only once a frame. Of what is newer, it reads one with each answer at least.
+/// A program that answers for this long is taken to have read what is older than `READ_LIMIT`,
+/// even if it asks only once a frame. After a longer hang in which somebody typed on, that can be
+/// wrong. Of what is newer, one is counted as read with each answer.
 const CAUGHT_UP: Duration = Duration::from_millis(60);
 /// `ToUnicodeEx` leaves the keyboard's state, such as a dead key, alone.
 const KEEP_STATE: u32 = 1 << 2;
@@ -249,7 +250,7 @@ pub(super) struct SharedKeys {
     /// When each key and button was sent, and each move of the mouse before one of them.
     unread: VecDeque<Instant>,
     /// Moves after the last of these. Nobody waits for them.
-    moves: usize,
+    moves: VecDeque<Instant>,
     /// What was sent last may move the focus or the mouse to another control.
     may_move: bool,
     /// A Ctrl or Alt that was left out, and everything pressed with it.
@@ -289,7 +290,7 @@ impl SharedKeys {
             self.let_go();
             self.thread = thread;
             self.unread.clear();
-            self.moves = 0;
+            self.moves.clear();
             // A worker that was ended while Ctrl was held left it down there. This resets it.
             drop(Joined::new(thread));
         }
@@ -310,14 +311,16 @@ impl SharedKeys {
     }
 
     pub(super) fn posted(&mut self, message: u32) {
+        let now = Instant::now();
         if message == WM_MOUSEMOVE {
-            self.moves = (self.moves + 1).min(MOST_UNREAD);
-            return;
+            self.moves.push_back(now);
+        } else {
+            self.unread.append(&mut self.moves);
+            self.unread.push_back(now);
         }
-        let messages = std::mem::take(&mut self.moves) + 1;
-        (self.unread).extend(std::iter::repeat_n(Instant::now(), messages));
-        let old = self.unread.len().saturating_sub(MOST_UNREAD);
-        self.unread.drain(..old);
+        for sent in [&mut self.unread, &mut self.moves] {
+            sent.drain(..sent.len().saturating_sub(MOST_UNREAD));
+        }
     }
 
     pub(super) fn may_move(&mut self) {
@@ -398,6 +401,9 @@ impl SharedKeys {
                 return false;
             }
             first.get_or_insert_with(Instant::now);
+            // On the same core the program would answer again before it takes its next message.
+            // SAFETY: only lets another thread run.
+            let _ = unsafe { SwitchToThread() };
         }
         self.unread.clear();
         true

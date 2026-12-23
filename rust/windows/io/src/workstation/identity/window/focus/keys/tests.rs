@@ -423,15 +423,18 @@ fn fast_typing_into_a_slow_program_keeps_every_shift() {
 
 #[test]
 fn a_program_that_reads_once_a_frame_gets_its_shortcuts() {
-    let frame = Duration::from_millis(16);
+    // One tick of Windows' clock, so about 16 ms.
+    let frame = Duration::from_millis(10);
     let program = Program::with_frames(US, "", NO_PAUSE, frame);
     let mut typist = Typist::default();
     typist.chord(&program, &[A]);
-    typist.chord(&program, &[C]);
     for _ in 0..20 {
         program.post(Message(WM_MOUSEMOVE, 0, 0));
         typist.shared.posted(WM_MOUSEMOVE);
     }
+    // The mouse rested for a moment. A letter right before the shortcut doesn't make its moves new.
+    std::thread::sleep(READ_LIMIT + Duration::from_millis(20));
+    typist.chord(&program, &[C]);
     typist.chord(&program, &[CTRL, C]);
     assert!(typist.shared.muted.is_empty());
     assert_eq!(characters(&program), [0x61, 0x63, 3]);
