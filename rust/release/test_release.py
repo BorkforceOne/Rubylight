@@ -860,19 +860,30 @@ class Signing(unittest.TestCase):
         self.assertTrue(script.splitlines()[0].startswith('#Requires -Version 7'))
 
     def test_certum_signing_fails_closed_and_keeps_the_secrets_in_one_job(self):
-        # CI signs with the Certum certificate in the certum job only; with
-        # CERTUM_SIGNING on, publish never ships files certum did not sign.
+        # CI signs with the Certum certificate in the Signing check only. A release's certum job takes
+        # those files (signed_files.py) and never logs in; with CERTUM_SIGNING on, publish ships no others.
         def job(name):
             return re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         certum = job('certum')
         self.assertIn("vars.CERTUM_SIGNING == 'true'", certum)
         self.assertIn("needs.tag.outputs.sign != 'true'", certum)
-        self.assertIn('environment: release-signing', certum)
-        self.assertIn('.\\client\\scripts\\certum-login.ps1', certum)
-        self.assertIn('.\\rust\\release\\sign-local.ps1 -Tag "v$env:VERSION" -From unsigned -NoUpload', certum)
-        self.assertIn('name: rubylight-signed', certum)
-        for other in ('tag', 'test', 'lint', 'web-lint', 'windows', 'nvidia', 'publish', 'nvidia-assets'):
-            self.assertNotIn('CERTUM_TOTP_SECRET', job(other), other)
+        for word in ('secrets.CERTUM', 'certum-login', 'sign-local.ps1 -', 'environment: release-signing'):
+            self.assertNotIn(word, self.workflow)
+        steps = ['signed_files.py take --build $env:BUILD --commit $env:GITHUB_SHA --version $env:VERSION --out signed\n',
+                 "foreach ($phase in 'CheckMetadata', 'CheckSigned')", 'upload-artifact@', 'name: rubylight-signed\n']
+        self.assertEqual([certum.count(step) for step in steps], [1] * 4)
+        self.assertEqual(sorted(steps, key=certum.index), steps)
+        self.assertNotIn('if: always()', certum)
+        self.assertIn('BUILD: ${{ needs.tag.outputs.run }}\n', certum)
+        # The binaries, both catalogs with what they cover, and the installer.
+        script = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8')
+        phase = script.split("($Phase -eq 'CheckSigned') {\n")[1].split('\n} elseif')[0]
+        for line in ('foreach ($name in Get-Release) { Assert-Publisher ', 'foreach ($d in $drivers) {\n', 'Assert-Publisher $catalog\n',
+                     'Assert-Covered $catalog $d.Path\n', 'Assert-Publisher (Join-Path $TargetDirectory "butterpollo-setup-$Version.exe")'):
+            self.assertIn(line, phase)
+        self.assertNotIn('Test-Path', phase)
+        # A build of the tag's own could have no signed files: the run stops before it starts.
+        self.assertRegex(job('tag'), r'if \[ -z "\$run" \] && \[ "\$CERTUM_SIGNING" = true \]; then\n(?:.*\n){2}\s+exit 1\n')
         publish = job('publish')
         self.assertIn('needs: [tag, checks, windows, installed, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
@@ -890,11 +901,13 @@ class Signing(unittest.TestCase):
         self.assertEqual(check.count('upload-artifact@'), 1)
         kept = check.split('- name: Check the signatures')[1].split('upload-artifact@')[1]
         self.assertIn('        if: inputs.keep\n', kept)
-        self.assertIn('name: not-a-release-signed-test-files\n', kept)
+        self.assertIn('name: signed-files-before-release-${{ env.BUILD }}\n', kept)
         self.assertIn('path: ${{ runner.temp }}/certum/out/\n', kept)
-        self.assertIn('retention-days: 1\n', kept)
-        test = (ROOT / '.github/workflows/driver-update.yml').read_text(encoding='utf-8')
-        self.assertIn('-n not-a-release-signed-test-files ', test)
+        self.assertIn('retention-days: 7\n', kept)
+        self.assertEqual(check.count('secrets.CERTUM_TOTP_SECRET'), 1)
+        self.assertIn('    environment: release-signing\n', check)
+        self.assertIn('.\\client\\scripts\\certum-login.ps1\n', check)
+        self.assertIn('.\\rust\\release\\sign-local.ps1 -Tag "v$env:VERSION" -From unsigned -NoUpload', check)
         login = (ROOT / 'client/scripts/certum-login.ps1').read_text(encoding='utf-8')
         # Wrong codes lock the account: Enter is the only key ever pressed, once, outside any loop, right after
         # both fields read back right, and never on the way of -FillOnly. No caller can ask for more.

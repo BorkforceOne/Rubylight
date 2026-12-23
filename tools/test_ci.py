@@ -224,9 +224,12 @@ chmod +x "$2"/configure"""
         wait_step = next(s for s in jobs['windows']['steps'] if s.get('name') == 'Wait for tests and clippy')
         self.assertIn('.name == "test" or .name == "lint"', wait_step['run'])
 
-        # rc, certum, and publish all require checks, which requires all three to pass.
+        # rc and publish require checks, which requires all three to pass. certum takes files only of a main
+        # build whose checks passed: without one the tag job already stops.
         self.assertLessEqual({'test', 'lint', 'web-lint'}, set(jobs['checks']['needs']))
-        for downstream in ('rc', 'certum', 'publish'):
+        self.assertEqual(jobs['certum']['needs'], 'tag')
+        self.assertIn("needs.tag.result == 'success'", jobs['certum']['if'])
+        for downstream in ('rc', 'publish'):
             self.assertIn('checks', jobs[downstream]['needs'], downstream)
             self.assertIn("needs.checks.result == 'success' && needs.windows.result == 'success'", jobs[downstream]['if'], downstream)
 

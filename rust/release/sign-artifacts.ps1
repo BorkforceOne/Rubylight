@@ -1,8 +1,10 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('CheckMetadata', 'StageBinaries', 'ApplyBinaries', 'StageDriver', 'ApplyDriver', 'ApplyInstaller')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('CheckMetadata', 'StageBinaries', 'ApplyBinaries', 'StageDriver', 'ApplyDriver', 'ApplyInstaller', 'CheckSigned')][string]$Phase,
     [Parameter(Mandatory)][string]$TargetDirectory,
     [string]$SigningDirectory,
-    [Parameter(Mandatory)][string]$Version
+    [Parameter(Mandatory)][string]$Version,
+    # Whose signature CheckSigned wants to see.
+    [string]$Subject = 'CN=Open Source Developer Ramazan Kara'
 )
 $ErrorActionPreference = 'Stop'
 $distribution = Join-Path $TargetDirectory 'butterpollo-rust-release'
@@ -51,6 +53,19 @@ function Assert-Signed([string]$Path) {
         throw "Missing valid timestamped Authenticode signature: $Path ($($signature.Status))"
     }
 }
+function Assert-Publisher([string]$Path) {
+    Assert-Signed $Path
+    $signer = (Get-AuthenticodeSignature -LiteralPath $Path).SignerCertificate.Subject
+    if ($signer -ne $Subject -and !$signer.StartsWith("$Subject,")) { throw "$Path is signed by $signer, not $Subject" }
+}
+function Assert-Covered([string]$Catalog, [string]$Directory) {
+    $signtool = Get-KitTool 'signtool.exe' 'x64'
+    foreach ($extension in '.inf', '.dll') {
+        $file = (Get-DriverFile $Directory $extension).FullName
+        $output = & $signtool verify /pa /c $Catalog $file 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "The signed catalog does not cover $file`n$($output -join "`n")" }
+    }
+}
 # The service carries its own version, so that its file stays the same from
 # release to release (rust/service); binaries.xml signs it under that version.
 $serviceVersion = (Select-String -LiteralPath (Join-Path $PSScriptRoot '..\service\Cargo.toml') -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -79,11 +94,21 @@ function Get-KitTool([string]$Name, [string]$Architecture) {
     if (!$tool) { throw "$Name was not found under $kits; the Windows Driver Kit provides it" }
     $tool.FullName
 }
-if ($Phase -ne 'CheckMetadata' -and !$SigningDirectory) { throw "-SigningDirectory is required for $Phase" }
+if ($Phase -notin 'CheckMetadata', 'CheckSigned' -and !$SigningDirectory) { throw "-SigningDirectory is required for $Phase" }
 if ($Phase -eq 'CheckMetadata') {
     foreach ($name in Get-Release) { Assert-Metadata (Join-Path $distribution $name) }
     $installer = Join-Path $TargetDirectory "butterpollo-setup-$Version.exe"
     if (Test-Path -LiteralPath $installer) { Assert-Metadata $installer }
+} elseif ($Phase -eq 'CheckSigned') {
+    # A finished package and its installer, signed elsewhere: nothing may be missing.
+    foreach ($name in Get-Release) { Assert-Publisher (Join-Path $distribution $name) }
+    foreach ($d in $drivers) {
+        $catalog = (Get-DriverFile $d.Path '.cat').FullName
+        Assert-Publisher $catalog
+        Assert-Covered $catalog $d.Path
+    }
+    Assert-Publisher (Join-Path $TargetDirectory "butterpollo-setup-$Version.exe")
+    Write-Host "Rubylight ${Version}: every signature is valid, timestamped and by $Subject"
 } elseif ($Phase -eq 'StageBinaries') {
     foreach ($name in Get-Release) {
         $source = Join-Path $distribution $name
@@ -122,7 +147,6 @@ if ($Phase -eq 'CheckMetadata') {
         foreach ($file in $inf, $dll, $catalog) { Copy-Item -LiteralPath $file.FullName -Destination $SigningDirectory }
     }
 } elseif ($Phase -eq 'ApplyDriver') {
-    $signtool = Get-KitTool 'signtool.exe' 'x64'
     foreach ($d in $drivers) {
         if (!(Test-Path -LiteralPath $d.Path)) { continue }
         $inf = Get-DriverFile $d.Path '.inf'
@@ -130,11 +154,7 @@ if ($Phase -eq 'CheckMetadata') {
         if (!(Test-Path -LiteralPath $catalog -PathType Leaf)) { throw "Missing signed catalog: $catalog" }
         Assert-Signed $catalog
         # The signed catalog must still cover the packaged INF and signed DLL.
-        foreach ($extension in '.inf', '.dll') {
-            $file = (Get-DriverFile $d.Path $extension).FullName
-            $output = & $signtool verify /pa /c $catalog $file 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "The signed catalog does not cover $file`n$($output -join "`n")" }
-        }
+        Assert-Covered $catalog $d.Path
         Copy-Item -LiteralPath $catalog -Destination $d.Path -Force
     }
 } else {

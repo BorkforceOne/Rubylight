@@ -37,6 +37,8 @@ jobs:
       run: ${{ steps.find.outputs.run }}
       tag: ${{ steps.find.outputs.tag }}
       signed_run: ${{ steps.find.outputs.signed_run }}
+      signed_name: ${{ steps.find.outputs.signed_name }}
+      sums: ${{ steps.find.outputs.sums }}
       probe: ${{ steps.find.outputs.probe }}
       needed: ${{ steps.find.outputs.needed }}
     steps:
@@ -97,7 +99,15 @@ jobs:
               echo "::error::$SIGNED_RUN is no successful Signing check of main: $made"
               exit 1
             fi
-            printf '%s\n' "signed_run=$SIGNED_RUN" "probe=$probe" needed=true >> "$GITHUB_OUTPUT"
+            name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNED_RUN/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .name | select(startswith("signed-files-before-release-"))')
+            if ! [[ "$name" =~ ^signed-files-before-release-[0-9]+$ ]]; then
+              echo "::error::Signing check $SIGNED_RUN keeps no signed files"
+              exit 1
+            fi
+            gh run download "$SIGNED_RUN" -R "$GITHUB_REPOSITORY" -n "$name" -D signed
+            sums=$(python3 rust/release/signed_files.py sums signed)
+            printf '%s\n' "signed_run=$SIGNED_RUN" "signed_name=$name" "sums=$sums" "probe=$probe" needed=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! [[ "${COMMIT:-$GITHUB_SHA}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
@@ -155,6 +165,8 @@ jobs:
           RUN: ${{ needs.find.outputs.run }}
           TAG: ${{ needs.find.outputs.tag }}
           SIGNED_RUN: ${{ needs.find.outputs.signed_run }}
+          SIGNED_NAME: ${{ needs.find.outputs.signed_name }}
+          SUMS: ${{ needs.find.outputs.sums }}
           PROBE: ${{ needs.find.outputs.probe }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -167,7 +179,8 @@ jobs:
               $line
             }
           } elseif ($env:SIGNED_RUN) {
-            gh run download $env:SIGNED_RUN -R $env:GITHUB_REPOSITORY -n not-a-release-signed-test-files -D candidate
+            gh run download $env:SIGNED_RUN -R $env:GITHUB_REPOSITORY -n $env:SIGNED_NAME -D candidate
+            python rust/release/signed_files.py sums candidate --expect $env:SUMS
           } else {
             gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" --jq '"package from run \(.id), \(.head_branch) \(.head_sha)"'
             gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D candidate
@@ -217,3 +230,18 @@ jobs:
             echo "::error::driver update test: not every part ran and passed"
             exit 1
           fi
+      # Only after every part passed: the tag's run publishes signed files only when a green run on main
+      # carries their name (rust/release/signed_files.py).
+      - name: Name the signed files that passed
+        if: needs.find.outputs.signed_run
+        env:
+          SIGNED_RUN: ${{ needs.find.outputs.signed_run }}
+          SUMS: ${{ needs.find.outputs.sums }}
+        run: echo "Signing check $SIGNED_RUN, SHA256SUMS $SUMS" | tee tested.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: needs.find.outputs.signed_run
+        with:
+          name: tested-signed-files-${{ needs.find.outputs.sums }}
+          path: tested.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -670,7 +670,9 @@ class Workflows(unittest.TestCase):
     def test_a_run_whose_parts_were_skipped_does_not_end_green(self):
         job = workflow(WORKFLOW)['jobs']['result']
         self.assertEqual((job['needs'], job['if']), (['find', 'test'], 'always()'))
-        [step] = job['steps']
+        step, *trace = job['steps']
+        # What says that signed files passed comes last, and only without always(): after a red step it never runs.
+        self.assertEqual([s['if'] for s in trace], ['needs.find.outputs.signed_run'] * 2)
         for find, needed, test, code in (
                 ('success', 'true', 'success', 0),
                 ('success', 'false', 'skipped', 0),

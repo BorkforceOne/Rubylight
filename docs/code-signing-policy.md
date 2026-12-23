@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Project](README.md#project)
 
-Rubylight's Windows releases are signed with the maintainer's code signing certificate for open-source developers, issued by Certum to **Open Source Developer Ramazan Kara**, starting with the first release after 4.7.1. Earlier releases are unsigned. The certificate's private key stays in Certum's cloud signing service (SimplySign). The release workflow signs in to it with the maintainer's Certum account and its one-time-code secret, stored as GitHub secrets that only the signing job of a run on `main` or a `v*` tag can read. Nightjar's Windows installers and `nightjar.exe` are signed with the same certificate in the same way.
+Rubylight's Windows releases are signed with the maintainer's code signing certificate for open-source developers, issued by Certum to **Open Source Developer Ramazan Kara**, starting with the first release after 4.7.1. Earlier releases are unsigned. The certificate's private key stays in Certum's cloud signing service (SimplySign). The signing workflow signs in to it with the maintainer's Certum account and its one-time-code secret, stored as GitHub secrets that only the signing job of a run on `main` or a `v*` tag can read. Nightjar's Windows installers and `nightjar.exe` are signed with the same certificate in the same way.
 
 ## Team roles
 
@@ -54,11 +54,12 @@ Drivers from other projects that setup installs come with their own install scri
 
 ## How a release is signed
 
-1. Pushing a version tag (`v2.*` to `v9.*`), or the maintainer starting the workflow's release on `main`, runs the Windows workflow on GitHub-hosted runners. It builds everything that ships from that commit and tests and lints the same commit in jobs of the same run. Nothing is signed until those pass.
-2. A separate signing job, the only one that can read the signing secrets, takes the built package and installer, logs its runner in to SimplySign ([certum-login.ps1](../client/scripts/certum-login.ps1)) and runs [sign-local.ps1](../rust/release/sign-local.ps1). That checks that the installer carries exactly that package, then signs Rubylight's own binaries, then the display driver's catalog, made from the signed driver DLL, then the installer built again from the signed package. Each signature gets a timestamp.
-3. The script checks every signature, its signer and its timestamp, and that the catalog covers the driver's files. The workflow publishes the release from the signed files only; if any step fails, nothing is published, signed or unsigned.
+1. A push to `main` runs the Windows workflow on GitHub-hosted runners. It builds everything that ships from that commit and tests and lints the same commit in jobs of the same run. Nothing is signed until those pass.
+2. The maintainer starts a separate signing workflow, whose only job is the only one that can read the signing secrets. It takes the built package and installer, logs its runner in to SimplySign ([certum-login.ps1](../client/scripts/certum-login.ps1)) and runs [sign-local.ps1](../rust/release/sign-local.ps1). That checks that the installer carries exactly that package, then signs Rubylight's own binaries, then the display driver's catalog, made from the signed driver DLL, then the installer built again from the signed package. Each signature gets a timestamp.
+3. The script checks every signature, its signer and its timestamp, and that the catalog covers the driver's files. The signed files are then tested: updating from earlier releases, going back and uninstalling.
+4. Pushing a version tag (`v2.*` to `v9.*`), or the maintainer starting the workflow's release on `main`, publishes exactly those signed files. The workflow checks first that they come from the green build of that commit, are unchanged since they were signed and passed that test ([signed_files.py](../rust/release/signed_files.py)), and checks every signature again. If anything doesn't fit, nothing is published, signed or unsigned.
 
-Pull requests and ordinary pushes to `main` are never signed. Changes to build scripts and the workflow are reviewed like any other source code, because they decide what gets signed.
+Pull requests are never signed, and a push to `main` signs nothing by itself. Changes to build scripts and the workflow are reviewed like any other source code, because they decide what gets signed.
 
 ## Privacy
 

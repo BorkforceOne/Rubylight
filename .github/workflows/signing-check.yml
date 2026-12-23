@@ -1,18 +1,18 @@
-# Checks that CI can still sign with the maintainer's Certum certificate: logs a
-# runner in to SimplySign (client/scripts/certum-login.ps1) and signs main's
-# latest Windows build with rust/release/sign-local.ps1, exactly as a release's
-# certum job does, then throws the result away. Run it by hand before a release
-# after anything changed on Certum's side (a new SimplySign Desktop, a renewed
-# certificate), or when certum failed. With `keep` the signed files stay one day
-# for the Driver update test (driver-update.yml, `signed_run`), under a name that
-# says they are no release. Any GitHub account can download them meanwhile, so it
-# takes only the version of a release still to come.
+# Signs main's latest Windows build with the maintainer's Certum certificate: logs a
+# runner in to SimplySign (client/scripts/certum-login.ps1) and signs with
+# rust/release/sign-local.ps1. With `keep` these are the files of the next release:
+# they stay seven days for the Driver update test (driver-update.yml, `signed_run`),
+# and the tag's run publishes them once that has passed (rust/release/signed_files.py).
+# It doesn't sign again. Any GitHub account can download them meanwhile, so it takes
+# only the version of a release still to come. Without `keep` the result is thrown
+# away: that only shows that signing still works, after anything changed on Certum's
+# side (a new SimplySign Desktop, a renewed certificate).
 name: Signing check
 on:
   workflow_dispatch:
     inputs:
       keep:
-        description: Keep the signed files for a day, for the Driver update test
+        description: Keep the signed files, for the Driver update test and the release
         type: boolean
         default: false
 permissions:
@@ -41,14 +41,16 @@ jobs:
           $version = $setup.BaseName -replace '^butterpollo-setup-', ''
           if ($env:KEEP -eq 'true') {
             # Two different signed files of one version must never be about.
-            $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
+            # A tag alone is no release: its run may have stopped because these files were missing.
+            $releases = @(gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            if ($tags -contains "refs/tags/v$version") { throw "v$version is released already: main needs the next release's version before its signed files are kept" }
+            if ($releases -contains "v$version") { throw "v$version is released already: main needs the next release's version before its signed files are kept" }
           }
           New-Item -ItemType Directory unsigned | Out-Null
           Move-Item $setup.FullName "unsigned\rubylight-setup-$version.exe"
           Move-Item build\butterpollo-rust-release.zip "unsigned\rubylight-$version-windows-x64.zip"
           "VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD=$run" >> $env:GITHUB_ENV
           Write-Host "Signing run $run's build of $version"
       - name: Windows Driver Kit
         run: |
@@ -74,7 +76,8 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: inputs.keep
         with:
-          name: not-a-release-signed-test-files
+          # The tag's run finds them by the build they were made from.
+          name: signed-files-before-release-${{ env.BUILD }}
           path: ${{ runner.temp }}/certum/out/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7

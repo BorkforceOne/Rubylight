@@ -256,6 +256,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          CERTUM_SIGNING: ${{ vars.CERTUM_SIGNING }}
         run: |
           # With SignPath configured every release is signed, and only release
           # runs sign (SignPath asks an approver for each request), so a
@@ -276,6 +277,11 @@ jobs:
             passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
               --jq '[.jobs[] | select((.name == "checks" or .name == "windows" or .name == "installed") and .conclusion == "success") | .name] | unique | join(" ")') || passed=
             if [ -z "$artifact" ] || [ "$passed" != 'checks installed windows' ]; then run=; fi
+          fi
+          if [ -z "$run" ] && [ "$CERTUM_SIGNING" = true ]; then
+            # A build made now would have no signed files, and this run signs nothing itself (certum).
+            echo "::error::main has no finished green build of $GITHUB_SHA whose files could have been signed"
+            exit 1
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "::notice::reusing the build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"; fi
@@ -960,61 +966,48 @@ jobs:
       - name: Remove the RCs a full release replaced
         if: steps.newest.outputs.skip != 'true'
         run: node .github/scripts/rc.mjs prune
-  # Signs the release with the maintainer's Certum code signing certificate when
-  # the repository variable CERTUM_SIGNING is 'true' (SignPath, when configured,
-  # signs instead). The key stays in Certum's cloud: client/scripts/certum-login.ps1
-  # logs this runner in to SimplySign with the release-signing environment's
-  # secrets, and rust/release/sign-local.ps1 signs the binaries, the display
-  # driver's catalog and the installer in SignPath's order. Only this job sees the
-  # secrets; publish never publishes without its signed files.
+  # The signed files of the release when the repository variable CERTUM_SIGNING is 'true'
+  # (SignPath, when configured, signs instead). They were signed before the tag, by the
+  # Signing check with `keep`, and went through the Driver update test. This job takes them
+  # only if commit, build, checksums, test and signatures all fit (rust/release/signed_files.py).
+  # Otherwise it stops and says what doesn't: it has no secrets and never logs in to
+  # SimplySign, so it may run again. publish never publishes without its files.
   certum:
-    needs: [tag, checks, windows]
-    if: ${{ !cancelled() && vars.CERTUM_SIGNING == 'true' && needs.tag.result == 'success' && needs.tag.outputs.sign != 'true' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success')) }}
+    needs: tag
+    if: ${{ !cancelled() && vars.CERTUM_SIGNING == 'true' && needs.tag.result == 'success' && needs.tag.outputs.sign != 'true' }}
     runs-on: windows-2022
-    timeout-minutes: 30
-    environment: release-signing
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
     env:
-      GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.tag.outputs.version }}
-      BUILD: ${{ needs.tag.outputs.run || github.run_id }}
+      BUILD: ${{ needs.tag.outputs.run }}
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: The unsigned build
-        run: |
-          gh run download $env:BUILD -n butterpollo-rust-windows-x64 -D build
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory unsigned | Out-Null
-          Move-Item "build\butterpollo-setup-$env:VERSION.exe" "unsigned\rubylight-setup-$env:VERSION.exe"
-          Move-Item build\butterpollo-rust-release.zip "unsigned\rubylight-$env:VERSION-windows-x64.zip"
-      # Inf2Cat catalogs the signed driver; installed only when the image lacks it.
-      - name: Windows Driver Kit
-        run: |
-          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
-          if (Test-Path "$kits\bin\*\x86\Inf2Cat.exe") { exit 0 }
-          winget install --id Microsoft.WindowsWDK.10.0.26100 --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if (!(Test-Path "$kits\bin\*\x86\Inf2Cat.exe")) { throw 'Inf2Cat is still missing after installing the Windows Driver Kit' }
-      - name: Log in to SimplySign
+        with:
+          persist-credentials: false
+      - name: Take the signed and tested files
         env:
-          CERTUM_USERNAME: ${{ secrets.CERTUM_USERNAME }}
-          CERTUM_TOTP_SECRET: ${{ secrets.CERTUM_TOTP_SECRET }}
-        run: .\client\scripts\certum-login.ps1
-      - name: Sign
-        run: .\rust\release\sign-local.ps1 -Tag "v$env:VERSION" -From unsigned -NoUpload -WorkDirectory "$env:RUNNER_TEMP\certum"
+          GH_TOKEN: ${{ github.token }}
+        run: python rust/release/signed_files.py take --build $env:BUILD --commit $env:GITHUB_SHA --version $env:VERSION --out signed
+      - name: Check the signatures
+        run: |
+          Expand-Archive "signed\rubylight-$env:VERSION-windows-x64.zip" -DestinationPath target
+          Copy-Item "signed\rubylight-setup-$env:VERSION.exe" "target\butterpollo-setup-$env:VERSION.exe"
+          foreach ($phase in 'CheckMetadata', 'CheckSigned') { .\rust\release\sign-artifacts.ps1 -Phase $phase -TargetDirectory target -Version $env:VERSION }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: rubylight-signed
-          path: ${{ runner.temp }}/certum/out/
+          path: signed/
           if-no-files-found: error
           retention-days: 7
   publish:
     needs: [tag, checks, windows, installed, certum]
-    # With CERTUM_SIGNING nothing is published unless certum signed it.
+    # With CERTUM_SIGNING nothing is published but the signed files certum took.
     if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success' && needs.installed.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1026,7 +1019,7 @@ jobs:
       VERSION: ${{ needs.tag.outputs.version }}
       TAG: ${{ needs.tag.outputs.tag }}
       BUILD: ${{ needs.tag.outputs.run || github.run_id }}
-      # certum's signed files, when it signed them.
+      # The signed files certum took, when it did.
       CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}
       # Otherwise, with LOCAL_SIGNING the release stays a draft until the maintainer
       # signs its Windows files and publishes it with rust/release/sign-local.ps1.
