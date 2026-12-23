@@ -1,6 +1,7 @@
 //! Boundary and retirement tests for the private worker transport.
 
 use super::*;
+use crate::workstation::{AccessPath, Attachment, Role};
 use std::{cell::RefCell, rc::Rc};
 
 #[test]
@@ -47,6 +48,59 @@ fn approvals_are_one_use_and_cannot_move_across_pipes_sessions_or_presentations(
     assert!(offers.offer(1, scope, 123).is_err());
     offers.clear();
     assert!(offers.offer(1, scope, 123).is_ok());
+}
+
+/// Shows whether anybody still has it.
+struct Pipe {
+    _open: Arc<()>,
+}
+
+impl Port for Pipe {
+    fn try_send(&mut self, _: &[u8]) -> Result<bool> {
+        Ok(true)
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_place_closes_with_its_window_even_while_the_pipe_is_being_opened() {
+    let owner = Attachment {
+        id: AttachmentId(Uuid::new_v4()),
+        device: "dev-a".into(),
+        role: Role::Control,
+        path: AccessPath::Lan,
+        presentation: PresentationId::new(),
+        generation: 1,
+        input_generation: None,
+        viewer: None,
+    };
+    let mut leases = Leases::default();
+    let one = Arc::new(());
+    let pipe = || Pipe { _open: one.clone() };
+    let closed = || Arc::strong_count(&one) == 1;
+
+    let place = leases.reserve(&owner, Some(42)).unwrap();
+    leases.withdraw_application(43);
+    let mut lease = place.open(Some(42), pipe()).unwrap();
+    assert!(lease.try_send(&[]).unwrap());
+    leases.withdraw_application(42);
+    assert!(lease.try_send(&[]).is_err() && closed());
+
+    // The program is withdrawn or everybody has to leave, and only then the pipe opens.
+    let ends: [fn(&mut Leases); 2] = [
+        |all| all.withdraw_application(42),
+        |all| all.reconcile(None),
+    ];
+    for end in ends {
+        let place = leases.reserve(&owner, Some(42)).unwrap();
+        end(&mut leases);
+        assert!(place.open(Some(42), pipe()).is_err() && closed());
+    }
+    let place = leases.reserve(&owner, Some(42)).unwrap();
+    let other = place.open(Some(43), pipe());
+    assert!(other.is_err() && closed(), "the pipe of another program");
 }
 
 #[derive(Default, Clone)]
@@ -1153,7 +1207,8 @@ mod ended_window {
                 });
                 let mut leases = Leases::default();
                 let port = Duplex(to_worker, from_worker);
-                let mut feed = connect(&mut leases, port, binding, &session, surface).unwrap();
+                let lease = leases.reserve(&owner, None).unwrap();
+                let mut feed = connect(lease, port, binding, &session, surface).unwrap();
                 let mut receiver = feed.subscribe(&mut host, &owner).unwrap();
                 while !feed.advance(&mut host, 6000).unwrap() {}
                 assert!(

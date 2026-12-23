@@ -27,6 +27,7 @@
 pub mod approval;
 mod audience;
 pub mod audio;
+mod beside;
 pub mod clipboard;
 mod emergency;
 mod watch;
@@ -429,23 +430,29 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
         selection: Selection,
     ) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L, W>>, CoordinatorError> {
         let surface = Surface::open(self, publisher, publisher.presentation)?;
-        let result = self
-            .provider
-            .get()
-            .video(&mut self.media, selection, surface);
+        let lease = self
+            .media
+            .reserve(publisher, selection.application_id())
+            .map_err(CoordinatorError::Provider)?;
+        let result = self.provider.get().video(lease, selection, surface);
         self.recheck_isolation()?;
         let mut feed = result.map_err(CoordinatorError::Provider)?;
+        self.follow_grant(publisher, &mut feed);
+        Ok(feed)
+    }
+}
+
+impl<P: WorkstationProvider> Coordinator<P> {
+    /// The window ends with the grant this controller came in with, and has its profile.
+    fn follow_grant<S: WindowSource>(&self, publisher: &Attachment, feed: &mut Feed<S>) {
         if let Some((id, access)) = &self.start_access
             && *id == publisher.id
         {
             feed.require_approval(access.watch_grant());
             feed.apply_profile(access.profile.into());
         }
-        Ok(feed)
     }
-}
 
-impl<P: WorkstationProvider> Coordinator<P> {
     pub fn new(provider: P) -> Self {
         Self {
             window_input: None,
@@ -2627,6 +2634,7 @@ fn validate_frame(
 
 #[cfg(test)]
 mod tests {
+    mod beside;
     mod consent;
     mod emergency;
     mod handoff;

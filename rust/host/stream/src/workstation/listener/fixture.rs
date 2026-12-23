@@ -69,30 +69,37 @@ fn open<D: ChildDesktop>(
     live: &mut Live<D>,
     services: &Arc<dyn Services>,
     publisher: &Attachment,
-    app: butterpollo_session::workstation::supervisor::Application,
+    app: Application,
     choices: Option<butterpollo_media_policy::workstation::UserChoices>,
 ) -> Result<Feed<BoxedWindow>, Cause> {
-    if app.reopen.is_some() {
-        return Err("only its saved place is known".to_owned());
-    }
-    let Some(source) = services.test_window(app.id) else {
-        return Err("this test has no such window".to_owned());
-    };
+    let source = window(services, app)?;
+    show(source, live, services, publisher, app, choices)
+}
+
+/// The test's window. A test can take its time here, as the worker does.
+fn window(services: &Arc<dyn Services>, app: Application) -> Result<BoxedWindow, Cause> {
+    running(app)?;
+    let source = services.test_window(app.id);
+    source
+        .map(BoxedWindow)
+        .ok_or_else(|| "this test has no such window".to_owned())
+}
+
+fn show<D: ChildDesktop>(
+    source: BoxedWindow,
+    live: &mut Live<D>,
+    services: &Arc<dyn Services>,
+    publisher: &Attachment,
+    app: Application,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+) -> Result<Feed<BoxedWindow>, Cause> {
     let format = source
         .stream_format()
         .map_err(|error| format!("{error:?}"))?;
     let surface = Surface::open(live, publisher, publisher.presentation)
         .map_err(|error| format!("{error:?}"))?;
-    let mut feed = Feed::paced(surface, BoxedWindow(source), format);
-    let approved = services.clone();
-    let owner = publisher.clone();
-    feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
-        .map_err(|error| format!("{error:?}"))?;
-    if let Some(choices) = choices {
-        feed.set_choices(choices)
-            .map_err(|error| format!("{error:?}"))?;
-    }
-    Ok(feed)
+    let feed = Feed::paced(surface, source, format);
+    approve(feed, services, publisher, app, choices)
 }
 
 pub(in crate::workstation) fn start<D: ChildDesktop + Send + 'static>(
@@ -118,14 +125,12 @@ pub(in crate::workstation) fn connect<D: ChildDesktop + Send + 'static>(
         return join_publisher(engine, member, socket);
     }
     let publisher = member.clone();
-    let source = |live: &mut Live<D>, app| {
-        open(
-            live,
-            &engine.resources.services,
-            &publisher,
-            app,
-            engine.choices(),
-        )
+    let source = |live: &Mutex<Live<D>>, app| {
+        let services = &engine.resources.services;
+        let source = window(services, app)?;
+        let choices = engine.choices();
+        let mut live = live.lock().map_err(|_| "the host is gone".to_owned())?;
+        show(source, &mut live, services, &publisher, app, choices)
     };
     let restart = |engine: &Engine<D>, live: &mut Live<D>, owner: &Attachment| {
         start(engine, live, owner, engine.choices())

@@ -8,7 +8,7 @@ pub use applications::{ApplicationLease, Applications};
 mod fragments;
 mod input;
 mod leases;
-pub(in crate::workstation) use leases::Leases;
+pub(in crate::workstation) use leases::{Leases, Reserved};
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -763,7 +763,7 @@ fn exchange<P, T>(
 /// Completes the host half only for the same verified worker and scope.
 /// The private source cannot be extracted and used by another coordinator.
 pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
-    leases: &mut Leases,
+    lease: Reserved,
     port: P,
     binding: Binding,
     worker: &ProviderSession,
@@ -771,7 +771,7 @@ pub(in crate::workstation) fn connect<P: Port + Send + 'static>(
 ) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<P>>> {
     require(surface.provider == *worker && binding.selection.accepts(&surface))?;
     let mut exchange = Exchange {
-        port: leases.insert(&surface, binding.selection.application_id(), port)?,
+        port: lease.open(binding.selection.application_id(), port)?,
         key: binding.key(),
         sequence: 0,
         pending: None,

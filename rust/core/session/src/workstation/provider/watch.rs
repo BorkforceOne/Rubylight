@@ -37,6 +37,12 @@ fn locked<T: ?Sized>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 /// for the coordinator while it has the provider.
 pub(super) struct Shared<P>(Arc<Mutex<P>>);
 
+impl<P> Clone for Shared<P> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
 impl<P> Shared<P> {
     pub(super) fn new(provider: P) -> Self {
         Self(Arc::new(Mutex::new(provider)))
@@ -58,11 +64,33 @@ impl<P> Shared<P> {
 
 /// One finished check. `epoch` is the gate's from before it began, so a change reported
 /// meanwhile makes it worthless.
-struct Look {
+pub(super) struct Look {
     epoch: u64,
     began: Instant,
     at: Instant,
     seen: Result<IsolationEvidence, ProviderError>,
+}
+
+impl Look {
+    /// By whoever has the provider now. The wait for it is no part of the check.
+    pub(super) fn take<P: WorkstationProvider>(
+        provider: &mut P,
+        session: &ProviderSession,
+        gate: &PlaybackGate<()>,
+    ) -> Self {
+        let (epoch, began) = (gate.begin_verify(), Instant::now());
+        let seen = provider.observe(session);
+        if seen.is_err() {
+            // Before anybody can hear of it.
+            gate.invalidate();
+        }
+        Self {
+            epoch,
+            began,
+            at: Instant::now(),
+            seen,
+        }
+    }
 }
 
 struct Board {
@@ -162,21 +190,10 @@ fn look_after<P: WorkstationProvider>(
         let Some(provider) = provider.upgrade() else {
             return;
         };
-        let start = Instant::now();
-        began = Some(start);
-        let epoch = gate.begin_verify();
-        let seen = locked(&provider).observe(session);
-        let failed = seen.is_err();
-        if failed {
-            // Before anybody can hear of it.
-            gate.invalidate();
-        }
-        locked(&shelf.0).look = Some(Look {
-            epoch,
-            began: start,
-            at: Instant::now(),
-            seen,
-        });
+        let look = Look::take(&mut *locked(&provider), session, gate);
+        began = Some(look.began);
+        let failed = look.seen.is_err();
+        locked(&shelf.0).look = Some(look);
         if failed {
             return;
         }
@@ -276,30 +293,37 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.ensure_clean()?;
         self.reap_connections()?;
         if let Some(look) = self.watch.as_ref().and_then(Watch::ask) {
-            let evidence = match look.seen {
-                Ok(evidence) => evidence,
-                Err(error) => {
-                    self.block_current()?;
-                    return Err(CoordinatorError::Provider(error));
-                }
-            };
-            // Somebody may have checked for themselves since, and the policy
-            // takes no evidence older than what it has.
-            if self
-                .policy
-                .as_ref()
-                .is_none_or(|policy| evidence.sample > policy.last_sample)
-            {
-                self.accept_observation(evidence)?;
-            }
-            if quick(look.began, look.at) {
-                // Refused if a change was reported meanwhile.
-                let _ = self.playback_gate.publish(look.epoch, (), look.at);
-            }
+            self.hear(look)?;
         }
         let lasts = self.playback_gate.is_valid(Instant::now()) || self.check_for_all()?;
         self.check_live_grant()?;
         Ok(lasts)
+    }
+
+    /// Learn what a check beside the coordinator found. A quick one speaks for the pictures
+    /// after it, too.
+    pub(super) fn hear(&mut self, look: Look) -> Result<(), CoordinatorError> {
+        let evidence = match look.seen {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                self.block_current()?;
+                return Err(CoordinatorError::Provider(error));
+            }
+        };
+        // Somebody may have checked for themselves since, and the policy
+        // takes no evidence older than what it has.
+        if self
+            .policy
+            .as_ref()
+            .is_none_or(|policy| evidence.sample > policy.last_sample)
+        {
+            self.accept_observation(evidence)?;
+        }
+        if quick(look.began, look.at) {
+            // Refused if a change was reported meanwhile.
+            let _ = self.playback_gate.publish(look.epoch, (), look.at);
+        }
+        Ok(())
     }
 
     /// A full check here and now. True if those after it may rely on it as well.

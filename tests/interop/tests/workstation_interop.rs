@@ -187,6 +187,16 @@ impl Child {
         *self.open_windows.lock().unwrap() = Some(windows.to_vec());
     }
 
+    /// The next window that is opened takes until the answer lets it go on.
+    fn next_window_waits(&self) -> std::sync::mpsc::Sender<()> {
+        let (go, wait) = std::sync::mpsc::channel();
+        let waits: Happens = Box::new(move |_| {
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+        });
+        *self.while_opening.lock().unwrap() = Some(waits);
+        go
+    }
+
     /// Someone copies `text` in the workstation.
     fn copy_in_work(&self, text: String) {
         *self.copied_text.lock().unwrap() = Some(text);
@@ -2178,6 +2188,22 @@ fn ask_for_windows(
     live: &mut Connection,
     revision: u64,
 ) -> Result<(nightjar_core::work_video::Video, Vec<SurfaceKey>), nightjar_core::work_video::Error> {
+    let asked = request_windows(live, revision);
+    let reply = loop {
+        let record = live
+            .channels
+            .transport()
+            .receive()
+            .expect("the Work connection stays open");
+        if record.starts_with(b"RWBN") {
+            break record;
+        }
+    };
+    take_windows(live, asked, &reply)
+}
+
+/// The first half of [`ask_for_windows`]. Whatever streams goes on until the answer.
+fn request_windows(live: &mut Connection, revision: u64) -> nightjar_core::work_video::Negotiation {
     let (negotiation, request) =
         nightjar_core::work_video::Pending::new(&mut live.windows, live.stamp, revision)
             .unwrap()
@@ -2189,20 +2215,18 @@ fn ask_for_windows(
             )
             .unwrap();
     live.channels.transport().send(&request).unwrap();
-    let reply = loop {
-        let record = live
-            .channels
-            .transport()
-            .receive()
-            .expect("the Work connection stays open");
-        if record.starts_with(b"RWBN") {
-            break record;
-        }
-    };
-    let (video, _) = negotiation.accept(
+    negotiation
+}
+
+fn take_windows(
+    live: &mut Connection,
+    asked: nightjar_core::work_video::Negotiation,
+    reply: &[u8],
+) -> Result<(nightjar_core::work_video::Video, Vec<SurfaceKey>), nightjar_core::work_video::Error> {
+    let (video, _) = asked.accept(
         &mut live.windows,
         live.channels.transport().binding().unwrap(),
-        &reply,
+        reply,
     )?;
     let surfaces = &live.windows.snapshot().unwrap().surfaces;
     Ok((video, surfaces.iter().map(|surface| surface.key).collect()))
@@ -2386,6 +2410,31 @@ impl<const N: usize> Windows<N> {
     /// As Nightjar does then: ask for the windows, of which there are `M` now.
     async fn asked_again<const M: usize>(mut self, revision: u64) -> Windows<M> {
         let (video, keys) = subscribe(&mut self.live, revision);
+        self.now_shows(video, keys).await
+    }
+
+    /// The answer to [`request_windows`].
+    async fn answered<const M: usize>(
+        mut self,
+        asked: nightjar_core::work_video::Negotiation,
+    ) -> Windows<M> {
+        let mut reply = None;
+        until("the answer", Duration::from_secs(10), || {
+            if let Some(Event::Other(bytes)) = self.event() {
+                reply = Some(bytes);
+            }
+            reply.is_some()
+        })
+        .await;
+        let (video, keys) = take_windows(&mut self.live, asked, &reply.unwrap()).unwrap();
+        self.now_shows(video, keys).await
+    }
+
+    async fn now_shows<const M: usize>(
+        self,
+        video: nightjar_core::work_video::Video,
+        keys: Vec<SurfaceKey>,
+    ) -> Windows<M> {
         let mut windows = Windows {
             live: self.live,
             video,
@@ -2499,6 +2548,72 @@ async fn a_window_that_closes_while_another_opens_takes_no_other_along() -> Resu
             "only the one that stays in the list is tried again"
         );
     }
+    Ok(())
+}
+
+/// A program takes its time to open its window. Whatever streams already goes on meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_opens_slowly_stops_no_other_one() -> Result<()> {
+    let work = Work::new().await?;
+    let mut windows = TwoWindows::subscribed(&work).await?;
+    work.child.show_only(&[42, 44, 45]);
+    let go = work.child.next_window_waits();
+    let asked = request_windows(&mut windows.live, 3);
+    until("it is being opened", Duration::from_secs(5), || {
+        windows.event();
+        work.child.opened.load(Ordering::SeqCst) == 3
+    })
+    .await;
+    windows.show_pictures().await;
+    go.send(()).unwrap();
+    let mut three = windows.answered::<3>(asked).await;
+    assert_eq!(three.type_into(&work, 2).await, [(45, 0x04)]);
+    Ok(())
+}
+
+/// Its picture ends, for example because its size changed, and it is still in the list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_stops_while_another_opens_begins_again() -> Result<()> {
+    let work = Work::new().await?;
+    let mut windows = TwoWindows::subscribed(&work).await?;
+    work.child.show_only(&[42, 44, 45]);
+    let go = work.child.next_window_waits();
+    let asked = request_windows(&mut windows.live, 3);
+    work.child.fail_first_window.store(true, Ordering::SeqCst);
+    windows.only_ends(&[0], 1).await;
+    work.child.fail_first_window.store(false, Ordering::SeqCst);
+    go.send(()).unwrap();
+    let mut three = windows.answered::<3>(asked).await;
+    assert_eq!(three.type_into(&work, 0).await, [(42, 0x04)]);
+    Ok(())
+}
+
+/// The connection ends while the first of two new windows is being opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_more_opens_for_a_device_that_left() -> Result<()> {
+    let work = Work::new().await?;
+    let child = &work.child;
+    child.show_only(&[42]);
+    let mut windows = Windows::<1>::subscribed(&work).await?;
+    child.show_only(&[42, 44, 45]);
+    let go = child.next_window_waits();
+    let _asked = request_windows(&mut windows.live, 3);
+    let opened = || child.opened.load(Ordering::SeqCst);
+    until(
+        "the first one is being opened",
+        Duration::from_secs(5),
+        || {
+            windows.event();
+            opened() == 2
+        },
+    )
+    .await;
+    drop(windows);
+    // The host finds out with the next picture.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    go.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(opened(), 2);
     Ok(())
 }
 

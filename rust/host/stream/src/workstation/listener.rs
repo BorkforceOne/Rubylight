@@ -19,7 +19,7 @@ use butterpollo_session::workstation::{
         feed::{Feed, WindowSource, video},
     },
     provider::{CoordinatorError, CoordinatorPhase, ProviderError, clipboard},
-    supervisor::{SupervisedDesktop, VideoLauncher},
+    supervisor::{Application, SupervisedDesktop, VideoLauncher},
     transfer::service,
 };
 use rubylight_wire::work_bind::{self, transport::ServerTransport};
@@ -391,25 +391,61 @@ fn open_approved_feed<L>(
     live: &mut Live<SupervisedDesktop<L>>,
     services: &Arc<dyn Services>,
     owner: &Attachment,
-    app: butterpollo_session::workstation::supervisor::Application,
+    app: Application,
     choices: Option<butterpollo_media_policy::workstation::UserChoices>,
 ) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L>>, Cause>
 where
     L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia> + Send + 'static,
     L::Handle: Send,
 {
-    if app.reopen.is_some() {
-        return Err("only its saved place is known".to_owned());
-    }
+    running(app)?;
     let selection = live
         .select_running_window(owner, app)
         .map_err(|error| format!("choosing it: {error:?}"))?;
     // Pictures and sound go on beside the full checks from here on.
     live.keep_isolation_watched()
         .map_err(|error| format!("watching its session: {error:?}"))?;
-    let mut feed = live
+    let feed = live
         .open_window(owner, selection)
         .map_err(|error| format!("opening its video: {error:?}"))?;
+    approve(feed, services, owner, app, choices)
+}
+
+/// Like [`open_approved_feed`], and the pictures of the other windows go on meanwhile.
+fn open_approved_feed_beside<L>(
+    live: &Mutex<Live<SupervisedDesktop<L>>>,
+    services: &Arc<dyn Services>,
+    owner: &Attachment,
+    app: Application,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L>>, Cause>
+where
+    L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia> + Send + 'static,
+    L::Handle: Send,
+{
+    running(app)?;
+    let selection = Live::select_window_beside(live, owner, app)
+        .map_err(|error| format!("choosing it: {error:?}"))?;
+    let feed = Live::open_window_beside(live, owner, selection)
+        .map_err(|error| format!("opening its video: {error:?}"))?;
+    approve(feed, services, owner, app, choices)
+}
+
+fn running(app: Application) -> Result<(), Cause> {
+    if app.reopen.is_some() {
+        return Err("only its saved place is known".to_owned());
+    }
+    Ok(())
+}
+
+/// A window shows nothing before it has its approval, which can be taken back at any time.
+fn approve<S: WindowSource>(
+    mut feed: Feed<S>,
+    services: &Arc<dyn Services>,
+    owner: &Attachment,
+    app: Application,
+    choices: Option<butterpollo_media_policy::workstation::UserChoices>,
+) -> Result<Feed<S>, Cause> {
     let approved = services.clone();
     let owner = owner.clone();
     feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
@@ -425,7 +461,7 @@ type OpenBrowserFeed<D, S> = fn(
     &mut Live<D>,
     &Arc<dyn Services>,
     &Attachment,
-    butterpollo_session::workstation::supervisor::Application,
+    Application,
     Option<butterpollo_media_policy::workstation::UserChoices>,
 ) -> Result<Feed<S>, Cause>;
 
@@ -873,9 +909,8 @@ pub(super) fn supervised<
         return join_publisher(engine, member, socket);
     }
     let publisher = member.clone();
-    let open = |live: &mut Live<SupervisedDesktop<L>>,
-                app: butterpollo_session::workstation::supervisor::Application| {
-        open_approved_feed(
+    let open = |live: &Mutex<Live<SupervisedDesktop<L>>>, app: Application| {
+        open_approved_feed_beside(
             live,
             &engine.resources.services,
             &publisher,
@@ -1199,10 +1234,7 @@ fn serve<
     h: &Shared,
     m: Attachment,
     socket: ServerTransport,
-    open: impl Fn(
-        &mut Live<D>,
-        butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Cause>,
+    open: impl Fn(&Mutex<Live<D>>, Application) -> Result<Feed<S>, Cause> + Sync,
     restart_browser: F,
 ) -> Result<(), Error> {
     let services = engine.resources.services.clone();
@@ -1700,10 +1732,7 @@ fn serve_loop<
     m: Attachment,
     owner_grant: Option<&(dyn Fn() -> bool + Send + Sync)>,
     socket: ServerTransport,
-    open: impl Fn(
-        &mut Live<D>,
-        butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Cause>,
+    open: impl Fn(&Mutex<Live<D>>, Application) -> Result<Feed<S>, Cause> + Sync,
     incoming: mpsc::Receiver<Viewer>,
     viewers: &mut Audience,
     feeds: &mut Vec<Feed<S>>,
@@ -1714,21 +1743,31 @@ fn serve_loop<
 ) -> Result<(), Error> {
     let m_pin = m.clone();
     let mut workers: Vec<FeedWorker<S>> = feeds.drain(..).map(FeedWorker::new).collect();
-    let result = serve_loop_inner(
+    let finder = layout::Finder {
         engine,
-        h,
-        m,
-        owner_grant,
-        socket,
-        open,
-        incoming,
-        viewers,
-        &mut workers,
-        ids,
-        browser,
-        browser_feed,
-        browser_member,
-    );
+        member: &m_pin,
+        open: &open,
+    };
+    let result = std::thread::scope(|scope| {
+        let mut looking = layout::Looking::new(scope, finder);
+        let result = serve_loop_inner(
+            engine,
+            h,
+            m,
+            owner_grant,
+            socket,
+            &mut looking,
+            incoming,
+            viewers,
+            &mut workers,
+            ids,
+            browser,
+            browser_feed,
+            browser_member,
+        );
+        looking.end();
+        result
+    });
     // Unconditionally join all background feed workers and return every live
     // feed before returning, including on error paths. Any stalled worker's
     // app ID and viewer sender slot are retired in lockstep so handoff cannot
@@ -1746,16 +1785,14 @@ fn serve_loop<
 fn serve_loop_inner<
     D: ChildDesktop + Send + 'static,
     S: WindowSource<Encoded = AccessUnit> + Send + 'static,
+    O: Fn(&Mutex<Live<D>>, Application) -> Result<Feed<S>, Cause> + Sync,
 >(
     engine: &Engine<D>,
     h: &Shared,
     m: Attachment,
     owner_grant: Option<&(dyn Fn() -> bool + Send + Sync)>,
     socket: ServerTransport,
-    open: impl Fn(
-        &mut Live<D>,
-        butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Cause>,
+    looking: &mut layout::Looking<'_, '_, D, S, O>,
     incoming: mpsc::Receiver<Viewer>,
     viewers: &mut Audience,
     workers: &mut Vec<FeedWorker<S>>,
@@ -2302,7 +2339,11 @@ fn serve_loop_inner<
                 }
             }
         }
+        // The windows that stream already go on until the look is over.
         if layout.look_due(Instant::now()) {
+            looking.start(ids)?;
+        }
+        if let Some(found) = looking.finished() {
             let socket = if let Some(member) = member.as_mut() {
                 member.transport()
             } else {
@@ -2314,7 +2355,7 @@ fn serve_loop_inner<
                 senders: &mut senders,
                 audience: &mut *audience,
             };
-            let mut arranged = streams.look(engine, &m, &open)?;
+            let mut arranged = streams.arrange_open(&looking.finder, found?)?;
             for &window in &arranged.left_out {
                 let why = "it closed, or isn't allowed any more";
                 picture_log.stopped(

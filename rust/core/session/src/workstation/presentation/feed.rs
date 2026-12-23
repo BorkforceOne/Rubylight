@@ -307,7 +307,7 @@ impl<S: WindowSource> Feed<S> {
         }
     }
 
-    pub(super) fn validate_live<P: WorkstationProvider>(
+    pub(in crate::workstation) fn validate_live<P: WorkstationProvider>(
         &mut self,
         host: &mut Coordinator<P>,
     ) -> Result<(), CoordinatorError> {

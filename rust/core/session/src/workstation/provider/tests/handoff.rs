@@ -69,7 +69,7 @@ impl Desk {
             .unwrap()
     }
 
-    fn start(&self) -> (Host, Attachment) {
+    pub(super) fn start(&self) -> (Host, Attachment) {
         let mut host = Host::new(FakeProvider::new());
         let attempt = host
             .begin_paired_start(
@@ -88,7 +88,7 @@ impl Desk {
         (host, live.attachment)
     }
 
-    fn request(
+    pub(super) fn request(
         &self,
         host: &mut Host,
         owner: &Attachment,
@@ -101,7 +101,7 @@ impl Desk {
         )
     }
 
-    fn approve(
+    pub(super) fn approve(
         &self,
         host: &mut Host,
         attempt: StartAttempt,

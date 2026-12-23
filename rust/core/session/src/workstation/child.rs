@@ -13,7 +13,7 @@ use super::{
     Effects, IsolationEvidence, PresentationId, SessionEvidence, SessionIdentity,
     presentation::{
         Surface,
-        bridge::{AccessUnit, Leases, Selection},
+        bridge::{AccessUnit, Reserved, Selection},
         feed::{Feed, WindowSource},
     },
     supervisor::{Application, LaunchReply, LaunchRequest, SupervisedDesktop, VideoLauncher},
@@ -198,12 +198,12 @@ impl<L: VideoLauncher, W: ChildWorker> ChildProvider<SupervisedDesktop<L>, W> {
 
     pub(super) fn video(
         &mut self,
-        leases: &mut Leases,
+        lease: Reserved,
         selection: Selection,
         surface: Surface,
     ) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L, W>>, ProviderError> {
         self.check_worker(&surface)?;
-        self.desktop.video(leases, selection, surface)
+        self.desktop.video(lease, selection, surface)
     }
 }
 

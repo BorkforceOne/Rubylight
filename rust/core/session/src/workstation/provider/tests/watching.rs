@@ -18,11 +18,11 @@ use std::{
 
 /// About what one full check costs on a real PC.
 const COST: Duration = Duration::from_millis(40);
-const PICTURE: Duration = Duration::from_millis(16);
+pub(super) const PICTURE: Duration = Duration::from_millis(16);
 
 /// Who checked, and whether the next check hangs or fails.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     checks: Mutex<Vec<ThreadId>>,
     fails: AtomicBool,
     hangs: AtomicBool,
@@ -30,10 +30,11 @@ struct Seen {
     /// How many hanging checks may go on although `hangs` stays.
     passes: AtomicUsize,
     dies: AtomicBool,
+    last_end: Mutex<Option<Instant>>,
 }
 
 impl Seen {
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.checks.lock().unwrap().len()
     }
     /// How often the pictures' own thread had to stop for a check.
@@ -42,9 +43,12 @@ impl Seen {
         let checks = self.checks.lock().unwrap();
         checks.iter().filter(|who| **who == me).count()
     }
+    pub(super) fn last_end(&self) -> Instant {
+        self.last_end.lock().unwrap().expect("one was good")
+    }
 }
 
-struct Slow {
+pub(super) struct Slow {
     inner: SharedProvider,
     seen: Arc<Seen>,
 }
@@ -73,6 +77,7 @@ impl WorkstationProvider for Slow {
         if self.seen.fails.load(Ordering::SeqCst) {
             return Err(ProviderError::Unavailable);
         }
+        *self.seen.last_end.lock().unwrap() = Some(Instant::now());
         self.inner.observe(session)
     }
     fn first_frame(
@@ -90,14 +95,14 @@ impl WorkstationProvider for Slow {
     }
 }
 
-struct Pc {
-    host: Coordinator<Slow>,
-    owner: Attachment,
-    provider: Arc<Mutex<FakeProvider>>,
-    seen: Arc<Seen>,
+pub(super) struct Pc {
+    pub(super) host: Coordinator<Slow>,
+    pub(super) owner: Attachment,
+    pub(super) provider: Arc<Mutex<FakeProvider>>,
+    pub(super) seen: Arc<Seen>,
 }
 
-fn watched() -> Pc {
+pub(super) fn watched() -> Pc {
     let provider = Arc::new(Mutex::new(FakeProvider::new()));
     let seen = Arc::new(Seen::default());
     let mut host = Coordinator::new(Slow {
@@ -119,7 +124,7 @@ fn watched() -> Pc {
     }
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(started.elapsed() < Duration::from_secs(5), "{what}");
@@ -128,7 +133,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// A window that has a new picture at every look.
-struct Moving(Arc<AtomicUsize>);
+pub(super) struct Moving(pub(super) Arc<AtomicUsize>);
 
 impl WindowSource for Moving {
     type Image = ();
@@ -343,6 +348,22 @@ fn a_check_that_hangs_makes_the_last_good_one_too_old() {
     pc.seen.hangs.store(false, Ordering::SeqCst);
     pc.host.recent_isolation().unwrap();
     assert!(lately());
+}
+
+#[test]
+fn waiting_for_the_provider_makes_no_check_old() {
+    let mut pc = watched();
+    let lately = pc.host.lately_isolated();
+    let provider = pc.host.provider.clone();
+    let busy = provider.get();
+    let (checks, mine) = (pc.seen.count(), pc.seen.mine());
+    thread::sleep(Duration::from_millis(300));
+    assert!(!lately());
+    drop(busy);
+    // The one that waited is over when the next one begins.
+    until("the watch goes on", || pc.seen.count() >= checks + 2);
+    pc.host.recent_isolation().unwrap();
+    assert_eq!(pc.seen.mine(), mine, "what the watch found will do");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use super::{
     child::{ChildDesktop, ChildSessions},
     presentation::{
         Surface,
-        bridge::{self, AccessUnit, ApprovalScope, Binding, Leases, Port, Selection},
+        bridge::{self, AccessUnit, ApprovalScope, Binding, Port, Reserved, Selection},
         feed::{Feed, WindowSource},
     },
     provider::ProviderError,
@@ -647,7 +647,7 @@ impl<L: VideoLauncher> SupervisedDesktop<L> {
     /// Failure drops the pipe. A new selection cannot inherit its frame queue.
     pub(super) fn video(
         &mut self,
-        leases: &mut Leases,
+        lease: Reserved,
         selection: Selection,
         surface: Surface,
     ) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L>>> {
@@ -665,7 +665,7 @@ impl<L: VideoLauncher> SupervisedDesktop<L> {
         require(worker.call(Command::BindVideo { pipe, selection })? == Status::VideoBound {})?;
         self.launcher.verify_media(&worker.handle, &media)?;
         require(self.session_evidence(generation)?.target == provider.identity)?;
-        bridge::connect(leases, media, binding, &provider, surface)
+        bridge::connect(lease, media, binding, &provider, surface)
     }
 }
 
