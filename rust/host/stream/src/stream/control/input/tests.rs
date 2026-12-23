@@ -1,4 +1,5 @@
-//! Regression tests for non-blocking background controller acquisition (`STR-02`).
+//! Regression tests for non-blocking background controller acquisition (`STR-02`) and for what
+//! emulators get from the motion server.
 
 use super::*;
 use std::net::UdpSocket;
@@ -122,5 +123,53 @@ fn dropping_pads_wait_while_acquire_in_flight_skips_spurious_wake() {
     assert!(
         wake_rx.recv(&mut byte).is_err(),
         "dropped peer must not wake the control loop"
+    );
+}
+
+/// **Controller input** holds for emulators as for games: with it off they lose the controller,
+/// a button held at that moment included. A device's own choice counts before the PC's.
+#[test]
+fn emulators_get_a_controller_only_with_controller_input_on() {
+    let f = crate::state::test_support::Fixture::new();
+    crate::dsu::start(Some(0), false, &f.host.warnings);
+    let connect = |own: serde_json::Value| {
+        let mut client = f.client(u32::MAX);
+        client.extra.insert("config_overrides".into(), own);
+        let session = Session::new(f.launch(client, Role::Stream), Default::default());
+        let peer = ControlPeer::new(
+            &f.host,
+            &session.launch,
+            PeerID(0),
+            Some(session.clone()),
+            &ControlSeqMemory::default(),
+        );
+        (session, peer)
+    };
+    // The device's first controller, with a button held.
+    let mut held = [0; 34];
+    held[..5].copy_from_slice(&[0, 0, 0, 30, 12]);
+    (held[12], held[16]) = (1, 1);
+    let found = |(session, peer): &mut (Arc<Session>, ControlPeer), pc: bool| {
+        let mut config = f.host.config.write().unwrap();
+        config.values.insert("controller".into(), pc.to_string());
+        drop(config);
+        f.host.config_version.fetch_add(1, Ordering::Release);
+        handle_input_packet(&f.host, 0x30, peer, session, &held, true, &mut Vec::new());
+        crate::dsu::connected()
+    };
+
+    let mut plain = connect(serde_json::json!({}));
+    assert_eq!(
+        [true, false, true].map(|pc| found(&mut plain, pc)),
+        [1, 0, 1]
+    );
+    crate::dsu::forget(&plain.0.launch.id);
+    assert_eq!(
+        found(&mut connect(serde_json::json!({"controller": false})), true),
+        0
+    );
+    assert_eq!(
+        found(&mut connect(serde_json::json!({"controller": true})), false),
+        1
     );
 }

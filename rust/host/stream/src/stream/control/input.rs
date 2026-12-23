@@ -160,8 +160,11 @@ pub(super) fn handle_input_packet(
                     _ => {}
                 }
             }
-            // Motion and buttons for emulators (`enable_dsu_server`).
-            crate::dsu::observe(&p.id, &event);
+            // Motion and buttons for emulators (`enable_dsu_server`): like a virtual controller,
+            // nothing while **Controller input** is off for this device or app.
+            crate::dsu::observe(&s.launch.id, &event, || {
+                p.config(h, s).is_ok_and(|c| config::controller_input(&c))
+            });
             if !p.queue(event) {
                 // Warnings::set logs it as well.
                 s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);

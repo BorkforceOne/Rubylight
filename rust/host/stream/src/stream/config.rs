@@ -701,6 +701,11 @@ pub(super) fn output_name(config: &Config) -> &str {
     config.get("output_name", "")
 }
 
+/// **Controller input**: whether the device may use controllers on this PC.
+pub(super) fn controller_input(config: &Config) -> bool {
+    config.boolean("controller", true)
+}
+
 pub(super) fn gamepad_setting(config: &Config) -> &str {
     config.get("gamepad", "auto")
 }

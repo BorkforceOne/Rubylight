@@ -146,10 +146,23 @@ pub fn start(port: Option<u16>, lan: bool, warnings: &Warnings) {
     }
 }
 
-/// A streamed controller's input from `session`: updates its slot.
-pub fn observe(session: &str, input: &Input) {
+/// A streamed controller's input from `session`: updates its slot. While `allowed` says no, the
+/// session holds no slot; it is asked only with the server on.
+pub fn observe(session: &str, input: &Input, allowed: impl FnOnce() -> bool) {
     let Some(server) = SERVER.get() else { return };
-    server.observe_on(session, input);
+    if allowed() {
+        server.observe_on(session, input);
+    } else {
+        server.forget_on(session);
+    }
+}
+
+/// How many controllers an emulator finds.
+#[cfg(test)]
+pub(crate) fn connected() -> usize {
+    let state = SERVER.get().unwrap().state.lock().unwrap();
+    let slots = 0..SLOTS as u8;
+    slots.filter(|&s| state.slots.pad(s).is_some()).count()
 }
 
 /// A session ended: its controllers leave their slots.
