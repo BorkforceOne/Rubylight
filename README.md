@@ -220,7 +220,7 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-The ordinary **Desktop** entry shares your current Windows session instead. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default, because it hasn't been checked with a physical key yet.
+The ordinary **Desktop** entry shares your current Windows session instead. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
 
 [Workstation Mode guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
 

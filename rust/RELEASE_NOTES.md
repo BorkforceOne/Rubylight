@@ -61,7 +61,7 @@ These change without you choosing them.
 
 ##### NVIDIA
 - **Rubylight closed again and again when NVIDIA's driver crashed ([#340](https://github.com/RamazanKara/Rubylight/issues/340)):** One PC did this at the start of HEVC and AV1 streams with **Static area sharpening** on. Rubylight now sets that option up in another way. If a graphics driver's encoder still crashes as a stream starts, Rubylight comes back without that option or, if it was off, without that codec. The console says so and offers **Try again**.
-- **Very high bitrates could end the stream or close Rubylight:** HEVC now stops at 800 Mbps and H.264 at 1000, the most their standards allow. The console names the rate in use.
+- **Very high bitrates could end the stream or close Rubylight:** HEVC now stops at 800 Mbps and H.264 at 1000, or higher with full color (4:4:4), the most their standards allow. The console names the rate in use.
 - **Realtime GPU priority says what it costs:** It keeps pictures quick beside a demanding game, but the game can lose a few frames per second. A volunteer with an RTX 2070 SUPER reported 66 instead of 70 fps in one test, and about 2 instead of 7 to 9 ms to encode a picture. It stays on. If the game matters more, turn off **Realtime GPU priority (HAGS)** in the encoder settings; off now really means off.
 
 ##### Browser player
@@ -74,7 +74,7 @@ These change without you choosing them.
 - **Sound, clipboard and file transfers stopped while a window opened or changed its size:** They go on now.
 - **Workstation refused to start without a useful reason ([#332](https://github.com/RamazanKara/Rubylight/issues/332)):** If Windows can't sign in, the message now says what helps: sign out of Windows and sign in again with your password instead of a PIN, face or fingerprint. The host log names the exact step that failed.
 - **One program that couldn't be opened kept all of Work closed ([#341](https://github.com/RamazanKara/Rubylight/issues/341)):** Work now starts with the others, and **Workstations** names the one that is missing, such as an app from the Microsoft Store or a program that was moved.
-- **Stream in the background could be turned on where it can't work ([#335](https://github.com/RamazanKara/Rubylight/issues/335)):** It would have kept normal streams from starting. It can now be turned on only where games can run, and says what is missing.
+- **Stream in the background could be turned on where it can't work ([#335](https://github.com/RamazanKara/Rubylight/issues/335)):** It keeps normal streams from starting. It can now be turned on only where games can run, and says what is missing. If it is already on, turn it off, or choose **Co-op helper** under **Settings → Games → Play together → Background game mode**. With **Workstation**, games can't run in the background yet.
 - **After a failed check, the PC counted as busy for hours, and updates kept waiting:** Rubylight now notices when Windows has closed the check's empty session, and says what the check found.
 
 ##### Finding PCs, setup and updates
