@@ -521,7 +521,11 @@ fn enrich(
         state = "blocked";
         message = (*reason).into();
     }
-    let recovery = services::cleanup_pending(h) || value["repair"]["id"] == "retry_cleanup";
+    let open = matches!(
+        value["session"]["phase"].as_str(),
+        Some("starting" | "active" | "detached")
+    );
+    let recovery = services::cleanup_pending(h, open) || value["repair"]["id"] == "retry_cleanup";
     if recovery {
         state = "blocked";
         message = "Work cleanup is pending. Retry cleanup to verify the changes owned by this workstation.".into();
@@ -1294,6 +1298,52 @@ mod tests {
             b"",
         ] {
             assert!(!ends_background_game(other));
+        }
+    }
+
+    #[test]
+    fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
+        use butterpollo_stream::workstation::recovery::{Mutation, RecoveryJournalV2, Step};
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let note = Mutation {
+            owner: "test".into(),
+            generation: 1,
+            step: Step::Desktop,
+            resource: "test".into(),
+            previous: false.into(),
+            desired: true.into(),
+        };
+        RecoveryJournalV2::open(&f.host.directory)
+            .and_then(|mut journal| journal.prepare(1, vec![note]))
+            .unwrap();
+        let said = |phase: &str, repair: Value| {
+            let mut value = json!({"session": {"phase": phase}, "repair": repair});
+            enrich(&f.host, &mut value, &unavailable(), None).unwrap();
+            let message = value["setup_message"].as_str().unwrap().to_owned();
+            let offered = value["repair"]["id"] == "retry_cleanup";
+            assert_eq!(message.starts_with("Work cleanup is pending"), offered);
+            assert_eq!(
+                value["setup_state"] == "blocked",
+                offered,
+                "{phase}: {message}"
+            );
+            (!offered).then_some(message)
+        };
+        let left_over = || json!({"id": "retry_cleanup"});
+        for (gone, expected) in [
+            (&[][..], "Work is ready."),
+            (&["Mail"][..], "Work is ready, but can't open Mail."),
+        ] {
+            services::pretend_checked(&f.host, gone);
+            for phase in ["starting", "active", "detached"] {
+                let message = said(phase, Value::Null).expect(phase);
+                assert!(message.starts_with(expected), "{phase}: {message}");
+                assert_eq!(said(phase, left_over()), None, "{phase}");
+            }
+            // Without a session the same note is what one left behind.
+            for phase in ["idle", "blocked"] {
+                assert_eq!(said(phase, Value::Null), None, "{phase}");
+            }
         }
     }
 

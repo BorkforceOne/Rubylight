@@ -8,6 +8,8 @@ pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
 pub(super) use startup::for_game;
+#[cfg(any(test, feature = "test-support"))]
+pub use startup::pretend_checked;
 #[cfg(test)]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;

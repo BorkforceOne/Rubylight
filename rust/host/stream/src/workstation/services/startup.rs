@@ -190,19 +190,33 @@ pub(crate) fn still_closing(h: &Shared) -> bool {
 }
 
 pub(crate) fn cleanup_pending_at(path: &Path) -> bool {
-    if readiness(path) == RECOVER {
-        return true;
-    }
-    match RecoveryJournalV2::open(path) {
-        Ok(journal) => journal.checkpoint() > 0,
-        Err(_) => true,
-    }
+    readiness(path) == RECOVER || noted(path)
 }
 
-/// What the console offers to retry. A check that is under way has its note too, from before it
-/// opens its session, and nothing is left behind yet.
-pub fn cleanup_pending(h: &Shared) -> bool {
-    !checking(&h.directory) && cleanup_pending_at(&h.directory)
+/// Whether the journal holds something to undo, or can't be read.
+fn noted(path: &Path) -> bool {
+    RecoveryJournalV2::open(path).map_or(true, |journal| journal.checkpoint() > 0)
+}
+
+/// What the console offers to retry. A check that is under way and an `open` session have their
+/// note too, from before Windows opens the session, and nothing is left behind yet.
+pub fn cleanup_pending(h: &Shared, open: bool) -> bool {
+    let dir = &h.directory;
+    !checking(dir) && (readiness(dir) == RECOVER || !open && noted(dir))
+}
+
+/// Let a test stand behind a check that passed, with `gone` missing from the newest session.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pretend_checked(h: &Shared, gone: &[&str]) {
+    let applications: Vec<_> = (1..).zip(gone.iter().map(ToString::to_string)).collect();
+    let newest = WorkerLink::default();
+    newest.leave_out(&applications.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    report(&h.directory, READY);
+    *h.work_setup.left_out.lock().unwrap() = LeftOut {
+        applications,
+        checked: Vec::new(),
+        newest,
+    };
 }
 
 #[cfg(test)]
@@ -1538,20 +1552,33 @@ mod tests {
         let host = &fixture.host;
         report(&host.directory, CHECKING);
         leave_note(host);
-        assert!(!cleanup_pending(host));
+        assert!(!cleanup_pending(host, false));
         assert_eq!(setup_state(host).0, "checking");
         assert!(host.workstation_busy(), "updates still wait for it");
         for over in [RECOVER, DISABLED] {
             report(&host.directory, over);
-            assert!(cleanup_pending(host));
+            assert!(cleanup_pending(host, false));
         }
 
         let (guard, _) = begin_check(host);
         report(&host.directory, CHECKING);
-        assert!(!cleanup_pending(host));
+        assert!(!cleanup_pending(host, false));
         drop(guard);
         assert_eq!(setup_state(host).0, "blocked", "it broke off");
-        assert!(cleanup_pending(host));
+        assert!(cleanup_pending(host, false));
+    }
+
+    #[test]
+    fn an_open_session_has_nothing_to_clean_up_yet() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        report(&host.directory, READY);
+        leave_note(host);
+        assert!(!cleanup_pending(host, true));
+        assert!(cleanup_pending(host, false), "its session is gone");
+        assert!(host.workstation_busy(), "updates still wait for it");
+        report(&host.directory, RECOVER);
+        assert!(cleanup_pending(host, true), "a proven leftover stays one");
     }
 
     #[test]
