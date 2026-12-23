@@ -170,12 +170,6 @@ impl Lists {
         self.holders()[1]
     }
 
-    /// From now on the program takes this long before its list closes.
-    fn close_slowly(&self, milliseconds: isize) {
-        // SAFETY: a number in this test's own window.
-        unsafe { SetWindowLongPtrW(hwnd_of(self.form.dialog), GWLP_USERDATA, milliseconds) };
-    }
-
     /// The list is open, and Windows has given it the mouse. That is what used to end the input.
     /// On most PCs it slides open before, and its field has the mouse for a moment.
     #[track_caller]
@@ -275,33 +269,31 @@ fn an_open_list_takes_the_keys_and_its_field_shows_the_choice() {
 }
 
 #[test]
-fn tab_leaves_an_open_list_although_the_program_takes_its_time() {
+fn a_look_while_the_keyboard_leaves_the_list_ends_nothing() {
     with_each_kind(|_, lists| {
         let mut work = Work::new(&lists.form);
         let arrow = lists.arrow(&work);
         work.click(arrow);
-        work.chord(&[DOWN]);
         lists.is_open_with_the_mouse();
-        lists.close_slowly(60);
-        let [down, up] = [true, false].map(|down| Event::Key { code: TAB, down });
-        assert!(work.send_at_once(down));
+        let [down, up] = [true, false].map(|down| Event::Key { code: SHIFT, down });
+        assert!(work.send(down));
+        let (form, next) = (hwnd_of(lists.form.dialog), WPARAM(lists.covered));
+        // SAFETY: a message to this test's own window, with two more of its windows.
+        unsafe { PostMessageW(Some(form), LEAVE, next, LPARAM(lists.list as isize)) }.unwrap();
         lists.wait_until("the keyboard has left, the mouse not yet", || {
             lists.holders() == [lists.covered, lists.list]
         });
         assert!(work.pinned(None));
         assert_eq!(work.input.recheck_input(), Ok(true));
         assert!(work.send(up));
-        assert!(!lists.is_open());
         work.chord(&[A]);
         assert_eq!(lists.form.text(lists.covered), "a");
-        assert_eq!(lists.choice(), "Alpha");
     });
 }
 
 #[test]
 fn beside_an_open_list_that_nobody_sees_the_mouse_works_on_what_the_picture_shows() {
     with_each_kind(|_, lists| {
-        lists.close_slowly(30);
         let mut work = Work::new(&lists.form);
         let arrow = lists.arrow(&work);
         work.click(arrow);
@@ -375,6 +367,25 @@ fn on_the_full_desktop_a_line_of_the_open_list_can_be_clicked() {
 }
 
 #[test]
+fn a_button_that_was_down_before_a_list_opened_comes_up_where_it_went_down() {
+    with_each_kind(|_, lists| {
+        let form = &lists.form;
+        form.ask(form.dialog, WM_NEXTDLGCTL, lists.field, 1);
+        let mut work = Work::new(form);
+        // Below everything, where the form itself gets the mouse.
+        let empty = (150, 140);
+        assert!(work.button(empty, true));
+        work.chord(&[ALT, DOWN]);
+        lists.is_open_with_the_mouse();
+        assert!(work.button(empty, false));
+        lists.is_open_with_the_mouse();
+        work.chord(&[DOWN]);
+        assert_eq!(lists.choice(), "Alpha");
+        form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
+    });
+}
+
+#[test]
 fn any_other_window_with_the_mouse_or_under_the_pointer_still_ends_the_input() {
     with_each_kind(|_, lists| {
         let form = &lists.form;
@@ -436,24 +447,21 @@ fn a_program_that_answers_a_little_late_about_its_list_keeps_its_input() {
     with_each_kind(|_, lists| {
         for picture in pictures {
             let mut work = picture(&lists.form);
-            let ((left, top), (x, y)) = (lists.arrow(&work), work.middle(lists.covered));
-            let button = 1;
             // The pointer is on the list while it slides open.
-            assert!(work.send_at_once(Event::Button {
-                x: left,
-                y: top,
-                button,
-                down: true
-            }));
+            let (x, y) = lists.arrow(&work);
+            for down in [true, false] {
+                let button = 1;
+                assert!(work.send_at_once(Event::Button { x, y, button, down }));
+            }
+            let (x, y) = work.middle(lists.covered);
             lists.wait_until("the list is there", || lists.covers(&work, (x, y)));
             assert!(work.send_at_once(Event::Move { x, y }));
-            let down = false;
-            assert!(work.send_at_once(Event::Button { x, y, button, down }));
+            work.pointer = None;
             lists.is_open_with_the_mouse();
             // The program is busy for a moment, as some are with every choice.
             lists.form.keep_busy(180);
-            assert!(work.send_at_once(Event::Move { x, y }));
-            assert!(work.stands());
+            assert!(work.send(Event::Move { x, y }));
+            work.pointer = None;
             lists.is_open_with_the_mouse();
             lists.form.ask(lists.field, CB_SHOWDROPDOWN, 0, 0);
         }

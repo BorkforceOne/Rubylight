@@ -11,7 +11,7 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
             Threading::{AttachThreadInput, GetCurrentThreadId},
         },
-        UI::Input::KeyboardAndMouse::{GetFocus, SetCapture, SetFocus},
+        UI::Input::KeyboardAndMouse::{GetFocus, ReleaseCapture, SetCapture, SetFocus},
     },
     core::{HSTRING, PCWSTR, w},
 };
@@ -29,6 +29,7 @@ const BUSY: u32 = WM_APP + 1;
 const REPLACE: u32 = WM_APP + 2;
 const CAPTURE: u32 = WM_APP + 3;
 const HANG: u32 = WM_APP + 4;
+const LEAVE: u32 = WM_APP + 5;
 /// Longer than the host waits between two looks at what is held.
 const PAUSE: Duration = Duration::from_millis(60);
 
@@ -60,17 +61,20 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
                 SetCapture(hwnd_of(w.0));
                 return LRESULT(0);
             }
+            // The focus has moved on, and the window that had the mouse still has it for a moment.
+            LEAVE => {
+                let _ = SetFocus(Some(hwnd_of(w.0)));
+                SetCapture(hwnd_of(l.0 as usize));
+                std::thread::sleep(PAUSE);
+                let _ = ReleaseCapture();
+                return LRESULT(0);
+            }
             HANG => loop {
                 std::thread::park();
             },
             WM_COMMAND if w.0 & 0xffff == IDOK.0 as usize => {
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
-            }
-            // It may take its time before a list closes, and holds everything up meanwhile.
-            WM_COMMAND if w.0 >> 16 == CBN_SELENDCANCEL as usize => {
-                let pause = GetWindowLongPtrW(dialog, GWLP_USERDATA) as u64;
-                std::thread::sleep(Duration::from_millis(pause));
             }
             WM_DESTROY => PostQuitMessage(0),
             _ => {}
