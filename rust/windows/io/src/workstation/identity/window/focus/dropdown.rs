@@ -10,6 +10,7 @@ use super::{
     input::{KEYBOARD_LIMIT, wait_until},
     *,
 };
+use std::time::Duration;
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::{
@@ -20,6 +21,10 @@ use windows::Win32::{
         },
     },
 };
+
+/// How long the program may take to say which list is its own. Windows lets a list slide open for
+/// about 180 ms on most PCs, and the program answers nothing meanwhile.
+const ANSWER_LIMIT: Duration = Duration::from_millis(250);
 
 /// A field of the bound window that has the keyboard, and its open list.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,7 +60,7 @@ fn is_beside(window: &ObservedWindow, expected: &WindowEvidence) -> bool {
         && window.thread_id == expected.thread_id
 }
 
-/// Which list belongs to this field. Everything else doesn't know the message and answers 0. A
+/// Which list belongs to this field, or 0 for everything else, which doesn't know the message. A
 /// program that hangs or takes too long gives no answer, and its window is refused as before.
 fn list_of(field: usize) -> Option<usize> {
     let mut info = COMBOBOXINFO {
@@ -72,12 +77,14 @@ fn list_of(field: usize) -> Option<usize> {
             WPARAM(0),
             LPARAM(&raw mut info as isize),
             SMTO_ABORTIFHUNG,
-            KEYBOARD_LIMIT.as_millis() as u32,
+            ANSWER_LIMIT.as_millis() as u32,
             Some(&mut known),
         )
     };
-    (answered.0 != 0 && known != 0 && !info.hwndList.is_invalid())
-        .then(|| handle_usize(info.hwndList))
+    (answered.0 != 0).then(|| match known {
+        0 => 0,
+        _ => handle_usize(info.hwndList),
+    })
 }
 
 impl DropDown {
@@ -92,15 +99,17 @@ impl DropDown {
         // SAFETY: GetAncestor only reads the parent relationship and sends no message.
         let parent = unsafe { GetAncestor(hwnd_of(focus.handle), GA_PARENT) };
         let parent = observe_optional_window(parent).ok().flatten();
-        [Some(focus), parent.as_ref()]
-            .into_iter()
-            .flatten()
-            .take_while(|field| validate_eligible_window(field, expected, "field").is_ok())
-            .find(|field| list_of(field.handle) == Some(list.handle))
-            .map(|field| Self {
-                field: field.handle,
-                list: list.handle,
-            })
+        for field in [Some(focus), parent.as_ref()].into_iter().flatten() {
+            validate_eligible_window(field, expected, "field").ok()?;
+            // They share a thread. If one gives no answer, the other one won't either.
+            if list_of(field.handle)? == list.handle {
+                return Some(Self {
+                    field: field.handle,
+                    list: list.handle,
+                });
+            }
+        }
+        None
     }
 
     pub(super) fn is_field(self, window: Option<&ObservedWindow>) -> bool {

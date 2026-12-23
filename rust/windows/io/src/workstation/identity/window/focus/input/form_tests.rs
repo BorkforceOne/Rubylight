@@ -67,6 +67,11 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
                 let _ = DestroyWindow(dialog);
                 return LRESULT(0);
             }
+            // It may take its time before a list closes, and holds everything up meanwhile.
+            WM_COMMAND if w.0 >> 16 == CBN_SELENDCANCEL as usize => {
+                let pause = GetWindowLongPtrW(dialog, GWLP_USERDATA) as u64;
+                std::thread::sleep(Duration::from_millis(pause));
+            }
             WM_DESTROY => PostQuitMessage(0),
             _ => {}
         }
