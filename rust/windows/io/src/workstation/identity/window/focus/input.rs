@@ -1,8 +1,8 @@
 //! Window-addressed input inside the supervised child. A focus transition
 //! never redirects a release to the new foreground window.
 
+use super::keys::{Control, Message, Modifiers, SharedKeys, key};
 use super::*;
-use butterpollo_input_policy::hid_keymap::keyboard_scancode;
 use butterpollo_session::workstation::{
     presentation::feed::input::{
         Endpoint, Event, PEN_BUTTON_BARREL, PEN_BUTTON_ERASER, PEN_BUTTON_TIP, PEN_FLAG_IN_RANGE,
@@ -21,8 +21,7 @@ use windows::Win32::{
         },
         Input::{
             KeyboardAndMouse::{
-                GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_LBUTTON, VK_MBUTTON,
-                VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+                GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
             },
             Pointer::{
                 InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
@@ -34,11 +33,6 @@ use windows::Win32::{
     },
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Control {
-    Key(u16),
-    Button(u16),
-}
 struct Held {
     control: Control,
     target: ObservedWindow,
@@ -57,9 +51,6 @@ impl Held {
         }
     }
 }
-#[derive(Clone, Copy)]
-struct Message(u32, usize, isize);
-
 /// State tracked for one isolated child-session `PT_PEN` synthetic pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct PenState {
@@ -378,6 +369,7 @@ fn release_pen_with<C, E>(
 pub struct WindowInput {
     window: BoundWindow,
     held: Vec<Held>,
+    shared: SharedKeys,
     desktop_origin: Option<(i32, i32)>,
     // Raw `HSYNTHETICPOINTERDEVICE` stored as `usize` because `WindowInput`
     // implements `Endpoint: Send` while strictly enforcing single-thread access.
@@ -431,6 +423,7 @@ impl BoundWindow {
         Ok(WindowInput {
             window: self.clone_pinned_window()?,
             held: vec![],
+            shared: SharedKeys::default(),
             desktop_origin: None,
             pen_device: None,
             pen_state: PenState::default(),
@@ -449,28 +442,6 @@ impl BoundWindow {
         unsafe { PostMessageW(Some(hwnd_of(self.handle())), WM_CLOSE, WPARAM(0), LPARAM(0))? };
         Ok(())
     }
-}
-
-fn key(code: u16, down: bool, repeat: bool) -> Result<Message> {
-    let (scan, extended) = keyboard_scancode(u8::try_from(code)?).context("unsupported key")?;
-    // SAFETY: a numeric translation only, on the child worker.
-    let vk = unsafe {
-        MapVirtualKeyW(
-            u32::from(scan) | if extended { 0xe000 } else { 0 },
-            MAPVK_VSC_TO_VK_EX,
-        )
-    };
-    ensure!((1..=255).contains(&vk));
-    let bits = 1
-        | (u32::from(scan) << 16)
-        | (u32::from(extended) << 24)
-        | (u32::from(repeat || !down) << 30)
-        | (u32::from(!down) << 31);
-    Ok(Message(
-        if down { WM_KEYDOWN } else { WM_KEYUP },
-        vk as usize,
-        bits as isize,
-    ))
 }
 
 fn packed(x: i32, y: i32) -> Result<isize> {
@@ -527,7 +498,8 @@ impl WindowInput {
         self.window.recheck()?;
         self.window.worker.require_supervised_child()
     }
-    fn post(&self, target: &ObservedWindow, message: Message) -> Result<()> {
+    /// The target is still the same control of the approved window, in the window's own thread.
+    fn check_target(&self, target: &ObservedWindow) -> Result<()> {
         self.check()?;
         ensure!(
             target.pid == self.window.pid()
@@ -535,6 +507,11 @@ impl WindowInput {
                 && target.thread_id == self.window.evidence.thread_id
                 && observe_window_metadata(target.handle)? == *target
         );
+        Ok(())
+    }
+    fn post(&mut self, target: &ObservedWindow, message: Message) -> Result<()> {
+        self.check_target(target)?;
+        self.shared.aim(target.handle, target.thread_id);
         // SAFETY: only scalar messages to the saved process, GUI thread and
         // control. Never dispatch to NULL, broadcast, or a new focus owner.
         unsafe {
@@ -545,7 +522,17 @@ impl WindowInput {
                 LPARAM(message.2),
             )?
         };
+        self.shared.posted();
         Ok(())
+    }
+    fn is_held(&self, control: Control) -> bool {
+        self.held.iter().any(|held| held.control == control)
+    }
+    fn modifiers(&self) -> Modifiers {
+        Modifiers::of(self.held.iter().filter_map(|held| match held.control {
+            Control::Key(code) => Some(code),
+            Control::Button(_) => None,
+        }))
     }
     fn held_mask(&self) -> usize {
         self.held.iter().fold(0, |bits, held| {
@@ -738,6 +725,14 @@ impl WindowInput {
         )
     }
     pub fn send(&mut self, event: Event) -> Result<()> {
+        let sent = self.send_checked(event);
+        if sent.is_err() {
+            // The key that it was shown for may never have arrived.
+            self.shared.let_go();
+        }
+        sent
+    }
+    fn send_checked(&mut self, event: Event) -> Result<()> {
         if !matches!(event, Event::Release) {
             self.refresh_desktop()?;
         }
@@ -748,19 +743,26 @@ impl WindowInput {
         match event {
             Event::Key { code, down } => {
                 let control = Control::Key(code);
-                let repeat = self.held.iter().any(|h| h.control == control);
+                let repeat = self.is_held(control);
+                if self.shared.swallows(control, down, repeat) {
+                    return Ok(());
+                }
                 let target = self
                     .window
                     .observe_checked_focus()?
                     .focus
                     .context("missing focus")?;
-                self.apply(
-                    control,
-                    down,
-                    target,
-                    key(code, true, repeat)?,
-                    key(code, false, true)?,
-                )
+                let thread = target.thread_id;
+                let before = self.modifiers();
+                let now = before.after(code, down);
+                let up = key(code, false, true, before.after(code, false), thread)?;
+                let pressed = key(code, true, repeat, now, thread)?;
+                self.check_target(&target)?;
+                if !self.shared.show(target.handle, thread, now) {
+                    self.shared.mute(control);
+                    return Ok(());
+                }
+                self.apply(control, down, target, pressed, up)
             }
             Event::Move { x, y } => {
                 let (target, point, _) = self.point(x, y)?;
@@ -772,10 +774,15 @@ impl WindowInput {
                 button: code,
                 down,
             } => {
+                let control = Control::Button(code);
+                let held = self.is_held(control);
+                if self.shared.swallows(control, down, held) {
+                    return Ok(());
+                }
                 let (target, point, _) = self.point(x, y)?;
                 let held = self.held_mask();
                 self.apply(
-                    Control::Button(code),
+                    control,
                     down,
                     target,
                     button(code, true, point, held | mask(code))?,
@@ -830,6 +837,9 @@ impl WindowInput {
             self.pen_target = None;
             Ok(PenReleaseOutcome::Idle)
         };
+        // First of all, and also if the window is gone or anything below fails.
+        self.shared.let_go();
+        self.shared.unmute_all();
         let held = std::mem::take(&mut self.held);
         let mut keys: Vec<u16> = held.iter().map(Held::virtual_key).collect();
         let mut window_changed = false;
@@ -1008,7 +1018,7 @@ mod tests {
             Held {
                 control: Control::Key(4),
                 target: target.clone(),
-                up: key(4, false, true).unwrap(),
+                up: key(4, false, true, Modifiers::default(), 0).unwrap(),
             },
             Held {
                 control: Control::Button(1),
@@ -1103,7 +1113,7 @@ mod tests {
     fn a_resized_window_still_gets_its_release_and_a_closed_one_needs_none() {
         let (window, other) = (TestWindow::new(), TestWindow::new());
         let target = window.target();
-        let up = key(4, false, true).unwrap();
+        let up = key(4, false, true, Modifiers::default(), 0).unwrap();
 
         // SAFETY: this test owns the window on the creating thread.
         unsafe {
@@ -1152,7 +1162,7 @@ mod tests {
         let held = Held {
             // Enter, the same in every keyboard layout.
             control: Control::Key(0x28),
-            up: key(0x28, false, true).unwrap(),
+            up: key(0x28, false, true, Modifiers::default(), 0).unwrap(),
             ..held
         };
         assert_eq!(held.virtual_key(), 0x0d);
@@ -1174,8 +1184,11 @@ mod tests {
         assert_eq!(button(4, false, 0, 0).unwrap().0, WM_XBUTTONUP);
         assert_eq!(button(5, false, 0, 0).unwrap().1, 2 << 16);
         assert!(button(6, true, 0, 0).is_err());
-        assert_eq!(key(4, false, true).unwrap().2 as u32, 0xc01e0001);
-        assert!(key(256, true, false).is_err());
+        assert_eq!(
+            key(4, false, true, Modifiers::default(), 0).unwrap().2 as u32,
+            0xc01e0001
+        );
+        assert!(key(256, true, false, Modifiers::default(), 0).is_err());
     }
 
     #[test]

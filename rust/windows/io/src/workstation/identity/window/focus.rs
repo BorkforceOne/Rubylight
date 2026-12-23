@@ -17,6 +17,7 @@
 //! nor prove that content or child controls inside the exact target are safe.
 
 mod input;
+mod keys;
 mod menu;
 pub use input::WindowInput;
 
