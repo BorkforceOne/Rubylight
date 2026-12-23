@@ -392,6 +392,8 @@ fn a_held_key_comes_up_in_the_field_that_the_focus_left() {
     // Tab moves the focus. Nobody lets go of the key yet, but the first field must not keep it.
     assert!(work.send(tab));
     assert!(form.has_focus(second));
+    // The program may answer that before it has read the release.
+    assert!(work.stands());
     assert_eq!(of_the_key(), [(first, true), (first, false)]);
     // It comes up for good where the focus is by then.
     assert!(work.send(Event::Key {
