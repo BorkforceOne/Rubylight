@@ -127,6 +127,8 @@ codes! {
         /// The encoder's answer was no single whole picture. The number says how it differed.
         FeedEncoded = "feed_encoded",
         FeedSound = "feed_sound",
+        /// Windows did not capture the game. Tried again; the picture goes on.
+        FeedSoundOpen = "feed_sound_open",
     }
 }
 

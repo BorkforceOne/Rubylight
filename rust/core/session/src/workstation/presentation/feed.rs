@@ -14,7 +14,7 @@ use super::{
 };
 use crate::workstation::{
     ActionKind, Role,
-    game::audio,
+    game::{audio, sound},
     provider::{CoordinatorPhase, ProviderError},
     supervisor::InputStop,
 };
@@ -149,6 +149,10 @@ pub trait WindowSource {
         _format: audio::Format,
     ) -> Result<Option<audio::Packet>, ProviderError> {
         Err(ProviderError::Unavailable)
+    }
+    /// How the capture of that sound is doing, for the host's log.
+    fn game_sound_news(&mut self) -> Option<sound::News> {
+        None
     }
     /// Unsupported until this source can open an isolated, window-bound route.
     fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {

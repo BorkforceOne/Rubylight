@@ -3,7 +3,7 @@
 //! still own capture, negotiation, delivery, revocation and cleanup.
 use super::*;
 use butterpollo_session::workstation::{
-    game::audio,
+    game::{audio, sound},
     presentation::{
         Surface,
         feed::{
@@ -39,6 +39,9 @@ impl WindowSource for BoxedWindow {
         format: audio::Format,
     ) -> Result<Option<audio::Packet>, ProviderError> {
         self.0.game_audio(format)
+    }
+    fn game_sound_news(&mut self) -> Option<sound::News> {
+        self.0.game_sound_news()
     }
     fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
         self.0.open_input()

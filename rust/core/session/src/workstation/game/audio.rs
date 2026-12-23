@@ -186,6 +186,10 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         if session.stopping() || session.roams() != 0 {
             return Err(unavailable());
         }
+        // Lost on the way like any packet. The picture goes on.
+        if packet.late() {
+            return Ok(false);
+        }
         if !send(&sender.packets) {
             return Err(unavailable());
         }

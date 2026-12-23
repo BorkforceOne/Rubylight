@@ -384,6 +384,7 @@ fn run_child() {
             sounds: 0,
             lose_after_check: false,
             topology_reads: 0,
+            sound: None,
         },
     )
     .unwrap();
@@ -398,6 +399,7 @@ struct LargeWindow {
     sounds: u32,
     lose_after_check: bool,
     topology_reads: usize,
+    sound: Option<host::game::sound::Sound>,
 }
 impl WindowSource for LargeWindow {
     type Image = u8;
@@ -413,9 +415,16 @@ impl WindowSource for LargeWindow {
                 | game::LOSS_AFTER_AUDIO
                 | game::LATE_AUDIO
                 | game::SKIPPED_AUDIO
+                | game::TROUBLED_SOUND
         ) || format.high_quality()
         {
             return Err(ProviderError::Unavailable);
+        }
+        if self.video.marker == game::TROUBLED_SOUND {
+            let sound = self
+                .sound
+                .get_or_insert_with(|| game::troubled_sound(format));
+            return Ok(sound.take());
         }
         self.sounds += 1;
         let late = self.video.marker == game::LATE_AUDIO;
@@ -436,6 +445,9 @@ impl WindowSource for LargeWindow {
         }
         self.lose_after_check = self.video.marker == game::LOSS_AFTER_AUDIO;
         Ok(Some(packet))
+    }
+    fn game_sound_news(&mut self) -> Option<host::game::sound::News> {
+        self.sound.as_ref()?.news()
     }
     fn workspace_displays(
         &mut self,
@@ -476,7 +488,7 @@ impl WindowSource for LargeWindow {
             60_000
         };
         use host::presentation::feed::{StreamFormat, video::WindowFormat};
-        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | game::LATE_AUDIO | game::SKIPPED_AUDIO | 109..=111 | 114..=121 | 127)
+        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | game::LATE_AUDIO | game::SKIPPED_AUDIO | game::TROUBLED_SOUND | 109..=111 | 114..=121 | 127)
         {
             let video = butterpollo_media_policy::rtsp::Negotiated {
                 width: 1280,

@@ -7,13 +7,18 @@ use anyhow::{Result, ensure};
 use butterpollo_session::{
     audio_scope::Identity,
     workstation::{
-        game::audio::{Format, Packet},
-        supervisor::{RefusalReason, RefusalStep},
+        game::{
+            audio::{Format, Packet},
+            sound::{Capture, Ended, News, Sound},
+        },
+        supervisor::{Refusal, RefusalReason, RefusalStep},
     },
 };
+use butterpollo_win_graphics::capture::ComGuard;
 use butterpollo_win_io::{
     audio::{Loopback, Opus, ProcessActivation},
     audio_route::workstation::ChildPlaybackPin,
+    process::AudioProcess,
     workstation::{controllers::WorkerDevices, refusal::classify},
 };
 use std::{
@@ -23,6 +28,10 @@ use std::{
 };
 
 use zeroize::Zeroizing;
+
+/// The first sound of a fresh session took Windows ten seconds. Nothing waits for this but the
+/// sound itself, and giving up early would only start the same wait again.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 pub(super) struct Route {
     game: u32,
@@ -95,87 +104,107 @@ impl Route {
 }
 
 pub(super) struct Playback {
-    stream: Option<Stream>,
+    sound: Option<(Format, Sound)>,
     route: Rc<Route>,
-}
-
-struct Stream {
-    process: Identity,
-    capture: Capture,
-    encoder: Opus,
-    format: Format,
-    samples: Zeroizing<Vec<f32>>,
-    /// How old the sound was that the capture dropped since the last packet.
-    skipped: Duration,
-}
-
-enum Capture {
-    Opening(ProcessActivation),
-    Running(Box<Loopback>, Instant),
 }
 
 impl Playback {
     pub(super) fn new(route: Rc<Route>) -> Result<Self> {
         route.check_devices(route.game.into())?;
-        Ok(Self {
-            stream: None,
-            route,
-        })
+        Ok(Self { sound: None, route })
     }
 
     pub(super) fn recheck(&self) -> Result<()> {
         self.route.check(self.route.game.into())
     }
 
+    /// Only what the sound's own thread has ready. An error is about the route or the window,
+    /// never about a capture that is slow or broken.
     pub(super) fn poll(&mut self, target: &BoundWindow, format: Format) -> Result<Option<Packet>> {
         self.recheck()?;
         target.recheck()?;
-        if self.stream.is_none() {
+        if self.sound.is_none() {
             let process = target.audio_process()?;
-            let directory = crate::stream::audio_encoder::ffmpeg_directory()?;
-            let layout = format
-                .layout()
-                .map_err(|_| anyhow::anyhow!("invalid game audio format"))?;
-            let encoder = Opus::new_layout_duration(&directory, &layout, format.packet_ms())?;
-            self.recheck()?;
-            target.recheck()?;
-            self.stream = Some(Stream {
-                process: process.identity,
-                capture: Capture::Opening(ProcessActivation::new(process)?),
-                encoder,
-                format,
-                samples: Zeroizing::new(Vec::with_capacity(format.frames() * 2)),
-                skipped: Duration::ZERO,
-            });
+            let sound = Sound::start(move |ended| {
+                Stream::open(&process, format, ended).map_err(refused(RefusalStep::FeedSoundOpen))
+            })?;
+            self.sound = Some((format, sound));
         }
-        let stream = self.stream.as_mut().expect("opened game stream");
-        ensure!(stream.format == format, "game audio format changed");
-        let packet = stream.read()?;
+        let (opened, sound) = self.sound.as_ref().expect("started above");
+        ensure!(*opened == format, "game audio format changed");
+        let packet = sound.take();
         target.recheck()?;
         self.recheck()?;
         Ok(packet)
     }
+
+    pub(super) fn news(&self) -> Option<News> {
+        self.sound.as_ref().and_then(|(_, sound)| sound.news())
+    }
+}
+
+fn refused(step: RefusalStep) -> impl Fn(anyhow::Error) -> Refusal {
+    move |error| {
+        let mut refusal = classify(&error, RefusalReason::Application);
+        refusal.step.get_or_insert(step);
+        refusal
+    }
+}
+
+/// One capture of the game's process tree. It lives and ends on the sound's thread.
+struct Stream {
+    process: Identity,
+    capture: Loopback,
+    /// When the oldest sample that is still buffered can have been captured at the earliest.
+    oldest: Instant,
+    encoder: Opus,
+    format: Format,
+    samples: Zeroizing<Vec<f32>>,
+    /// How old the sound was that the capture dropped since the last packet.
+    skipped: Duration,
+    // Last, so that COM outlives the capture.
+    _com: ComGuard,
 }
 
 impl Stream {
-    fn read(&mut self) -> Result<Option<Packet>> {
-        if let Capture::Opening(activation) = &self.capture {
+    fn open(process: &AudioProcess, format: Format, ended: &Ended) -> Result<Self> {
+        let com = ComGuard::new()?;
+        let directory = crate::stream::audio_encoder::ffmpeg_directory()?;
+        let layout = format
+            .layout()
+            .map_err(|_| anyhow::anyhow!("invalid game audio format"))?;
+        let encoder = Opus::new_layout_duration(&directory, &layout, format.packet_ms())?;
+        let activation = ProcessActivation::new(process.clone())?;
+        let (capture, oldest) = loop {
             let started = Instant::now();
-            let Some(capture) = activation.poll(2)? else {
-                return Ok(None);
-            };
-            self.capture = Capture::Running(Box::new(capture), started);
-        }
-        let Capture::Running(capture, oldest) = &mut self.capture else {
-            anyhow::bail!("game audio unavailable")
+            if let Some(capture) = activation.poll_within(2, 48_000, PATIENCE)? {
+                break (capture, started);
+            }
+            ensure!(!ended.yes(), "the game's sound is not wanted any more");
+            ended.nap(Duration::from_millis(2));
         };
+        Ok(Self {
+            process: process.identity,
+            capture,
+            oldest,
+            encoder,
+            format,
+            samples: Zeroizing::new(Vec::with_capacity(format.frames() * 2)),
+            skipped: Duration::ZERO,
+            _com: com,
+        })
+    }
+
+    fn next(&mut self) -> Result<Option<Packet>> {
         ensure!(
-            capture.process_identity() == Some(self.process),
+            self.capture.process_identity() == Some(self.process),
             "game audio source changed"
         );
         let before = Instant::now();
-        let ready = capture.read_into(self.format.frames(), &mut self.samples)?;
-        let trimmed = capture.take_trimmed();
+        let ready = self
+            .capture
+            .read_into(self.format.frames(), &mut self.samples)?;
+        let trimmed = self.capture.take_trimmed();
         if trimmed != 0 {
             // Nobody read for a while, and the oldest sound is gone. Go on with what is left.
             let read = if ready {
@@ -183,15 +212,17 @@ impl Stream {
             } else {
                 0
             };
-            let left = read + capture.queued_frames_48k();
-            self.skipped = self.skipped.max(dropped(before, *oldest, trimmed + left));
-            *oldest = since(before, left);
+            let left = read + self.capture.queued_frames_48k();
+            self.skipped = self
+                .skipped
+                .max(dropped(before, self.oldest, trimmed + left));
+            self.oldest = since(before, left);
         }
         // The oldest sample may be left over from an earlier read. Never
         // refresh its timestamp just because encoding has started now.
-        let captured = *oldest;
+        let captured = self.oldest;
         let packet = ready.then(|| Duration::from_millis(self.format.packet_ms().into()));
-        *oldest = remaining(before, captured, packet, capture.queued_frames_48k());
+        self.oldest = remaining(before, captured, packet, self.capture.queued_frames_48k());
         if !ready {
             return Ok(None);
         }
@@ -208,6 +239,12 @@ impl Stream {
             .packet(captured, encoded?)
             .map_err(|_| anyhow::anyhow!("invalid game audio"))?;
         Ok(Some(packet.after(std::mem::take(&mut self.skipped))))
+    }
+}
+
+impl Capture for Stream {
+    fn read(&mut self) -> Result<Option<Packet>, Refusal> {
+        self.next().map_err(refused(RefusalStep::FeedSound))
     }
 }
 

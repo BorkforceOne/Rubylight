@@ -767,6 +767,10 @@ impl WindowSource for WindowVideo {
             .map_err(failed(RefusalStep::FeedSound))
     }
 
+    fn game_sound_news(&mut self) -> Option<butterpollo_session::workstation::game::sound::News> {
+        self.sound.as_ref()?.news()
+    }
+
     fn open_input(
         &mut self,
     ) -> Result<

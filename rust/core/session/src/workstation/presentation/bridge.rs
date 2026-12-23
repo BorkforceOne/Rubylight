@@ -19,7 +19,7 @@ use super::{
     feed::{Feed, InputTarget, Output, TargetObservation, WindowSource, video::Topology},
 };
 use crate::workstation::{
-    game::audio,
+    game::{audio, sound::News},
     provider::{ProviderError, ProviderSession},
     supervisor::{InputStop, Refusal},
 };
@@ -329,6 +329,8 @@ enum Reply {
         length: u16,
         age_ns: u64,
         skipped_ns: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        news: Option<News>,
     },
     Format {
         rate_millihz: u32,
@@ -517,13 +519,16 @@ impl<P: Port> Exchange<P> {
     fn game_audio(&mut self, format: audio::Format) -> Result<Option<audio::Packet>> {
         let image = self.last_picture.ok_or(ProviderError::Unavailable)?;
         let start = Instant::now();
-        // A busy worker may answer late. The packet then says how old it is.
+        // The worker only takes what its sound thread has ready, but checks its routes around
+        // it as for a picture. An answer that took longer is late sound, not a broken worker:
+        // the packet says how old it is.
         let deadline = start + WAIT;
         let Reply::GameAudio {
             image: observed,
             length,
             age_ns,
             skipped_ns,
+            news,
         } = self.call(
             Request::GameAudio {
                 image,
@@ -536,6 +541,15 @@ impl<P: Port> Exchange<P> {
             return Err(ProviderError::Unavailable);
         };
         require(image == observed && Instant::now() < deadline)?;
+        match news {
+            Some(News::Open { ms }) => {
+                tracing::info!(ms, "Windows captures the background game's sound")
+            }
+            Some(News::Failed { ms, refusal }) => {
+                tracing::warn!(ms, %refusal, "the background game's sound failed and is opened again")
+            }
+            None => {}
+        }
         if length == 0 {
             require(age_ns == 0 && skipped_ns == 0)?;
             return Ok(None);

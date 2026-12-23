@@ -303,6 +303,7 @@ where
                 require(self.application.is_some() && self.last_picture == Some(image))?;
                 let format = super::audio::Format::new(packet_ms, high_quality)?;
                 let packet = self.source.game_audio(format)?;
+                let news = self.source.game_sound_news();
                 self.source.recheck()?;
                 let (length, age_ns, skipped_ns) = match packet.as_ref() {
                     Some(frame) => {
@@ -322,6 +323,7 @@ where
                     length,
                     age_ns,
                     skipped_ns,
+                    news,
                 };
                 self.unanswered = false;
                 send(

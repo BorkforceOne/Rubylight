@@ -63,6 +63,9 @@ fn borrowed_blob(params: &mut AUDIOCLIENT_ACTIVATION_PARAMS) -> ManuallyDrop<PRO
     })
 }
 
+/// How long an activation may take beside a stream that sends silence meanwhile.
+const PATIENCE: Duration = Duration::from_secs(3);
+
 pub struct Activation {
     process: crate::process::AudioProcess,
     receiver: mpsc::Receiver<()>,
@@ -120,6 +123,16 @@ impl Activation {
         output_channels: usize,
         output_rate: u32,
     ) -> Result<Option<super::Loopback>> {
+        self.poll_within(output_channels, output_rate, PATIENCE)
+    }
+
+    /// For a caller nobody waits for. Windows can take ten seconds in a fresh session.
+    pub fn poll_within(
+        &self,
+        output_channels: usize,
+        output_rate: u32,
+        patience: Duration,
+    ) -> Result<Option<super::Loopback>> {
         match self.receiver.try_recv() {
             Ok(()) => {
                 let mut result = windows::core::HRESULT(0);
@@ -148,9 +161,7 @@ impl Activation {
                 .context("initializing Windows process audio capture")
                 .map(Some)
             }
-            Err(mpsc::TryRecvError::Empty) if self.started.elapsed() < Duration::from_secs(3) => {
-                Ok(None)
-            }
+            Err(mpsc::TryRecvError::Empty) if self.started.elapsed() < patience => Ok(None),
             _ => anyhow::bail!("Windows process audio activation timed out or was interrupted"),
         }
     }
@@ -225,7 +236,14 @@ mod tests {
         let error = pending.poll(2).err().unwrap();
         assert!(format!("{error:#}").contains("Windows process audio activation failed"));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        pending.started -= Duration::from_secs(4);
+        // Twelve seconds are too long for an ordinary stream and not for one that can wait.
+        let (_quiet, silent) = mpsc::sync_channel(1);
+        let answered = std::mem::replace(&mut pending.receiver, silent);
+        pending.started -= Duration::from_secs(12);
+        let patient = pending.poll_within(2, 48_000, Duration::from_secs(60));
+        assert!(patient.unwrap().is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        pending.receiver = answered;
         assert!(
             pending
                 .poll(2)

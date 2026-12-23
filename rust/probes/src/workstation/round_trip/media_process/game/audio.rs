@@ -3,7 +3,78 @@
 
 use super::*;
 use butterpollo_crypto::aead_media::MediaSuite;
+use host::{
+    game::sound::{Capture, Sound},
+    supervisor::{Refusal, RefusalReason, RefusalStep},
+};
 use nightjar_core::audio::{AudioConfig, AudioOutput, AudioReceiver};
+
+/// The worker's own sound thread over a capture as bad as Windows can make it.
+pub(in super::super) fn troubled_sound(format: host::game::audio::Format) -> Sound {
+    let mut attempt = 0;
+    Sound::start(move |_| {
+        attempt += 1;
+        // Longer than a packet may be old, so a loop that waited for it would show.
+        std::thread::sleep(Duration::from_millis(300));
+        if attempt == 1 {
+            return Err(RefusalReason::Application.at(RefusalStep::FeedSoundOpen));
+        }
+        Ok(Troubled { format, left: 8 })
+    })
+    .unwrap()
+}
+
+struct Troubled {
+    format: host::game::audio::Format,
+    left: u8,
+}
+
+impl Capture for Troubled {
+    fn read(&mut self) -> Result<Option<host::game::audio::Packet>, Refusal> {
+        std::thread::sleep(Duration::from_millis(self.format.packet_ms().into()));
+        let died = RefusalReason::Application.at(RefusalStep::FeedSound);
+        self.left = self.left.checked_sub(1).ok_or(died)?;
+        self.format
+            .packet(Instant::now(), tone(self.format.packet_ms()))
+            .map(Some)
+            .map_err(|_| died)
+    }
+}
+
+/// Sound that opens slowly, fails or dies: the pictures go on, and it comes back by itself.
+#[test]
+fn background_game_pictures_go_on_whatever_happens_to_the_sound() {
+    let (calls, mut host, device, live) = connected();
+    *calls.media.game_marker.lock().unwrap() = Some(TROUBLED_SOUND);
+    let owner = &live.attachment;
+    let game = Game::select(Mode::Workstation, &device.device, 45).unwrap();
+    game.launch(&mut host, owner, || true).unwrap();
+    let session = Session::new(launch(), negotiated());
+    let mut window = game
+        .open(&mut host, owner, &session, 1392, || true)
+        .unwrap();
+    expect_wait(&mut window, &mut host);
+    let start = Instant::now();
+    let (mut silent, mut heard) = (0, 0);
+    // More than one capture gives, so one that died was opened again.
+    while heard < 12 || silent < 5 {
+        assert!(start.elapsed() < Duration::from_secs(20), "heard {heard}");
+        session.idr.store(true, SeqCst);
+        expect_wait(&mut window, &mut host);
+        assert!(
+            window
+                .poll(&mut host, window.next_due().unwrap(), |_| true)
+                .unwrap()
+        );
+        if window.poll_audio(&mut host, |_| true).unwrap() {
+            heard += 1;
+        } else {
+            silent += 1;
+        }
+    }
+    assert!(!session.stopping());
+    assert_eq!(calls.media.reaped.load(SeqCst), 0);
+}
 
 fn negotiated() -> Negotiated {
     Negotiated {
