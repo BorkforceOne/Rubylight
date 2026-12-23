@@ -44,7 +44,7 @@ For an installed host, check **Rubylight** in Windows Services. Its internal ser
 
 Since 8.1, the owner and the permissions of a folder don't stop setup. It installs, updates, repairs and removes Rubylight whoever may change `C:\`, a folder above Rubylight or Rubylight's own folder, also when that account no longer exists. Setup up to 8.0.2 refused with "... must be owned by Administrators, SYSTEM or TrustedInstaller" or "Rubylight cannot be updated in ...". If you see that, run the current installer from the release page.
 
-The Rubylight service runs as SYSTEM, so setup protects Rubylight's own folders itself: only administrators can change the program folder, and only SYSTEM and administrators can open the saved credentials. A program file that administrators may not open, such as one only SYSTEM may read, gets its permissions back too. If Windows doesn't allow a change, setup goes on and notes it in [its log](#logs-and-a-useful-report). It never changes the folders above. In a program folder that also holds other files, it touches only Rubylight's own, so a folder just for Rubylight is better.
+The Rubylight service runs as SYSTEM, so setup protects Rubylight's own folders itself: only administrators can change the program folder, and only SYSTEM and administrators can open the saved credentials. A program file that administrators may not open, such as one only SYSTEM may read, gets its permissions back too. If Windows doesn't allow a change, setup goes on and notes it in [its log](#logs-and-a-useful-report). It never changes the folders above. In a program folder that also holds other files, it protects only Rubylight's own, and others can still put files beside them. A folder just for Rubylight is better.
 
 Setup still stops in these cases, because it would otherwise change files somewhere else or can't change them at all. It names the link or file, and an installed Rubylight keeps running:
 
@@ -55,6 +55,8 @@ Setup still stops in these cases, because it would otherwise change files somewh
 If a Rubylight installed in another folder than `C:\Program Files\Rubylight` can't be updated there for one of these reasons, the installer from the release page moves it to that one, also with `--quiet`, and keeps the service, settings, paired devices and drivers. When a link is the reason, you can pick another folder with **Change folder…** or `--install-dir`. If Rubylight does not start from the new folder, setup returns the service to the old one. Afterwards nothing uses the old folder; delete it yourself.
 
 A first installation can find an earlier Rubylight settings folder that other accounts may change. Setup then moves that folder aside, says where it is, and starts with new settings.
+
+If there is a link on the way to the settings folder (`%PROGRAMDATA%\Butterpollo`), even an administrator's, Rubylight runs, but Workstation and the [NVIDIA components](configuration.md#rtx-hdr-and-rtx-video-enhancement) stay off.
 
 ## An update stays queued
 
