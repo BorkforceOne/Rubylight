@@ -380,6 +380,18 @@ pub struct WindowInput {
     thread: std::thread::ThreadId,
 }
 
+/// How long a program may take to accept the keyboard. The pictures of Work's other windows wait
+/// for it, so a program that is busy for longer gets the keyboard with the next request.
+const KEYBOARD_LIMIT: Duration = Duration::from_millis(100);
+
+/// Wait until `done`, but no longer than `limit`.
+fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 impl BoundWindow {
     /// Only a new controller input binding may request activation. A
     /// background video subscription must never move keyboard focus.
@@ -405,8 +417,28 @@ impl BoundWindow {
                 );
             }
         }
+        // The window is in front at once, but Windows gives it the keyboard only when its
+        // program handles the change. A check in this instant would always come too early.
+        wait_until(KEYBOARD_LIMIT, || self.seems_to_have_keyboard());
         self.recheck_worker(&self.worker)?;
         self.check_input_target()
+    }
+
+    /// A quick look that only says when the real check is worth it.
+    fn seems_to_have_keyboard(&self) -> bool {
+        let root = hwnd_of(self.handle());
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info` is a live local with `cbSize` set. Both calls only read and send no
+        // messages.
+        unsafe {
+            GetForegroundWindow() == root
+                && GetGUIThreadInfo(self.evidence.thread_id, &mut info).is_ok()
+                && info.hwndActive == root
+                && !info.hwndFocus.is_invalid()
+        }
     }
 
     /// The program takes input, or its own open menu does. The first press then closes the menu.
@@ -1000,6 +1032,32 @@ impl Endpoint for WindowInput {
 mod tests {
     use super::*;
     use windows::Win32::UI::Input::Pointer::POINTER_FLAG_NONE;
+
+    #[test]
+    fn a_window_that_comes_to_the_front_gets_a_moment_to_take_the_keyboard() {
+        // The program handles the change a little later.
+        let mut looks = 0;
+        wait_until(Duration::from_secs(10), || {
+            looks += 1;
+            looks == 4
+        });
+        assert_eq!(looks, 4);
+
+        // It had the keyboard already.
+        let mut looks = 0;
+        wait_until(Duration::from_secs(10), || {
+            looks += 1;
+            true
+        });
+        assert_eq!(looks, 1);
+
+        // It hangs, and the pictures of the other windows wait no longer than this.
+        let began = Instant::now();
+        wait_until(Duration::from_millis(20), || false);
+        assert!(began.elapsed() >= Duration::from_millis(20));
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
     #[test]
     fn release_attempts_every_original_recipient_even_after_focus_changes() {
         let target = ObservedWindow {

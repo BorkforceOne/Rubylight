@@ -1411,6 +1411,8 @@ mod tests {
         closes: usize,
         fail_close: bool,
         support_pen_release: bool,
+        /// Its program has not taken the keyboard yet.
+        busy: bool,
     }
 
     struct TrackingEndpoint(Arc<Mutex<WindowInputState>>);
@@ -1482,7 +1484,8 @@ mod tests {
             Ok(TargetObservation::Matched)
         }
         fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>, ProviderError> {
-            Ok(Some(Box::new(TrackingEndpoint(self.state.clone()))))
+            let busy = self.state.lock().unwrap().busy;
+            Ok((!busy).then(|| Box::new(TrackingEndpoint(self.state.clone())) as _))
         }
         fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
             let n = self.frames.fetch_add(1, Ordering::SeqCst) as u64 + 1;
@@ -1684,6 +1687,50 @@ mod tests {
             .accept(&rig.owner.workspace_token(), rig.owner.generation, req)
             .unwrap();
         (route, client)
+    }
+
+    /// The PC's part says so of a window that is behind another one or busy for a moment.
+    #[test]
+    fn a_window_that_takes_no_keyboard_yet_keeps_its_picture_and_gets_it_with_the_next_request() {
+        let mut rig = setup_two_windows(false);
+        let key_b = rig.sender_b.window_key();
+        rig.state_b.lock().unwrap().busy = true;
+        let req = bind_req(&rig.sender_b, 0x31);
+        rig.member.socket.push_bind_input(req);
+        let refused = rig
+            .host
+            .serve_channels_windows_inner(
+                &mut rig.member,
+                &mut [
+                    (&mut rig.sender_a, &mut rig.feed_a),
+                    (&mut rig.sender_b, &mut rig.feed_b),
+                ],
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(matches!(
+            refused,
+            Some(ChannelEvent::Refused(Service::Input))
+        ));
+        assert_eq!(rig.member.input_window, None);
+
+        // The next picture waits for its turn.
+        let shown = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            rig.feed_b.advance(&mut rig.host, 5000).unwrap();
+            rig.feed_b
+                .deliver_video(&mut rig.host, &mut rig.sender_b, 2, |_, _, _| true)
+                .unwrap_or(false)
+        });
+        assert!(shown, "its picture goes on");
+        rig.state_b.lock().unwrap().busy = false;
+        let req = InputRequest {
+            first_picture: 2,
+            ..bind_req(&rig.sender_b, 0x32)
+        };
+        bind_window(&mut rig, req);
+        assert_eq!(rig.member.input_window, Some(key_b));
     }
 
     #[test]

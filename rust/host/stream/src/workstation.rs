@@ -632,6 +632,15 @@ fn failed(step: RefusalStep) -> impl Fn(anyhow::Error) -> ProviderError {
     }
 }
 
+/// A window that is still the right one can be busy or behind another one for a moment. It gets
+/// no input then, but its picture goes on. Only a failed check of the window ends that too.
+fn input_if_ready<T>(
+    input: Result<T>,
+    checked: Result<(), ProviderError>,
+) -> Result<Option<T>, ProviderError> {
+    checked.map(|()| input.ok())
+}
+
 /// The number says how the encoder's answer differed from one whole picture.
 fn not_whole(number: i32) -> ProviderError {
     Refusal {
@@ -753,12 +762,9 @@ impl WindowSource for WindowVideo {
             return Ok(None);
         }
         self.recheck()?;
-        let endpoint = self
-            .target
-            .private_input()
-            .map_err(|_| ProviderError::Unavailable)?;
-        self.recheck()?;
-        Ok(Some(Box::new(endpoint)))
+        let input = self.target.private_input();
+        let checked = self.recheck();
+        Ok(input_if_ready(input, checked)?.map(|input| Box::new(input) as _))
     }
 
     fn observe_target(&mut self, target: InputTarget) -> Result<TargetObservation, ProviderError> {
@@ -841,5 +847,21 @@ impl WindowSource for WindowVideo {
         let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
         let units = encoder.poll().map_err(failed(RefusalStep::FeedEncode))?;
         completion(encoder, units)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_that_is_not_ready_for_input_keeps_its_picture() {
+        let busy = || Err(anyhow::anyhow!("not in front yet"));
+        assert_eq!(input_if_ready(Ok(1), Ok(())).unwrap(), Some(1));
+        assert_eq!(input_if_ready::<u8>(busy(), Ok(())).unwrap(), None);
+        // It isn't the approved window any more.
+        for input in [Ok(1), busy()] {
+            assert!(input_if_ready(input, Err(ProviderError::Unavailable)).is_err());
+        }
     }
 }

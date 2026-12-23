@@ -468,12 +468,17 @@ impl<S: WindowSource> Feed<S> {
         };
         let isolated = host.recheck_isolation();
         self.after_input(host, receiver, isolated)?;
+        let Some(endpoint) = endpoint else {
+            // The program is busy, or its window can't take input. The picture goes on.
+            tracing::info!("a window of Work takes no keyboard right now");
+            return Err(Error::Unavailable);
+        };
         let link = Link(id);
         let slot = Arc::new(Slot {
             binding: Mutex::new(Some(Binding {
                 link,
                 channel,
-                endpoint: endpoint.ok_or(Error::Unavailable)?,
+                endpoint,
                 application,
                 pen_active: false,
             })),
