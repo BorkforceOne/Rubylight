@@ -24,6 +24,7 @@ fn diagnostic(error: ProviderError) -> anyhow::Error {
     match error {
         ProviderError::Failed(reason) => anyhow::anyhow!("{reason}"),
         ProviderError::Unavailable => anyhow::anyhow!("the verified child desktop is unavailable"),
+        ProviderError::NoPicture => anyhow::anyhow!("no window of the child desktop can be shown"),
     }
 }
 

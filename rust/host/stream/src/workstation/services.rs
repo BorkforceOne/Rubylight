@@ -31,7 +31,10 @@ use butterpollo_session::workstation::{
         bridge::AccessUnit,
         feed::{input::Event, video::Topology},
     },
-    provider::{ProviderError::Unavailable, ProviderFrame, ProviderSession, audio, clipboard},
+    provider::{
+        ProviderError::{self, Unavailable},
+        ProviderFrame, ProviderSession, audio, clipboard,
+    },
     supervisor::Application,
     transfer::{service, storage::PinnedSource},
 };
@@ -1074,7 +1077,7 @@ impl Services for WindowsServices {
                     status = why.status,
                     "the first program of Work shows no picture"
                 );
-                return Err(Unavailable);
+                return Err(ProviderError::NoPicture);
             }
             _ => return Err(Unavailable),
         };

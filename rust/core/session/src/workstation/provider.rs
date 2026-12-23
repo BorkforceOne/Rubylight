@@ -51,6 +51,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProviderError {
     Unavailable,
+    /// The session is as before, but its program has no window that can be shown now.
+    NoPicture,
     Failed(String),
 }
 
@@ -1642,6 +1644,13 @@ impl<P: WorkstationProvider> Coordinator<P> {
             });
         let frame = match result {
             Ok(frame) => frame,
+            Err(error @ CoordinatorError::Provider(ProviderError::NoPicture)) => {
+                // Only the picture is missing. Once the session has proven itself again, nobody
+                // is attached and a device can ask later. Blocked, its programs would be lost.
+                self.recheck_isolation()?;
+                self.detach()?;
+                return Err(error);
+            }
             Err(error) => {
                 self.block_current()?;
                 return Err(error);
@@ -3497,6 +3506,51 @@ mod tests {
         assert_eq!(coordinator.provider().initialize_calls.len(), 1);
         assert_eq!(coordinator.provider().frame_calls.len(), 3);
         assert!(coordinator.provider().shutdown_attempts.is_empty());
+    }
+
+    #[test]
+    fn a_return_without_a_picture_leaves_work_open_for_the_next_try() {
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let current = || Some((signed_in("laptop"), device.access()));
+        let start = device.reserve(&mut host);
+        let first = host.complete_paired_start(start, None, current).unwrap();
+        host.detach().unwrap();
+        let ask = |host: &mut Coordinator<FakeProvider>| {
+            let again = host
+                .begin_paired_resume(signed_in("laptop"), device.access(), presentation())
+                .unwrap();
+            host.complete_paired_start(again, None, current)
+        };
+        let nothing = || Err(ProviderError::NoPicture);
+        for _ in 0..2 {
+            host.provider_mut().push_frame(nothing());
+            assert_eq!(
+                ask(&mut host),
+                Err(CoordinatorError::Provider(ProviderError::NoPicture))
+            );
+            assert_eq!(host.phase(), CoordinatorPhase::Detached);
+            assert_eq!(host.workstation().unwrap().phase(), Phase::Detached);
+            assert_eq!(host.workstation().unwrap().attachments().count(), 0);
+            assert!(host.published_frame().is_none());
+            assert_eq!(host.provider().applied.last(), Some(&(1, Effects::all())));
+        }
+        // The window is back.
+        let live = ask(&mut host).unwrap();
+        assert_ne!(live.attachment.id, first.attachment.id);
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+        assert_eq!(host.provider().initialize_calls.len(), 1);
+        assert!(host.provider().shutdown_attempts.is_empty());
+
+        // A session that can't prove itself any more is blocked, picture or not.
+        host.detach().unwrap();
+        host.provider_mut().push_frame(nothing());
+        let sample = host.provider().next_sample;
+        host.provider_mut().push_observe(Ok(base_evidence(sample)));
+        host.provider_mut()
+            .push_observe(Err(ProviderError::Unavailable));
+        assert!(ask(&mut host).is_err());
+        assert_eq!(host.phase(), CoordinatorPhase::Blocked);
     }
 
     #[test]

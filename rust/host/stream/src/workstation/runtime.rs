@@ -566,6 +566,17 @@ fn error(e: CoordinatorError) -> ErrorCode {
         _ => Unavailable,
     }
 }
+/// What a device is told when Work itself is fine and only its program can't be shown.
+fn without_picture(e: &CoordinatorError, starting: bool) -> Option<&'static str> {
+    if !matches!(e, CoordinatorError::Provider(ProviderError::NoPicture)) {
+        return None;
+    }
+    Some(if starting {
+        "Work didn't start, because its program opened no window that can be shown. Try again."
+    } else {
+        "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment."
+    })
+}
 pub(super) fn runtime(h: &Shared) -> Arc<WorkstationRuntime> {
     h.work_runtime.get().expect("registered engine")
 }
@@ -1463,7 +1474,12 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 if fresh && !live.has_pending_cleanup() {
                                     self.resources.recover().map_err(|_| Unavailable)?
                                 }
-                                return Err(error(e));
+                                return match without_picture(&e, fresh) {
+                                    Some(why) => {
+                                        Ok(refused(id, wire::RefusalReason::RevisionConflict, why))
+                                    }
+                                    None => Err(error(e)),
+                                };
                             }
                         };
                         if handoff {
@@ -2472,6 +2488,27 @@ mod readiness_tests {
         store
             .control_evidence(clients, target, AccessPath::Lan)
             .expect("control evidence")
+    }
+
+    #[test]
+    fn a_missing_picture_has_a_reason_and_other_failures_have_none() {
+        let missing = CoordinatorError::Provider(ProviderError::NoPicture);
+        assert!(
+            without_picture(&missing, true)
+                .unwrap()
+                .contains("didn't start")
+        );
+        assert!(
+            without_picture(&missing, false)
+                .unwrap()
+                .contains("still running")
+        );
+        for other in [
+            CoordinatorError::Provider(ProviderError::Unavailable),
+            CoordinatorError::Busy,
+        ] {
+            assert_eq!(without_picture(&other, false), None);
+        }
     }
 
     #[test]
