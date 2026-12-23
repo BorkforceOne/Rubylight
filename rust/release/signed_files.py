@@ -19,8 +19,8 @@ The signatures themselves are checked on Windows afterwards (sign-artifacts.ps1 
 
 `build` prints the number of that build's run, of several the one whose files are signed. `sums` checks a folder of signed files against its
 SHA256SUMS and prints that file's SHA-256. The other two are for the Signing check, before it logs in:
-`before-signing` prints the build to sign, main's newest without --commit, and refuses to keep signed files
-of a commit twice; `others` refuses while a run that may log in to the same account is under way.
+`before-signing` prints the build to sign, main's newest without --commit, and refuses while main's push run
+of the commit is under way and to keep signed files of a commit twice; `others` refuses while a run that may log in to the same account is under way.
 """
 import argparse, itertools, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
 from driver_update import PARTS, api, sha256
@@ -85,20 +85,24 @@ def builds(commit=None):
             yield made
 
 
-def built(commit):
-    """The one of them that a release of this commit takes, and all of them."""
+def built(commit, ended=False):
+    """The one of them that a release of this commit takes. `ended`: not while main's push run may still turn red."""
     # The tag's run refuses such a commit (rust-windows.yml, "Check main CI"), so nothing is signed for it either.
     pushed = next(runs('rust-windows.yml', 'push', commit=commit, green=False), None)
     if pushed and pushed['conclusion'] in RED:
         raise Refused(f'main\'s run {pushed["id"]} of {commit} ended with {pushed["conclusion"]}: re-run its failed jobs')
+    if ended and pushed and not pushed['conclusion']:
+        raise Refused(f'main\'s run {pushed["id"]} of {commit} is still under way, and if it ends red the tag is refused: wait for its end')
     every = list(builds(commit))[::-1]
     if not every:
-        raise Refused(f'main has no finished green build of {commit} with its package. If a build of this commit is still running, wait for it; '
+        again = (f'main\'s run {pushed["id"]} of it was cancelled, often by a later push: it can be re-run, once no other build of main is '
+                 'under way, which that would cancel. ' if pushed and pushed['conclusion'] == 'cancelled' else '')
+        raise Refused(f'{again}main has no finished green build of {commit} with its package. If a build of this commit is still running, wait for it; '
                       'starting another cancels it. A push that changes only documents or the website makes none: then, while the commit '
                       'is main\'s newest, start one with "gh workflow run rust-windows.yml --ref main" and wait until it is green')
     # Of several, the one whose files are signed, otherwise the first.
     signed = {files['build'] for files in kept(every) if not files['expired']} if len(every) > 1 else ()
-    return next((made for made in every if made['id'] in signed), every[0]), every
+    return next((made for made in every if made['id'] in signed), every[0])
 
 
 def kept(every, green=True):
@@ -131,7 +135,7 @@ def tested(digest, signed_run):
 
 
 def take(commit, version, out, build=None):
-    made, _ = built(commit)
+    made = built(commit)
     found = made['id']
     if build not in (None, found):
         raise Refused(f'the build of {commit} is run {found}, not {build}')
@@ -168,12 +172,13 @@ def before_signing(commit, keep):
     if commit and not re.fullmatch('[0-9a-f]{40}', commit):
         raise Refused('the commit must be its whole SHA')
     if commit:
-        made, every = built(commit)
+        made = built(commit, ended=True)
     elif not (made := next(builds(), None)):
         raise Refused('main has no finished green build with its package')
-    # Of every build of the commit, also by a check that failed after keeping them: two different signed files of one
-    # commit must never be about.
-    there = [f'{files["id"]} (build {files["build"]})' for files in kept(every, green=False) if not files['expired']] if keep else []
+    # Of every run of the commit, also one that was re-run and isn't green any more, and by a check that failed after
+    # keeping them: two different signed files of one commit must never be about.
+    every = runs('rust-windows.yml', 'push', 'workflow_dispatch', commit=commit, green=False) if keep else ()
+    there = [f'{files["id"]} (build {files["build"]})' for files in kept(every, green=False) if not files['expired']]
     if there:
         raise Refused(f'signed files of {commit} are kept already: artifact {", ".join(there)}. Take them, or if they are no good, '
                       'delete them first: gh api -X DELETE repos/RamazanKara/Rubylight/actions/artifacts/<number>')
@@ -211,7 +216,7 @@ def main(arguments=None):
         if args.what == 'take':
             take(args.commit, args.version, args.out, args.build)
         elif args.what == 'build':
-            print(built(args.commit)[0]['id'])
+            print(built(args.commit)['id'])
         elif args.what == 'before-signing':
             print(before_signing(args.commit, args.keep))
         elif args.what == 'others':

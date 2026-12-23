@@ -157,6 +157,13 @@ class Build(Case):
         self.github.build(102)
         self.assertEqual(self.github.call('build', '--commit', COMMIT)[1], '101\n')
 
+    def test_a_cancelled_push_run_can_be_re_run(self):
+        self.github.runs['rust-windows.yml'][0]['conclusion'] = 'cancelled'
+        again = f"main's run {BUILD} of it was cancelled, often by a later push: it can be re-run, once no other build of main is under way"
+        self.refused(f'{again}.*main has no finished green build of {COMMIT}', 'build', '--commit', COMMIT)
+        self.github.runs['rust-windows.yml'][0]['conclusion'] = None
+        self.assertNotIn('cancelled, often', self.github.call('build', '--commit', COMMIT)[2])
+
     def test_of_several_builds_the_one_with_signed_files_counts_otherwise_the_first(self):
         [files] = self.github.artifacts[SIGNED]
         self.github.build(101, 'workflow_dispatch')
@@ -180,6 +187,17 @@ class BeforeSigning(Case):
         self.refused('must be its whole SHA', 'before-signing', '--keep', '--commit', COMMIT[:10])
         self.refused('main has no finished green build of e', 'before-signing', '--keep', '--commit', 'e' * 40)
 
+    def test_nothing_is_signed_while_the_push_run_may_still_turn_red(self):
+        # Cancelled by a later push, a second build is green, and somebody re-runs the first.
+        self.github.artifacts[SIGNED].clear()
+        self.github.build(101, 'workflow_dispatch')
+        [push] = [run for run in self.github.runs['rust-windows.yml'] if run['event'] == 'push']
+        for keep in (['--keep'], []):
+            push['conclusion'] = None
+            self.refused(f"main's run {BUILD} of {COMMIT} is still under way.*wait for its end", 'before-signing', '--commit', COMMIT, *keep)
+            push['conclusion'] = 'cancelled'
+            self.assertEqual(self.github.call('before-signing', '--commit', COMMIT, *keep)[:2], (0, '101\n'))
+
     def test_without_keeping_it_is_mains_newest_build(self):
         self.github.build(101, sha='d' * 40)
         self.assertEqual(self.github.call('before-signing')[:2], (0, '101\n'))
@@ -193,6 +211,15 @@ class BeforeSigning(Case):
         self.github.keep(SIGNED, package(), 101)
         self.refused(f'artifact {files["id"]} \\(build {BUILD}\\), \\d+ \\(build 101\\)', *again)
         self.github.artifacts[SIGNED].pop()
+        # Also when that build was re-run since and isn't green any more.
+        for run, ended in ((BUILD, 'cancelled'), (101, 'failure'), (101, None)):
+            with self.subTest(run=run, ended=ended):
+                [changed] = [made for made in self.github.runs['rust-windows.yml'] if made['id'] == run]
+                files['name'] = f'signed-files-before-release-{run}'
+                changed['conclusion'] = ended
+                self.refused(f'are kept already: artifact {files["id"]} \\(build {run}\\)[.] ', *again)
+                changed['conclusion'] = 'success'
+        files['name'] = f'signed-files-before-release-{BUILD}'
         # Also of a check that was red in the end.
         self.github.runs['signing-check.yml'][0]['conclusion'] = 'failure'
         self.refused('are kept already', *again)
