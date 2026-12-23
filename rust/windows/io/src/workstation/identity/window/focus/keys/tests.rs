@@ -442,7 +442,7 @@ fn a_program_that_reads_once_a_frame_gets_its_shortcuts() {
 
 #[test]
 fn letters_that_a_slow_program_still_has_to_read_get_no_ctrl() {
-    let program = Program::new(US, "", Duration::from_millis(15));
+    let program = Program::new(US, "", Duration::from_millis(22));
     let mut typist = Typist::default();
     for code in [A, C, W] {
         typist.chord(&program, &[code]);
