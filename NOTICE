@@ -259,6 +259,15 @@ from SDL_hidapi_ps5.c, and SwitchProReport.java
 SDL_hidapi_switch.c (https://github.com/libsdl-org/SDL, zlib license, Copyright (C) 1997-2026
 Sam Lantinga). Their in-file notices keep the SDL terms.
 
+SDL (GameSir G7 Pro 8K in Nightjar desktop)
+
+Nightjar's Linux and macOS builds add SDL's driver for the GameSir G7 Pro 8K's HID mode to SDL
+3.4.20: src/joystick/hidapi/SDL_hidapi_gamesir.c and the places that name it, from SDL's main branch
+at commit 1c9049e0e (https://github.com/libsdl-org/SDL, zlib license, Copyright (C) 1997-2026 Sam
+Lantinga), by Sam Lantinga, chenzw, walle and XRenWu. Changed 2026-12-24 for SDL 3.4.20 and limited
+to that controller (client/protocol/vendor/sdl3-src/patches/gamesir-hid.patch). The file keeps SDL's
+notice; full text in third-party/licenses/SDL-LICENSE.txt.
+
 DS4Windows and Foundation Sunshine (DSU motion server)
 
 The DSU (cemuhook) motion server (rust/core/input-policy/src/dsu.rs, rust/host/stream/src/dsu.rs) follows

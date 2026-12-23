@@ -169,6 +169,8 @@ The desktop Settings screen predicts the display mode Windows' Fullscreen takes 
 
 Nightjar Android's `DualSenseReport.java` (`client/app/src/main/java/com/limelight/binding/input/driver/DualSenseReport.java`, from SDL's `SDL_hidapi_ps5.c`) and `SwitchProReport.java` (`client/app/src/main/java/com/limelight/binding/input/driver/SwitchProReport.java`, from SDL's `SDL_hidapi_switch.c`) are likewise adapted from [SDL](https://github.com/libsdl-org/SDL) (zlib license, Copyright (C) 1997-2026 Sam Lantinga); their in-file notices keep the SDL terms, also kept in `third-party/licenses/SDL-LICENSE.txt`.
 
+Nightjar's Linux and macOS builds carry SDL's driver for the GameSir G7 Pro 8K's HID mode as a patch to SDL 3.4.20 (`client/protocol/vendor/sdl3-src/patches/gamesir-hid.patch`): `src/joystick/hidapi/SDL_hidapi_gamesir.c` and the places that name it, from [SDL](https://github.com/libsdl-org/SDL)'s main branch at commit `1c9049e0e` (zlib license, Copyright (C) 1997-2026 Sam Lantinga), by Sam Lantinga, chenzw, walle and XRenWu. Changed on 2026-12-24 for SDL 3.4.20 and limited to that controller; the file keeps SDL's notice.
+
 ## Share on wired Xbox controllers from Linux's xpad driver
 
 Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java`) states which wired Xbox controllers have a Share button in their input report, and where. These are facts read in the Linux kernel's `drivers/input/joystick/xpad.c` (android16-6.12, GPL-2.0-or-later, Copyright (c) 2002 Marko Friedemann and the authors named in that file). No code was copied.
