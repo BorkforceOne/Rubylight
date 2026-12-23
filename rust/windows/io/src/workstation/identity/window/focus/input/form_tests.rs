@@ -3,7 +3,7 @@
 use super::super::FocusPin;
 use super::*;
 use crate::workstation::identity::WorkerIdentity;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use windows::{
     Win32::{
         Foundation::{HWND, LRESULT, RECT},
@@ -35,6 +35,8 @@ struct Form {
     dialog: usize,
     first: usize,
     second: usize,
+    /// Each key that a control read: the control, whether it went down, and which one.
+    read: Arc<Mutex<Vec<(usize, bool, usize)>>>,
     running: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -66,6 +68,8 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
 impl Form {
     fn open() -> Self {
         let (ready, opened) = mpsc::channel();
+        let read = Arc::<Mutex<Vec<_>>>::default();
+        let reads = read.clone();
         let running = std::thread::spawn(move || {
             // SAFETY: windows and messages of this thread alone, all with live locals.
             unsafe {
@@ -130,6 +134,11 @@ impl Form {
                     .unwrap();
                 let mut message = MSG::default();
                 while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    let down = message.message == WM_KEYDOWN;
+                    if down || message.message == WM_KEYUP {
+                        let key = (message.hwnd.0 as usize, down, message.wParam.0);
+                        reads.lock().unwrap().push(key);
+                    }
                     if !IsDialogMessageW(dialog, &message).as_bool() {
                         let _ = TranslateMessage(&message);
                         DispatchMessageW(&message);
@@ -146,6 +155,7 @@ impl Form {
             dialog,
             first,
             second,
+            read,
             running: Some(running),
         }
     }
@@ -363,6 +373,32 @@ fn typing_goes_on_wherever_the_keyboard_moves_the_focus() {
     assert!(!work.send(enter));
     std::thread::sleep(PAUSE);
     assert!(!form.exists());
+    work.input.release().unwrap();
+}
+
+#[test]
+fn a_held_key_comes_up_in_the_field_that_the_focus_left() {
+    let form = Form::open();
+    let mut work = Work::new(&form);
+    let [a, tab] = [A, TAB].map(|code| Event::Key { code, down: true });
+    assert!(work.send(a));
+    let (first, second, key) = (form.first, form.second, 0x41);
+    let of_the_key = || {
+        let read = form.read.lock().unwrap();
+        let read = read.iter().filter(|read| read.2 == key);
+        read.map(|&(at, down, _)| (at, down)).collect::<Vec<_>>()
+    };
+    assert_eq!(of_the_key(), [(first, true)]);
+    // Tab moves the focus. Nobody lets go of the key yet, but the first field must not keep it.
+    assert!(work.send(tab));
+    assert!(form.has_focus(second));
+    assert_eq!(of_the_key(), [(first, true), (first, false)]);
+    // It comes up for good where the focus is by then.
+    assert!(work.send(Event::Key {
+        code: A,
+        down: false
+    }));
+    assert_eq!(of_the_key()[2..], [(second, false)]);
     work.input.release().unwrap();
 }
 
