@@ -410,6 +410,7 @@ Rubylight began as a fork of [Vibepollo](https://github.com/Nonary/Vibepollo) (w
 - Nightjar’s audio-to-haptics scene modes draw inspiration from **AlkaidLab’s** moonlight-audio-haptics (Apache-2.0); its Razer Kishi waveform facts are **PeaSyo’s** documented wire format (AGPL-3.0, facts only).
 - Nightjar’s rumble command for GameSir controllers rests on what **h0cheung’s** tb322fc-linux, **Diego Andrade Reyes’** Consolize (both GPL-3.0), **s1mptom’s** g8-lab (MIT), **Magniswerfer’s** padsquire (AGPL-3.0) and **JRobertoMA’s** G9 Control documentation (CC BY-SA 4.0) published (facts only).
 - Which wired Xbox controllers have a Share button, and where Nightjar for Android finds it, comes from the Linux kernel’s **xpad** driver by **Marko Friedemann and its contributors** (GPL-2.0-or-later, facts only).
+- Nightjar’s vibration frames for the Razer Kishi rest on what **Mokomis’** rumblebridge, **HapticBridge** (both MIT), **peterHPY’s** moonlight-vplus-r and **DELOS** (both GPL-3.0) published (facts only).
 - Quick Sync uses **Intel’s** [Video Processing Library](https://github.com/intel/libvpl) headers (MIT).
 - The Windows child desktop and its diagnostic draw on **mattxslv’s** [Annex](https://github.com/mattxslv/annex) (MIT) with **ocr1n’s** launcher rework.
 - Co-op and the optional background game helper run games through **SplitScreen.Me’s** [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) (GPL-3.0) and **Ilyaki’s** ProtoInput (MIT), which you download yourself; Rubylight neither bundles nor downloads them.

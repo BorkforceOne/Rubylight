@@ -858,3 +858,19 @@ and where, are facts read in the Linux kernel's Xbox gamepad driver (drivers/inp
 android16-6.12, GPL-2.0-or-later), Copyright (c) 2002 Marko Friedemann, 2004 Oliver Schwartz, Steven
 Toth, Franz Lehner and Ivan Hawkes, 2005 Dominic Cerquetti, 2006 Adam Buchbinder, 2007 Jan Kratochvil,
 2010 Christoph Fritz.
+
+Vibration frames for the Razer Kishi (Nightjar Android)
+
+KishiFrames.java and KishiFrameHapticsSink.java (client/app/src/main/java/com/limelight/binding/input/
+haptics/) were written for Nightjar on 2026-12-23 and 2026-12-24. No code was copied. The bytes of a frame and how the
+controller behaves are facts documented by these projects:
+- rumblebridge (https://github.com/Mokomis/rumblebridge, commit ee612c4, frames.py and
+  daemon/rumblebridged.c, MIT), Copyright (c) 2026 Mokomis: the frame, its header and the answer on the
+  Kishi V3 Pro, 30 ms frames, and that a setting or silent frames while idle stop the vibration.
+- moonlight-harmony (https://github.com/AlkaidLab/moonlight-harmony, issue 181) and
+  moonlight-vplus-r (https://github.com/peterHPY/moonlight-vplus-r, commit 3148262, GPL-3.0) by
+  peterHPY: the Kishi Ultra's endpoints, 20 bytes and never 64, and 10 ms frames.
+- DELOS (https://github.com/DELOS-STREAM/DELOS-android, commit 7f6028b, GPL-3.0): the measured
+  frequencies and strengths of the Kishi V3 Pro XL, and taking interface 4 by force.
+- HapticBridge (https://github.com/Xuhk12426/HapticBridge, commit 59fc32c, MIT), Copyright (c) 2026
+  HapticBridge contributors: one band for each grip on the Kishi Ultra.
