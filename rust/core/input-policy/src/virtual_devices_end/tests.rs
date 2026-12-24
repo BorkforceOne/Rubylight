@@ -5,13 +5,12 @@ const MOUSE: usize = 0;
 const TOUCHPAD: usize = 1;
 const KEYBOARD: usize = 2;
 
+/// What changes at a time in ms.
+type Change = (u64, fn(&mut Connected, Instant));
+
 /// Plays [`next`] on a clock of its own from `start` and returns what happened when, in ms.
 /// `at` changes what is connected at a time.
-fn play(
-    mut connected: Connected,
-    start: Instant,
-    at: &[(u64, fn(&mut Connected, Instant))],
-) -> Vec<(u64, Next)> {
+fn play(mut connected: Connected, start: Instant, at: &[Change]) -> Vec<(u64, Next)> {
     let (mut now, mut happened, mut at) = (start, vec![], at.iter().peekable());
     for _ in 0..50 {
         let ms = |now: Instant| (now - start).as_millis() as u64;
