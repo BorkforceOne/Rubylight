@@ -65,7 +65,10 @@ main() {
 		$root apt-get update -q || true
 		$root apt-get install -y "$folder/$package"
 		;;
-	pacman) $root pacman -U --noconfirm "$folder/$package" ;;
+	pacman)
+		$root pacman -U --noconfirm "$folder/$package" ||
+			stop "pacman did not install it. If it couldn't find some files, update the system with sudo pacman -Syu and run this again."
+		;;
 	dnf) $root dnf install -y "$folder/$package" ;;
 	zypper) $root zypper --non-interactive install --allow-unsigned-rpm "$folder/$package" ;;
 	rpm-ostree)
