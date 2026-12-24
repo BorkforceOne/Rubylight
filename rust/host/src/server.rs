@@ -200,7 +200,7 @@ fn write_direct(
 }
 
 fn write_panic_line(log: &SharedLogFile, line: &str) -> bool {
-    write_direct(log, line, |file| std::io::Write::flush(file))
+    write_direct(log, line, std::io::Write::flush)
 }
 
 /// Lines that have to outlive the PC going down ([`butterpollo_session::logfile::on_disk`]).
