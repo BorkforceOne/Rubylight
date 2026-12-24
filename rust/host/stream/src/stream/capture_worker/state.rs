@@ -313,49 +313,31 @@ pub(super) struct ClaimGridTracker {
 struct ConsumerGrid {
     consumer: Weak<capture::Consumer>,
     period: Duration,
-    anchor: Instant,
 }
 
 impl ClaimGridTracker {
+    /// Register a rate change, or remove a departing session. Keep publication
+    /// under the registry lock so a concurrent slower update cannot win a race.
     pub(super) fn update(
         &self,
         grid: &Mutex<butterpollo_win_graphics::capture::ClaimGrid>,
         consumer: &Arc<capture::Consumer>,
-        period: Duration,
-        anchor: Instant,
+        period: Option<Duration>,
     ) {
-        let chosen = {
-            let mut entries = self
-                .consumers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            entries.retain(|entry| entry.consumer.strong_count() > 0);
-            let weak = Arc::downgrade(consumer);
-            if let Some(entry) = entries
-                .iter_mut()
-                .find(|entry| entry.consumer.ptr_eq(&weak))
-            {
-                entry.period = period;
-                entry.anchor = anchor;
-            } else {
-                entries.push(ConsumerGrid {
-                    consumer: weak,
-                    period,
-                    anchor,
-                });
-            }
-            let mut best: Option<(Duration, Instant)> = None;
-            for entry in entries.iter() {
-                if best.is_none_or(|(best_period, _)| entry.period < best_period) {
-                    best = Some((entry.period, entry.anchor));
-                }
-            }
-            best
-        };
-        if let Some((best_period, best_anchor)) = chosen {
-            let mut shared = grid.lock().unwrap_or_else(PoisonError::into_inner);
-            shared.period = best_period;
-            shared.anchor = best_anchor;
+        let mut entries = self
+            .consumers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let weak = Arc::downgrade(consumer);
+        entries.retain(|entry| entry.consumer.strong_count() > 0 && !entry.consumer.ptr_eq(&weak));
+        if let Some(period) = period {
+            entries.push(ConsumerGrid {
+                consumer: weak,
+                period,
+            });
+        }
+        if let Some(fastest) = entries.iter().map(|entry| entry.period).min() {
+            grid.lock().unwrap_or_else(PoisonError::into_inner).period = fastest;
         }
     }
 }
@@ -534,42 +516,28 @@ mod tests {
         let fast = latest.subscribe(Weak::new()).unwrap();
         let slow = latest.subscribe(Weak::new()).unwrap();
 
-        let t0 = Instant::now();
-        let t_fast = t0 + Duration::from_millis(8);
-        let t_slow = t0 + Duration::from_millis(16);
         let fast_period = Duration::from_micros(8_333);
         let slow_period = Duration::from_micros(16_667);
-
         let grid = Mutex::new(butterpollo_win_graphics::capture::ClaimGrid {
-            anchor: t0,
             period: slow_period,
         });
         let tracker = ClaimGridTracker::default();
+        tracker.update(&grid, &fast, Some(fast_period));
+        tracker.update(&grid, &slow, Some(slow_period));
+        assert_eq!(grid.lock().unwrap().period, fast_period);
 
-        tracker.update(&grid, &fast, fast_period, t_fast);
-        {
-            let g = grid.lock().unwrap();
-            assert_eq!(g.period, fast_period);
-            assert_eq!(g.anchor, t_fast);
-        }
+        // A live rate change can make the other consumer the fastest.
+        tracker.update(&grid, &fast, Some(slow_period * 2));
+        assert_eq!(grid.lock().unwrap().period, slow_period);
+        tracker.update(&grid, &fast, Some(fast_period));
+        assert_eq!(grid.lock().unwrap().period, fast_period);
 
-        // A slower guest joining must not overwrite the 120 Hz owner's period or anchor.
-        tracker.update(&grid, &slow, slow_period, t_slow);
-        {
-            let g = grid.lock().unwrap();
-            assert_eq!(g.period, fast_period);
-            assert_eq!(g.anchor, t_fast);
-        }
-
-        // Once the fast consumer exits, the remaining slow consumer cleanly takes over.
+        // Departure must propagate even when the remaining stream is still
+        // and another owner keeps the consumer handle alive.
+        tracker.update(&grid, &fast, None);
+        assert_eq!(grid.lock().unwrap().period, slow_period);
+        assert_eq!(tracker.consumers.lock().unwrap().len(), 1);
         drop(fast);
-        let t_slow_2 = t0 + Duration::from_millis(33);
-        tracker.update(&grid, &slow, slow_period, t_slow_2);
-        {
-            let g = grid.lock().unwrap();
-            assert_eq!(g.period, slow_period);
-            assert_eq!(g.anchor, t_slow_2);
-        }
     }
 
     #[test]

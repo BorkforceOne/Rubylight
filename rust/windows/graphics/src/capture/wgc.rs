@@ -54,17 +54,9 @@ pub struct Wgc {
     pub(super) notifications: Option<(std::sync::Arc<crate::timing::Signal>, i64)>,
     staging: Option<ID3D11Texture2D>,
     pub(super) owned: GpuPool,
-    pub(super) grid: Option<std::sync::Arc<std::sync::Mutex<ClaimGrid>>>,
-    intervals: butterpollo_media_policy::capture_policy::Intervals,
-    origin: Instant,
-    last_publish: Instant,
-    pub(super) held: Option<(
-        Direct3D11CaptureFrame,
-        Instant,
-        Instant,
-        Option<Instant>,
-        Instant,
-    )>,
+    /// Keep the newest update until the snapshot pool has room. Its detection
+    /// time is already due when the worker checks the publication deadline.
+    pub(super) held: Option<(Direct3D11CaptureFrame, Instant, Option<Instant>, Instant)>,
     size: (i32, i32),
     color_space: Option<DXGI_COLOR_SPACE_TYPE>,
     color_check: Instant,
@@ -571,10 +563,6 @@ impl Wgc {
                 notifications: None,
                 staging: None,
                 owned: GpuPool::default(),
-                grid: None,
-                intervals: Default::default(),
-                origin: Instant::now(),
-                last_publish: Instant::now(),
                 held: None,
                 size: (size.Width, size.Height),
                 color_space,
@@ -672,47 +660,23 @@ impl Wgc {
     }
     pub fn next_gpu(&mut self, origin: u64) -> Result<Option<std::sync::Arc<GpuImage>>> {
         self.check_color_space()?;
-        let now = Instant::now();
         if let Some(frame) = self.next_native_frame()? {
             let detected = Instant::now();
-            let composition = self.intervals.observe(nanos(now, self.origin));
-            if let Some((previous, _, _, _, _)) = self.held.take()
+            if let Some((previous, _, _, _)) = self.held.take()
                 && let Err(error) = previous.Close()
             {
                 // Closing the superseded held frame failed; the new frame is unaffected
                 // and must not be closed or failed with it.
                 tracing::warn!(%error, "closing the superseded held WGC frame failed; the new frame still counts");
             }
-            let deadline = self.grid.as_ref().and_then(|grid| {
-                let grid = grid.lock().unwrap();
-                butterpollo_media_policy::capture_policy::publication_deadline(
-                    grid.period.as_nanos().min(i64::MAX as u128) as i64,
-                    nanos(now, grid.anchor),
-                    composition,
-                    nanos(self.last_publish, grid.anchor),
-                )
-                .and_then(|deadline| {
-                    if deadline >= 0 {
-                        grid.anchor
-                            .checked_add(Duration::from_nanos(deadline as u64))
-                    } else {
-                        grid.anchor
-                            .checked_sub(Duration::from_nanos(deadline.unsigned_abs()))
-                    }
-                })
-            });
             let (sampled_now, presented, stamp) = wgc_presentation(&frame);
             let presented = self.future_stamps.adjust(sampled_now, presented, stamp);
-            self.held = Some((frame, deadline.unwrap_or(now), presented, stamp, detected));
+            self.held = Some((frame, presented, stamp, detected));
         }
-        if self
-            .held
-            .as_ref()
-            .is_none_or(|(_, deadline, _, _, _)| *deadline > now)
-        {
+        if self.held.is_none() {
             return Ok(None);
         }
-        let Some((frame, _, captured, stamp, detected)) =
+        let Some((frame, captured, stamp, detected)) =
             acquire_snapshot_frame(self.owned.has_capacity(), || Ok(self.held.take()))?
         else {
             return Ok(None);
@@ -738,15 +702,11 @@ impl Wgc {
             }
             Ok(image)
         })();
-        // As above: a Close failure after the copy must not drop a good picture, and
-        // the publish clock moves only when a picture was actually published.
+        // A Close failure after the copy must not drop a good picture.
         if let Err(error) = frame.Close() {
             tracing::warn!(%error, "closing the published WGC frame failed; the picture still counts");
         }
         let image = result?;
-        if image.is_some() {
-            self.last_publish = now;
-        }
         // The picture leaves the capture wrapped: the stream threads own it
         // through the same reference, without a clone of it.
         Ok(image.map(std::sync::Arc::new))
@@ -827,7 +787,7 @@ impl Wgc {
     /// session always sends a first frame.
     fn restart_at(&mut self, size: (i32, i32)) -> Result<()> {
         // Its frame came from the old buffers and shows the old size.
-        if let Some((frame, _, _, _, _)) = self.held.take() {
+        if let Some((frame, _, _, _)) = self.held.take() {
             let _ = frame.Close();
         }
         // Release old-size pooled capture textures and forget WGC's own source
@@ -970,7 +930,7 @@ impl Wgc {
         if let Some(token) = self.closed_token.take() {
             let _ = self.item.RemoveClosed(token);
         }
-        if let Some((frame, _, _, _, _)) = self.held.take() {
+        if let Some((frame, _, _, _)) = self.held.take() {
             let _ = frame.Close();
         }
         self.forget_source_textures();

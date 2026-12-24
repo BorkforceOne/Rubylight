@@ -93,15 +93,7 @@ pub use wgc::*;
 pub use window::WindowTarget;
 
 pub struct ClaimGrid {
-    pub anchor: Instant,
     pub period: Duration,
-}
-fn nanos(at: Instant, origin: Instant) -> i64 {
-    if at >= origin {
-        at.duration_since(origin).as_nanos().min(i64::MAX as u128) as i64
-    } else {
-        -(origin.duration_since(at).as_nanos().min(i64::MAX as u128) as i64)
-    }
 }
 
 /// Whether this Windows version can capture a whole display with WGC at all.
@@ -270,11 +262,10 @@ impl Capture {
     }
     pub fn publication_deadline(&self) -> Option<Instant> {
         match self {
-            Self::Wgc(wgc) => snapshot_publication_deadline(
+            Self::Wgc(wgc) if wgc.held.is_some() => snapshot_publication_deadline(
                 wgc.owned.has_capacity(),
-                wgc.held.as_ref().map(|(_, deadline, _, _, _)| *deadline),
+                wgc.held.as_ref().map(|(_, _, _, detected)| *detected),
             ),
-            Self::WgcWorker(worker) => worker.publication_deadline(),
             _ => None,
         }
     }

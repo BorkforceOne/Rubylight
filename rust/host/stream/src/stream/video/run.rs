@@ -89,18 +89,18 @@ impl SessionThread<'_> {
         // The rate pacing follows, and the period the send path reads.
         let mut paced_rate = stream.fps_millihz();
         let mut stream_period = butterpollo_media_policy::framegen::Rate(paced_rate).period();
-        latest.update_claim_grid(&capture_wake, stream_period, Instant::now());
+        latest.update_claim_grid(&capture_wake, stream_period);
         crate::frame_generation::follow_stream(h, s, &stream);
-        struct CursorPolicyGuard<'a> {
+        struct CapturePolicyGuard<'a> {
             latest: &'a Source,
             consumer: &'a Arc<Consumer>,
         }
-        impl Drop for CursorPolicyGuard<'_> {
+        impl Drop for CapturePolicyGuard<'_> {
             fn drop(&mut self) {
-                self.latest.remove_cursor_policy(self.consumer);
+                self.latest.remove_consumer(self.consumer);
             }
         }
-        let _cursor_policy_guard = CursorPolicyGuard {
+        let _capture_policy_guard = CapturePolicyGuard {
             latest,
             consumer: &capture_wake,
         };
@@ -431,7 +431,7 @@ impl SessionThread<'_> {
                 share = butterpollo_media_policy::stream_policy::BitrateShare::new(stream_period);
                 phase_locked = false;
                 grid_period = stream_period;
-                latest.update_claim_grid(&capture_wake, stream_period, Instant::now());
+                latest.update_claim_grid(&capture_wake, stream_period);
                 s.phase_sync.lock().unwrap().reset();
             }
             let period = stream_period;

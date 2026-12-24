@@ -202,14 +202,8 @@ impl Source {
         self.targets.attach(prepared);
     }
 
-    pub(super) fn update_claim_grid(
-        &self,
-        consumer: &Arc<capture::Consumer>,
-        period: Duration,
-        anchor: Instant,
-    ) {
-        self.claim_grids
-            .update(&self.grid, consumer, period, anchor);
+    pub(super) fn update_claim_grid(&self, consumer: &Arc<capture::Consumer>, period: Duration) {
+        self.claim_grids.update(&self.grid, consumer, Some(period));
     }
 
     pub(super) fn update_cursor_policy(
@@ -220,8 +214,9 @@ impl Source {
         self.cursor_policies.update(consumer, policy);
     }
 
-    pub(super) fn remove_cursor_policy(&self, consumer: &Arc<capture::Consumer>) {
+    pub(super) fn remove_consumer(&self, consumer: &Arc<capture::Consumer>) {
         self.cursor_policies.remove(consumer);
+        self.claim_grids.update(&self.grid, consumer, None);
     }
 
     pub(super) fn output(&self) -> String {
@@ -292,7 +287,6 @@ impl Media {
         let warnings = Arc::new(butterpollo_session::session::Warnings::default());
         let capture_warnings = warnings.clone();
         let grid = Arc::new(Mutex::new(butterpollo_win_graphics::capture::ClaimGrid {
-            anchor: Instant::now(),
             period: rate.period(),
         }));
         let worker_grid = grid.clone();

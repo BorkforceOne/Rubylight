@@ -48,11 +48,6 @@ pub struct Session {
     /// published image: a dropped frame's focus change is the next one's.
     focus: Option<bool>,
     published: u64,
-    held: Option<(GpuImage, Instant)>,
-    grid: Option<Arc<Mutex<ClaimGrid>>>,
-    intervals: butterpollo_media_policy::capture_policy::Intervals,
-    origin: Instant,
-    last_publish: Instant,
     desktop_check: Instant,
     heartbeat: Instant,
     last_reply: Instant,
@@ -255,11 +250,6 @@ impl Session {
             pending: VecDeque::with_capacity(SLOTS),
             focus: None,
             published: 0,
-            held: None,
-            grid: None,
-            intervals: Default::default(),
-            origin: now,
-            last_publish: now,
             desktop_check: now,
             heartbeat: now + Duration::from_secs(1),
             last_reply: now,
@@ -288,9 +278,6 @@ impl Session {
     }
     pub(super) fn pending_frame(&self) -> bool {
         !self.pending.is_empty()
-    }
-    pub(super) fn publication_deadline(&self) -> Option<Instant> {
-        self.held.as_ref().map(|(_, deadline)| *deadline)
     }
     pub(super) fn next_frame(&mut self) -> Result<Option<Image>> {
         self.next_gpu(0)?
@@ -422,46 +409,12 @@ impl Session {
                 newest = Some(image);
             }
         }
-        if let Some(image) = newest {
-            let composition = self.intervals.observe(nanos(now, self.origin));
-            let deadline = self
-                .grid
-                .as_ref()
-                .and_then(|grid| {
-                    let grid = grid.lock().unwrap();
-                    butterpollo_media_policy::capture_policy::publication_deadline(
-                        grid.period.as_nanos().min(i64::MAX as u128) as i64,
-                        nanos(now, grid.anchor),
-                        composition,
-                        nanos(self.last_publish, grid.anchor),
-                    )
-                    .and_then(|deadline| {
-                        if deadline >= 0 {
-                            grid.anchor
-                                .checked_add(Duration::from_nanos(deadline as u64))
-                        } else {
-                            grid.anchor
-                                .checked_sub(Duration::from_nanos(deadline.unsigned_abs()))
-                        }
-                    })
-                })
-                .unwrap_or(now);
-            self.held = Some((image, deadline));
-        }
-        if self
-            .held
-            .as_ref()
-            .is_some_and(|(_, deadline)| *deadline <= now)
-        {
-            self.last_publish = now;
-            return Ok(self.held.take().map(|(mut image, _)| {
-                image.focus = self.focus.take();
-                image.published = Instant::now();
-                image.origin = origin;
-                std::sync::Arc::new(image)
-            }));
-        }
-        Ok(None)
+        Ok(newest.map(|mut image| {
+            image.focus = self.focus.take();
+            image.published = Instant::now();
+            image.origin = origin;
+            Arc::new(image)
+        }))
     }
 }
 impl Session {

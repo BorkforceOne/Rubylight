@@ -431,6 +431,7 @@ pub(super) fn advance_pacing(
     pacing: &capture::PacingSnapshot,
     display_hz: Option<u32>,
 ) {
+    let previous_period = *grid_period;
     let display_hz = display_hz
         .or_else(|| latest.published_refresh_hz())
         .filter(|&hz| hz > 1);
@@ -485,7 +486,6 @@ pub(super) fn advance_pacing(
                 }
             }
         }
-        latest.update_claim_grid(capture_wake, *grid_period, pacer.allowed_at(begin));
     } else {
         // Phase lock: the grid follows the client's refresh, at a
         // phase that gets frames there just before its latch, while
@@ -527,7 +527,11 @@ pub(super) fn advance_pacing(
                 }
             }
         }
-        latest.update_claim_grid(capture_wake, *grid_period, cadence.deadline());
+    }
+    // IDD push consumes a rate hint. The session registers its initial rate
+    // and removes it on exit, so regular pictures need no shared grid lock.
+    if *grid_period != previous_period {
+        latest.update_claim_grid(capture_wake, *grid_period);
     }
 }
 
