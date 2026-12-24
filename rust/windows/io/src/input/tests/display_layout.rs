@@ -119,58 +119,9 @@ fn touch_and_pen_keep_their_place_between_mouse_moves() {
     ];
     assert!(injector.apply_all(&events).is_empty());
     assert_eq!(
-        calls(),
-        [1, 2, 3].map(|x| described(&[Injector::mouse(x, 0, 0, MOUSEEVENTF_MOVE)]))
+        mouse_calls(),
+        [1, 2, 3].map(|x| vec![(x, 0, 0, MOUSEEVENTF_MOVE)])
     );
-}
-
-#[test]
-fn the_cursor_maps_onto_the_stream_bars_included() {
-    // A 1920x1080 display right of the primary one.
-    let rect = RECT {
-        left: 2560,
-        top: 0,
-        right: 4480,
-        bottom: 1080,
-    };
-    let at = |x, y, picture| cursor_in_stream(POINT { x, y }, rect, picture);
-    assert_eq!(at(2560, 0, None), Some((0., 0.)));
-    assert_eq!(at(2560 + 960, 540, None), Some((0.5, 0.5)));
-    // Off the display, its right and bottom edges included.
-    for (x, y) in [(2559, 10), (4480, 10), (3000, -1), (3000, 1080), (100, 100)] {
-        assert_eq!(at(x, y, None), None, "{x},{y}");
-    }
-    // The display letterboxed into a 4:3 stream: its 16:9 picture in
-    // 1600x1200 sits at (0, 150).
-    let stream = (1600, 1200);
-    let picture = butterpollo_media_policy::display_policy::picture((1920, 1080), stream).unwrap();
-    assert_eq!(picture, (0, 150, 1600, 900));
-    assert_eq!(
-        at(2560, 0, Some((stream, picture))),
-        Some((0., 150. / 1200.))
-    );
-    assert_eq!(
-        at(2560 + 960, 540, Some((stream, picture))),
-        Some((0.5, 0.5))
-    );
-    // The stream point maps back onto the same display point, as absolute
-    // input does.
-    let (x, y) = at(2560 + 480, 270, Some((stream, picture))).unwrap();
-    let back = butterpollo_media_policy::display_policy::stream_to_picture(
-        (f64::from(x), f64::from(y)),
-        stream,
-        picture,
-    );
-    assert!(
-        (back.0 - 0.25).abs() < 1e-6 && (back.1 - 0.25).abs() < 1e-6,
-        "{back:?}"
-    );
-    // A degenerate rectangle is no display.
-    let empty = RECT {
-        right: 2560,
-        ..rect
-    };
-    assert_eq!(cursor_in_stream(POINT { x: 2560, y: 0 }, empty, None), None);
 }
 
 /// `GetClipCursor` gives the whole virtual screen for a cursor no one confines; anything
@@ -301,70 +252,6 @@ fn os_cursor_cost() {
     );
 }
 
-#[test]
-fn a_capped_stream_maps_absolute_input_onto_the_whole_display() {
-    let at = |stream: (u32, u32)| {
-        let mut injector = recording();
-        injector.lookup = None;
-        injector.rect = Some(RECT {
-            left: 0,
-            top: 0,
-            right: 3840,
-            bottom: 2160,
-        });
-        injector.set_stream_size(stream.0, stream.1);
-        injector
-            .apply(&Event::Absolute {
-                x: 50,
-                y: 50,
-                width: 100,
-                height: 100,
-            })
-            .unwrap();
-        calls().into_iter().flatten().collect::<Vec<_>>()
-    };
-    // A 4K display coded at 1440p keeps its shape, so the picture fills the
-    // coded frame: the same stream point is the same display point as at native
-    // 4K, never a point of the 2560x1440 frame taken as the display itself.
-    assert_eq!(at((2560, 1440)), at((3840, 2160)));
-    assert_eq!(at((2560, 1440)).len(), 1, "one absolute move");
-}
-
-#[test]
-fn a_turned_portrait_display_maps_the_stream_upright() {
-    // A 2560x1440 monitor turned to portrait left of the primary one: Windows
-    // gives its desktop the turned size, and capture streams it upright.
-    let rect = RECT {
-        left: -1440,
-        top: 0,
-        right: 0,
-        bottom: 2560,
-    };
-    let at = |x, y, picture| cursor_in_stream(POINT { x, y }, rect, picture);
-    assert_eq!(at(-1440, 0, None), Some((0., 0.)));
-    assert_eq!(at(-720, 1280, None), Some((0.5, 0.5)));
-    assert_eq!(at(-1440, 1920, None), Some((0., 0.75)));
-    // Its old landscape extent is off the display now.
-    assert_eq!(at(-1440, 2560, None), None);
-    assert_eq!(at(1000, 100, None), None);
-    // A portrait phone's 1080x2400 stream holds the 9:16 desktop with bars
-    // above and below, and a point maps there and back.
-    let stream = (1080, 2400);
-    let picture = butterpollo_media_policy::display_policy::picture((1440, 2560), stream).unwrap();
-    assert_eq!(picture, (0, 240, 1080, 1920));
-    assert_eq!(at(-1440, 0, Some((stream, picture))), Some((0., 0.1)));
-    let (x, y) = at(-1440 + 360, 1920, Some((stream, picture))).unwrap();
-    let back = butterpollo_media_policy::display_policy::stream_to_picture(
-        (f64::from(x), f64::from(y)),
-        stream,
-        picture,
-    );
-    assert!(
-        (back.0 - 0.25).abs() < 1e-6 && (back.1 - 0.75).abs() < 1e-6,
-        "{back:?}"
-    );
-}
-
 fn non_normalized(key: u16, down: bool) -> Event {
     Event::Keyboard {
         key,
@@ -399,7 +286,7 @@ fn non_normalized_keys_follow_the_device_layout_between_presses() {
     use_layout(&mut injector, Some(0x0407));
     injector.apply(&non_normalized(0x5a, true)).unwrap();
     use_layout(&mut injector, Some(0x040c));
-    assert_eq!(injector.layout.as_ref().map(|l| l.klid()), Some(0x0407));
+    assert_eq!(injector.input.layout().map(|l| l.klid()), Some(0x0407));
     injector.apply(&non_normalized(0x5a, false)).unwrap();
     injector.follow_keyboard_layout();
     injector.apply(&non_normalized(0x5a, true)).unwrap();
@@ -419,13 +306,13 @@ fn non_normalized_keys_follow_the_device_layout_between_presses() {
         ]
     );
     // Without scan codes the layout has nothing to do: the key goes as its VK.
-    injector.policy.always_send_scancodes = false;
+    injector.input.policy.always_send_scancodes = false;
     injector.apply(&non_normalized(0xde, true)).unwrap();
     injector.apply(&non_normalized(0xde, false)).unwrap();
     assert_eq!(scans(), [(0, 0), (0, KEYEVENTF_KEYUP.0)]);
     // A client that stops reporting leaves keys to the host's layout again.
     use_layout(&mut injector, None);
-    assert!(injector.layout.is_none());
+    assert!(injector.input.layout().is_none());
 }
 
 /// AltGr is the right Alt, an E0 key, on every layout; the key pressed with it gets
@@ -509,6 +396,7 @@ fn a_touchpad_that_does_not_work_is_reported_once_per_reason() {
     injector.touchpad_unavailable("touchpad_failed", "it failed");
     let codes = |injector: &Injector| {
         injector
+            .input
             .warnings
             .snapshot()
             .into_iter()
@@ -517,7 +405,7 @@ fn a_touchpad_that_does_not_work_is_reported_once_per_reason() {
     };
     assert_eq!(codes(&injector), ["touchpad_failed"]);
     // Later packets neither look the warnings up nor set it again.
-    injector.warnings.clear("touchpad_failed");
+    injector.input.warnings.clear("touchpad_failed");
     for _ in 0..1000 {
         injector.touchpad_unavailable("touchpad_failed", "it failed");
     }
@@ -525,24 +413,6 @@ fn a_touchpad_that_does_not_work_is_reported_once_per_reason() {
     // Another reason is reported.
     injector.touchpad_unavailable("touchpad_not_precision", "not precision");
     assert_eq!(codes(&injector), ["touchpad_not_precision"]);
-}
-
-#[test]
-fn making_an_injector_starts_no_controller_thread_until_a_controller_needs_one() {
-    let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-    assert!(injector.gamepads.is_none());
-    // Nothing that only follows the controllers starts their thread either.
-    injector.apply(&Event::Haptics(false)).unwrap();
-    injector.set_feedback_waker(std::sync::Arc::new(
-        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
-    ));
-    injector.controller_audio(0, 0, &[]);
-    assert!(!injector.controller_audio_ready(0));
-    assert_eq!(injector.gamepad_reports().count(), 0);
-    injector.release_all();
-    injector.detach_gamepads();
-    assert!(injector.gamepads.is_none());
-    assert!(!injector.haptics);
 }
 
 #[test]
@@ -613,8 +483,8 @@ fn a_display_that_changes_its_size_takes_no_positions_until_that_is_over() {
             .any(|(_, flags)| flags.contains(POINTER_FLAG_UP)),
         "{lifted:?}"
     );
-    assert_eq!(calls(), [described(&[Injector::button(8, false)])]);
-    assert!(injector.touches.is_empty() && injector.buttons.is_empty());
+    assert_eq!(mouse_calls(), [vec![(0, 0, 5, MOUSEEVENTF_XUP)]]);
+    assert!(injector.touches.is_empty() && injector.input.held_counts().1 == 0);
 
     // The finger still moves, another comes down, and a tap follows its position.
     let meanwhile = [
@@ -626,7 +496,7 @@ fn a_display_that_changes_its_size_takes_no_positions_until_that_is_over() {
     ];
     assert!(injector.apply_all(&meanwhile).is_empty());
     assert!(injector.os_cursor().is_none());
-    assert!(frames().is_empty() && injector.buttons.is_empty());
+    assert!(frames().is_empty() && injector.input.held_counts().1 == 0);
     assert!(calls().is_empty());
     // Relative movement and its buttons need no position.
     let relative = [Event::Relative { x: 3, y: 0 }, click(8, true)];

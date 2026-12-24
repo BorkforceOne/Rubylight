@@ -4,9 +4,11 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
+pub mod encode;
 mod fec;
 mod framing;
 mod pack;
+pub mod repeat;
 /// The bits-per-pixel rate and the 8 Gbit/s ceiling GF(2^16) framing allows.
 pub use crate::fec_gf16::{
     BPP_FLOOR_X100, BPP_MAX_X100, FecScheme, PYROWAVE_GF16_MAX_KBPS, bpp_kbps, bpp_of_x100,

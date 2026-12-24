@@ -565,6 +565,11 @@ fn a_window_output_streams_that_window_and_a_display_name_does_not() {
                 .owned_by(812)
         )
     );
+    let pinned = configured_window(&window).unwrap().unwrap().to_string();
+    assert!(super::super::same_window(&window, &pinned).unwrap());
+    assert!(!super::super::same_window(&window, "DP-1").unwrap());
+    assert!(!super::super::same_window(&Config::default(), &pinned).unwrap());
+    assert!(!super::super::same_window(&window, &pinned.replace("/812@", "/813@")).unwrap());
     for display in ["", r"output_name=\\.\DISPLAY1", "output_name=Dell U2723QE"] {
         assert_eq!(
             configured_window(&Config::parse(display).unwrap()).unwrap(),
@@ -600,6 +605,8 @@ fn a_closed_configured_window_refuses_the_stream_with_the_reason() {
         error.contains(r"output_name names the window window:2147483632/9@\\.\DISPLAY1"),
         "{error}"
     );
+    // On Linux the reason is the desktop's: a compositor may not list its windows at all.
+    #[cfg(windows)]
     assert!(error.contains("closed"), "{error}");
 }
 

@@ -1,0 +1,12 @@
+post_install() {
+  echo ":: Load the virtual display driver with 'modprobe rubylight_vdisplay', or restart."
+}
+
+post_upgrade() {
+  echo ":: Restart to use the new Rubylight virtual display driver."
+}
+
+pre_remove() {
+  [ -d /sys/module/rubylight_vdisplay ] || return 0
+  echo ":: Restart to unload the running Rubylight virtual display driver."
+}

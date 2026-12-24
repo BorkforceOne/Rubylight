@@ -106,7 +106,7 @@ impl Streams {
         }
         let mut pieces = frame.take_pieces();
         for piece in pieces.drain(..).chain(overflow.drain(..)) {
-            butterpollo_win_graphics::frame_pool::give(piece);
+            butterpollo_media_policy::frame_pool::give(piece);
         }
         self.spare = pieces;
     }
@@ -245,7 +245,7 @@ impl Streams {
             return Ok(());
         };
         if shared.stop.load(Ordering::Acquire) {
-            butterpollo_win_graphics::frame_pool::give(bytes);
+            butterpollo_media_policy::frame_pool::give(bytes);
             return Ok(());
         }
         open.payload_bytes += bytes.len();
@@ -336,7 +336,7 @@ impl Streams {
         } else if s.dvr.is_armed() {
             open.dvr_overflow.push(bytes);
         } else {
-            butterpollo_win_graphics::frame_pool::give(bytes);
+            butterpollo_media_policy::frame_pool::give(bytes);
         }
         if !last {
             return Ok(());

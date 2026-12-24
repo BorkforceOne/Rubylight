@@ -298,6 +298,7 @@ pub fn activate(
         joins: false,
         mode_list_mhz: config.fps_millihz(),
         skip_hotplug_settle: false,
+        #[cfg(windows)]
         swap_chain: crate::win_bridge::swap_chain_options(&device_config),
         screens: None,
     };

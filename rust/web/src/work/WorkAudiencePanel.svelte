@@ -1,5 +1,6 @@
 <script lang="ts">
   /** Who is at the desktop: the one who controls it and everyone who watches. */
+  import { linuxHost } from '../lib/platform';
   import WorkButton from './WorkButton.svelte';
   import WorkPanel from './WorkPanel.svelte';
   import type { WorkAudienceMember } from '../lib/webrtc/work';
@@ -36,7 +37,11 @@
 <WorkPanel title="People" closeLabel="Close people" {onclose}>
   {#if sharingDesktop && viewers.length > 0}
     <p class="notice warn" role="status">
-      {viewers.length === 1 ? 'Someone sees' : `${viewers.length} people see`} the whole desktop. Password prompts stay hidden from them.
+      {#if linuxHost}
+        Viewers see the entire private desktop, including prompts.
+      {:else}
+        {viewers.length === 1 ? 'Someone sees' : `${viewers.length} people see`} the whole desktop. Password prompts stay hidden from them.
+      {/if}
     </p>
   {/if}
 

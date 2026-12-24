@@ -1,0 +1,25 @@
+[Unit]
+Description=Rubylight game streaming host
+Documentation=https://github.com/RamazanKara/Rubylight/blob/main/docs/linux.md
+ConditionUser=!root
+PartOf=graphical-session.target
+After=graphical-session-pre.target pipewire.service wireplumber.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/rubylight/butterpollo --config-dir %E/rubylight --service-stop-source systemd
+Restart=on-failure
+RestartForceExitStatus=75
+RestartSec=2
+# The host budgets 17 seconds to restore its displays, audio and game settings.
+TimeoutStopSec=20
+# Signal the host first. Detached launchers have separate scopes. On a
+# crash, clean up the private compositor and remaining owned processes.
+KillMode=mixed
+Delegate=yes
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

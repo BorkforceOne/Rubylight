@@ -47,6 +47,18 @@ const VALID_64B_CODE = 'a'.repeat(64);
 // Valid 1x1 PNG (67 bytes, valid PNG signature + IHDR chunk).
 const VALID_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 
+test('Work offers control only while this host reports local approval', async () => {
+  for (const available of [true, false]) {
+    assert.equal(await work.offersWorkControl(async (url, init) => {
+      assert.equal(url, '/work/');
+      assert.equal(init.method, 'HEAD');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.cache, 'no-store');
+      return new Response(null, { headers: available ? { 'x-rubylight-work-approval': '1' } : {} });
+    }), available);
+  }
+});
+
 test('authorizeWorkSession posts to /work/auth with credentials: omit and rejects expired grants', async () => {
   const requests = [];
   const fakeFetch = async (url, init) => {

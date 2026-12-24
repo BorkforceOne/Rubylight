@@ -275,7 +275,7 @@ fn room_making_rechecks_after_eviction_instead_of_trusting_the_plan() {
     // a read-only attribute does not reliably block deletion, so it cannot stand in for an
     // undeletable clip. The plan counts its bytes freed, the re-list after evicting must
     // not — 400 manual + 400 stuck + 300 incoming exceeds 1000.
-    use std::os::windows::fs::OpenOptionsExt;
+    use butterpollo_win_io::os::fs::OpenOptionsExt;
     let stuck = video_path(dir, "20260101-100000-replay-0001");
     let held = std::fs::OpenOptions::new()
         .read(true)
@@ -374,36 +374,23 @@ fn recovery_leaves_files_a_running_stream_writes() {
 
 #[test]
 fn the_folder_and_quota_come_from_the_settings() {
+    let dir = std::env::temp_dir().join("Rubylight").join("config");
+    let file = dir.join("sunshine.conf");
     let config = Config::parse("").unwrap();
-    let dir = clips_dir(
-        Path::new(r"C:\ProgramData\Butterpollo\config\sunshine.conf"),
-        &config,
-    );
-    assert_eq!(dir, Path::new(r"C:\ProgramData\Butterpollo\config\clips"));
+    assert_eq!(clips_dir(&file, &config), dir.join("clips"));
     assert_eq!(quota_bytes(&config), 20 * GIB);
-    let custom = Config::parse("dvr_directory = D:\\Clips\ndvr_quota_gb = 5\n").unwrap();
-    assert_eq!(
-        clips_dir(Path::new("x/sunshine.conf"), &custom),
-        Path::new(r"D:\Clips")
-    );
+    let absolute = std::env::temp_dir().join("Clips");
+    let custom = Config::parse(&format!(
+        "dvr_directory = {}\ndvr_quota_gb = 5\n",
+        absolute.display()
+    ))
+    .unwrap();
+    assert_eq!(clips_dir(&file, &custom), absolute);
     assert_eq!(quota_bytes(&custom), 5 * GIB);
-    // Relative dvr_directory resolves beside sunshine.conf, same as the default clips folder.
-    let relative = Config::parse("dvr_directory = clips\n").unwrap();
-    assert_eq!(
-        clips_dir(
-            Path::new(r"C:\ProgramData\Butterpollo\config\sunshine.conf"),
-            &relative,
-        ),
-        Path::new(r"C:\ProgramData\Butterpollo\config\clips")
-    );
-    let nested = Config::parse("dvr_directory = sub\\clips\n").unwrap();
-    assert_eq!(
-        clips_dir(
-            Path::new(r"C:\ProgramData\Butterpollo\config\sunshine.conf"),
-            &nested,
-        ),
-        Path::new(r"C:\ProgramData\Butterpollo\config\sub\clips")
-    );
+    for relative in ["clips", "sub/clips"] {
+        let config = Config::parse(&format!("dvr_directory = {relative}\n")).unwrap();
+        assert_eq!(clips_dir(&file, &config), dir.join(relative));
+    }
 }
 
 #[test]

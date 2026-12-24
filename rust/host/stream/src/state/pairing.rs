@@ -249,6 +249,11 @@ pub fn pairing_from_internet(address: std::net::IpAddr) -> bool {
     crate::network::reach(address) == crate::network::Reach::Wan
 }
 
+fn prompt_blocked(h: &crate::state::Shared) -> bool {
+    let sessions = h.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    !sessions.pending.is_empty() || sessions.active.values().any(|session| !session.stopping())
+}
+
 /// Evaluate the host full-screen pairing PIN prompt guard and, when allowed, open the
 /// couch-readable prompt for `request_id` (LAN-only, opt-in, never during active streams).
 pub fn maybe_show_pairing_popup(
@@ -264,19 +269,16 @@ pub fn maybe_show_pairing_popup(
         .unwrap_or_else(|e| e.into_inner())
         .boolean("pairing_pin_popup", false);
     let from_internet = crate::network::peer_reach(peer) == crate::network::Reach::Wan;
-    let active_stream = h
-        .sessions
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .active
-        .values()
-        .any(|s| !s.stopping());
+    let active_stream = prompt_blocked(h);
     let eligibility = butterpollo_session::pairing_popup::should_show_popup(
         butterpollo_session::pairing_popup::PopupPolicyInput {
             enabled,
             from_internet,
             active_stream,
-            interactive_session: butterpollo_win_io::pairing_popup::interactive_session(),
+            interactive_session: enabled
+                && !from_internet
+                && !active_stream
+                && butterpollo_win_io::pairing_popup::interactive_session(),
         },
     );
     if !eligibility.may_show() {
@@ -293,6 +295,16 @@ pub fn maybe_show_pairing_popup(
     let id = device_id.to_owned();
     let shown_name = notice_name(device_name);
     let source = pairing_source(peer.ip());
+    // A retry can replace this request while the desktop check runs. Register
+    // the popup under the same lock as replacement so an old retry cannot
+    // displace the current prompt. Both platforms run the UI on a worker.
+    let pins = h.pins.lock().unwrap_or_else(|e| e.into_inner());
+    if !pins
+        .get(device_id)
+        .is_some_and(|p| p.request_id == request_id && p.waiting())
+    {
+        return eligibility;
+    }
     butterpollo_win_io::pairing_popup::show(
         request_id.to_string(),
         shown_name,
@@ -302,6 +314,11 @@ pub fn maybe_show_pairing_popup(
             apply_popup_outcome(&host, &id, request_id, outcome);
         },
     );
+    drop(pins);
+    // Launch may have dismissed the previous popup before registration.
+    if prompt_blocked(h) {
+        dismiss_pairing_popup(Some(&request_id.to_string()));
+    }
     eligibility
 }
 
@@ -318,6 +335,9 @@ pub fn apply_popup_outcome(
         PopupOutcome::Denied => None,
         PopupOutcome::TimedOut | PopupOutcome::Cancelled => return,
     };
+    if pin.is_some() && prompt_blocked(h) {
+        return;
+    }
     let pending = {
         let mut pins = h.pins.lock().unwrap_or_else(|e| e.into_inner());
         if !pins

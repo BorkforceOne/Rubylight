@@ -24,7 +24,7 @@ pub struct RomProfile {
     pub id: String,
     /// Human-readable profile name shown in the console (e.g. "Switch", "GameCube").
     pub name: String,
-    /// Full path to the emulator `.exe` binary.
+    /// Full path to the emulator executable.
     pub emulator: PathBuf,
     /// CLI arguments template containing `{rom}` (e.g. `-f -g {rom}`).
     pub args: String,
@@ -81,6 +81,10 @@ pub fn valid_profile_path(path: &str) -> bool {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed.contains(['\0', '\r', '\n', '"']) {
         return false;
+    }
+    if cfg!(target_os = "linux") && crate::network_path::posix_absolute(trimmed) {
+        return !trimmed.contains('\\')
+            && !trimmed.split('/').any(|part| matches!(part, "." | ".."));
     }
     if trimmed.starts_with(r"\\.\")
         || trimmed.starts_with(r"\\?\")
@@ -194,7 +198,9 @@ pub fn parse_rom_profiles(text: &str) -> Result<Vec<RomProfile>, String> {
                 profile.id, emulator_str
             ));
         }
-        if !emulator_str.to_ascii_lowercase().ends_with(".exe") {
+        if !(cfg!(target_os = "linux") && crate::network_path::posix_absolute(&emulator_str))
+            && !emulator_str.to_ascii_lowercase().ends_with(".exe")
+        {
             return Err(format!(
                 "ROM profile {} emulator must be an .exe executable: {}",
                 profile.id, emulator_str
@@ -362,7 +368,11 @@ pub fn format_args(template: &str, rom_path: &Path) -> Result<String, String> {
             || expanded
                 .chars()
                 .any(|c| c.is_ascii_whitespace() || c == '"');
-        if needs_quoting {
+        if cfg!(target_os = "linux") && rom_path.is_absolute() {
+            // Linux's launcher reads shell words but runs the emulator directly. Quote all
+            // the literals, including file names containing backslashes or single quotes.
+            formatted.push(format!("'{}'", expanded.replace('\'', "'\\''")));
+        } else if needs_quoting {
             formatted.push(quote_win_arg(&expanded));
         } else {
             formatted.push(expanded);

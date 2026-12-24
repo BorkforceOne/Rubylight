@@ -18,6 +18,7 @@
 //! return.
 
 pub mod calibrate;
+pub mod compute;
 pub mod confidence;
 pub mod cover;
 pub mod gyro;

@@ -118,6 +118,15 @@ where
         })
     }
 
+    /// A native event loop only needs to watch for display damage while
+    /// the host is waiting for an arrival notice on this exact feed.
+    pub fn awaiting_picture(&self) -> Option<&S> {
+        self.active
+            .as_ref()
+            .filter(|feed| feed.announce)
+            .map(|feed| &feed.source)
+    }
+
     /// Local emergency fence, independent of the coordinator's media loop.
     pub fn release_input(&mut self) -> Result<()> {
         if let Some(active) = self.active.as_mut()

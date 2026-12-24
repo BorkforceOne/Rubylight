@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { linuxWindowHint } from '../../lib/schema/linux';
+  import { linuxHost } from '../../lib/platform';
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
   import DisplayLayoutPreview from '../settings/DisplayLayoutPreview.svelte';
@@ -68,7 +70,7 @@
     {
       value: 'window',
       label: 'The app’s window',
-      hint: 'Captures only this app’s window. Falls back to the display while minimized, starting, or closed.',
+      hint: linuxHost ? linuxWindowHint : 'Captures only this app’s window. Falls back to the display while minimized, starting, or closed.',
     },
     {
       value: 'window_focus',
@@ -124,13 +126,13 @@
     {@render flag(
       'use-app-identity',
       'Keep one display identity for this app',
-      'Windows remembers the virtual display’s resolution and layout for this app.',
+      linuxHost ? 'Use the same virtual display identity each time this app starts.' : 'Windows remembers the virtual display’s resolution and layout for this app.',
     )}
     {@render flag(
       'per-client-app-identity',
       'Keep a separate identity for each device',
       draft.flag('use-app-identity')
-        ? 'Windows then remembers them for each device on its own.'
+        ? linuxHost ? 'Give each device a separate display for this app.' : 'Windows then remembers them for each device on its own.'
         : 'Not used: turn on Keep one display identity for this app first.',
       !draft.flag('use-app-identity'),
     )}
@@ -191,7 +193,7 @@
           class="input mono"
           autocomplete="off"
           spellcheck="false"
-          placeholder="game.exe"
+          placeholder={linuxHost ? 'game' : 'game.exe'}
           bind:value={() => draft.text('capture-window-exe'), (value) => draft.setText('capture-window-exe', value)}
         />
       </Field>
@@ -211,13 +213,15 @@
         hint="Action to take if no matching window reopens within 5 seconds."
         options={CLOSED}
       />
-      <ChoiceField
-        {draft}
-        key="capture-window-frame"
-        label="Window frame"
-        hint="Capture the full window including title bar and borders, or only the game content area."
-        options={FRAME}
-      />
+      {#if !linuxHost}
+        <ChoiceField
+          {draft}
+          key="capture-window-frame"
+          label="Window frame"
+          hint="Capture the full window including title bar and borders, or only the game content area."
+          options={FRAME}
+        />
+      {/if}
     {/if}
     <NumberField
       {draft}

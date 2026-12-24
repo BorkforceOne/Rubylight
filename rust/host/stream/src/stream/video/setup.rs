@@ -192,6 +192,9 @@ impl SessionThread<'_> {
         // owned virtual display and raises its refresh where needed.
         // A co-op player's window follows the stream's size instead.
         let initial = match initial {
+            Some(p) if s.launch.nucleus.is_none() && !crate::gamescope::held(&s.launch)
+                && !crate::display_session::same_window(c, &p.prepared().display.prepared_display_target().0)? =>
+                    Some(Err(p.into_prepared())),
             Some(p) if s.launch.nucleus.is_none() && !p.prepared().display.matches(&s.config, c) => Some(
                 crate::display_session::retime(p.into_prepared(), &h, &s.launch, &s.config, &c)?,
             ),
@@ -293,7 +296,10 @@ impl SessionThread<'_> {
             }
         }
         let output = prepared.output();
-        *s.output.write().unwrap() = output.clone();
+        let initial = output.as_str();
+        #[cfg(target_os = "linux")]
+        let initial = config::initial_target(s, c, initial);
+        *s.output.write().unwrap() = initial.to_owned();
         Ok(Some(StreamDisplay { output, prepared }))
     }
 
@@ -304,18 +310,28 @@ impl SessionThread<'_> {
         &self,
         c: &Config,
         prepared: &Arc<crate::display_session::Ready>,
-    ) -> Option<app_window::AppWindow> {
+    ) -> Result<Option<app_window::AppWindow>> {
         let SessionThread { h, s, .. } = *self;
-        let settings = butterpollo_media_policy::app_window::settings(c)?;
+        let Some(settings) = butterpollo_media_policy::app_window::settings(c) else {
+            return Ok(None);
+        };
         if s.launch.role != Role::Stream || s.launch.nucleus.is_some() {
-            return None;
+            return Ok(None);
         }
-        app_window::AppWindow::start(h.clone(), s.clone(), prepared.clone(), settings, app_window::FIRST_WAIT)
-            .inspect_err(|error| {
-                tracing::warn!(%error, "the app's window cannot be followed; the stream shows the display");
-                s.launch.warnings.set("capture_app_window", "The app's window cannot be followed, so the stream shows the display. Reconnect to try again.");
-            })
-            .ok()
+        let window = app_window::AppWindow::start(
+            h.clone(),
+            s.clone(),
+            prepared.clone(),
+            settings,
+            app_window::FIRST_WAIT,
+        );
+        #[cfg(target_os = "linux")]
+        return Ok(Some(window?));
+        #[cfg(not(target_os = "linux"))]
+        Ok(window.inspect_err(|error| {
+            tracing::warn!(%error, "the app's window cannot be followed; the stream shows the display");
+            s.launch.warnings.set("capture_app_window", "The app's window cannot be followed, so the stream shows the display. Reconnect to try again.");
+        }).ok())
     }
 
     /// Opens the capture, waits for its first frame and configures the encoder and its focus
@@ -407,7 +423,7 @@ impl SessionThread<'_> {
             &s.launch.warnings,
         );
         focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
-        let gpu = butterpollo_win_graphics::host_diag::gpu_of(&first_for_encoder.gpu.device);
+        let gpu = butterpollo_win_graphics::host_diag::capture_gpu(&first_for_encoder.gpu);
         let c = focus.encoder_starts(&h.encoder_starts, gpu, &c);
         m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
             .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;

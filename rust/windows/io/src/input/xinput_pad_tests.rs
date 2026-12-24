@@ -1,7 +1,7 @@
 //! The parts of an XInput pad that need no driver: what is sent, and which pads there may be.
 
 use super::*;
-use crate::input::{Event, gamepad_backend, gamepad_thread::GamepadThread, gamepads::Gamepads};
+use crate::input::{Event, GamepadThread, gamepad_backend, gamepads::Gamepads};
 
 #[test]
 fn moonlight_buttons_sticks_and_triggers_arrive_as_xinput_has_them() {

@@ -1,8 +1,8 @@
 //! Host runtime coordinator for physical monitor privacy curtains.
 //!
 //! Bridges the pure state machine (`butterpollo_session::privacy_curtain::CurtainState`),
-//! WIC poster image decoding (`butterpollo_win_graphics::image::decode_bgra`), and Win32
-//! `WDA_EXCLUDEFROMCAPTURE` curtain windows (`butterpollo_win_display::privacy_curtain`).
+//! poster image decoding (`butterpollo_win_graphics::image::decode_bgra`), and
+//! platform curtain windows (`butterpollo_win_display::privacy_curtain`).
 //!
 //! Lock discipline: never drop [`CurtainHandle`] while holding the internal mutex, because
 //! `CurtainHandle::drop` joins the curtain thread whose emergency-dismiss callback also
@@ -40,7 +40,11 @@ trait Backend: Send + Sync {
 }
 
 enum ActiveCurtain {
-    Win32(CurtainHandle),
+    Platform {
+        handle: CurtainHandle,
+        #[cfg(target_os = "linux")]
+        _hotkey: Option<butterpollo_win_io::hotkey::Hotkey>,
+    },
     #[cfg(test)]
     Fake(FakeCurtain),
 }
@@ -63,16 +67,16 @@ impl Drop for FakeCurtain {
 impl ActiveCurtain {
     fn monitors_covered(&self) -> u32 {
         match self {
-            Self::Win32(h) => h.monitors_covered(),
+            Self::Platform { handle, .. } => handle.monitors_covered(),
             #[cfg(test)]
             Self::Fake(f) => f.monitors,
         }
     }
 }
 
-struct Win32Backend;
+struct PlatformBackend;
 
-impl Backend for Win32Backend {
+impl Backend for PlatformBackend {
     fn raise(
         &self,
         desired: &DesiredCurtain,
@@ -91,7 +95,17 @@ impl Backend for Win32Backend {
             },
             move || on_emergency(),
         )?;
-        Ok(ActiveCurtain::Win32(handle))
+        #[cfg(target_os = "linux")]
+        let hotkey = handle.dismiss_signal().and_then(|dismiss| {
+            butterpollo_win_io::hotkey::Hotkey::register(0x1b, 3, dismiss)
+                .inspect_err(|error| tracing::warn!(%error, "Ctrl+Alt+Esc unavailable. Dismiss the privacy curtain from the console"))
+                .ok()
+        });
+        Ok(ActiveCurtain::Platform {
+            handle,
+            #[cfg(target_os = "linux")]
+            _hotkey: hotkey,
+        })
     }
 }
 
@@ -134,7 +148,7 @@ struct Inner {
 /// Host-owned coordinator for physical monitor privacy curtains across concurrent streams.
 pub struct PrivacyCurtain {
     inner: Arc<Mutex<Inner>>,
-    /// Serializes `apply_desired` so at most one Win32 curtain thread (and its global
+    /// Serializes `apply_desired` so at most one curtain thread (and its global
     /// `Ctrl+Alt+Esc` emergency hotkey) ever exists at a time. Never acquired by
     /// `emergency_dismiss`, `on_emergency`, or `snapshot`.
     apply_lock: Arc<Mutex<()>>,
@@ -143,7 +157,7 @@ pub struct PrivacyCurtain {
 
 impl Default for PrivacyCurtain {
     fn default() -> Self {
-        Self::with_backend(Arc::new(Win32Backend))
+        Self::with_backend(Arc::new(PlatformBackend))
     }
 }
 
@@ -301,7 +315,7 @@ impl PrivacyCurtain {
                 (latest, latest_key, raise_gen, old)
             };
             // Drop previous window handle outside `self.inner` before spawning the replacement
-            // so the previous Win32 thread unregisters `Ctrl+Alt+Esc` before the new one registers it.
+            // so the previous thread unregisters `Ctrl+Alt+Esc` before the new one registers it.
             drop(old);
 
             let inner_weak = Arc::downgrade(&self.inner);

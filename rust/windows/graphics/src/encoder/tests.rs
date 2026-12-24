@@ -226,6 +226,15 @@ fn a_size_qsv_cannot_take_says_so_and_not_to_update_the_driver() {
 }
 #[test]
 fn intel_gpus_encode_and_an_unsupported_display_names_the_one_that_can() {
+    let require_encoding_among = |name: &str, vendor, gpus: &[crate::capture::Gpu]| {
+        butterpollo_media_policy::encoder_policy::for_stream(
+            "auto",
+            vendor,
+            name,
+            &Negotiated::default(),
+            || crate::capture::gpu_adapters(gpus),
+        )
+    };
     let all = [
         gpu("Intel(R) UHD Graphics 770", 0x8086),
         gpu("NVIDIA GeForce RTX 4070", 0x10de),

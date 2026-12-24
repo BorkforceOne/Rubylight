@@ -410,7 +410,7 @@ impl Resources {
     pub fn apply<T>(
         &self,
         generation: u64,
-        action: &Action,
+        changes: Vec<Mutation>,
         run: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let mut journal = self
@@ -418,7 +418,6 @@ impl Resources {
             .lock()
             .map_err(|_| ProviderError::Unavailable)?;
         let checkpoint = journal.checkpoint();
-        let changes = self.services.plan(generation, action)?;
         journal
             .prepare(generation, changes)
             .map_err(|_| ProviderError::Unavailable)?;

@@ -95,6 +95,17 @@ pub fn prepare_stream(
     // No GPU device may be older than the display this makes, not even an earlier launch's.
     // `create_display` waits for those that are still in the driver.
     butterpollo_win_graphics::capture::prepared::release();
+    #[cfg(target_os = "linux")]
+    if crate::gamescope::held(launch) {
+        return Ready::game_target(
+            h,
+            stream,
+            config,
+            butterpollo_win_io::process::gamescope::OUTPUT.into(),
+            None,
+            launch.warnings.clone(),
+        );
+    }
     if let Some(target) = configured_window(config)? {
         configured_window_open(&target)?;
         tracing::info!(target = %target, "streaming the configured window");
@@ -461,6 +472,7 @@ impl Prepared {
                 config,
                 client_display,
             ),
+            #[cfg(windows)]
             swap_chain: crate::win_bridge::swap_chain_options(config),
             screens,
         };
@@ -616,6 +628,7 @@ impl Prepared {
         if virtual_mode && shares {
             mode_report = mode_report.shared();
         }
+        #[cfg(windows)]
         mode_report.swap_chain(match &retained {
             Some(retained) => retained.swap_chain(),
             None => display.as_ref().and_then(Guard::swap_chain),

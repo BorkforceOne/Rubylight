@@ -425,6 +425,30 @@ pub async fn serve(
     tracing::debug!(%address,tls=acceptor.is_some(),"HTTP listener ready");
     serve_listener(listener, router, acceptor, Limits::LISTENER).await
 }
+/// Keep the console link tied to the live listener, including on cancellation.
+/// The configured port may already be different after a settings edit.
+pub async fn serve_guest(
+    address: SocketAddr,
+    router: Router,
+    acceptor: TlsAcceptor,
+    network: &crate::webrtc_bridge::GuestNetworkState,
+) -> Result<()> {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    struct Advertised<'a>(&'a AtomicU16);
+    impl Drop for Advertised<'_> {
+        fn drop(&mut self) {
+            self.0.store(0, Ordering::Release);
+        }
+    }
+
+    let listener = crate::network::tcp(address)?;
+    network
+        .browser_port
+        .store(listener.local_addr()?.port(), Ordering::Release);
+    let _advertised = Advertised(&network.browser_port);
+    serve_listener(listener, router, Some(acceptor), Limits::LISTENER).await
+}
+
 async fn serve_listener(
     listener: tokio::net::TcpListener,
     router: Router,

@@ -45,7 +45,9 @@ The statistical video FEC (`rust/core/media-policy/src/statistical_fec.rs`) is p
 
 The `dscp_tagging` switch (`rust/core/media-policy/src/stream_policy.rs`, default on) follows [LizardByte/Sunshine#6067](https://github.com/LizardByte/Sunshine/pull/6067) (GPL-3.0, LizardByte and the Sunshine contributors).
 
-HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B: `method_b` and `limit_sdr_gamut` in `rust/windows/abi/src/shaders/color.hlsl`, with the CPU reference and test points in `rust/windows/graphics/src/color.rs`, are ported from `MethodBScRgbToSdr`, `LimitSdrGamut` and `test_hdr_encoding.cpp` of [AlkaidLab/foundation-sunshine PR #1387](https://github.com/AlkaidLab/foundation-sunshine/pull/1387), commit 9d761ba. GPL-3.0, Copyright (c) Foundation Sunshine authors.
+HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B. The Windows shader in `rust/windows/abi/src/shaders/color.hlsl`, shared CPU reference in `rust/core/media-policy/src/hdr/color.rs` and tests in `rust/windows/graphics/src/color.rs` are ported from `MethodBScRgbToSdr`, `LimitSdrGamut` and `test_hdr_encoding.cpp` of [AlkaidLab/foundation-sunshine PR #1387](https://github.com/AlkaidLab/foundation-sunshine/pull/1387), commit 9d761ba. GPL-3.0, Copyright (c) Foundation Sunshine authors.
+
+On 2026-12-24 Rubylight adapted that conversion and the Foundation Sunshine HLG curve (commit 880f1ef) for `rust/linux/graphics/src/encoder/tone.rs` and `rust/linux/encode/csrc/rgb.glsl`. The shared reference also supplies the linear-light blend in `rust/linux/graphics/src/cursor.rs`. See [NOTICE](../NOTICE) for the upstream files.
 
 AMD Direct Capture (`capture = amd`, `rust/windows/graphics/src/capture/amd_direct.rs`) follows Foundation Sunshine's `src/platform/windows/display_amd.cpp` with the AFMF capture fixes of commits 02d41dc (#151) and 804ad30 (#175). GPL-3.0, Copyright (c) Foundation Sunshine authors. The vendored AMF header `DisplayCapture.h` is AMD's (MIT), from the same AMF release as the others in `rust/windows/abi/include/AMF`.
 
@@ -535,3 +537,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The Linux host generates its KDE output protocol bindings from `kde-output-device-v2.xml` and `kde-output-management-v2.xml` of KDE/plasma-wayland-protocols (MIT-CMU, https://github.com/KDE/plasma-wayland-protocols), kept unmodified in `rust/linux/desktop/protocols/` with their copyright notices, and takes `zkde_screencast_unstable_v1` from the `wayland-protocols-plasma` crate (MIT).
+
+The optional full-screen pairing prompt loads the system's [SDL 3](https://github.com/libsdl-org/SDL)
+at runtime using [sdl3-sys](https://codeberg.org/maia/sdl3-sys-rs) (zlib, Maia S Ravn).
+The host package does not bundle SDL.
+
+The Linux host integrates [Joar Fogler’s port](https://github.com/RamazanKara/Rubylight/pull/337) and
+[ouryuk’s Gamescope](https://github.com/RamazanKara/Rubylight/pull/366) and
+[stream cleanup changes](https://github.com/RamazanKara/Rubylight/pull/365) under GPL-3.0-only.
+The Linux conversion shader uses the same Sunshine HLG curve as the Windows host. The separately
+built DRM module is GPL-2.0-only. See [NOTICE](../NOTICE) for file credits and the
+[Punktfunk](https://github.com/punktfunk/punktfunk) and [Moonshine](https://github.com/hgaiser/moonshine)
+design references.

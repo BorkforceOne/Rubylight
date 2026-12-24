@@ -5,7 +5,7 @@
 use crate::{
     capture,
     encoder::Encoder,
-    user_helper::{HelperPipe, MESSAGE_LIMIT, UserChild, UserLauncher},
+    user_helper::{HelperPipeExt, UserChild, UserLauncher},
 };
 use anyhow::{Result, bail, ensure};
 use butterpollo_config::config::Config;
@@ -13,29 +13,13 @@ use butterpollo_media_policy::{
     graphics_check::{Case, Measured, Outcome, shortened},
     rtsp::Negotiated,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-
-fn send_json<T: Serialize>(pipe: &dyn HelperPipe, message: &T) -> Result<()> {
-    let bytes = serde_json::to_vec(message)?;
-    ensure!(
-        bytes.len() <= MESSAGE_LIMIT,
-        "helper message exceeds its bound"
-    );
-    pipe.send_bytes(&bytes)
-}
-
-fn receive_json<T: DeserializeOwned>(pipe: &dyn HelperPipe) -> Result<Option<T>> {
-    let Some(bytes) = pipe.receive_bytes()? else {
-        return Ok(None);
-    };
-    ensure!(bytes.len() <= MESSAGE_LIMIT, "oversized helper message");
-    Ok(Some(serde_json::from_slice(&bytes)?))
-}
 
 const PIPE_PREFIX: &str = r"\\.\pipe\Butterpollo.CodecProbe.";
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -207,9 +191,13 @@ enum Reply {
     Checked {
         measured: Box<Measured>,
     },
-    /// Windows reset the graphics card during a check.
+    /// The driver stopped during a check. A hardware submission failure
+    /// on Linux must also stop GPU work in the process that asked.
     Lost {
         message: String,
+        #[cfg(target_os = "linux")]
+        #[serde(default)]
+        fatal: bool,
     },
 }
 
@@ -268,7 +256,7 @@ fn checked(reply: Result<Reply>) -> Result<Outcome> {
     match reply {
         Ok(Reply::Checked { measured }) => Ok(Outcome::Measured(measured)),
         Ok(Reply::Error { message }) => Ok(Outcome::Refused(message)),
-        Ok(Reply::Lost { message }) => Ok(Outcome::Broke(message)),
+        Ok(Reply::Lost { message, .. }) => Ok(Outcome::Broke(message)),
         Ok(Reply::Done { .. }) => bail!("the graphics card check got a probe's answer"),
         Err(error) if error.is::<Interrupted>() || error.is::<SessionNotReady>() => Err(error),
         Err(error) if error.is::<TimedOut>() => Ok(Outcome::Unfinished),
@@ -327,7 +315,7 @@ fn run(
             }
             Ok(flags)
         }
-        Reply::Error { message } | Reply::Lost { message } => {
+        Reply::Error { message } | Reply::Lost { message, .. } => {
             bail!("optional codec probe: {message}")
         }
         Reply::Checked { .. } => bail!("the optional codec probe got a check's answer"),
@@ -336,6 +324,8 @@ fn run(
 
 /// Starts a child, hands it `request` and returns its answer.
 fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) -> Result<Reply> {
+    #[cfg(target_os = "linux")]
+    crate::device_loss::DeviceLost::check()?;
     // A stream that started while the caller waited gets the encoder alone.
     if stop() {
         return Err(Interrupted.into());
@@ -372,20 +362,29 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     while !pipe.connected(pid)? {
         check(None)?;
     }
-    send_json(&*pipe, request).map_err(|error| ended(&*worker, error))?;
+    pipe.send_json(request)
+        .map_err(|error| ended(&*worker, error))?;
     let requested = hang_watch(request.packed.as_ref());
     let reply = loop {
-        match receive_json::<Reply>(&*pipe) {
+        match pipe.receive_json::<Reply>() {
             Ok(Some(reply)) => break reply,
             Ok(None) => check(requested)?,
             Err(error) => return Err(ended(&*worker, error)),
         }
     };
-    send_json(&*pipe, &())?;
+    // Record a fatal reply before acknowledging it, even if the worker
+    // then crashes or the pipe closes during shutdown.
+    #[cfg(target_os = "linux")]
+    if matches!(reply, Reply::Lost { fatal: true, .. }) {
+        crate::device_loss::DeviceLost::latch();
+    }
+    pipe.send_json(&())?;
     ensure!(
         worker.wait(Duration::from_secs(1))? == 0,
         "optional codec probe failed during shutdown"
     );
+    #[cfg(target_os = "linux")]
+    crate::device_loss::DeviceLost::check()?;
     Ok(reply)
 }
 
@@ -433,7 +432,11 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
                 |error| {
                     let message = shortened(&format!("{error:#}"), 600);
                     match crate::device_loss::DeviceLost::from_error(&error) {
-                        Some(_) => Reply::Lost { message },
+                        Some(_) => Reply::Lost {
+                            message,
+                            #[cfg(target_os = "linux")]
+                            fatal: crate::device_loss::DeviceLost::fatal_latched(),
+                        },
                         None => Reply::Error { message },
                     }
                 },
@@ -470,6 +473,8 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
         (true, false, 0x0200_0000),
         (true, true, 0x0400_0000),
     ] {
+        #[cfg(target_os = "linux")]
+        crate::device_loss::DeviceLost::check()?;
         let mode = Negotiated {
             width: 640,
             height: 480,
@@ -580,7 +585,7 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
     let pipe = launcher.pipe_client(name, parent, PIPE_PREFIX)?;
     let deadline = Instant::now() + TIMEOUT;
     let request = loop {
-        if let Some(request) = receive_json::<Request>(&*pipe)? {
+        if let Some(request) = pipe.receive_json::<Request>()? {
             break request;
         }
         ensure!(
@@ -593,9 +598,17 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
     let reply = probe(&request, &mut open).unwrap_or_else(|error| Reply::Error {
         message: format!("{error:#}").chars().take(600).collect(),
     });
-    send_json(&*pipe, &reply)?;
+    #[cfg(target_os = "linux")]
+    let reply = match crate::device_loss::DeviceLost::latched() {
+        Some(loss) => Reply::Lost {
+            message: loss.to_string(),
+            fatal: true,
+        },
+        None => reply,
+    };
+    pipe.send_json(&reply)?;
     let deadline = Instant::now() + Duration::from_secs(2);
-    while receive_json::<()>(&*pipe)?.is_none() {
+    while pipe.receive_json::<()>()?.is_none() {
         ensure!(
             Instant::now() < deadline,
             "optional codec reply was not acknowledged"
@@ -618,9 +631,13 @@ fn end_without_teardown(open: Vec<Encoder>) -> ! {
     std::mem::forget(open);
     // SAFETY: Ends this process, whose reply is sent and acknowledged; the
     // pseudo-handle needs no closing.
+    #[cfg(windows)]
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
+    #[cfg(target_os = "linux")]
+    crate::process_info::exit_worker();
+    #[cfg(windows)]
     std::process::exit(0)
 }
 

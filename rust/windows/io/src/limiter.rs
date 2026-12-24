@@ -12,7 +12,7 @@ use std::{
 };
 
 mod follow;
-pub mod hooks;
+use butterpollo_session::state::recovery;
 pub(crate) mod rtss_processes;
 mod sign_in;
 
@@ -204,7 +204,8 @@ fn load(directory: &Path) -> Result<Journal> {
     }
 }
 fn persist(directory: &Path, journal: &Journal) -> Result<()> {
-    hooks::persist_json(&path(directory), journal)
+    butterpollo_session::state::write_json(&path(directory), journal)?;
+    recovery::mark_external(true)
 }
 /// The NVIDIA driver settings a 2.6 host changed for a stream and, after a
 /// crash, left in `frame-limiter-recovery.json` (a hybrid AMD and NVIDIA
@@ -826,7 +827,7 @@ fn restore_ended(state: &mut State, process: ManagedProcess, restored: Result<()
     state.process = process;
     match restored {
         Ok(()) => {
-            let _ = hooks::mark_external(false);
+            let _ = recovery::mark_external(false);
             state.active = "none".into();
             state.rate = None;
             state.message.clear();

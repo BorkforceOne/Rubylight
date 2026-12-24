@@ -307,12 +307,16 @@ pub struct Host {
     /// The NVIDIA component's download, removal and last failure.
     pub nvidia_component: crate::nvidia_component::NvidiaComponent,
     /// The virtual gamepad driver, looked after while it doesn't work.
+    #[cfg(windows)]
     pub gamepad_driver: crate::gamepad_driver::Driver,
     pub assets: PathBuf,
     /// Persistent Host Hub Sync store (`hub-sync.json`) and lazy SHA-256 cover cache.
     pub hub: Arc<crate::hub_store::HubStore>,
     /// Separate, explicitly configured Work permissions. Pairing alone grants none.
     pub work_access: butterpollo_session::workstation::access::AccessStore,
+    /// The signed-in Linux desktop must remain unlocked for a remote Work visit.
+    #[cfg(target_os = "linux")]
+    pub(crate) work_locked: std::sync::atomic::AtomicBool,
     /// Installed only by an isolated provider. Normal game sessions never set this.
     pub workspaces: WorkSlot<butterpollo_session::workstation::catalog::Endpoint>,
     /// Published last, after verified isolation, recovery and listener setup.
@@ -343,6 +347,14 @@ pub(crate) struct RotatedWebSession {
 }
 
 impl Host {
+    pub(crate) fn work_interrupted(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.work_locked.load(std::sync::atomic::Ordering::Acquire) {
+            return true;
+        }
+        self.work_access.disconnect_pending()
+    }
+
     /// The configuration as it is now, shared: the same `Arc` while it is unchanged, so
     /// a `/serverinfo` request, which every client polls and which keeps it across
     /// awaits, compares the settings rather than copying them.

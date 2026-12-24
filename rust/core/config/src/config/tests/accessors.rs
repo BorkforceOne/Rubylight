@@ -47,6 +47,20 @@ fn a_shared_folder_is_a_folder_on_a_drive() {
     ] {
         assert!(!super::valid_folder_root(root), "{root}");
     }
+    assert_eq!(
+        super::valid_folder_root("/home/me/My games"),
+        cfg!(target_os = "linux")
+    );
+    for root in [
+        "/",
+        "//server/path",
+        "/tmp/../other",
+        "/home//me",
+        "/home/./me",
+        "/home/me\\..",
+    ] {
+        assert!(!super::valid_folder_root(root), "{root}");
+    }
     let config = |path: &str| {
         let list = serde_json::json!([{"id": "games", "name": "Games", "path": path}]);
         super::Config::parse(&format!("shared_folders = {list}"))

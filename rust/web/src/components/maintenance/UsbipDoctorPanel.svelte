@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
   import Icon from '../Icon.svelte';
@@ -89,7 +90,7 @@
 <Topic id="usb" title="USB/IP driver" state={diagnosis ? statusPill(diagnosis.status) : null} text={diagnosis?.summary}>
   {#snippet actions()}
     {#if diagnosis}
-      {#if fixes}
+      {#if !linuxHost && fixes}
         <Button variant="primary" busy={repairing} disabled={!diagnosis.can_repair || checking} onclick={repair}>
           {diagnosis.status === 'not_installed' ? 'Install USB/IP' : 'Repair USB/IP'}
         </Button>
@@ -131,6 +132,10 @@
     {/if}
     <Disclosure variant="inline" title="Driver details">
       <dl class="facts">
+        {#if linuxHost}
+          <dt>Kernel driver</dt>
+          <dd>vhci_hcd</dd>
+        {:else}
         <dt>Driver version</dt>
         <dd>{diagnosis.probe.installed_version ?? 'Not installed'} (expected {diagnosis.probe.expected_version})</dd>
         <dt>usbip.exe client</dt>
@@ -139,6 +144,7 @@
         <dd class:warn={!service?.running}>{service?.present ? service.state : 'Not installed'}</dd>
         <dt>Legacy leftovers</dt>
         <dd class:warn={leftovers > 0}>{leftovers ? `${leftovers} found` : 'None'}</dd>
+        {/if}
         {#each passed as finding, i (`${finding.code}-${i}`)}
           <dt>{finding.title}</dt>
           <dd>{finding.detail}</dd>

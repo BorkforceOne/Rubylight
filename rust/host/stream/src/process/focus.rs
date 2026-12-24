@@ -30,6 +30,9 @@ impl RunningApp {
         FocusSnapshot {
             generation: self.generation.clone(),
             steam_tracked: self.steam.as_ref().map(|t| t.tracked.clone()),
+            #[cfg(target_os = "linux")]
+            group: self.child.as_ref().map(|child| child.group()),
+            #[cfg(windows)]
             child_pids: self
                 .child
                 .as_ref()
@@ -49,9 +52,10 @@ impl RunningApp {
     /// left to the returned check, which runs off the stream's thread and
     /// without `current_app` held, one at a time.
     pub fn observe_foreground(&mut self, pid: u32, program: &str) -> Option<ForegroundCheck> {
-        // The job's process list is read at most once, and not at all once the game was seen
-        // and nothing else needs it: this runs on the stream's thread every second.
+        let is_launcher = butterpollo_session::launcher_prompt::launcher_of(program).is_some();
+        #[cfg(windows)]
         let mut owned = None;
+        #[cfg(windows)]
         let mut owns = |app: &Self| {
             *owned.get_or_insert_with(|| {
                 app.child
@@ -60,9 +64,13 @@ impl RunningApp {
                     .is_some_and(|ids| ids.contains(&pid))
             })
         };
-        let is_launcher = butterpollo_session::launcher_prompt::launcher_of(program).is_some();
+        #[cfg(windows)]
         if !self.game_seen && !is_launcher && owns(self) {
             self.game_seen = true;
+        }
+        #[cfg(target_os = "linux")]
+        if self.game_seen && self.child.is_some() || is_launcher {
+            return None;
         }
         if !self.launches
             || self.steam.is_some()
@@ -75,14 +83,20 @@ impl RunningApp {
                 .not_foreign
                 .get(&pid)
                 .is_some_and(|seen| seen == program)
-            || owns(self)
         {
+            return None;
+        }
+        #[cfg(windows)]
+        if owns(self) {
             return None;
         }
         self.foreground_check = Some(pid);
         Some(ForegroundCheck {
             pid,
+            #[cfg(target_os = "linux")]
+            group: self.child.as_ref().map(|child| child.group()),
             program: program.to_owned(),
+            #[cfg(any(windows, test))]
             launched_at: self.launched_at,
             generation: self.generation.clone(),
         })
@@ -95,6 +109,11 @@ impl RunningApp {
         self.foreground_check = None;
         let ForegroundCheck { pid, program, .. } = check;
         let created = match verdict {
+            #[cfg(target_os = "linux")]
+            ForegroundVerdict::Owned => {
+                self.game_seen = true;
+                return;
+            }
             ForegroundVerdict::Foreign(created) => created,
             ForegroundVerdict::NotForeign => {
                 self.not_foreign.insert(pid, program);
@@ -250,11 +269,14 @@ pub(super) fn exit_action(
     let Some(code) = code.filter(|_| !waiting) else {
         return ExitAction::Running;
     };
-    if auto_detach && code != 9009 && elapsed < Duration::from_secs(5) {
+    if auto_detach && !missing_command(code) && elapsed < Duration::from_secs(5) {
         ExitAction::Detached((code != 0).then_some(code))
     } else {
         ExitAction::Finished
     }
+}
+pub(super) fn missing_command(code: u32) -> bool {
+    code == 9009 || cfg!(target_os = "linux") && matches!(code, 126 | 127)
 }
 /// The PC's processes read for a Steam game's tracker, with the program paths
 /// of the ones it has not looked at ([`RunningApp::unlooked`]), all read
@@ -262,18 +284,72 @@ pub(super) fn exit_action(
 pub struct ProcessScan {
     pub processes: Vec<butterpollo_session::steam::Process>,
     pub paths: HashMap<u32, Option<String>>,
+    #[cfg(target_os = "linux")]
+    pub(super) marked: BTreeSet<u32>,
+}
+/// The application contributes only its unchecked ids and membership criteria. All
+/// filesystem queries run on the housekeeping thread after it releases the app lock.
+#[derive(Default)]
+pub(crate) struct ProcessLookup {
+    pub(super) ids: Vec<u32>,
+    #[cfg(target_os = "linux")]
+    pub(super) group: Option<butterpollo_win_io::process::Group>,
+    #[cfg(target_os = "linux")]
+    pub(super) marker: Option<butterpollo_win_io::library::Marker>,
+}
+impl ProcessLookup {
+    pub(crate) fn read(
+        self,
+        processes: Vec<butterpollo_session::steam::Process>,
+        image_path: impl Fn(u32) -> Option<String>,
+    ) -> ProcessScan {
+        let mut paths = HashMap::with_capacity(self.ids.len());
+        #[cfg(target_os = "linux")]
+        let mut marked = BTreeSet::new();
+        for pid in self.ids {
+            #[cfg(target_os = "linux")]
+            if self
+                .group
+                .as_ref()
+                .is_some_and(|group| !group.contains(pid))
+            {
+                continue;
+            }
+            let path = image_path(pid);
+            #[cfg(target_os = "linux")]
+            if let Some(marker) = &self.marker
+                && path.as_deref().is_some_and(watches_program)
+                && marker.matches(pid)
+            {
+                marked.insert(pid);
+            }
+            paths.insert(pid, path);
+        }
+        ProcessScan {
+            processes,
+            paths,
+            #[cfg(target_os = "linux")]
+            marked,
+        }
+    }
 }
 /// Whether a fullscreen program another program started is the app's game,
 /// from [`RunningApp::observe_foreground`]: run off the stream's thread
 /// without `current_app` held, then given to [`RunningApp::finish_foreground`].
 pub struct ForegroundCheck {
     pub pid: u32,
+    #[cfg(target_os = "linux")]
+    group: Option<butterpollo_win_io::process::Group>,
     program: String,
+    #[cfg(any(windows, test))]
     launched_at: u64,
     generation: String,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum ForegroundVerdict {
+    /// The program belongs to the job we already control.
+    #[cfg(target_os = "linux")]
+    Owned,
     /// The process (pid → creation time) is the app's game.
     Foreign(u64),
     /// It is not: never closed, not looked at again.
@@ -284,6 +360,20 @@ pub enum ForegroundVerdict {
 }
 impl ForegroundCheck {
     pub fn run(&self) -> ForegroundVerdict {
+        // An unowned Proton process can have the same executable name and parent
+        // as a desktop game. The Linux launcher's tracker is the source of ownership.
+        #[cfg(target_os = "linux")]
+        {
+            if self
+                .group
+                .as_ref()
+                .is_some_and(|group| group.contains(self.pid))
+            {
+                return ForegroundVerdict::Owned;
+            }
+            ForegroundVerdict::NotForeign
+        }
+        #[cfg(windows)]
         self.run_with(
             butterpollo_win_io::process::creation_time,
             butterpollo_win_io::process::processes,
@@ -292,6 +382,7 @@ impl ForegroundCheck {
     /// The process is looked at only as the program the window showed: by the
     /// time this runs, its id can name an unrelated process, which quitting
     /// must never close.
+    #[cfg(any(windows, test))]
     pub(super) fn run_with(
         &self,
         creation_time: impl FnOnce(u32) -> u64,
@@ -402,6 +493,9 @@ pub(super) struct Focus {
 pub struct FocusSnapshot {
     pub(crate) generation: String,
     steam_tracked: Option<BTreeMap<u32, u64>>,
+    #[cfg(target_os = "linux")]
+    group: Option<butterpollo_win_io::process::Group>,
+    #[cfg(windows)]
     child_pids: Vec<u32>,
     foreign: BTreeMap<u32, u64>,
 }
@@ -418,9 +512,16 @@ impl FocusSnapshot {
         let owned = if let Some(tracked) = &self.steam_tracked {
             tracked.clone()
         } else {
+            #[cfg(target_os = "linux")]
+            let child_pids = self
+                .group
+                .as_ref()
+                .map_or_else(Vec::new, |group| group.members_in(processes));
+            #[cfg(windows)]
+            let child_pids = &self.child_pids;
             let mut map: BTreeMap<u32, u64> = processes
                 .iter()
-                .filter(|p| self.child_pids.contains(&p.pid))
+                .filter(|p| child_pids.contains(&p.pid))
                 .map(|p| (p.pid, p.started))
                 .collect();
             map.extend(self.foreign.iter().map(|(&pid, &started)| (pid, started)));
@@ -547,6 +648,23 @@ pub(super) fn watches_program(program: &str) -> bool {
         "applicationframehost.exe",
     ];
     let name = program.rsplit(['\\', '/']).next().unwrap_or(program);
+    #[cfg(target_os = "linux")]
+    if matches!(
+        name,
+        "sh" | "dash"
+            | "bash"
+            | "zsh"
+            | "env"
+            | "systemd-run"
+            | "xdg-open"
+            | "gamescope"
+            | "gamescope-wl"
+            | "firefox"
+            | "chromium"
+            | "chrome"
+    ) {
+        return false;
+    }
     !store_client(name)
         && !SHELLS.iter().any(|shell| name.eq_ignore_ascii_case(shell))
         && !DESKTOP_APPS
@@ -554,11 +672,19 @@ pub(super) fn watches_program(program: &str) -> bool {
             .any(|app| name.eq_ignore_ascii_case(app))
         && butterpollo_session::launcher_prompt::launcher_of(program).is_none()
 }
+#[cfg(any(windows, test))]
 pub(super) fn foreign_game(program: &str, created: u64, launched_at: u64) -> bool {
     created != 0 && created >= launched_at && watches_program(program)
 }
 /// Whether the program named `name` (its file name) is a store client, Playnite or the host.
 pub(crate) fn store_client(name: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if matches!(
+        name,
+        "steam" | "steamwebhelper" | "heroic" | "lutris" | "bottles" | "butterpollo" | "rubylight"
+    ) {
+        return true;
+    }
     const CLIENTS: [&str; 14] = [
         "steam.exe",
         "steamwebhelper.exe",

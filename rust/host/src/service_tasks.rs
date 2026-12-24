@@ -106,6 +106,7 @@ mod tests {
         assert!(parse(&["butterpollo", "--restore-nucleus-at-console"]).is_err());
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_service_names_the_same_tasks_service_and_exit_codes() {
         // The service is a crate of its own, rust/service, built apart from

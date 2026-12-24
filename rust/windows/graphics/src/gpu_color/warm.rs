@@ -8,7 +8,7 @@
 //! work while the launch is still being answered.
 
 use super::{Converter, compile};
-use crate::capture::{Device, GpuImage, Pixel};
+use crate::capture::{Device, DxgiPixel, GpuImage, Pixel};
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::rtsp::Negotiated;
 use std::{

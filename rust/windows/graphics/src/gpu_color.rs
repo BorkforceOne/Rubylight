@@ -243,11 +243,11 @@ pub(crate) fn effective_luminance(
 /// to 2000 nits (BT.2100's range for the HLG system gamma), and 1000 nits,
 /// Method B's own, when the display reports none.
 pub(crate) fn tone_map_peak(maximum_nits: u16) -> u32 {
-    let nits = match maximum_nits {
-        0 => 1000.,
-        nits => f32::from(nits).clamp(400., 2000.),
-    };
-    nits.log2().to_bits()
+    f32::from(butterpollo_media_policy::hdr::color::tone_map_peak(
+        maximum_nits,
+    ))
+    .log2()
+    .to_bits()
 }
 /// Display maximum luminance read only for an SDR stream with tone mapping on
 /// (`tone_mapped`) of an HDR capture.

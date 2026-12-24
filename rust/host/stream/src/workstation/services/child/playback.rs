@@ -5,18 +5,7 @@
 
 use super::WindowOffers;
 use anyhow::Result;
-use butterpollo_session::audio_scope::Identity;
-use butterpollo_win_io::workstation::{
-    identity::{BoundProcess, WorkerIdentity},
-    supervisor::PlaybackSource,
-};
-
-fn identity(process: &BoundProcess) -> Identity {
-    Identity {
-        pid: process.pid(),
-        started: process.creation_stamp(),
-    }
-}
+use butterpollo_win_io::workstation::{identity::WorkerIdentity, supervisor::PlaybackSource};
 
 /// A signaled handle for the original process is conclusive even when
 /// it exits during a token, image or audio check. A failed exit query
@@ -56,11 +45,21 @@ impl WindowOffers {
                     // must match the approved job.
                     w.recheck_process(process)?;
                     approval.executable.verify_instance(process)?;
-                    Ok(identity(process))
+                    #[cfg(windows)]
+                    let source = PlaybackSource {
+                        app,
+                        identity: butterpollo_session::audio_scope::Identity {
+                            pid: process.pid(),
+                            started: process.creation_stamp(),
+                        },
+                    };
+                    #[cfg(target_os = "linux")]
+                    let source = PlaybackSource::approved(app, process, &approval.executable);
+                    Ok(source)
                 },
             )?;
-            if let Some(identity) = present {
-                verified.push(PlaybackSource { app, identity });
+            if let Some(source) = present {
+                verified.push(source);
             }
         }
         Ok(verified)

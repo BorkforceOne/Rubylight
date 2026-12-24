@@ -1,36 +1,33 @@
 //! Cross-crate platform wiring bridging graphics, display, and I/O leaf crates in `rust/host`.
 use anyhow::Result;
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{WarningSink, display_swap_chain, rtsp::Negotiated};
-use butterpollo_session::session::Warnings;
+#[cfg(windows)]
+use butterpollo_media_policy::display_swap_chain;
+use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
+use butterpollo_session::{session::Warnings, state::recovery};
 use butterpollo_win_display::{
-    display::{
-        self, RenderAdapter,
-        rubylight_vdd::{self, MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest},
-    },
+    display::{self, RenderAdapter},
     display_recovery::{self, RecoveryHooks},
 };
 use butterpollo_win_graphics::{
-    capture::{
-        self, Capture, CaptureEnv, GpuImage,
-        idd_push::{VddBridge, VddControl, VddOwned},
-    },
+    capture::{self, Capture, CaptureEnv, GpuImage},
     encoder::Encoder,
     timing::StreamingScope,
     user_helper::{HelperPipe, PipedUserChild, UserChild, UserLauncher},
 };
 use butterpollo_win_io::{
-    audio_route::{self, hooks::RecoveryJournalHooks},
+    audio_route,
     input::{self, RectHooks},
     ipc::Pipe,
     limiter,
+    os::io::OwnedHandle,
     process::{self, Process, Target},
     wifi_scan,
 };
-use std::{
-    collections::BTreeMap, ffi::OsString, os::windows::io::OwnedHandle, path::Path, sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, ffi::OsString, path::Path, sync::Arc, time::Duration};
+
+#[cfg(windows)]
+mod vdd;
 
 struct HostPipe(Pipe);
 impl HelperPipe for HostPipe {
@@ -100,62 +97,14 @@ impl UserLauncher for HostUserLauncher {
     }
 }
 
-struct HostVddControl(rubylight_vdd::Control);
-impl VddControl for HostVddControl {
-    fn caps(&self) -> u32 {
-        self.0.info.caps
-    }
-    fn query(&self, session_id: u64) -> Result<MonitorStatus> {
-        self.0.query(session_id)
-    }
-    fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()> {
-        self.0.set_fence_ring(request)
-    }
-    fn clear_frame_ring(&self, session_id: u64) -> Result<()> {
-        self.0.clear_frame_ring(session_id)
-    }
-    fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()> {
-        self.0.clear_frame_ring_generation(session_id, generation)
-    }
-    fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()> {
-        self.0.set_hardware_cursor(request)
-    }
-    fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()> {
-        self.0.clear_hardware_cursor(session_id, generation)
-    }
-    fn report(&self, registration: u64, event: display_swap_chain::Event) {
-        display::report_swap_chain(registration, event);
-    }
-}
-
-pub(crate) struct HostVddBridge;
-impl VddBridge for HostVddBridge {
-    fn owned_display(&self, name: &str) -> Result<Option<VddOwned>> {
-        Ok(rubylight_vdd::owned_display(name)?.map(|owned| VddOwned {
-            session_id: owned.session_id,
-            adapter: owned.adapter,
-            target: owned.target,
-            wudf_pid: owned.wudf_pid,
-            registration: owned.registration,
-            copy_queue: display::on_copy_queue(owned.registration),
-        }))
-    }
-    fn open_control(&self) -> Result<Box<dyn VddControl>> {
-        Ok(Box::new(HostVddControl(rubylight_vdd::Control::open()?)))
-    }
-}
-
 pub(crate) fn user_launcher() -> Arc<dyn UserLauncher> {
     Arc::new(HostUserLauncher)
 }
 
-pub(crate) fn vdd_bridge() -> Arc<dyn VddBridge> {
-    Arc::new(HostVddBridge)
-}
-
 pub(crate) fn capture_env() -> CaptureEnv {
     CaptureEnv {
-        vdd: Some(vdd_bridge()),
+        #[cfg(windows)]
+        vdd: Some(vdd::bridge()),
         user_launcher: Some(user_launcher()),
     }
 }
@@ -169,11 +118,13 @@ pub fn recovery_hooks() -> RecoveryHooks {
 }
 
 pub fn install_hooks() {
-    audio_route::hooks::set_recovery_hooks(RecoveryJournalHooks {
+    recovery::set_journal(recovery::Journal {
         audio: display_recovery::audio,
         microphone: display_recovery::microphone,
+        external: display_recovery::external,
     });
-    limiter::hooks::set_recovery_hook(display_recovery::external);
+    #[cfg(target_os = "linux")]
+    input::set_cursor_source(capture::cursor_at);
     input::set_rect_hooks(RectHooks {
         window_rect: capture::window_target_rect,
         display_name_for_id: |id| {
@@ -202,6 +153,7 @@ pub(crate) fn configured_render_adapter(config: &Config) -> Option<RenderAdapter
     display::configured_render_adapter_with(config, render_adapter)
 }
 
+#[cfg(windows)]
 fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
     let card = |gpu: &capture::Gpu| display_swap_chain::Card {
         name: gpu.name.clone(),
@@ -213,6 +165,7 @@ fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
 }
 
 /// What the swap chain of a virtual display follows from (`virtual_display_d3d12`).
+#[cfg(windows)]
 pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
     display::SwapChainOptions {
         choice: display_swap_chain::Choice::of(config),
@@ -228,6 +181,7 @@ pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
 
 /// What Automatic does with a virtual display on this PC, for the settings page: `driver` is
 /// whether the display driver offers the D3D12 copy queue.
+#[cfg(windows)]
 pub fn automatic_swap_chain(config: &Config, gpus: &[capture::Gpu], driver: bool) -> String {
     let [name, pnp_id] = ["adapter_name", "adapter_pnp_id"].map(|key| config.get(key, ""));
     let pinned = capture::asked_render_gpu(gpus, name, pnp_id).ok().flatten();
@@ -266,11 +220,27 @@ pub(crate) fn enter_streaming_scope() -> StreamingScope {
     })
 }
 
+/// Keep the process away from the Linux video driver after a fatal submission.
+/// A newly disconnected device still follows ordinary hotplug recovery.
+pub(crate) const GPU_STOPPED: &str = "The video driver stopped responding. Hardware encoding is paused. Check the system log and restart Rubylight when the driver is healthy.";
+
+pub(crate) fn hardware_stopped() -> bool {
+    #[cfg(target_os = "linux")]
+    return butterpollo_win_graphics::device_loss::DeviceLost::fatal_latched();
+    #[cfg(windows)]
+    false
+}
+
+pub(crate) fn encoder_stopped(config: &Config) -> bool {
+    hardware_stopped() && config.get("encoder", "auto") != "software"
+}
+
 pub(crate) fn probe_packed(
     config: &Config,
     stream: &Negotiated,
     stop: &dyn Fn() -> bool,
 ) -> Result<()> {
+    anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
     butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
 }
 
@@ -280,10 +250,12 @@ pub fn check_graphics(
     case: butterpollo_media_policy::graphics_check::Case,
     stop: &dyn Fn() -> bool,
 ) -> Result<butterpollo_media_policy::graphics_check::Outcome> {
+    anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
     butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)
 }
 
 pub(crate) fn probe_pyrowave(config: &Config, stop: &dyn Fn() -> bool) -> Result<u32> {
+    anyhow::ensure!(!hardware_stopped(), GPU_STOPPED);
     butterpollo_win_graphics::codec_probe::pyrowave_with(config, stop, &HostUserLauncher)
 }
 
@@ -305,7 +277,14 @@ pub(crate) fn switch_capture(
     config: &Config,
     warnings: Arc<Warnings>,
 ) -> Option<Result<Capture>> {
-    capture.switch_on_device_with_vdd(target, kind, hdr, config, warnings, Some(&HostVddBridge))
+    #[cfg(windows)]
+    let switched = {
+        let bridge = Some(&vdd::HostVddBridge as &dyn capture::idd_push::VddBridge);
+        capture.switch_on_device_with_vdd(target, kind, hdr, config, warnings, bridge)
+    };
+    #[cfg(not(windows))]
+    let switched = capture.switch_on_device(target, kind, hdr, config, warnings);
+    switched
 }
 
 pub(crate) fn new_encoder_gpu(

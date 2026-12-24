@@ -14,7 +14,7 @@
   import QrPairing from './QrPairing.svelte';
   import { ACCESS_CHOICES, accessLabel, type Access } from './access';
   import { knownDevices, newlyPaired } from './paired';
-  import { pairLinkTarget, type PairTarget } from './pairLink';
+  import { hasPairingAddress, pairLinkTarget, type PairTarget } from './pairLink';
   import { api, PERM, type Client, type PendingPairing } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
   import { poll } from '../../lib/format';
@@ -42,9 +42,10 @@
   } = $props();
 
   const others = $derived((session.metadata?.pc_addresses ?? []).filter(address => address !== session.metadata?.pc_address));
-  // On unless the settings file turns it off (`qr_pairing = false`).
-  const qr = $derived(session.metadata ? session.metadata.qr_pairing !== false : false);
-  const qrOff = $derived(session.metadata?.qr_pairing === false);
+  const hasAddress = $derived(hasPairingAddress(session.metadata));
+  // Only older hosts allow QR pairing to be turned off separately.
+  const qrOff = $derived(hasAddress && session.metadata?.qr_pairing === false);
+  const qr = $derived(hasAddress && !qrOff);
   const pairingOff = $derived(session.metadata?.enable_pairing === false);
   // The first device always gets Everything, so the choice waits for the second.
   const choosing = $derived((session.metadata?.paired_devices ?? 0) > 0 && !pairingOff);
@@ -65,7 +66,7 @@
   const asking = $derived(!pairingOff && session.pending.length > 0);
   const preset = $derived(ACCESS_CHOICES.find((choice) => choice.id === access));
   let method = $state<'pin' | 'qr' | null>(null);
-  const selected = $derived(pairingOff ? 'qr' : method ?? (qrOff || asking ? 'pin' : 'qr'));
+  const selected = $derived(!hasAddress ? 'pin' : method ?? (qrOff || asking ? 'pin' : 'qr'));
   let receipt = $state<{ device: string; outcome: Decision | 'ended' } | null>(null);
   const result = $derived(!asking && !pairingOff && !welcome ? receipt : null);
   const sent = $derived(result?.outcome === 'sent');
@@ -199,7 +200,8 @@
   let followed: { search: string; target: PairTarget } | null = null;
   $effect(() => {
     const search = route.search;
-    const target = pairLinkTarget(query('pair'), session.pending.length, qr, pairingOff);
+    const want = query('pair');
+    const target = pairLinkTarget(want === 'qr' && !hasAddress ? 'pin' : want, session.pending.length, qr, pairingOff);
     if (!target || !session.metadata) {
       followed = null;
       return;
@@ -340,19 +342,21 @@
               <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
             </details>
           {/if}
-          <div class="methods" role="group" aria-label="Pairing method">
-            <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
-              Scan QR code
-            </button>
-            <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
-              Use PIN{#if asking && selected !== 'pin'}{' '}<span class="count">{session.pending.length}</span>{/if}
-            </button>
-          </div>
+          {#if hasAddress}
+            <div class="methods" role="group" aria-label="Pairing method">
+              <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
+                Scan QR code
+              </button>
+              <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
+                Use PIN{#if asking && selected !== 'pin'}{' '}<span class="count">{session.pending.length}</span>{/if}
+              </button>
+            </div>
+          {/if}
           {@render pinWay()}
         {/if}
       </PairingCinema>
     </div>
-    {#if !welcome && !pairingOff}
+    {#if !welcome && !pairingOff && hasAddress}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
         <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
         <QrPairing access={granted} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />

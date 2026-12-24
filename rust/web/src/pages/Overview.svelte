@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../lib/platform';
   import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
@@ -18,7 +19,7 @@
   import PairingBanner from '../components/PairingBanner.svelte';
   import PairPanel from '../components/devices/PairPanel.svelte';
   import ConnectionList from '../components/overview/ConnectionList.svelte';
-  import { extractWorkstationOverview } from '../lib/workstations';
+  import { extractWorkstationOverview, workBrowserUrl } from '../lib/workstations';
   import { checkLink, gameAccess, gameStep, type GameAccess } from '../components/overview/game-readiness';
   import ReviewFix from '../components/overview/ReviewFix.svelte';
   import HostReadiness from '../components/overview/HostReadiness.svelte';
@@ -265,13 +266,11 @@
   const browseGames = $derived(allowPair && checkAccess && access === 'ready' && apps?.length);
   const pcState = $derived(unavailable ? 'Status unavailable' : !metadata ? 'Checking…' : 'Online');
   const workOverview = $derived(extractWorkstationOverview(metadata, status));
-  const showOpenWork = $derived(
-    Boolean(
-      workOverview &&
-        (workOverview.readiness === 'ready' ||
-          workOverview.phase === 'active' ||
-          workOverview.phase === 'detached'),
-    ),
+  const workUrl = $derived(
+    !unavailable && workOverview && !workOverview.emergency && workOverview.phase !== 'blocked' &&
+      (workOverview.readiness === 'ready' || workOverview.phase === 'active' || workOverview.phase === 'detached')
+      ? workBrowserUrl(workOverview.port)
+      : undefined,
   );
   const workAgent = $derived(
     workOverview?.agent &&
@@ -284,7 +283,7 @@
       return {
         href: '/workstations',
         mode: 'Check availability',
-        detail: 'Review device access for a separate Windows desktop.',
+        detail: linuxHost ? 'Review device access for a private desktop.' : 'Review device access for a separate Windows desktop.',
         tone: 'accent' as 'accent' | 'ok' | 'warn' | 'danger',
       };
     }
@@ -328,7 +327,7 @@
         mode: 'Ready',
         detail: workOverview.next_action?.label
           ? `${workOverview.next_action.label}${workOverview.next_action.detail ? ` — ${workOverview.next_action.detail}` : ''}`
-          : 'Separate Windows desktop is ready. Review device access and resource profiles.',
+          : linuxHost ? 'Review device access for a private desktop.' : 'Separate Windows desktop is ready. Review device access and resource profiles.',
         tone: 'ok' as const,
       };
     }
@@ -359,7 +358,7 @@
     return {
       href,
       mode: 'Unavailable',
-      detail: workOverview.next_action?.label || 'Review readiness checks and device access for a separate Windows desktop.',
+      detail: workOverview.next_action?.label || (linuxHost ? 'Review device access for a private desktop.' : 'Review readiness checks and device access for a separate Windows desktop.'),
       tone: 'accent' as const,
     };
   });
@@ -549,7 +548,7 @@
     // Only poll /api/metadata while encoder probing is pending; once finished, stop polling
     // so Home does not trigger periodic DXGI/WASAPI/VDD enumeration during gaming.
     if (metadataNeedsPoll() || !(session.live?.streams ?? 0)) startMetadataPoll();
-    const stopCoop = poll(refreshCoop, 3000);
+    const stopCoop = linuxHost ? undefined : poll(refreshCoop, 3000);
     const stopGuests = poll(refreshDeviceGuests, 2000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !live && !stopMetadata) {
@@ -562,7 +561,7 @@
       document.removeEventListener('visibilitychange', onVisibility);
       stopSessions();
       stopMetadataPoll();
-      stopCoop();
+      stopCoop?.();
       stopGuests();
     };
   });
@@ -712,7 +711,7 @@
   <GuestsCard status={deviceGuests} onchange={syncDeviceGuests} />
 {/if}
 
-<!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
+<!-- Opening Workstations checks the host. Home reads only additive summary fields from metadata/status. -->
 {#snippet workstations()}
   <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
     <a class="work-link" href={workCard.href} use:link>
@@ -724,7 +723,7 @@
       <span class="mode {workCard.tone}">{workCard.mode}</span>
       <Icon name="chevron" size={17} />
     </a>
-    {#if showOpenWork || workAgent}
+    {#if workUrl || workAgent}
       <div class="work-actions">
         {#if workAgent}
           <span class="agent-pill" class:paused={workAgent.paused || workAgent.awaiting_approval} role="status">
@@ -732,9 +731,9 @@
           </span>
           <Button size="sm" href="/workstations">{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
         {/if}
-        {#if showOpenWork}
+        {#if workUrl}
           <!-- Work is a page of its own, outside the console's router. -->
-          <a class="open-work" href="/work"><Icon name="external" size={16} /> Open Work</a>
+          <a class="open-work" href={workUrl}><Icon name="external" size={16} /> Open Work</a>
         {/if}
       </div>
     {/if}

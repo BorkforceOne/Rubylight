@@ -7,6 +7,39 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod status;
+
+/// An action selected from the host tray menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Open,
+    /// Open the console where a waiting device's PIN goes.
+    EnterPin,
+    /// Open the console where the QR code that pairs a device is.
+    PairDevice,
+    StopSessions,
+    /// Disconnect remote Workstation Mode access without closing apps or touching gaming displays.
+    DisconnectWork,
+    /// Quit the running app, as the console's close button does.
+    QuitApp,
+    /// Set the active stream's live bitrate directly (in kbps).
+    SetBitrateKbps(u32),
+    /// Adjust the active stream's live bitrate by a signed delta (in kbps).
+    AdjustBitrateKbps(i32),
+    /// Look for a newer release and open the console where the result shows.
+    CheckUpdates,
+    /// Open the console where the newer release the menu names is installed.
+    ShowUpdate,
+    /// Open the console at what the menu says needs a look.
+    ShowProblem,
+    /// Save the settings, without secrets, to the user's Documents folder.
+    BackupSettings,
+    /// Open the console where a settings backup is restored.
+    RestoreSettings,
+    Restart,
+    Quit,
+}
+
 /// The icon's state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Icon {
@@ -85,8 +118,6 @@ impl Tracker {
         Some(None)
     }
 }
-
-// The icon's badge is drawn by the Windows tray (`rust/windows/io/src/tray/status.rs`).
 
 /// What clicking the tray's notification does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

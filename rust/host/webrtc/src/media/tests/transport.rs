@@ -405,7 +405,7 @@ fn stale_pframes_ahead_of_recovery_keyframe_are_dropped_after_drop() {
     // Exercise the same encoder loans across queue overflow, stale epochs
     // and successful recovery without growing the test's actual RTP frames.
     let video = |keyframe| {
-        use butterpollo_win_graphics::frame_pool;
+        use butterpollo_media_policy::frame_pool;
         let mut bytes =
             frame_pool::copy_with_headroom(&h264_frame(keyframe, 800), frame_pool::POOLED);
         VideoFrame {

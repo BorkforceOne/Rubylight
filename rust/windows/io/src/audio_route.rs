@@ -13,7 +13,7 @@ use windows::Win32::Media::Audio::{ERole, eCapture};
 
 mod controller;
 mod format;
-pub mod hooks;
+pub(crate) use butterpollo_session::state::recovery as hooks;
 mod journal;
 mod microphone;
 pub mod notify;

@@ -8,8 +8,8 @@ use butterpollo_session::workstation::game::{
     play::{Desk, Game, Lease, Plays, Sound, Stage, Want},
     refusal::Refusal,
 };
-use butterpollo_session::workstation::supervisor::RefusalReason;
-use butterpollo_win_io::workstation::{Readback, controllers::WorkerDevices};
+use butterpollo_session::workstation::{readback::Readback, supervisor::RefusalReason};
+use butterpollo_win_io::workstation::controllers::WorkerDevices;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

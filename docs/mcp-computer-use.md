@@ -142,6 +142,9 @@ Registered only when `--dev` is passed:
 
 ### Per-Target Capability Matrix (8.0)
 
+For host capture, input and clipboard support on Linux, see [Linux host computer use](linux-mcp.md).
+Linux requires an active, unlocked desktop and cannot provide an isolated spectator display.
+
 | Capability / Tool | Nightjar Desktop (`--target nightjar`) | Rubylight Host (`--target host`) |
 | --- | --- | --- |
 | `session_status` | Supported (active stream, geometry, DPI scale, guard state) | Supported (active stream/workstation state, exact target monitor geometry & DPI scale, guard state; additive `dev_faults` in `--dev`) |

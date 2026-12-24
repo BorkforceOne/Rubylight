@@ -211,7 +211,7 @@ pub struct EncoderBytes(Vec<u8>);
 
 impl Drop for EncoderBytes {
     fn drop(&mut self) {
-        butterpollo_win_graphics::frame_pool::give(std::mem::take(&mut self.0));
+        butterpollo_media_policy::frame_pool::give(std::mem::take(&mut self.0));
     }
 }
 

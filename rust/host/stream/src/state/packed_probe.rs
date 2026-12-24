@@ -330,6 +330,9 @@ pub(super) fn probe_packed_modes(
         if allowed & bit == 0 || live() & bit == 0 {
             continue;
         }
+        if crate::win_bridge::encoder_stopped(config) {
+            return Some((0, 0));
+        }
         if busy() {
             return None;
         }

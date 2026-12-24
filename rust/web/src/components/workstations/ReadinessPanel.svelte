@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import StatusPill from '../StatusPill.svelte';
   import WorkCheck from './WorkCheck.svelte';
@@ -90,7 +91,7 @@
   );
 
   const effectiveSetupState = $derived<WorkstationSetupState>(
-    setupState ?? (enabled ? (first ? 'blocked' : 'ready') : blocked.length > 0 ? 'blocked' : 'unconfigured'),
+    setupState ?? (enabled && !linuxHost ? (first ? 'blocked' : 'ready') : blocked.length > 0 ? 'blocked' : 'unconfigured'),
   );
 
   const heading = $derived.by(() => {
@@ -101,7 +102,7 @@
     if (setupState === 'needs_sign_out') return 'Sign out and back in to finish setup';
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
     if (setupState === 'blocked') return 'Workstation setup needs attention';
-    if (setupState === 'ready' || enabled) {
+    if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length || first) return 'Review this PC’s checks';
       return 'Workstation Mode is ready';
     }
@@ -129,11 +130,13 @@
     if (setupState === 'blocked') {
       return 'Resolve the blocked PC checks below, then save your approved apps and enable Workstation Mode.';
     }
-    if (setupState === 'ready' || enabled) {
+    if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length) return 'Rubylight reported no PC checks. Refresh after startup to check again.';
+      if (linuxHost) return first ? 'Review this PC’s checks' : 'Review device access for a private desktop.';
       if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows workstation yet.';
       return 'Windows apps run in an isolated session beside local games. Choose which paired devices may view or control it.';
     }
+    if (linuxHost) return 'Review device access for a private desktop.';
     return 'Check this PC, choose the programs and folders your devices may use, then turn it on. Games on this PC keep running beside it.';
   });
 </script>

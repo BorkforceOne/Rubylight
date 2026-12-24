@@ -64,11 +64,10 @@ ANDROID_DEV_PROFILE = 'android-dev'
 # Files that change how every host crate builds.
 HOST_WIDE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', '.cargo/',
              'rust/assets/version_info.rs')
-# Host workspace members that depend on Windows APIs or Windows host crates and cannot run on Linux/macOS.
+# Workspace members that still require Windows. The host itself runs on Linux as well.
 # Note: rust/vulkan-layer provides #[cfg(not(windows))] probe stubs and runs its unit tests on Linux.
 WINDOWS_ONLY_HOST_PREFIXES = (
     'rust/windows/',
-    'rust/host',
     'rust/setup',
     'rust/probes',
     'tests/host',
@@ -97,9 +96,12 @@ WORKSTATION_INPUTS = (
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
     'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
     'rust/core/session/src/nucleus/mode.rs',
-    'rust/windows/io/src/tray.rs', 'rust/windows/io/src/tray/status.rs',
+    'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/',
+    'rust/windows/io/src/tray.rs', 'rust/linux/io/src/tray.rs',
     'rust/windows/graphics/src/capture/wgc/exact.rs',
     'rust/windows/io/src/workstation.rs', 'rust/windows/io/src/workstation/',
+    'rust/linux/io/src/workstation.rs', 'rust/linux/io/src/workstation/',
+    'rust/linux/io/src/ipc/work.rs', 'rust/linux/desktop/src/x11/private.rs',
     'rust/windows/io/src/ipc/workstation.rs',
     'rust/windows/io/src/audio_route/workstation.rs', 'rust/windows/io/src/audio_route/workstation/',
     'rust/windows/io/src/process/spawn/workstation.rs', 'rust/windows/io/src/process/spawn/workstation/',
@@ -531,8 +533,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         if d:
             host_dirs.add(d)
             hit = True
-            if d.startswith('rust/core') or d.startswith('rust/host'):
+            if d.startswith('rust/core') or d.startswith('rust/host') or d == 'rust/transport':
                 interop_hit = True
+        if path == 'rust/linux/limiter/src/file.rs' and 'rust/linux/io' in host:
+            host_dirs.add('rust/linux/io')
         if path in SETUP_PATH_INPUTS and 'rust/setup' in host:
             host_dirs.add('rust/setup')
             hit = True
@@ -622,7 +626,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     local_tests = local and not fast
     if host_dirs:
         affected = dependants(host, host_dirs)
-        # Windows host adapters call into the session crate alongside the
+        # Host adapters call into the session crate alongside the
         # probe. Neither depends on the other, so include the portable
         # integration check even when only an adapter changed.
         workstation = not is_windows and 'rust/probes' in host and any(
@@ -631,7 +635,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             affected.add('rust/probes')
         if interop_in_host and interop_hit:
             affected.add('tests/interop')
-        windows = {d for d in affected if not is_windows and is_windows_only_host_dir(d)}
+        windows = {d for d in affected if not is_windows and (
+            is_windows_only_host_dir(d)
+            or (not platform.startswith('linux') and under(d, ('rust/host', 'rust/host/'))))}
         runnable = affected - windows
         if runnable:
             check = crate_check('host', 'host', host, runnable, host_dirs if local_tests else ())
@@ -640,8 +646,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(check)
         if workstation:
             checks.append(Check('workstation', 'host', [host['rust/probes'][0]], binary='workstation_probe'))
-        if windows:
-            skipped = sorted(host[d][0] for d in windows)
+        # Linux compiles the host's crates without their Windows half.
+        half = {d for d in affected if platform.startswith('linux') and under(d, ('rust/host', 'rust/host/'))}
+        if windows or half:
+            skipped = sorted([host[d][0] for d in windows] + [host[d][0] + ' (Windows half)' for d in half])
             checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)
                                 + ('' if is_windows else '; compile and lint them with `dev.py wincheck`')))
     if wdk_drivers:

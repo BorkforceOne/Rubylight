@@ -2,6 +2,7 @@
 // (docs: unified/ux/direction.md 2.2-2.3). The tier/group tables are generated
 // from rust/core/config/settings.toml into tiers.gen.ts.
 import type { ConfigValue } from '../api';
+import { linuxHost } from '../platform';
 import { SETTING } from '../stream-presets';
 import { VIRTUAL_DISPLAY_OS, type Option, type Setting } from '../settings-types';
 import { DEBUG_GROUP, ORIGIN_CATEGORY } from './tiers.gen';
@@ -116,7 +117,7 @@ export function streamDisplay(
   driver?: VirtualDisplayDriver,
 ): Setting {
   if (setting.key !== 'virtual_display_mode') return setting;
-  const os = values[VIRTUAL_DISPLAY_OS] !== false;
+  const os = values[VIRTUAL_DISPLAY_OS] !== false && (!linuxHost || driver?.capable !== false);
   const options =
     setting.control.kind === 'select'
       ? setting.control.options.map((option) =>
@@ -128,7 +129,7 @@ export function streamDisplay(
   const updated = options ? { ...setting, control: { kind: 'select' as const, options } } : setting;
   if (current !== '') return updated;
   let description: string;
-  if (!os) {
+  if (!os && !linuxHost) {
     description =
       'Streams use a physical monitor because this Windows version cannot run Rubylight’s virtual display driver (requires Windows 11 23H2 or later).';
   } else if (driver && !driver.capable) {

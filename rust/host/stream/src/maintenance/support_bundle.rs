@@ -270,7 +270,7 @@ pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) 
         .collect();
     let diagnostics = json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "platform": "windows",
+        "platform": std::env::consts::OS,
         "redacted": "IP and MAC addresses, user names and folders, the PC's and devices' names, game titles, the host names of your own web addresses and secrets are replaced by marks such as [lan-ip], [ip], [mac], [user], [pc], [host], [device-1], [app-1] and [redacted].",
         "crash_dump_included": dump.is_some(),
         // The log's line about it can have been rotated away.

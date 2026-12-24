@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
@@ -136,50 +137,54 @@
             <span class="unit muted">fps</span>
           </span>
         </Field>
-        <Field
-          label="What to stream"
-          id="{uid}-{device}-capture"
-          hint="Stream the full display or only the game’s window on this device."
-        >
-          <select
+        {#if !linuxHost || !draft.flag('gamescope')}
+          <Field
+            label="What to stream"
             id="{uid}-{device}-capture"
-            class="select"
-            value={capture}
-            onchange={(event) => draft.setDeviceSetting(device, CAPTURE_WINDOW, event.currentTarget.value || undefined)}
+            hint="Stream the full display or only the game’s window on this device."
           >
-            <option value="">Same as the game</option>
-            {#if capture && capture !== 'display' && capture !== 'window' && capture !== 'window_focus'}
-              <option value={capture}>{capture} (not a choice)</option>
-            {/if}
-            <option value="display">The display</option>
-            <option value="window">The game’s window</option>
-            <option value="window_focus">The game’s window, or display when in background</option>
-          </select>
-        </Field>
-        <Field
-          label="Driver preset"
-          id="{uid}-{device}-radeon"
-          hint="Graphics driver profile for this game on this device. Off leaves driver settings unchanged."
-        >
-          <select
+            <select
+              id="{uid}-{device}-capture"
+              class="select"
+              value={capture}
+              onchange={(event) => draft.setDeviceSetting(device, CAPTURE_WINDOW, event.currentTarget.value || undefined)}
+            >
+              <option value="">Same as the game</option>
+              {#if capture && capture !== 'display' && capture !== 'window' && capture !== 'window_focus'}
+                <option value={capture}>{capture} (not a choice)</option>
+              {/if}
+              <option value="display">The display</option>
+              <option value="window">The game’s window</option>
+              <option value="window_focus">The game’s window, or display when in background</option>
+            </select>
+          </Field>
+        {/if}
+        {#if !linuxHost}
+          <Field
+            label="Driver preset"
             id="{uid}-{device}-radeon"
-            class="select"
-            value={radeon ?? SAME}
-            onchange={(event) => {
-              const value = event.currentTarget.value;
-              draft.setDeviceRadeon(device, value === SAME ? null : value);
-            }}
+            hint="Graphics driver profile for this game on this device. Off leaves driver settings unchanged."
           >
-            <option value={SAME}>Same as the game</option>
-            <option value="">Off</option>
-            {#if radeon && !profiles.some((known) => known.id !== 'custom' && known.id === profileOf(radeon))}
-              <option value={radeon}>Saved custom choice</option>
-            {/if}
-            {#each profiles.filter((known) => known.id !== 'custom') as known (known.id)}
-              <option value={known.id}>{known.label}</option>
-            {/each}
-          </select>
-        </Field>
+            <select
+              id="{uid}-{device}-radeon"
+              class="select"
+              value={radeon ?? SAME}
+              onchange={(event) => {
+                const value = event.currentTarget.value;
+                draft.setDeviceRadeon(device, value === SAME ? null : value);
+              }}
+            >
+              <option value={SAME}>Same as the game</option>
+              <option value="">Off</option>
+              {#if radeon && !profiles.some((known) => known.id !== 'custom' && known.id === profileOf(radeon))}
+                <option value={radeon}>Saved custom choice</option>
+              {/if}
+              {#each profiles.filter((known) => known.id !== 'custom') as known (known.id)}
+                <option value={known.id}>{known.label}</option>
+              {/each}
+            </select>
+          </Field>
+        {/if}
       </div>
       <div class="more">
         <h4>More stream settings</h4>

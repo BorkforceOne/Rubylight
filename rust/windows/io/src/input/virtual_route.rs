@@ -39,29 +39,29 @@ impl Injector {
     fn start_virtual_devices_for_session(&mut self, allow_virtual_hid: bool) {
         if !allow_virtual_hid {
             tracing::info!(
-                mode = ?self.policy.mouse_mode,
+                mode = ?self.input.policy.mouse_mode,
                 "skipping virtual HID keyboard, mouse, and touchpad in a Remote Desktop or non-console session; input uses SendInput for this session"
             );
             return;
         }
-        if self.policy.keyboard
-            && self.policy.keyboard_mode.wants_virtual()
+        if self.input.policy.keyboard
+            && self.input.policy.keyboard_mode.wants_virtual()
             && vhf_input::VHF_KEYBOARD.acquire()
         {
             self.vhf_keyboard = true;
         }
-        if !self.policy.mouse {
+        if !self.input.policy.mouse {
             return;
         }
         virtual_hid::acquire_cursor_wake();
         self.cursor_wake = true;
-        if self.policy.mouse_mode.wants_virtual() {
+        if self.input.policy.mouse_mode.wants_virtual() {
             match vhf_input::VHF_MOUSE.acquire() {
                 virtual_hid::Availability::Ready | virtual_hid::Availability::Plugging => {
                     self.vhf_mouse = true;
                     self.virtual_mouse = true;
                     tracing::info!(
-                        mode = ?self.policy.mouse_mode,
+                        mode = ?self.input.policy.mouse_mode,
                         "mouse input uses the first-party VHF virtual mouse once ready"
                     );
                 }
@@ -75,7 +75,7 @@ impl Injector {
                 }
             }
         }
-        if self.policy.native_touchpad {
+        if self.input.policy.native_touchpad {
             if vhf_input::touchpad_available() {
                 vhf_input::VHF_TOUCHPAD.acquire();
                 self.vhf_touchpad = true;
@@ -90,12 +90,12 @@ impl Injector {
     fn report_virtual_mouse(&self, availability: &virtual_hid::Availability) {
         use butterpollo_input_policy::input_policy::MouseMode;
         use virtual_hid::Availability;
-        let asked = self.policy.mouse_mode == MouseMode::VirtualMouse;
+        let asked = self.input.policy.mouse_mode == MouseMode::VirtualMouse;
         let mut advice = None;
         let why = match availability {
             Availability::Ready | Availability::Plugging => {
                 tracing::info!(
-                    mode = ?self.policy.mouse_mode,
+                    mode = ?self.input.policy.mouse_mode,
                     "mouse input goes to the virtual mouse once it is plugged in"
                 );
                 return;
@@ -113,7 +113,7 @@ impl Injector {
                 why,
                 "mouse input is injected instead of using the virtual mouse"
             );
-            self.warnings.set(
+            self.input.warnings.set(
                 "mouse_virtual_unavailable",
                 match advice {
                     Some(advice) => advice.into(),
@@ -143,7 +143,12 @@ impl Injector {
     /// Sends inputs as SendInput would, putting mouse input on the virtual mouse and physical
     /// keyboard events on the first-party VHF keyboard while ready, while keeping each press
     /// and release on the exact route that pressed it. Returns how many of the first inputs went out.
-    pub(super) fn deliver(&self, inputs: &[INPUT]) -> usize {
+    pub(super) fn deliver(
+        &self,
+        inputs: &[INPUT],
+        routes: &[MouseRoute],
+        forced: Option<MouseRoute>,
+    ) -> usize {
         let routed = self.virtual_mouse_ready();
         let kb_routed = self.virtual_keyboard_ready();
         if self.virtual_mouse
@@ -160,19 +165,10 @@ impl Injector {
                 tracing::warn!("mouse input is injected: the virtual mouse is gone");
             }
         }
-        let forced = self.forced_route.get();
-        let from_pending = forced.is_none()
-            && !self.pending.inputs.is_empty()
-            && std::ptr::eq(inputs.as_ptr(), self.pending.inputs.as_ptr())
-            && self.pending.routes.len() == inputs.len();
-        let route_of = |i: usize| -> MouseRoute {
-            if let Some(route) = forced {
-                route
-            } else if from_pending {
-                self.pending.routes[i]
-            } else {
-                MouseRoute::Auto
-            }
+        let route_of = |i: usize| {
+            forced
+                .or_else(|| routes.get(i).copied())
+                .unwrap_or_default()
         };
         // Pure mouse traffic cannot change the route of a held key. Keep
         // mixed batches under the shared lock for the entire ordered send.
@@ -196,9 +192,7 @@ impl Injector {
             || match forced {
                 Some(MouseRoute::Virtual) => true,
                 Some(MouseRoute::Injection) => false,
-                Some(MouseRoute::Auto) | None => {
-                    routed || (from_pending && self.pending.routes.contains(&MouseRoute::Virtual))
-                }
+                Some(MouseRoute::Auto) | None => routed || routes.contains(&MouseRoute::Virtual),
             };
         if !any_virtual {
             let sent = (self.inject)(inputs);
@@ -393,19 +387,13 @@ impl Injector {
             why,
             "touchpad gestures from the device do not reach Windows"
         );
-        self.warnings.set(
+        self.input.warnings.set(
             code,
             format!(
                 "Touchpad gestures from this device do not reach Windows: {why}. Turn off touchpad gestures on the device to use its touchpad as a mouse."
             ),
         );
     }
-}
-
-/// Whether `ki` maps onto the first-party VHF virtual keyboard (so `kbdhid.sys` handles
-/// typematic repeat natively instead of software `Injector::repeat`).
-pub(super) fn is_vhf_keyboard_input(ki: &KEYBDINPUT) -> bool {
-    vhf_keyboard_event(ki).is_some()
 }
 
 const VHF_TOUCHPAD_RECOVERY_GRACE: Duration = Duration::from_secs(3);
@@ -1156,9 +1144,42 @@ mod tests {
         assert!(warnings.snapshot().is_empty());
 
         let inputs = [mouse_input(MOUSEEVENTF_MOVE, 5, -3), key_input(0x41)];
-        assert_eq!(injector.deliver(&inputs), 2);
+        assert_eq!(injector.deliver(&inputs, &[], None), 2);
         injector.note_client_cursor_enabled();
         drop(injector);
+    }
+
+    #[test]
+    fn detached_mouse_refuses_a_press_but_accepts_release_without_fallback() {
+        for down in [true, false] {
+            let inputs = [
+                mouse_input(MOUSEEVENTF_MOVE, 1, 2),
+                Injector::button(4, down),
+                key_input(0x5a),
+            ];
+            let mut injected = 0;
+            let sent = deliver_virtual(
+                &inputs,
+                false,
+                false,
+                &mut BTreeMap::new(),
+                |i| {
+                    if i == 1 {
+                        MouseRoute::Virtual
+                    } else {
+                        MouseRoute::Auto
+                    }
+                },
+                |slice| {
+                    injected += slice.len();
+                    slice.len()
+                },
+                || panic!("relative motion"),
+                |_| 0,
+                |_, _| panic!("no virtual keyboard"),
+            );
+            assert_eq!((sent, injected), if down { (1, 1) } else { (3, 2) });
+        }
     }
 
     #[test]
@@ -1266,7 +1287,11 @@ mod tests {
                 },
             },
         };
-        let mut wrapped = Injector::with_modifiers(unicode_target, 0x01, false);
+        let mut wrapped = vec![
+            key_input(0x10),
+            unicode_target,
+            <&mut Injector as Target>::record(Record::virtual_key(0x10, false)),
+        ];
         wrapped.push(key_input(0x70)); // trailing VHF-capable F1 (`Auto`)
         let routes = [
             MouseRoute::Injection,

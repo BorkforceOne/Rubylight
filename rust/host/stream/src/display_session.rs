@@ -30,6 +30,7 @@ pub(crate) mod tests;
 mod turn;
 mod virtual_dd;
 mod window_target;
+pub(crate) use window_target::{same_window, window_capture};
 
 pub(crate) use apply::hold_off_wake_watch;
 pub use apply::{Stop, displays_settling, prepare_stream};

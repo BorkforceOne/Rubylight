@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../lib/platform';
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Panel from '../components/Panel.svelte';
@@ -16,18 +17,27 @@
      and the support bundle; updates, wake, sleep and sign-in are in Settings, with the Vulkan HDR layer
      and RTSS. -->
 <div class="page">
-  <PageHeader title="Troubleshoot" subtitle="Restart, displays, co-op, crash reports and settings backup.">
-    {#snippet actions()}<Button href="/logs" icon="logs">View logs</Button>{/snippet}
-  </PageHeader>
+  {#snippet logs()}<Button href="/logs" icon="logs">View logs</Button>{/snippet}
+  {#if linuxHost}
+    <PageHeader title="Troubleshoot" subtitle="Restart, displays, crash reports and settings backup." actions={logs} />
+  {:else}
+    <PageHeader title="Troubleshoot" subtitle="Restart, displays, co-op, crash reports and settings backup.">
+      {#snippet actions()}{@render logs()}{/snippet}
+    </PageHeader>
+  {/if}
   <Panel flush>
     <HostPanel />
   </Panel>
   <DisplaysPanel />
-  <Panel title="Windows and drivers" flush>
-    <WindowsSessionPanel />
-    <UsbipDoctorPanel />
-    <CoopHelpPanel />
-  </Panel>
+  {#if !linuxHost}
+    <Panel title="Windows and drivers" flush>
+      <WindowsSessionPanel />
+      <UsbipDoctorPanel />
+      <CoopHelpPanel />
+    </Panel>
+  {:else}
+    <Panel title="USB devices" flush><UsbipDoctorPanel /></Panel>
+  {/if}
   <Panel title="Reports and backup" flush>
     <CrashPanel />
     <BackupPanel />

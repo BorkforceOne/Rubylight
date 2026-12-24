@@ -290,6 +290,12 @@ impl<S: WindowSource> Feed<S> {
         Ok(())
     }
 
+    /// An async encoder has an outstanding picture and the next poll
+    /// already fell due while waiting for the coordinator.
+    pub fn poll_due(&self, now: Instant) -> bool {
+        self.pending.is_some() && self.next_tick().is_ok_and(|at| at <= now)
+    }
+
     pub fn next_tick(&self) -> Result<Instant, CoordinatorError> {
         self.pacing
             .as_ref()
@@ -319,7 +325,7 @@ impl<S: WindowSource> Feed<S> {
         now: Instant,
         sample: Sample,
     ) -> Result<Tick, CoordinatorError> {
-        self.run_tick_unlocked(&mut host, now, sample, MAX_BITRATE_KBPS)
+        self.run_tick_unlocked(&mut host, || now, sample, MAX_BITRATE_KBPS)
     }
 
     pub(super) fn advance_paced_unlocked<P: WorkstationProvider, L: CoordinatorLock<P>>(
@@ -327,18 +333,18 @@ impl<S: WindowSource> Feed<S> {
         lock: &mut L,
         bitrate: u32,
     ) -> Result<bool, CoordinatorError> {
-        self.run_tick_unlocked(lock, Instant::now(), Sample::default(), bitrate)
+        self.run_tick_unlocked(lock, Instant::now, Sample::default(), bitrate)
             .map(|tick| tick.state == TickState::Picture)
     }
 
     fn run_tick_unlocked<P: WorkstationProvider, L: CoordinatorLock<P>>(
         &mut self,
         lock: &mut L,
-        now: Instant,
+        clock: impl FnOnce() -> Instant,
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
-        let result = self.scheduled_step_unlocked(lock, now, sample, limit);
+        let result = self.scheduled_step_unlocked(lock, clock, sample, limit);
         if result.is_err() {
             self.retire_locked(lock);
         }
@@ -348,7 +354,7 @@ impl<S: WindowSource> Feed<S> {
     fn scheduled_step_unlocked<P: WorkstationProvider, L: CoordinatorLock<P>>(
         &mut self,
         lock: &mut L,
-        now: Instant,
+        clock: impl FnOnce() -> Instant,
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
@@ -359,7 +365,7 @@ impl<S: WindowSource> Feed<S> {
             }
             _ => None,
         };
-        let (polling, budget) = {
+        let (now, polling, budget) = {
             let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
             if limit == 0 {
                 return Err(stale());
@@ -368,6 +374,9 @@ impl<S: WindowSource> Feed<S> {
             let polling = self.pending.is_some();
             let wanted = self.request_key;
             let pacing = self.pacing.as_mut().ok_or_else(stale)?;
+            // A synchronous control block can outlast the next deadline.
+            // Observe the live clock after waiting for the coordinator.
+            let now = clock();
             pacing.record(now, sample)?;
             if !polling {
                 pacing.hear(arrived, wanted);
@@ -385,9 +394,11 @@ impl<S: WindowSource> Feed<S> {
                     service_time: None,
                 });
             }
-            (polling, pacing.decision.target_bitrate_kbps.min(limit))
+            (now, polling, pacing.decision.target_bitrate_kbps.min(limit))
         };
-        let ready = self.drive_unlocked(lock, budget)?;
+        // No wait or external call since validate_live above. The tick
+        // already retires a failed feed, including a failed worker poll.
+        let ready = self.step_validated(lock, budget)?;
         let pacing = self.pacing.as_mut().ok_or_else(stale)?;
         pacing.poll_due = None;
         // What was there is seen. The next tick asks for news.

@@ -44,18 +44,19 @@
   import { leftOut } from '../lib/host-readiness';
   import { refreshMetadata, session } from '../lib/session.svelte';
   import {
-    GAME_SOURCES, categoriesOf, groupAnchor, movedAnchor, placeOf, schema, settingGroups,
+    GAME_SOURCES, categoriesOf, groupAnchor, movedAnchor, otherPlatform, placeOf, schema, settingGroups,
     tabLayout, tabOf, topicGroup, type LayoutGroup, type SettingsTab,
   } from '../lib/settings-schema';
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
   import { on as flagOn } from '../lib/schema/rules.gen';
   import { GAMES_PAGE_KEY_SET } from '../lib/schema/tiers';
+  import { linuxHost } from '../lib/platform';
   import { SETTING as PRESET, covered, presetById, presetId, presetNotice, withPreset } from '../lib/stream-presets';
   import type { Setting } from '../lib/settings-types';
 
   const tabs = settingGroups;
   const byKey: ReadonlyMap<string, Setting> = new Map(schema.settings.map((setting) => [setting.key, setting]));
-  const isDescribed = (key: string) => byKey.has(key);
+  const isDescribed = (key: string) => byKey.has(key) || otherPlatform.has(key);
 
   // Panels that are not settings keys, each a section of its tab like a group.
   const SECURITY = 'Sign-in and security';
@@ -594,15 +595,15 @@
     <Disclosure
       id={anchor}
       title={name}
-      meta={nvidiaShown ? 'Vulkan HDR layer, RTSS and NVIDIA components' : 'Vulkan HDR layer and RTSS'}
+      meta={linuxHost ? 'Frame limiter' : nvidiaShown ? 'Vulkan HDR layer, RTSS and NVIDIA components' : 'Vulkan HDR layer and RTSS'}
       level={3}
       open={integrationsOpen}
       ontoggle={(open) => (integrationsOpen = open)}
     >
       <div class="integration-panels">
-        <VulkanPanel />
+        {#if !linuxHost}<VulkanPanel />{/if}
         <LimiterPanel />
-        {#if nvidiaShown}
+        {#if !linuxHost && nvidiaShown}
           <NvidiaPanel />
         {/if}
       </div>

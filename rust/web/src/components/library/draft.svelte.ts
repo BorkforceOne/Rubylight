@@ -47,6 +47,7 @@ export const FLAGS = {
   'exclude-global-prep-cmd': false,
   /** Hide the host-wide PC commands while the app runs. */
   'exclude-global-menu-cmd': false,
+  gamescope: false,
   'virtual-display': false,
   'virtual-display-primary': false,
   'use-app-identity': false,
@@ -495,6 +496,11 @@ export class AppDraft {
   }
 
   text(key: TextKey): string {
+    // effective_config applies an imported config-overrides value after the app's window fields.
+    if (key.startsWith('capture-window')) {
+      const override = this.app[CONFIG_KEY]?.[key.replaceAll('-', '_')];
+      if (override !== undefined && override !== '') return String(override);
+    }
     const value = this.app[key];
     return typeof value === 'string' ? value : '';
   }
@@ -523,6 +529,12 @@ export class AppDraft {
     }
   }
   setText(key: TextKey, value: string) {
+    // Write the editor's spelling only. Clearing it must return to the host's policy.
+    const overrides = this.app[CONFIG_KEY];
+    if (overrides && key.startsWith('capture-window')) {
+      delete overrides[key.replaceAll('-', '_')];
+      if (!Object.keys(overrides).length) delete this.app[CONFIG_KEY];
+    }
     // What Nightjar's menu would bring back (media-policy's lossless.rs): a choice made here is newer.
     if (key === 'frame-generation-mode') delete this.app['frame-generation-mode-replaced'];
     if (value.trim()) this.app[key] = value;

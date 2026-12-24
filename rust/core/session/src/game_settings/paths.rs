@@ -97,6 +97,10 @@ fn variables(path: &str) -> Result<Vec<String>> {
 
 /// A drive letter, a colon and a slash first.
 fn check_absolute(path: &str) -> Result<()> {
+    // An absolute path of Linux.
+    if crate::network_path::posix_absolute(path) {
+        return Ok(());
+    }
     let bytes = path.as_bytes();
     if matches!(bytes.first(), Some(b'\\' | b'/')) {
         bail!("{path}: network and device paths are not taken; start with a drive letter");
@@ -135,11 +139,22 @@ pub fn expand(path: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<Pat
     {
         bail!("{path} becomes {expanded}, which is not a plain file path");
     }
-    Ok(PathBuf::from(expanded.replace('/', "\\")))
+    Ok(PathBuf::from(
+        if crate::network_path::posix_absolute(&expanded) {
+            expanded.replace('\\', "/")
+        } else {
+            expanded.replace('/', "\\")
+        },
+    ))
 }
 
-/// A path compared without regard to ASCII case or slashes.
+/// Windows paths compare without regard to ASCII case. Preserve the case
+/// of native Linux names, also when a leading variable supplies the root.
 pub(super) fn normal(path: &str) -> String {
+    #[cfg(target_os = "linux")]
+    if path.trim().starts_with('/') || (path.trim().starts_with('%') && path.contains('/')) {
+        return path.trim().replace('\\', "/");
+    }
     path.trim().replace('/', "\\").to_ascii_lowercase()
 }
 
@@ -169,7 +184,7 @@ pub(super) fn store_name(name: &str) -> String {
 /// The store's name for a file as the app lists it: its file name and a hash of the whole path.
 pub fn file_key(path: &str) -> String {
     let normal = normal(path);
-    let name = normal.rsplit('\\').next().unwrap_or_default();
+    let name = normal.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = name
         .chars()
         .map(|c| {

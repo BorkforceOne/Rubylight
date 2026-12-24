@@ -24,7 +24,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 }
             }
             v["status"] = json!(true);
-            v["platform"] = json!("windows");
+            v["platform"] = json!(std::env::consts::OS);
             v["version"] = json!(env!("CARGO_PKG_VERSION"));
             v["restart_pending"] = json!(restart_pending(h, &c));
             v["background_start"] = super::workstations::background_start(h);
@@ -414,7 +414,9 @@ fn hardware_inventory(
     // lock to clear the cache. Two callers may inventory at once; the later
     // store wins.
     let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
-    let mut virtual_display = butterpollo_win_display::display::virtual_display_status();
+    let virtual_display = butterpollo_win_display::display::virtual_display_status();
+    #[cfg(windows)]
+    let mut virtual_display = virtual_display;
     let audio = butterpollo_win_io::audio_route::endpoints();
     // Whoever looks at Home learns of a driver another program removed meanwhile.
     butterpollo_stream::gamepad_driver::look(shared);
@@ -422,6 +424,7 @@ fn hardware_inventory(
     let displays = display_inventory();
     let config = shared.config.read().unwrap().clone();
     // What Automatic does here with `virtual_display_d3d12`, which only this PC can say.
+    #[cfg(windows)]
     if let (Some(driver), Ok(gpus)) = (virtual_display["d3d12_swap_chain"].as_bool(), &gpus) {
         let note = butterpollo_stream::win_bridge::automatic_swap_chain(&config, gpus, driver);
         virtual_display["d3d12"] = json!({ "note": note });
@@ -487,7 +490,7 @@ fn metadata(
     let pc_address = addresses
         .first()
         .cloned()
-        .unwrap_or_else(|| address(std::env::var("COMPUTERNAME").unwrap_or_default()));
+        .unwrap_or_else(|| address(butterpollo_win_io::net::host_name().unwrap_or_default()));
     // Shown after this PC's own; never the one to copy, and in no code or link.
     for vpn in listed("vpn_addresses") {
         if !addresses.contains(&vpn) {
@@ -503,7 +506,7 @@ fn metadata(
     let virtual_display_os = butterpollo_win_display::display::virtual_display_os();
     Ok(json!({
         "status": true,
-        "platform": "windows",
+        "platform": std::env::consts::OS,
         "version": env!("CARGO_PKG_VERSION"),
         "branch": "codex/butterpollo-rust",
         "host_name": butterpollo_stream::network::host_name(&config),

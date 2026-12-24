@@ -287,7 +287,9 @@ pub(crate) fn take_retained_display(
         |lease| {
             let wants_virtual =
                 !joining_physical && (virtual_requested || lease.is_headless_fallback());
-            serves(lease)
+            !super::window_capture(config)
+                && !lease.is_game_window()
+                && serves(lease)
                 && machine::retained_display_matches(
                     lease.display_identity(),
                     lease.is_joined(),
@@ -659,7 +661,7 @@ pub(crate) fn frame_policy(
     let device_mode = device_mode(launch);
     let mut framegen = Policy::resolve(
         config,
-        Rate(stream.fps_millihz()),
+        crate::stream::client_refresh::game_rate(&launch.client, stream),
         virtual_mode,
         generation,
         generation_enabled,

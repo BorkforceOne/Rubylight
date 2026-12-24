@@ -53,7 +53,8 @@ fn is_noncharacter(c: char) -> bool {
 /// The characters a device name keeps in a command's environment; any
 /// other becomes an underscore, so names cannot expand into shell syntax.
 fn command_character(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '\'')
+    // An apostrophe opens a quote in a Unix shell.
+    c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') || cfg!(windows) && c == '\''
 }
 pub fn command_device_name(name: &str) -> String {
     name.chars()
@@ -277,6 +278,8 @@ mod tests {
         }
         assert_eq!(command_device_name("moto g(60)"), "moto g_60_");
         assert_eq!(command_device_name("AT&T phone"), "AT_T phone");
+        #[cfg(unix)]
+        assert_eq!(command_device_name("Anna's phone"), "Anna_s phone");
         for name in [
             "",
             " ",

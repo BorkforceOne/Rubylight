@@ -91,6 +91,8 @@ pub struct RunningApp {
     )>,
     /// A game Steam starts, followed through its install folder.
     steam: Option<butterpollo_session::steam::Tracker>,
+    #[cfg(target_os = "linux")]
+    marker: Option<butterpollo_win_io::library::Marker>,
     steam_check: std::time::Instant,
     /// Stream-scoped Steam Big Picture state machine (entered before Steam library games,
     /// closed on terminal app teardown when Steam is still running).
@@ -112,6 +114,7 @@ pub struct RunningApp {
     /// Whether the app starts a program, and when its own command started, after the
     /// preparation commands (100 ns since 1601, as process creation times).
     launches: bool,
+    #[cfg(any(windows, test))]
     launched_at: u64,
     /// Fullscreen games on the stream's display that another program, such
     /// as a store client, started after the launch (pid → creation time).
@@ -144,12 +147,21 @@ pub struct RunningApp {
 /// game processes are found. Listing them takes milliseconds: list them
 /// before locking `current_app`, which console and launch requests wait on.
 pub fn session_processes() -> Result<Vec<butterpollo_session::steam::Process>> {
-    let session = butterpollo_win_io::process::current_session()?;
-    let mut processes = butterpollo_win_io::process::processes()?;
-    // A launcher may report the same executable in several signed-in
-    // sessions. Game ownership never crosses this host's user session.
-    processes.retain(|p| butterpollo_win_io::process::process_session(p.pid).ok() == Some(session));
-    Ok(processes)
+    #[cfg(target_os = "linux")]
+    {
+        // The Linux process list already checked the uid. Avoid a second stat of every pid.
+        butterpollo_win_io::process::session_processes()
+    }
+    #[cfg(windows)]
+    {
+        let session = butterpollo_win_io::process::current_session()?;
+        let mut processes = butterpollo_win_io::process::processes()?;
+        // A launcher may report the same executable in several signed-in
+        // sessions. Game ownership never crosses this host's user session.
+        processes
+            .retain(|p| butterpollo_win_io::process::process_session(p.pid).ok() == Some(session));
+        Ok(processes)
+    }
 }
 impl RunningApp {
     /// Take the place of the placeholder a launch before sign-in left, as the same
@@ -244,6 +256,9 @@ impl RunningApp {
             return self.owned_processes(processes);
         }
         let mut owned = if let Some(child) = &self.child {
+            #[cfg(target_os = "linux")]
+            let ids = child.group().members_in(processes);
+            #[cfg(windows)]
             let ids = child.process_ids()?;
             job_suspend_roots(&ids, processes, inspect_job_pid)
         } else {
@@ -291,6 +306,9 @@ impl RunningApp {
             playnite.audio_processes(processes)?
         } else {
             let mut owned: BTreeMap<u32, u64> = if let Some(child) = &self.child {
+                #[cfg(target_os = "linux")]
+                let ids = child.group().members_in(processes);
+                #[cfg(windows)]
                 let ids = child.process_ids()?;
                 processes
                     .iter()
@@ -353,6 +371,8 @@ impl RunningApp {
             deferred_check: std::time::Instant::now(),
             returned: None,
             steam: None,
+            #[cfg(target_os = "linux")]
+            marker: None,
             steam_check: std::time::Instant::now(),
             steam_big_picture: butterpollo_session::steam_big_picture::State::default(),
             steam_big_picture_dir: None,
@@ -374,6 +394,7 @@ impl RunningApp {
                                 .filter_map(serde_json::Value::as_str)
                                 .any(|command| !command.trim().is_empty())
                         })),
+            #[cfg(any(windows, test))]
             launched_at: butterpollo_win_io::process::now(),
             foreign: BTreeMap::new(),
             keep_foreign: false,
@@ -544,7 +565,10 @@ impl RunningApp {
         }
         // A program the preparation commands left running is never taken for a game another
         // program started.
-        running.launched_at = butterpollo_win_io::process::now();
+        #[cfg(any(windows, test))]
+        {
+            running.launched_at = butterpollo_win_io::process::now();
+        }
         let imported = app
             .extra
             .get("launcher-launch")
@@ -560,7 +584,7 @@ impl RunningApp {
             .transpose()?;
         // Launchers start games outside this app's job. Track only new game
         // processes so closing a stream cannot terminate a shared launcher.
-        if let Some(folder) = app
+        let folder = app
             .extra
             .get("steam-install-dir")
             .or_else(|| app.extra.get("launcher-install-dir"))
@@ -573,9 +597,30 @@ impl RunningApp {
                         .get("steam-id")
                         .is_some_and(serde_json::Value::is_string))
                     || imported.is_some()
+            });
+        #[cfg(target_os = "linux")]
+        let game_folder = folder
+            .filter(|_| {
+                imported
+                    .as_ref()
+                    .is_none_or(butterpollo_win_io::library::shared)
             })
-        {
-            match butterpollo_win_io::process::processes() {
+            .and_then(butterpollo_win_io::library::game_folder);
+        #[cfg(target_os = "linux")]
+        let folder = {
+            running.marker = butterpollo_win_io::library::Marker::of(app, imported.as_ref());
+            // Some stores install a launcher or emulator in a shared directory. With no
+            // dedicated folder, only a new process with the requested game's id is a seed.
+            game_folder
+                .as_deref()
+                .or_else(|| running.marker.is_some().then_some(""))
+        };
+        if let Some(folder) = folder {
+            #[cfg(target_os = "linux")]
+            let before = session_processes();
+            #[cfg(windows)]
+            let before = butterpollo_win_io::process::processes();
+            match before {
                 Ok(before) => {
                     running.steam = Some(
                         butterpollo_session::steam::Tracker::new(
@@ -589,7 +634,8 @@ impl RunningApp {
                 Err(error) => tracing::warn!(%error, "Game tracking unavailable"),
             }
         }
-        if let Some(dir) = steam_big_picture_dir {
+        let headless = cfg!(target_os = "linux") && app_bool(app, "gamescope", false);
+        if let Some(dir) = steam_big_picture_dir.filter(|_| !headless) {
             let app_json = serde_json::to_value(app).unwrap_or(serde_json::Value::Null);
             let eligible = butterpollo_session::steam_big_picture::should_enter(
                 true,
@@ -643,6 +689,20 @@ impl RunningApp {
                     Some(butterpollo_session::library::Launch::Uri { .. })
                 ),
         );
+        #[cfg(target_os = "linux")]
+        if headless {
+            running.child = Some(Process::gamescope(
+                app,
+                imported.as_ref(),
+                directory(&running.working),
+                &game_environment,
+                cancel,
+            )?);
+            running.auto_detach = false;
+            running.wait_all = false;
+            running.started = std::time::Instant::now();
+            return Ok(running);
+        }
         if let Some(commands) = app
             .extra
             .get("detached")
@@ -665,25 +725,40 @@ impl RunningApp {
             }
         }
         if let Some(action) = imported {
-            let pid = butterpollo_win_io::library::launch(
-                &action,
-                directory(&running.working),
-                app_bool(app, "elevated", false),
-                &game_environment,
-            )?;
-            if let butterpollo_session::library::Launch::Program { program, .. } = &action
-                && focus::watches_program(program)
-                && let Some(tracker) = running.steam.as_mut()
+            #[cfg(target_os = "linux")]
             {
-                let started = butterpollo_win_io::process::creation_time(pid);
-                tracker.seed(pid, started, program);
+                running.child = butterpollo_win_io::library::launch(
+                    &action,
+                    directory(&running.working),
+                    app_bool(app, "elevated", false),
+                    &game_environment,
+                )?;
+            }
+            #[cfg(windows)]
+            {
+                let pid = butterpollo_win_io::library::launch(
+                    &action,
+                    directory(&running.working),
+                    app_bool(app, "elevated", false),
+                    &game_environment,
+                )?;
+                if let butterpollo_session::library::Launch::Program { program, .. } = &action
+                    && focus::watches_program(program)
+                    && let Some(tracker) = running.steam.as_mut()
+                {
+                    let started = butterpollo_win_io::process::creation_time(pid);
+                    tracker.seed(pid, started, program);
+                }
             }
         } else if !app.cmd.is_empty() {
             let target = butterpollo_win_io::process::command_target(&app.cmd);
             // The app starts with the user's token; a SYSTEM host cannot
             // judge a mapped drive or network share the user can open.
-            if target.to_ascii_lowercase().ends_with(".exe")
-                && !target.contains(['%', '!', '^'])
+            if ((cfg!(windows)
+                && target.to_ascii_lowercase().ends_with(".exe")
+                && !target.contains(['%', '!', '^']))
+                || (cfg!(target_os = "linux")
+                    && !target.contains(['$', '\\', '`', '*', '?', '[', ';', '|', '&', '>', '<'])))
                 && Path::new(target).is_absolute()
                 && butterpollo_win_io::files::local_volume(Path::new(target))
                 && !Path::new(target).is_file()
@@ -699,8 +774,10 @@ impl RunningApp {
                 if output.contains(['\0', '\r', '\n', '"', '%', '!']) {
                     bail!("application output path contains shell metacharacters");
                 }
-                let output = if output == "null" { "NUL" } else { output };
-                if output != "NUL"
+                // Where a program's output goes to be dropped.
+                const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+                let output = if output == "null" { NOWHERE } else { output };
+                if output != NOWHERE
                     && let Some(parent) = Path::new(output)
                         .parent()
                         .filter(|p| !p.as_os_str().is_empty())
@@ -816,6 +893,13 @@ fn job_suspend_roots(
 /// through `cmd /c start` instead of having a leading `(` break scheme parsing.
 pub(crate) fn redirected_command(cmd: &str, output: &str) -> String {
     let inner = butterpollo_win_io::process::shell_command(cmd);
+    #[cfg(target_os = "linux")]
+    {
+        // POSIX shells still perform substitutions in double quotes.
+        let output = output.replace('\'', "'\\''");
+        format!("({inner}) 1>>'{output}' 2>&1")
+    }
+    #[cfg(windows)]
     format!("({inner}) 1>>\"{output}\" 2>&1")
 }
 

@@ -1,0 +1,42 @@
+# Build in this repository. Only the build output under srcdir goes into the package.
+pkgname=rubylight
+pkgver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$startdir/../../Cargo.toml")
+pkgrel=1
+pkgdesc='Game streaming host for Nightjar, Moonlight and web browsers'
+arch=(x86_64)
+url='https://github.com/RamazanKara/Rubylight'
+license=(GPL-3.0-only)
+depends=(gcc-libs glibc ffmpeg libdrm libpipewire libva libxkbcommon mesa opus
+         pipewire-audio pipewire-session-manager sqlite systemd vulkan-icd-loader wayland x264 xdg-utils)
+makedepends=(cmake git glslang jq libarchive ninja nodejs npm pkgconf python rustup vulkan-headers)
+optdepends=(
+  'sdl3: optional pairing PIN prompt on the host'
+  'rtkit: realtime scheduling for media threads'
+  'pipewire-pulse: Work audio and games using PulseAudio'
+  'wireplumber: private Work audio sessions'
+  'bubblewrap: isolate the Work desktop'
+  'xorg-server-xvfb: private Work display'
+  'openbox: Work window manager'
+  'dbus: private Work session bus'
+  'xterm: Work terminal'
+  'gamescope: private game displays, sound and input'
+  'libei: input inside private Gamescope sessions'
+  'xorg-server: native X11 desktop and window capture'
+  'xorg-xwayland: X11 games inside Gamescope'
+  'rubylight-vdisplay-dkms: kernel virtual displays'
+  'intel-media-driver: hardware encoding on Intel graphics'
+  'nvidia-utils: hardware encoding on NVIDIA graphics'
+  'libkscreen: display layout control on older Plasma desktops'
+  'xdg-desktop-portal: screen capture through the desktop permission prompt'
+)
+install=rubylight.install
+options=(!lto !debug)
+source=()
+
+build() {
+  "$startdir/../linux/build.sh" "$srcdir"
+}
+
+package() {
+  "$startdir/../linux/stage.sh" "$srcdir" "$pkgdir" "$pkgver"
+}

@@ -213,3 +213,8 @@ These stay off until you turn them on in the console on the PC.
 | Save the last moments as a clip, or record | **Settings → Picture → Stream DVR and clips → Instant replay & clips** ([Stream DVR and clips](configuration.md#stream-dvr-and-clips)) |
 | Play in a TV or console browser, with no app | **Settings → Network → WebRTC → WebRTC server**, then restart Rubylight ([Play in a TV browser](webrtc.md#play-in-a-tv-browser)) |
 | A controller only, no picture | **Settings → Sound & controls → Input devices → Remote Input app entry** |
+
+## Linux host
+
+[Rubylight on Linux](linux.md) covers installation, GPU drivers, capture and input permissions,
+Gamescope and the features that need a particular desktop or operating system.

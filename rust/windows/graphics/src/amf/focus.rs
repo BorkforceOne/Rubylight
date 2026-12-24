@@ -2,18 +2,16 @@
 //! importance map goes on the input surface as the codec's ROI map, and the
 //! startup probe proves from block QP feedback that the driver honours it.
 use super::*;
-use butterpollo_media_policy::encoder_focus::{self, Reason, Stats, Support};
+use butterpollo_media_policy::encoder_focus::{self, Reason, Stats};
+pub use encoder_focus::feedback::{Grid, Probe, Q_INDEX_SCALE, ROI_MIN_DELTA};
+pub(crate) use encoder_focus::feedback::{PROBE_FRAMES, PROBE_WARMUP, importance_delta};
+#[cfg(test)]
+pub(crate) use encoder_focus::{
+    Support,
+    feedback::{effect, half_delta, verdict},
+};
 use std::collections::VecDeque;
 
-/// The probe map must move the unimportant half at least this many QP above
-/// the important half ([`Q_INDEX_SCALE`] times as many AV1 q-index steps).
-pub const ROI_MIN_DELTA: f32 = 2.0;
-/// AV1 feedback is q-index (0..=255), about four steps per QP.
-pub const Q_INDEX_SCALE: f32 = 4.0;
-/// Probe frames before the measured ones, the first an IDR, so rate control settles.
-pub(crate) const PROBE_WARMUP: u32 = 4;
-/// Measured probe frames with the left half important, then as many with the right.
-pub(crate) const PROBE_FRAMES: u32 = 3;
 /// Frames after a keyframe, a recovery picture or the encoder's first frame
 /// that carry no map. Any ROI map, even an all-zero one, lifts the
 /// latency-constrained rate control's limit on big frames from the frame it
@@ -84,14 +82,6 @@ pub(crate) fn check_grid(codec: u8, frame: (u32, u32), map: (u32, u32)) -> Resul
     Ok(())
 }
 
-/// One u32 per block, row by row. In a QP map, 0 marks a block the driver
-/// returned no QP for.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Grid {
-    pub width: u32,
-    pub height: u32,
-    pub values: Vec<u32>,
-}
 /// Undo the layout the RX 7900 XT's driver returns block QP maps in: it packs
 /// a map whose rows are `stride` values apart (the surface pitch) as if they
 /// were `width` apart, so block (x, y) lands at flat index `y * stride + x`
@@ -119,57 +109,6 @@ pub(crate) fn unstride(grid: Grid, stride: usize) -> Grid {
         .collect();
     Grid { values, ..grid }
 }
-/// Mean of the right half's blocks minus the left half's; an odd middle
-/// column and blocks without a QP count for neither.
-pub(crate) fn half_delta(grid: &Grid) -> Option<f32> {
-    let half = grid.width / 2;
-    let (mut left, mut right) = ((0f64, 0u32), (0f64, 0u32));
-    for (index, &value) in grid.values.iter().enumerate() {
-        let x = index as u32 % grid.width.max(1);
-        let side = if value == 0 {
-            continue;
-        } else if x < half {
-            &mut left
-        } else if x >= grid.width - half {
-            &mut right
-        } else {
-            continue;
-        };
-        side.0 += f64::from(value);
-        side.1 += 1;
-    }
-    (left.1 > 0 && right.1 > 0)
-        .then(|| (right.0 / f64::from(right.1) - left.0 / f64::from(left.1)) as f32)
-}
-/// Mean QP of the least important blocks minus the most important, with
-/// each QP block placed on the importance grid; `None` for a uniform map.
-/// Blocks without a QP count for neither.
-pub(crate) fn importance_delta(qp: &Grid, importance: &Grid) -> Option<f32> {
-    let low = *importance.values.iter().min()?;
-    let high = *importance.values.iter().max()?;
-    if low == high || qp.width == 0 || qp.height == 0 {
-        return None;
-    }
-    let (mut lows, mut highs) = ((0f64, 0u32), (0f64, 0u32));
-    for (index, &value) in qp.values.iter().enumerate() {
-        if value == 0 {
-            continue;
-        }
-        let (x, y) = (index as u32 % qp.width, index as u32 / qp.width);
-        let at = (y * importance.height / qp.height) * importance.width
-            + x * importance.width / qp.width;
-        let side = match importance.values.get(at as usize) {
-            Some(&v) if v == low => &mut lows,
-            Some(&v) if v == high => &mut highs,
-            _ => continue,
-        };
-        side.0 += f64::from(value);
-        side.1 += 1;
-    }
-    (lows.1 > 0 && highs.1 > 0)
-        .then(|| (lows.0 / f64::from(lows.1) - highs.0 / f64::from(highs.1)) as f32)
-}
-
 /// What one frame does with the newest finished map, given as `(value, uniform)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Pick {
@@ -639,77 +578,6 @@ unsafe fn read_grid(buffer: *mut AMFBuffer, name: &'static str) -> Result<Option
     }
 }
 
-/// The startup check's result for one codec and bit depth.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Probe {
-    pub support: Support,
-    /// The map's effect: half of the right-minus-left mean QP (AV1 q-index)
-    /// with the left half important minus the same with the right half
-    /// important, so a difference the picture itself makes cancels.
-    pub qp_delta: Option<f32>,
-    /// The mean of the two: the right-minus-left difference the picture and
-    /// encoder make whatever the map.
-    pub control_delta: Option<f32>,
-    /// The feedback map's size in blocks.
-    pub feedback_grid: Option<(u32, u32)>,
-}
-impl Probe {
-    pub(crate) fn unsupported(reason: Reason, message: impl Into<String>) -> Self {
-        Self {
-            support: Support::Unsupported {
-                reason,
-                message: message.into(),
-            },
-            qp_delta: None,
-            control_delta: None,
-            feedback_grid: None,
-        }
-    }
-}
-/// The map's effect and the picture's own difference from the mean
-/// right-minus-left differences with the left half important and with the
-/// right half important.
-pub(crate) fn effect(
-    left_important: Option<f32>,
-    right_important: Option<f32>,
-) -> (Option<f32>, Option<f32>) {
-    match (left_important, right_important) {
-        (Some(left), Some(right)) => (Some((left - right) / 2.0), Some((left + right) / 2.0)),
-        _ => (None, None),
-    }
-}
-/// The probe's verdict from the map's measured effect.
-pub(crate) fn verdict(codec: u8, effect: Option<f32>) -> Support {
-    let (scale, unit) = if codec == 2 {
-        (Q_INDEX_SCALE, "q-index")
-    } else {
-        (1.0, "QP")
-    };
-    let unsupported = |message: String| Support::Unsupported {
-        reason: Reason::CodecUnsupported,
-        message,
-    };
-    let Some(effect) = effect else {
-        return unsupported(
-            "the driver returned no block QP map, so ROI cannot be verified".into(),
-        );
-    };
-    if effect >= ROI_MIN_DELTA * scale {
-        Support::Verified { delta: effect }
-    } else {
-        unsupported(format!(
-            "the ROI map moved {unit} by {effect:+.1}, under the {:+.1} required",
-            ROI_MIN_DELTA * scale
-        ))
-    }
-}
-fn mix(mut value: u32) -> u32 {
-    value ^= value >> 16;
-    value = value.wrapping_mul(0x7feb_352d);
-    value ^= value >> 15;
-    value = value.wrapping_mul(0x846c_a68b);
-    value ^ (value >> 16)
-}
 /// A probe frame: 8x8 cells of hashed grey scrolling 3 pixels a frame, with
 /// fresh grain, so both halves code the same kind of residual every frame.
 pub(crate) fn probe_picture(
@@ -718,17 +586,7 @@ pub(crate) fn probe_picture(
     height: u32,
     frame: u32,
 ) -> Result<GpuImage> {
-    let mut bytes = vec![0u8; width as usize * height as usize * 4];
-    for (y, row) in bytes.chunks_exact_mut(width as usize * 4).enumerate() {
-        let y = y as u32;
-        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let x = x as u32;
-            let cell = mix(((x + 3 * frame) / 8) | ((y / 8) << 16)) % 160;
-            let grain = mix(x ^ (y << 13) ^ (frame << 26) ^ 0x5bd1_e995) % 24;
-            let level = (48 + cell + grain) as u8;
-            *pixel = [level, level, level, 255];
-        }
-    }
+    let bytes = encoder_focus::feedback::probe_pixels::<1>(width, height, frame);
     let image = GpuImage::upload(
         device,
         &Image {

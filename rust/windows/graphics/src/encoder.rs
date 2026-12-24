@@ -14,15 +14,15 @@ use butterpollo_media_policy::{
 mod rehearsal;
 mod types;
 pub use rehearsal::Rehearsed;
-#[cfg(test)]
-use types::require_encoding_among;
-pub use types::{
-    Encoded, NotOnThisGpu, SharedDevice, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot,
-};
-use types::{
-    amf_failed, attach_warnings, backend, nvenc_failed, qsv_failed, require_encoding_gpu,
-    retries_on_graphics,
-};
+pub use types::{Encoded, NotOnThisGpu, SharedDevice, SizeTooLarge, Unit};
+use types::{amf_failed, attach_warnings, backend, nvenc_failed, qsv_failed, retries_on_graphics};
+
+pub use butterpollo_media_policy::capture_policy::picture::scale_cursor_hotspot;
+
+/// The visible pointer hotspot in encoded picture coordinates.
+pub fn focus_cursor(image: &GpuImage, target: (u32, u32)) -> Option<(i32, i32)> {
+    Some(image.pointer()?.focus((image.width, image.height), target))
+}
 
 pub enum Encoder {
     Amf(Box<crate::amf::Encoder>),
@@ -216,12 +216,12 @@ impl Encoder {
         // including when recovery selects a different codec.
         warnings.clear("encoder_intra_refresh");
         warnings.clear("hdr_dynamic_metadata");
-        require_encoding_gpu(&image.gpu)?;
+        let selected = backend(&image.gpu, tuning, config)?;
         let mut config = config.clone();
         config.sdr_tone_map = tuning.hdr_sdr_tone_map();
         let config = &config;
         let mut compute_setup = std::time::Duration::ZERO;
-        let mut created = if config.codec == 3 {
+        let mut created = if selected == "pyrowave" {
             if config.hdr {
                 // The colour conversion (`gpu_color::constants`) encodes this curve.
                 tracing::info!(
@@ -242,7 +242,7 @@ impl Encoder {
                 allow_compute,
             )?))
         } else {
-            match backend(&image.gpu, tuning, config)? {
+            match selected {
                 "nvenc" => {
                     // As on AMF: convert on the compute queue and encode on its D3D12
                     // device, or on the graphics queue when that is unavailable.
@@ -663,14 +663,14 @@ impl Encoder {
         shared: &mut SharedDevice,
     ) -> Result<Self> {
         let device = shared.open(|| types::probe_device(display, tuning))?;
-        require_encoding_gpu(&device)?;
-        if config.codec == 3 {
+        let selected = backend(&device, tuning, config)?;
+        if selected == "pyrowave" {
             return Ok(Self::Pyrowave(Box::new(
                 crate::pyrowave::Encoder::new_device(config, device, tuning)?,
             )));
         }
         let adapter = device.display.adapter.clone();
-        match backend(&device, tuning, config)? {
+        match selected {
             "nvenc" => crate::nvenc::Encoder::new_device_options(config, device, tuning)
                 .map(|encoder| Self::Nvenc(Box::new(encoder)))
                 .map_err(|error| nvenc_failed(error, &adapter)),

@@ -1,7 +1,9 @@
-//! Encoder focus: an AMF ROI importance map that gives still blocks (text,
+//! Encoder focus: an importance map that gives still blocks (text,
 //! HUDs) more bits than motion. This module holds the policy and the CPU
 //! references of the GPU map shader (`focus_map_cs` in `color.hlsl`); see
 //! `docs/encoder-focus-design.md`.
+
+pub mod feedback;
 
 /// The `encoder_focus` setting. It is opt-in: unset is `off`, and there is
 /// no `auto` until a codec measures better with focus (design, section 9).
@@ -301,6 +303,22 @@ pub fn grid(codec: u8, coded_width: u32, coded_height: u32) -> (u32, u32) {
     (coded_width.div_ceil(block), coded_height.div_ceil(block))
 }
 
+/// AMF moved block QP by about half a QP per step on the RX 7900 XT
+/// (docs/encoder-focus-design.md, section 2). Use that weight on other encoders.
+pub const FOCUS_QP_PER_STEP: f64 = 0.5;
+
+/// Centre offsets on the mean importance of the blocks actually encoded. The encoder
+/// keeps its choice of frame QP while more important blocks get a lower QP. x264 takes
+/// the fractions directly. NVENC rounds them after scaling to the codec's units.
+pub fn qp_offsets(cells: impl Iterator<Item = u32> + Clone) -> impl Iterator<Item = f64> {
+    let cells = cells.map(|value| value.min(10));
+    let (sum, count) = cells.clone().fold((0u64, 0usize), |(sum, count), value| {
+        (sum + u64::from(value), count + 1)
+    });
+    let mean = sum as f64 / count.max(1) as f64;
+    cells.map(move |value| (mean - f64::from(value)) * FOCUS_QP_PER_STEP)
+}
+
 /// The still-age grid: one entry per conversion thread group of 8x8 threads,
 /// each covering 16x16 luma pixels (`yuv420_cs` dispatches `(w/2)/8` groups).
 pub fn age_grid(width: u32, height: u32) -> (u32, u32) {
@@ -573,6 +591,8 @@ mod tests {
             .map(|age| importance(age, 0, Mode::Static, &levels))
             .collect();
         assert_eq!(ages, [2, 3, 4, 5, 6, 6, 6]);
+        // x264 keeps the fractional first step before its adaptive quantization.
+        assert!(qp_offsets(ages[..2].iter().copied()).eq([0.25, -0.25]));
         assert_eq!(importance(255, 256, Mode::Static, &levels), 6);
         assert_eq!(importance(0, 256, Mode::Centre, &levels), 6);
         assert_eq!(importance(9, 256, Mode::Centre, &levels), 10);

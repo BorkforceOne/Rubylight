@@ -16,6 +16,8 @@
 use crate::display_session::Ready;
 use crate::state::{Session, Shared};
 use butterpollo_media_policy::app_window::{self, Decision, Frame, Settings, Target, Tracker};
+#[cfg(target_os = "linux")]
+use butterpollo_win_graphics::capture::WAITING_WINDOW;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -39,6 +41,10 @@ pub(super) const FIRST_WAIT: Duration = Duration::from_millis(1500);
 /// How often the window is looked for during [`FIRST_WAIT`], reading the app's
 /// process tree each time: its process may start the window's process late.
 const FIRST_CHECK: Duration = Duration::from_millis(100);
+#[cfg(target_os = "linux")]
+const NO_PROCESSES: &str =
+    "No program can be followed for this app. Name the program in its window settings.";
+#[cfg(not(target_os = "linux"))]
 const NO_PROCESSES: &str = "This app starts no program the host can follow (the desktop, or a detached command), so its window cannot be found and the stream shows the display. Name the program in the app's window settings.";
 
 pub(super) struct AppWindow {
@@ -65,7 +71,7 @@ impl AppWindow {
             "streaming the app's window in place of the display"
         );
         let stop = Arc::new(AtomicBool::new(false));
-        let mut watch = Watch::new(&settings);
+        let mut watch = Watch::new(&settings, &h, &s);
         let started = Instant::now();
         let deadline = started + first_wait;
         let ended = loop {
@@ -76,6 +82,11 @@ impl AppWindow {
             thread::sleep(FIRST_CHECK.min(deadline.saturating_duration_since(Instant::now())));
         };
         match &watch.shown {
+            #[cfg(target_os = "linux")]
+            Some(target) if target == WAITING_WINDOW => tracing::info!(
+                client = %s.launch.client.name,
+                "waiting for the app's window with the desktop hidden"
+            ),
             Some(target) => tracing::info!(
                 client = %s.launch.client.name,
                 %target,
@@ -116,13 +127,13 @@ impl Drop for AppWindow {
     }
 }
 
-/// The app's processes and, when a program is named, every process's
-/// program name; None when the app has no processes to follow.
-fn app_processes(
-    h: &Shared,
-    s: &Session,
-    named: bool,
-) -> (Option<BTreeSet<u32>>, BTreeMap<u32, String>) {
+type Processes = BTreeMap<u32, butterpollo_session::steam::Process>;
+
+#[cfg(target_os = "linux")]
+mod owners;
+
+#[cfg(not(target_os = "linux"))]
+fn app_processes(h: &Shared, s: &Session, named: bool) -> (Option<BTreeSet<u32>>, Processes) {
     let matching = |app: &&crate::process::RunningApp| app.id == s.launch.app_id;
     let running = h
         .current_app
@@ -158,7 +169,7 @@ fn app_processes(
     };
     let names = if named {
         butterpollo_win_io::process::processes()
-            .map(|all| all.into_iter().map(|p| (p.pid, p.name)).collect())
+            .map(|all| all.into_iter().map(|p| (p.pid, p)).collect())
             .unwrap_or_default()
     } else {
         BTreeMap::new()
@@ -184,18 +195,22 @@ struct Watch {
     named: bool,
     tracker: Tracker,
     tree: Option<BTreeSet<u32>>,
-    names: BTreeMap<u32, String>,
+    processes: Processes,
+    #[cfg(target_os = "linux")]
+    owners: owners::Owners,
     tree_read: Option<Instant>,
     /// The window target the stream shows; None for the display.
     shown: Option<String>,
 }
 impl Watch {
-    fn new(settings: &Settings) -> Self {
+    fn new(settings: &Settings, _h: &Shared, _s: &Session) -> Self {
         Self {
             named: settings.exe.is_some(),
             tracker: Tracker::new(settings),
             tree: None,
-            names: BTreeMap::new(),
+            processes: BTreeMap::new(),
+            #[cfg(target_os = "linux")]
+            owners: owners::Owners::new(_h, _s),
             tree_read: None,
             shown: None,
         }
@@ -216,20 +231,32 @@ impl Watch {
             .tree_read
             .is_none_or(|at| now.duration_since(at) >= refresh)
         {
-            (self.tree, self.names) = app_processes(h, s, self.named);
+            #[cfg(target_os = "linux")]
+            let scan = self.owners.scan(h, s, self.named);
+            #[cfg(not(target_os = "linux"))]
+            let scan = app_processes(h, s, self.named);
+            (self.tree, self.processes) = scan;
             self.tree_read = Some(now);
         }
-        let mut windows = match butterpollo_win_graphics::capture::app_windows() {
+        let snapshot = butterpollo_win_graphics::capture::app_windows();
+        #[cfg(target_os = "linux")]
+        let absent = snapshot
+            .as_ref()
+            .is_ok_and(|windows| self.owners.missing(windows))
+            && butterpollo_win_graphics::capture::app_windows_complete();
+        let mut windows = match snapshot {
             Ok(windows) => windows,
             Err(error) => {
                 tracing::debug!(%error, "the desktop's windows are unavailable");
                 Vec::new()
             }
         };
+        #[cfg(target_os = "linux")]
+        windows.retain(|window| self.owners.allows(window, &self.processes));
         if self.named {
             for window in &mut windows {
-                if let Some(name) = self.names.get(&window.pid) {
-                    window.exe.clone_from(name);
+                if let Some(process) = self.processes.get(&window.pid) {
+                    window.exe.clone_from(&process.name);
                 }
             }
         }
@@ -247,6 +274,12 @@ impl Watch {
             foreground,
             now,
         );
+        #[cfg(target_os = "linux")]
+        let look = if self.owners.confirm(look.picked, &self.processes, absent) {
+            look
+        } else {
+            self.tracker.unavailable()
+        };
         let (picked, decision) = (look.picked, look.decision);
         let target = match &decision.target {
             Target::Window { id, pid } => {
@@ -259,15 +292,34 @@ impl Watch {
                     // Closed between the scan and now: the next check sees it.
                     Err(error) => {
                         tracing::debug!(error = %format!("{error:#}"), "the app's window left before its capture target was made");
-                        self.shown.clone()
+                        #[cfg(not(target_os = "linux"))]
+                        let previous = self.shown.clone();
+                        #[cfg(target_os = "linux")]
+                        let previous = None;
+                        previous
                     }
                 }
             }
             Target::Display => None,
         };
+        // A missing, minimised or newly replaced window must not expose the desktop.
+        // Only a requested focus switch or an explicit display-on-close may reveal it.
+        #[cfg(target_os = "linux")]
+        let target = if target.is_none()
+            && !(look.behind && foreground.is_some())
+            && decision.warning != Some(app_window::CLOSED_DISPLAY)
+        {
+            Some(WAITING_WINDOW.to_owned())
+        } else {
+            target
+        };
         if prepared.show_app_window(target.clone()) {
             *s.output.write().unwrap() = prepared.output();
             match (&target, picked) {
+                #[cfg(target_os = "linux")]
+                (Some(target), _) if target == WAITING_WINDOW => {
+                    tracing::info!("the desktop is hidden while waiting for the app's window")
+                }
                 (Some(target), Some(window)) => {
                     tracing::info!(%target, title = %window.title, "the stream shows the app's window")
                 }
@@ -339,6 +391,10 @@ fn report(s: &Session, decision: &Decision, untraceable: bool) {
     match decision.warning {
         Some(_) if untraceable && decision.target == Target::Display => {
             s.launch.warnings.set(WARNING, NO_PROCESSES)
+        }
+        #[cfg(target_os = "linux")]
+        Some(app_window::WAITING | app_window::REPLACING | app_window::MINIMIZED) => {
+            s.launch.warnings.set(WARNING, "Waiting for the app's window. The desktop stays hidden. If the window does not appear, check the program name and the desktop's window capture support.");
         }
         Some(warning) => s.launch.warnings.set(WARNING, warning),
         None => s.launch.warnings.clear(WARNING),

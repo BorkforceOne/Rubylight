@@ -1,91 +1,11 @@
-//! Frame Warp's passes: their sizes and constants, and on a GPU the
-//! thumbnail against the same samples taken on the CPU and the HUD mask of
-//! frames whose left part stays, exactly or within a faint noise, while the
-//! rest changes.
+//! Compare the two Frame Warp implementations against the same CPU samples and HUD expectations.
+#[cfg(windows)]
 use super::*;
-use crate::capture::{ComGuard, Device, Image};
-
-#[test]
-fn the_grid_keeps_the_picture_shape_and_no_more_cells_than_pixels() {
-    assert_eq!(hud_grid(0, (1920, 1080)), None);
-    assert_eq!(hud_grid(64, (0, 1080)), None);
-    assert_eq!(hud_grid(480, (1920, 1080)), Some((480, 270)));
-    assert_eq!(hud_grid(960, (1920, 1080)), Some((960, 540)));
-    // A 21:9 picture rounds to the nearest row.
-    assert_eq!(hud_grid(512, (3440, 1440)), Some((512, 214)));
-    // A capture smaller than the mask: a cell per pixel at most.
-    assert_eq!(hud_grid(1024, (640, 360)), Some((640, 360)));
-    assert_eq!(hud_grid(4096, (7680, 4320)), Some((2048, 1152)));
-    // A very wide picture keeps at least one row.
-    assert_eq!(hud_grid(8, (4000, 10)), Some((8, 1)));
-}
-
-#[test]
-fn the_hud_words_follow_one_another() {
-    let layout = layout((100, 50), (40, 20)).unwrap();
-    assert_eq!(
-        layout,
-        Layout {
-            codes: 0,
-            counts: 5000,
-            scores: 7400,
-            bits: 8200,
-            stride: 2,
-            words: 8240,
-        }
-    );
-    assert!(super::layout((65536, 65536), (2048, 2048)).is_err());
-}
-
-#[test]
-fn constants_match_the_shader_cbuffer() {
-    let pass = Pass {
-        thumbnail: (256, 144),
-        hud: Some(Hud {
-            grid: (40, 20),
-            read: true,
-            every_us: 0,
-        }),
-    };
-    let layout = layout((100, 50), (40, 20)).unwrap();
-    assert_eq!(
-        constants((100, 50), Pixel::Rgba10Pq, &pass, SCORE, Some(&layout)),
-        [
-            100, 50, 256, 144, 40, 20, 2, 1, 0, 0, 5000, 7400, 8200, 2, HUD_SCORE, 0
-        ]
-    );
-    let thumbnail_only = Pass {
-        thumbnail: (256, 144),
-        hud: None,
-    };
-    assert_eq!(
-        constants((1920, 1080), Pixel::RgbaF16, &thumbnail_only, CLEAR, None),
-        [
-            1920, 1080, 256, 144, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, HUD_SCORE, 0
-        ]
-    );
-}
-
-#[test]
-fn passes_outside_the_buffers_are_refused() {
-    let pass = |thumbnail, hud| Pass { thumbnail, hud };
-    assert!(pass((256, 144), None).check().is_ok());
-    assert!(pass((256, 256), None).check().is_ok());
-    assert!(pass((258, 144), None).check().is_err());
-    assert!(pass((254, 144), None).check().is_err());
-    assert!(pass((256, 257), None).check().is_err());
-    assert!(pass((256, 0), None).check().is_err());
-    let hud = |grid| {
-        Some(Hud {
-            grid,
-            read: false,
-            every_us: 0,
-        })
-    };
-    assert!(pass((256, 144), hud((2048, 1152))).check().is_ok());
-    assert!(pass((256, 144), hud((2049, 1152))).check().is_err());
-    assert!(pass((256, 144), hud((64, 0))).check().is_err());
-}
+use crate::capture::{ComGuard, Device, GpuImage, Image, Pixel};
+#[cfg(target_os = "linux")]
+use crate::compute::frame_warp::*;
+#[cfg(target_os = "linux")]
+use anyhow::{Context, Result};
 
 /// A grey BGRA picture, `value(x, y)` in every colour channel.
 fn grey(width: u32, height: u32, value: impl Fn(u32, u32) -> u8) -> Image {
@@ -152,6 +72,12 @@ fn thumbnail(image: &Image, (width, height): (u32, u32)) -> Vec<u8> {
     luma
 }
 
+fn settled(gpu: &Device, image: &Image) -> Result<GpuImage> {
+    #[cfg(windows)]
+    return GpuImage::upload_settled(gpu, image);
+    #[cfg(not(windows))]
+    GpuImage::upload(gpu, image)
+}
 struct Rig {
     _com: ComGuard,
     gpu: Device,
@@ -160,8 +86,14 @@ struct Rig {
 impl Rig {
     fn new() -> Result<Self> {
         let _com = ComGuard::new()?;
+        #[cfg(windows)]
         let gpu = Device::new("")?;
+        #[cfg(not(windows))]
+        let gpu = Device::none();
+        #[cfg(windows)]
         let passes = FrameWarpGpu::new(Compute::for_device(&gpu.device)?)?;
+        #[cfg(not(windows))]
+        let passes = FrameWarpGpu::for_image(&GpuImage::upload(&gpu, &grey(16, 16, |_, _| 0))?)?;
         Ok(Self { _com, gpu, passes })
     }
     /// Run `pass` over `image`, wait for it and poll.
@@ -171,18 +103,29 @@ impl Rig {
         pass: &Pass,
         at: u64,
     ) -> Result<(Vec<ThumbnailReadout>, Option<MaskReadout>)> {
-        let source = GpuImage::upload_settled(&self.gpu, image)?;
+        let source = settled(&self.gpu, image)?;
         assert!(self.passes.can_read(&source));
         self.passes
             .submit(&source, pass, at)?
             .context("a free slot")?;
-        self.passes.compute.wait(self.passes.last)?;
+        self.finish()?;
         self.passes.poll()
+    }
+    #[cfg(windows)]
+    fn finish(&self) -> Result<()> {
+        self.passes.compute.wait(self.passes.last)
+    }
+    #[cfg(not(windows))]
+    fn finish(&self) -> Result<()> {
+        while self.passes.pending() {
+            std::thread::yield_now();
+        }
+        Ok(())
     }
 }
 
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn the_thumbnail_is_the_mean_of_its_samples() -> Result<()> {
     let mut rig = Rig::new()?;
     for (width, height, size) in [
@@ -219,7 +162,7 @@ fn the_thumbnail_is_the_mean_of_its_samples() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn hud_counts_cover_full_tiles_and_partial_edges() -> Result<()> {
     let mut rig = Rig::new()?;
     let mut at = 0;
@@ -280,7 +223,7 @@ fn hud_counts_cover_full_tiles_and_partial_edges() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn cells_that_stay_while_the_rest_changes_become_hud() -> Result<()> {
     let mut rig = Rig::new()?;
     let (width, height) = (256, 128);
@@ -350,7 +293,7 @@ fn cells_that_stay_while_the_rest_changes_become_hud() -> Result<()> {
 /// 4 pixels, and only the left quarter becomes HUD. The captures in between
 /// run no HUD pass and keep the reference.
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn a_slow_turn_is_compared_over_enough_captures_to_move() -> Result<()> {
     let grid = hud_grid(64, (256, 128)).context("a grid")?;
     // Stripes 4 pixels wide: a 1-pixel pan changes a quarter of a cell's
@@ -427,7 +370,7 @@ fn mask_after_turning(rig: &mut Rig, frame: impl Fn(u32) -> Image) -> Result<Mas
 /// where they are with about their step; they become HUD. Pixels 64-255, a
 /// sharp texture panning the same way, do not.
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn a_translucent_hud_over_a_moving_scene_becomes_hud() -> Result<()> {
     let mut rig = Rig::new()?;
     let mask = mask_after_turning(&mut rig, |n| {
@@ -453,7 +396,7 @@ fn a_translucent_hud_over_a_moving_scene_becomes_hud() -> Result<()> {
 /// pixels 64-127 flicker by three codes and 128-255 are a texture panning 5
 /// pixels a frame, and neither is HUD.
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn a_hud_with_faint_noise_becomes_hud_and_flicker_or_motion_does_not() -> Result<()> {
     let mut rig = Rig::new()?;
     let mask = mask_after_turning(&mut rig, |n| {
@@ -478,7 +421,7 @@ fn a_hud_with_faint_noise_becomes_hud_and_flicker_or_motion_does_not() -> Result
 /// The same in an HDR10 capture, whose PQ codes have 10 bits: noise of up to
 /// eight codes between frames stays HUD, a flicker of nine does not.
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn an_hdr10_hud_with_faint_noise_becomes_hud_and_flicker_or_motion_does_not() -> Result<()> {
     let mut rig = Rig::new()?;
     let mask = mask_after_turning(&mut rig, |n| {
@@ -504,7 +447,7 @@ fn an_hdr10_hud_with_faint_noise_becomes_hud_and_flicker_or_motion_does_not() ->
 /// stays, are not HUD while pixels 0-63, a texture that stays, are, and
 /// 128-255 pan.
 #[test]
-#[ignore = "requires D3D12 compute"]
+#[cfg_attr(windows, ignore = "requires D3D12 compute")]
 fn a_smooth_part_that_stays_is_not_hud() -> Result<()> {
     let mut rig = Rig::new()?;
     let mask = mask_after_turning(&mut rig, |n| {
@@ -533,7 +476,7 @@ fn the_passes_finish_within_a_frame() -> Result<()> {
     let mut rig = Rig::new()?;
     for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160)] {
         let image = grey(width, height, |x, y| ((x * 7 + y * 13) % 251) as u8);
-        let source = GpuImage::upload_settled(&rig.gpu, &image)?;
+        let source = settled(&rig.gpu, &image)?;
         let grid = hud_grid(512, (width, height)).context("a grid")?;
         let mut times = Vec::new();
         for n in 0..300u64 {
@@ -549,7 +492,7 @@ fn the_passes_finish_within_a_frame() -> Result<()> {
             rig.passes
                 .submit(&source, &pass, n)?
                 .context("a free slot")?;
-            rig.passes.compute.wait(rig.passes.last)?;
+            rig.finish()?;
             let elapsed = start.elapsed();
             rig.passes.poll()?;
             // The first passes include pipeline and buffer setup.

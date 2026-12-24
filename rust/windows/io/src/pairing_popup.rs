@@ -554,9 +554,6 @@ pub fn show(
     timeout: Duration,
     on_done: impl FnOnce(PopupOutcome) + Send + 'static,
 ) {
-    if !interactive_session() {
-        return;
-    }
     let (generation, prior_hwnd) = {
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
         active.begin(request_id.clone())
@@ -597,7 +594,7 @@ fn run_popup_window(
         return;
     }
 
-    if !on_unlocked_default_desktop() {
+    if !interactive_session() {
         ACTIVE
             .lock()
             .unwrap_or_else(|e| e.into_inner())

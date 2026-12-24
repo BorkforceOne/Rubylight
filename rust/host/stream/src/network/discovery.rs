@@ -429,7 +429,7 @@ impl Discovery {
         if !config.boolean("enable_discovery", true) || bind.is_loopback() {
             return Ok(None);
         }
-        let hostname = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "butterpollo".into());
+        let hostname = butterpollo_win_io::net::host_name().unwrap_or_else(|| "rubylight".into());
         let hostname = format!(
             "{}.local.",
             hostname.trim_end_matches('.').to_ascii_lowercase()

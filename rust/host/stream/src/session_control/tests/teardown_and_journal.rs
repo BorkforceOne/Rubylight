@@ -169,7 +169,12 @@ fn shutdown_releases_the_audio_route_before_the_games_undo_commands() {
     app.cmd.clear();
     app.prep = vec![butterpollo_session::state::PrepCommand {
         r#do: String::new(),
-        undo: "ping -n 3 127.0.0.1 >nul".into(),
+        undo: if cfg!(windows) {
+            "ping -n 3 127.0.0.1 >nul"
+        } else {
+            "sleep 2"
+        }
+        .into(),
         elevated: false,
         extra: Default::default(),
     }];
@@ -502,9 +507,31 @@ fn a_journal_that_survived_a_crash_is_cleared_once_at_the_next_start() {
     assert!(!directory.join(JOURNAL).exists());
 }
 
+// Keep the journal readable while preventing its removal. Windows can
+// deny delete sharing on one handle. POSIX checks the parent directory.
+fn prevent_delete(path: &std::path::Path, _share: u32) -> impl FnOnce() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(_share)
+            .open(path)
+            .unwrap();
+        move || drop(held)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = path.parent().unwrap();
+        let original = folder.metadata().unwrap().permissions();
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        move || std::fs::set_permissions(folder, original).unwrap()
+    }
+}
+
 #[test]
 fn a_journal_recovery_could_not_delete_is_deleted_by_the_writer_later() {
-    use std::os::windows::fs::OpenOptionsExt;
     let crashed = Setup::new("");
     let _session = crashed.streaming();
     crashed.host().session_flush();
@@ -514,12 +541,8 @@ fn a_journal_recovery_could_not_delete_is_deleted_by_the_writer_later() {
     std::fs::write(&path, &bytes).unwrap();
     // Another process holds the file open without sharing deletes (a virus
     // scanner, a backup): reading works, deleting does not.
-    let holder = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(&path)
-        .unwrap();
     let restarted = Fixture::load(directory.clone());
+    let release = prevent_delete(&path, 1);
     let host = &restarted.host;
     let journal = host.recover_session().unwrap();
     assert_eq!(journal.state, State::Streaming);
@@ -529,7 +552,7 @@ fn a_journal_recovery_could_not_delete_is_deleted_by_the_writer_later() {
     assert_eq!(host.session_snapshot().state, State::Idle);
     host.session_flush();
     assert!(path.exists());
-    drop(holder);
+    release();
     let deadline = Instant::now() + Duration::from_secs(5);
     while path.exists() && Instant::now() < deadline {
         host.session_tick();
@@ -566,7 +589,6 @@ fn a_clean_shutdown_leaves_no_journal_to_recover() {
 
 #[test]
 fn a_journal_that_could_not_be_deleted_is_deleted_by_a_later_try() {
-    use std::os::windows::fs::OpenOptionsExt;
     // A stale journal another program holds open without sharing it cannot be
     // deleted. (A directory in its place, swapped for a file, left a moment
     // with nothing there: a try in that moment found nothing to delete and
@@ -575,11 +597,7 @@ fn a_journal_that_could_not_be_deleted_is_deleted_by_a_later_try() {
     let path = directory.join(JOURNAL);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(&path, b"stale").unwrap();
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&path)
-        .unwrap();
+    let release = prevent_delete(&path, 0);
     let (sender, messages) = mpsc::channel();
     let writer = std::thread::spawn({
         let path = path.clone();
@@ -592,7 +610,7 @@ fn a_journal_that_could_not_be_deleted_is_deleted_by_a_later_try() {
     assert!(path.exists(), "the delete failed");
     // The other program lets go: the writer must not have assumed the delete
     // had worked.
-    drop(held);
+    release();
     let deadline = Instant::now() + Duration::from_secs(5);
     while path.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));

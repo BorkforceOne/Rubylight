@@ -573,7 +573,6 @@ impl<S: WindowSource> Feed<S> {
         lock: &mut L,
         bitrate_kbps: u32,
     ) -> Result<bool, CoordinatorError> {
-        self.ready = None;
         let result = self.step_unlocked(lock, bitrate_kbps);
         if result.is_err() {
             self.retire_locked(lock);
@@ -658,6 +657,18 @@ impl<S: WindowSource> Feed<S> {
             // Secure desktop transitions are terminal for this application feed.
             self.validate_live(&mut host)?;
         }
+        self.step_validated(lock, bitrate_kbps)
+    }
+
+    /// The caller just checked the live grant under the coordinator lock.
+    /// Capture can block, so keep it unlocked and recheck before encoding
+    /// and handing a picture back to the publisher.
+    fn step_validated<P: WorkstationProvider, L: CoordinatorLock<P>>(
+        &mut self,
+        lock: &mut L,
+        bitrate_kbps: u32,
+    ) -> Result<bool, CoordinatorError> {
+        self.ready = None;
         let (ticket, started, output) = if let Some((ticket, started)) = self.pending.take() {
             if started.elapsed() >= ENCODE_LIMIT {
                 return Err(unavailable());

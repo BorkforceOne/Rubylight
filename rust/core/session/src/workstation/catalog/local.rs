@@ -9,6 +9,7 @@ use crate::workstation::{
 
 #[derive(Default)]
 pub struct LocalState {
+    pub phase: crate::workstation::provider::CoordinatorPhase,
     pub controller: bool,
     pub viewers: usize,
     pub pending: bool,

@@ -3,6 +3,8 @@ import { PERM, PERM_ALL, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
 import { grantsValue, readGrants, type FolderGrants } from '../../lib/shared-folders';
 import { SETTING as STREAM_PRESET, presets } from '../../lib/stream-presets';
+import { linuxHost } from '../../lib/platform';
+import { linuxGamepad } from '../../lib/schema/linux';
 import { settings as basicSettings } from '../../lib/schema/basics';
 import { settings as displaySettings } from '../../lib/schema/display';
 import { settings as extensionSettings } from '../../lib/schema/extensions';
@@ -305,7 +307,7 @@ function shownDisplay(value: unknown): string {
  */
 const gamepadSetting = basicSettings.find((setting) => setting.key === 'gamepad');
 if (gamepadSetting?.control.kind !== 'select') throw new Error('gamepad is not a select setting');
-export const GAMEPAD_OPTIONS = gamepadSetting.control.options.map(({ value, label }) => ({ value, label }));
+export const GAMEPAD_OPTIONS = gamepadSetting.control.options.filter((option) => !linuxHost || linuxGamepad(option));
 
 /** A stored controller type as the select shows it: another host's name as the type it means. */
 function shownGamepad(value: unknown): string {

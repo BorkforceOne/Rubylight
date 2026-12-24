@@ -808,6 +808,7 @@ impl Host {
         if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
             tracing::warn!(%error, "party-audio startup speaker recovery failed");
         }
+        #[cfg(windows)]
         butterpollo_win_io::workstation::session_rate::recover(&directory);
         if let Some(journal) = butterpollo_session::steam_big_picture::Journal::read(&directory) {
             let _ = butterpollo_session::steam_big_picture::Journal::clear(&directory);
@@ -947,6 +948,8 @@ impl Host {
             graphics_check: Default::default(),
             hub,
             work_access,
+            #[cfg(target_os = "linux")]
+            work_locked: Default::default(),
             workspaces: Default::default(),
             work_runtime: Default::default(),
             work_setup: Default::default(),
@@ -986,6 +989,7 @@ impl Host {
             webhooks: crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?,
             nucleus: crate::nucleus::Registry::on_pc(),
             nvidia_component: Default::default(),
+            #[cfg(windows)]
             gamepad_driver: Default::default(),
             device_guests,
         });

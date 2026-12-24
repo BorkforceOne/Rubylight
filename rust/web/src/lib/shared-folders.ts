@@ -3,6 +3,8 @@
 // The host reads shared_folders as a JSON list of {id, name, path}
 // (config.rs, parse_shared_folders) and shares nothing while any entry is
 // refused, so the console checks every rule the host does before saving.
+import { linuxHost } from './platform';
+import { localLinuxPath } from './paths';
 
 export interface SharedFolder {
   /** What device grants name. Empty for a folder not saved yet: saving gives it one from its name and `fresh`. */
@@ -67,6 +69,7 @@ function noGrants(): FolderGrants {
  * and a colon past the drive (a stream name) are refused.
  */
 export function validFolderRoot(path: string): boolean {
+  if (linuxHost) return localLinuxPath(path) && !path.includes(':') && !path.includes('//') && !path.endsWith('/');
   return /^[A-Za-z]:[\\/]/.test(path) && !path.slice(2).includes(':') && !path.slice(3).split(/[\\/]/).some((part) => part === '.' || part === '..');
 }
 
@@ -94,7 +97,9 @@ export function folderErrors(folders: readonly SharedFolder[]): FolderProblems[]
     const path = folder.path.trim();
     return {
       name: !name ? 'Enter a name.' : (names.get(name.toLowerCase()) ?? 0) > 1 ? 'Another folder has this name.' : '',
-      path: !path
+      path: linuxHost
+        ? validFolderRoot(path) ? '' : 'Enter an absolute folder path without . or .., for example /home/user/Games.'
+        : !path
         ? 'Enter the folder’s full path, such as D:\\Games.'
         : !validFolderRoot(path)
           ? 'Enter a folder on a drive of this PC, such as D:\\Games. Network shares, relative paths, . and .. are not shared.'

@@ -44,6 +44,16 @@ pub fn validate_launch_request(
                     Some("No application is running".into()),
                 ));
             };
+            #[cfg(target_os = "linux")]
+            if butterpollo_win_io::process::gamescope::reserved()
+                && !same_device(&game.owner, &client.uuid)
+            {
+                return ControlFlow::Break(xml(
+                    403,
+                    &[("gamesession", "0".into())],
+                    Some(QUIT_REFUSED.into()),
+                ));
+            }
             let guard = !h
                 .config
                 .read()
@@ -138,6 +148,10 @@ pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait unt
 /// on a new device, lets the next launch through. On a PC with several cards any of them refuses:
 /// a launch learns which one it streams on only with its display, further down.
 pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if role != Role::InputOnly && crate::win_bridge::encoder_stopped(&h.config.read().unwrap()) {
+        return Err(LaunchFailure(503, crate::win_bridge::GPU_STOPPED).into());
+    }
     if role == Role::InputOnly || !h.cards.answers_nothing() {
         return Ok(());
     }
@@ -644,6 +658,11 @@ pub(super) fn prepare_launch_display(
     // only the picture the encoder codes.
     crate::stream::cap_stream_resolution(&mut stream, &config, &launch.warnings);
     stream.validate()?;
+    if crate::gamescope::held(launch) {
+        return crate::display_session::prepare_stream(h, launch, &stream, &config, &|| {
+            h.launch_stopped()
+        });
+    }
     // A co-op player streams its game window: no display is prepared.
     if launch.nucleus.is_some() {
         return crate::nucleus::prepare(h, launch, &stream, &config, crate::nucleus::WINDOW_WAIT);
@@ -711,7 +730,7 @@ pub(super) fn prepare_launch_app(
             crate::stream::effective_config(h, launch)
         })?;
         background = butterpollo_session::background::enabled(&config);
-        steam_big_picture = config.steam_big_picture();
+        steam_big_picture = config.steam_big_picture() && !crate::gamescope::held(launch);
         steam_account = config.get("steam_account", "").to_owned();
         sdl_gamepad = launch
             .client
@@ -721,7 +740,23 @@ pub(super) fn prepare_launch_app(
                 prepared_vhf_xbox,
             );
         effective_host_audio = crate::stream::plays_host_audio(&config, launch);
-        if config.boolean("stream_audio", true)
+        if crate::gamescope::held(launch) {
+            #[cfg(target_os = "linux")]
+            {
+                let reservation = crate::gamescope::reservation(launch)
+                    .ok_or_else(|| anyhow::anyhow!("Missing Gamescope reservation"))?;
+                let route = timed("private game audio", || {
+                    butterpollo_win_io::audio_route::Route::gamescope(
+                        &config,
+                        &h.directory,
+                        launch.guest().is_none().then_some(effective_host_audio),
+                        reservation,
+                    )
+                })?;
+                *launch.audio_preparation.lock().unwrap() =
+                    Some(Box::new(std::sync::Arc::new(route)));
+            }
+        } else if config.boolean("stream_audio", true)
             && config.get("audio_capture_mode", "system") == "system"
             && !(launch.role == Role::RemoteMonitor
                 && config.boolean("remote_monitor_mute_audio", false))
@@ -1130,7 +1165,12 @@ mod launch_mode_rate_tests {
             .insert("stream_audio".into(), "false".into());
         let mut launch = f.launch(f.client(CONTROLLER_PERMISSION), Role::Stream);
         let mut app = f.host.apps.read().unwrap()[0].clone();
-        app.cmd = "if defined SDL_JOYSTICK_RAWINPUT (exit /b 1) else (exit /b 0)".into();
+        app.cmd = if cfg!(windows) {
+            "if defined SDL_JOYSTICK_RAWINPUT (exit /b 1) else (exit /b 0)"
+        } else {
+            r#"test -z "$SDL_JOYSTICK_RAWINPUT""#
+        }
+        .into();
         let user = butterpollo_win_io::process::user_environment().unwrap_or_default();
         for (mode, attached, allowed, expected) in [
             ("auto", 1, true, true),

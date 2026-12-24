@@ -1,4 +1,5 @@
 // Wake-on-LAN readiness and sleep after idle (`GET /api/power`) in words.
+import { linuxHost } from './platform';
 import type { PowerStatus, WakeCheck, WakeTarget } from './api';
 import { duration } from './format';
 
@@ -101,7 +102,9 @@ export function systemNotes(power: PowerStatus): string[] {
   if (system.modern_standby) notes.push('This PC uses Modern Standby, so Rubylight cannot put it to sleep.');
   else if (system.sleep === 'none') notes.push('This PC has no sleep state (S3), so Rubylight cannot put it to sleep.');
   if (system.fast_startup === 'active') notes.push('Fast Startup is on: Shut down hibernates the PC, and an adapter may not wake it from that.');
-  if (system.shutdown_wake === 'firmware_unknown') notes.push('Waking from Shut down also depends on firmware (BIOS or UEFI) settings that Windows cannot read.');
+  if (system.shutdown_wake === 'firmware_unknown') notes.push(linuxHost
+    ? 'Waking after shutdown also depends on BIOS or UEFI settings.'
+    : 'Waking from Shut down also depends on firmware (BIOS or UEFI) settings that Windows cannot read.');
   return notes;
 }
 

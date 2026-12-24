@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
   import DisplayTopologyCanvas from './DisplayTopologyCanvas.svelte';
@@ -141,7 +142,7 @@
   <Field
     label="Display rotation"
     id="{uid}-rotation"
-    hint="Match device automatically rotates the display for portrait or landscape streams. Restores physical monitors after streaming (requires Windows Graphics Capture)."
+    hint={linuxHost ? 'Match the device’s orientation while streaming. The desktop must support rotation.' : 'Match device automatically rotates the display for portrait or landscape streams. Restores physical monitors after streaming (requires Windows Graphics Capture).'}
     error={unknownDisplay('dd_rotation_option') ? `“${draft.display.dd_rotation_option}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-rotation" class="select" bind:value={draft.display.dd_rotation_option}>
@@ -175,7 +176,7 @@
   <Field
     label="Virtual display scaling"
     id="{uid}-scale"
-    hint="Windows text and app scaling for this device's display; an unsupported percentage prevents streams from starting. Scales physical monitors temporarily; a scale requested by Nightjar takes precedence on virtual displays."
+    hint={linuxHost ? 'Text and app scaling on the virtual display.' : "Windows text and app scaling for this device's display; an unsupported percentage prevents streams from starting. Scales physical monitors temporarily; a scale requested by Nightjar takes precedence on virtual displays."}
     error={unknownDisplay('dd_virtual_display_scale') ? `${draft.display.dd_virtual_display_scale} is not a scale the host takes. Choose one.` : undefined}
   >
     <select id="{uid}-scale" class="select" bind:value={draft.display.dd_virtual_display_scale}>
@@ -196,7 +197,7 @@
 />
 <Toggle
   label="Remember display resolution and scale"
-  hint={`Saves resolution and scaling changes you make in Windows on this device's virtual display for future streams. An explicit Display mode above or host scaling override takes precedence.${draft.remember_display_mode && draft.remembered_resolution ? ` Kept now: ${draft.remembered_resolution}${draft.remembered_scale ? ` at ${draft.remembered_scale}%` : ''}.` : draft.remember_display_mode && draft.remembered_scale ? ` Kept now: ${draft.remembered_scale}% scale.` : ''}`}
+  hint={linuxHost ? 'Remember changes to this device’s virtual display for future streams.' : `Saves resolution and scaling changes you make in Windows on this device's virtual display for future streams. An explicit Display mode above or host scaling override takes precedence.${draft.remember_display_mode && draft.remembered_resolution ? ` Kept now: ${draft.remembered_resolution}${draft.remembered_scale ? ` at ${draft.remembered_scale}%` : ''}.` : draft.remember_display_mode && draft.remembered_scale ? ` Kept now: ${draft.remembered_scale}% scale.` : ''}`}
   bind:checked={draft.remember_display_mode}
 />
 

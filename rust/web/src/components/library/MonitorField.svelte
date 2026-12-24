@@ -1,5 +1,6 @@
 <script lang="ts">
   // The monitor an app streams: one of this PC's, as Settings lists them, or a name typed for one that is not connected.
+  import { linuxHost } from '../../lib/platform';
   import { onMount } from 'svelte';
   import Field from '../Field.svelte';
   import { refreshMetadata, session } from '../../lib/session.svelte';
@@ -66,7 +67,7 @@
   <Field
     label="Monitor name"
     id="{id}-name"
-    hint="Windows’ name of the monitor to stream, such as \\.\DISPLAY1. Leave empty to use the device or host setting."
+    hint={linuxHost ? 'Output name, such as DP-1. Leave blank to use the device or host setting.' : 'Windows’ name of the monitor to stream, such as \\\\.\\DISPLAY1. Leave empty to use the device or host setting.'}
   >
     <input
       id="{id}-name"

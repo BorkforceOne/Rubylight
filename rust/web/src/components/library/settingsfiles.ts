@@ -1,5 +1,7 @@
 // Game settings files swapped per device (the host's butterpollo_core::game_settings): whole
-// files, each a path with a drive letter or a %NAME% first.
+// files, each with a host path. Windows also accepts a leading %NAME%.
+import { linuxHost } from '../../lib/platform';
+import { localLinuxPath } from '../../lib/paths';
 
 export const SETTINGS_FILES_KEY = 'game-settings-files';
 export const MAX_SETTINGS_FILES = 16;
@@ -22,7 +24,8 @@ export function settingsFileError(path: string): string {
   if (!value) return '';
   if (/[\u0000-\u001f]/.test(value) || value.length > 1024) return 'A path is one line of at most 1024 characters.';
   if ((value.split('%').length - 1) % 2) return 'Write environment variables as %NAME%.';
-  if (!/^([A-Za-z]:[\\/]|%[A-Za-z0-9_()-]+%)/.test(value)) {
+  if (linuxHost && !localLinuxPath(value)) return 'Enter the full path of a file on this PC.';
+  if (!linuxHost && !/^([A-Za-z]:[\\/]|%[A-Za-z0-9_()-]+%)/.test(value)) {
     return 'Start with a drive letter, such as C:\\, or a variable such as %LOCALAPPDATA%.';
   }
   if (value.slice(2).replace(/%[^%]*%/g, 'x').includes(':')) return 'A colon belongs only after the drive letter.';
@@ -39,7 +42,7 @@ export function settingsFilesError(values: string[]): string {
   if (paths.length > MAX_SETTINGS_FILES) return `At most ${MAX_SETTINGS_FILES} files.`;
   const seen = new Set<string>();
   for (const path of paths) {
-    const normal = path.replaceAll('/', '\\').toLowerCase();
+    const normal = linuxHost ? path : path.replaceAll('/', '\\').toLowerCase();
     if (seen.has(normal)) return `${path} is listed twice.`;
     seen.add(normal);
   }

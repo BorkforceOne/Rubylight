@@ -10,6 +10,7 @@
   import ClientAgent from '../components/devices/ClientAgent.svelte';
   import DeviceEditor from '../components/devices/DeviceEditor.svelte';
   import PairPanel from '../components/devices/PairPanel.svelte';
+  import { hasPairingAddress } from '../components/devices/pairLink';
   import UsbDevices from '../components/devices/UsbDevices.svelte';
   import { showUsb } from '../components/devices/usb';
   import { grantedLabels } from '../components/devices/device';
@@ -46,8 +47,8 @@
   async function allowPairing() {
     allowing = true;
     try {
-      // The panel's own Allow pairing: a code turned off in the settings file comes back with it.
-      await api.config.patch(session.metadata?.qr_pairing === false ? { enable_pairing: true, qr_pairing: true } : { enable_pairing: true });
+      const restoreQr = hasPairingAddress(session.metadata) && session.metadata?.qr_pairing === false;
+      await api.config.patch(restoreQr ? { enable_pairing: true, qr_pairing: true } : { enable_pairing: true });
       await refreshMetadata();
       await showPairing();
     } catch (error) {
@@ -60,7 +61,7 @@
   async function showPairing() {
     pairing = true;
     await tick();
-    const pin = session.metadata?.enable_pairing && session.metadata.qr_pairing === false;
+    const pin = !pairingOff && (!hasPairingAddress(session.metadata) || session.metadata?.qr_pairing === false);
     document.getElementById(pin ? 'pair-pin' : 'pair-qr')?.focus();
   }
 

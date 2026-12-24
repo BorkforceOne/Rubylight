@@ -133,32 +133,47 @@ fn the_stream_thread_skips_its_game_look_while_another_thread_holds_the_app() {
 fn a_program_another_program_started_is_checked_off_the_stream_thread() {
     use crate::state::test_support::Fixture;
     let f = Fixture::new();
-    let mut app = crate::process::RunningApp::with_environment(
-        &butterpollo_session::state::App::desktop(),
-        Default::default(),
-    )
-    .unwrap();
-    app.mark_launching();
-    *f.host.current_app.lock().unwrap() = Some(app);
-    // A "game" started after the launch by a program other than the
-    // desktop (this test), as a store client starts one.
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let program = format!(r"{root}\System32\PING.EXE");
-    /// Ends the stand-in game however the test ends.
-    struct Game(std::process::Child);
-    impl Drop for Game {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+    #[cfg(windows)]
+    let (app, program, _game, pid) = {
+        let mut app = crate::process::RunningApp::with_environment(
+            &butterpollo_session::state::App::desktop(),
+            Default::default(),
+        )
+        .unwrap();
+        app.mark_launching();
+        // A "game" started after the launch by a program other than the
+        // desktop (this test), as a store client starts one.
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let program = format!(r"{root}\System32\PING.EXE");
+        /// Ends the stand-in game however the test ends.
+        struct Game(std::process::Child);
+        impl Drop for Game {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
         }
-    }
-    let game = Game(
-        std::process::Command::new(&program)
-            .args(["-n", "30", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
+        let game = Game(
+            std::process::Command::new(&program)
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let pid = game.0.id();
+        (app, program, game, pid)
+    };
+    #[cfg(target_os = "linux")]
+    let (app, program, pid) = {
+        // Only a process in this job can count as a game from its window alone.
+        let mut game = butterpollo_session::state::App::desktop();
+        game.cmd = "exec sleep 30".into();
+        let app = crate::process::RunningApp::with_environment(&game, Default::default()).unwrap();
+        // exec preserves the child PID. The first /proc scan may race the shell's exec.
+        let pid = app.child.as_ref().unwrap().pid;
+        (app, String::from("sleep"), pid)
+    };
+    *f.host.current_app.lock().unwrap() = Some(app);
     let game_up = || {
         f.host
             .current_app
@@ -175,12 +190,7 @@ fn a_program_another_program_started_is_checked_off_the_stream_thread() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while game_up() != Some(true) {
         assert!(Instant::now() < deadline, "the check never found the game");
-        assert!(observe_foreground_game(
-            &f.host,
-            "client",
-            &program,
-            game.0.id()
-        ));
+        assert!(observe_foreground_game(&f.host, "client", &program, pid));
         thread::sleep(Duration::from_millis(5));
     }
 }

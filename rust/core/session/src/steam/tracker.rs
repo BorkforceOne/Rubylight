@@ -72,6 +72,70 @@ const STEAM_PROCESSES: &[&str] = &[
     "gameoverlayui.exe",
     "gameoverlayui64.exe",
 ];
+
+/// A persistent launcher or a browser opened by the game outlives that game.
+fn ignored(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    #[cfg(target_os = "linux")]
+    if matches!(
+        name.as_str(),
+        "steam"
+            | "steam.sh"
+            | "steamwebhelper"
+            | "steam-runtime-launcher-service"
+            | "steam-launch-wrapper"
+            | "pressure-vessel-wrap"
+            | "pressure-vessel-adverb"
+            | "pv-adverb"
+            | "srt-bwrap"
+            | "srt-logger"
+            | "bwrap"
+            | "flatpak"
+            | "xdg-dbus-proxy"
+            | "reaper"
+            | "fossilize_replay"
+            | "gameoverlayui"
+            | "heroic"
+            | "lutris"
+            | "lutris-wrapper"
+            | "bottles"
+            | "firefox"
+            | "firefox-bin"
+            | "firefox-esr"
+            | "chrome"
+            | "chromium"
+            | "brave"
+            | "msedge"
+            | "xdg-open"
+            | "gamescope"
+            | "gamescope-wl"
+            | "gamescopereaper"
+            | "xwayland"
+            | "wineserver"
+            | "wineboot.exe"
+            | "services.exe"
+            | "winedevice.exe"
+            | "plugplay.exe"
+            | "svchost.exe"
+            | "rpcss.exe"
+            | "explorer.exe"
+            | "conhost.exe"
+            | "start.exe"
+    ) {
+        return true;
+    }
+    STEAM_PROCESSES.contains(&name.as_str()) || NOT_THE_GAME.contains(&name.as_str())
+}
+/// Folders of a game with the installers Steam runs before the game's first start. Taken for the
+/// game, their end ended the stream before the game was there.
+const INSTALLERS: &[&str] = &[
+    "_commonredist",
+    "_redist",
+    "commonredist",
+    "redist",
+    "redistributables",
+    "redists",
+];
 impl Tracker {
     /// `before` is the process list taken just before the launch.
     pub fn new(before: &[Process], install_dir: &str, wait: std::time::Duration) -> Self {
@@ -96,16 +160,8 @@ impl Tracker {
     /// Does not set `seen` yet so a fast-exiting bootstrapper still gets the full discovery
     /// deadline before being treated as exited.
     pub fn seed(&mut self, pid: u32, started: u64, program: &str) {
-        let name = program
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(program)
-            .to_ascii_lowercase();
-        if pid == 0
-            || started == 0
-            || STEAM_PROCESSES.contains(&name.as_str())
-            || NOT_THE_GAME.contains(&name.as_str())
-        {
+        let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+        if pid == 0 || started == 0 || ignored(name) {
             return;
         }
         self.tracked.insert(pid, started);
@@ -119,12 +175,10 @@ impl Tracker {
                 if process.pid == 0 || process.started == 0 {
                     return false;
                 }
-                let name = process.name.to_ascii_lowercase();
                 self.tracked.get(&process.pid) != Some(&process.started)
                     && self.baseline.get(&process.pid) != Some(&process.started)
-                    && !STEAM_PROCESSES.contains(&name.as_str())
-                    && !NOT_THE_GAME.contains(&name.as_str())
                     && !self.checked.contains(&(process.pid, process.started))
+                    && !ignored(&process.name)
             })
             .map(|process| process.pid)
             .collect()
@@ -152,8 +206,7 @@ impl Tracker {
                 let key = (process.pid, process.started);
                 if self.tracked.contains_key(&process.pid)
                     || self.baseline.get(&process.pid) == Some(&process.started)
-                    || STEAM_PROCESSES.contains(&process.name.to_ascii_lowercase().as_str())
-                    || NOT_THE_GAME.contains(&process.name.to_ascii_lowercase().as_str())
+                    || ignored(&process.name)
                 {
                     continue;
                 }
@@ -165,9 +218,24 @@ impl Tracker {
                     self.checked.insert(key);
                     image(process.pid).is_some_and(|path| {
                         let path = normalized(&path);
+                        let separator = if self.install_dir.starts_with('/') {
+                            '/'
+                        } else {
+                            '\\'
+                        };
                         !self.install_dir.is_empty()
-                            && path.starts_with(&self.install_dir)
-                            && path[self.install_dir.len()..].starts_with('\\')
+                            && path
+                                .strip_prefix(&self.install_dir)
+                                .and_then(|tail| tail.strip_prefix(separator))
+                                .is_some_and(|tail| {
+                                    !tail.is_empty()
+                                        && !tail.split(separator).any(|folder| {
+                                            folder == ".."
+                                                || INSTALLERS
+                                                    .iter()
+                                                    .any(|skip| folder.eq_ignore_ascii_case(skip))
+                                        })
+                                })
                     })
                 };
                 if child || inside {
@@ -198,6 +266,12 @@ impl Tracker {
     }
 }
 fn normalized(path: &str) -> String {
+    // Two games can be installed in distinct Linux folders differing only in case.
+    // Keep Windows paths (including UNC) on their own case-insensitive rules.
+    #[cfg(target_os = "linux")]
+    if crate::network_path::posix_absolute(path) {
+        return path.trim_end_matches('/').to_owned();
+    }
     path.replace('/', "\\")
         .trim_end_matches('\\')
         .to_ascii_lowercase()

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { lower } from '../../lib/i18n';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -22,10 +23,12 @@
         spellcheck="false"
         bind:value={row.cmd}
       />
-      <label class="check">
-        <input type="checkbox" bind:checked={row.elevated} />
-        As administrator
-      </label>
+      {#if !linuxHost || row.elevated}
+        <label class="check">
+          <input type="checkbox" bind:checked={row.elevated} />
+          As administrator
+        </label>
+      {/if}
       <button
         type="button"
         class="remove"

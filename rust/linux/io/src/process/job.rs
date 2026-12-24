@@ -1,0 +1,296 @@
+//! Everything one command started, as Windows' job objects group it.
+use super::inspect::{creation_time, environment_of, pidfd, pids, signal, stat, wait_fd};
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs::File,
+    io::{Read, Seek, Write},
+    os::{
+        fd::OwnedFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
+    path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// The variable that marks the processes of a command where the host has no cgroup of its own.
+/// Its value names the host process and the command.
+pub(super) const MARKER: &str = "RUBYLIGHT_JOB";
+
+/// The host's own cgroup, when this user may make cgroups below it (a systemd unit with
+/// `Delegate=yes`).
+static DELEGATED: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let own = own.lines().find_map(|line| line.strip_prefix("0::"))?;
+    // Only in a unit made for this host: moving a game out of a terminal's or the login
+    // session's scope would take it from what systemd tracks there.
+    if !own.ends_with("/rubylight.service") {
+        return None;
+    }
+    let root = Path::new("/sys/fs/cgroup").join(own.trim_start_matches('/'));
+    // Permission to create a subgroup alone is insufficient to move a child into it.
+    File::options()
+        .write(true)
+        .open(root.join("cgroup.procs"))
+        .ok()?;
+    let probe = root.join(format!("rubylight-probe-{}", std::process::id()));
+    std::fs::create_dir(&probe).ok()?;
+    let _ = std::fs::remove_dir(&probe);
+    Some(root)
+});
+
+/// A read-only membership check for a particular launch. Holding one for a
+/// process lookup cannot keep the command, cgroup or compositor lease alive.
+#[derive(Clone)]
+pub struct Group {
+    pub(super) marker: String,
+    pub(super) leader: Option<(u32, Arc<OwnedFd>)>,
+    cgroup: Option<PathBuf>,
+    since: u64,
+}
+
+pub(super) struct Job {
+    pub group: Group,
+    /// Only a private compositor needs a cross-host lease and crash cleanup.
+    compositor: Option<File>,
+}
+
+impl Group {
+    /// The live processes of the command.
+    pub fn members(&self) -> Vec<u32> {
+        let mut found = Vec::new();
+        if let Some(cgroup) = &self.cgroup {
+            collect(cgroup, &mut found);
+        } else {
+            found = pids()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|pid| self.contains(*pid))
+                .collect();
+        }
+        found.retain(|pid| stat(*pid).is_some_and(|s| !matches!(s.state, 'Z' | 'X')));
+        found
+    }
+    /// The caller already has this login's process list. Where a user service has no
+    /// cgroup, only processes started since the launch can have inherited the marker.
+    pub fn members_in(&self, processes: &[butterpollo_session::steam::Process]) -> Vec<u32> {
+        if let Some(group) = &self.cgroup {
+            let mut ids = Vec::new();
+            collect(group, &mut ids);
+            return ids;
+        }
+        processes
+            .iter()
+            .filter(|p| p.started >= self.since && self.contains(p.pid))
+            .map(|p| p.pid)
+            .collect()
+    }
+
+    /// Verify membership *after* obtaining a pidfd. The process read during enumeration
+    /// may have exited and its numeric id may now name an unrelated program.
+    pub fn contains(&self, pid: u32) -> bool {
+        if let Some(cgroup) = &self.cgroup {
+            return std::fs::read_to_string(format!("/proc/{pid}/cgroup")).is_ok_and(|groups| {
+                groups
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("0::"))
+                    .any(|path| {
+                        Path::new("/sys/fs/cgroup")
+                            .join(path.trim_start_matches('/'))
+                            .starts_with(cgroup)
+                    })
+            });
+        }
+        // During exec /proc can briefly expose no environment. A launcher may also
+        // discard it entirely. The original pidfd still identifies that one process.
+        self.leader
+            .as_ref()
+            .is_some_and(|(id, fd)| *id == pid && super::inspect::alive(fd))
+            || environment_of(pid, MARKER).as_deref() == Some(&self.marker)
+    }
+}
+
+impl Job {
+    /// `grouped`: the command joins a cgroup of its own where the host can make one. One started
+    /// in a systemd scope is found by its marker instead.
+    pub fn new(grouped: bool) -> Self {
+        Self::create(grouped, "")
+    }
+
+    fn create(grouped: bool, prefix: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        static STARTED: LazyLock<u64> = LazyLock::new(|| creation_time(std::process::id()));
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let me = std::process::id();
+        let marker = format!("{prefix}{me}.{:x}.{id}", *STARTED);
+        let cgroup = DELEGATED.as_ref().filter(|_| grouped).and_then(|root| {
+            let path = root.join(format!("rubylight-app-{marker}"));
+            std::fs::create_dir(&path).ok()?;
+            Some(path)
+        });
+        Self {
+            group: Group {
+                marker,
+                leader: None,
+                cgroup,
+                // /proc rounds the process start down to a clock tick. Leave one second.
+                since: super::inspect::now().saturating_sub(10_000_000),
+            },
+            compositor: None,
+        }
+    }
+
+    /// A crashed host can leave Steam running in an unreachable private compositor.
+    /// Retire only that exact job on the next launch. Never stop a desktop client by name.
+    pub fn gamescope() -> Result<Self> {
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(crate::runtime_dir()?.join("gamescope-owner"))?;
+        let meta = file.metadata()?;
+        ensure!(
+            meta.is_file() && meta.nlink() == 1,
+            "Invalid gamescope lease"
+        );
+        file.try_lock()
+            .context("Another host owns the gamescope session")?;
+        let mut prior = String::new();
+        (&file).take(128).read_to_string(&mut prior)?;
+        if let Some((pid, started)) = owner(&prior) {
+            ensure!(
+                creation_time(pid) != started,
+                "Another host owns the gamescope session"
+            );
+            let cgroup = DELEGATED
+                .as_ref()
+                .map(|root| root.join(format!("rubylight-app-{prior}")))
+                .filter(|dir| dir.is_dir());
+            let old = Self {
+                group: Group {
+                    marker: prior,
+                    leader: None,
+                    cgroup,
+                    since: started,
+                },
+                compositor: None,
+            };
+            if old.signal(libc::SIGTERM) {
+                tracing::warn!("closing the private gamescope left by a previous host");
+            }
+            ensure!(
+                old.wait_empty(Duration::from_secs(5)),
+                "The previous gamescope session has not stopped"
+            );
+        }
+        let mut job = Self::create(true, "gamescope-");
+        file.rewind()?;
+        file.set_len(0)?;
+        file.write_all(job.group.marker.as_bytes())?;
+        job.compositor = Some(file);
+        Ok(job)
+    }
+    /// The file a child writes its own id to before it becomes the program.
+    pub fn procs_file(&mut self) -> Option<File> {
+        let group = self.group.cgroup.as_ref()?;
+        let file = File::options()
+            .write(true)
+            .open(group.join("cgroup.procs"))
+            .ok();
+        if file.is_none() {
+            // A restricted user service can still manage games by their marker.
+            let _ = std::fs::remove_dir(group);
+            self.group.cgroup = None;
+        }
+        file
+    }
+    pub fn members(&self) -> Vec<u32> {
+        self.group.members()
+    }
+    pub fn wait_empty(&self, timeout: Duration) -> bool {
+        let end = Instant::now() + timeout;
+        while let Some(pid) = self.members().into_iter().next() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            // A game saving on exit can take seconds. Wait for a member to leave before
+            // enumerating /proc again, including on hosts without delegated cgroups.
+            if let Ok(handle) = pidfd(pid)
+                && self.group.contains(pid)
+            {
+                if !wait_fd(&handle, left) {
+                    return false;
+                }
+            } else {
+                std::thread::sleep(left.min(Duration::from_millis(10)));
+            }
+        }
+        true
+    }
+    pub fn signal(&self, number: i32) -> bool {
+        let mut sent = false;
+        for pid in self.members() {
+            if let Ok(handle) = pidfd(pid)
+                && self.group.contains(pid)
+            {
+                sent |= signal(&handle, number).is_ok();
+            }
+        }
+        sent
+    }
+    /// End every process. One that starts another while this runs is caught on the next pass.
+    pub fn kill(&self) {
+        if let Some(cgroup) = &self.group.cgroup
+            && std::fs::write(cgroup.join("cgroup.kill"), "1").is_ok()
+        {
+            return;
+        }
+        for _ in 0..8 {
+            if !self.signal(libc::SIGKILL) {
+                return;
+            }
+        }
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(file) = &self.compositor {
+            let _ = file.set_len(0);
+        }
+        if let Some(cgroup) = &self.group.cgroup {
+            // Fails while programs left running are still in it; systemd removes it with the unit.
+            let _ = std::fs::remove_dir(cgroup);
+        }
+    }
+}
+
+/// Only an exact private scope created by this host format is eligible for recovery.
+fn owner(marker: &str) -> Option<(u32, u64)> {
+    let (host, rest) = marker.strip_prefix("gamescope-")?.split_once('.')?;
+    let (start, serial) = rest.split_once('.')?;
+    let (host, start, serial) = (
+        host.parse::<u32>().ok()?,
+        u64::from_str_radix(start, 16).ok()?,
+        serial.parse::<u64>().ok()?,
+    );
+    (host > 1 && start != 0 && marker == format!("gamescope-{host}.{start:x}.{serial}"))
+        .then_some((host, start))
+}
+
+fn collect(cgroup: &Path, found: &mut Vec<u32>) {
+    if let Ok(text) = std::fs::read_to_string(cgroup.join("cgroup.procs")) {
+        found.extend(text.lines().filter_map(|line| line.parse::<u32>().ok()));
+    }
+    for entry in std::fs::read_dir(cgroup).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            collect(&entry.path(), found);
+        }
+    }
+}

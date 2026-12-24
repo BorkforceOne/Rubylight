@@ -328,11 +328,21 @@ async fn connection(
                     );
                     let encryption_mode = crate::network::encryption_mode(&config, peer);
                     let input_capabilities = butterpollo_win_io::input::capabilities(&config);
+                    #[cfg(windows)]
                     if config.boolean("mouse", true)
                         && config.boolean("native_pen_touch", true)
                         && input_capabilities & 1 == 0
                     {
                         launch.warnings.set("input_touch_pen", "Touch and pen reach games as a mouse on this stream, because this Windows lacks the input they need. Update Windows, or turn off native pen and touch in Settings, Sound & controls on the PC.");
+                    }
+                    #[cfg(target_os = "linux")]
+                    if config.boolean("mouse", true)
+                        && ((config.boolean("native_pen_touch", true) && input_capabilities & 1 == 0)
+                            || (config.boolean("native_touchpad", true) && input_capabilities & 0x30 == 0))
+                    {
+                        launch.warnings.set("input_touch_pen", butterpollo_win_io::input::pointing_fallback());
+                    } else {
+                        launch.warnings.clear("input_touch_pen");
                     }
                     // Video encryption is offered unless turned off for this
                     // network, and audio and video are required where mandatory.

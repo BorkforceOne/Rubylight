@@ -208,6 +208,43 @@ impl RefusalReason {
     }
 
     /// What the console says about it, and a device whose game it kept closed.
+    #[cfg(target_os = "linux")]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::OwnerConsole | Self::OwnerSignIn => {
+                "Sign in to an unlocked graphical desktop on this PC and check Work again."
+            }
+            Self::OwnerControl => {
+                "Work could not start a private desktop. Check that Bubblewrap can create unprivileged user namespaces."
+            }
+            Self::OwnerIdentity | Self::OwnerRedirection | Self::OwnerSecurityKey => {
+                "Work could not verify the private desktop and its devices. End any previous Work session and check again."
+            }
+            Self::OwnerPlayback | Self::ChildAudio => {
+                "Work could not verify private playback. Check PipeWire and WirePlumber or turn off playback in Setup."
+            }
+            Self::OwnerMicrophone | Self::ChildMicrophone => {
+                "Work could not verify the private microphone. Check PipeWire and WirePlumber or turn off microphone forwarding in Setup."
+            }
+            Self::ClipboardHistory | Self::ClipboardRoaming | Self::ClipboardPrivacy => {
+                "Work could not verify the private clipboard. Check that Xvfb supports XFixes."
+            }
+            Self::ChildDesktop => {
+                "Work could not verify the private display. Check Xvfb, Openbox and the H.264 software encoder."
+            }
+            Self::WorkerCheck => {
+                "Work could not verify the private desktop. Check its programs, display and sound settings, then try again."
+            }
+            Self::Application => {
+                "Work can't open any approved application. Check the paths and permissions of the approved programs in Setup."
+            }
+            Self::Game => Game::Start.text(),
+            Self::PcController => Game::PcController.text(),
+            Self::Controllers => Game::Controllers.text(),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub const fn text(self) -> &'static str {
         match self {
             Self::OwnerConsole => {

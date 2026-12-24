@@ -370,7 +370,7 @@ fn virtual_display_active(
     }
     let background = butterpollo_session::background::enabled(config);
     if let Some(launch) = launch {
-        if launch.runs_apart() {
+        if launch.runs_apart() || crate::gamescope::held(launch) {
             return false;
         }
         let output_override = app

@@ -197,10 +197,7 @@ pub fn delta_grid(codec: u8, width: u32, height: u32) -> (u32, u32) {
     (width.div_ceil(block), height.div_ceil(block))
 }
 
-/// QP per importance step. AMF's ROI map moved block QP by about half a QP
-/// per step on the RX 7900 XT (docs/encoder-focus-design.md, section 2), so
-/// the same map weighs blocks alike on both encoders.
-pub const FOCUS_QP_PER_STEP: f64 = 0.5;
+pub use crate::encoder_focus::FOCUS_QP_PER_STEP;
 /// AV1's map is in q-index, about four steps per QP, as AMF's AV1 feedback.
 pub const FOCUS_Q_INDEX_SCALE: f64 = 4.0;
 
@@ -229,27 +226,20 @@ pub fn focus_deltas(
     }
     let (map_block, block) = (crate::encoder_focus::block(codec), delta_block(codec));
     let (wide, high) = delta_grid(codec, width, height);
-    let cell = |x: u32, y: u32| {
-        let column = (x * block / map_block).min(columns - 1);
-        let row = (y * block / map_block).min(rows - 1);
-        map[(row * columns + column) as usize].min(10)
-    };
+    let cells = (0..high).flat_map(|y| {
+        (0..wide).map(move |x| {
+            let column = (x * block / map_block).min(columns - 1);
+            let row = (y * block / map_block).min(rows - 1);
+            map[(row * columns + column) as usize]
+        })
+    });
+    let scale = if codec == 2 { FOCUS_Q_INDEX_SCALE } else { 1. };
     out.clear();
     out.reserve(wide as usize * high as usize);
-    let mut sum = 0u64;
-    for y in 0..high {
-        for x in 0..wide {
-            sum += u64::from(cell(x, y));
-        }
-    }
-    let mean = sum as f64 / f64::from((wide * high).max(1));
-    let scale = FOCUS_QP_PER_STEP * if codec == 2 { FOCUS_Q_INDEX_SCALE } else { 1. };
-    for y in 0..high {
-        for x in 0..wide {
-            let delta = ((mean - f64::from(cell(x, y))) * scale).round();
-            out.push(delta.clamp(-51., 51.) as i8);
-        }
-    }
+    out.extend(
+        crate::encoder_focus::qp_offsets(cells)
+            .map(|delta| (delta * scale).round().clamp(-51., 51.) as i8),
+    );
     Ok(())
 }
 

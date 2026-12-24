@@ -5,7 +5,11 @@
 
 use crate::state::Shared;
 use anyhow::{Result, bail};
-use butterpollo_session::usbip_doctor::{Diagnosis, RepairOutcome, diagnose};
+#[cfg(windows)]
+use butterpollo_session::usbip_doctor::diagnose;
+use butterpollo_session::usbip_doctor::{Diagnosis, RepairOutcome};
+#[cfg(target_os = "linux")]
+use butterpollo_win_io::usbip_doctor::diagnose;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -27,7 +31,7 @@ fn active_counts(h: &Shared) -> (usize, usize) {
     (streams, usb)
 }
 
-/// Inspect `usbip-win2` health and return a plain-language [`Diagnosis`].
+/// Inspect the USB/IP controller health and return a plain-language [`Diagnosis`].
 pub fn status(h: &Shared) -> Diagnosis {
     let enabled = h.config.read().unwrap().usb_forwarding();
     let (streams, usb) = active_counts(h);
@@ -37,6 +41,7 @@ pub fn status(h: &Shared) -> Diagnosis {
 
 /// As the host starts, before any stream: the installed service's host limits a driver Rubylight
 /// installed. The log says how that went and which devices the driver attaches by itself.
+#[cfg(windows)]
 pub fn check_driver(h: &Shared) {
     use butterpollo_win_io::usbip_doctor::{log_saved_devices, settle_access};
     settle_access(installed(h));

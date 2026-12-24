@@ -6,7 +6,7 @@
 </h1>
 <p align="center">
   <strong>Play your PC games on your TV, phone or handheld.</strong><br>
-  A free, open-source Windows app that streams your games to <a href="client/README.md">Nightjar</a>, Moonlight or a browser.<br>
+  A free, open-source host for Windows and <a href="docs/linux.md">Linux</a> that streams your games to <a href="client/README.md">Nightjar</a>, Moonlight or a browser.<br>
   <strong>Coming from Sunshine, Apollo or Vibepollo?</strong> <a href="docs/getting-started.md#coming-from-another-host">Your devices stay paired.</a>
 </p>
 <p align="center">
@@ -34,6 +34,8 @@
 - **Free, without an account.** Rubylight has no cloud service. [What it sends over the network](docs/privacy.md)
 
 ## Get started in three steps
+
+On Linux, follow the [Linux installation and first stream guide](docs/linux.md). The steps below cover Windows.
 
 1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service and the signed drivers for the virtual display and virtual controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
 2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and create your console account. Under **Devices**, select **Pair a device**. Scan the QR code with [Nightjar](client/README.md#download), or enter the 4-digit PIN another client shows.
@@ -206,7 +208,9 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-1. **Set it up once.** It needs the installed service and **Windows Pro, Education or Enterprise**. **Workstations** in the console leads you through and checks the PC before it accepts a connection.
+[Work on Linux](docs/linux.md#work) gives Nightjar an offline desktop with a separate clipboard and optional sound. Disconnect to keep apps running. Save files in the private desktop’s Documents folder to keep them after the session ends.
+
+1. **Set it up once.** On Windows it needs the installed service and **Windows Pro, Education or Enterprise**. **Workstations** in the console leads you through and checks the PC before it accepts a connection.
 2. **Decide per device.** Pairing a device for games gives it no access to Work. **Edit access** allows viewing, control, the terminal, the clipboard, shared folders or sound, one by one.
 3. **Connect from Nightjar or a browser.** Single app windows or the whole desktop. Apps keep running when you leave, and **Emergency disconnect** at the PC ends every session at once.
 
@@ -221,7 +225,7 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-The ordinary **Desktop** entry shares your current Windows session instead. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
+The ordinary **Desktop** entry shares your current session. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
 
 [Workstation Mode guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
 
@@ -290,9 +294,10 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 
 | | Requirement |
 | --- | --- |
-| **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
+| **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
+| **Linux** | [Build and run the Linux host](docs/linux.md) on a Wayland or X11 desktop with PipeWire. |
 | **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or modern WebRTC browser. |
 
@@ -379,13 +384,14 @@ Rubylight began as a fork of [Vibepollo](https://github.com/Nonary/Vibepollo) (w
 <details>
 <summary><strong>Upstream ports &amp; third-party credits</strong></summary>
 
-- The AMD encoder’s low-latency defaults, the statistical video FEC, and the encoder/FEC budget split draw on **qiin2333’s** and the contributors’ work in AlkaidLab’s Foundation Sunshine. The HDR10+ and HDR Vivid metadata writers, their GPU luminance statistics, and the HLG encoding curve are ported in part from **the Foundation Sunshine authors’** code (GPL-3.0), as are the BT.2446 Method B conversion of HDR desktops for SDR streams, AMD Direct Capture’s settings for capturing AMD Fluid Motion Frames, and per-app stream-menu commands and the settings backup and restore follow theirs. The per-app RTX HDR and RTX Video enhancement, and the HDR proxy RTX Video enhancement uses, follow their image enhancement design; the NVIDIA component and its adapter’s NGX set-up follow their native sideload components and TrueHDR adapter. Forcing NVIDIA’s Vertical sync on for virtual display streams follows theirs too.
+- The AMD encoder’s low-latency defaults, the statistical video FEC, and the encoder/FEC budget split draw on **qiin2333’s** and the contributors’ work in AlkaidLab’s Foundation Sunshine. The HDR10+ and HDR Vivid metadata writers, their GPU luminance statistics, and the HLG encoding curve are ported in part from **the Foundation Sunshine authors’** code (GPL-3.0), as are the shared BT.2446 Method B conversion for Windows and Linux HDR desktops streamed in SDR, AMD Direct Capture’s settings for capturing AMD Fluid Motion Frames, and per-app stream-menu commands and the settings backup and restore follow theirs. The per-app RTX HDR and RTX Video enhancement, and the HDR proxy RTX Video enhancement uses, follow their image enhancement design; the NVIDIA component and its adapter’s NGX set-up follow their native sideload components and TrueHDR adapter. Forcing NVIDIA’s Vertical sync on for virtual display streams follows theirs too.
 - NVENC variable bitrate, fixed split counts and the frame budget guard follow Foundation Sunshine. NVENC high refresh mode follows the automatic pass selection in **the Foundation Sunshine authors’** [frame budget code](https://github.com/AlkaidLab/foundation-sunshine/blob/9a4542b42084c325a37f0565f40cf4bdc80f88e0/src/nvenc/frame_budget.cpp) (GPL-3.0).
 - The NVIDIA encoder’s native YUV 4:4:4 input, its conversion layout, and capability check are ported from **LizardByte and the Sunshine contributors’** Sunshine (GPL-3.0), compared against Foundation Sunshine’s copy of the same path; the DSCP switch follows Sunshine’s.
 - KosmicKrisp, the driver bundled in optional Vulkan builds of Nightjar for macOS, is by **LunarG and the Mesa contributors** (MIT); the Vulkan loader and SPIRV-Tools are by **The Khronos Group** (Apache-2.0).
 - PyroWave and Granite are by **Themaister** (MIT); the PyroWave Moonlight protocol and clients are **joemossjr16’s** work.
 - Nightjar's software AV1 fallback uses [rav1d](https://github.com/memorysafety/rav1d) by **VideoLAN, the dav1d authors and Internet Security Research Group** (BSD 2-Clause), with a [portable CDEF edge fix](rust/THIRD_PARTY.md#nightjar-software-av1-decoder).
 - Composite DualSense haptics draw on **Nonary’s** Vibepollo protocol and its DualSense rumble-stop fix, **Chase Payne’s** libvirtualgamepad USB reports, and **HIDMaestro contributors’** composite descriptors.
+- The Linux host is built on **[Joar Fogler’s port](https://github.com/RamazanKara/Rubylight/pull/337)** and **[ouryuk’s Gamescope host](https://github.com/RamazanKara/Rubylight/pull/366)**. Thanks to **Enrico Bühler** ([Punktfunk](https://github.com/punktfunk/punktfunk)) and **Hans Gaiser** ([Moonshine](https://github.com/hgaiser/moonshine)) for publishing their Linux capture and networking designs.
 - The Xbox 360 pad that works without focus rests on what **HIDMaestro’s contributors** and **Enrico Bühler’s** Punktfunk documented about XInput’s device interface (both MIT).
 - PlayStation controller speakers for Nonary’s Moonlight and Nightjar’s speaker over Bluetooth follow **Nonary’s** speaker PCM format and **Chase Payne’s** Bluetooth audio reports in Nonary’s moonlight-qt, built on **mrFunkill’s** DualSense research.
 - The virtual Steam Controller is **jlobue10’s** profile in Nonary’s libvirtualgamepad, and the host maps clients onto it as **Nonary’s** Vibepollo does; Nightjar’s Steam Controller (2026) Bluetooth LE support follows **jlobue10’s** Moonlight Android and Qt drivers (GPL-3.0), Linux `hid-steam`, SDL’s Triton driver (zlib), and `SteamController-Android` (MIT).

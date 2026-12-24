@@ -1,7 +1,71 @@
 //! Virtual gamepad profile selection, USB/IP attachment, and fallback warnings for [`Gamepads`].
 
-use super::super::gamepad_thread::LOST_SPAN;
 use super::*;
+use butterpollo_session::gamepad_thread::LOST_SPAN;
+
+const USB_DRIVER: &str = if cfg!(windows) {
+    "usbip-win2"
+} else {
+    "Linux USB/IP"
+};
+const HID_HELP: &str = if cfg!(windows) {
+    "Run Rubylight setup again to update the gamepad driver, then reconnect."
+} else {
+    "Load uhid and check access to /dev/uhid, then reconnect."
+};
+const USB_MISSING: &str = if cfg!(windows) {
+    "usbip-win2 is not installed"
+} else {
+    "the host cannot access the vhci_hcd attach interface"
+};
+#[cfg(target_os = "linux")]
+const USB_HELP: &str = "Check that the vhci_hcd module is loaded and that Rubylight has access to its attach interface, then reconnect.";
+
+fn deck_issue(error: &anyhow::Error) -> String {
+    #[cfg(windows)]
+    let help = "Check that usbip-win2 is installed and working, then reconnect.";
+    #[cfg(target_os = "linux")]
+    let help = USB_HELP;
+    format!(
+        "Steam Deck controller unavailable ({error:#}); the Deck's controls arrive as a virtual pad. {help}"
+    )
+}
+
+fn switch_issue(error: &anyhow::Error, forced: bool) -> String {
+    #[cfg(windows)]
+    let help = "Install usbip-win2 on the host and check that it works, then reconnect.";
+    #[cfg(target_os = "linux")]
+    let help = USB_HELP;
+    let instead = if forced {
+        if cfg!(windows) {
+            "the controller does not work until it does"
+        } else {
+            "the selected controller needs USB/IP"
+        }
+    } else {
+        "the controller arrives as a Switch Pro controller instead"
+    };
+    format!("Switch 2 Pro Controller unavailable ({error:#}); {instead}. {help}")
+}
+
+#[cfg(windows)]
+fn dualsense_issue(error: &anyhow::Error, _forced: bool) -> String {
+    format!(
+        "DualSense waveform haptics unavailable ({error:#}). Install usbip-win2 on the host and reconnect. Automatic controller selection keeps ordinary rumble and adaptive triggers through the VHF driver."
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn dualsense_issue(error: &anyhow::Error, forced: bool) -> String {
+    let help = USB_HELP;
+    if forced {
+        format!("DualSense USB input and haptics are unavailable ({error:#}). {help}")
+    } else {
+        format!(
+            "DualSense waveform haptics unavailable ({error:#}). The virtual DualSense keeps rumble and adaptive triggers through UHID. {help}"
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::input) enum AttachKind {
@@ -12,9 +76,9 @@ pub(in crate::input) enum AttachKind {
 
 pub(super) enum AttachOutcome {
     SteamNotRunning,
-    Deck(Result<steam_deck_pad::DeckPad>),
-    Switch2(Result<switch2_pad::Switch2Pad>),
-    DualSense(Result<dualsense_pad::DualSensePad>),
+    Deck(Result<UsbDeck>),
+    Switch2(Result<UsbSwitch2>),
+    DualSense(Result<UsbDualSense>),
 }
 
 pub(in crate::input) struct CompletedAttach {
@@ -264,7 +328,7 @@ impl Gamepads {
                     tracing::info!(
                         controller = id,
                         port = deck.port(),
-                        "Steam Deck controller attached through usbip-win2"
+                        "Steam Deck controller attached through {USB_DRIVER}"
                     );
                     self.retire_vhf_for_usbip(id);
                     self.forget_steam_fallback(id);
@@ -277,7 +341,7 @@ impl Gamepads {
                     self.queue_motion_request(id);
                 }
                 AttachOutcome::Deck(Err(error)) => {
-                    self.warnings.set("input_steam_deck", format!("Steam Deck controller unavailable ({error:#}); the Deck's controls arrive as a virtual pad. Check that usbip-win2 is installed and working, then reconnect."));
+                    self.warnings.set("input_steam_deck", deck_issue(&error));
                     self.deck_failed.insert(id);
                 }
                 AttachOutcome::Switch2(Ok(pad)) => {
@@ -285,7 +349,7 @@ impl Gamepads {
                     tracing::info!(
                         controller = id,
                         port = pad.port(),
-                        "Switch 2 Pro Controller attached through usbip-win2"
+                        "Switch 2 Pro Controller attached through {USB_DRIVER}"
                     );
                     self.retire_vhf_for_usbip(id);
                     self.forget_steam_fallback(id);
@@ -301,17 +365,13 @@ impl Gamepads {
                 AttachOutcome::Switch2(Err(error)) => {
                     let forced = self.profile == USBIP_SWITCH2;
                     self.switch2_failed.insert(id);
-                    let instead = if forced {
-                        "the controller does not work until it does"
-                    } else {
-                        "the controller arrives as a Switch Pro controller instead"
-                    };
                     tracing::warn!(
                         controller = id,
                         error = format!("{error:#}"),
                         "Switch 2 Pro Controller attachment failed"
                     );
-                    self.warnings.set("input_switch2", format!("Switch 2 Pro Controller unavailable ({error:#}); {instead}. Install usbip-win2 on the host and check that it works, then reconnect."));
+                    self.warnings
+                        .set("input_switch2", switch_issue(&error, forced));
                     if forced {
                         self.states.remove(&id);
                         forced_error.get_or_insert(error);
@@ -337,13 +397,14 @@ impl Gamepads {
                     self.warnings.clear("input_dualsense");
                     tracing::info!(
                         controller = id,
-                        "Composite DualSense HID and audio attached through usbip-win2"
+                        "Composite DualSense HID and audio attached through {USB_DRIVER}"
                     );
                 }
                 AttachOutcome::DualSense(Err(error)) => {
                     let forced = self.profile == USBIP_DUALSENSE;
                     self.dualsense_failed.insert(id);
-                    self.warnings.set("input_dualsense", format!("DualSense waveform haptics unavailable ({error:#}). Install usbip-win2 on the host and reconnect. Automatic controller selection keeps ordinary rumble and adaptive triggers through the VHF driver."));
+                    self.warnings
+                        .set("input_dualsense", dualsense_issue(&error, forced));
                     if forced {
                         self.states.remove(&id);
                         forced_error.get_or_insert(error);
@@ -425,17 +486,18 @@ impl Gamepads {
             .usb_lost_at
             .insert(id, now)
             .is_none_or(|last| now.saturating_duration_since(last) >= LOST_SPAN);
+        let system = if cfg!(windows) { "Windows" } else { "Linux" };
         tracing::warn!(
             controller = id,
             ?kind,
             again,
-            "a controller attached through usbip-win2 lost its connection to Windows"
+            "a controller attached through {USB_DRIVER} lost its connection to {system}"
         );
         if !again {
             self.fail_attach(
                 kind,
                 id,
-                anyhow::anyhow!("it lost its connection to Windows twice within a minute"),
+                anyhow::anyhow!("it lost its connection to {system} twice within a minute"),
             )?;
         }
         if !self.ensure_switch2(id)? && !self.ensure_deck(id)? {
@@ -509,9 +571,15 @@ impl Gamepads {
             }
             return Ok(false);
         }
-        let Some(exe) = steam_deck_pad::usbip_exe() else {
+        let Some(driver) = UsbipDriver::find() else {
             if mode == DeckPad::SteamDeck {
+                #[cfg(windows)]
                 self.warnings.set("input_steam_deck", "Steam Deck controller unavailable: usbip-win2 is not installed, so the Deck's controls arrive as a virtual pad. Install usbip-win2 on the host to pass the Deck through as a Steam Deck, then reconnect.");
+                #[cfg(target_os = "linux")]
+                self.warnings.set(
+                    "input_steam_deck",
+                    deck_issue(&anyhow::anyhow!(USB_MISSING)),
+                );
             }
             self.deck_failed.insert(id);
             return Ok(false);
@@ -522,7 +590,7 @@ impl Gamepads {
                     "Steam Deck USB attachment cancelled"
                 )));
             }
-            if mode == DeckPad::Auto && !steam_deck_pad::steam_running() {
+            if mode == DeckPad::Auto && !crate::steam::is_running() {
                 return AttachOutcome::SteamNotRunning;
             }
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
@@ -530,11 +598,9 @@ impl Gamepads {
                     "Steam Deck USB attachment cancelled"
                 )));
             }
-            AttachOutcome::Deck(
-                Slot::reserve().and_then(|slot| steam_deck_pad::DeckPad::plug(&exe, slot)),
-            )
+            AttachOutcome::Deck(Slot::reserve().and_then(|slot| UsbDeck::plug(driver, slot)))
         }) {
-            self.warnings.set("input_steam_deck", format!("Steam Deck controller unavailable ({error:#}); the Deck's controls arrive as a virtual pad. Check that usbip-win2 is installed and working, then reconnect."));
+            self.warnings.set("input_steam_deck", deck_issue(&error));
             self.deck_failed.insert(id);
         }
         Ok(false)
@@ -554,7 +620,7 @@ impl Gamepads {
         if self.switch2_failed.contains(&id) {
             if forced {
                 bail!(
-                    "Switch 2 Pro Controller USB attachment failed; reconnect after checking usbip-win2"
+                    "Switch 2 Pro Controller USB attachment failed; reconnect after checking {USB_DRIVER}"
                 );
             }
             return Ok(false);
@@ -589,20 +655,16 @@ impl Gamepads {
             }
             return Ok(forced);
         }
-        let Some(exe) = steam_deck_pad::usbip_exe() else {
-            let error = anyhow::anyhow!("usbip-win2 is not installed");
+        let Some(driver) = UsbipDriver::find() else {
+            let error = anyhow::anyhow!(USB_MISSING);
             self.switch2_failed.insert(id);
-            let instead = if forced {
-                "the controller does not work until it does"
-            } else {
-                "the controller arrives as a Switch Pro controller instead"
-            };
             tracing::warn!(
                 controller = id,
                 error = format!("{error:#}"),
                 "Switch 2 Pro Controller attachment failed"
             );
-            self.warnings.set("input_switch2", format!("Switch 2 Pro Controller unavailable ({error:#}); {instead}. Install usbip-win2 on the host and check that it works, then reconnect."));
+            self.warnings
+                .set("input_switch2", switch_issue(&error, forced));
             if forced {
                 return Err(error);
             }
@@ -614,9 +676,7 @@ impl Gamepads {
                     "Switch 2 Pro Controller USB attachment cancelled"
                 )));
             }
-            AttachOutcome::Switch2(
-                Slot::reserve().and_then(|slot| switch2_pad::Switch2Pad::plug(&exe, slot)),
-            )
+            AttachOutcome::Switch2(Slot::reserve().and_then(|slot| UsbSwitch2::plug(driver, slot)))
         }) {
             self.switch2_failed.insert(id);
             if forced {
@@ -758,6 +818,7 @@ impl Gamepads {
     /// pad past Windows' four XInput players, unless its player or its game chose the type.
     /// The pad that works without focus is refused there: only XInput games see it, and it has
     /// no stand-in.
+    #[cfg(windows)]
     fn within_xinput(&mut self, id: u16, profile: u16) -> Result<u16> {
         let xbox = xinput_players::is_xbox(profile);
         let stand_in = xinput_players::stand_in(self.available)
@@ -809,6 +870,7 @@ impl Gamepads {
         // The sign-in screen's touch keyboard starts with the first controller. Once, not while
         // there is no pad in `active`: one attached over USB/IP never is, nor one that failed,
         // and every input comes through here.
+        #[cfg(windows)]
         if !std::mem::replace(&mut self.sign_in_asked, true) {
             let limit = crate::input::keyboard_scale::limit();
             crate::input::lock_curtain::raise_sign_in_before_plug();
@@ -846,6 +908,7 @@ impl Gamepads {
                 steam,
             )
             .ok_or_else(|| anyhow::anyhow!("gamepad driver has no supported controller profile"))?;
+        #[cfg(windows)]
         let profile = self.within_xinput(id, profile)?;
         let mut replaced = false;
         if let Some(global) = self.active.get(&id).copied() {
@@ -946,11 +1009,7 @@ impl Gamepads {
                 },
                 "virtual Steam Controller firmware attributes set"
             ),
-            Err(error)
-                if error
-                    .downcast_ref::<windows::core::Error>()
-                    .is_some_and(|error| error.code() == ERROR_INVALID_FUNCTION.to_hresult()) =>
-            {
+            Err(error) if gamepad_backend::answered(&error, DriverStatus::NotSupported) => {
                 if !std::mem::replace(&mut self.steam_attributes_unsupported, true) {
                     tracing::info!(
                         controller = id,
@@ -986,7 +1045,7 @@ impl Gamepads {
         let forced = self.profile == USBIP_DUALSENSE;
         if self.dualsense_failed.contains(&id) {
             if forced {
-                bail!("DualSense USB attachment failed; reconnect after checking usbip-win2");
+                bail!("DualSense USB attachment failed; reconnect after checking {USB_DRIVER}");
             }
             return Ok(false);
         }
@@ -1022,26 +1081,29 @@ impl Gamepads {
             }
             return Ok(forced);
         }
-        let Some(exe) = steam_deck_pad::usbip_exe() else {
-            let error = anyhow::anyhow!("usbip-win2 is not installed");
+        let Some(driver) = UsbipDriver::find() else {
+            let error = anyhow::anyhow!(USB_MISSING);
             self.dualsense_failed.insert(id);
-            self.warnings.set("input_dualsense", format!("DualSense waveform haptics unavailable ({error:#}). Install usbip-win2 on the host and reconnect. Automatic controller selection keeps ordinary rumble and adaptive triggers through the VHF driver."));
+            self.warnings
+                .set("input_dualsense", dualsense_issue(&error, forced));
             if forced {
                 return Err(error);
             }
             return Ok(false);
         };
         let audio_wake = self.wake.clone();
-        if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move |cancel| {
-            if cancel.load(std::sync::atomic::Ordering::Acquire) {
-                return AttachOutcome::DualSense(Err(anyhow::anyhow!(
-                    "DualSense USB attachment cancelled"
-                )));
-            }
-            AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
-                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, audio_wake, &cancel)
-            }))
-        }) {
+        if let Err(error) =
+            self.spawn_attach(AttachKind::DualSense, id, move |cancel| {
+                if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                    return AttachOutcome::DualSense(Err(anyhow::anyhow!(
+                        "DualSense USB attachment cancelled"
+                    )));
+                }
+                AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
+                    UsbDualSense::plug(driver, slot, id, caps, audio_wake, &cancel)
+                }))
+            })
+        {
             self.dualsense_failed.insert(id);
             if forced {
                 return Err(error);
@@ -1102,7 +1164,7 @@ pub(super) fn switch_fallback(
         ", without its gyro"
     };
     Some(format!(
-        "The gamepad driver has no Switch Pro profile, so the Nintendo controller plays as {pad}{gyro}. Run Rubylight setup again to update the gamepad driver, then reconnect."
+        "The gamepad driver has no Switch Pro profile, so the Nintendo controller plays as {pad}{gyro}. {HID_HELP}"
     ))
 }
 
@@ -1139,7 +1201,7 @@ pub(super) fn steam_controller_fallback(
     };
     Some(if available & (1 << (VHF_STEAM_CONTROLLER - 1)) == 0 {
         format!(
-            "Steam Controller unavailable: the gamepad driver has no Steam Controller profile, so {subject} plays as {pad}. Run Rubylight setup again to update the gamepad driver, then reconnect."
+            "Steam Controller unavailable: the gamepad driver has no Steam Controller profile, so {subject} plays as {pad}. {HID_HELP}"
         )
     } else {
         format!(

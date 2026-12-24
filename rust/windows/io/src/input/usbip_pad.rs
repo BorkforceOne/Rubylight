@@ -1,6 +1,6 @@
 //! Loopback USB/IP attachment shared by Steam Deck and DualSense.
 use anyhow::{Context, Result, bail};
-use butterpollo_input_policy::usbip::{BUS_ID, Device, Export};
+use butterpollo_input_policy::usbip::{BUS_ID, attached::AttachedPad};
 use std::{
     ffi::OsStr,
     io::Read,
@@ -128,93 +128,8 @@ fn run_output_within(command: &mut Command, label: &str, timeout: Duration) -> R
     Ok(out)
 }
 
-/// An attached device; dropping it stops and detaches its own port.
-pub(super) struct UsbPad<D: Device> {
-    pub(super) export: Option<Export<D>>,
-    exe: PathBuf,
-    /// The USB/IP server's TCP port.
-    tcp: String,
-    /// usbip-win2's hub port the controller is plugged into.
-    port: u32,
-    /// What a test pad does where a real one runs usbip.exe.
-    #[cfg(test)]
-    pub(super) on_detach: Option<Box<dyn FnOnce() + Send>>,
-}
-/// The gamepad thread's priority for a USB/IP server thread, for as long as
-/// it runs. These threads wait on I/O and condition variables, never spin.
-fn input_priority() -> Box<dyn std::any::Any> {
-    // Test servers must not boost their priority or register a Windows task.
-    #[cfg(not(test))]
-    let priority: Box<dyn std::any::Any> = Box::new(crate::os_helpers::InputPriority::enter());
-    #[cfg(test)]
-    let priority: Box<dyn std::any::Any> = Box::new(());
-    priority
-}
-/// Whether a connection to a pad's USB/IP server is the driver's ([`UsbipDriver::connected`]).
-fn from_driver(peer: std::net::SocketAddr, server: std::net::SocketAddr) -> bool {
-    UsbipDriver::connected(peer, server).unwrap_or_else(|error| {
-        tracing::warn!(
-            error = format!("{error:#}"),
-            "who connected to a virtual controller could not be read"
-        );
-        false
-    })
-}
-impl<D: Device> UsbPad<D> {
-    /// Serve a device on loopback and attach it with usbip-win2.
-    pub(super) fn plug(exe: &Path, device: D, period: Duration) -> Result<Self> {
-        // Its threads carry the pad's input and feedback: the input
-        // thread's priority, so a game's load does not delay them.
-        let export = Export::listen_started(device, period, input_priority, from_driver)
-            .context("starting the USB/IP server")?;
-        let tcp = export.port().to_string();
-        let port = match attach(exe, &tcp, BUS_ID) {
-            Ok(port) => port,
-            Err(error) => {
-                drop(export);
-                let _ = stop(exe, &tcp, BUS_ID);
-                return Err(error);
-            }
-        };
-        Ok(Self {
-            export: Some(export),
-            exe: exe.to_owned(),
-            tcp,
-            port,
-            #[cfg(test)]
-            on_detach: None,
-        })
-    }
-    pub(super) fn port(&self) -> u32 {
-        self.port
-    }
-    /// Whether usbip-win2 has the device. When the connection breaks, it frees the hub port at
-    /// once and tries to attach the device again about half a minute later.
-    pub(super) fn linked(&self) -> bool {
-        self.export.as_ref().is_none_or(|export| export.imported())
-    }
-}
-impl<D: Device> Drop for UsbPad<D> {
-    fn drop(&mut self) {
-        #[cfg(test)]
-        if self.exe.as_os_str().is_empty() {
-            if let Some(run) = self.on_detach.take() {
-                run();
-            }
-            drop(self.export.take());
-            return;
-        }
-        let linked = self.linked();
-        let export = self.export.take();
-        unplug(
-            self.port,
-            &self.tcp,
-            linked,
-            || drop(export),
-            |args| usbip(&self.exe, args),
-        );
-    }
-}
+pub(super) type UsbPad<D> = AttachedPad<D, UsbipDriver, (), ()>;
+
 /// Takes a pad off its hub port, `close`s its server and stops the driver attaching it again.
 /// Unless it is `linked`, the driver freed the port already and another device may be on it.
 fn unplug(
@@ -231,29 +146,6 @@ fn unplug(
     // Closing the server would otherwise leave the driver trying to
     // attach the controller again.
     let _ = run(&stop_args(tcp, BUS_ID));
-}
-
-#[cfg(test)]
-impl<D: Device> UsbPad<D> {
-    pub(super) fn stub() -> Self {
-        Self {
-            export: None,
-            exe: PathBuf::new(),
-            tcp: String::new(),
-            port: 0,
-            on_detach: None,
-        }
-    }
-    /// A pad whose driver never connected or went away.
-    pub(super) fn unlinked(device: D, period: Duration) -> Self {
-        Self {
-            export: Some(Export::listen(device, period).unwrap()),
-            exe: PathBuf::new(),
-            tcp: String::new(),
-            port: 0,
-            on_detach: None,
-        }
-    }
 }
 
 /// Attaches `busid` from the USB/IP server on loopback port `tcp`; returns the hub port.
@@ -320,9 +212,30 @@ pub struct UsbipDriver {
     exe: PathBuf,
 }
 impl UsbipDriver {
+    pub(super) fn at(exe: PathBuf) -> Self {
+        Self { exe }
+    }
+    pub(super) fn unplug_controller(
+        &self,
+        hub: Option<u32>,
+        tcp: u16,
+        linked: bool,
+        close: impl FnOnce(),
+    ) {
+        if let Some(port) = hub {
+            unplug(port, &tcp.to_string(), linked, close, |args| {
+                usbip(&self.exe, args)
+            });
+        } else {
+            // Even a failed attach can leave usbip-win2 trying to reconnect.
+            close();
+            let _ = self.stop(tcp, BUS_ID);
+        }
+    }
+
     /// None when usbip-win2 is not installed.
     pub fn find() -> Option<Self> {
-        usbip_exe().map(|exe| Self { exe })
+        usbip_exe().map(Self::at)
     }
     /// Attaches `busid`, served on 127.0.0.1:`tcp_port`; returns the hub port. Blocks until the
     /// driver imported the device or failed, at most 15 s.

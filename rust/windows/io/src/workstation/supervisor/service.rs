@@ -1,14 +1,21 @@
 //! Authenticated worker-only service and emergency pipes. No client can
 //! choose an OS handle, desktop, path, executable, or capture target.
 pub mod bulk;
-pub(super) mod media_wire;
 use super::*;
-use crate::audio_route::workstation::{FirstSound, Step};
+use crate::audio_route::workstation::Step;
 use anyhow::bail;
-use bulk::{Kind, Payload};
+use bulk::Payload;
+#[cfg(test)]
+use butterpollo_session::workstation::supervisor::rpc::authorization_limit;
+pub use butterpollo_session::workstation::supervisor::rpc::{
+    Answer, Envelope, HelperStep, LastWords, Operation, PlaybackPacket, Process, during, fenced,
+};
+use butterpollo_session::workstation::supervisor::rpc::{CallChannel, drive_call_exchange};
+pub(super) use butterpollo_session::workstation::supervisor::rpc::{
+    FenceScope, inventory_answer, media_wire,
+};
 use butterpollo_session::workstation::{
-    ClipboardBoundary, DeviceBoundary, InputBoundary, IsolationEvidence, MediaBoundary,
-    SessionEvidence, provider::ProviderSession,
+    IsolationEvidence, SessionEvidence, provider::ProviderSession,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -31,257 +38,9 @@ pub(super) struct Setup {
     #[serde(default)]
     pub game: Option<u32>,
 }
-#[derive(Serialize, Deserialize)]
-pub enum Operation {
-    Observe,
-    Inventory,
-    Resize {
-        previous: Vec<u8>,
-        desired: Vec<u8>,
-    },
-    First,
-    Desktop {
-        app: u64,
-        generation: u64,
-    },
-    Terminal {
-        app: u64,
-        generation: u64,
-    },
-    Restart {
-        generation: u64,
-    },
-    Clipboard,
-    ClearClipboard {
-        pending: Option<u32>,
-    },
-    Read(u32, Kind),
-    Write(u32, Payload),
-    Playback {
-        route: u64,
-        limit: u8,
-    },
-    StopPlayback(u64),
-    Close {
-        app: u64,
-        pid: u32,
-        created: u64,
-        wait: bool,
-    },
-    Browser {
-        visit: u64,
-        app: u64,
-        event: [u8; 16],
-        wheel: Option<(i16, bool)>,
-    },
-    ReleaseBrowser(u64),
-    Release {
-        input: bool,
-        media: bool,
-    },
-    /// Capture and encode a picture of the game worker's own test window.
-    GameProbe {
-        generation: u64,
-    },
-    /// What the running game's next stream is encoded as.
-    GameVideo {
-        app: u32,
-        video: Box<butterpollo_media_policy::workstation::app_video::AppVideo>,
-    },
-    /// What a program in this session reads from its only controller.
-    GamePad,
+pub(super) fn last_words(error: &anyhow::Error) -> LastWords {
+    LastWords::from_error(error, crate::workstation::refusal::status(error))
 }
-
-impl Operation {
-    /// For the log. What a request carries stays out of it.
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Observe => "observe",
-            Self::Inventory => "inventory",
-            Self::Resize { .. } => "resize",
-            Self::First => "first",
-            Self::Desktop { .. } => "desktop",
-            Self::Terminal { .. } => "terminal",
-            Self::Restart { .. } => "restart",
-            Self::Close { .. } => "close",
-            Self::Release { .. } => "release",
-            Self::GameProbe { .. } | Self::GameVideo { .. } | Self::GamePad => "game",
-            _ => "other",
-        }
-    }
-    /// A game's worker does nothing for Work, and the other way round. Both
-    /// only observe, list what runs, size their own display and let go.
-    pub(super) fn serves(&self, game: bool) -> bool {
-        match self {
-            Self::Observe | Self::Inventory | Self::Resize { .. } | Self::Release { .. } => true,
-            Self::GameProbe { .. } | Self::GameVideo { .. } | Self::GamePad => game,
-            _ => !game,
-        }
-    }
-
-    /// Whether the worker's own checks between two pictures are enough around this one. All
-    /// others get a full look at the session before and after.
-    pub(super) fn checks_as_a_picture(&self, game: bool) -> bool {
-        match self {
-            Self::Clipboard => true,
-            Self::Inventory => game,
-            _ => false,
-        }
-    }
-}
-#[derive(Serialize, Deserialize)]
-pub struct Process {
-    pub app: u64,
-    pub pid: u32,
-    pub created: u64,
-    pub size: Option<(u32, u32)>,
-    pub additional: Vec<u64>,
-}
-/// One 5 ms stereo block from a pinned child process mix. The age is
-/// measured relative to the start of the worker call, never a wall clock.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlaybackPacket {
-    pub age_us: u32,
-    pub samples: Vec<i16>,
-}
-impl Drop for PlaybackPacket {
-    fn drop(&mut self) {
-        zeroize::Zeroize::zeroize(&mut self.samples);
-    }
-}
-#[derive(Serialize, Deserialize)]
-pub enum Answer {
-    Sample {
-        leases: [u64; 5],
-        n: u64,
-        /// In one sample only.
-        first_sound: Option<FirstSound>,
-    },
-    Inventory {
-        displays: Vec<u8>,
-        processes: Vec<Process>,
-    },
-    Frame(u64),
-    Revision(u32, Option<Kind>),
-    Data(Payload),
-    Audio(Vec<PlaybackPacket>),
-    /// `None` unless the session has exactly one controller.
-    Pad(Option<butterpollo_session::workstation::game::pad::State>),
-    Done,
-    Denied,
-    /// The first program shows no picture, but the session goes on.
-    NoPicture(LastWords),
-    Authorize,
-}
-
-/// Where a helper's work failed. Only these names and a number reach the host's log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HelperStep {
-    /// Setup and requests on the control pipe.
-    Control,
-    /// The regular check of the programs that may be heard.
-    Sound,
-    /// A request, before or after what it asks for.
-    Request,
-    /// The worker's identity, sound output or clipboard.
-    Worker,
-    /// The session's display or controllers.
-    Routes,
-    FirstProgram,
-    FirstWindow,
-    FirstCapture,
-    FirstPicture,
-    FirstEncoder,
-}
-
-impl std::fmt::Display for HelperStep {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-/// Name the step of an error that has no name yet. The innermost one counts.
-pub fn during<T>(step: HelperStep, result: Result<T>) -> Result<T> {
-    result.map_err(|error| match error.downcast_ref::<HelperStep>() {
-        Some(_) => error,
-        None => error.context(step),
-    })
-}
-
-/// What a helper still says about an error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LastWords {
-    pub step: HelperStep,
-    /// See [`crate::workstation::refusal::status`].
-    pub status: Option<i32>,
-}
-
-impl LastWords {
-    pub(super) fn of(error: &anyhow::Error) -> Self {
-        Self {
-            step: error.downcast_ref().copied().unwrap_or(HelperStep::Control),
-            status: crate::workstation::refusal::status(error),
-        }
-    }
-}
-#[derive(Serialize, Deserialize)]
-pub(in crate::workstation) struct Envelope<T> {
-    pub generation: u64,
-    pub sequence: u64,
-    pub body: T,
-}
-
-type FenceCheck = Box<dyn Fn() -> bool>;
-
-thread_local! {
-    static ACTIVE_FENCE: std::cell::RefCell<Option<FenceCheck>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Scoped thread-local fence probe installed by the helper service loop while
-/// dispatching child commands so wait loops can detect worker cancellation
-/// without consuming IPC authorization exchanges.
-pub(super) struct FenceScope(Option<FenceCheck>);
-
-impl FenceScope {
-    pub(super) fn enter(check: impl Fn() -> bool + 'static) -> Self {
-        let prev = ACTIVE_FENCE.with(|slot| slot.borrow_mut().replace(Box::new(check)));
-        Self(prev)
-    }
-}
-
-impl Drop for FenceScope {
-    fn drop(&mut self) {
-        let prev = self.0.take();
-        ACTIVE_FENCE.with(|slot| *slot.borrow_mut() = prev);
-    }
-}
-
-/// Returns `true` if the active helper service dispatch has observed a worker
-/// fence/cancellation signal, without issuing an IPC authorization exchange.
-pub fn fenced() -> bool {
-    ACTIVE_FENCE.with(|slot| slot.borrow().as_ref().is_some_and(|check| check()))
-}
-
-fn authorization_limit(op: &Operation) -> usize {
-    match op {
-        Operation::Restart { .. } => 2 * MAX_APPLICATIONS,
-        // Initial and rebound browser input authorizes once before creating
-        // private input and a second time immediately before dispatching the event.
-        Operation::Browser { .. } => 2,
-        _ => 1,
-    }
-}
-
-trait CallChannel {
-    fn send_frame(&mut self, bytes: &[u8]) -> Result<()>;
-    fn recv_frame(&mut self) -> Result<Vec<u8>>;
-    fn send_payload(&mut self, data: &Payload) -> Result<()>;
-    fn recv_payload(&mut self, data: &mut Payload) -> Result<()>;
-}
-
 struct PipeCallChannel<'a> {
     pipe: &'a WorkstationMedia,
     until: Awake,
@@ -300,78 +59,11 @@ impl CallChannel for PipeCallChannel<'_> {
     }
 
     fn send_payload(&mut self, data: &Payload) -> Result<()> {
-        data.send(self.pipe, self.until)
+        bulk::send(data, self.pipe, self.until)
     }
 
     fn recv_payload(&mut self, data: &mut Payload) -> Result<()> {
-        data.receive(self.pipe, self.until)
-    }
-}
-
-fn drive_call_exchange(
-    channel: &mut impl CallChannel,
-    generation: u64,
-    seq: u64,
-    op: &Operation,
-    lost: &AtomicBool,
-    mut authorize: impl FnMut() -> Result<bool>,
-    mut recheck_pin: impl FnMut() -> Result<()>,
-) -> Result<Answer> {
-    let limit = authorization_limit(op);
-    let request = serde_json::to_vec(&Envelope {
-        generation,
-        sequence: seq,
-        body: op,
-    })?;
-    ensure!(request.len() <= 65536);
-    channel.send_frame(&request)?;
-    if let Operation::Write(_, data) = op {
-        channel.send_payload(data)?;
-    }
-    let mut asked = 0usize;
-    loop {
-        let raw = channel.recv_frame()?;
-        let mut r: Envelope<Answer> = serde_json::from_slice(&raw)?;
-        ensure!(r.sequence == seq && generation == r.generation);
-        if matches!(r.body, Answer::Authorize) {
-            ensure!(asked < limit);
-            asked += 1;
-            let authorized = !lost.load(Ordering::Acquire) && authorize()?;
-            let reply = serde_json::to_vec(&Envelope {
-                generation,
-                sequence: seq,
-                body: authorized,
-            })?;
-            ensure!(reply.len() <= 65536);
-            channel.send_frame(&reply)?;
-            continue;
-        }
-        if let Answer::Data(data) = &mut r.body {
-            channel.recv_payload(data)?;
-        }
-        recheck_pin()?;
-        ensure!(!lost.load(Ordering::Acquire));
-        return Ok(r.body);
-    }
-}
-
-/// The worker's answer to [`Operation::Inventory`].
-///
-/// A window that opens, closes or shows a message while the worker looks fails the whole list.
-/// That alone says nothing about the session. `prove` checks everything else again: if it still
-/// holds, only this request is refused and the next one looks again. If it doesn't, the worker
-/// ends, as after every other failed check.
-pub(super) fn inventory_answer(
-    displays: Vec<u8>,
-    listed: Result<Vec<Process>>,
-    prove: impl FnOnce() -> Result<()>,
-) -> Result<Answer> {
-    match listed {
-        Ok(processes) => Ok(Answer::Inventory {
-            displays,
-            processes,
-        }),
-        Err(_) => prove().map(|()| Answer::Denied),
+        bulk::receive(data, self.pipe, self.until)
     }
 }
 
@@ -387,7 +79,7 @@ pub(super) fn first_answer(
     prove()?;
     match shown {
         Ok(()) => frame().map(Answer::Frame),
-        Err(error) => Ok(Answer::NoPicture(LastWords::of(&error))),
+        Err(error) => Ok(Answer::NoPicture(last_words(&error))),
     }
 }
 
@@ -982,40 +674,17 @@ impl WorkerLink {
                     && entry.connection_status == crate::workstation::ConnectionStatus::Active
             })
         };
-        let proof = IsolationEvidence {
-            session: SessionEvidence {
+        butterpollo_session::workstation::supervisor::rpc::verified_sample(
+            SessionEvidence {
                 target: s.identity.clone(),
                 target_active: active(s.identity.session_id),
                 console_active: active(c.target.console.session),
                 console_session_id: c.target.console.session,
                 console_account: s.identity.account.clone(),
             },
-            sample: n,
-            media: MediaBoundary {
-                display_lease: display,
-                audio_lease: audio,
-                display_bound: display != 0,
-                audio_bound: audio != 0,
-            },
-            input: InputBoundary {
-                desktop_lease: desktop,
-                targets_worker: desktop != 0,
-                console_isolated: c.target.console.session != s.identity.session_id,
-                supported: desktop != 0,
-            },
-            clipboard: ClipboardBoundary {
-                clipboard_lease: clipboard,
-                isolated: clipboard != 0,
-            },
-            device: DeviceBoundary {
-                device_lease: device,
-                isolated: device != 0,
-            },
-        };
-        proof
-            .verify()
-            .map_err(|_| anyhow::anyhow!("unverified Work routes"))?;
-        Ok(proof)
+            [display, audio, desktop, clipboard, device],
+            n,
+        )
     }
 }
 impl Client {
@@ -1408,16 +1077,16 @@ mod tests {
         assert!(matches!(first(), Ok(Answer::Frame(2))));
         assert!(first().is_err());
         let ended = worker.join().unwrap().unwrap_err();
-        assert_eq!(LastWords::of(&ended).step, HelperStep::Worker);
+        assert_eq!(last_words(&ended).step, HelperStep::Worker);
     }
 
     #[test]
     fn last_words_name_the_innermost_step_and_nothing_private() {
         let error = Err::<(), _>(anyhow::anyhow!("C:\\private").context(Number(5)));
         let error = during(HelperStep::Request, during(HelperStep::Routes, error)).unwrap_err();
-        let said = serde_json::to_string(&LastWords::of(&error)).unwrap();
+        let said = serde_json::to_string(&last_words(&error)).unwrap();
         assert_eq!(said, r#"{"step":"routes","status":5}"#);
-        let unnamed = LastWords::of(&anyhow::anyhow!("no step"));
+        let unnamed = last_words(&anyhow::anyhow!("no step"));
         assert_eq!((unnamed.step, unnamed.status), (HelperStep::Control, None));
         // An answer that is still in the pipe is never taken for them.
         assert!(serde_json::from_str::<LastWords>(r#"{"step":"routes","body":1}"#).is_err());

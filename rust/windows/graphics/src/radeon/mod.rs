@@ -6,13 +6,19 @@
 //!
 //! `model` is the pure mapping layer (unit-tested on fakes), `adlx` the FFI that fills it.
 //! `cargo run --example radeon_probe` prints the result as JSON.
+#[cfg_attr(target_os = "linux", path = "unavailable/adlx.rs")]
 pub mod adlx;
 pub mod control;
+#[cfg(windows)]
 #[cfg(test)]
 mod hardware;
+#[cfg_attr(target_os = "linux", path = "unavailable/helper.rs")]
 pub mod helper;
 pub mod model;
+#[cfg(windows)]
 pub mod owner;
+#[cfg(target_os = "linux")]
+pub use rubylight_linux_graphics::radeon::owner;
 pub mod worker;
 
 pub use adlx::{AdlxBackend, AdlxInfo, DriverInfo, GpuReport, Probe, probe};
@@ -23,6 +29,15 @@ pub use control::{
 pub use model::{Kind, Setting, State, Writable};
 
 use serde::Serialize;
+
+/// Whose driver settings the panel controls, for the configured stream GPU.
+pub fn panel_driver(config: &butterpollo_config::config::Config) -> Driver {
+    use crate::capture::{gpus, stream_gpu_vendor};
+    let vendors: Vec<u32> = gpus()
+        .map(|gpus| gpus.iter().map(|gpu| gpu.vendor).collect())
+        .unwrap_or_default();
+    Driver::for_stream(stream_gpu_vendor(config), &vendors)
+}
 
 /// Whose driver settings the panel controls: the maker of the GPU the host streams from. The
 /// controller, journal and worker are the same for both; only the backend differs.
@@ -121,7 +136,7 @@ mod tests {
     }
 }
 
-/// The Windows release the probe ran on, from the registry.
+/// The Windows release the probe ran on, from the registry; on Linux the distribution and kernel.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct WindowsInfo {
     pub product: Option<String>,
@@ -146,6 +161,15 @@ pub fn report() -> anyhow::Result<Report> {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn windows_info() -> WindowsInfo {
+    WindowsInfo {
+        product: crate::host_diag::cached().os.clone(),
+        build: crate::host_diag::kernel(),
+        ..Default::default()
+    }
+}
+#[cfg(windows)]
 fn windows_info() -> WindowsInfo {
     use windows::{
         Win32::System::Registry::{

@@ -12,7 +12,7 @@ const CORNER: f32 = 18.;
 
 /// A premultiplied RGBA8 image, drawn back to front. Everything after the
 /// panel itself keeps the alpha and stays inside the rounded corners.
-pub(super) struct Canvas {
+pub struct Canvas {
     pub size: [i32; 2],
     pub rgba: Vec<u8>,
 }

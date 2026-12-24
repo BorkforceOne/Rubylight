@@ -94,6 +94,8 @@ enum EncoderChoice {
     Amf,
     Nvenc,
     Qsv,
+    #[cfg(target_os = "linux")]
+    Software,
 }
 
 impl EncoderChoice {
@@ -109,6 +111,8 @@ impl EncoderChoice {
             }
             "nvenc" | "nvenc_experimental" | "nvenc_legacy" => Ok(Self::Nvenc),
             "qsv" | "quicksync" => Ok(Self::Qsv),
+            #[cfg(target_os = "linux")]
+            "software" => Ok(Self::Software),
             _ => bail!("unsupported workstation video encoder"),
         }
     }
@@ -119,6 +123,8 @@ impl EncoderChoice {
             Self::Amf => Some("amf"),
             Self::Nvenc => Some("nvenc"),
             Self::Qsv => Some("qsv"),
+            #[cfg(target_os = "linux")]
+            Self::Software => Some("software"),
         }
     }
 }
@@ -524,6 +530,14 @@ impl AppVideo {
             !(self.hdr && self.codec == Codec::H264),
             "H.264 does not support HDR"
         );
+        #[cfg(target_os = "linux")]
+        if self.encoder == EncoderChoice::Software {
+            ensure!(!self.hdr, "the private X server supports SDR only");
+            ensure!(
+                self.adapter_name.is_none() && self.adapter_pnp_id.is_none(),
+                "a software worker cannot select a GPU"
+            );
+        }
         if self.hdr_format != 0 {
             ensure!(self.hdr, "hdr_format requires HDR");
             ensure!(
@@ -927,6 +941,19 @@ mod tests {
         assert!(native_n.yuv444 && native_n.sdr_10bit && !native_n.hdr);
         assert_eq!(native_c.get("encoder", "auto"), "nvenc");
 
+        #[cfg(target_os = "linux")]
+        {
+            let cpu = Config::parse("encoder = software").unwrap();
+            let video = AppVideo::project(&base_negotiated(), &cpu).unwrap();
+            let bytes = serde_json::to_vec(&video).unwrap();
+            let worker: AppVideo = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                worker.expand().unwrap().1.get("encoder", "auto"),
+                "software"
+            );
+            assert!(AppVideo::project(&packed, &cpu).is_err());
+        }
+
         // Worst-case valid payload stays well under 3000 bytes.
         let mut max_cfg = host_config;
         max_cfg
@@ -1293,6 +1320,7 @@ mod tests {
     fn rejects_malicious_tuning_control_characters_and_unknown_json_fields() {
         let base = base_negotiated();
         for (key, bad_value) in [
+            #[cfg(not(target_os = "linux"))]
             ("encoder", "software"),
             ("encoder", "pyrowave"),
             ("encoder", "mediafoundation"),
@@ -1354,7 +1382,10 @@ mod tests {
         for bad_json in [
             r#"{"codec":"h264","width":1920,"height":1080,"fps":60,"bitrate_kbps":20000,"extra":1}"#,
             r#"{"codec":"pyrowave","width":1920,"height":1080,"fps":60,"bitrate_kbps":20000}"#,
+            #[cfg(not(target_os = "linux"))]
             r#"{"codec":"h264","width":1920,"height":1080,"fps":60,"bitrate_kbps":20000,"encoder":"software"}"#,
+            #[cfg(target_os = "linux")]
+            r#"{"codec":"h264","width":1920,"height":1080,"fps":60,"bitrate_kbps":20000,"encoder":"unknown"}"#,
             r#"{"codec":"h264","width":1920,"height":1080,"fps":60,"bitrate_kbps":20000,"amd_quality":"ultra"}"#,
             r#"{"codec":"h264","width":1920,"height":1080,"fps":60,"bitrate_kbps":20000,"stream_preset":"fast"}"#,
         ] {

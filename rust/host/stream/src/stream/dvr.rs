@@ -405,7 +405,7 @@ pub(crate) fn tap_frame_owned(
     presentation: Option<Instant>,
 ) {
     if !s.dvr.is_armed() {
-        butterpollo_win_graphics::frame_pool::give(bytes);
+        butterpollo_media_policy::frame_pool::give(bytes);
         return;
     }
     tap_frame_owned_armed(s, bytes, unit, idr, presentation);
@@ -468,7 +468,7 @@ pub(crate) fn tap_streamed_pieces_or_recycle(
     let mut pieces = streamed.take_pieces();
     if !s.dvr.is_armed() {
         for buf in pieces.drain(..).chain(overflow.drain(..)) {
-            butterpollo_win_graphics::frame_pool::give(buf);
+            butterpollo_media_policy::frame_pool::give(buf);
         }
         return pieces;
     }
@@ -492,7 +492,7 @@ fn tap_frame_owned_armed(
         presentation.unwrap_or_else(Instant::now),
         hdr,
     ) {
-        butterpollo_win_graphics::frame_pool::give(unused);
+        butterpollo_media_policy::frame_pool::give(unused);
     }
 }
 

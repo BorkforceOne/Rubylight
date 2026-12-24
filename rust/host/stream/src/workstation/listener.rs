@@ -22,6 +22,7 @@ use butterpollo_session::workstation::{
     supervisor::{Application, SupervisedDesktop, VideoLauncher},
     transfer::service,
 };
+use butterpollo_win_io::os::io::AsRawSocket;
 use rubylight_wire::work_bind::{self, transport::ServerTransport};
 use rubylight_wire::work_webauthn::CancelReason;
 use rustls::{ServerConnection, StreamOwned};
@@ -29,7 +30,6 @@ use std::{
     cell::Cell,
     collections::VecDeque,
     net::{TcpListener, TcpStream},
-    os::windows::io::AsRawSocket,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -1258,7 +1258,7 @@ fn serve<
         if Instant::now() >= until
             || h.stop.load(Ordering::Acquire)
             || h.restart.load(Ordering::Acquire)
-            || h.work_access.disconnect_pending()
+            || h.work_interrupted()
         {
             return Err(Error::Conflict);
         }
@@ -1312,9 +1312,8 @@ fn serve<
         &mut browser_member,
     );
     drop(joins);
-    let stopping = h.stop.load(Ordering::Acquire)
-        || h.restart.load(Ordering::Acquire)
-        || h.work_access.disconnect_pending();
+    let stopping =
+        h.stop.load(Ordering::Acquire) || h.restart.load(Ordering::Acquire) || h.work_interrupted();
     // Discharge the exact controller pin before moving its sources.
     // Otherwise the first viewer poll would reap the dead connection
     // during feed revalidation and retire a still-shared surface.
@@ -1420,7 +1419,26 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
     fn start_advance<D: ChildDesktop + Send + 'static>(
         &mut self,
         live: &Arc<Mutex<Live<D>>>,
+        mic: bool,
     ) -> Result<(), Error> {
+        // Leave the feed available for input between picture deadlines. A Linux
+        // microphone delivery can hold the coordinator for one 5 ms audio block.
+        // Hand off ahead of that block. The feed still enforces the capture rate.
+        if cfg!(target_os = "linux")
+            && let Some(feed) = &mut self.feed
+        {
+            let lead = if mic {
+                Duration::from_millis(5)
+            } else {
+                Duration::ZERO
+            };
+            if feed
+                .next_tick_or_news()
+                .is_ok_and(|at| at > Instant::now() + lead)
+            {
+                return Ok(());
+            }
+        }
         let Some(feed) = self.feed.take() else {
             return Ok(());
         };
@@ -1433,6 +1451,16 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
                 .spawn(move || {
                     while let Ok(mut feed) = req_rx.recv() {
                         let result = feed.advance_unlocked(&*live, u32::MAX);
+                        // If a PipeWire cycle outlasted the encoder retry
+                        // interval, collect once now. A slower encoder yields
+                        // to input again without holding the coordinator.
+                        #[cfg(target_os = "linux")]
+                        let result = if matches!(result, Ok(false)) && feed.poll_due(Instant::now())
+                        {
+                            feed.advance_unlocked(&*live, u32::MAX)
+                        } else {
+                            result
+                        };
                         if done_tx.send((feed, result)).is_err() {
                             break;
                         }
@@ -1477,15 +1505,29 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
         outcome.1.map(|ready| (ready, elapsed))
     }
 
-    fn poll_advance(&mut self) -> Option<Result<(bool, Duration), CoordinatorError>> {
+    fn poll_advance(
+        &mut self,
+        until: Option<Instant>,
+    ) -> Option<Result<(bool, Duration), CoordinatorError>> {
         if self.feed.is_some() {
             return None;
         }
         let rx = self.done_rx.as_ref()?;
-        match rx.try_recv() {
-            Ok(outcome) => Some(self.finish_with(outcome)),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(mpsc::TryRecvError::Empty) => {
+                let left = until?.checked_duration_since(Instant::now())?;
+                match rx.recv_timeout(left) {
+                    Ok(outcome) => Some(outcome),
+                    Err(mpsc::RecvTimeoutError::Timeout) => return None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        match outcome {
+            Some(outcome) => Some(self.finish_with(outcome)),
+            None => {
                 self.started = None;
                 Some(Err(CoordinatorError::Provider(ProviderError::Unavailable)))
             }
@@ -1836,7 +1878,7 @@ fn serve_loop_inner<
     let mut next_feed = 0usize;
     while !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
-        && !h.work_access.disconnect_pending()
+        && !h.work_interrupted()
     {
         if first && start.elapsed() > FIRST_MESSAGE_TIMEOUT {
             return Err(Error::Stale);
@@ -1846,11 +1888,12 @@ fn serve_loop_inner<
         // Acquire engine.live once and reuse the guard for send_playback and
         // clipboard checks when the control poll returns None.
         let mut drained = false;
+        let mut mic = false;
         let mut live = Some(engine.live.lock().map_err(|_| Error::Unavailable)?);
         for burst_idx in 0..MAX_CONTROL_BURST {
             if h.stop.load(Ordering::Acquire)
                 || h.restart.load(Ordering::Acquire)
-                || h.work_access.disconnect_pending()
+                || h.work_interrupted()
             {
                 break;
             }
@@ -2037,7 +2080,11 @@ fn serve_loop_inner<
             drained = true;
             first = false;
             engine.activity(&m);
-            let mut stop_burst = false;
+            // The private PipeWire mic can wait a full graph cycle per block.
+            // Drain playback before the next block can fill its short queue.
+            mic |= cfg!(target_os = "linux")
+                && matches!(&event, Event::Received(route) if route.service() == Service::Microphone);
+            let mut stop_burst = mic;
             if let Event::Other(bytes) = event {
                 match (bytes.get(..4), bytes.get(5)) {
                     (Some(b"RWBN"), Some(10)) if m.role == Role::Control => {
@@ -2226,7 +2273,7 @@ fn serve_loop_inner<
         }
         if h.stop.load(Ordering::Acquire)
             || h.restart.load(Ordering::Acquire)
-            || h.work_access.disconnect_pending()
+            || h.work_interrupted()
         {
             break;
         }
@@ -2420,16 +2467,18 @@ fn serve_loop_inner<
             }
         }
         audience.extend(incoming.try_iter().map(|viewer| (viewer, Vec::new())));
-        // Never wait for a worker here: one that sets up an encoder takes seconds, and
-        // sound, clipboard and a local stop have to go on.
         let collect_all = input_waits(pending_input_bind, &deferred_input);
         let mut video_work = false;
         let len = workers.len().min(senders.len());
+        // Only between synchronous Linux microphone blocks, give the video
+        // worker a turn with the coordinator free. All feeds share one budget,
+        // even during slow encoder setup. Input and sound must keep moving.
+        let until = mic.then(|| Instant::now() + Duration::from_micros(250));
         let mut tick = WorkerTickBatch::collect(
             len,
             next_feed,
             collect_all,
-            |i| workers[i].poll_advance(),
+            |i| workers[i].poll_advance(until),
             |i, elapsed| {
                 if tracing::enabled!(tracing::Level::DEBUG) && elapsed >= Duration::from_millis(100)
                 {
@@ -2454,7 +2503,7 @@ fn serve_loop_inner<
         for i in tick.completed {
             if h.stop.load(Ordering::Acquire)
                 || h.restart.load(Ordering::Acquire)
-                || h.work_access.disconnect_pending()
+                || h.work_interrupted()
             {
                 break;
             }
@@ -2541,7 +2590,7 @@ fn serve_loop_inner<
                     let still_authorized = || {
                         if h.stop.load(Ordering::Acquire)
                             || h.restart.load(Ordering::Acquire)
-                            || h.work_access.disconnect_pending()
+                            || h.work_interrupted()
                         {
                             return false;
                         }
@@ -2699,7 +2748,7 @@ fn serve_loop_inner<
             && !workers.iter().any(FeedWorker::is_advancing)
             && !h.stop.load(Ordering::Acquire)
             && !h.restart.load(Ordering::Acquire)
-            && !h.work_access.disconnect_pending()
+            && !h.work_interrupted()
         {
             if let Some(member) = member.as_mut() {
                 let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
@@ -2755,7 +2804,7 @@ fn serve_loop_inner<
             for offset in 0..len {
                 if h.stop.load(Ordering::Acquire)
                     || h.restart.load(Ordering::Acquire)
-                    || h.work_access.disconnect_pending()
+                    || h.work_interrupted()
                 {
                     break;
                 }
@@ -2800,7 +2849,7 @@ fn serve_loop_inner<
                         }
                     }
                 }
-                if workers[i].start_advance(&engine.live).is_err() {
+                if workers[i].start_advance(&engine.live, mic).is_err() {
                     if let Some(member) = member.as_mut() {
                         let _ = keys.stop(member.transport(), CancelReason::Disconnected);
                     }

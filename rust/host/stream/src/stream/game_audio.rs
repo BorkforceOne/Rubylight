@@ -1,31 +1,59 @@
 //! Process discovery never runs on the packet sender: enumerating processes
 //! once a second must not introduce a once-a-second audio dropout.
-use super::instance_audio::{self, Waiting};
+#[cfg(any(test, windows))]
+mod windows;
 use crate::state::{Session, Shared};
 use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_session::audio_scope::{Identity, tree};
-use butterpollo_win_io::{
-    audio::{Loopback, ProcessActivation},
-    audio_app_route::{AppRoute, OnThePc, no_sound_yet},
-    process::AudioProcess,
-};
-use std::collections::BTreeMap;
+#[cfg(windows)]
+use butterpollo_win_io::audio::ProcessActivation;
+use butterpollo_win_io::{audio::Loopback, process::AudioProcess};
+#[cfg(any(windows, test))]
+use std::time::Instant;
 use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+/// The same verified process snapshot feeds capture and per-application routing.
+struct Game {
+    root: AudioProcess,
+    family: Vec<Identity>,
+}
+impl Game {
+    fn new(root: AudioProcess, processes: &[butterpollo_session::steam::Process]) -> Self {
+        Self {
+            family: tree(root.identity, processes),
+            root,
+        }
+    }
+}
+
+#[cfg(windows)]
+type Target = Result<AudioProcess, String>;
+#[cfg(target_os = "linux")]
+type Target = Result<Option<Loopback>, String>;
+
+const GAME_CHANGED: &str = "this stream has no matching launched game";
+
 pub(super) struct GameAudio {
-    display: bool,
-    target: Arc<Mutex<std::result::Result<AudioProcess, String>>>,
+    target: Arc<Mutex<Target>>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    revision: Option<u64>,
+    #[cfg(target_os = "linux")]
+    launched: Option<(Shared, String)>,
+    #[cfg(windows)]
+    display: bool,
+    #[cfg(windows)]
     pending: Option<ProcessActivation>,
+    #[cfg(windows)]
     check: Instant,
 }
 impl GameAudio {
@@ -40,9 +68,18 @@ impl GameAudio {
             .as_ref()
             .filter(|app| app.id == s.launch.app_id)
             .map(|app| app.generation.clone());
-        let target = Arc::new(Mutex::new(Err(
-            "waiting for the launched game process".to_owned()
-        )));
+        #[cfg(windows)]
+        let initial = Err("waiting for the launched game process".to_owned());
+        #[cfg(target_os = "linux")]
+        let initial = Ok(None);
+        #[cfg(target_os = "linux")]
+        let revision = (display && s.launch.nucleus.is_none()).then(|| s.output.revision());
+        #[cfg(target_os = "linux")]
+        let launched = generation
+            .as_ref()
+            .filter(|_| !display && s.launch.nucleus.is_none())
+            .map(|generation| (h.clone(), generation.clone()));
+        let target = Arc::new(Mutex::new(initial));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = thread::Builder::new()
             .name("game audio target".into())
@@ -51,14 +88,23 @@ impl GameAudio {
                 move || {
                     // The game's process plays on a virtual sink while it is
                     // captured, unless the stream also plays on the PC.
-                    let mut routes = Routes::default();
-                    while !stop.load(Ordering::Acquire)
-                        && !s.stopping()
-                        && !h.stop.load(Ordering::Acquire)
-                    {
+                    #[cfg(windows)]
+                    let mut routes = windows::Routes::default();
+                    #[cfg(target_os = "linux")]
+                    let mut route = None;
+                    #[cfg(target_os = "linux")]
+                    let mut playback = butterpollo_win_io::audio::ProcessFollower::new();
+                    let stopping = || {
+                        stop.load(Ordering::Acquire) || s.stopping() || h.stop.load(Ordering::Acquire)
+                    };
+                    while !stopping() {
+                        #[cfg(target_os = "linux")]
+                        let at = revision.map(|_| s.output.revision());
                         // A co-op player hears its own slot's game instance.
                         let selected = match s.launch.nucleus {
-                            Some(seat) => crate::nucleus::audio(&h, seat),
+                            Some(seat) => crate::nucleus::audio(&h, seat).and_then(|root| {
+                                Ok(Game::new(root, &crate::process::session_processes()?))
+                            }),
                             None if display && restricted => Err(anyhow::anyhow!(
                                 "Display app requires a whole display stream"
                             )),
@@ -71,29 +117,101 @@ impl GameAudio {
                             ),
                         }
                         .map_err(|error| format!("{error:#}"));
+                        if stopping() {
+                            break;
+                        }
                         // Display app never reroutes arbitrary foreground programs or
                         // changes another stream's playback device.
                         if !display && !super::plays_host_audio(&config, &s.launch) {
-                            routes.update(&h, &s, &config, selected.as_ref().ok());
+                            #[cfg(windows)]
+                            routes.update(&h, &s, &config, selected.as_ref().map_or(&[], |game| &game.family));
+                            #[cfg(target_os = "linux")]
+                            match butterpollo_win_io::audio_app_route::AppRoute::follow(
+                                &mut route,
+                                &config,
+                                &h.directory,
+                                selected.as_ref().ok().map(|game| &game.root),
+                            ) {
+                                Ok(()) => s.launch.warnings.clear("audio_game_host"),
+                                Err(error) => s.launch.warnings.set("audio_game_host",
+                                    format!("Game sound may also play on the PC. PipeWire could not redirect it ({error:#}).")),
+                            }
                         }
-                        *target.lock().unwrap() = selected;
-                        thread::park_timeout(if display {
-                            Duration::from_millis(250)
-                        } else {
-                            Duration::from_secs(1)
-                        });
+                        #[cfg(windows)]
+                        {
+                            *target.lock().unwrap() = selected.map(|game| game.root);
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            // PipeWire discovery and linking can block. Hand the sender only a
+                            // finished capture or a request for silence, never work to poll.
+                            let mut next = selected.and_then(|game| {
+                                let (session, host, stop) = (s.clone(), h.clone(), stop.clone());
+                                playback.follow(
+                                    game.root,
+                                    &game.family,
+                                    s.config.audio_channels as usize,
+                                    output_rate(&s),
+                                    move || stop.load(Ordering::Acquire)
+                                        || session.stopping()
+                                        || host.stop.load(Ordering::Acquire)
+                                        || at.is_some_and(|v| session.output.revision() != v),
+                                ).map_err(|error| format!("{error:#}"))
+                            });
+                            if stopping() {
+                                break;
+                            }
+                            if next.is_ok() && !display && s.launch.nucleus.is_none()
+                                && !h.current_app.lock().unwrap().as_ref().is_some_and(|app| {
+                                    same_launch(app, s.launch.app_id, generation.as_ref())
+                                })
+                            {
+                                route = None;
+                                next = Err(GAME_CHANGED.into());
+                            }
+                            if next.is_err() {
+                                playback.clear();
+                            }
+                            if !matches!(next, Ok(None)) {
+                                let mut pending = target.lock().unwrap();
+                                if stopping() {
+                                    break;
+                                }
+                                if at.is_some_and(|v| s.output.revision() != v) {
+                                    drop(pending);
+                                    playback.clear();
+                                    continue;
+                                }
+                                let stale = std::mem::replace(&mut *pending, next);
+                                drop(pending);
+                                drop(stale);
+                            }
+                        }
+                        let interval = if display { Duration::from_millis(250) } else { Duration::from_secs(1) };
+                        #[cfg(windows)]
+                        thread::park_timeout(interval);
+                        #[cfg(target_os = "linux")]
+                        playback.wait(interval);
                     }
                 }
             })?;
         Ok(Self {
-            display,
             target,
             stop,
             worker: Some(worker),
+            #[cfg(target_os = "linux")]
+            revision,
+            #[cfg(target_os = "linux")]
+            launched,
+            #[cfg(windows)]
+            display,
+            #[cfg(windows)]
             pending: None,
+            #[cfg(windows)]
             check: Instant::now(),
         })
     }
+    #[cfg(windows)]
     fn failed(&mut self, s: &Session, message: &str) {
         if self.display {
             s.launch.warnings.set("audio_game_only", format!("Display app is sending silence ({message}). Use a separate app on each display. Process capture requires Windows build 20348 or newer."));
@@ -103,7 +221,76 @@ impl GameAudio {
         self.pending = None;
         self.check = Instant::now() + Duration::from_secs(5);
     }
+    #[cfg(target_os = "linux")]
+    pub fn update(
+        &mut self,
+        s: &Session,
+        capture: &mut Option<Loopback>,
+        retire: &mut dyn FnMut(Loopback),
+    ) {
+        // Do this even if discovery is blocked in PipeWire or publishing a handoff.
+        // The same display name after a round trip still has a new revision.
+        if let Some(revision) = &mut self.revision {
+            let now = s.output.revision();
+            if now != *revision {
+                *revision = now;
+                if let Some(old) = capture.take() {
+                    retire(old);
+                }
+                if let Some(worker) = &self.worker {
+                    worker.thread().unpark();
+                }
+            }
+        }
+        let next = {
+            let Ok(mut slot) = self.target.try_lock() else {
+                return;
+            };
+            if matches!(*slot, Ok(None)) {
+                return;
+            }
+            // Only a new handoff needs to check the app lock. Never wait for a launch.
+            if matches!(*slot, Ok(Some(_)))
+                && let Some((host, generation)) = &self.launched
+            {
+                let Some(app) = host.try_current_app() else {
+                    return;
+                };
+                if !app
+                    .as_ref()
+                    .is_some_and(|app| same_launch(app, s.launch.app_id, Some(generation)))
+                {
+                    *slot = Err(GAME_CHANGED.into());
+                }
+            }
+            std::mem::replace(&mut *slot, Ok(None))
+        };
+        match next {
+            Ok(Some(mut ready)) if ready.current() => {
+                if let Some(mut old) = capture.take()
+                    && !ready.continue_from(&mut old)
+                {
+                    retire(old);
+                }
+                *capture = Some(ready);
+                s.launch.warnings.clear("audio_game_only");
+                s.launch.warnings.clear("audio_capture");
+            }
+            unavailable => {
+                if let Some(old) = capture.take() {
+                    retire(old);
+                }
+                if let Err(error) = unavailable {
+                    s.launch.warnings.set("audio_game_only", format!(
+                        "Waiting for application audio ({error}). Other programs stay out of the stream."
+                    ));
+                }
+            }
+        }
+    }
+
     /// `retire` takes a capture this drops, to count what it lost.
+    #[cfg(windows)]
     pub fn update(
         &mut self,
         s: &Session,
@@ -146,14 +333,7 @@ impl GameAudio {
             }
         }
         if let Some(pending) = &self.pending {
-            let output_rate = if s.config.audio_codec == rubylight_protocol::audio_ext::CODEC_PCM {
-                s.config
-                    .audio_pcm_format()
-                    .map_or(48_000, |fmt| fmt.rate_hz)
-            } else {
-                48_000
-            };
-            match pending.poll_rate(s.config.audio_channels as usize, output_rate) {
+            match pending.poll_rate(s.config.audio_channels as usize, output_rate(s)) {
                 Ok(Some(value)) => {
                     *capture = Some(value);
                     self.pending = None;
@@ -169,24 +349,39 @@ impl GameAudio {
         }
     }
 }
+fn output_rate(s: &Session) -> u32 {
+    if s.config.audio_codec == rubylight_protocol::audio_ext::CODEC_PCM {
+        s.config
+            .audio_pcm_format()
+            .map_or(48_000, |fmt| fmt.rate_hz)
+    } else {
+        48_000
+    }
+}
+
 /// Enumerate processes first so a window whose PID has just been reused
 /// cannot select the new process. AudioProcess::open checks creation time
 /// and session again, then keeps a handle until capture ends.
-fn display_process(s: &Session) -> Result<AudioProcess> {
+fn display_process(s: &Session) -> Result<Game> {
+    let revision = s.output.revision();
     let output = s.output.read().unwrap().clone();
     let processes = butterpollo_win_io::process::processes()?;
     let windows = butterpollo_win_io::window_list::audio_windows()?;
     let id = butterpollo_session::audio_scope::display_app(&output, &windows, &processes)?;
     anyhow::ensure!(
         id.pid != std::process::id() && routable(id.pid),
-        "the front window belongs to Windows or the host"
+        "the front window belongs to the system or the host"
     );
     let target = AudioProcess::open(id)?;
     anyhow::ensure!(
-        *s.output.read().unwrap() == output,
+        s.output.revision() == revision,
         "the streamed display changed"
     );
-    Ok(target)
+    Ok(Game::new(target, &processes))
+}
+
+fn same_launch(app: &crate::process::RunningApp, id: u32, generation: Option<&String>) -> bool {
+    app.id == id && Some(&app.generation) == generation
 }
 
 /// The audio process of the game launched as `app_id` in `generation`, among
@@ -199,10 +394,9 @@ fn launched_game(
     app_id: u32,
     generation: Option<&String>,
     list: impl FnOnce() -> Result<Vec<butterpollo_session::steam::Process>>,
-) -> Result<AudioProcess> {
-    let launched =
-        |app: &&crate::process::RunningApp| app.id == app_id && Some(&app.generation) == generation;
-    let missing = || anyhow::anyhow!("this stream has no matching launched game");
+) -> Result<Game> {
+    let launched = |app: &&crate::process::RunningApp| same_launch(app, app_id, generation);
+    let missing = || anyhow::anyhow!(GAME_CHANGED);
     if h.current_app
         .lock()
         .unwrap()
@@ -221,24 +415,10 @@ fn launched_game(
         .filter(launched)
         .ok_or_else(missing)
         .and_then(|app| app.audio_root(&processes))?;
-    AudioProcess::open(root)
-}
-/// Every process of the captured tree plays on a virtual sink nobody hears,
-/// so the game's sound reaches only the client (#59): a launcher's game
-/// child too. When that fails, or the game keeps playing on the PC's
-/// device, the stream says so.
-#[derive(Default)]
-struct Routes {
-    /// None: routing this process failed (said once, not retried).
-    routed: BTreeMap<Identity, Option<AppRoute>>,
-    /// Windows programs in the tree, never routed ([`windows_program`]).
-    windows: std::collections::BTreeSet<Identity>,
-    /// Processes that haven't opened their sound, tried again later.
-    waiting: Waiting,
-    failed: Option<String>,
-    ticks: u32,
+    Ok(Game::new(AudioProcess::open(root)?, &processes))
 }
 /// A program in the Windows folder.
+#[cfg(any(windows, test))]
 fn windows_program(path: &str) -> bool {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let root = format!("{}\\", root.trim_end_matches('\\')).to_lowercase();
@@ -248,7 +428,14 @@ fn windows_program(path: &str) -> bool {
 /// (conhost, WerFault) share one setting with every other process of that
 /// program.
 pub(super) fn routable(pid: u32) -> bool {
-    !butterpollo_win_io::process::image_path(pid).is_some_and(|path| windows_program(&path))
+    #[cfg(windows)]
+    {
+        !butterpollo_win_io::process::image_path(pid).is_some_and(|path| windows_program(&path))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        pid != 0 && pid != std::process::id()
+    }
 }
 /// Whether a stream of `config` moves its game's sound off the PC: game-only
 /// audio it streams, and doesn't also play on the PC.
@@ -256,144 +443,6 @@ pub(super) fn moves_game_sound(config: &Config, host_audio: bool) -> bool {
     super::config::audio_capture_mode_is_game(config)
         && super::config::audio_stream_enabled(config)
         && !host_audio
-}
-/// Where the game's sound reaches the PC.
-#[derive(Debug, PartialEq)]
-enum Elsewhere {
-    /// A routed process opened it before its route; or, with `voice`, on
-    /// the communications device the PC also plays on, it may be the
-    /// game's voice chat.
-    Opened { voice: bool },
-    /// A Windows program in the game's tree, never routed, plays it.
-    Windows(u32),
-}
-/// Of the game's processes `found` on the PC's device, the one to tell:
-/// a routed one first, as the next start fixes it.
-fn place(found: &OnThePc, windows: &std::collections::BTreeSet<Identity>) -> Option<Elsewhere> {
-    let windows_program = |pid: &u32| windows.iter().any(|id| id.pid == *pid);
-    if found.pids.iter().any(|pid| !windows_program(pid)) {
-        return Some(Elsewhere::Opened {
-            voice: found.maybe_voice,
-        });
-    }
-    found.pids.first().map(|&pid| Elsewhere::Windows(pid))
-}
-const OPENED_EARLY: &str = "Game sound also plays on the PC: the game opened its sound before Rubylight moved it to the virtual playback device. Windows keeps that choice, so it moves when the game starts again, unless the game picks its own output device in its settings: set it to the default device there.";
-/// The PC's communications device is also where it plays the game: a
-/// session there may be the game's voice chat, which stays on it, so the
-/// warning names both.
-const OPENED_EARLY_OR_VOICE: &str = "Sound of the game plays on the PC, on its communications device: either the game's voice chat, which stays there, or game sound the game opened before Rubylight moved it to the virtual playback device, which moves when the game starts again.";
-/// A process of the game has gone [`instance_audio::SILENT_FOR`] without
-/// sound Rubylight sees, and nothing of the game is moved.
-const UNSEEN: &str = "Game sound may also play on the PC: Rubylight sees no sound of the game yet, so it can't move it to the virtual playback device. It does once the game plays sound.";
-/// Seconds between the checks of where the game's sound plays.
-const PLACE_CHECK: u32 = 5;
-impl Routes {
-    fn update(&mut self, h: &Shared, s: &Session, config: &Config, target: Option<&AudioProcess>) {
-        let tree = match target
-            .map(|t| butterpollo_win_io::process::processes().map(|all| tree(t.identity, &all)))
-        {
-            None => vec![],
-            Some(Ok(tree)) => tree,
-            // Keep what is routed until the next look.
-            Some(Err(_)) => return,
-        };
-        // New processes are routed before gone ones let go: they are often
-        // the same program, which must not flip back to the PC in between.
-        let now = std::time::Instant::now();
-        self.waiting.retain(|identity| tree.contains(identity));
-        for identity in &tree {
-            if self.routed.contains_key(identity)
-                || self.windows.contains(identity)
-                || !self.waiting.due(identity, now)
-            {
-                continue;
-            }
-            if !routable(identity.pid) {
-                self.windows.insert(*identity);
-                continue;
-            }
-            let route = match AppRoute::acquire(config, &h.directory, identity.pid) {
-                // Windows takes its device once it opened its sound (#59):
-                // tried again at a later look.
-                Err(error) if no_sound_yet(&error) => {
-                    if self.waiting.wait(*identity, now) {
-                        tracing::warn!(
-                            pid = identity.pid,
-                            "the game's process has opened no sound Rubylight can see for {} s: Windows takes its device only once it does",
-                            instance_audio::SILENT_FOR.as_secs()
-                        );
-                    }
-                    continue;
-                }
-                route => route.map_err(|error| format!("{error:#}")),
-            };
-            self.waiting.done(identity);
-            match route {
-                Ok(route) => {
-                    if let Some(device) = route.users_device() {
-                        s.launch.warnings.set("audio_game_device", format!("The game plays on the device chosen for it in Windows' Volume mixer ({device}), not only on the client."));
-                    }
-                    self.routed.insert(*identity, Some(route));
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        pid = identity.pid,
-                        error,
-                        "game audio stays on the PC's playback device"
-                    );
-                    self.failed = Some(error);
-                    self.routed.insert(*identity, None);
-                }
-            }
-        }
-        self.routed.retain(|identity, _| tree.contains(identity));
-        self.windows.retain(|identity| tree.contains(identity));
-        if self.routed.values().all(Option::is_some) {
-            self.failed = None;
-        }
-        if !self
-            .routed
-            .values()
-            .flatten()
-            .any(|route| route.users_device().is_some())
-        {
-            s.launch.warnings.clear("audio_game_device");
-        }
-        self.ticks += 1;
-        let check = self.ticks.is_multiple_of(PLACE_CHECK);
-        let elsewhere = if check {
-            let live: Vec<&AppRoute> = self.routed.values().flatten().collect();
-            let unrouted: Vec<u32> = self.windows.iter().map(|id| id.pid).collect();
-            let found = AppRoute::plays_elsewhere(&live, &unrouted).unwrap_or_else(|error| {
-                tracing::debug!(
-                    error = format!("{error:#}"),
-                    "where the game's sound plays can't be read"
-                );
-                OnThePc::default()
-            });
-            place(&found, &self.windows)
-        } else {
-            None
-        };
-        // Nothing of the game routed while a process waits long for its
-        // sound: maybe the host can't see the game's sound at all.
-        let unseen = self.waiting.said() && self.routed.values().flatten().next().is_none();
-        match (&self.failed, elsewhere) {
-            (Some(error), _) => s.launch.warnings.set("audio_game_host", format!("Game sound also plays on the PC: Rubylight could not move the game to a virtual playback device ({error}).")),
-            (None, _) if unseen => s.launch.warnings.set("audio_game_host", UNSEEN),
-            (None, Some(Elsewhere::Opened { voice: false })) => s.launch.warnings.set("audio_game_host", OPENED_EARLY),
-            (None, Some(Elsewhere::Opened { voice: true })) => s.launch.warnings.set("audio_game_host", OPENED_EARLY_OR_VOICE),
-            (None, Some(Elsewhere::Windows(pid))) => {
-                let program = butterpollo_win_io::process::image_path(pid)
-                    .and_then(|path| path.rsplit('\\').next().map(str::to_string))
-                    .unwrap_or_else(|| format!("process {pid}"));
-                s.launch.warnings.set("audio_game_host", format!("Game sound also plays on the PC: the game plays it through {program}, a Windows program Rubylight doesn't move, as that would move every program of it."));
-            }
-            (None, None) if check => s.launch.warnings.clear("audio_game_host"),
-            (None, None) => {}
-        }
-    }
 }
 impl Drop for GameAudio {
     fn drop(&mut self) {
@@ -419,34 +468,6 @@ mod tests {
         assert!(!moves_game_sound(&Config::default(), false));
         let muted = Config::parse("audio_capture_mode = game\nstream_audio = false\n").unwrap();
         assert!(!moves_game_sound(&muted, false));
-    }
-
-    /// A routed process still on the PC's device is the game's own sound
-    /// opened before its route; a Windows program the game plays through is
-    /// named, since it is never routed.
-    #[test]
-    fn sound_on_the_pc_is_told_by_who_plays_it() {
-        let windows = std::collections::BTreeSet::from([Identity {
-            pid: 30,
-            started: 1,
-        }]);
-        let found = |pids: &[u32], maybe_voice| OnThePc {
-            pids: pids.to_vec(),
-            maybe_voice,
-        };
-        let opened = Some(Elsewhere::Opened { voice: false });
-        assert_eq!(place(&found(&[], false), &windows), None);
-        assert_eq!(place(&found(&[7], false), &windows), opened);
-        assert_eq!(place(&found(&[7, 30], false), &windows), opened);
-        assert_eq!(
-            place(&found(&[7], true), &windows),
-            Some(Elsewhere::Opened { voice: true }),
-            "on a communications device that is also the PC's default it may be voice chat"
-        );
-        assert_eq!(
-            place(&found(&[30], false), &windows),
-            Some(Elsewhere::Windows(30))
-        );
     }
 
     #[test]

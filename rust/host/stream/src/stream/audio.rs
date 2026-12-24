@@ -146,6 +146,14 @@ fn route_upkeep(
             selected
         }
         Err(error) => {
+            #[cfg(target_os = "linux")]
+            if route.private() {
+                warnings.set(
+                    "audio_device_query",
+                    format!("{error:#} Sending silence to keep desktop sound private."),
+                );
+                return String::new();
+            }
             warnings.set("audio_device_query", format!("Could not find the current audio capture device ({error:#}); retaining the previous route. Check the Windows default playback device if sound is missing."));
             previous.to_owned()
         }
@@ -290,7 +298,9 @@ impl Media {
         let _priority = Priority::input();
         let config = effective_config(&h, &s.launch)?;
         let capture_mode = super::config::audio_capture_mode_setting(&config);
-        let game_audio = matches!(capture_mode, "game" | "display");
+        // Gamescope's output is already scoped to this game, including store and Proton children.
+        let private_game = crate::gamescope::held(&s.launch);
+        let game_audio = !private_game && matches!(capture_mode, "game" | "display");
         anyhow::ensure!(
             matches!(capture_mode, "system" | "game" | "display"),
             "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
@@ -328,6 +338,11 @@ impl Media {
             .unwrap()
             .as_ref()
             .map(|route| route.route());
+        #[cfg(target_os = "linux")]
+        anyhow::ensure!(
+            !private_game || route.as_ref().is_some_and(|route| route.private()),
+            "Gamescope's private playback device was not prepared"
+        );
         struct PartyRegistration {
             h: Shared,
             launch_id: String,
@@ -594,8 +609,8 @@ impl Media {
                             .sink(),
                     };
                     if selected != sink {
-                        if !sink.is_empty() {
-                            s.launch.warnings.event("audio_device_changed", "Audio capture device changed because the Windows default playback device changed. WASAPI is reopening and sound may briefly pause; choose an Audio output device in the settings if the change was unintended.", butterpollo_session::session::EVENT_PERIOD);
+                        if !sink.is_empty() && !selected.is_empty() {
+                            s.launch.warnings.event("audio_device_changed", "The default playback device changed. Sound may pause briefly while capture restarts. Select an audio output device in settings to keep using a specific device.", butterpollo_session::session::EVENT_PERIOD);
                         }
                         if let Some(mut old) = capture.take() {
                             let waited = old.since_drained();
@@ -615,8 +630,12 @@ impl Media {
                     // Pinning the sink only disables following the Windows
                     // default. Even a fixed endpoint must reopen after a
                     // driver reset, format change or temporary disconnect.
-                    if capture.is_none() {
+                    if capture.is_none() && (!private_game || !sink.is_empty()) {
                         let formatted = route.set_channels(capture_channels);
+                        #[cfg(target_os = "linux")]
+                        let opened =
+                            route.open_capture(capture_channels, target_rate, &sink, trace);
+                        #[cfg(windows)]
                         let opened = Loopback::new_sink_rate_traced(
                             capture_channels,
                             target_rate,
@@ -646,7 +665,8 @@ impl Media {
                                     source_channels = value.source().0,
                                     source_mask = %format_args!("{:#x}", value.source().1),
                                     event_driven = value.event_driven(),
-                                    "WASAPI audio capture started"
+                                    backend = if cfg!(windows) { "WASAPI" } else { "PipeWire" },
+                                    "audio capture started"
                                 );
                                 capture = Some(value);
                                 capture_opened = Instant::now();
@@ -689,7 +709,7 @@ impl Media {
                 } else if game_audio {
                     "sending silence until a verified game process can be captured again. No system audio is captured. Check the game's launch entry if this repeats."
                 } else {
-                    "reopening WASAPI and sending silence until it recovers. Check the playback device if this repeats."
+                    "reopening audio capture and sending silence until it recovers. Check the playback device if this repeats."
                 };
                 s.launch.warnings.set(
                     "audio_capture",

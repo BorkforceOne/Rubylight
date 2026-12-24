@@ -11,8 +11,10 @@ use std::{
 };
 
 mod client;
+pub mod crash;
 mod private;
 mod profile;
+pub mod recovery;
 
 pub use client::Client;
 pub(crate) use private::create_for;

@@ -4,11 +4,11 @@ use super::*;
 use std::sync::PoisonError;
 
 /// Also said while a device that pressed Continue here is about to take the game.
-const QUIT_REFUSED: &str =
+pub(super) const QUIT_REFUSED: &str =
     "This game belongs to another device. Quit it there or on the PC, or try again in a moment.";
 
-/// Whether `client` may not terminate the running app: remote sessions are active and the client
-/// does not own the game. The `cancel` request answers this with a 403.
+/// A remote session, private compositor or Continue Here claim protects the
+/// owner's game. The `cancel` request answers this with a 403.
 pub fn terminate_refused(h: &Shared, client: &str) -> bool {
     let Some(game) = remote_game(h) else {
         return false;
@@ -20,10 +20,9 @@ pub fn terminate_refused(h: &Shared, client: &str) -> bool {
             .active
             .values()
             .any(|s| !s.stopping() && s.launch.role != Role::Stream);
-    (remote_active
-        && butterpollo_session::state::device_uuid(&game.owner)
-            != butterpollo_session::state::device_uuid(client))
-        || h.claimed_by_other(client)
+    #[cfg(target_os = "linux")]
+    let remote_active = remote_active || butterpollo_win_io::process::gamescope::reserved();
+    (remote_active && !same_device(&game.owner, client)) || h.claimed_by_other(client)
 }
 /// Whether two clients are one device's screens: a quit closes the game of both.
 pub fn same_device(a: &str, b: &str) -> bool {
@@ -44,10 +43,15 @@ pub(crate) fn release_parked_pads(
     if !h.controller_sessions.parked(kept) {
         return Ok(());
     }
-    pads::released(&mut pads::System::open()?, || {
+    let release = || {
         h.controller_sessions
             .release_parked(pads::RETIRE_TIMEOUT, kept)
-    })
+    };
+    #[cfg(windows)]
+    return pads::released(&mut pads::System::open()?, release);
+    // evdev and UHID have no numbered XInput slots to wait for.
+    #[cfg(target_os = "linux")]
+    release().map(|_| ())
 }
 /// A Nucleus Co-op player's quit (Moonlight's cancel, WebRTC's stop-host-session): its own
 /// streams end, never the other players' or the host's app, and its slot is kept for the grace
@@ -209,6 +213,19 @@ fn has_active_nucleus_stream(h: &Shared, client: &str) -> bool {
 fn switch_refused(h: &Shared, client: &str, stop_app: bool) -> bool {
     if stop_app {
         return terminate_refused(h, client);
+    }
+    // A browser switch stops GameStream before it attempts the new launch.
+    // Don't evict the owner or their admitted guests for an incompatible switch.
+    #[cfg(target_os = "linux")]
+    if butterpollo_win_io::process::gamescope::reserved()
+        && (terminate_refused(h, client)
+            || h.sessions.lock().unwrap().held_by_other(
+                Role::Stream,
+                butterpollo_session::session::Transport::GameStream,
+                client,
+            ))
+    {
+        return true;
     }
     let sessions = h.sessions.lock().unwrap();
     sessions.held_by_other(

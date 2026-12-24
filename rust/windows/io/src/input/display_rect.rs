@@ -85,35 +85,6 @@ pub(super) fn current_rect(name: &str) -> Option<RECT> {
     crate::os_helpers::current_display_rect_gdi(name)
 }
 
-/// A width and height, and a rectangle (left, top, width, height) in it.
-pub(super) type Size = (u32, u32);
-pub(super) type Picture = (u32, u32, u32, u32);
-
-/// A desktop point as fractions of the stream, when it is on the display at
-/// `rect` whose picture sits at `picture` in the stream (None: it fills it).
-pub(super) fn cursor_in_stream(
-    point: POINT,
-    rect: RECT,
-    picture: Option<(Size, Picture)>,
-) -> Option<(f32, f32)> {
-    let on = |value: i32, start: i32, end: i32| {
-        (start < end && (start..end).contains(&value))
-            .then(|| f64::from(value - start) / f64::from(end - start))
-    };
-    let (x, y) = (
-        on(point.x, rect.left, rect.right)?,
-        on(point.y, rect.top, rect.bottom)?,
-    );
-    let (x, y) = match picture {
-        Some((stream, (left, top, width, height))) => (
-            (f64::from(left) + x * f64::from(width)) / f64::from(stream.0),
-            (f64::from(top) + y * f64::from(height)) / f64::from(stream.1),
-        ),
-        None => (x, y),
-    };
-    Some((x as f32, y as f32))
-}
-
 /// The virtual screen, the rectangle around every display.
 pub(super) fn virtual_screen() -> RECT {
     // SAFETY: GetSystemMetrics takes an index and touches no memory of ours.
@@ -172,28 +143,10 @@ impl Injector {
     }
     /// Where the display's picture sits in the stream, when it does not fill it.
     pub(super) fn picture(&self) -> Option<(Size, Picture)> {
-        let stream = self.stream?;
-        let rect = self.rect?;
-        let display = (
-            u32::try_from(rect.right - rect.left).ok()?,
-            u32::try_from(rect.bottom - rect.top).ok()?,
-        );
-        butterpollo_media_policy::display_policy::picture(display, stream)
-            .map(|picture| (stream, picture))
+        bounds(self.rect?).picture(self.stream)
     }
-    /// A point on the stream as fractions of the display.
     pub(super) fn on_display(&self, x: f32, y: f32) -> (f32, f32) {
-        match self.picture() {
-            Some((stream, picture)) => {
-                let (x, y) = butterpollo_media_policy::display_policy::stream_to_picture(
-                    (f64::from(x), f64::from(y)),
-                    stream,
-                    picture,
-                );
-                (x as f32, y as f32)
-            }
-            None => (x, y),
-        }
+        input_dispatch::on_display(x, y, self.picture())
     }
     /// The host cursor as fractions of the whole stream, bars included, or
     /// None off the stream's display or before it is known. The couch menu
@@ -208,7 +161,7 @@ impl Injector {
             tracing::warn!(%error, "couch menu: the cursor position is unavailable");
             return None;
         }
-        cursor_in_stream(point, rect, self.picture())
+        bounds(rect).cursor([point.x, point.y], self.picture())
     }
     /// Windows' cursor on the stream's display, read on the control thread once a pass for a
     /// client that follows it: whether it shows, where its hotspot is and its clip, all in
@@ -233,7 +186,8 @@ impl Injector {
         // Read again only after the display's rectangle was (`refresh`, `found`).
         let screen = *self.virtual_screen.get_or_insert_with(virtual_screen);
         let showing = os_cursor_showing(info.flags.0, !info.hCursor.0.is_null());
-        let position = cursor_in_stream(info.ptScreenPos, rect, self.picture())
+        let position = bounds(rect)
+            .cursor([info.ptScreenPos.x, info.ptScreenPos.y], self.picture())
             .map(|(x, y)| (f64::from(x), f64::from(y)));
         let clip = if confines(clip, screen) {
             let stream = self.stream.unwrap_or((0, 0));

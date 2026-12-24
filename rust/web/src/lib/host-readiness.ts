@@ -1,3 +1,4 @@
+import { linuxHost } from './platform';
 import type { Metadata, PowerStatus } from './api';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger';
@@ -45,7 +46,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 const CAPTURE: Record<string, string> = {
   'idd-push': 'Direct driver push',
-  wgc: 'Windows Graphics Capture',
+  wgc: linuxHost ? 'Desktop compositor' : 'Windows Graphics Capture',
   dxgi: 'Desktop Duplication',
   ddx: 'Desktop Duplication',
   amd: 'AMD Direct Capture',
@@ -170,13 +171,13 @@ function capture(meta: Metadata): Check {
   const backend = status.configured_backend || 'auto';
   const method = backend === 'auto'
     ? 'Rubylight picks the capture method by itself.'
-    : backend === 'idd-push'
+    : !linuxHost && backend === 'idd-push'
       ? `Prefers ${CAPTURE[backend]} on Rubylight virtual displays, with Windows capture as fallback.`
       : `Uses ${CAPTURE[backend] ?? 'the configured capture method'}.`;
   if (status.error) {
     return {
       ...base, tone: 'danger', state: 'Error', blocking: true, headline: 'Displays can’t be read',
-      text: "Windows didn't list this PC's displays.", detail: status.error,
+      text: linuxHost ? 'The desktop did not list any displays.' : "Windows didn't list this PC's displays.", detail: status.error,
     };
   }
   const displays = monitors(meta);

@@ -219,6 +219,7 @@ async fn choosing_a_folder_and_open_are_refused_without_the_service() {
 #[tokio::test]
 async fn each_game_with_an_exe_shows_its_coop_status() {
     let f = Fixture::new();
+    let puzzle = f.host.directory.join("Puzzle.exe");
     let pc = Arc::new(fake::Pc::installed());
     f.host.nucleus.use_pc(pc.clone());
     let app = |name: &str, cmd: &str, uuid: &str| App {
@@ -233,7 +234,7 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
     *f.host.apps.write().unwrap() = vec![
         app("Desktop", "", "desktop"),
         app("Portal 2", &format!("\"{}\"", fake::EXE), "portal"),
-        app("Puzzle", r"C:\Games\Puzzle.exe", "puzzle"),
+        app("Puzzle", &format!("\"{}\"", puzzle.display()), "puzzle"),
         app(
             "Counter-Strike 2",
             "cmd /c start \"\" steam://rungameid/730",
@@ -275,7 +276,7 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
              "handler": "Portal 2", "players": 2, "runs": null, "entry": "Portal 2 (Co-op)"},
             // Without a handler, as a background launch would answer.
             {"app": "puzzle", "name": "Puzzle", "status": "refused",
-             "reason": r"C:\Games\Puzzle.exe is not on this PC: set the app's command to the game's .exe",
+             "reason": format!("{} is not on this PC: set the app's command to the game's .exe", puzzle.display()),
              "handler": null, "players": null, "runs": null, "entry": "Puzzle (Co-op)"},
             {"app": "cs2", "name": "Counter-Strike 2", "status": "launcher", "reason": null,
              "handler": null, "players": null, "runs": null, "entry": "Counter-Strike 2 (Co-op)"},
@@ -304,6 +305,12 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
     assert_eq!(body["elevates"], false);
     assert_eq!(body["admin_protection"], false);
     // Open Nucleus Co-op on this PC says why before it is pressed.
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        body["open_refusal"],
+        "Nucleus Co-op needs Windows and is not available on Linux"
+    );
+    #[cfg(windows)]
     assert_eq!(
         body["open_refusal"],
         "The co-op helper needs administrator rights, and Windows doesn't give this account any: sign in to Windows on this PC as an administrator"
@@ -347,6 +354,12 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
     .await;
     assert_eq!(body["elevates"], false);
     assert_eq!(body["admin_protection"], true);
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        body["open_refusal"],
+        "Nucleus Co-op needs Windows and is not available on Linux"
+    );
+    #[cfg(windows)]
     assert_eq!(
         body["open_refusal"],
         "The co-op helper needs administrator rights, and Windows' Administrator protection keeps them from Rubylight, so the co-op helper can't open on this PC; games Rubylight adds itself still stream if they need no administrator rights"

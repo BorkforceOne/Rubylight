@@ -1059,7 +1059,12 @@ void hdr_stats_cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
 // textured pixels that stay the same within a small tolerance while the
 // camera turns, scored per mask cell. Both read the capture as captured: before the pointer,
 // scaling or the menu.
+// Vulkan passes the same sixteen words as push constants. The D3D root signature stays unchanged.
+#ifdef RUBYLIGHT_VULKAN
+[[vk::push_constant]] cbuffer FrameWarp {
+#else
 cbuffer FrameWarp : register(b4) {
+#endif
     uint2 fwSource; uint2 fwThumb;
     uint2 fwGrid; uint fwPixel; uint fwMode;
     uint fwThumbAt; uint fwCodesAt; uint fwCountsAt; uint fwScoresAt;

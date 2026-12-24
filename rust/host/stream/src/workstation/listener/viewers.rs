@@ -100,7 +100,7 @@ impl<D: ChildDesktop> ViewerRelay<'_, D> {
     fn stopping(&self) -> bool {
         self.h.stop.load(Ordering::Acquire)
             || self.h.restart.load(Ordering::Acquire)
-            || self.h.work_access.disconnect_pending()
+            || self.h.work_interrupted()
     }
 
     /// The socket write is outside the coordinator lock. Check the original

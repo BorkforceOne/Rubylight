@@ -1,6 +1,8 @@
 //! Capture publication and idle-wait policy, independent of Windows/GPU APIs.
 use std::time::{Duration, Instant};
 
+pub mod picture;
+
 /// Preserve short active polls and pending GPU handoffs. After 100 ms without
 /// a frame, notifications can interrupt a longer wait; the 10 ms bound still
 /// services helper commands, stop and device checks.

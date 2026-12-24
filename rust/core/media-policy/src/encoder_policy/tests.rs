@@ -265,6 +265,22 @@ fn automatic_encodes_with_the_gpus_own_encoder_and_a_mismatch_is_refused() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn software_avoids_gpu_enumeration_but_never_substitutes_for_pyrowave() {
+    let mut stream = Negotiated::default();
+    let software = for_stream("software", 0, "CPU", &stream, || panic!("enumerated GPUs"));
+    assert_eq!(software.unwrap(), "software");
+    let refusal = for_stream("auto", 0, "", &stream, Vec::new).unwrap_err();
+    assert!(refusal.to_string().contains("Software (CPU)"), "{refusal}");
+    stream.codec = 3;
+    assert!(for_stream("software", 0, "CPU", &stream, Vec::new).is_err());
+    assert_eq!(
+        for_stream("software", 0x1002, "GPU", &stream, Vec::new).unwrap(),
+        "pyrowave"
+    );
+}
+
 #[test]
 fn amf_preanalysis_and_quality_rc_require_eight_bit_sdr() {
     for codec in 0..=2 {
@@ -577,9 +593,16 @@ fn imported_amd_nvidia_and_intel_encoder_names_select_their_encoder_and_others_a
     for name in ["", "auto", "qsv"] {
         assert_eq!(canonical_name(name), name);
     }
-    for unusable in ["mediafoundation", "unknown", "pyrowave", "software"] {
+    for unusable in ["mediafoundation", "unknown", "pyrowave"] {
         assert_eq!(canonical_name(unusable), "auto");
     }
+    // Linux encodes on the CPU where that is chosen, never by itself.
+    let software = if cfg!(target_os = "linux") {
+        "software"
+    } else {
+        "auto"
+    };
+    assert_eq!(canonical_name("software"), software);
 }
 #[test]
 fn legacy_codec_specific_settings_and_auto_are_preserved() {

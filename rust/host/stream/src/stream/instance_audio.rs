@@ -75,6 +75,7 @@ impl Waiting {
         say
     }
     /// Whether a process has gone [`SILENT_FOR`] without its sound.
+    #[cfg(any(windows, test))]
     pub(super) fn said(&self) -> bool {
         self.0.values().any(|wait| wait.said)
     }

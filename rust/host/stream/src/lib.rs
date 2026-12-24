@@ -14,7 +14,9 @@ pub mod frame_generation;
 pub mod game_files;
 pub mod game_settings;
 pub mod game_updates;
+#[cfg_attr(target_os = "linux", path = "gamepad_driver/linux.rs")]
 pub mod gamepad_driver;
+pub mod gamescope;
 pub mod host_warnings;
 pub mod hub_store;
 pub mod internet_play;

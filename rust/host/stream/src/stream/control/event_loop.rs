@@ -20,7 +20,7 @@ use super::socket::{
     follow_roam, tell_client_stopping,
 };
 use butterpollo_input_policy::pad_taps::PadTaps;
-use std::os::windows::io::{AsRawSocket, RawSocket};
+use butterpollo_win_io::os::io::{AsRawSocket, RawSocket};
 
 /// Wait for either socket, but only drain the wake socket if it was ready.
 /// A wake arriving after the poll stays readable for the next one.

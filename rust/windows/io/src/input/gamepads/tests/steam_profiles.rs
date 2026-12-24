@@ -150,6 +150,7 @@ fn a_plug_keeps_the_slots_free_and_stops_where_the_driver_says_so() {
 
 /// A ViGEmBus pad goes with its client's handle: its slot isn't reserved for
 /// a later unplug no other client could do.
+#[cfg(windows)]
 #[test]
 fn a_vigem_pad_that_will_not_unplug_frees_its_slot_with_its_client() {
     let _stranded = stranded_slots();
@@ -435,7 +436,11 @@ fn steam_controls_say_why_they_got_no_steam_controller() {
         "{old_driver}"
     );
     assert!(
-        old_driver.contains("Run Rubylight setup again"),
+        old_driver.contains(if cfg!(windows) {
+            "Run Rubylight setup again"
+        } else {
+            "/dev/uhid"
+        }),
         "{old_driver}"
     );
     // Motion kept a DualSense: the warning names the pad it got.
@@ -591,7 +596,7 @@ fn explicit_steam_deck_mode_attaches_even_when_client_announces_xbox() {
 fn attached_steam_deck_requests_motion_at_250hz_even_without_arrival_motion_caps() {
     let mut pads = scripted_pads();
     let slot = Slot::reserve().unwrap();
-    pads.decks.insert(0, steam_deck_pad::DeckPad::stub(slot));
+    pads.decks.insert(0, UsbDeck::stub(slot));
     // Game Mode Nightjar omits ACCEL/GYRO (0x30) on arrival under Automatic to preserve Xbox
     // fallback when usbip-win2 is absent (#221). Once DeckPad attaches, the host must still
     // request both sensors at 250 Hz so the client activates direct Steam Deck hidraw forwarding.

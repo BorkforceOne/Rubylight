@@ -149,6 +149,25 @@ impl Tracker {
         self.focus.is_some()
     }
 
+    /// A failed or partial scan cannot establish that the window closed. Start
+    /// the replacement grace period over at the next confirmed absence.
+    pub fn unavailable(&mut self) -> Look<'static> {
+        self.follow.lost_since = None;
+        self.shown = None;
+        if let Some(focus) = &mut self.focus {
+            *focus = Focus::default();
+        }
+        Look {
+            picked: None,
+            decision: Decision {
+                target: Target::Display,
+                warning: Some(super::WAITING),
+                end: None,
+            },
+            behind: false,
+        }
+    }
+
     /// One look at `now`, at `windows` with `foreground` the foreground
     /// window (read only when [`Self::follows_focus`]) and `tree` the app's
     /// processes.

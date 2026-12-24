@@ -5,6 +5,7 @@
 //! host-facing menu pages, native-API item types, and panel drawing.
 
 pub mod model;
+pub mod pairing;
 mod panel;
 pub mod render;
 pub mod theme;
@@ -14,3 +15,4 @@ pub use model::{
     Action, Applies, Availability, Control, Menu, Setting, Snapshot, Strings, Target, items,
 };
 pub use render::render;
+pub use widgets::Canvas;

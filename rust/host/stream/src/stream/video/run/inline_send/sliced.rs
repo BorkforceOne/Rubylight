@@ -52,7 +52,7 @@ impl InlineSender {
                 | butterpollo_win_graphics::encoder::Unit::Last { index: 0 }
         ) {
             for buf in self.streaming_overflow.drain(..) {
-                butterpollo_win_graphics::frame_pool::give(buf);
+                butterpollo_media_policy::frame_pool::give(buf);
             }
             self.streaming_presentation = frame.presentation;
             let started = Instant::now();

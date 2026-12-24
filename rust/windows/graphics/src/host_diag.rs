@@ -20,6 +20,11 @@ use windows::{
     core::{Interface, PCWSTR, w},
 };
 
+/// The adapter actually selected for this capture.
+pub fn capture_gpu(gpu: &crate::capture::Device) -> Gpu {
+    gpu_of(&gpu.device)
+}
+
 /// Static host environment facts probed once per host process.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostSystemInfo {

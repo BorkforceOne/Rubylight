@@ -157,14 +157,28 @@ pub struct LiveSession {
 
 /// The coordinator's public lifecycle phase. `Idle` and `Starting` are coordinator states;
 /// the remaining phases mirror the policy lifetime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CoordinatorPhase {
+    #[default]
     Idle,
     Starting,
     Active,
     Detached,
     Blocked,
     Ended,
+}
+
+impl CoordinatorPhase {
+    /// Public phase shared by the console's live summary and detailed view.
+    pub fn console_name(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Starting => "starting",
+            Self::Detached => "detached",
+            Self::Blocked => "blocked",
+            Self::Idle | Self::Ended => "idle",
+        }
+    }
 }
 
 /// Why the coordinator refused or failed an operation.
@@ -1679,7 +1693,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
     /// Replacing a presentation is a release boundary too. A missing reply
     /// makes the worker's held state unknown, even if the owner stays put.
-    pub(in crate::workstation) fn release_window_input(&mut self) -> Result<(), CoordinatorError> {
+    pub fn release_window_input(&mut self) -> Result<(), CoordinatorError> {
         if let Err(error) = InputLease::retire(&mut self.window_input) {
             self.block_current()?;
             return Err(CoordinatorError::CleanupFailed(error));

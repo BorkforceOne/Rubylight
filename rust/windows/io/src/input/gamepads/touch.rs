@@ -13,7 +13,9 @@ pub(in crate::input) struct GamepadTouchRequest {
     pub(in crate::input) event: u8,
     /// The driver slot and the contact's position in 0..1, which a ViGEmBus
     /// DualShock 4 takes instead of the packet.
+    #[cfg(any(windows, test))]
     pub(in crate::input) global: u32,
+    #[cfg(any(windows, test))]
     pub(in crate::input) position: [f32; 2],
 }
 
@@ -117,7 +119,9 @@ pub(super) fn gamepad_touch_request(
         pointer,
         slot,
         event,
+        #[cfg(any(windows, test))]
         global: u32::from(global),
+        #[cfg(any(windows, test))]
         position: [x.clamp(0., 1.), y.clamp(0., 1.)],
     })
 }

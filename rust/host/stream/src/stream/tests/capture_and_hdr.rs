@@ -314,6 +314,7 @@ fn a_game_windows_first_capture_is_tried_again_on_its_current_window() {
 /// A try of a game window's capture starts only while it, with a WGC
 /// helper's whole start, ends before the stream stops waiting: one that ran
 /// past it ended the stream with a timeout instead of the capture's error.
+#[cfg(windows)]
 #[test]
 fn a_game_windows_capture_is_tried_again_only_within_the_streams_wait() {
     let started = Instant::now();

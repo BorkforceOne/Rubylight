@@ -1,6 +1,7 @@
 <script lang="ts">
   // Standalone Browser Workstation (/work/): isolated from the admin console, /play/ and /guest/.
   // Uses explicit expiring authorization via /work/auth and signalling via /work/signal.
+  import { linuxHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Dialog from '../components/Dialog.svelte';
   import WorkAudiencePanel from './WorkAudiencePanel.svelte';
@@ -26,6 +27,7 @@
     detectBrowserCapabilities,
     effectiveWorkCapabilities,
     isInputReleaseShortcut,
+    offersWorkControl,
     remainingApprovalSeconds,
     remainingGrantSeconds,
     resolveWorkUploadDestination,
@@ -63,7 +65,10 @@
   let phase = $state<WorkPhase>('auth');
   let code = $state('');
   let deviceName = $state(defaultBrowserDeviceName());
-  let requestedRole = $state<WorkRole>('controller');
+  // A Linux viewer invitation must stay usable if local control is added
+  // to the form while someone is entering their one-time code.
+  let requestedRole = $state<WorkRole>(linuxHost ? 'viewer' : 'controller');
+  let offerControl = $state(!linuxHost);
   let authError = $state('');
   let authBusy = $state(false);
   let theme = $state<WorkTheme>(loadTheme());
@@ -172,7 +177,9 @@
   const effectiveCaps = $derived(
     grant ? effectiveWorkCapabilities(grant.role, grant.permissions, browserCaps) : null,
   );
-  const canControl = $derived(Boolean(effectiveCaps?.control));
+  // Linux app windows are view-only. A controller can still choose the private desktop.
+  const appView = $derived(linuxHost && grant?.activePresentationId !== 'desktop');
+  const canControl = $derived(Boolean(effectiveCaps?.control) && !appView && !(linuxHost && switchingPresentation));
   const remainingGrantSec = $derived(grant ? remainingGrantSeconds(grant, now) : 0);
   const approvalRemainingSec = $derived(grant ? remainingApprovalSeconds(grant, now) : null);
   const activeDisplay = $derived(
@@ -783,6 +790,15 @@
     statsTimer = setTimeout(sample, STATS_INTERVAL_MS);
   }
 
+  // The host advertises its setup here and checks the physical keyboard at consent.
+  $effect(() => {
+    if (!linuxHost || phase !== 'auth') return;
+    let current = true;
+    offerControl = false;
+    void offersWorkControl().then((allowed) => { if (current) offerControl = allowed; });
+    return () => { current = false; };
+  });
+
   async function handleAuthorize(request: WorkAuthRequest) {
     authError = '';
     authBusy = true;
@@ -790,6 +806,9 @@
     notice = '';
     let issued: WorkAuthGrant;
     try {
+      if (linuxHost && request.requestedRole === 'controller' && !offerControl) {
+        throw new Error('Control is unavailable. You can still watch.');
+      }
       issued = await authorizeWorkSession(request);
     } catch (error) {
       authError = error instanceof Error ? error.message : String(error);
@@ -1359,6 +1378,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!activeStream || !isAttachmentCurrent(myId, mySignal)) return;
+    if (linuxHost) releaseLocalInput(true);
     switchingPresentation = true;
     try {
       const confirmedId = await activeStream.switchPresentation(presentationId, options);
@@ -1908,6 +1928,7 @@
         bind:code
         bind:deviceName
         bind:requestedRole
+        {offerControl}
         {theme}
         error={authError}
         {ending}
@@ -1972,7 +1993,7 @@
         onhold={holdToolbar}
         onreleaseinput={() => releaseLocalInput()}
         onswitchdisplay={(id) => void handleSwitchDisplay(id)}
-        ontoggledisplay={() => toggleDrawer('display')}
+        ontoggledisplay={linuxHost ? undefined : () => toggleDrawer('display')}
         onswitchpresentation={handleSwitchPresentation}
         ontogglemute={handleToggleMute}
         onresumeaudio={handleResumeAudio}
@@ -1996,6 +2017,8 @@
 
       {#if !barVisible && !barPinned}
         <button type="button" class="handle" aria-label="Show controls" onclick={wakeToolbar}><span aria-hidden="true"></span></button>
+      {:else if appView && effectiveCaps.control && grant.presentations.some((p) => p.id === 'desktop')}
+        <p class="escape-hint">Choose Desktop to use the keyboard and mouse.</p>
       {:else if inputCaptured}
         <p class="escape-hint">{INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page</p>
       {/if}
@@ -2083,7 +2106,7 @@
 
       {#if activeDrawer}
         <div class="drawer" bind:clientHeight={drawerHeight}>
-          {#if activeDrawer === 'display' && activeDisplay && grant.role === 'controller'}
+          {#if !linuxHost && activeDrawer === 'display' && activeDisplay && grant.role === 'controller'}
             <WorkDisplayPanel
               display={activeDisplay}
               applying={applyingDisplay}
@@ -2149,7 +2172,7 @@
               onretrystream={handleRetryStream}
               canFallbackHevc={false}
               onresetdisplay={handleResetDisplay}
-              canResetDisplay={grant.role === 'controller' && Boolean(activeDisplay)}
+              canResetDisplay={!linuxHost && grant.role === 'controller' && Boolean(activeDisplay)}
             />
           {/if}
         </div>
@@ -2177,7 +2200,7 @@
 <Dialog
   open={confirmDialog === 'restart'}
   title="Restart the workstation?"
-  description="Its apps close, and what is not saved is lost. The PC itself and games on it keep running."
+  description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Its apps close, and what is not saved is lost. The PC itself and games on it keep running.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
@@ -2190,7 +2213,7 @@
 <Dialog
   open={confirmDialog === 'end'}
   title="End the workstation?"
-  description="Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead."
+  description={linuxHost ? 'Only files in ~/Documents are kept. Disconnect to keep apps running.' : 'Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}

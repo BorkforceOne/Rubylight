@@ -1,4 +1,4 @@
-//! Single-panel resize through the retained child RDP control. The journal
+//! Single-panel resize through the retained private desktop. The journal
 //! never names a console adapter, output, or raw display handle.
 use super::*;
 use rubylight_native_api::workspace::{Display, Orientation};
@@ -69,27 +69,50 @@ fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topolog
         _ => Err(Unavailable),
     }
 }
+fn planned(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topology> {
+    let desired = requested(current, op)?;
+    #[cfg(target_os = "linux")]
+    require(workstation::identity::ChildDisplayPin::supports(&desired))?;
+    Ok(desired)
+}
+
 fn change(generation: u64, previous: &Topology, desired: &Topology) -> Mutation {
     Mutation {
         owner: OWNER.into(),
         generation,
         step: Step::Display,
+        #[cfg(windows)]
         resource: "child-rdp-panel".into(),
+        #[cfg(target_os = "linux")]
+        resource: "linux-private-panel".into(),
         previous: serde_json::json!(previous.displays()),
         desired: serde_json::json!(desired.displays()),
     }
 }
-impl WindowsServices {
+impl DesktopServices {
     pub(super) fn plan_display(
         &self,
         generation: u64,
         before: &Topology,
         op: &wire::DisplaysOperation,
     ) -> Result<Vec<Mutation>> {
-        let after = requested(before, op)?;
+        let after = planned(before, op)?;
         Ok(if *before == after {
             vec![]
         } else {
+            #[cfg(target_os = "linux")]
+            require(matches!(
+                self.rpc(
+                    &self.session(generation)?,
+                    Operation::Resize {
+                        previous: before.encode(),
+                        desired: after.encode(),
+                        preflight: true,
+                    },
+                    &|| self.active(),
+                )?,
+                Answer::Done
+            ))?;
             vec![change(generation, before, &after)]
         })
     }
@@ -100,7 +123,7 @@ impl WindowsServices {
         op: &wire::DisplaysOperation,
         allowed: &dyn Fn() -> bool,
     ) -> Result<()> {
-        let after = requested(before, op)?;
+        let after = planned(before, op)?;
         if before == &after {
             return Ok(());
         }
@@ -111,7 +134,9 @@ impl WindowsServices {
                 s,
                 Operation::Resize {
                     previous: before.encode(),
-                    desired: after.encode()
+                    desired: after.encode(),
+                    #[cfg(target_os = "linux")]
+                    preflight: false,
                 },
                 allowed
             )?,
@@ -128,19 +153,22 @@ impl WindowsServices {
             expected_revision: 1,
             displays: desired,
         };
-        let after =
-            requested(&before, &op).map_err(|_| anyhow::anyhow!("unknown display change"))?;
+        let after = planned(&before, &op).map_err(|_| anyhow::anyhow!("unknown display change"))?;
         ensure!(
             item.generation != 0
                 && before != after
                 && *item == change(item.generation, &before, &after)
         );
         let Ok(session) = self.session(item.generation) else {
-            // The RDP session owns the panel. Once Windows confirms that
-            // session is gone there is no display to restore.
-            let now = workstation::inventory()?;
-            ensure!(now.child_session_id_known && now.child_session_id.is_none());
-            return Ok(Outcome::AlreadyReleased);
+            // The panel cannot outlive its owning desktop.
+            #[cfg(windows)]
+            {
+                let now = workstation::inventory()?;
+                ensure!(now.child_session_id_known && now.child_session_id.is_none());
+                return Ok(Outcome::AlreadyReleased);
+            }
+            #[cfg(target_os = "linux")]
+            return self.private_desktop_closed();
         };
         let (current, _) = self
             .snapshot(&session)

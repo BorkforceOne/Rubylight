@@ -26,6 +26,9 @@ impl DeviceLost {
                 .find_map(|error| Self::from_code(error.code()))
         })
     }
+    pub fn capture(gpu: &crate::capture::Device) -> Option<Self> {
+        Self::d3d11(&gpu.device)
+    }
     pub fn d3d11(device: &ID3D11Device) -> Option<Self> {
         // SAFETY: This only queries the borrowed device; it does not wait for GPU work.
         unsafe {

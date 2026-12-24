@@ -109,7 +109,7 @@ const OWN_WORDS: [&str; 41] = [
 
 /// The parts of the host whose log lines an assistant may read, by module path. A
 /// new one belongs here only when no sentence of its log statements holds a name.
-const TRUSTED: [&str; 25] = [
+const TRUSTED: [&str; 26] = [
     "butterpollo_media_policy",
     "butterpollo_session::session",
     "butterpollo_stream::display_session",
@@ -135,6 +135,7 @@ const TRUSTED: [&str; 25] = [
     "butterpollo_win_display",
     "butterpollo_win_graphics",
     "butterpollo_win_io::net",
+    "rubylight_transport",
 ];
 
 /// Time, level and part of a log line. The host logs without spans, so whatever

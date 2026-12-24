@@ -1715,7 +1715,7 @@ test('Wave 19B-Fix2 H12, M1, M2, L2: monotonic module-level ID floor, custom hos
   assert.match(snippet('value'), /\{#if textWidth\(text\) > 18\}\s*<p class="full-value-preview"[\s\S]*?>\{text\}<\/p>/);
   assert.match(snippet('path'), /\{#if text\.trim\(\)\}\s*<p class="full-path-preview"[\s\S]*?><code>\{text\}<\/code>/);
   assert.match(setupSource, /render value\('new-app-name', 'Display name', newAppName,/);
-  assert.match(setupSource, /'new-app', 'Executable path \(\.exe\)', 'executable', newAppPath,/);
+  assert.match(setupSource, /'new-app', executableLabel, 'executable', newAppPath,/);
   assert.match(setupSource, /render value\('new-folder-name', 'Folder label', newFolderName,/);
   assert.match(setupSource, /'new-folder', 'Folder path', 'directory', newFolderPath,/);
 });
@@ -1787,6 +1787,10 @@ test('additive agent summary stays absent for legacy hosts and renders live cont
   assert.equal(overview.agent.active, true);
   assert.equal(overview.agent.hotkey, 'Ctrl+Alt+Shift+P');
   assert.equal(overview.agent.takeover_hotkey_registered, true);
+  const live = { workstation: { enabled: true, readiness: 'ready', port: 48591 } };
+  assert.equal(workstations.extractWorkstationOverview(live).port, undefined);
+  assert.equal(workstations.workBrowserUrl(workstations.extractWorkstationOverview(null, live).port), 'https://localhost:48591/work/');
+  for (const bad of [0, -1, 65536, '48591']) assert.equal(workstations.workBrowserUrl(bad), undefined);
 
   const activeHtml = render(ActiveSessionPanel, {
     props: {
@@ -2190,6 +2194,7 @@ test('Workstations and ActiveSessionPanel remount Approve button across pending_
     '../Dialog.svelte': noopUrl,
     '../StatusPill.svelte': noopUrl,
     './AgentControlPanel.svelte': agentPanelUrl,
+    '../../lib/platform': 'data:text/javascript,export const linuxHost = false;',
     '../../lib/workstations': wsLibStubUrl,
   });
 

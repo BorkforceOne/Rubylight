@@ -1,3 +1,4 @@
+import { linuxHost } from './platform';
 import type { IconName } from '../components/Icon.svelte';
 
 /** A page of the console: in the sidebar, and found by the quick switcher (Ctrl+K). */
@@ -17,7 +18,7 @@ export const primary: NavItem[] = [
     path: '/workstations',
     label: 'Workstations',
     icon: 'monitor',
-    keywords: 'work desktop background independent workspace isolation access permissions',
+    keywords: linuxHost ? 'work desktop independent workspace isolation access permissions mcp agent approval takeover' : 'work desktop background independent workspace isolation access permissions',
   },
   { path: '/devices', label: 'Devices', icon: 'devices', keywords: 'clients phones tablets tv paired' },
   { path: '/settings', label: 'Settings', icon: 'settings', keywords: 'preferences options every setting configuration' },
@@ -30,7 +31,7 @@ export const advanced: NavItem[] = [
     path: '/troubleshoot',
     label: 'Troubleshoot',
     icon: 'maintenance',
-    keywords: 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
+    keywords: linuxHost ? 'Restart, displays, crash reports and settings backup.' : 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
   },
   {
     path: '/sessions',

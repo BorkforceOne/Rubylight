@@ -333,7 +333,20 @@ impl Ready {
         stream: &Negotiated,
         config: &Config,
         first: String,
-        mut follow: Box<dyn FnMut() -> Result<String> + Send>,
+        follow: Box<dyn FnMut() -> Result<String> + Send>,
+        warnings: Arc<Warnings>,
+    ) -> Result<StreamPreparation> {
+        Self::game_target(h, stream, config, first, Some(follow), warnings)
+    }
+
+    /// A window can be replaced while its game runs. A dedicated gamescope output stays
+    /// the same for its whole life and needs no thread polling for a new window.
+    pub(super) fn game_target(
+        h: &Shared,
+        stream: &Negotiated,
+        config: &Config,
+        first: String,
+        follow: Option<Box<dyn FnMut() -> Result<String> + Send>>,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         let mut framegen =
@@ -356,7 +369,7 @@ impl Ready {
             mode_report.clone(),
         );
         let stop = Arc::new(AtomicBool::new(false));
-        let worker = std::thread::Builder::new()
+        let worker = follow.map(|mut follow| std::thread::Builder::new()
             .name("game-window".into())
             .spawn({
                 let (target, stop) = (target.clone(), stop.clone());
@@ -380,7 +393,7 @@ impl Ready {
                         std::thread::park_timeout(Duration::from_millis(100));
                     }
                 }
-            })?;
+            })).transpose()?;
         let mode = stream_mode(stream);
         let initial_override = target.override_state();
         initial_override.attach_owner(false);
@@ -416,7 +429,7 @@ impl Ready {
             stop,
             active: Arc::new(AtomicUsize::new(1)),
             retained: None,
-            worker: Some(worker),
+            worker,
         });
         Ok(StreamPreparation {
             display,
@@ -1521,8 +1534,13 @@ pub fn retime(
     let display = preparation.display.clone();
     let launch_rate = display.effective_rate.load(Ordering::Acquire);
     if !display.resumes(stream, config) {
+        // Inside the macro `display` is one of its own functions.
+        let (mode, hdr) = (display.mode, *display.display_hdr.lock().unwrap());
         tracing::info!(
             client = %launch.client.name,
+            prepared = ?mode,
+            stream = ?stream_mode(stream),
+            hdr,
             "the stream asks for another size, HDR or VRR than its display has; it gets a new display"
         );
         return Ok(Err(preparation));

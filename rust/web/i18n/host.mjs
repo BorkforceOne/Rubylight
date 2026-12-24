@@ -15,11 +15,14 @@ const PLACES = [
   'host/webrtc/src/session/actor.rs', 'host/webrtc/src/server',
   'host/stream/src/nucleus', 'host/stream/src/steam.rs', 'host/stream/src/steam_account.rs', 'host/stream/src/playnite.rs', 'host/stream/src/playnite',
   'host/stream/src/updater.rs', 'host/stream/src/updater', 'host/stream/src/telemetry.rs', 'host/stream/src/stream/dvr.rs',
-  'host/stream/src/stream/game_audio.rs', 'host/stream/src/display_session/mode_report.rs', 'host/stream/src/display_session/virtual_dd.rs',
+  'host/stream/src/stream/game_audio.rs', 'host/stream/src/stream/game_audio', 'host/stream/src/display_session/mode_report.rs', 'host/stream/src/display_session/virtual_dd.rs',
   'core/session/src/multiclient.rs', 'core/session/src/session/link.rs', 'core/session/src/session/pacing.rs',
   'core/session/src/native/doctor.rs', 'core/media-policy/src/nvidia_enhance.rs',
   'host/stream/src/host_warnings.rs', 'host/stream/src/internet_play.rs', 'host/stream/src/internet_play', 'host/stream/src/steamgriddb/choices.rs',
   'host/stream/src/invites.rs', 'host/stream/src/session_actions.rs', 'host/stream/src/nvidia_component.rs', 'host/stream/src/gamepad_driver.rs',
+  'host/stream/src/gamepad_driver/linux.rs', 'host/stream/src/gamescope.rs',
+  'linux/io/src/input/vgamepad.rs', 'linux/io/src/usbip_doctor.rs', 'linux/io/src/limiter.rs',
+  'linux/io/src/workstation/supervisor/setup.rs',
   'host/stream/src/radeon_session.rs', 'host/stream/src/settings_backup.rs', 'host/stream/src/wake_relay.rs',
   'host/stream/src/webhooks.rs', 'host/stream/src/dvr_store.rs', 'host/stream/src/dvr_store', 'host/stream/src/quick_suspend.rs',
   'host/stream/src/workstation',
@@ -58,7 +61,7 @@ const PARTS = new RegExp(`^(${[
   /the Steam Controller|the controller with the on-screen Steam Controller controls/,
   /neither the Rubylight VHF input driver nor .*|(it|the virtual touchpad) could not be plugged in: \{error\}/,
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
-  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
+  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening audio capture .*|Switch 2 Pro Controller unavailable .*|, or choose \{got\}| of \{value\}/,
 ].map((part) => part.source).join('|')})$`);
 const SKIP = /nucleus\/fake\.rs$|workstation\/session_rate\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */

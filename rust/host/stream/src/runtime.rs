@@ -106,21 +106,11 @@ fn application_finished_with(
                 .filter(|app| app.generation == generation)
                 .map(|app| app.unlooked(&processes))
                 .unwrap_or_default();
-            let paths = unlooked
-                .into_iter()
-                .map(|pid| (pid, image_path(pid)))
-                .collect();
-            Some(crate::process::ProcessScan { processes, paths })
+            Some(unlooked.read(processes, &image_path))
         }
         None => None,
     };
-    let mut prechecked_watch = watch_target.map(|(generation, pids, mut processes)| {
-        processes.extend(crate::process::RunningApp::collect_watched_pids(
-            &pids,
-            &image_path,
-        ));
-        (generation, processes)
-    });
+    let mut prechecked_watch = watch_target.map(|watch| watch.resolve(scan.as_ref(), &image_path));
     let prechecked_adopted = adopted_target.map(|(generation, processes)| {
         (
             generation,

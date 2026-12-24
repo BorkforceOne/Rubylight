@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -128,7 +129,7 @@
             class="input mono"
             autocomplete="off"
             spellcheck="false"
-            placeholder="C:\Emulators\emu.exe"
+            placeholder={linuxHost ? '/usr/bin/retroarch' : 'C:\\Emulators\\emu.exe'}
             aria-invalid={problem.emulator ? 'true' : undefined}
             aria-describedby={problem.emulator ? `${id}-${index}-emulator-error` : undefined}
             value={profile.emulator}
@@ -162,7 +163,7 @@
             class="input mono"
             autocomplete="off"
             spellcheck="false"
-            placeholder="D:\ROMs"
+            placeholder={linuxHost ? '/home/user/ROMs' : 'D:\\ROMs'}
             aria-invalid={problem.rom_dir ? 'true' : undefined}
             aria-describedby={problem.rom_dir ? `${id}-${index}-rom-dir-error` : undefined}
             value={profile.rom_dir}

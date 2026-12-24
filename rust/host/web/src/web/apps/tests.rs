@@ -586,8 +586,13 @@ async fn rom_profiles_config_and_library_api_round_trip_and_sync() {
     let rom_dir = root.join("roms");
     std::fs::create_dir_all(&emu_dir).unwrap();
     std::fs::create_dir_all(&rom_dir).unwrap();
-    let emu = emu_dir.join("emu.exe");
+    let emu = emu_dir.join(if cfg!(windows) { "emu.exe" } else { "emu" });
     std::fs::write(&emu, b"mz").unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&emu, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let rom = rom_dir.join("Chrono Trigger (USA) [!].sfc");
     std::fs::write(&rom, b"rom").unwrap();
 

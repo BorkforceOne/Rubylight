@@ -524,17 +524,25 @@ async fn workstation_setup_is_private_and_writes_need_csrf_and_current_revision(
             .map(|check| check["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [
+            #[cfg(windows)]
             "windows",
             "console",
             "provider",
             "encoder",
             "playback",
             "audio",
+            #[cfg(windows)]
             "controllers",
             "isolation",
             "clipboard",
         ]
     );
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(status["capabilities"]["desktop_presentation"], false);
+        assert!(status["provisionable"]["desktop_presentation"].is_boolean());
+        assert!(status.get("browser_port").is_none());
+    }
     assert_eq!(status["access"]["activity"], json!([]));
     let revision = status["access"]["revision"].as_u64().unwrap();
     let update =

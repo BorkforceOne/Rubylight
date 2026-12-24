@@ -1,5 +1,5 @@
-//! Opaque per-attachment share selections. Windows holds the directory chain
-//! through publication and the source file through all download/resume checks.
+//! Opaque per-attachment share selections. Hold private upload roots and
+//! source files through publication, download and resume checks.
 pub(super) mod browser;
 use super::*;
 use anyhow::{Context, bail};
@@ -10,6 +10,7 @@ use butterpollo_session::workstation::{
         storage::{PinnedSource, PrivateSlot},
     },
 };
+use butterpollo_win_io::os::fs::MetadataExt;
 use butterpollo_win_io::{
     shared_folder::SharedFolder,
     user_folder::{ExpectedUser, PartFile, UserContext, UserFolder},
@@ -18,12 +19,13 @@ use butterpollo_win_io::{
 use rubylight_wire::work_files::Direction;
 use std::{
     collections::{HashMap, VecDeque},
-    fs::{File, OpenOptions},
+    fs::File,
     io::{Read, Seek, Write},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::PathBuf,
     time::UNIX_EPOCH,
 };
+#[cfg(windows)]
+use {butterpollo_win_io::os::fs::OpenOptionsExt, std::fs::OpenOptions};
 
 const MAX_CURSORS: usize = 64;
 const MAX_ENTRIES: usize = 2048;
@@ -51,6 +53,15 @@ impl<T> Cursors<T> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn staging(h: &Shared) -> anyhow::Result<File> {
+    share::staging(&workstation::supervisor::setup::pin_policy(
+        &h.directory,
+        true,
+    )?)
+}
+
+#[cfg(windows)]
 fn staging(h: &Shared) -> anyhow::Result<File> {
     let _pin = workstation::supervisor::setup::pin_policy(&h.directory, true)?;
     let path = h
@@ -110,28 +121,6 @@ impl Destination {
             _pins: pins,
         })
     }
-    fn clipboard(name: &str, expected: &ExpectedUser) -> anyhow::Result<Self> {
-        butterpollo_session::file_transfer::check_name(name)?;
-        let user = UserContext::open(expected)?;
-        let downloads = UserFolder::open_in_context(None, &user)?;
-        let path = downloads.path().join("Workstation");
-        let _parent = user.run(|| -> anyhow::Result<Vec<File>> {
-            let parent = share::pin_directories(downloads.path())?;
-            std::fs::create_dir_all(&path)?;
-            Ok(parent)
-        })??;
-        Self::new_in(
-            &SharedFolderConfig {
-                id: 1,
-                name: "Workstation".into(),
-                path,
-                read_only: false,
-            },
-            "",
-            name,
-            user,
-        )
-    }
     pub(super) fn stage(
         self,
         mut file: File,
@@ -156,6 +145,98 @@ impl Destination {
             upload,
             destination: self,
         })
+    }
+}
+
+// Offers cross the host boundary. Only the leaf name belongs on the wire.
+fn transfer_name(path: &std::path::Path) -> anyhow::Result<String> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .context("invalid file name")
+        .map(str::to_owned)
+}
+
+/// The host and worker may see different names for the same file. Only
+/// the host knows the approved shares. Never put its paths on the wire.
+pub(super) struct ClipboardFiles<'a> {
+    expected: &'a ExpectedUser,
+    #[cfg(target_os = "linux")]
+    documents: Arc<share::Documents>,
+}
+impl DesktopServices {
+    pub(super) fn clipboard_files<'a>(
+        &self,
+        _session: &ProviderSession,
+        expected: &'a ExpectedUser,
+    ) -> anyhow::Result<ClipboardFiles<'a>> {
+        Ok(ClipboardFiles {
+            expected,
+            #[cfg(target_os = "linux")]
+            documents: self.worker.documents(_session)?,
+        })
+    }
+}
+impl ClipboardFiles<'_> {
+    pub(super) fn destination(&self, name: &str) -> anyhow::Result<Destination> {
+        butterpollo_session::file_transfer::check_name(name)?;
+        let user = UserContext::open(self.expected)?;
+        #[cfg(target_os = "linux")]
+        {
+            let root = self.documents.uploads()?;
+            let folder = root.upload_folder(&[])?;
+            user.verify()?;
+            Ok(Destination {
+                name: name.into(),
+                folder,
+                root,
+                user,
+                _pins: Vec::new(),
+            })
+        }
+        #[cfg(windows)]
+        {
+            let downloads = UserFolder::open_in_context(None, &user)?;
+            let path = downloads.path().join("Workstation");
+            let _parent = user.run(|| -> anyhow::Result<Vec<File>> {
+                let parent = share::pin_directories(downloads.path())?;
+                std::fs::create_dir_all(&path)?;
+                Ok(parent)
+            })??;
+            Destination::new_in(
+                &SharedFolderConfig {
+                    id: 1,
+                    name: "Workstation".into(),
+                    path,
+                    read_only: false,
+                },
+                "",
+                name,
+                user,
+            )
+        }
+    }
+
+    fn source(
+        &self,
+        policy: &WorkstationProvisioning,
+        path: &std::path::Path,
+    ) -> anyhow::Result<(File, ShareId)> {
+        #[cfg(target_os = "linux")]
+        let host_path = &*self.documents.host_path(path)?;
+        #[cfg(windows)]
+        let host_path = path;
+        let (root, relative) = clipboard_path(policy, host_path)?;
+        #[cfg(windows)]
+        let file = open_source(root, &relative, self.expected)?;
+        #[cfg(target_os = "linux")]
+        let file = {
+            ensure!(root.resolve_relative(&relative)? == host_path);
+            let user = UserContext::open(self.expected)?;
+            let file = self.documents.open_file(path)?;
+            user.verify()?;
+            file
+        };
+        Ok((file, root.share_id()?))
     }
 }
 
@@ -294,7 +375,10 @@ impl PendingFiles {
             entry.destination.user.verify()?;
             let name = entry.upload.publish_pending()?;
             entry.destination.user.verify()?;
+            #[cfg(windows)]
             paths.push(entry.destination.folder.path().join(name));
+            #[cfg(target_os = "linux")]
+            paths.push(std::path::Path::new(bulk::DOCUMENTS).join(name));
         }
         Ok(Published {
             revision: self.revision,
@@ -367,6 +451,16 @@ fn directory_page<T>(
     let user = UserContext::open(expected_user)?;
     let (_pins, mut items) = user.run(|| -> anyhow::Result<_> {
         let pins = share::pin_directories(&directory)?;
+        // POSIX permits moving a directory whose descriptor is open. Enumerate
+        // the pinned directory itself even if its path has since been replaced.
+        #[cfg(target_os = "linux")]
+        let directory = {
+            use std::os::fd::AsRawFd;
+            format!(
+                "/proc/self/fd/{}",
+                pins.last().context("missing share directory")?.as_raw_fd()
+            )
+        };
         let items = std::fs::read_dir(&directory)?.enumerate().skip(start);
         Ok((pins, items))
     })??;
@@ -657,26 +751,22 @@ impl Uploads {
     pub fn outbound(
         paths: Vec<PathBuf>,
         policy: &WorkstationProvisioning,
-        expected_user: &ExpectedUser,
+        clipboard: ClipboardFiles<'_>,
         allowed: &dyn Fn() -> bool,
     ) -> anyhow::Result<Outbound> {
         let mut entries = Vec::new();
         let mut downloads = Vec::new();
         for path in paths {
             ensure!(allowed());
-            let (folder, relative) = clipboard_path(policy, &path)?;
-            let pin = source(folder, &relative, id(), id(), expected_user)?;
+            let (file, share) = clipboard.source(policy, &path)?;
+            let pin = pin(file, share, id(), id())?;
             entries.push(clipboard::FileEntry {
-                share: folder.id,
+                share: share.get(),
                 source: pin.source().get(),
                 version: pin.version().get(),
                 size: pin.size(),
                 sha256: *pin.digest().as_bytes(),
-                name: path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .context("invalid name")?
-                    .into(),
+                name: transfer_name(&path)?,
             });
             downloads.push(Some(pin));
         }
@@ -708,7 +798,7 @@ impl Uploads {
         offer: Option<service::Offer>,
         kind: u8,
         download: bool,
-        expected_user: &ExpectedUser,
+        clipboard: impl FnOnce(&str) -> anyhow::Result<Destination>,
     ) -> Option<FileRequest> {
         let staging = |share, destination, version| {
             let file = staging(h).ok()?;
@@ -752,10 +842,7 @@ impl Uploads {
                     }
                     self.proposed_pending = Some((pending.revision, offer.index));
                     let name = pending.names.get(offer.index)?;
-                    self.proposed = Some((
-                        false,
-                        Some(Destination::clipboard(name, expected_user).ok()?),
-                    ));
+                    self.proposed = Some((false, Some(clipboard(name).ok()?)));
                     staging(
                         ShareId::new(1).ok()?,
                         DestinationId::new(1).ok()?,
@@ -960,6 +1047,13 @@ mod tests {
         ))
     }
 
+    /// Nothing lends a thread another user's rights on Linux.
+    #[cfg(target_os = "linux")]
+    fn host_authority() -> bool {
+        true
+    }
+
+    #[cfg(windows)]
     fn host_authority() -> bool {
         use windows::Win32::{
             Foundation::{CloseHandle, ERROR_NO_TOKEN, HANDLE},

@@ -613,7 +613,7 @@ impl<D: ChildDesktop> Engine<D> {
         // Reject malformed or unauthenticated Exchange/Authenticate attempts
         // before locking `self.live` or invoking `recheck_isolation()`.
         if !matches!(cmd, Close(_))
-            && (h.work_access.disconnect_pending()
+            && (h.work_interrupted()
                 || h.stop.load(Ordering::Acquire)
                 || h.restart.load(Ordering::Acquire))
         {
@@ -674,7 +674,7 @@ impl<D: ChildDesktop> Engine<D> {
             book.remove_browser_force(h, &mut live, id);
             return Ok(Value::Null);
         }
-        if h.work_access.disconnect_pending()
+        if h.work_interrupted()
             || h.stop.load(Ordering::Acquire)
             || h.restart.load(Ordering::Acquire)
         {
@@ -976,7 +976,7 @@ impl<D: ChildDesktop> Engine<D> {
                                         && services.browser_control(&g.issuer, g.visit)
                                 });
                                 let Some(position) = current.filter(|_| {
-                                    !h.work_access.disconnect_pending()
+                                    !h.work_interrupted()
                                         && !h.stop.load(Ordering::Acquire)
                                         && !h.restart.load(Ordering::Acquire)
                                 }) else {

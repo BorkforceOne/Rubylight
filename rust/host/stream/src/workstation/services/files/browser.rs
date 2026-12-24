@@ -19,14 +19,14 @@ pub type Response = (Value, Vec<u8>);
 
 #[derive(Clone)]
 pub struct BrowserAccess {
-    provider: Weak<WindowsServices>,
+    provider: Weak<DesktopServices>,
     member: Attachment,
     visit: u64,
     valid: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 impl BrowserAccess {
     pub(in crate::workstation::services) fn new(
-        provider: &Arc<WindowsServices>,
+        provider: &Arc<DesktopServices>,
         member: &Attachment,
         visit: u64,
         valid: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -38,7 +38,7 @@ impl BrowserAccess {
             valid,
         }
     }
-    fn check(&self) -> Result<(Arc<WindowsServices>, ProviderSession, wire::CallerStatus)> {
+    fn check(&self) -> Result<(Arc<DesktopServices>, ProviderSession, wire::CallerStatus)> {
         let p = self.provider.upgrade().context("provider stopped")?;
         ensure!((self.valid)() && p.browser_control(&self.member, self.visit));
         let h = p.host.upgrade().context("host stopped")?;
@@ -109,13 +109,16 @@ struct Candidate {
 impl Candidate {
     fn open(root: &SharedFolderConfig, path: &str, expected: &ExpectedUser) -> Result<Self> {
         let file = open_source(root, path, expected)?;
+        Self::from_file(file, root.share_id()?, path.as_ref())
+    }
+    fn from_file(file: File, share: ShareId, path: &std::path::Path) -> Result<Self> {
         let size = file.metadata()?.len();
         ensure!(size <= MAX_FILE);
         Ok(Self {
             file,
             size,
-            name: path.rsplit('/').next().context("missing name")?.into(),
-            share: root.share_id()?,
+            name: transfer_name(path)?,
+            share,
         })
     }
 }
@@ -528,7 +531,9 @@ impl BrowserChannel {
                     .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
                 let output = match upload_target(msg, &rights, path)? {
                     UploadTarget::Share => Destination::new(root()?, path, name, &expected_user)?,
-                    UploadTarget::Clipboard => Destination::clipboard(name, &expected_user)?,
+                    UploadTarget::Clipboard => {
+                        p.clipboard_files(&s, &expected_user)?.destination(name)?
+                    }
                 };
                 let h = p.host.upgrade().context("host stopped")?;
                 let file = staging(&h)?;
@@ -663,7 +668,7 @@ impl BrowserChannel {
             let Ok(Answer::Data(data)) = p.rpc(&s, op, &allowed) else {
                 return Ok(None);
             };
-            let paths = data.into_paths()?;
+            let paths = bulk::into_paths(data)?;
             if paths.len() > MAX_TRANSFERS {
                 return Ok(None);
             }
@@ -674,12 +679,13 @@ impl BrowserChannel {
             let expected_user = p
                 .expected_user(&s)
                 .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
+            let clipboard = p.clipboard_files(&s, &expected_user)?;
             for path in paths {
                 ensure!(allowed());
-                let Ok((root, relative)) = clipboard_path(&policy, &path) else {
+                let Ok((file, share)) = clipboard.source(&policy, &path) else {
                     return Ok(None);
                 };
-                let Ok(file) = Candidate::open(root, &relative, &expected_user) else {
+                let Ok(file) = Candidate::from_file(file, share, &path) else {
                     return Ok(None);
                 };
                 offers.push(file)?;
@@ -746,21 +752,21 @@ fn download_record(
 mod tests {
     use super::*;
     fn candidate() -> Candidate {
-        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        #[cfg(target_os = "linux")]
+        let mut file =
+            share::staging(&File::open(std::env::temp_dir().canonicalize().unwrap()).unwrap())
+                .unwrap();
+        #[cfg(windows)]
         let mut file = OpenOptions::new()
             .create_new(true)
             .read(true)
             .write(true)
             .custom_flags(0x04000000)
-            .open(path)
+            .open(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()))
             .unwrap();
         file.write_all(b"abc").unwrap();
-        Candidate {
-            file,
-            name: "abc.txt".into(),
-            share: ShareId::new(1).unwrap(),
-            size: 3,
-        }
+        let path = std::env::temp_dir().join("private").join("abc.txt");
+        Candidate::from_file(file, ShareId::new(1).unwrap(), &path).unwrap()
     }
     #[test]
     fn file_offer_emit_accept_and_verified_download() {

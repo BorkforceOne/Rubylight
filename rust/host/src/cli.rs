@@ -48,6 +48,9 @@ pub struct Args {
     pub quick_suspend_watch: Option<u32>,
     #[arg(long, hide = true)]
     pub crash_reporter: bool,
+    #[cfg(target_os = "linux")]
+    #[arg(long, hide = true, exclusive = true)]
+    pairing_popup: bool,
     /// The NVIDIA component's check of NGX, in a process of its own; the
     /// value is the profile folder, for the component and its crash report.
     #[arg(long, hide = true, value_name = "PROFILE")]
@@ -121,6 +124,7 @@ pub struct Args {
 
 pub fn run() -> Result<()> {
     butterpollo_win_graphics::capture::enable_dpi_awareness();
+    #[cfg(windows)]
     butterpollo_win_io::workstation::webauthn::set_companion(include_bytes!(concat!(
         env!("OUT_DIR"),
         "/workstation_dvc.dll"
@@ -131,6 +135,11 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    #[cfg(target_os = "linux")]
+    if args.pairing_popup {
+        // The helper uses its own main thread for SDL. It never loads a profile.
+        std::process::exit(butterpollo_win_io::pairing_popup::run_helper());
+    }
     if args.crash_reporter {
         return butterpollo_win_io::crash::reporter();
     }
@@ -265,11 +274,16 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     let assets = args.assets.clone().unwrap_or_else(|| {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("assets/web")
+        let exe = std::env::current_exe().unwrap();
+        let package = exe.parent().unwrap();
+        let beside = package.join("assets/web");
+        #[cfg(target_os = "linux")]
+        if !beside.join("index.html").is_file()
+            && let Some(prefix) = butterpollo_win_io::service::installation_prefix(package)
+        {
+            return prefix.join("share/rubylight/assets/web");
+        }
+        beside
     });
     let workers = tokio_worker_threads(
         std::thread::available_parallelism()

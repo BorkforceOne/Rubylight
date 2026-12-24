@@ -13,6 +13,10 @@ fn hybrid_gpus() -> Vec<Gpu> {
             luid: (1, 0),
             pnp_id: Some("PCI\\VEN_1002&DEV_15BF\\1".into()),
             preference: None,
+            #[cfg(target_os = "linux")]
+            card: None,
+            #[cfg(target_os = "linux")]
+            node: None,
         },
         Gpu {
             name: "AMD Radeon RX 7600M XT".into(),
@@ -22,6 +26,10 @@ fn hybrid_gpus() -> Vec<Gpu> {
             luid: (2, 0),
             pnp_id: None,
             preference: None,
+            #[cfg(target_os = "linux")]
+            card: None,
+            #[cfg(target_os = "linux")]
+            node: None,
         },
     ]
 }
@@ -39,12 +47,17 @@ fn integrated_display() -> Vec<Display> {
         adapter: "AMD Radeon(TM) 780M Graphics".into(),
         adapter_index: 0,
         output_index: 0,
+        #[cfg(target_os = "linux")]
+        refresh_mhz: 60_000,
+        #[cfg(target_os = "linux")]
+        logical: (1920, 1080),
     }]
 }
 
 /// The console asks what Automatic would do with a virtual display. Nothing streams then, so Home
 /// must not say that streams come from another graphics card than Windows' first.
 #[test]
+#[cfg(windows)]
 fn opening_the_settings_is_no_stream_from_another_card() {
     use butterpollo_win_graphics::capture::{automatic_switch, render_gpu};
     let gpus = hybrid_gpus();

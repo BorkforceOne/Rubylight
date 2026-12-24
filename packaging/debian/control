@@ -1,0 +1,20 @@
+Source: rubylight
+Section: net
+Priority: optional
+Maintainer: Local builder <root@localhost>
+Homepage: https://github.com/RamazanKara/Rubylight
+Rules-Requires-Root: no
+Build-Depends: build-essential, ca-certificates, cmake, dpkg-dev, git,
+ glslang-tools, jq, libarchive-tools, libavcodec-dev, libavfilter-dev,
+ libavutil-dev, libdrm-dev, libpipewire-0.3-dev, libsqlite3-dev, libvulkan-dev,
+ libx264-dev, ninja-build, pkg-config, python3
+
+Package: rubylight
+Architecture: amd64
+Depends: ${shlibs:Depends}, libgbm1, libopus0, libvulkan1, libwayland-client0,
+ libxkbcommon0, pipewire, systemd, udev, wireplumber, xdg-utils
+Recommends: pipewire-pulse, rtkit, xdg-desktop-portal
+Suggests: bubblewrap, dbus-daemon, libei1, openbox, xterm, xvfb, xwayland
+Description: Game streaming host for Nightjar, Moonlight and web browsers
+ Rubylight streams games and the desktop from a signed-in Linux session.
+ Includes the web console, launcher, user service and local MCP tool.

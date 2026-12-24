@@ -247,37 +247,35 @@ impl Encoder {
             }
             None
         } else if self.config.pyrowave_records {
-            let meta = RepeatKey::meta_for(image, self.luminance, self.overlay.as_ref(), kbps);
+            let candidate = repeat::Frame {
+                texture: &image.texture,
+                source: (image.width, image.height, image.pixel),
+                display_in_hdr: image.in_hdr(),
+                origin: image.origin,
+                ready: image
+                    .ready
+                    .as_ref()
+                    .map(|ready| (ready.fence.as_raw() as usize, ready.value)),
+                cursor: image.pointer(),
+            }
+            .candidate(self.luminance, self.overlay.as_ref(), kbps);
             let pending_match = self.flights.queue.iter().any(|flight| {
                 flight
                     .cache_repeat
                     .as_ref()
-                    .is_some_and(|key| key.matches_meta(image, &meta))
+                    .is_some_and(|key| key.matches(&candidate))
             });
             if !self.flights.is_empty()
-                && (pending_match || self.repeat_cache.matches_meta(image, &meta, limit))
+                && (pending_match || self.repeat_cache.matches(&candidate, limit))
             {
                 frames.extend(self.collect(true)?);
             }
-            if let Some(bytes) = self.repeat_cache.try_hit_meta(image, &meta, limit) {
+            if let Some(bytes) = self.repeat_cache.try_hit(&candidate, limit) {
                 self.submitted = Some(Instant::now());
-                frames.push(Encoded {
-                    bytes,
-                    framing: None,
-                    unit: crate::encoder::Unit::Whole,
-                    idr: true,
-                    after_invalidation: false,
-                    ltr_marked: false,
-                    frame_cap_bytes: None,
-                    reencoded: false,
-                    frame_cap_target: None,
-                    latency: Some(begin.elapsed()),
-                    ready_at: Some(Instant::now()),
-                    presentation: Some(image.captured),
-                });
+                frames.push(framing::picture(bytes, None, begin, image.captured));
                 return Ok(frames);
             }
-            Some(RepeatKey::with_meta(image, self.overlay.as_ref(), meta))
+            Some(candidate.retain(self.overlay.as_ref()))
         } else {
             None
         };
@@ -464,15 +462,10 @@ impl Encoder {
     }
     /// A completed frame's bitstream, framed for the client.
     fn read_out(&mut self, frame: Completed) -> Result<Option<Encoded>> {
-        let Plan {
-            budget,
-            kbps,
-            interval,
-        } = frame.plan;
         // SAFETY: The getters read the frame context's host-visible readback
         // of an encode Vulkan confirmed complete; `bytes` and `self.packets`
         // are sized as passed.
-        let (mut bytes, written) = unsafe {
+        let (bytes, written) = unsafe {
             if self.depth > 1 {
                 let set = self
                     .api
@@ -527,158 +520,30 @@ impl Encoder {
             }
             (bytes, written)
         };
-        let header_bytes = pyrowave::frame_header_bytes(self.config.capture_timing);
-        let limit = pyrowave::max_frame_bytes_for_header_and_scheme(
-            self.config.packet_size,
-            self.critical_fec,
-            header_bytes,
-            self.config.fec_scheme(),
-        );
-        let framing = if self.config.pyrowave_records {
-            if written != 1 {
-                bail!("record frame must be one codec packet");
-            }
-            let (offset, size) = (self.packets[0].offset, self.packets[0].size);
-            let end = offset.checked_add(size).context("packet overflow")?;
-            anyhow::ensure!(end <= bytes.len(), "invalid codec record range");
-            // The record frame is the codec packet itself.
-            if offset > 0 {
-                bytes.copy_within(offset..end, 0);
-            }
-            bytes.truncate(size);
-            if frame.seq_offset != 0 {
-                self.repeat_cache
-                    .shift_sequence(&mut bytes, frame.seq_offset)?;
-            }
-            let scheme = self.config.fec_scheme();
-            // Whole-frame GF(2^16) FEC protects every shard uniformly, so without beam-raced
-            // row ordering there is no reason to run per-record segment-tree bin packing on the
-            // session thread (sending the raw codec record buffer directly eliminates both the
-            // O(N log B) framing pass and piece-by-piece shard copies at 1–8 Gbps).
-            if scheme == butterpollo_media_policy::fec_gf16::FecScheme::Gf16
-                && !self.config.pyrowave_row_order
-            {
-                None
-            } else {
-                let payload = pyrowave::aligned_payload_for_header_and_scheme(
-                    self.config.packet_size,
-                    header_bytes,
-                    scheme,
-                );
-                let framing = pyrowave::Framing::records_with_header(
-                    &bytes,
-                    payload,
-                    limit,
-                    self.config.pyrowave_row_order,
-                    header_bytes,
-                )?;
-                let chosen = if framing.len() <= budget {
-                    Some(framing)
-                } else {
-                    let minimum = self.config.min_fec.max(pyrowave::MIN_PARITY_SHARDS);
-                    let packets = if scheme == butterpollo_media_policy::fec_gf16::FecScheme::Gf16 {
-                        let slice = butterpollo_media_policy::fec_gf16::slice_bytes(
-                            self.config.packet_size,
-                        )
-                        .unwrap_or(1);
-                        let data = (framing.len() + header_bytes).div_ceil(slice);
-                        let pct = pyrowave::gf16_whole_frame_fec_percentage(
-                            self.critical_fec_percentage as usize,
-                        );
-                        let parity = butterpollo_media_policy::fec_gf16::Gf16Fec {
-                            percentage: pct,
-                            minimum,
-                        }
-                        .parity(data);
-                        data + parity
-                    } else {
-                        // The framing pass left the layout; a picture that goes out
-                        // whole is parsed.
-                        let critical_shards = match framing.layout_for_header(payload, header_bytes)
-                        {
-                            Some(stored) => stored.critical_shards,
-                            None => {
-                                pyrowave::layout_with_header(
-                                    framing.view(&bytes)?,
-                                    payload,
-                                    header_bytes,
-                                )?
-                                .critical_shards
-                            }
-                        };
-                        (framing.len() + header_bytes).div_ceil(self.config.packet_size - 16)
-                            + pyrowave::critical_parity_bound(
-                                critical_shards,
-                                self.critical_fec_percentage as usize,
-                                minimum,
-                            )
-                    };
-                    let allowance = (f64::from(kbps) * 125. * interval.as_secs_f64()) as usize;
-                    if packets * (self.config.packet_size + pyrowave::WIRE_OVERHEAD) <= allowance {
-                        Some(framing)
-                    } else {
-                        if self.config.pyrowave_row_order {
-                            self.warnings.event(
-                                "pyrowave_row_order",
-                                &row_order_dropped_message(self.config.packet_size),
-                                butterpollo_media_policy::EVENT_PERIOD,
-                            );
-                            if self
-                                .row_order_notice
-                                .due(Instant::now(), butterpollo_media_policy::EVENT_PERIOD)
-                            {
-                                tracing::warn!(
-                                    "PyroWave row order dropped: {} bytes framed ({} unframed) against a budget of {budget} bytes and a wire allowance of {allowance} bytes",
-                                    framing.len(),
-                                    bytes.len()
-                                );
-                            }
-                        }
-                        // The codec's packet as it is.
-                        None
-                    }
-                };
-                // Framing that leaves the packet whole sends it as it is.
-                chosen.filter(|framing| !framing.is_whole(&bytes))
-            }
-        } else {
-            Some(pyrowave::Framing::container(
-                &bytes,
-                self.packets[..written].iter().map(|p| (p.offset, p.size)),
-            )?)
+        let packets = self.packets[..written].iter().map(|p| (p.offset, p.size));
+        let framer = Framer {
+            config: &self.config,
+            critical_fec_percentage: self.critical_fec_percentage,
+            warnings: &*self.warnings,
+            row_order_notice: &mut self.row_order_notice,
+            size_notice: &mut self.size_notice,
         };
-        let encoded = Encoded {
+        let Some(encoded) = framer.frame(
             bytes,
-            framing,
-            unit: crate::encoder::Unit::Whole,
-            idr: true,
-            after_invalidation: false,
-            ltr_marked: false,
-            frame_cap_bytes: None,
-            reencoded: false,
-            frame_cap_target: None,
-            latency: Some(frame.begin.elapsed()),
-            ready_at: Some(Instant::now()),
-            presentation: Some(frame.captured),
-        };
-        if encoded.wire_len() > limit {
-            self.warnings.event(
-                "pyrowave_frame_size",
-                &frame_size_message(limit),
-                butterpollo_media_policy::EVENT_PERIOD,
-            );
-            if self
-                .size_notice
-                .due(Instant::now(), butterpollo_media_policy::EVENT_PERIOD)
-            {
-                tracing::warn!(
-                    "PyroWave frame of {} bytes dropped over the transport limit of {limit}",
-                    encoded.wire_len()
-                );
-            }
-            // Its buffer goes back to the pool as it drops.
+            packets,
+            frame.plan,
+            frame.begin,
+            frame.captured,
+            |bytes| {
+                if frame.seq_offset != 0 {
+                    self.repeat_cache.shift_sequence(bytes, frame.seq_offset)?;
+                }
+                Ok(())
+            },
+        )?
+        else {
             return Ok(None);
-        }
+        };
         if let Some(key) = frame.cache_repeat
             && let Ok(payload) = encoded.payload()
             && let Err(error) = self.repeat_cache.store(key, payload, frame.seq_offset)

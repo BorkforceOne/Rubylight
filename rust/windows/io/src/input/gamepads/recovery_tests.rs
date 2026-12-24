@@ -4,7 +4,7 @@ use super::*;
 use std::collections::VecDeque;
 
 fn handle_lost() -> anyhow::Error {
-    gamepad_backend::driver_error(windows::core::Error::from_hresult(E_HANDLE))
+    gamepad_backend::fake::refused()
 }
 
 fn fake_pads(driver: gamepad_backend::fake::Driver) -> Gamepads {
@@ -134,9 +134,7 @@ fn feedback_marks_pads_lost_when_deferred_unplug_or_recreate_fails_with_driver_l
     let global = slot.id();
     std::mem::forget(slot);
 
-    let removed_err = || -> anyhow::Error {
-        windows::core::Error::from_hresult(ERROR_DEVICE_REMOVED.to_hresult()).into()
-    };
+    let removed_err = || -> anyhow::Error { gamepad_backend::fake::removed().into() };
     let mut driver = gamepad_backend::fake::Driver::default();
     driver
         .feedback

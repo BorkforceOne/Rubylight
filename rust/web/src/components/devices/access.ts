@@ -1,6 +1,7 @@
 // What a paired device may do, in words: the presets the pairing choice and the device page
 // offer. The host keeps the same masks (`butterpollo_core::state`): `play` is
 // PLAY_DEVICE_PERMISSION, `view` LATER_DEVICE_PERMISSION and `all` FIRST_DEVICE_PERMISSION.
+import { linuxHost } from '../../lib/platform';
 import { FULL_CONTROL, PERM, PERM_ALL, type PairingAccess } from '../../lib/api';
 
 export type Access = PairingAccess;
@@ -18,7 +19,9 @@ export const ACCESS_CHOICES: { id: Access; label: string; hint: string }[] = [
   {
     id: 'play',
     label: 'Play games',
-    hint: 'Start games, join co-op games, and use the controller, touch, mouse and keyboard. Enough to play, and the safe choice for most devices.',
+    hint: linuxHost
+      ? 'Start games and use a controller, touch, mouse and keyboard.'
+      : 'Start games, join co-op games, and use the controller, touch, mouse and keyboard. Enough to play, and the safe choice for most devices.',
   },
   { id: 'view', label: 'Watch only', hint: 'See the stream, but not start games or use any controls.' },
   {

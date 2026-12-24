@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -104,14 +105,16 @@
           />
         </label>
         <div class="command-foot">
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={row.elevated}
-              onchange={(event) => setCommand(index, { elevated: event.currentTarget.checked })}
-            />
-            As administrator
-          </label>
+          {#if !linuxHost || row.elevated}
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={row.elevated}
+                onchange={(event) => setCommand(index, { elevated: event.currentTarget.checked })}
+              />
+              As administrator
+            </label>
+          {/if}
           <button
             type="button"
             class="remove"
@@ -156,14 +159,16 @@
           />
         </label>
         <div class="command-foot">
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={row.elevated}
-              onchange={(event) => setServerCommand(index, { elevated: event.currentTarget.checked })}
-            />
-            As administrator
-          </label>
+          {#if !linuxHost || row.elevated}
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={row.elevated}
+                onchange={(event) => setServerCommand(index, { elevated: event.currentTarget.checked })}
+              />
+              As administrator
+            </label>
+          {/if}
           <button
             type="button"
             class="remove"

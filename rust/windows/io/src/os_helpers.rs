@@ -1,11 +1,13 @@
-//! Local Win32 COM, build-number, System32 DLL loader, input thread priority, and high-res timer helpers for I/O modules.
+//! Local Win32 COM, build-number, System32 DLL loader, input thread priority, and timing helpers for I/O modules.
 use anyhow::{Result, bail};
-use std::time::Instant;
+pub(crate) use rubylight_transport::Timer;
+#[cfg(not(test))]
+use windows::Win32::System::Threading::*;
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::{Com::*, LibraryLoader::*, Performance::*, SystemInformation::*, Threading::*},
+        System::{Com::*, LibraryLoader::*, Performance::*, SystemInformation::*},
     },
     core::PCWSTR,
 };
@@ -112,53 +114,6 @@ pub(crate) fn qpc_ms() -> f64 {
         ticks as f64 * 1000. / frequency as f64
     } else {
         0.
-    }
-}
-
-pub(crate) struct Timer(HANDLE);
-impl Timer {
-    pub(crate) fn new() -> Result<Self> {
-        // SAFETY: Null attributes and name create a new unnamed timer; Timer closes it in Drop.
-        unsafe {
-            let timer = CreateWaitableTimerExW(
-                None,
-                PCWSTR::null(),
-                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                TIMER_ALL_ACCESS.0,
-            )
-            .or_else(|_| CreateWaitableTimerExW(None, PCWSTR::null(), 0, TIMER_ALL_ACCESS.0))?;
-            Ok(Self(timer))
-        }
-    }
-    pub(crate) fn until(&self, deadline: Instant) {
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return;
-            }
-            let ticks = -(remaining.as_nanos().div_ceil(100).min(i64::MAX as u128) as i64);
-            // SAFETY: `self.0` is live for this borrow and `ticks` outlives the call.
-            let armed = unsafe { SetWaitableTimer(self.0, &ticks, 0, None, None, false) }.is_ok();
-            if armed {
-                // SAFETY: `self.0` is live and closed only on Drop.
-                let res = unsafe { WaitForSingleObject(self.0, INFINITE) };
-                if res != WAIT_OBJECT_0 {
-                    std::thread::sleep(remaining);
-                    return;
-                }
-            } else {
-                std::thread::sleep(remaining);
-                return;
-            }
-        }
-    }
-}
-impl Drop for Timer {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is owned by this Timer and closed exactly once here.
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
     }
 }
 

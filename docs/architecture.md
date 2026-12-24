@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [For developers](README.md#for-developers) · [Configuration](configuration.md) · [Performance](performance.md) · [Developer guide](../rust/README.md)
 
-Rubylight turns a Windows display into a Moonlight stream. On Radeon and NVIDIA, captured pixels stay on the GPU, are prepared on D3D12 compute queues and go straight to the card's own encoder, AMF or NVENC. The host bounds outstanding work, so a busy encoder or network cannot turn into a growing queue of old pictures.
+Rubylight streams a display or game window from Windows or [Linux](linux.md) to Moonlight, Nightjar and browsers. On Windows with Radeon and NVIDIA, captured pixels stay on the GPU, are prepared on D3D12 compute queues and go straight to the card's own encoder, AMF or NVENC. The host bounds outstanding work, so a busy encoder or network cannot turn into a growing queue of old pictures.
 
 Rubylight uses AMD AMF, [NVIDIA NVENC](nvenc.md), Intel Quick Sync or PyroWave. Hardware codec availability depends on the selected adapter and driver. Physical displays, WGC, Desktop Duplication and the D3D11 fallback remain supported.
 
@@ -10,12 +10,13 @@ This document follows a frame from capture to delivery, then covers the process 
 
 ## Components
 
-The Windows host, the Moonlight protocol implementation, native helpers, the service and the installer are written in Rust; the released executables do not link the earlier C++ host. The browser console is a Svelte application. Codec libraries, GPU SDKs and third-party Windows drivers are external components.
+Both hosts, the Moonlight protocol implementation, native helpers, the Windows service and installer are written in Rust. The released executables do not link the earlier C++ host. The browser console is a Svelte application. Codec libraries, GPU SDKs and third-party Windows drivers are external components.
 
 | Component | Responsibility |
 | --- | --- |
 | [Core](../rust/core) | Pairing, encryption, RTSP/SDP, error correction, input parsing, permissions, configuration and durable state, and the encoder, pacing and display policies the host applies. Builds and is tested on any OS. |
 | [Windows integration](../rust/windows) | Capture, colour conversion, native encoders, audio, input, displays, frame limiting and Windows service integration. |
+| [Linux integration](../rust/linux) | Display and window selection, Wayland and X11 capture, PipeWire, Vulkan, VA-API and NVENC, input, launch and per-user desktop services. |
 | [Host](../rust/host) | HTTP/TLS, Moonlight endpoints, the console API, control and media transport, scheduling and session lifecycle. |
 | [Service](../rust/service) | The Windows service: starts and supervises the host in the console session. A workspace of its own with its own version, so its executable stays the same file across releases while that version is unchanged. |
 | [Setup](../rust/setup) | Installation, upgrades and package recovery. |
@@ -29,6 +30,69 @@ The Windows host, the Moonlight protocol implementation, native helpers, the ser
 | [Probes](../rust/probes) | The diagnostic probes the package ships: encoder throughput, error correction and video packetization. |
 
 The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.com/RamazanKara/Rubylight/tree/2.0.0-rc.23) keeps its sources. The [Rust build](building.md) uses the workspace at the repository root; the service and the display and virtual gamepad drivers build as workspaces of their own, and Nightjar's protocol crate comes from `client/protocol` by path.
+
+## Linux frame and session ownership
+
+The host, stream loop and console API are shared. Cargo selects the platform implementation of
+the graphics, display and I/O interfaces. A single user service runs in the graphical session.
+Losing the active login session ends its streams and revokes kernel input devices.
+
+Both platforms use [media policy](../rust/core/media-policy/src) for negotiation, pacing,
+loss recovery, FEC, overlay geometry and the lifetime of devices prepared before capture.
+Each encoder returns an [encoded frame or slice](../rust/core/media-policy/src/encoded.rs).
+Its packetizer view includes any PyroWave framing. Dropping the last owner returns large
+buffers to the same pool on both platforms. The last stream drains the pool after teardown.
+[Capture types](../rust/core/media-policy/src/capture_policy/picture.rs),
+[Frame Warp layout](../rust/core/media-policy/src/frame_warp/compute.rs) and
+[PyroWave repeats](../rust/core/media-policy/src/pyrowave/repeat.rs) are shared.
+The [helper interface](../rust/core/media-policy/src/user_helper.rs) separates
+codec and driver checks from native process launches and IPC.
+The [HDR reference](../rust/core/media-policy/src/hdr/color.rs) defines the display peak,
+HLG and SDR tone mapping used to check the platform shaders.
+
+The [controller worker](../rust/core/session/src/gamepad_thread.rs) owns queuing, attachment
+and recovery. Each platform supplies the driver and wake signal. The [USB/IP attachment](../rust/core/input-policy/src/usbip/attached.rs)
+holds a numbered slot until the driver releases the device.
+
+The Linux desktop backend resolves an output or a particular application window. Direct Wayland
+capture uses image copy or screencopy. PipeWire carries frames from Mutter, KWin, a portal or
+the host's Gamescope process. X11 capture uses local shared memory and damage events. A window
+stream checks ownership and uses a compositor token or redirected pixmap. Waiting for the window
+produces a blank picture. Only an explicit desktop action changes the source to a monitor.
+
+Gamescope holds the selected game, display, input channel and audio routes for the launch.
+Reconnects, moves and approved guests reuse the same reservation held by the running process.
+Guests can capture its audio without changing the owner’s speaker route. Losing that reservation
+ends capture. The private compositor runs as the same user and supplies no account boundary.
+
+When capture and encoder agree on the device, format, modifier and synchronization, DMA-BUF
+keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer. The
+selected encoder still applies. A hardware failure never selects software automatically.
+[The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
+reply address selection. Only socket operations, control messages and timers are platform
+specific. Linux uses native UDP segmentation for regular batches and `sendmmsg` for uneven
+packets, advancing only by the number accepted before the next pacing deadline.
+
+### Linux Work sessions
+
+[Session policy](../rust/core/session/src/workstation) owns grants, attachments, application
+pinning, transfer limits, presentation pacing and the private supervisor RPC. The
+[host](../rust/host/stream/src/workstation) runs one coordinator for either platform.
+Only the local launcher, handles and worker routes depend on the operating system.
+
+The [Linux launcher](../rust/linux/io/src/workstation/supervisor) starts Bubblewrap under
+the active account. The owner and worker prove their identity with kernel credentials,
+process handles and the private namespaces. The owner holds Xvfb and Openbox. A profile
+lock lasts until the sandbox exits. The host passes a verified directory descriptor for
+Work Documents and a separate descriptor for each approved executable. The worker never
+asks the host to open an executable by name.
+
+A grant change interrupts the worker over a separate socket. Each service request also
+carries the grant generation that sent it. Old video, input, microphone and clipboard
+work stops at this boundary. XDamage wakes a quiet feed and the private PipeWire graph
+runs only when requested. A resize checks the live windows, retires the old input route
+and changes the single Xvfb output. Recovery checks the sandbox lock before forgetting
+the private panel. It cannot change a monitor on the local desktop.
 
 ## The Radeon frame path
 
@@ -106,7 +170,7 @@ Pairing, app discovery and launch requests enter through the [Moonlight HTTP end
 
 The host keeps an explicit session state (idle, preparing, launching, streaming, suspended, stopping) that records what the stock Moonlight flows already do. Disconnect, End session and Close game are transitions between those states. Radeon or NVIDIA driver settings a client writes are journaled on disk and restored when the session ends, so a crash cannot leave them changed. [Session actions](configuration.md#session-actions) and [Radeon settings](configuration.md#radeon-settings-with-restore) describe the behaviour.
 
-Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/windows/io/src/input/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
+Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/core/session/src/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
 
 ## Stream extensions
 

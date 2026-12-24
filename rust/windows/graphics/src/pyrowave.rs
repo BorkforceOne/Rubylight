@@ -34,13 +34,16 @@ use windows::{
 };
 #[cfg(test)]
 mod decode_tests;
-mod repeat;
 mod slot;
-use repeat::{RepeatCache, RepeatKey};
+use pyrowave::repeat;
+type RepeatKey = repeat::RepeatKey<ID3D11Texture2D>;
+type RepeatCache = repeat::RepeatCache<ID3D11Texture2D>;
 #[cfg(test)]
 use slot::WARMUP_MIN_BUDGET;
 use slot::{Slot, finish_warmup, source_rebuilds_slots, warmup_budget};
 mod encode;
+use butterpollo_media_policy::pyrowave::encode as framing;
+use framing::*;
 mod runtime;
 pub use runtime::available;
 use runtime::*;

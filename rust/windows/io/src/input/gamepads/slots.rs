@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[cfg(windows)]
 pub fn open_interface(guid: GUID) -> Result<HANDLE> {
     // SAFETY: The sized SetupAPI structures and aligned detail buffer remain live through each call; the terminated device path is consumed before the device set is destroyed.
     unsafe {
@@ -51,6 +52,7 @@ pub fn open_interface(guid: GUID) -> Result<HANDLE> {
 }
 
 /// Whether a device offering this interface is present, without opening it.
+#[cfg(windows)]
 pub(in crate::input) fn interface_present(guid: GUID) -> bool {
     // SAFETY: the sized interface structure stays live through the call, and
     // the device set is destroyed once, after it.
@@ -145,12 +147,7 @@ pub(super) fn reclaim_until_lost(
                 // The VHF driver returns `STATUS_NOT_FOUND` (`ERROR_NOT_FOUND`) only when
                 // the slot is already `SlotState::Empty` (another live handle's slot returns
                 // `AccessDenied`), so the slot was already released when the previous handle closed.
-                let already_empty = error.chain().any(|cause| {
-                    cause
-                        .downcast_ref::<windows::core::Error>()
-                        .is_some_and(|e| e.code() == ERROR_NOT_FOUND.to_hresult())
-                });
-                if already_empty {
+                if gamepad_backend::answered(&error, DriverStatus::NotFound) {
                     tracing::debug!(
                         slot = global,
                         "stranded virtual controller slot is already empty in driver; reclaiming"
@@ -236,11 +233,7 @@ impl Drop for Slot {
 /// USB/IP pads are real USB devices on usbip-win2's vhci bus that Windows
 /// re-enumerates itself (see `recreate`).
 pub(super) fn device_removed(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<windows::core::Error>()
-            .is_some_and(|error| error.code() == ERROR_DEVICE_REMOVED.to_hresult())
-    })
+    gamepad_backend::answered(error, DriverStatus::DeviceRemoved)
 }
 
 impl Drop for Gamepads {

@@ -6,6 +6,7 @@ import { GAMES_PAGE_KEY_SET } from '../../lib/schema/tiers';
 import {
   categoriesOf,
   groupAnchor,
+  otherPlatform,
   placeOf,
   topicGroup,
   topicTab,
@@ -74,7 +75,7 @@ export function countChangedByTab(
 /** Stored or newly added keys the schema does not describe. */
 export function findUnknownKeys(config: Config, edits: Edits, byKey: ReadonlyMap<string, Setting>): string[] {
   return [...new Set([...Object.keys(config), ...Object.keys(edits)])]
-    .filter((key) => !byKey.has(key) && !NOT_SETTINGS.has(key))
+    .filter((key) => !byKey.has(key) && !NOT_SETTINGS.has(key) && !otherPlatform.has(key))
     .sort();
 }
 

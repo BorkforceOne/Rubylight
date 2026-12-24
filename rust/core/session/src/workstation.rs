@@ -26,6 +26,7 @@ pub mod game;
 pub mod native;
 pub mod presentation;
 pub mod provider;
+pub mod readback;
 pub mod retained;
 pub mod session_rate;
 pub mod setup;

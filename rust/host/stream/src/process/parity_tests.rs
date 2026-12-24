@@ -44,17 +44,27 @@ fn sdl_gamepad_hint_reaches_the_game_and_its_child_but_not_hooks() {
         Err(_) => std::env::var(raw).ok(),
     };
     let folder = &f.host.directory;
+    #[cfg(windows)]
     let probe = folder.join("read-pad.cmd");
     // Read each process's own environment, without expansion by its parent shell.
+    #[cfg(windows)]
     std::fs::write(
         &probe,
         "@echo off\r\n> %1 set SDL_JOYSTICK_\r\nexit /b 0\r\n",
     )
     .unwrap();
     let command = |name: &str| {
+        #[cfg(windows)]
+        {
+            format!(
+                r#"cmd.exe /d /c call "{}" "{}""#,
+                probe.display(),
+                folder.join(name).display()
+            )
+        }
+        #[cfg(target_os = "linux")]
         format!(
-            r#"cmd.exe /d /c call "{}" "{}""#,
-            probe.display(),
+            "env | grep '^SDL_JOYSTICK_' | sort >\"{}\"",
             folder.join(name).display()
         )
     };
@@ -207,12 +217,17 @@ fn stopping_an_app_ends_its_state_commands_and_runs_undo() {
     let ready = fixture.host.directory.join("ready.txt");
     let stale = fixture.host.directory.join("stale.txt");
     let pause = fixture.host.directory.join("pause.txt");
+    let wait = if cfg!(windows) {
+        "& ping -n 15 127.0.0.1 >nul &"
+    } else {
+        "; sleep 2 ;"
+    };
     let elevated = butterpollo_win_io::process::user_environment().is_err();
     let app: App = serde_json::from_value(json!({
         "name": "State command cancellation",
         "prep-cmd": [{"do": format!("echo prepared>\"{}\"", trace.display()),
             "undo": format!("echo undone>>\"{}\"", trace.display()), "elevated": elevated}],
-        "state-cmd": [{"do": format!("echo ready>\"{}\" & ping -n 15 127.0.0.1 >nul & echo stale>\"{}\"", ready.display(), stale.display()),
+        "state-cmd": [{"do": format!("echo ready>\"{}\" {wait} echo stale>\"{}\"", ready.display(), stale.display()),
             "undo": format!("echo queued-pause>\"{}\"", pause.display()), "elevated": elevated}]
     })).unwrap();
     let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
@@ -424,7 +439,7 @@ fn preparation_undo_and_failed_preparation_keep_global_order_and_rollback() {
     );
     std::fs::write(&trace, "").unwrap();
     app.prep.push(PrepCommand {
-        r#do: "exit /b 7".into(),
+        r#do: if cfg!(windows) { "exit /b 7" } else { "exit 7" }.into(),
         undo: command("must-not-run"),
         elevated,
         extra: Default::default(),
@@ -454,6 +469,7 @@ fn a_stopped_launch_whose_command_would_not_end_says_stopped_not_timed_out() {
     );
 }
 
+#[cfg(windows)] // The commands are PowerShell's.
 #[test]
 fn a_stopped_launch_ends_its_running_preparation_command_and_undoes_the_finished_ones() {
     let elevated = butterpollo_win_io::process::user_environment().is_err();
@@ -520,6 +536,7 @@ fn a_stopped_launch_ends_its_running_preparation_command_and_undoes_the_finished
 
 /// A command that starts a hidden `ping` (a helper that outlives the command), writes its pid
 /// and creation time (100 ns since 1601) to `pid` and exits 0.
+#[cfg(windows)]
 fn starts_helper(pid: &std::path::Path) -> String {
     format!(
         "powershell -NoProfile -NonInteractive -Command \"$p = Start-Process -FilePath ping.exe -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; '{{0}} {{1}}' -f $p.Id, $p.StartTime.ToFileTimeUtc() | Set-Content -Encoding ascii -LiteralPath '{}'\"",
@@ -529,12 +546,15 @@ fn starts_helper(pid: &std::path::Path) -> String {
 /// The helper `starts_helper` started, ended when the test is done whatever its outcome. It is
 /// opened by its pid and creation time together, so a process that was given the pid after the
 /// helper ended is never taken for it, nor ended.
+#[cfg(windows)]
 struct Helper {
     handle: Option<windows::Win32::Foundation::HANDLE>,
     created: u64,
 }
+#[cfg(windows)]
 // SAFETY: a process handle may be used and closed from any thread.
 unsafe impl Send for Helper {}
+#[cfg(windows)]
 impl Helper {
     fn from(pid: &std::path::Path) -> Self {
         use windows::Win32::{
@@ -579,6 +599,7 @@ impl Helper {
         })
     }
 }
+#[cfg(windows)]
 impl Drop for Helper {
     fn drop(&mut self) {
         use windows::Win32::{
@@ -596,6 +617,7 @@ impl Drop for Helper {
     }
 }
 
+#[cfg(windows)] // The commands are PowerShell's.
 #[test]
 fn a_program_a_preparation_command_left_running_is_never_taken_for_the_game() {
     // The helper is a fullscreen window on the stream's display, created after the launch
@@ -628,6 +650,7 @@ fn a_program_a_preparation_command_left_running_is_never_taken_for_the_game() {
     );
     assert_eq!(verdict, ForegroundVerdict::NotForeign);
 }
+#[cfg(windows)] // The commands are PowerShell's.
 #[test]
 fn what_a_finished_preparation_command_started_keeps_running() {
     // Issue 135: a boot-screen helper the preparation command started must still run when the
@@ -647,6 +670,7 @@ fn what_a_finished_preparation_command_started_keeps_running() {
     assert!(!helper.ends_within(Duration::from_millis(500)));
 }
 
+#[cfg(windows)] // The commands are PowerShell's.
 #[test]
 fn what_a_failed_preparation_command_started_is_ended_with_it() {
     // Only a command that ended with exit code 0 leaves its programs running: a failed one
@@ -670,6 +694,7 @@ fn what_a_failed_preparation_command_started_is_ended_with_it() {
     assert!(helper.ends_within(Duration::from_secs(5)));
 }
 
+#[cfg(windows)] // The commands are PowerShell's.
 #[test]
 fn what_a_finished_undo_command_started_keeps_running() {
     // `undo: start "" app.exe` brings a program back after the stream.
@@ -690,16 +715,24 @@ fn what_a_finished_undo_command_started_keeps_running() {
 #[test]
 fn application_executable_paths_preserve_shell_environment_expansion() {
     let elevated = butterpollo_win_io::process::user_environment().is_err();
+    #[cfg(windows)]
     let system_root = std::env::var("SystemRoot").unwrap();
+    #[cfg(windows)]
+    let command = format!("\"{system_root}\\%RUBYLIGHT_TEST_SYSTEM32%\\cmd.exe\" /d /c exit 0");
+    #[cfg(target_os = "linux")]
+    let command = r#""/$RUBYLIGHT_TEST_SYSTEM32/sh" -c 'exit 0'"#;
     let app: App = serde_json::from_value(json!({
         "name":"Shell expansion",
-        "cmd":format!("\"{system_root}\\%RUBYLIGHT_TEST_SYSTEM32%\\cmd.exe\" /d /c exit 0"),
+        "cmd": command,
         "elevated":elevated
     }))
     .unwrap();
     let running = RunningApp::with_environment(
         &app,
-        BTreeMap::from([("RUBYLIGHT_TEST_SYSTEM32".into(), "System32".into())]),
+        BTreeMap::from([(
+            "RUBYLIGHT_TEST_SYSTEM32".into(),
+            if cfg!(windows) { "System32" } else { "bin" }.into(),
+        )]),
     )
     .unwrap();
     assert_eq!(
@@ -713,6 +746,7 @@ fn application_executable_paths_preserve_shell_environment_expansion() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn programs_on_drives_the_host_cannot_see_start_with_the_users_token() {
     // As the service, the host runs as SYSTEM and does not see a drive the
@@ -857,14 +891,25 @@ fn connection_commands_report_the_display_size_not_the_capped_picture() {
 
 #[test]
 fn natural_exit_leaves_foreign_game_running_while_explicit_stop_closes_it() {
-    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let spawn_foreign = || {
-        let child = Command::new("ping.exe")
-            .args(["-n", "30", "127.0.0.1"])
-            .creation_flags(CREATE_NO_WINDOW)
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("ping.exe");
+            command
+                .args(["-n", "30", "127.0.0.1"])
+                .creation_flags(0x0800_0000);
+            command
+        };
+        #[cfg(target_os = "linux")]
+        let mut command = {
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            command
+        };
+        let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
