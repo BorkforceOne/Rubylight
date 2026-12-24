@@ -235,6 +235,10 @@ impl PrivateWorker {
 
 type PrivateFeed<S> = Worker<WatchedPort<WorkstationMedia>, S>;
 
+/// How long the end of a game's worker waits for its stream to ask once more. Sound is due
+/// every 5 ms.
+const LAST_ANSWER: Duration = Duration::from_millis(250);
+
 struct WindowsVideo<F: WindowFactory> {
     /// The one game of a background game's worker, and whether it is set up.
     game: Option<(u32, bool)>,
@@ -255,6 +259,20 @@ impl<F: WindowFactory> WindowsVideo<F> {
         let devices = WorkerDevices::acquire(self.game.is_some())
             .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
         Ok(self.devices.insert(Rc::new(devices)).clone())
+    }
+
+    /// The worker is about to end. If a controller is why, its stream still hears so with its
+    /// next request: after that the host only finds the session gone.
+    fn last_answers(&mut self) {
+        if (self.devices.as_ref()).is_none_or(|devices| devices.unchanged()) {
+            return;
+        }
+        let until = Instant::now() + LAST_ANSWER;
+        while !self.feeds.is_empty() && Instant::now() < until {
+            // One that has answered fails as soon as the host has closed its end.
+            self.feeds.retain_mut(|feed| feed.pump().is_ok());
+            super::wait_for_pipe(Duration::from_micros(250));
+        }
     }
 }
 
@@ -507,9 +525,14 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
         match (services.as_mut(), endpoint.bound_worker()) {
             (Some(server), Some((worker, generation))) => {
                 let heard = server.verify_playback(worker, generation, &mut video);
-                service::during(HelperStep::Sound, heard)?;
-                let served = server.pump(worker, generation, &mut video);
-                busy |= service::during(HelperStep::Request, served)?;
+                let served = service::during(HelperStep::Sound, heard).and_then(|()| {
+                    let served = server.pump(worker, generation, &mut video);
+                    service::during(HelperStep::Request, served)
+                });
+                if served.is_err() {
+                    video.last_answers();
+                }
+                busy |= served?;
             }
             (Some(server), None) => {
                 server.invalidate_playback();

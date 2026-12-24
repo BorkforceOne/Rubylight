@@ -24,9 +24,12 @@ pub(super) const ANNOUNCES: u8 = 75;
 /// As often as Windows draws a session that was opened for it.
 pub(super) const DRAWN: Duration = Duration::from_millis(17);
 
+/// A controller was connected at the PC after the first pictures.
+pub(super) const NEW_CONTROLLER: u8 = 76;
+
 /// Whether the fake worker shows a game. Every marker above is one with its own trouble.
 pub(super) fn is_game(marker: u8) -> bool {
-    marker == 66 || (LOSS_DURING_AUDIO..=ANNOUNCES).contains(&marker)
+    marker == 66 || (LOSS_DURING_AUDIO..=NEW_CONTROLLER).contains(&marker)
 }
 
 // First stereo packet from libopus in restricted low-delay mode, 48 kHz,

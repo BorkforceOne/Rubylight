@@ -500,6 +500,12 @@ where
         let end = self.plays().detach(&s.launch.id);
         tracing::info!(client = %s.launch.client.name, ?end, ?carried, "background game stream over");
         match (end.text(), carried) {
+            // The worker ends with the session, and its last word says why.
+            (_, Err(refusal @ (Refusal::ControllerCame | Refusal::ControllersChanged)))
+                if matches!(end, End::Left | End::SessionLost | End::ControllersChanged) =>
+            {
+                Err(refusal.into())
+            }
             (Some(text), _) if end == End::GameClosed => {
                 s.launch.warnings.set("background_game", text);
                 Ok(())

@@ -273,12 +273,16 @@ fn stopped(error: &CoordinatorError, lost: Refusal) -> Refusal {
     match error {
         // The device left or came back over another way.
         CoordinatorError::NotOwned => Refusal::Cancelled,
-        CoordinatorError::Provider(error) => match WorkerRefusal::from_error(error) {
-            Some(refusal) if refusal.step == Some(RefusalStep::FeedEncoderStart) => {
-                Refusal::Encoder
+        CoordinatorError::Provider(error) => {
+            match WorkerRefusal::from_error(error).and_then(|refusal| refusal.step) {
+                Some(RefusalStep::FeedEncoderStart) => Refusal::Encoder,
+                Some(RefusalStep::FeedDeviceCame) => Refusal::ControllerCame,
+                Some(RefusalStep::FeedDeviceGone | RefusalStep::FeedControllers) => {
+                    Refusal::ControllersChanged
+                }
+                _ => lost,
             }
-            _ => lost,
-        },
+        }
         _ => lost,
     }
 }

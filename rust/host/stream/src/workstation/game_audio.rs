@@ -75,8 +75,9 @@ impl Route {
 
     pub(super) fn check(&self, id: u64) -> Result<()> {
         ensure!(id == u64::from(self.game), "different game");
-        ensure!(!self.lost.replace(true), "game route retired");
+        // Names what came or went each time, also for a route it has retired already.
         self.controllers.check()?;
+        ensure!(!self.lost.replace(true), "game route retired");
         (self.speakers)().map_err(|error| {
             match classify(&error, RefusalReason::Application).step {
                 Some(_) => error,

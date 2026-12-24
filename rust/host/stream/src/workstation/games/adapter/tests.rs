@@ -253,6 +253,33 @@ fn a_stream_that_fails_says_why_and_its_game_waits_for_the_next_try() {
     }
 }
 
+/// The worker's last word, not only that its session is gone.
+#[test]
+fn a_controller_at_the_pc_that_ended_the_game_is_named_to_its_device() {
+    for refusal in [
+        Refusal::ControllerCame,
+        Refusal::ControllersChanged,
+        Refusal::Picture,
+    ] {
+        let test = Test::new();
+        let launch = test.open(test.launch()).unwrap();
+        let stream = test.connect(&launch);
+        stream.plays();
+        {
+            let mut pc = test.world.pc();
+            (pc.lose, pc.gone) = (Some(refusal), true);
+        }
+        let told = stream.over(&test.fixture.host).unwrap_err().to_string();
+        let expected = if refusal == Refusal::Picture {
+            End::SessionLost.text().unwrap()
+        } else {
+            refusal.text()
+        };
+        assert_eq!(told, expected);
+        assert!(test.games.status().is_none(), "{refusal:?}");
+    }
+}
+
 #[test]
 fn the_pcs_owner_ends_the_game_and_its_device_hears_who_did() {
     let test = Test::new();

@@ -224,29 +224,34 @@ fn background_game_opens_plays_pauses_returns_and_closes_its_session() {
 
 /// The worker's answer names the step, and the device hears what to do about it.
 #[test]
-fn a_card_that_starts_no_encoder_is_named_as_the_reason() {
-    let mut test = Test::new(None);
-    *test.calls.media.game_marker.lock().unwrap() = Some(NO_ENCODER);
-    test.launch("one").unwrap();
-    let (at, pass) = test.plays.attach("one").unwrap();
-    let mut launch = launch();
-    launch.id = "one".into();
-    let session = Session::new(launch, announced());
-    let mut reel = test
-        .plays
-        .desk()
-        .stream(at, &session, session.config.packet_size, pass)
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
-    let refusal = loop {
-        assert!(Instant::now() < until, "no answer");
-        let due = reel.due().unwrap();
-        if let Err(refusal) = reel.picture(due, &mut Vec::new()) {
-            break refusal;
-        }
-    };
-    assert_eq!(refusal, Refusal::Encoder);
-    assert!(session.stopping());
+fn a_worker_that_ends_the_game_names_the_reason() {
+    for (marker, reason) in [
+        (NO_ENCODER, Refusal::Encoder),
+        (NEW_CONTROLLER, Refusal::ControllerCame),
+    ] {
+        let mut test = Test::new(None);
+        *test.calls.media.game_marker.lock().unwrap() = Some(marker);
+        test.launch("one").unwrap();
+        let (at, pass) = test.plays.attach("one").unwrap();
+        let mut launch = launch();
+        launch.id = "one".into();
+        let session = Session::new(launch, announced());
+        let mut reel = test
+            .plays
+            .desk()
+            .stream(at, &session, session.config.packet_size, pass)
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let refusal = loop {
+            assert!(Instant::now() < until, "no answer");
+            let due = reel.due().unwrap();
+            if let Err(refusal) = reel.picture(due, &mut Vec::new()) {
+                break refusal;
+            }
+        };
+        assert_eq!(refusal, reason);
+        assert!(session.stopping());
+    }
 }
 
 #[test]

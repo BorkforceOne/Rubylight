@@ -3,6 +3,9 @@
 
 use std::fmt;
 
+const CONTROLLERS_CHANGED: &str =
+    "The controllers at the PC changed, so your stream ended. Start the game again.";
+
 /// The game was not started, or its device was not let back in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -34,6 +37,10 @@ pub enum Refusal {
     /// Another controller is readable from the game's session.
     PcController,
     Controllers,
+    /// One became readable there while the game ran, which ended its session.
+    ControllerCame,
+    /// As before, with a controller that left or other ones than at the start.
+    ControllersChanged,
     Start,
     NoWindow,
     Exited,
@@ -94,11 +101,15 @@ impl Refusal {
                 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed."
             }
             Self::PcController => {
-                "A controller is connected to the PC, and the game would read it too. Disconnect it there, then start the game again."
+                "A controller is connected to the PC or used in another stream, and the game would read it too. Disconnect it there, then start the game again."
             }
             Self::Controllers => {
                 "Rubylight could not confirm that only your controller reaches the game, so it stayed closed. Try again."
             }
+            Self::ControllerCame => {
+                "A controller was connected at the PC or in another stream. The game would read it too, so Rubylight closed the game. Disconnect that controller, then start the game again."
+            }
+            Self::ControllersChanged => CONTROLLERS_CHANGED,
             Self::Start => {
                 "Windows could not start the game. Check the .exe in this library entry."
             }
@@ -158,9 +169,7 @@ impl End {
         Some(match self {
             Self::Left | Self::Quit => return None,
             Self::GameClosed => "The game closed.",
-            Self::ControllersChanged => {
-                "A controller or other input device changed at the PC. Your game is paused and still open. Start it again to go on."
-            }
+            Self::ControllersChanged => CONTROLLERS_CHANGED,
             Self::SoundLost => {
                 "The PC’s sound devices changed, so Rubylight could no longer keep the game’s sound to you and closed it."
             }
@@ -176,7 +185,7 @@ impl End {
 mod tests {
     use super::*;
 
-    const ALL: [Refusal; 26] = [
+    const ALL: [Refusal; 28] = [
         Refusal::NotReady,
         Refusal::WorkOpen,
         Refusal::OtherPlayer,
@@ -197,6 +206,8 @@ mod tests {
         Refusal::NoPrivatePad,
         Refusal::PcController,
         Refusal::Controllers,
+        Refusal::ControllerCame,
+        Refusal::ControllersChanged,
         Refusal::Start,
         Refusal::NoWindow,
         Refusal::Exited,

@@ -529,7 +529,13 @@ impl WindowSource for LargeWindow {
         }
     }
     fn recheck(&mut self) -> Result<(), ProviderError> {
+        use host::supervisor::{RefusalReason, RefusalStep};
         self.video.recheck()?;
+        if self.video.marker == game::NEW_CONTROLLER && self.acquired >= 3 {
+            return Err(RefusalReason::Application
+                .at(RefusalStep::FeedDeviceCame)
+                .into_error());
+        }
         if self.lose_after_check {
             // The last worker check succeeded, then a notification arrived
             // while the completed audio was on its way back to the host.
