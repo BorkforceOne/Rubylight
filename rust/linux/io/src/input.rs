@@ -19,6 +19,7 @@ mod gamepad_backend;
 mod gamepad_signal;
 #[path = "../../../windows/io/src/input/gamepads.rs"]
 mod gamepads;
+mod mouse_removal;
 mod touch_pen;
 mod uinput;
 mod usbip_pad;

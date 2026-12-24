@@ -1019,7 +1019,8 @@ fn individual_joycon_supports_motion_battery_and_preserves_sl_sr_paddles() {
     );
 }
 
-/// #362: both Steam pads have a mouse in them.
+/// #362: both Steam pads have a mouse in them. Linux leaves none out.
+#[cfg(windows)]
 #[test]
 fn steam_controls_get_no_steam_pad_where_a_removed_mouse_breaks_the_pc() {
     use crate::input::mouse_removal::tests::{BREAKS, codes};
