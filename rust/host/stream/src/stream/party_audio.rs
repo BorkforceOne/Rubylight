@@ -211,13 +211,18 @@ impl PartyHub {
         &self.voice_bus
     }
 
+    /// Whether a mirror may need a 48 kHz copy. Only `push_mirror` admits a producer.
+    pub(super) fn mirror_active(&self) -> bool {
+        self.mirror_active.load(Ordering::Relaxed)
+    }
+
     /// Lock-free hot-path mirror tap called from the owner's audio thread after `CouchAudio::process`.
     /// Executes one relaxed atomic load (0.00 ms) when couch mirroring is off, and admits only the
     /// single designated owner `launch_id` while holding the read guard so `CouchMirrorRing` stays
     /// strictly single-producer even if two non-guest streams briefly overlap during reconnect.
     #[inline]
     pub fn push_mirror(&self, launch_id: &str, samples: &[f32], channels: usize) {
-        if !self.mirror_active.load(Ordering::Relaxed) {
+        if !self.mirror_active() {
             return;
         }
         if let Ok(guard) = self.mirror_ring.try_read()

@@ -477,18 +477,9 @@ impl Media {
         });
         // Downsample tap to 48 kHz for hardcoded-48 kHz party mirror and audio_haptics when
         // streaming Hi-Res PCM (44.1/88.2/96/176.4 kHz) at native sample rate.
-        let mut hires_tap = if hires {
-            Some((
-                butterpollo_media_policy::audio::Resampler::with_output_rate(
-                    target_rate,
-                    48_000,
-                    client_channels,
-                )?,
-                Vec::with_capacity(audio_sink::HAPTICS_TAP_FRAMES * client_channels),
-            ))
-        } else {
-            None
-        };
+        let mut hires_tap = hires
+            .then(|| HiResTap::new(target_rate, client_channels))
+            .transpose()?;
         while !s.stopping() && !h.stop.load(Ordering::Acquire) {
             // The wait runs to the earliest deadline, not on a fixed tick: the
             // next packet deadline, or the once-a-second device check when that
@@ -814,9 +805,10 @@ impl Media {
                     }
                     // Haptics from game audio (and party mirror under Hi-Res PCM) run at 48 kHz.
                     if index >= pre_processed {
-                        if let Some((tap, tap_buf)) = &mut hires_tap {
-                            tap.push_slice_clamped(samples);
-                            while tap.read_into(audio_sink::HAPTICS_TAP_FRAMES, tap_buf) {
+                        if let Some(tap) = &mut hires_tap {
+                            let wanted = s.audio_haptics.wanted()
+                                || (party_controls.is_some() && h.party_audio.mirror_active());
+                            tap.push(samples, wanted, |tap_buf| {
                                 if party_controls.is_some() {
                                     h.party_audio.push_mirror(
                                         &s.launch.id,
@@ -825,7 +817,7 @@ impl Media {
                                     );
                                 }
                                 s.audio_haptics.push(tap_buf, client_channels);
-                            }
+                            });
                         } else if frames > 480 {
                             for chunk in
                                 samples.chunks(audio_sink::HAPTICS_TAP_FRAMES * client_channels)
@@ -837,6 +829,8 @@ impl Media {
                         }
                     }
                 }
+            } else if let Some(tap) = &mut hires_tap {
+                tap.stop();
             }
             let now = Instant::now();
             if let Some(report) = loss.report(now) {
@@ -849,6 +843,47 @@ impl Media {
             }
         }
         Ok(())
+    }
+}
+
+/// The 48 kHz copy of Hi-Res PCM for controller haptics and the PC speakers.
+/// The client always receives the native rate, even while this copy is idle.
+struct HiResTap {
+    resampler: butterpollo_media_policy::audio::Resampler,
+    block: Vec<f32>,
+    active: bool,
+}
+
+impl HiResTap {
+    fn new(rate: u32, channels: usize) -> Result<Self> {
+        Ok(Self {
+            resampler: butterpollo_media_policy::audio::Resampler::new(rate, channels)?,
+            block: Vec::with_capacity(audio_sink::HAPTICS_TAP_FRAMES * channels),
+            active: false,
+        })
+    }
+
+    fn stop(&mut self) {
+        if self.active {
+            // Drop both partial blocks and filter history before the next listener.
+            self.resampler.reset();
+            self.active = false;
+        }
+    }
+
+    fn push(&mut self, samples: &[f32], wanted: bool, mut send: impl FnMut(&[f32])) {
+        if !wanted {
+            self.stop();
+            return;
+        }
+        self.active = true;
+        self.resampler.push_slice_clamped(samples);
+        while self
+            .resampler
+            .read_into(audio_sink::HAPTICS_TAP_FRAMES, &mut self.block)
+        {
+            send(&self.block);
+        }
     }
 }
 
@@ -866,7 +901,7 @@ mod tests {
         AudioCapture, AudioPace, ChunkAssembler, HAPTICS_TAP_FRAMES, Packets, collect_chunked_into,
         retire,
     };
-    use super::surround_shortfall;
+    use super::{HiResTap, surround_shortfall};
     use anyhow::Result;
     use butterpollo_input_policy::audio_haptics::{Arbiter, Settings, Tap};
     use butterpollo_input_policy::haptics;
@@ -874,6 +909,26 @@ mod tests {
     use butterpollo_media_policy::audio::HostLoss;
     use std::collections::VecDeque;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn idle_hires_tap_skips_resampling_and_restarts_with_fresh_five_ms_blocks() {
+        let mut tap = HiResTap::new(96_000, 2).unwrap();
+        let mut blocks = 0;
+        tap.push(&[0.5; 720 * 2], true, |_| blocks += 1);
+        assert_eq!(blocks, 1);
+        assert!(tap.resampler.queued() > 0);
+        for _ in 0..2 {
+            tap.push(&[0.75; 960 * 2], false, |_| panic!("idle tap sent audio"));
+            assert_eq!(tap.resampler.queued(), 0);
+        }
+        tap.push(&[0.0; 320 * 2], true, |_| panic!("stale audio"));
+        tap.push(&[0.0; 650 * 2], true, |block| {
+            assert_eq!(block.len(), HAPTICS_TAP_FRAMES * 2);
+            assert!(block.iter().all(|&sample| sample == 0.0));
+            blocks += 1;
+        });
+        assert_eq!(blocks, 3);
+    }
 
     #[test]
     fn chunked_passthrough_taps_audio_haptics_at_5ms_without_truncation() {
