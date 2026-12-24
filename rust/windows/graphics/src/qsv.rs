@@ -11,6 +11,7 @@
 //! Only hardware encoding is accepted: software or partial acceleration is refused.
 
 mod adapter;
+mod blur;
 mod config;
 mod frames;
 mod repairs;
@@ -491,6 +492,13 @@ impl Encoder {
         self.repeat = repeat;
     }
 
+    /// See [`crate::encoder::Encoder::set_packets_lost`].
+    pub fn set_packets_lost(&mut self, lost: bool) {
+        if lost {
+            self.session.line_trouble();
+        }
+    }
+
     /// Whether `image` lives on the same D3D11 device as this encoder.
     pub fn matches_capture_device(&self, image: &GpuImage) -> bool {
         self.gpu.device.as_raw() == image.gpu.device.as_raw()
@@ -680,11 +688,15 @@ impl Encoder {
         );
         let started = Instant::now();
         self.session.ready()?;
+        // A lost picture, as far as the encoder can tell.
+        if idr && self.session.frame_index() > 0 {
+            self.session.line_trouble();
+        }
         let force_idr = consume_idr_request(idr, &mut self.pending_hdr_idr);
         self.session.set_repeat(self.repeat);
         let rated = self
             .apply_bitrate(bitrate)
-            .and_then(|()| self.session.end_stall());
+            .and_then(|()| self.session.make_room());
         let asked = rated.is_ok() && self.repairs.on();
         let mut tried = rated.and_then(|()| self.submit(image, force_idr, started));
         let mut blamed = None;

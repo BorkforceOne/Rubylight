@@ -1,6 +1,7 @@
 //! Bounded synchronous oneVPL encoder session and bitstream extraction.
 
 use super::{
+    blur::{Blur, Line},
     config::{
         self, ERR_DEVICE_LOST, ERR_GPU_HANG, ERR_MORE_DATA, ERR_NOT_ENOUGH_BUFFER, ExtBuffers,
         Memory, MfxError, OK, WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION, Wishes,
@@ -49,6 +50,10 @@ struct Submission {
     /// What `ctrl` points to: `references`, if anything.
     extra: [*mut mfxExtBuffer; 1],
     output: mfxBitstream,
+    /// What the driver tells about an H.264 picture, for its quantizer.
+    told: mfxExtAVCEncodedFrameInfo,
+    /// What `output` points to: `told`, if anything.
+    asked: [*mut mfxExtBuffer; 1],
 }
 
 /// A completed encoder output and its submission metadata.
@@ -82,6 +87,10 @@ pub(super) struct Session {
     bitrate_changed_at: Instant,
     usage: Usage,
     stall: Stall,
+    blur: Blur,
+    /// The driver refused to tell a picture's quantizer.
+    untold: bool,
+    line: Line,
     /// The next picture is the one before again.
     repeat: bool,
     /// The encoder gets twice its usual buffer.
@@ -232,6 +241,9 @@ impl Session {
             bitrate_changed_at: Instant::now(),
             usage: Usage::default(),
             stall: Stall::default(),
+            blur: Blur::default(),
+            untold: false,
+            line: Line::default(),
             repeat: false,
             roomy: false,
             stepped: false,
@@ -625,6 +637,7 @@ impl Session {
         self.bitrate_changed_at = Instant::now();
         self.usage.begin();
         self.stall = Stall::default();
+        self.blur = Blur::default();
         self.force_idr = true;
         self.first_order = self.frame_index;
         Ok(())
@@ -667,6 +680,17 @@ impl Session {
         bs.DataLength = 0;
         bs.MaxLength = self.bitstream.len().min(u32::MAX as usize) as u32;
         bs
+    }
+
+    /// Has the driver tell the next picture's quantizer. The slice headers don't have it: Intel's
+    /// encoder writes 26 there and the difference into the blocks.
+    fn ask_quantizer(&mut self) {
+        let submission = &mut *self.submission;
+        submission.told = config::picture_report();
+        submission.asked = [&raw mut submission.told.Header];
+        let output = &mut submission.output.__bindgen_anon_1;
+        output.__bindgen_anon_1.ExtParam = submission.asked.as_mut_ptr();
+        output.__bindgen_anon_1.NumExtParam = 1;
     }
 
     fn grow_bitstream(&mut self) -> Result<()> {
@@ -758,8 +782,12 @@ impl Session {
             self.submission.ctrl.ExtParam = self.submission.extra.as_mut_ptr();
         }
         let busy_deadline = Instant::now() + BUSY_TIMEOUT;
-        let syncp = loop {
+        let (syncp, told) = loop {
             self.submission.output = self.make_bitstream();
+            let asks = self.coded.codec == 0 && !self.stepped && !self.untold;
+            if asks {
+                self.ask_quantizer();
+            }
             let mut syncp: mfxSyncPoint = ptr::null_mut();
             let ctrl = if effective_idr || wishes.is_some() {
                 &raw mut self.submission.ctrl
@@ -799,12 +827,16 @@ impl Session {
                 status != ERR_MORE_DATA,
                 "Intel Quick Sync buffered a frame despite low-delay settings. This driver cannot stream this mode synchronously"
             );
+            if asks && config::refuses_buffer(status) {
+                self.untold = true;
+                continue;
+            }
             if status != OK {
                 self.note_status(status);
                 return Err(mfx_error(status, "MFXVideoENCODE_EncodeFrameAsync"));
             }
             ensure!(!syncp.is_null(), "Intel Quick Sync returned no sync point");
-            break syncp;
+            break (syncp, asks);
         };
 
         self.last_submitted = Some(Instant::now());
@@ -855,6 +887,10 @@ impl Session {
         }
         let real = without_padding(&bytes);
         self.stall.picture(real, idr, self.repeat, &self.coded);
+        if told {
+            let quantizer = self.submission.told.QP;
+            self.blur.picture(real, quantizer, self.repeat, &self.coded);
+        }
         self.in_flight = false;
         self.force_idr = false;
         if idr {
@@ -890,6 +926,9 @@ impl Session {
         let began = Instant::now();
         let Err(error) = self.open_again_at(bitrate_kbps) else {
             self.refused_bitrate_kbps = None;
+            if self.applied_bitrate_kbps < before {
+                self.line_trouble();
+            }
             tracing::info!(
                 asked = bitrate_kbps,
                 applied = self.applied_bitrate_kbps,
@@ -913,18 +952,31 @@ impl Session {
     }
 
     /// Opens the encoder with twice the buffer when its pictures stand still, which a keyframe would
-    /// not end. The stream keeps that one, so it waits for this once and not after every keyframe.
-    pub(super) fn end_stall(&mut self) -> Result<()> {
-        if self.stepped || !self.stall.lasts(&self.coded) {
+    /// not end, or stay blurred at an unused bitrate. That happens once, and the encoder keeps it.
+    ///
+    /// Larger keyframes are the price, so blur waits for a connection without trouble. A picture that
+    /// stands still doesn't: nothing is worse.
+    pub(super) fn make_room(&mut self) -> Result<()> {
+        if self.stepped {
             return Ok(());
         }
+        let because = if self.stall.lasts(&self.coded) {
+            "every picture was skipped"
+        } else if self.blur.lasts(self.applied_bitrate_kbps) && self.line.calm(Instant::now()) {
+            "the picture was blurred at an unused bitrate"
+        } else {
+            return Ok(());
+        };
+        let began = Instant::now();
         self.ready()?;
         let asked = self.asked_bitrate_kbps;
         (self.roomy, self.stepped) = (true, true);
         let Err(error) = self.open_again_at(asked) else {
             tracing::warn!(
+                because,
                 bitrate_kbps = self.applied_bitrate_kbps,
-                "Intel Quick Sync skipped every picture for half a second; the encoder opened again with twice the bitrate buffer"
+                took_ms = began.elapsed().as_millis() as u64,
+                "Intel Quick Sync opened the encoder again with twice the bitrate buffer"
             );
             return Ok(());
         };
@@ -933,11 +985,17 @@ impl Session {
             return Err(error);
         }
         tracing::warn!(
+            because,
             error = %format!("{error:#}"),
             bitrate_kbps = self.applied_bitrate_kbps,
-            "Intel Quick Sync skips every picture and does not take a larger bitrate buffer; the stream may stand still until the bitrate is higher"
+            "Intel Quick Sync does not take a larger bitrate buffer; the stream goes on with the usual one"
         );
         Ok(())
+    }
+
+    /// The connection loses pictures or packets, or its bitrate went down.
+    pub(super) fn line_trouble(&mut self) {
+        self.line.trouble(Instant::now());
     }
 
     /// Whether the next picture is the one before again.

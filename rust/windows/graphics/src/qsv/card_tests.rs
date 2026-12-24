@@ -334,7 +334,7 @@ fn a_stream_that_stands_still_goes_on_with_a_larger_buffer() -> Result<()> {
         let moves = mode == Mode::StandsStill && (lines == 1 || bitrate == 20_000);
         assert_eq!(last > 1_000, moves, "{case}: {last} bytes");
         assert_eq!(opened(), [Memory::Card], "{case}: in the same session");
-        let told = log.iter().filter(|line| line.contains("every picture"));
+        let told = log.iter().filter(|line| line.contains("bitrate buffer"));
         assert_eq!(told.count(), lines, "{case}: {log:?}");
     }
     Ok(())
@@ -353,6 +353,56 @@ fn the_larger_buffer_stays_with_a_new_bitrate() -> Result<()> {
     assert!(encode_at(&mut encoder, &pictures[0], 8_000)?.idr);
     let next = encode_at(&mut encoder, &pictures[1], 8_000)?;
     assert!(!next.idr && picture_bytes(&next) > 1_000);
+    Ok(())
+}
+
+/// The larger buffer makes larger keyframes, so a connection in trouble doesn't get it for that.
+#[test]
+fn a_blurred_stream_gets_a_larger_buffer_once_unless_the_connection_has_trouble() -> Result<()> {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Trouble {
+        None,
+        Packets,
+        Picture,
+        Bitrate,
+    }
+    let warp = Device::warp_for_test()?;
+    for (mode, codec, trouble, keyframes) in [
+        (Mode::Blurred, 0, Trouble::None, &[0, 240][..]),
+        (Mode::Blurred, 0, Trouble::Packets, &[0]),
+        (Mode::Blurred, 0, Trouble::Picture, &[0, 200]),
+        (Mode::Blurred, 0, Trouble::Bitrate, &[0, 10]),
+        (Mode::NeedsLittle, 0, Trouble::None, &[0]),
+        (Mode::TellsNothing, 0, Trouble::None, &[0]),
+        // Stands still, and that is worse than a larger keyframe.
+        (Mode::StandsStill, 0, Trouble::Packets, &[0, 31]),
+        (Mode::StandsStill, 0, Trouble::Picture, &[0, 31, 200]),
+        (Mode::Blurred, 1, Trouble::None, &[0]),
+    ] {
+        let case = format!("{mode:?} {codec} {trouble:?}");
+        let gpu = intel(&warp, &format!("blur {case}"));
+        behave(mode, Api::Vpl);
+        let pictures = [picture(&gpu, 0)?, picture(&gpu, 1)?];
+        let mut encoder = encoder(&gpu, &stream(codec, false))?;
+        let (mut made, mut last) = (Vec::new(), 0);
+        for n in 0..300 {
+            encoder.set_packets_lost(trouble == Trouble::Packets && n == 200);
+            let lost = trouble == Trouble::Picture && n == 200;
+            let lowered = trouble == Trouble::Bitrate && n >= 10;
+            let bitrate = if lowered { 8_000 } else { 10_000 };
+            let encoded = encoder.encode_gpu(&pictures[n % 2], lost, bitrate)?;
+            last = picture_bytes(&encoded[0]);
+            if encoded[0].idr {
+                made.push(n);
+            }
+        }
+        assert_eq!(made, keyframes, "{case}");
+        if mode == Mode::Blurred {
+            let expected = if made == [0, 240] { 20_000 } else { 4_000 };
+            assert_eq!(last, expected, "{case}");
+        }
+        assert_eq!(opened(), [Memory::Card], "{case}: in the same session");
+    }
     Ok(())
 }
 

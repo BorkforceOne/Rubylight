@@ -253,6 +253,9 @@ impl<P, A> Session<P, A> {
             let status_received =
                 u32::from(status.received_data) + u32::from(status.received_parity);
             let lost = u32::from(status.missing_before_highest);
+            if lost > 0 {
+                *self.packets_lost_at.lock().unwrap() = Some(now);
+            }
             let sent_since = self.take_audio_redundancy_sent_packets();
             let received = sent_since.saturating_sub(lost).max(status_received);
             {
@@ -519,10 +522,18 @@ impl<P, A> Session<P, A> {
             whole.install(estimate);
         }
         *self.last_fec_report_at.lock().unwrap() = Some(now);
+        if report.missing_shards > 0 {
+            *self.packets_lost_at.lock().unwrap() = Some(now);
+        }
         self.fec_revision.fetch_add(1, Ordering::Release);
         path.last_report = Some(report.seq);
         self.follow_fec_report(first);
         Ok((report, true))
+    }
+    /// Whether the client reported missing packets within the last `span`.
+    pub fn packets_lost_within(&self, now: Instant, span: Duration) -> bool {
+        let at = *self.packets_lost_at.lock().unwrap();
+        at.is_some_and(|at| now.saturating_duration_since(at) < span)
     }
     /// Data shards of an average frame at the current bitrate: statistical
     /// FEC's percentage for frames sent in parts and for pacing estimates.

@@ -10,6 +10,15 @@ use std::mem::{size_of, zeroed};
 /// The oneVPL status values this backend interprets.
 pub(super) const OK: mfxStatus = mfxStatus_MFX_ERR_NONE;
 pub(super) const ERR_NOT_ENOUGH_BUFFER: mfxStatus = mfxStatus_MFX_ERR_NOT_ENOUGH_BUFFER;
+/// Whether a call that came with an extra buffer may have failed for that buffer.
+pub(super) fn refuses_buffer(status: mfxStatus) -> bool {
+    matches!(
+        status,
+        mfxStatus_MFX_ERR_UNSUPPORTED
+            | mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM
+            | mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR
+    )
+}
 pub(super) const ERR_MORE_DATA: mfxStatus = mfxStatus_MFX_ERR_MORE_DATA;
 pub(super) const ERR_DEVICE_LOST: mfxStatus = mfxStatus_MFX_ERR_DEVICE_LOST;
 pub(super) const ERR_GPU_HANG: mfxStatus = mfxStatus_MFX_ERR_GPU_HANG;
@@ -415,6 +424,17 @@ pub(super) struct Wishes {
     pub(super) forget: Option<u32>,
     /// This picture itself, to be kept as this long-term reference.
     pub(super) keep: Option<(u32, u16)>,
+}
+
+/// Attached to an H.264 picture's output, this comes back with the picture's quantizer.
+pub(super) fn picture_report() -> mfxExtAVCEncodedFrameInfo {
+    // SAFETY: a C structure of integers and arrays of them, valid as zeros.
+    let mut report: mfxExtAVCEncodedFrameInfo = unsafe { zeroed() };
+    report.Header = mfxExtBuffer {
+        BufferId: vpl_id(MFX_EXTBUFF_ENCODED_FRAME_INFO),
+        BufferSz: size_of::<mfxExtAVCEncodedFrameInfo>() as u32,
+    };
+    report
 }
 
 pub(super) fn reference_list(wishes: &Wishes) -> mfxExtAVCRefListCtrl {

@@ -317,6 +317,8 @@ pub struct Session<P = (), A = ()> {
     /// Bumped whenever `client_fec` changes so whole-payload sizing caches outside the lock.
     fec_revision: AtomicU64,
     last_fec_report_at: std::sync::Mutex<Option<Instant>>,
+    /// When the client last reported missing packets, whether or not they could be repaired.
+    packets_lost_at: std::sync::Mutex<Option<Instant>>,
     whole_payload_cache: std::sync::Mutex<Option<fec::WholePayloadCache>>,
     /// Whether the encoder's bitrate leaves room for the client-chosen FEC
     /// share in `fec_split`, latched at the last fence; see [`Self::encoder_bitrate`].
@@ -545,6 +547,7 @@ impl<P, A> Session<P, A> {
             remote_unknown_link: AtomicBool::new(false),
             fec_revision: AtomicU64::new(1),
             last_fec_report_at: Default::default(),
+            packets_lost_at: Default::default(),
             whole_payload_cache: Default::default(),
             fec_split_on: AtomicBool::new(false),
             fec_split: AtomicU32::new(0),

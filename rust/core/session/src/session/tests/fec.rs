@@ -1246,3 +1246,39 @@ fn statistical_fec_immediately_tracks_applied_including_fractional_frame_rates()
         }
     }
 }
+
+#[test]
+fn missing_packets_are_remembered_whether_or_not_they_were_repaired() {
+    use butterpollo_media_policy::{extensions::FecChoice, statistical_fec::FecReport};
+    const TEN: Duration = Duration::from_secs(10);
+    let s = Session::new(launch("status-loss", Role::Stream), Negotiated::default());
+    s.stats.video_frame.store(9, Ordering::Release);
+    s.record_fec_status(&fec_report(2, 10, 0));
+    assert!(!s.packets_lost_within(Instant::now(), TEN), "all arrived");
+    let mut repaired = fec_report(3, 9, 1);
+    repaired[9] = 1;
+    s.record_fec_status(&repaired);
+    let now = Instant::now();
+    assert!(s.packets_lost_within(now, TEN), "one was repaired");
+    assert!(!s.packets_lost_within(now + TEN, TEN));
+
+    let s = Session::new(launch("report-loss", Role::Stream), Negotiated::default());
+    s.configure_fec_choice(FecChoice::Auto, 20, 40);
+    let report = |seq, missing_shards| {
+        FecReport {
+            seq,
+            data_shards: 100,
+            missing_shards,
+            interval_ms: 1000,
+            ..Default::default()
+        }
+        .encode()
+    };
+    let start = Instant::now();
+    s.record_fec_report_at(&report(0, 0), start).unwrap();
+    assert!(!s.packets_lost_within(start, TEN));
+    let later = start + Duration::from_secs(1);
+    s.record_fec_report_at(&report(1, 3), later).unwrap();
+    assert!(s.packets_lost_within(later, TEN));
+    assert!(!s.packets_lost_within(later + TEN, TEN));
+}

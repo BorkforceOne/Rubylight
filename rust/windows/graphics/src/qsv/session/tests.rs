@@ -73,6 +73,12 @@ pub(in crate::qsv) enum Mode {
     StandsStill,
     /// Whatever the buffer.
     NeverMoves,
+    /// Encodes coarsely and leaves most of the bitrate unused with less than 150 KB of buffer.
+    Blurred,
+    /// As `Blurred`, and fails when it is asked for a picture's quantizer.
+    TellsNothing,
+    /// Leaves it unused because the picture, a page with a caret, needs no more.
+    NeedsLittle,
     /// As `StandsStill`, and does not open with more.
     RefusesBuffer,
 }
@@ -397,6 +403,37 @@ unsafe extern "C" fn encode(
                 Mode::NeverMoves => Some(true),
                 _ => None,
             };
+            let (quantizer, bytes) = match driver.mode {
+                Mode::Blurred | Mode::TellsNothing if small => (48, 4_000),
+                Mode::Blurred | Mode::TellsNothing => (32, 20_000),
+                _ => (39, 1_000),
+            };
+            let extra = (*output).__bindgen_anon_1.__bindgen_anon_1;
+            if extra.NumExtParam != 0 {
+                let mfx = driver.params.__bindgen_anon_1.mfx;
+                let avc = MFX_CODEC_AVC.to_le_bytes();
+                assert_eq!(mfx.CodecId.to_le_bytes(), avc, "no other codec has it");
+                if driver.mode == Mode::TellsNothing {
+                    return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
+                }
+                let told = *extra.ExtParam;
+                let id = MFX_EXTBUFF_ENCODED_FRAME_INFO.to_le_bytes();
+                assert_eq!((*told).BufferId.to_le_bytes(), id);
+                assert_eq!(
+                    (*told).BufferSz as usize,
+                    size_of::<mfxExtAVCEncodedFrameInfo>()
+                );
+                (*told.cast::<mfxExtAVCEncodedFrameInfo>()).QP = quantizer;
+            }
+            if matches!(
+                driver.mode,
+                Mode::Blurred | Mode::TellsNothing | Mode::NeedsLittle
+            ) {
+                let mut picture = vec![7; bytes];
+                picture.resize(20_800, 0);
+                driver.written = Some(picture);
+                return OK;
+            }
             driver.written = still.map(|still| {
                 let real = if still && !driver.force_idr {
                     20
