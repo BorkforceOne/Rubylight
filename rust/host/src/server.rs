@@ -770,7 +770,7 @@ async fn run_logged(
             };
             host_warnings::watch_firewall(
                 &h.warnings,
-                || butterpollo_win_io::firewall::problems(&program),
+                || butterpollo_win_io::firewall::problems(&program, &ports),
                 || {
                     std::thread::sleep(Duration::from_secs(60));
                     !h.stop.load(Ordering::Acquire)
