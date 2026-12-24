@@ -46,7 +46,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What the card is asked.
-trait Query {
+pub(super) trait Query {
     fn issue(&self);
     /// Whether the card has answered the query issued last. An error when Windows has taken the
     /// device away, as it does once it has reset the card.
