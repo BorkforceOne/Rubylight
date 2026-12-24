@@ -31,7 +31,7 @@ mod microphone;
 pub mod service;
 pub mod setup;
 pub mod share;
-pub use approved::ApprovedApplication;
+pub use approved::{ApprovedApplication, patience_ends, patiently};
 pub use helper::{PlaybackSource, WindowFactory, run_helper};
 use service::{LastWords, Setup, WorkerLink};
 

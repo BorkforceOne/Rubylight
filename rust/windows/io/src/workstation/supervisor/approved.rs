@@ -96,7 +96,14 @@ impl Program {
     }
 }
 
-fn patiently(path: &Path, until: Instant) -> Result<ApprovedExecutable> {
+/// Until when a start that begins now waits for programs that are in use.
+pub fn patience_ends() -> Instant {
+    Instant::now() + PATIENCE
+}
+
+/// [`ApprovedExecutable::pin`], waiting until `until` for a program that is only
+/// in use: an updater or a virus scanner has it for a moment.
+pub fn patiently(path: &Path, until: Instant) -> Result<ApprovedExecutable> {
     loop {
         match ApprovedExecutable::pin(path) {
             Err(error) if in_use(&error) && Instant::now() < until => {
@@ -117,7 +124,7 @@ pub(super) fn open(apps: &mut [ApprovedApplication]) -> Vec<u64> {
 }
 
 fn open_programs<'a>(programs: impl Iterator<Item = (u64, &'a mut Program)>) -> Vec<u64> {
-    let until = Instant::now() + PATIENCE;
+    let until = patience_ends();
     let mut open: Vec<&Program> = vec![];
     let mut missing = vec![];
     for (id, program) in programs {

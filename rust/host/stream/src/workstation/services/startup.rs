@@ -11,7 +11,7 @@ use butterpollo_win_io::workstation::{
     Edition, credential_guard,
     desktop::SignIn,
     identity::ApprovedExecutable,
-    supervisor::{ApprovedApplication, provisioned_desktop},
+    supervisor::{ApprovedApplication, patience_ends, patiently, provisioned_desktop},
 };
 use std::sync::OnceLock;
 use std::{
@@ -33,7 +33,7 @@ const ACL: &str = "Work can't use its settings: there is a link on the way to Ru
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";
-const NOTHING_OPENS: &str = "Work can't open any approved application. Either the files were moved, or Windows does not let Work open them. Check the approved applications in Setup.";
+const NOTHING_OPENS: &str = "Work can't open any approved application. Either the files were moved, Windows does not let Work open them, or they were just being updated. Check the approved applications in Setup.";
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
@@ -284,7 +284,7 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
         return (
             state,
             format!(
-                "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup."
+                "Work is ready, but can't open {names}. Either the file was moved, Windows does not let Work open it, or it was just being updated. Check the approved applications in Setup."
             ),
         );
     }
@@ -783,9 +783,11 @@ fn install(
     let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
     let mut images = vec![];
+    // One wait for all of them together, as at each session's start.
+    let until = patience_ends();
     for app in &policy.applications {
         // One that is gone must not take the others with it.
-        let Ok(image) = pin_application(&app.path) else {
+        let Ok(image) = pin_application(&app.path, until) else {
             continue;
         };
         images.push(ApprovedApplication::new(app.id, &image, &video, &config).map_err(|_| CONFIG)?);
@@ -916,8 +918,11 @@ fn refused_check(stage: &'static str, error: &anyhow::Error, reason: &'static st
     reason
 }
 
-fn pin_application(path: &Path) -> std::result::Result<ApprovedExecutable, &'static str> {
-    ApprovedExecutable::pin(path).map_err(|error| refused_check("application_err", &error, CONFIG))
+fn pin_application(
+    path: &Path,
+    until: Instant,
+) -> std::result::Result<ApprovedExecutable, &'static str> {
+    patiently(path, until).map_err(|error| refused_check("application_err", &error, CONFIG))
 }
 
 fn measurement_result<T>(
@@ -1119,6 +1124,27 @@ mod tests {
         report(path, DISABLED);
     }
 
+    /// An updater or a virus scanner that has a program for a moment doesn't
+    /// cost Work that program.
+    #[test]
+    fn the_check_waits_for_a_program_that_is_being_updated() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(temp.path()).unwrap();
+        let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
+        let program = Path::new(folder).join("app.exe");
+        std::fs::write(&program, b"MZ").unwrap();
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&program)
+            .unwrap();
+        let updater = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(writer);
+        });
+        pin_application(&program, Instant::now() + Duration::from_secs(30)).unwrap();
+        updater.join().unwrap();
+    }
+
     #[test]
     fn credential_guard_is_named_only_when_windows_refused_the_sign_in_and_it_runs() {
         use RefusalStep::*;
@@ -1144,7 +1170,10 @@ mod tests {
     fn a_missing_application_or_taken_port_blames_the_setup() {
         let fixture = crate::state::test_support::Fixture::new();
         let missing = fixture.host.directory.join("moved-away.exe");
-        assert_eq!(pin_application(&missing).err(), Some(CONFIG));
+        assert_eq!(
+            pin_application(&missing, Instant::now()).err(),
+            Some(CONFIG)
+        );
         let path = Path::new("workstation-setup-blocker-test");
         for message in [CONFIG, PORT_TAKEN, PORT_OVERLAP] {
             report(path, message);
