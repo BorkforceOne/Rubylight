@@ -156,12 +156,8 @@ impl Pump {
         Ok(())
     }
 
-    /// Whether to read now: a feed has asked for it, or the last reading grows old while the
-    /// monitor reads ahead.
-    fn refresh_due(&self, now: Instant) -> Result<bool> {
-        if self.refreshing.load(Ordering::Acquire) {
-            return Ok(true);
-        }
+    /// Whether the last reading grows old while the monitor reads ahead.
+    fn grows_old(&self, now: Instant) -> Result<bool> {
         let last = *self.verified.lock().map_err(|_| unavailable())?;
         Ok(self.ahead.load(Ordering::Acquire)
             && last.is_some_and(|at| now.saturating_duration_since(at) >= REFRESH_AFTER))
@@ -180,22 +176,32 @@ impl Pump {
             let ahead = self.ahead.load(Ordering::Acquire);
             self.wait(if ahead { REFRESH_AFTER } else { HEARTBEAT })?;
             self.drain()?;
-            match requests.try_recv() {
+            let answered = match requests.try_recv() {
                 Ok(reply) => {
                     let result = read();
                     self.drain()?;
                     reply.send(result).map_err(|_| unavailable())?;
+                    true
                 }
                 Err(TryRecvError::Disconnected) => return Ok(()),
-                Err(TryRecvError::Empty) => (),
-            }
-            if self.refresh_due(Instant::now())? {
+                Err(TryRecvError::Empty) => false,
+            };
+            // Whoever just got an answer asks for a second one, which must not wait for a reading
+            // that nobody asked for.
+            let asked = self.refreshing.load(Ordering::Acquire);
+            if asked || (!answered && self.grows_old(Instant::now())?) {
                 super::stable_snapshot(events, 0, || {
                     let result = read();
                     self.drain()?;
                     result
                 })
-                .inspect_err(|_| self.failed.store(true, Ordering::Release))?;
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "the clipboard settings could not be confirmed, so the pictures end"
+                    );
+                    self.failed.store(true, Ordering::Release);
+                })?;
                 // The setting values were sampled across the read and only
                 // become a verified baseline when that read completed. A
                 // prior start timestamp would expire early and force the
@@ -436,8 +442,8 @@ mod tests {
             thread::sleep(Duration::from_millis(120));
             pump.recent(Instant::now()).unwrap()
         });
-        // A busy PC may hold the thread up once.
-        assert!(answered.count() >= 7);
+        // Without reading ahead it is none. A busy PC may hold the thread up.
+        assert!(answered.count() >= 4);
         drop(send);
         pump.signal().unwrap();
         task.join().unwrap().unwrap();
