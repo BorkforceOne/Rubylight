@@ -271,6 +271,9 @@ where
                 tracing::warn!("the background game's next picture has no time");
                 Refusal::Picture
             })?;
+            // Looked at anew: a window that has failed names the time at which it was asked, and
+            // only the call at that time ends the stream.
+            let now = Instant::now();
             if due <= now && outbox.packets.is_empty() {
                 reel.picture(now, &mut packets)?;
                 note(s, &packets);

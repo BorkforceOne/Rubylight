@@ -39,7 +39,7 @@ pub struct Pc {
     pub during: Option<Box<dyn FnOnce() + Send>>,
     /// This many times Windows does not confirm the sign-out.
     pub stuck: u32,
-    /// The stream's next picture fails with this.
+    /// The stream's window has failed, and its next picture says so with this.
     pub lose: Option<Refusal>,
 }
 
@@ -169,7 +169,9 @@ struct Film {
 
 impl Reel for Film {
     fn due(&mut self) -> Option<Instant> {
-        Some(self.picture)
+        // As the real one, which can't be asked for its next picture any more then.
+        let failed = self.world.pc().lose.is_some();
+        Some(if failed { Instant::now() } else { self.picture })
     }
     fn picture(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal> {
         if let Some(refusal) = self.world.pc().lose.take() {

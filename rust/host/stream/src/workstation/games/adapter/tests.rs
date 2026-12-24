@@ -143,6 +143,11 @@ impl Stream {
     }
 
     fn over(self, host: &Shared) -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !self.thread.is_finished() {
+            assert!(Instant::now() < until, "the stream goes on");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let result = self.thread.join().unwrap();
         host.sessions
             .lock()
