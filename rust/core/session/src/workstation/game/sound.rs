@@ -284,11 +284,14 @@ mod tests {
     #[test]
     fn an_opening_of_any_length_is_silence_and_then_sound() {
         let (answer, windows) = mpsc::channel::<()>();
+        let (asks, asked) = mpsc::channel();
         let sound = Sound::start(move |_| {
+            asks.send(()).unwrap();
             windows.recv().unwrap();
             Ok(fake(usize::MAX))
         })
         .unwrap();
+        asked.recv().unwrap();
         // The time is Windows' own: here it lasts exactly until the test says so.
         for _ in 0..20 {
             assert!(quick(|| sound.take()).is_none());
