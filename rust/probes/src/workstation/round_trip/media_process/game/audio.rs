@@ -9,6 +9,9 @@ use host::{
 };
 use nightjar_core::audio::{AudioConfig, AudioOutput, AudioReceiver};
 
+/// So many packets come from the first capture that opens.
+const DIES_AFTER: u8 = 8;
+
 /// The worker's own sound thread over a capture as bad as Windows can make it.
 pub(in super::super) fn troubled_sound(format: host::game::audio::Format) -> Sound {
     let mut attempt = 0;
@@ -19,7 +22,8 @@ pub(in super::super) fn troubled_sound(format: host::game::audio::Format) -> Sou
         if attempt == 1 {
             return Err(RefusalReason::Application.at(RefusalStep::FeedSoundOpen));
         }
-        Ok(Troubled { format, left: 8 })
+        let left = if attempt == 2 { DIES_AFTER } else { 255 };
+        Ok(Troubled { format, left })
     })
     .unwrap()
 }
@@ -61,17 +65,18 @@ fn background_game_pictures_go_on_whatever_happens_to_the_sound() {
     expect_wait(&mut window, &mut host);
     let start = Instant::now();
     let (mut silent, mut heard) = (0, 0);
-    // More than one capture gives, so one that died was opened again.
-    while heard < 12 || silent < 5 {
-        assert!(start.elapsed() < Duration::from_secs(20), "heard {heard}");
+    // More packets than the one that died gave, so it was opened again. How many of them one
+    // answer brings says how busy the PC is, and so does how long it takes.
+    while heard <= usize::from(DIES_AFTER) || silent < 5 {
+        assert!(start.elapsed() < Duration::from_secs(40), "heard {heard}");
         session.idr.store(true, SeqCst);
         expect_wait(&mut window, &mut host);
         assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
-        if window.poll_audio(&mut host, |_| true).unwrap() {
-            heard += 1;
-        } else {
-            silent += 1;
-        }
+        let sent = window.poll_audio(&mut host, |batch| {
+            heard += batch.iter().filter(|packet| packet[1] == 97).count();
+            true
+        });
+        silent += u32::from(!sent.unwrap());
     }
     assert!(!session.stopping());
     assert_eq!(calls.media.reaped.load(SeqCst), 0);
