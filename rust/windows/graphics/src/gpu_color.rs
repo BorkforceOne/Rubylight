@@ -535,6 +535,22 @@ impl Converter {
         )
     }
     pub fn convert(&mut self, image: &GpuImage) -> Result<Arc<ID3D11Texture2D>> {
+        self.dispatch(image, None).cloned()
+    }
+    /// Quick Sync owns a separate, padded input texture. Enqueue its copy
+    /// after the draw on the same immediate context, before the one flush.
+    pub(crate) fn convert_and_copy(
+        &mut self,
+        image: &GpuImage,
+        destination: &ID3D11Texture2D,
+    ) -> Result<()> {
+        self.dispatch(image, Some(destination)).map(|_| ())
+    }
+    fn dispatch(
+        &mut self,
+        image: &GpuImage,
+        copy_to: Option<&ID3D11Texture2D>,
+    ) -> Result<&Arc<ID3D11Texture2D>> {
         let index = self.target()?;
         let source = self.source_views(image)?;
         let packing = self.values[11];
@@ -595,10 +611,30 @@ impl Converter {
             context.CSSetUnorderedAccessViews(0, count, Some([None, None].as_ptr()), None);
             context.CSSetShaderResources(0, Some(&[None, None]));
             context.CSSetShader(None, None);
+            if let Some(destination) = copy_to {
+                // Both textures are on this device and have the same format.
+                // Copy only the picture, leaving the encoder's padding black.
+                let picture = D3D11_BOX {
+                    right: self.width,
+                    bottom: self.height,
+                    back: 1,
+                    ..Default::default()
+                };
+                context.CopySubresourceRegion(
+                    destination,
+                    0,
+                    0,
+                    0,
+                    0,
+                    target.texture.as_ref(),
+                    0,
+                    Some(&picture),
+                );
+            }
             context.Flush();
             lock.Leave();
         }
-        Ok(self.targets[index].texture.clone())
+        Ok(&self.targets[index].texture)
     }
 }
 mod hdr_stats;

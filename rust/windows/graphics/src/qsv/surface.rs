@@ -183,42 +183,15 @@ impl SurfaceSlot {
         self.surface.Data.Locked == 0
     }
 
+    pub(super) fn texture(&self) -> Result<&ID3D11Texture2D> {
+        self.texture
+            .as_ref()
+            .context("Quick Sync picture without a texture")
+    }
+
     pub(super) fn as_mut_ptr(&mut self) -> *mut mfxFrameSurface1 {
         self.surface.as_mut() as *mut mfxFrameSurface1
     }
-}
-
-/// Copies a converted picture into `slot`'s texture. Nothing waits: the card does the conversion,
-/// this copy and the encoding in the order they were asked for.
-pub(super) fn copy_on_card(
-    gpu: &Device,
-    lock: &ID3D11Multithread,
-    source: &ID3D11Texture2D,
-    slot: &SurfaceSlot,
-    shape: Shape,
-) -> Result<()> {
-    let target = slot
-        .texture
-        .as_ref()
-        .context("Quick Sync picture without a texture")?;
-    // The target has the coded size, a multiple of 16; the picture may have fewer rows.
-    let picture = D3D11_BOX {
-        left: 0,
-        top: 0,
-        front: 0,
-        right: shape.width as u32,
-        bottom: shape.height as u32,
-        back: 1,
-    };
-    let _guard = DeviceLock::enter(lock);
-    // SAFETY: both textures are live, on this device and of one format; the box is even, inside
-    // the source and no larger than the target.
-    unsafe {
-        gpu.context
-            .CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, Some(&picture));
-        gpu.context.Flush();
-    }
-    Ok(())
 }
 
 pub(super) struct StagingTexture {

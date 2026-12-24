@@ -614,27 +614,43 @@ impl Encoder {
         self.repeat_cache = None;
         let first = self.surfaces.is_empty();
         let began = Instant::now();
-        let (converted, made) = self.converted(image, source).context(Conversion)?;
-        let dispatched = Instant::now();
-        let slot_index = self.acquire_surface()?;
-        let slot = self
-            .surfaces
-            .get_mut(slot_index)
-            .context("Quick Sync input surface slot")?;
-        match self.session.memory() {
-            Memory::Card => {
-                surface::copy_on_card(&self.gpu, &self.lock, &converted, slot, self.shape)?;
-            }
-            Memory::Main => surface::readback(
+        if self.converter.is_none() || self.source != Some(source) {
+            let converter = crate::gpu_color::Converter::new(&self.gpu, &self.config, source)
+                .context(Conversion)?;
+            self.converter = Some(converter);
+            self.source = Some(source);
+        }
+        let made = Instant::now();
+        // A card copy is part of the same dispatch, so it needs an unlocked
+        // destination up front. Main memory can still be allocated during conversion.
+        let card_slot = match self.session.memory() {
+            Memory::Card => Some(self.acquire_surface()?),
+            Memory::Main => None,
+        };
+        image.order_d3d11().context(Conversion)?;
+        let converter = self.converter.as_mut().context("Quick Sync converter")?;
+        converter.set_luminance(self.luminance);
+        converter.set_overlay(self.overlay.as_ref());
+        let (slot_index, dispatched) = if let Some(index) = card_slot {
+            converter
+                .convert_and_copy(image, self.surfaces[index].texture()?)
+                .context(Conversion)?;
+            (index, Instant::now())
+        } else {
+            let converted = converter.convert(image).context(Conversion)?;
+            let dispatched = Instant::now();
+            let index = self.acquire_surface()?;
+            surface::readback(
                 &self.gpu,
                 &self.lock,
                 &mut self.staging,
                 &converted,
-                slot,
+                &mut self.surfaces[index],
                 self.shape,
                 format,
-            )?,
-        }
+            )?;
+            (index, dispatched)
+        };
         if first && began.elapsed() >= SLOW_CONVERSION {
             tracing::warn!(
                 shader_ms = made.duration_since(began).as_millis() as u64,
@@ -649,25 +665,6 @@ impl Encoder {
             self.repeat_cache = Some(CachedRepeat::new(image, key, slot_index));
         }
         Ok(slot_index)
-    }
-
-    /// The picture in the stream's format, and when the converter for it was there.
-    fn converted(
-        &mut self,
-        image: &GpuImage,
-        source: (u32, u32, Pixel),
-    ) -> Result<(Arc<ID3D11Texture2D>, Instant)> {
-        if self.converter.is_none() || self.source != Some(source) {
-            let converter = crate::gpu_color::Converter::new(&self.gpu, &self.config, source)?;
-            self.converter = Some(converter);
-            self.source = Some(source);
-        }
-        let made = Instant::now();
-        image.order_d3d11()?;
-        let converter = self.converter.as_mut().context("Quick Sync converter")?;
-        converter.set_luminance(self.luminance);
-        converter.set_overlay(self.overlay.as_ref());
-        Ok((converter.convert(image)?, made))
     }
 
     pub fn encode_gpu(
