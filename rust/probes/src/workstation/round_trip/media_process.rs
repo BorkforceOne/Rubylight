@@ -389,7 +389,6 @@ fn run_child() {
             lose_after_check: false,
             topology_reads: 0,
             sound: None,
-            start: Instant::now(),
             taken: 0,
         },
     )
@@ -406,14 +405,17 @@ struct LargeWindow {
     lose_after_check: bool,
     topology_reads: usize,
     sound: Option<host::game::sound::Sound>,
-    start: Instant,
     /// The newest picture that the host has taken, if the game draws at its own rate.
-    taken: u128,
+    taken: u32,
 }
 impl LargeWindow {
-    /// How many pictures a game has drawn at the rate Windows gives its session.
-    fn drawn(&self) -> u128 {
-        self.start.elapsed().as_millis() / game::DRAWN.as_millis()
+    /// The number of the game's newest picture. A clock would go on while a busy PC lets the host
+    /// wait, so the host's questions for sound are the clock. They begin after the first picture.
+    fn drawn(&self) -> u32 {
+        match self.sounds {
+            0 => self.taken + 1,
+            asked => self.taken.max(1 + asked / game::QUESTIONS_A_PICTURE),
+        }
     }
 }
 impl WindowSource for LargeWindow {
@@ -607,8 +609,16 @@ impl WindowSource for LargeWindow {
             });
         }
         if self.video.marker == game::ANNOUNCES {
+            // The device makes no picture of anything else.
+            let mut data = if key {
+                super::super::windows::picture(self.video.marker)
+            } else {
+                vec![0, 0, 0, 1, 0x41]
+            };
+            data.resize(FRAME_LEN, 0x71);
+            data[FRAME_LEN - 4..].copy_from_slice(&self.taken.to_le_bytes());
             return Ok(Output::Whole {
-                data: vec![0x71; FRAME_LEN],
+                data,
                 independent: key,
             });
         }

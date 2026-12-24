@@ -12,17 +12,18 @@ pub(super) const LOSS_DURING_VIDEO: u8 = 68;
 pub(super) const LOSS_AFTER_AUDIO: u8 = 69;
 pub(super) const LATE_AUDIO: u8 = 70;
 pub(super) const SKIPPED_AUDIO: u8 = 71;
-/// Slow to open, fails once, and every capture dies after a few packets.
+/// Slow to open, fails once, dies after a few packets, and then plays on.
 pub(super) const TROUBLED_SOUND: u8 = 72;
 /// A game that plays all the time, on a worker that takes 20 ms for each answer.
 pub(super) const SLOW_ANSWERS: u8 = 74;
 /// The graphics card starts no encoder.
 pub(super) const NO_ENCODER: u8 = 73;
 
-/// A game that draws at [`DRAWN`] and whose worker says when there is a new picture.
+/// A game whose worker says when there is a new picture.
 pub(super) const ANNOUNCES: u8 = 75;
-/// As often as Windows draws a session that was opened for it.
-pub(super) const DRAWN: Duration = Duration::from_millis(17);
+/// It draws the next one when the host has asked for sound this many times. That is every 39 ms,
+/// or later if a busy PC lets the host wait, but always after the stream's turn for a picture.
+pub(super) const QUESTIONS_A_PICTURE: u32 = 3;
 
 /// A controller was connected at the PC after the first pictures.
 pub(super) const NEW_CONTROLLER: u8 = 76;
@@ -323,11 +324,12 @@ fn background_game_uses_only_the_approved_window_and_stops_on_withdrawal() {
     assert!(!calls.signed_out.load(SeqCst));
 }
 
-/// Windows draws a little less often than the stream may send, so nearly every picture comes just
-/// after its turn. The loop has to hear of it: resting until the next look would leave a few a
-/// second. It asks for sound in between, whose answers cross the worker's word.
+/// Windows draws less often than the stream may send, so nearly every picture comes after its
+/// turn. The loop has to hear of it: resting until the next look would leave a few a second. It
+/// asks for sound in between, whose answers cross the worker's word. Every picture carries its
+/// number, so the ones that nobody took show, however slow the PC is.
 #[test]
-fn a_game_drawn_a_little_slower_than_its_stream_loses_no_picture() {
+fn a_game_that_draws_less_often_than_its_stream_loses_no_picture() {
     let (calls, mut host, device, live) = connected();
     *calls.media.game_marker.lock().unwrap() = Some(ANNOUNCES);
     let owner = &live.attachment;
@@ -337,23 +339,36 @@ fn a_game_drawn_a_little_slower_than_its_stream_loses_no_picture() {
     let mut window = game
         .open(&mut host, owner, &session, 1392, || true)
         .unwrap();
+    let mut wire = Loopback::new();
     // As the host's loop: it sends sound, then a picture if one is due, or rests a moment.
     let start = Instant::now();
-    let (mut pictures, mut sounds) = (0, 0);
-    while start.elapsed() < Duration::from_secs(1) {
+    let (mut asked, mut heard, mut taken) = (0, 0, Vec::<u32>::new());
+    while asked < 30 * QUESTIONS_A_PICTURE {
         let now = Instant::now();
-        if window.sound_due() <= now && window.poll_audio(&mut host, |_| true).unwrap() {
-            sounds += 1;
+        assert!(now - start < Duration::from_secs(40), "{asked}: {taken:?}");
+        if !taken.is_empty() && window.sound_due() <= now {
+            asked += 1;
+            heard += u32::from(window.poll_audio(&mut host, |_| true).unwrap());
         }
         if window.next_due().unwrap() <= now {
-            pictures += u32::from(window.poll(&mut host, now, |_| true).unwrap());
+            let send = |packets: &[Vec<u8>]| {
+                let first = taken.is_empty();
+                let picture = receive(&mut wire, packets, taken.len() as u32 + 1, first);
+                let number = picture[FRAME_LEN - 4..FRAME_LEN].try_into().unwrap();
+                taken.push(u32::from_le_bytes(number));
+                true
+            };
+            window.poll(&mut host, now, send).unwrap();
         } else {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    // 58 were drawn. A busy test machine may miss some, but never most.
-    assert!(pictures > 40, "{pictures} pictures, {sounds} times sound");
-    assert!(sounds > 10, "{sounds} times sound, {pictures} pictures");
+    let drawn = taken[taken.len() - 1] - taken[0] + 1;
+    assert!(drawn >= 25, "{drawn} drawn: {taken:?}");
+    // One may go when the worker is held up over two questions.
+    let lost = drawn - taken.len() as u32;
+    assert!(lost <= drawn / 10, "{lost} of {drawn} lost: {taken:?}");
+    assert!(heard > 10, "{heard} times sound of {asked}");
 }
 
 #[test]
