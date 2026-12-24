@@ -35,8 +35,15 @@ impl PinnedProcess {
         Ok(target)
     }
     pub fn alive(&self) -> bool {
-        !wait_fd(&self.handle, Duration::ZERO)
+        alive(&self.handle)
     }
+}
+
+/// A pidfd goes readable on exit. Only a successful poll can prove liveness.
+pub(super) fn alive(fd: &std::os::fd::OwnedFd) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(fd, PollFlags::IN)];
+    matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))
 }
 
 /// A descriptor that names the process `pid` and becomes readable when it exits.

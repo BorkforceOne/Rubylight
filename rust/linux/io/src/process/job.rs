@@ -4,10 +4,13 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
     io::{Read, Seek, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::{
+        fd::OwnedFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     sync::{
-        LazyLock,
+        Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -44,6 +47,7 @@ static DELEGATED: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
 #[derive(Clone)]
 pub struct Group {
     pub(super) marker: String,
+    pub(super) leader: Option<(u32, Arc<OwnedFd>)>,
     cgroup: Option<PathBuf>,
     since: u64,
 }
@@ -64,7 +68,7 @@ impl Group {
             found = pids()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|pid| environment_of(*pid, MARKER).as_deref() == Some(&self.marker))
+                .filter(|pid| self.contains(*pid))
                 .collect();
         }
         found.retain(|pid| stat(*pid).is_some_and(|s| !matches!(s.state, 'Z' | 'X')));
@@ -100,7 +104,12 @@ impl Group {
                     })
             });
         }
-        environment_of(pid, MARKER).as_deref() == Some(&self.marker)
+        // During exec /proc can briefly expose no environment. A launcher may also
+        // discard it entirely. The original pidfd still identifies that one process.
+        self.leader
+            .as_ref()
+            .is_some_and(|(id, fd)| *id == pid && super::inspect::alive(fd))
+            || environment_of(pid, MARKER).as_deref() == Some(&self.marker)
     }
 }
 
@@ -125,6 +134,7 @@ impl Job {
         Self {
             group: Group {
                 marker,
+                leader: None,
                 cgroup,
                 // /proc rounds the process start down to a clock tick. Leave one second.
                 since: super::inspect::now().saturating_sub(10_000_000),
@@ -165,6 +175,7 @@ impl Job {
             let old = Self {
                 group: Group {
                     marker: prior,
+                    leader: None,
                     cgroup,
                     since: started,
                 },

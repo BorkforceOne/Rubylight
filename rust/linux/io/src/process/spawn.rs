@@ -18,7 +18,7 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
-        LazyLock, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -27,7 +27,7 @@ use std::{
 /// A program and everything it started. Dropping it ends them all, unless they were left
 /// running or started detached.
 pub struct Process {
-    pub(super) handle: OwnedFd,
+    pub(super) handle: Arc<OwnedFd>,
     pub(super) job: Job,
     child: Mutex<Child>,
     gamescope: Option<super::gamescope::Reservation>,
@@ -220,6 +220,8 @@ impl Process {
                 let _ = child.wait();
             })
             .context("opening the new process")?;
+        let handle = Arc::new(handle);
+        job.group.leader = Some((pid, handle.clone()));
         Ok((
             Self {
                 handle,
@@ -406,6 +408,23 @@ mod tests {
         let bad = BTreeMap::from([("A=B".to_owned(), String::new())]);
         assert!(Process::shell("true", None, false, &bad).is_err());
         assert!(Process::shell("a\0b", None, false, &none()).is_err());
+    }
+
+    #[test]
+    fn the_launched_process_is_still_ours_after_it_clears_its_environment() {
+        let process = Process::shell("exec env -i /bin/sleep 30", None, false, &none()).unwrap();
+        let group = process.group();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !std::fs::read_link(format!("/proc/{}/exe", process.pid))
+            .is_ok_and(|image| image.ends_with("sleep"))
+        {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(group.contains(process.pid));
+        assert_eq!(process.process_ids().unwrap(), [process.pid]);
+        process.stop().unwrap();
+        assert!(!group.contains(process.pid));
     }
 
     #[test]
