@@ -329,6 +329,12 @@ const land = lands[id]
       order: -1;
     }
 
+    /* here the first one is what is new and largest, so the row opens with it */
+    [data-look='together'] .best .first.alone {
+      order: -2;
+      inline-size: min(76vw, 21rem);
+    }
+
     /* one without a room is a note on paper */
     .area .best .entry:not(.room) .words {
       flex: 1;
@@ -621,6 +627,35 @@ const land = lands[id]
     [data-look='together'] .best .entry:not(.room) {
       padding-block-start: var(--space-5);
       border-block-start: 1px solid var(--line);
+    }
+
+    /* the first one has no room: its name is as large as one, and what one gets stands beside it */
+    [data-look='together'] .best .first:not(.room) {
+      grid-column: 1 / -1;
+      padding-block: var(--space-6);
+      border-block: 1px solid var(--line);
+    }
+
+    [data-look='together'] .best .first:not(.room) .words {
+      display: grid;
+      grid-template-columns: var(--two);
+      align-items: start;
+    }
+
+    [data-look='together'] .best .first:not(.room) h3 {
+      grid-area: 1 / a / span 2;
+      max-inline-size: 12em;
+      font-size: clamp(2.5rem, 3.6vw, 3.25rem);
+      line-height: 1.08;
+    }
+
+    [data-look='together'] .best .first:not(.room) p {
+      grid-column: b;
+      margin-block-start: 0;
+    }
+
+    [data-look='together'] .best .first:not(.room) .tag {
+      margin-block-start: var(--space-3);
     }
 
     /* While you play: the room is in the middle, and everything is within reach around it */

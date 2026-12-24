@@ -53,7 +53,7 @@ export const areas = [
     id: 'together',
     name: { en: 'Together', de: 'Zusammen' },
     lead: { en: 'One PC is enough for everybody.', de: 'Ein PC reicht für alle.' },
-    best: ['invite', 'split-screen', 'browser-guests', 'join', 'guest-rights'],
+    best: ['background-game', 'invite', 'split-screen', 'browser-guests', 'join'],
   },
   {
     id: 'away',
@@ -506,6 +506,18 @@ export const features: Feature[] = [
     guide: 'controllers/',
   },
   {
+    id: 'more-rumble',
+    area: 'controls',
+    name: { en: 'Wired controllers that vibrate', de: 'Vibration auch am Kabel' },
+    text: {
+      en: 'Many wired Xbox controllers stay still on Android phones and TVs. Nightjar makes them vibrate, and the Razer Kishi Ultra even gets the haptics of a DualSense.',
+      de: 'Viele Xbox-Controller am Kabel bleiben an Android-Handys und Fernsehern stumm. Nightjar lässt sie vibrieren, und der Razer Kishi Ultra bekommt sogar die Haptik eines DualSense.',
+    },
+    on: ['android'],
+    guide: 'nightjar/controls/#controllers-and-buttons',
+    since: '8.1',
+  },
+  {
     id: 'dualsense',
     area: 'controls',
     name: { en: 'Everything a DualSense can do', de: 'Alles, was ein DualSense kann' },
@@ -636,6 +648,18 @@ export const features: Feature[] = [
     },
     on: [...both, 'ios', 'appletv'],
     guide: 'nightjar/controls/#pc-keyboard',
+  },
+  {
+    id: 'system-keys',
+    area: 'controls',
+    name: { en: 'Alt+Tab, here or on the PC', de: 'Alt+Tab, hier oder am PC' },
+    text: {
+      en: 'One shortcut decides while you play where Alt+Tab, the Windows key and the like go: to the game, or to the device in front of you.',
+      de: 'Ein Kürzel entscheidet mitten im Spiel, wohin Alt+Tab, die Windows-Taste und Ähnliches gehen: ins Spiel oder an das Gerät vor dir.',
+    },
+    on: both,
+    guide: 'nightjar/controls/#system-keys-here-or-on-the-pc',
+    since: '8.1',
   },
   {
     id: 'keyboard-follows',
@@ -1069,8 +1093,8 @@ export const features: Feature[] = [
     area: 'playing',
     name: { en: 'Live numbers over the game', de: 'Live-Werte über dem Spiel' },
     text: {
-      en: 'Frame rate, delay, temperatures and battery, in four sizes and in the corner you like.',
-      de: 'Bildrate, Verzögerung, Temperaturen und Akku, in vier Größen und in der Ecke, die dir passt.',
+      en: 'Frame rate, delay, temperatures and battery, in small print and in the corner you like. Make it larger whenever you want.',
+      de: 'Bildrate, Verzögerung, Temperaturen und Akku, klein und in der Ecke, die dir passt. Größer geht es jederzeit.',
     },
     on: [...both, 'ios'],
     guide: 'nightjar/video-and-latency/#performance-overlay',
@@ -1110,6 +1134,19 @@ export const features: Feature[] = [
   },
 
   /* ---- Together ---- */
+  {
+    id: 'background-game',
+    area: 'together',
+    name: { en: 'They play, and the PC stays yours', de: 'Andere spielen, und der PC bleibt deiner' },
+    text: {
+      en: 'A game from your PC runs in the background for the tablet in the next room, with its own picture, sound and controller. Your screen, your sound and your programs stay with you.',
+      de: 'Ein Spiel deines PCs läuft im Hintergrund für das Tablet nebenan, mit eigenem Bild, Ton und Controller. Dein Bildschirm, dein Ton und deine Programme bleiben bei dir.',
+    },
+    on: 'nightjar',
+    guide: 'play-together/#background-streaming',
+    pc: 'editions',
+    since: '8.1',
+  },
   {
     id: 'invite',
     area: 'together',
@@ -1200,6 +1237,18 @@ export const features: Feature[] = [
     },
     on: 'nightjar',
     guide: 'nightjar/recovery-and-quality/#recovering-a-connection',
+    since: '8.1',
+  },
+  {
+    id: 'card-hangs',
+    area: 'away',
+    name: { en: 'The game stumbles, the stream goes on', de: 'Das Spiel stolpert, der Stream geht weiter' },
+    text: {
+      en: 'When a game hangs the graphics card, Rubylight gives the card time to recover, and the picture usually comes back on its own.',
+      de: 'Bringt ein Spiel die Grafikkarte zum Hängen, lässt Rubylight ihr Zeit, sich zu fangen, und das Bild kommt meist von allein zurück.',
+    },
+    on: 'any',
+    guide: 'troubleshooting/#the-pcs-graphics-driver-stopped-responding',
     since: '8.1',
   },
   {

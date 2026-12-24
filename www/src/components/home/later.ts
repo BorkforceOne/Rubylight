@@ -372,8 +372,8 @@ export const questions = {
       room: 'workstation',
       ask: { en: 'Can someone work on the PC while someone else plays?', de: 'Kann jemand am PC arbeiten, während ein anderer spielt?' },
       say: {
-        en: `Yes, it works both ways. Someone plays at the PC, and you work on it from a laptop, on your own Windows desktop. Or you work at the PC while your child plays on a tablet: leave the monitors on and choose the controller type “Xbox 360 (works without focus)” for the tablet, new in ${checked.version}. Its controller then stays with the game, whichever window is in front.`,
-        de: `Ja, in beide Richtungen. Jemand spielt am PC, und du arbeitest vom Laptop aus darauf, in einem eigenen Windows-Desktop. Oder du arbeitest am PC, und dein Kind spielt auf dem Tablet: Lass die Monitore an und wähl für das Tablet den Controllertyp „Xbox 360 (funktioniert ohne Fokus)“, neu in ${checked.version}. Damit bleibt sein Controller beim Spiel, egal welches Fenster vorn ist.`,
+        en: 'Yes, it works both ways. Someone plays at the PC, and you work on it from a laptop, on your own Windows desktop. Or you use the PC while your child plays one of its games on a tablet: the game runs in the background, with its own picture, sound and controller, and your screen and your sound stay yours.',
+        de: 'Ja, in beide Richtungen. Jemand spielt am PC, und du arbeitest vom Laptop aus darauf, in einem eigenen Windows-Desktop. Oder du benutzt den PC, und dein Kind spielt eins seiner Spiele auf dem Tablet: Das Spiel läuft im Hintergrund, mit eigenem Bild, Ton und Controller, und dein Bildschirm und dein Ton bleiben deine.',
       },
       more: { text: { en: 'Pick the way that fits', de: 'Den passenden Weg finden (Englisch)' }, guide: 'play-together' },
     },

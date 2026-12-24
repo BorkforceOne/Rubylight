@@ -44,7 +44,14 @@ export const hero = {
   shared: { en: 'Open this on the PC with your games: rubylight.de/pc', de: 'Auf dem PC mit deinen Spielen öffnen: rubylight.de/pc' },
   facts: {
     en: ['Up to 8K, in HDR', 'Up to 500 fps, with VRR', 'Your launchers, one library', 'Friends join with a link', 'Works with Moonlight', 'Free and open source'],
-    de: ['Bis zu 8K, in HDR', 'Bis zu 500 fps, mit VRR', 'Deine Launcher, eine Bibliothek', 'Freunde kommen per Link dazu', 'Läuft mit Moonlight', 'Kostenlos und quelloffen'],
+    de: [
+      'Bis zu 8K, in HDR',
+      'Bis zu 500 fps, mit VRR',
+      'Deine Launcher, eine Bibliothek',
+      'Freunde kommen per Link dazu',
+      'Läuft mit Moonlight',
+      'Kostenlos und quelloffen',
+    ],
   },
   switching: { en: 'On Sunshine, Apollo or Vibepollo? Your devices stay paired.', de: 'Du nutzt Sunshine, Apollo oder Vibepollo? Deine Geräte bleiben gekoppelt.' },
 }
@@ -86,9 +93,7 @@ export const rooms = {
   more: { en: 'All devices', de: 'Alle Geräte' },
 }
 
-export const places = {
-  title: { en: 'The PC stays put. The game comes along.', de: 'Der PC bleibt stehen. Das Spiel kommt mit.' },
-} satisfies Record<string, Text>
+export const places = { title: { en: 'The PC stays put. The game comes along.', de: 'Der PC bleibt stehen. Das Spiel kommt mit.' } } satisfies Record<string, Text>
 
 export const stops: StopText[] = [
   {
@@ -132,7 +137,10 @@ export const stops: StopText[] = [
     points: [
       { en: 'Programs in separate windows, or the whole desktop', de: 'Programme als einzelne Fenster oder der ganze Desktop' },
       { en: 'Your own keyboard, mouse, clipboard and sound', de: 'Eigene Tastatur, Maus, Zwischenablage und eigener Ton' },
-      { en: 'Close the laptop, and pick it all up again later', de: 'Laptop zu, und später machst du genau dort weiter' },
+      {
+        en: 'Or the other way round: you use the PC, and a game runs in the background for the tablet',
+        de: 'Oder andersherum: Du benutzt den PC, und im Hintergrund läuft ein Spiel für das Tablet',
+      },
     ],
     more: { text: { en: 'Working on your gaming PC', de: 'Am Spiele-PC arbeiten' }, route: 'features', at: 'work' },
   },
@@ -253,7 +261,10 @@ export const one = {
       },
     },
   ] satisfies Moment[],
-  measured: { en: 'Measured in October 2026 with a Radeon RX 7900 XT and a Retroid Pocket 6, over Wi-Fi.', de: 'Gemessen im Oktober 2026 mit einer Radeon RX 7900 XT und einem Retroid Pocket 6, über WLAN.' },
+  measured: {
+    en: 'Measured in October 2026 with a Radeon RX 7900 XT and a Retroid Pocket 6, over Wi-Fi.',
+    de: 'Gemessen im Oktober 2026 mit einer Radeon RX 7900 XT und einem Retroid Pocket 6, über WLAN.',
+  },
   how: { en: 'How we measured', de: 'So haben wir gemessen' },
   method: {
     en: 'October 23, 2026, with a test build of version 3.0: 1080p at 60 frames per second, HEVC at 40 Mbps, very good Wi-Fi, medians of four runs of 75 seconds each. Today Rubylight spreads the packets of a picture over a few more milliseconds on Wi-Fi, so that even fewer get lost.',

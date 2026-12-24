@@ -34,7 +34,10 @@ const en = {
   fits: [
     { title: 'Windows 10 and 11', text: 'With Radeon, GeForce or Intel graphics.', link: 'Find your card' },
     { title: 'Windows 11, from 23H2 on', text: 'Every device gets a display made for it, and the PC’s own monitors go dark while you play.' },
-    { title: 'Windows Pro, Education or Enterprise', text: 'You work on a Windows desktop of your own while somebody else plays at the PC.' },
+    {
+      title: 'Windows Pro, Education or Enterprise',
+      text: 'You work from your laptop on a Windows desktop of your own, or a game runs in the background while you use the PC.',
+    },
   ],
   phone: {
     one: 'On your PC: Rubylight',
@@ -233,7 +236,10 @@ const de: PcText = {
   fits: [
     { title: 'Windows 10 und 11', text: 'Mit Radeon-, GeForce- oder Intel-Grafik.', link: 'Deine Karte finden' },
     { title: 'Windows 11 ab 23H2', text: 'Jedes Gerät bekommt ein Display nach Maß, und die Monitore am PC bleiben dunkel, solange du spielst.' },
-    { title: 'Windows Pro, Education oder Enterprise', text: 'Du arbeitest an deinem eigenen Windows-Desktop, während am PC jemand anders spielt.' },
+    {
+      title: 'Windows Pro, Education oder Enterprise',
+      text: 'Du arbeitest vom Laptop aus in einem eigenen Windows-Desktop, oder ein Spiel läuft im Hintergrund, während du den PC benutzt.',
+    },
   ],
   phone: {
     one: 'Auf deinem PC: Rubylight',

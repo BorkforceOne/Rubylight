@@ -1041,6 +1041,48 @@ export const windows: Topic[] = [
       'client/docs/console.md, “Games and Work”',
     ],
   },
+  {
+    id: 'background-game',
+    name: t('Playing on a tablet while you use the PC', 'Auf dem Tablet spielen, während du den PC benutzt'),
+    result: 'yes',
+    verdict: t('Yes, the game runs in the background', 'Ja, das Spiel läuft im Hintergrund'),
+    get: t('A game for them, the PC for you', 'Das Spiel nebenan, der PC für dich'),
+    short: t(
+      'A game runs in the background for one device, with its own picture, sound and controller. You keep your screen, your sound and your programs.',
+      'Ein Spiel läuft im Hintergrund für ein Gerät, mit eigenem Bild, Ton und Controller. Dein Bildschirm, dein Ton und deine Programme bleiben bei dir.',
+    ),
+    steps: [
+      step('Install Nightjar on the device and pair it with the PC.', 'Installiere Nightjar auf dem Gerät und kopple es mit dem PC.', { link: downloads }),
+      step(
+        'At the PC, open *Workstations* in Rubylight, choose *Set up*, go through the *PC checks* and add at least one program.',
+        'Öffne am PC in Rubylight *Arbeitsstationen*, wähl *Einrichten*, geh die *PC-Prüfungen* durch und füge mindestens ein Programm hinzu.',
+      ),
+      step(
+        'Under *Port, sound and view*, turn on *Isolated audio playback* and *Games in the background*, then choose *Enable & verify Workstation Mode*.',
+        'Schalte unter *Port, Ton und Darstellung* die *Isolierte Audiowiedergabe* und *Spiele im Hintergrund* ein und wähl *Arbeitsstationsmodus aktivieren und prüfen*.',
+      ),
+      step(
+        'Add the game to the library with its own *.exe*, and turn on *Stream in the background* for the game or the device.',
+        'Füge das Spiel mit seiner eigenen *.exe* zur Bibliothek hinzu und schalte für das Spiel oder das Gerät *Im Hintergrund streamen* ein.',
+      ),
+      step(
+        'Disconnect controllers from the PC, connect one to the device and start the game in Nightjar.',
+        'Trenn Controller vom PC, verbinde einen mit dem Gerät und starte das Spiel in Nightjar.',
+      ),
+    ],
+    notes: [
+      step(
+        'It works with Windows Pro, Education and Enterprise on the PC, for one device at a time.',
+        'Es läuft mit Windows Pro, Education und Enterprise auf dem PC, für ein Gerät zur gleichen Zeit.',
+      ),
+      step(
+        'Games with anti-cheat, and those that only start through Steam or another launcher, play in an ordinary stream.',
+        'Spiele mit Anti-Cheat und solche, die nur über Steam oder einen anderen Launcher starten, spielst du in einem gewöhnlichen Stream.',
+      ),
+    ],
+    links: [guide('play-together/#background-streaming', 'More about games in the background', 'Mehr zu Spielen im Hintergrund')],
+    sources: ['docs/workstation-mode.md, “FAQ”', 'docs/play-together.md, “Background streaming”', 'docs/configuration.md, “Background streaming”'],
+  },
 ]
 
 export const network: Topic[] = [

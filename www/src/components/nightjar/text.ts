@@ -224,6 +224,7 @@ const en = {
     /** What it is, and where it runs. */
     moreList: [
       ['“Continue here”, and links for friends', ''],
+      ['A game in the background, while somebody uses the PC', ''],
       ['Playing away from home, without a VPN or an open port', ''],
       ['Your own Windows desktop, for working', 'Android, computers'],
       ['HDR10+, HLG and Dolby Vision', 'Android, HLG and Dolby Vision on Windows, too'],
@@ -475,6 +476,7 @@ const de: typeof en = {
     moreNames: 'Kostenlos, für Windows 10 und 11.',
     moreList: [
       ['„Hier fortsetzen“ und Links für Gäste', ''],
+      ['Ein Spiel im Hintergrund, während jemand den PC benutzt', ''],
       ['Unterwegs spielen, ohne VPN und ohne offenen Port', ''],
       ['Dein eigener Windows-Desktop zum Arbeiten', 'Android, Computer'],
       ['HDR10+, HLG und Dolby Vision', 'Android, HLG und Dolby Vision auch unter Windows'],
