@@ -312,16 +312,20 @@ mod tests {
 
     #[test]
     fn a_program_without_rules_is_reported_when_the_firewall_is_on() {
-        let problems = super::problems(std::path::Path::new(
-            r"C:\no\such\butterpollo-firewall-probe.exe",
-        ))
+        let problems = super::problems(
+            std::path::Path::new(r"C:\no\such\butterpollo-firewall-probe.exe"),
+            47989,
+        )
         .unwrap();
         // Either the firewall is off on this network, or nothing allows the probe.
         assert!(problems.len() <= 1);
         let installed = std::path::Path::new(r"C:\Program Files\Butterpollo\butterpollo.exe");
         if installed.exists() {
             // The installer's rule allows the installed host.
-            assert_eq!(super::problems(installed).unwrap(), Vec::<String>::new());
+            assert_eq!(
+                super::problems(installed, 47989).unwrap(),
+                Vec::<String>::new()
+            );
         }
         assert!(
             problems
