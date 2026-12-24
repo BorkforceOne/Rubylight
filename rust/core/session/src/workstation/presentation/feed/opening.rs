@@ -65,6 +65,11 @@ impl Step {
 /// How long one line about the running steps covers.
 const SPAN: Duration = Duration::from_secs(10);
 
+/// A gap between two pictures that shows at 60 a second, and how long a step has to take to be
+/// the reason for one.
+const LATE: Duration = Duration::from_millis(25);
+const HELD_UP: Duration = Duration::from_millis(8);
+
 /// What the steps cost since the last line.
 struct Spent {
     since: Instant,
@@ -73,6 +78,13 @@ struct Spent {
     sounds: u32,
     /// Looks that found no new picture.
     empty: u32,
+    /// When the last picture left, and the longest step since.
+    left: Option<Instant>,
+    slowest: Option<(Step, Duration)>,
+    /// The gaps over [`LATE`] by the step that held the picture up, and those without one, where
+    /// Windows had no new picture earlier.
+    late: [u32; Step::ALL.len()],
+    late_by_itself: u32,
 }
 
 impl Spent {
@@ -83,6 +95,22 @@ impl Spent {
             pictures: 0,
             sounds: 0,
             empty: 0,
+            left: None,
+            slowest: None,
+            late: Default::default(),
+            late_by_itself: 0,
+        }
+    }
+
+    fn picture_left(&mut self, now: Instant) {
+        self.pictures += 1;
+        let slowest = self.slowest.take().filter(|(_, took)| *took >= HELD_UP);
+        let before = self.left.replace(now);
+        if before.is_some_and(|at| now.saturating_duration_since(at) > LATE) {
+            match slowest {
+                Some((step, _)) => self.late[step as usize] += 1,
+                None => self.late_by_itself += 1,
+            }
         }
     }
 
@@ -91,6 +119,13 @@ impl Spent {
         *count += 1;
         *sum += took;
         *longest = took.max(*longest);
+        // A part ends before the whole, and says more.
+        if self
+            .slowest
+            .is_none_or(|(_, most)| took > most + HELD_UP / 8)
+        {
+            self.slowest = Some((step, took));
+        }
     }
 }
 
@@ -121,6 +156,17 @@ impl fmt::Display for Spent {
         }
         if self.empty != 0 {
             write!(f, "; {} looks found nothing new", self.empty)?;
+        }
+        let mut separator = "; gaps over 25 ms: ";
+        for step in Step::ALL {
+            let late = self.late[step as usize];
+            if late != 0 {
+                write!(f, "{separator}{late} in {}", step.name())?;
+                separator = ", ";
+            }
+        }
+        if self.late_by_itself != 0 {
+            write!(f, "{separator}{} without a picture", self.late_by_itself)?;
         }
         Ok(())
     }
@@ -181,7 +227,7 @@ impl Opening {
     pub(in crate::workstation) fn sent(&mut self, step: Step) {
         match step {
             Step::Sound => self.spent.sounds += 1,
-            _ => self.spent.pictures += 1,
+            _ => self.spent.picture_left(Instant::now()),
         }
     }
 
@@ -191,7 +237,9 @@ impl Opening {
             return None;
         }
         let line = self.spent.to_string();
+        let left = self.spent.left;
         self.spent = Spent::new(now);
+        self.spent.left = left;
         Some(line)
     }
 
@@ -241,6 +289,38 @@ impl fmt::Display for Opening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gap_between_pictures_names_the_step_that_held_it_up() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut spent = Spent::new(start);
+        let mut at = start;
+        let mut picture = |spent: &mut Spent, after: u64, steps: &[(Step, u64)]| {
+            for (step, took) in steps {
+                spent.add(*step, ms(*took));
+            }
+            at += ms(after);
+            spent.picture_left(at);
+        };
+        // The first one follows nothing, and 25 ms still pass.
+        picture(&mut spent, 400, &[(Step::Encode, 90)]);
+        picture(&mut spent, 25, &[(Step::Sound, 20)]);
+        assert!(!spent.to_string().contains("gaps"));
+        picture(&mut spent, 34, &[(Step::Look, 1), (Step::Deliver, 2)]);
+        picture(&mut spent, 26, &[(Step::SoundCheck, 21), (Step::Look, 2)]);
+        // The window check is a part of the delivery.
+        let check = [(Step::WindowCheck, 20), (Step::Deliver, 20)];
+        picture(&mut spent, 41, &check);
+        picture(&mut spent, 41, &check);
+        let line = spent.to_string();
+        assert!(
+            line.ends_with(
+                "; gaps over 25 ms: 2 in window check, 1 in sound check, 1 without a picture"
+            ),
+            "{line}"
+        );
+    }
 
     #[test]
     fn a_failed_step_is_named_beside_those_that_worked() {
