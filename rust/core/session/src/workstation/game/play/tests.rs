@@ -552,6 +552,78 @@ fn lost_sound_or_worker_closes_the_game_whether_or_not_somebody_plays() {
     }
 }
 
+/// The device is told before the game closes, and whoever asks doesn't wait for that.
+#[test]
+fn why_a_stream_is_over_is_known_before_its_game_closes() {
+    type Case = (Change, bool, End, bool);
+    let cases: [Case; 9] = [
+        (|_| {}, false, End::Left, true),
+        (|pc| pc.speakers += 1, false, End::SoundLost, false),
+        (|pc| pc.worker_up = false, true, End::SessionLost, false),
+        (|pc| pc.game = None, true, End::GameClosed, false),
+        (
+            |pc| pc.controllers += 1,
+            false,
+            End::ControllersChanged,
+            true,
+        ),
+        (
+            |pc| pc.gate.as_ref().unwrap().stop(),
+            false,
+            End::Interrupted,
+            true,
+        ),
+        // The emergency keys, which end the worker and its sound as well.
+        (
+            |pc| {
+                pc.gate.as_ref().unwrap().stop();
+                (pc.worker_up, pc.speakers) = (false, pc.speakers + 1);
+            },
+            true,
+            End::Interrupted,
+            false,
+        ),
+        // A worker that ended the stream and doesn't answer is gone. The game still
+        // closes only with a later look, not with a second one in the same moment. One
+        // failed look after a good stream says nothing.
+        (|pc| pc.blind = 2, true, End::SessionLost, true),
+        (|pc| pc.blind = 1, false, End::Left, true),
+    ];
+    for (n, (change, failed, end, stays)) in cases.into_iter().enumerate() {
+        let (mut test, _) = Test::playing("one");
+        let ended = test.plays.ended();
+        assert_eq!(ended.of("one"), None);
+        change(&mut test.pc.borrow_mut());
+        test.pc.borrow_mut().did.clear();
+        assert_eq!(test.plays.why("one", failed), end, "{n}");
+        assert_eq!(ended.of("one"), (end != End::Left).then_some(end), "{n}");
+        assert!(!test.pc.borrow().did.contains(&Did::Close), "{n}: not yet");
+        assert_eq!(test.step(), Some(Step::Playing), "{n}: not yet");
+        assert_eq!(test.plays.detach("one"), end, "{n}: the first reason stays");
+        assert_eq!(ended.of("one"), Some(end), "{n}");
+        assert_eq!(ended.of("two"), None);
+        if stays {
+            assert_eq!(test.step(), Some(Step::Paused), "{n}");
+        } else {
+            test.nothing_left();
+        }
+    }
+}
+
+/// Another thread may have closed the game before its stream asks.
+#[test]
+fn an_end_that_somebody_else_noticed_first_keeps_its_reason() {
+    let (mut test, _) = Test::playing("one");
+    test.pc.borrow_mut().speakers += 1;
+    test.plays.tick();
+    test.nothing_left();
+    assert_eq!(test.plays.why("one", true), End::SoundLost);
+    assert_eq!(test.plays.detach("one"), End::SoundLost);
+    let (mut test, _) = Test::playing("one");
+    assert!(test.plays.quit(TABLET));
+    assert_eq!(test.plays.why("one", true), End::Quit);
+}
+
 #[test]
 fn one_failed_look_does_not_close_the_game() {
     let (mut test, pass) = Test::playing("one");

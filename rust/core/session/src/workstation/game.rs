@@ -237,12 +237,14 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
                 tracing::warn!(?error, progress = %self.feed.opening, "the background game's stream ended");
             }
             // Loss of the worker or its routes also stops the stream's
-            // other tasks. Roaming only retires this sender on the old path.
+            // other tasks. Whoever carries the stream finds out why, and
+            // its device hears that before it hears of the end.
+            // Roaming only retires this sender on the old path.
             if matches!(
                 error,
                 CoordinatorError::Provider(_) | CoordinatorError::Isolation(_)
             ) {
-                self.session.stop();
+                self.session.stop_unexplained(refusal::SESSION_LOST);
             }
             self.audio = None;
             self.feed.retire();

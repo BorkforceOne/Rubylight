@@ -12,7 +12,7 @@
 use super::refusal::{End, Refusal};
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -90,6 +90,10 @@ pub trait Desk {
     /// Prove that capture and input reach this session and never the PC's.
     fn prove(&mut self, at: Stage) -> Result<Lease, Refusal>;
     fn current(&mut self, lease: Lease) -> bool;
+    /// What this session lost, once [`Self::current`] has said no.
+    fn lost(&self) -> End {
+        End::SessionLost
+    }
     /// Start the approved game and wait for its window. `go` is asked again
     /// right before the game's first instruction.
     fn start_game(
@@ -196,6 +200,28 @@ impl Pass {
     }
 }
 
+/// Why the last stream ended, for the thread that still carries it. Read
+/// without the state below, which whoever closes the game holds for seconds.
+#[derive(Clone, Default)]
+pub struct Ended(Arc<Mutex<Option<(String, End)>>>);
+
+impl Ended {
+    /// The first reason stays: what follows is its consequence.
+    fn note(&self, launch: &str, end: End) {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_ref().is_none_or(|(ended, _)| ended != launch) {
+            *last = Some((launch.to_owned(), end));
+        }
+    }
+
+    pub fn of(&self, launch: &str) -> Option<End> {
+        let last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        last.as_ref()
+            .filter(|(ended, _)| ended == launch)
+            .map(|(_, end)| *end)
+    }
+}
+
 enum Phase {
     /// The device has its answer and connects.
     Waiting {
@@ -230,6 +256,19 @@ struct Play {
     sound: Lease,
     /// The last look at the game failed.
     unsure: bool,
+    /// What [`Plays::why`] found, until somebody acts on it.
+    found: Option<Verdict>,
+}
+
+/// What a look at the game leads to, and what its device is told.
+#[derive(Clone, Copy)]
+enum Verdict {
+    /// Nothing is wrong with it, as far as one look can say.
+    GoesOn,
+    /// It waits for its device's next try.
+    Waits(End),
+    /// It can't stay.
+    Over(End),
 }
 
 enum State {
@@ -274,8 +313,7 @@ pub struct Plays<D, S, P> {
     gate: Gate,
     state: State,
     next: u64,
-    /// Why the last stream ended, for the thread that still carries it.
-    ended: Option<(String, End)>,
+    ended: Ended,
 }
 
 fn permitted(pass: &Pass, allowed: &dyn Fn() -> bool) -> Result<(), Refusal> {
@@ -305,12 +343,16 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
             gate: Gate::default(),
             state: State::Idle,
             next: 1,
-            ended: None,
+            ended: Ended::default(),
         }
     }
 
     pub fn gate(&self) -> Gate {
         self.gate.clone()
+    }
+
+    pub fn ended(&self) -> Ended {
+        self.ended.clone()
     }
 
     pub fn busy(&self) -> bool {
@@ -392,6 +434,7 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
                     sound: proof.sound,
                     proof: Some(proof),
                     unsure: false,
+                    found: None,
                 });
                 Ok(())
             }
@@ -521,6 +564,28 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
         Err(self.reason(launch))
     }
 
+    /// Why `launch`'s stream is over, for its device to hear before anything
+    /// that takes long. [`Self::detach`] still has to follow. A stream that
+    /// `failed` has already shown once that its worker doesn't answer.
+    pub fn why(&mut self, launch: &str, failed: bool) -> End {
+        if !matches!(&self.state, State::Open(play) if play.phase.launch() == Some(launch)) {
+            return self.reason(launch);
+        }
+        let found = self.look();
+        let State::Open(play) = &mut self.state else {
+            return self.reason(launch);
+        };
+        // One look decides, not a second one right after it.
+        play.found = Some(found);
+        let end = match found {
+            Verdict::Waits(end) | Verdict::Over(end) => end,
+            Verdict::GoesOn if failed && play.unsure => End::SessionLost,
+            Verdict::GoesOn => return End::Left,
+        };
+        self.ended.note(launch, end);
+        end
+    }
+
     /// `launch`'s stream is over, or its worker stopped answering. Finds
     /// out why, and keeps the game only where that is safe. A stream that
     /// another one already replaced changes nothing.
@@ -533,16 +598,13 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
     }
 
     fn reason(&self, launch: &str) -> End {
-        self.ended
-            .as_ref()
-            .filter(|(ended, _)| ended == launch)
-            .map_or(End::Left, |(_, end)| *end)
+        self.ended.of(launch).unwrap_or(End::Left)
     }
 
     /// Look after the running game. Call regularly, also while nobody plays.
     pub fn tick(&mut self) {
         let now = (self.clock)();
-        let (at, sound, proof, shut, paused, due) = match &mut self.state {
+        let found = match &mut self.state {
             State::Idle => return,
             State::Closing {
                 play, since, told, ..
@@ -555,33 +617,45 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
                 }
                 return;
             }
-            State::Open(play) => (
-                play.at,
-                play.sound,
-                play.proof,
-                play.proof.is_some() && !play.pass.holds(),
-                matches!(play.phase, Phase::Paused { .. }),
-                match play.phase {
-                    Phase::Waiting { until, .. } | Phase::Paused { until } => now >= until,
-                    Phase::Playing { .. } => false,
-                },
-            ),
+            State::Open(play) => play.found.take(),
+        };
+        match found.unwrap_or_else(|| self.look()) {
+            Verdict::GoesOn => {}
+            Verdict::Waits(end) => self.pause(end),
+            Verdict::Over(end) => self.end(end),
+        }
+    }
+
+    /// One look at the open game. Changes nothing yet.
+    fn look(&mut self) -> Verdict {
+        let now = (self.clock)();
+        let State::Open(play) = &self.state else {
+            return Verdict::GoesOn;
+        };
+        let (at, sound, proof) = (play.at, play.sound, play.proof);
+        let shut = proof.is_some() && !play.pass.holds();
+        let paused = matches!(play.phase, Phase::Paused { .. });
+        let due = match play.phase {
+            Phase::Waiting { until, .. } | Phase::Paused { until } => now >= until,
+            Phase::Playing { .. } => false,
         };
         match self.examine(at, sound, proof) {
-            Some(End::ControllersChanged) => self.pause(End::ControllersChanged),
-            Some(end) => self.end(end),
-            None if shut => self.pause(End::Interrupted),
-            None if due && paused => self.end(End::PausedTooLong),
-            None if due => self.pause(End::Left),
-            None => {}
+            verdict @ Verdict::Over(End::GameClosed) => verdict,
+            // Whoever stopped the games at the PC may have taken the worker or the
+            // sound route along.
+            Verdict::Over(_) if shut => Verdict::Over(End::Interrupted),
+            _ if shut => Verdict::Waits(End::Interrupted),
+            Verdict::GoesOn if due && paused => Verdict::Over(End::PausedTooLong),
+            Verdict::GoesOn if due => Verdict::Waits(End::Left),
+            verdict => verdict,
         }
     }
 
     /// What is broken, worst first.
-    fn examine(&mut self, at: Stage, sound: Lease, proof: Option<Proof>) -> Option<End> {
+    fn examine(&mut self, at: Stage, sound: Lease, proof: Option<Proof>) -> Verdict {
         let game = self.desk.game(at);
         if game == Game::Exited {
-            return Some(End::GameClosed);
+            return Verdict::Over(End::GameClosed);
         }
         // Closing the game loses what it has not saved, so one failed look
         // is not enough. The proofs below still end it at once.
@@ -589,16 +663,18 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
             && std::mem::replace(&mut play.unsure, game == Game::Lost)
             && play.unsure
         {
-            return Some(End::SessionLost);
+            return Verdict::Over(End::SessionLost);
         }
         if proof.is_some_and(|proof| !self.desk.current(proof.picture)) {
-            return Some(End::SessionLost);
+            return Verdict::Over(self.desk.lost());
         }
         if !self.sound.current(sound) {
-            return Some(End::SoundLost);
+            return Verdict::Over(End::SoundLost);
         }
-        let proof = proof?;
-        (!self.pads.current(proof.pad)).then_some(End::ControllersChanged)
+        if proof.is_some_and(|proof| !self.pads.current(proof.pad)) {
+            return Verdict::Waits(End::ControllersChanged);
+        }
+        Verdict::GoesOn
     }
 
     /// Stop delivery and input. The game stays, with a pad nobody holds.
@@ -610,7 +686,7 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
         self.pads.release();
         play.proof = None;
         if let Some(launch) = play.phase.launch() {
-            self.ended = Some((launch.to_owned(), end));
+            self.ended.note(launch, end);
             play.phase = Phase::Paused {
                 until: (self.clock)() + PAUSE,
             };
@@ -641,7 +717,7 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Open(play) => {
                 if let Some(launch) = play.phase.launch() {
-                    self.ended = Some((launch.to_owned(), end));
+                    self.ended.note(launch, end);
                 }
                 self.close(play.at.play, play.want.device);
             }

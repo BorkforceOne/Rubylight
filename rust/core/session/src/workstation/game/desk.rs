@@ -6,7 +6,7 @@
 use super::{
     Game, GameWindow,
     play::{self, Desk, Lease, Pass, Sound, Stage, Want},
-    refusal::Refusal,
+    refusal::{End, Refusal},
     worker_format,
 };
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
             ProviderError, ProviderSession, StartRequest, WorkstationProvider,
         },
         supervisor::{
-            AccountKey, Launcher, Provision, Refusal as WorkerRefusal, RefusalStep,
+            AccountKey, Launcher, Provision, Refusal as WorkerRefusal, RefusalReason, RefusalStep,
             SupervisedDesktop, VideoLauncher, WorkerStamp,
         },
     },
@@ -181,24 +181,33 @@ enum When {
     Now,
 }
 
+/// `Err` says what was lost, [`Refusal::Session`] if nobody can say more.
+type Check = Box<dyn FnMut(When) -> Result<(), Refusal> + Send>;
+
+#[derive(Default)]
 struct Watch {
-    play: u64,
-    check: Box<dyn FnMut(When) -> bool + Send>,
+    /// Of one start, until its session closes or something is lost.
+    check: Option<(u64, Check)>,
+    /// What the last check to fail found.
+    lost: Option<Refusal>,
 }
 
 /// Whether the open session's own display, speakers, input desktop and
 /// devices are still the proven ones, on both of its sides. Once lost, they
 /// stay lost for that start.
 #[derive(Clone, Default)]
-pub struct Routes(Arc<Mutex<Option<Watch>>>);
+pub struct Routes(Arc<Mutex<Watch>>);
 
 impl Routes {
-    fn begin(&self, play: u64, check: Box<dyn FnMut(When) -> bool + Send>) {
-        *locked(&self.0) = Some(Watch { play, check });
+    fn begin(&self, play: u64, check: Check) {
+        *locked(&self.0) = Watch {
+            check: Some((play, check)),
+            lost: None,
+        };
     }
 
     fn end(&self) {
-        *locked(&self.0) = None;
+        locked(&self.0).check = None;
     }
 
     pub fn hold(&self, play: u64) -> bool {
@@ -206,15 +215,26 @@ impl Routes {
     }
 
     fn ask(&self, play: u64, when: When) -> bool {
-        let mut slot = locked(&self.0);
-        let Some(watch) = slot.as_mut().filter(|watch| watch.play == play) else {
+        let mut watch = locked(&self.0);
+        let Some((_, check)) = watch.check.as_mut().filter(|(of, _)| *of == play) else {
             return false;
         };
-        let holds = (watch.check)(when);
-        if !holds {
-            *slot = None;
+        let checked = check(when);
+        if let Err(lost) = checked {
+            watch.check = None;
+            watch.lost = Some(lost);
         }
-        holds
+        checked.is_ok()
+    }
+
+    /// Why the routes are lost.
+    fn lost(&self) -> End {
+        match locked(&self.0).lost {
+            Some(Refusal::ControllerCame) => End::ControllerCame,
+            Some(Refusal::ControllersChanged) => End::ControllersChanged,
+            Some(Refusal::SoundChanged) => End::SoundLost,
+            _ => End::SessionLost,
+        }
     }
 
     /// Like `hold`, from a look taken now.
@@ -271,12 +291,17 @@ fn stopped(error: &CoordinatorError, lost: Refusal) -> Refusal {
         // The device left or came back over another way.
         CoordinatorError::NotOwned => Refusal::Cancelled,
         CoordinatorError::Provider(error) => {
-            match WorkerRefusal::from_error(error).and_then(|refusal| refusal.step) {
-                Some(RefusalStep::FeedEncoderStart) => Refusal::Encoder,
-                Some(RefusalStep::FeedDeviceCame) => Refusal::ControllerCame,
-                Some(RefusalStep::FeedDeviceGone | RefusalStep::FeedControllers) => {
+            let Some(refusal) = WorkerRefusal::from_error(error) else {
+                return lost;
+            };
+            match (refusal.reason, refusal.step) {
+                (_, Some(RefusalStep::FeedEncoderStart)) => Refusal::Encoder,
+                (_, Some(RefusalStep::FeedDeviceCame)) => Refusal::ControllerCame,
+                (_, Some(RefusalStep::FeedDeviceGone | RefusalStep::FeedControllers)) => {
                     Refusal::ControllersChanged
                 }
+                (RefusalReason::OwnerPlayback | RefusalReason::ChildAudio, _)
+                | (_, Some(RefusalStep::FeedSpeakers)) => Refusal::SoundChanged,
                 _ => lost,
             }
         }
@@ -448,10 +473,14 @@ impl<S: Stand> Desk for SessionDesk<S> {
         };
         self.routes.begin(
             play,
-            Box::new(move |when| match when {
-                // Input asks before every event, and mostly needs no lock.
-                When::Lately => lately() || locked(&host).recent_isolation().is_ok(),
-                When::Now => locked(&host).recheck_isolation().is_ok(),
+            Box::new(move |when| {
+                match when {
+                    // Input asks before every event, and mostly needs no lock.
+                    When::Lately if lately() => Ok(()),
+                    When::Lately => locked(&host).recent_isolation(),
+                    When::Now => locked(&host).recheck_isolation(),
+                }
+                .map_err(|error| stopped(&error, Refusal::Session))
             }),
         );
         Ok(number)
@@ -485,6 +514,10 @@ impl<S: Stand> Desk for SessionDesk<S> {
 
     fn current(&mut self, lease: Lease) -> bool {
         self.routes.hold(lease.id())
+    }
+
+    fn lost(&self) -> End {
+        self.routes.lost()
     }
 
     fn start_game(

@@ -43,6 +43,13 @@ pub struct Pc {
     pub lose: Option<Refusal>,
     /// The game's Windows session is gone.
     pub gone: bool,
+    /// Its worker answers no question about the game any more.
+    pub silent: bool,
+    /// The sound devices are other ones.
+    pub sounds_differ: bool,
+    /// What the host's own look says it lost, and how long the end of the game takes.
+    pub lost: Option<End>,
+    pub closing: Duration,
 }
 
 #[derive(Clone, Default)]
@@ -87,6 +94,9 @@ impl Desk for World {
     fn current(&mut self, _: Lease) -> bool {
         !self.pc().gone
     }
+    fn lost(&self) -> End {
+        self.pc().lost.unwrap_or(End::SessionLost)
+    }
     fn start_game(&mut self, _: Stage, _: Instant, go: &dyn Fn() -> bool) -> Result<(), Refusal> {
         if !go() {
             return Err(Refusal::Cancelled);
@@ -98,13 +108,18 @@ impl Desk for World {
         Ok(())
     }
     fn game(&mut self, _: Stage) -> Running {
-        if self.pc().running {
+        let pc = self.pc();
+        if pc.silent {
+            Running::Lost
+        } else if pc.running {
             Running::Running
         } else {
             Running::Exited
         }
     }
     fn close(&mut self, _: u64) -> bool {
+        let closing = self.pc().closing;
+        std::thread::sleep(closing);
         let mut pc = self.pc();
         pc.running = false;
         if pc.stuck > 0 {
@@ -121,7 +136,7 @@ impl Sound for World {
         Ok(Lease::new(at, 1))
     }
     fn current(&mut self, _: Lease) -> bool {
-        true
+        !self.pc().sounds_differ
     }
 }
 
@@ -178,7 +193,10 @@ impl Reel for Film {
     fn picture(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal> {
         if let Some(refusal) = self.world.pc().lose.take() {
             // As the real one does when its worker fails.
-            self.session.stop();
+            match refusal {
+                Refusal::Cancelled => self.session.stop(),
+                _ => self.session.stop_unexplained("Nobody said why."),
+            }
             return Err(refusal);
         }
         self.picture = now + FRAME;

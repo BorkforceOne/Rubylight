@@ -446,7 +446,7 @@ impl Media {
             }
             .or_else(|| p.session.clone());
             let Some(s) = s else { continue };
-            if s.stopping() {
+            if s.stopping() && !s.awaits_reason() {
                 continue;
             }
             if tell_client_stopping(h, host, *peer_id, p, &s) {
@@ -803,6 +803,10 @@ fn poll_peer(
         }
     }
     let timed_out = p.seen.elapsed() > ping_timeout;
+    // The goodbye says whether the stream failed, so it waits until somebody knows.
+    if s.stopping() && !timed_out && s.awaits_reason() {
+        return true;
+    }
     if s.stopping() || timed_out {
         if timed_out && !s.stopping() {
             connection_lost(h, &s);
@@ -1090,6 +1094,188 @@ mod idle_park_tests {
     }
 }
 
+/// A device whose control connection to `session` is up, as this loop has it.
+#[cfg(test)]
+struct Connected {
+    socket: Arc<ReplySocket>,
+    host: Host<ControlSocket>,
+    client: Host<UdpSocket>,
+    peers: HashMap<PeerID, ControlPeer>,
+    peer: PeerID,
+}
+
+#[cfg(test)]
+fn connected(h: &Shared, session: &Session) -> Connected {
+    let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+    let settings = || HostSettings {
+        peer_limit: 1,
+        channel_limit: 1,
+        ..Default::default()
+    };
+    let mut host = Host::new(ControlSocket::new(socket.clone()), settings()).unwrap();
+    let mut client = Host::new(UdpSocket::bind("127.0.0.1:0").unwrap(), settings()).unwrap();
+    client
+        .connect(socket.local_addr().unwrap(), 1, session.launch.connect_data)
+        .unwrap();
+    let mut peers = HashMap::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let peer = loop {
+        assert!(Instant::now() < deadline, "ENet connect timed out");
+        client.service().unwrap();
+        client.flush();
+        if let Some(Event::Connect { peer, data }) = host.service().unwrap() {
+            let id = peer.id();
+            assert!(handle_connect(
+                h,
+                &mut host,
+                Duration::from_secs(10),
+                &ControlSeqMemory::default(),
+                &butterpollo_session::direct_input::DirectInputReplayMemory::default(),
+                &mut peers,
+                id,
+                data,
+            ));
+            break id;
+        }
+        thread::yield_now();
+    };
+    Connected {
+        socket,
+        host,
+        client,
+        peers,
+        peer,
+    }
+}
+
+#[cfg(test)]
+mod goodbye_tests {
+    use super::*;
+
+    struct Loop {
+        fixture: crate::state::test_support::Fixture,
+        session: Arc<Session>,
+        device: Connected,
+    }
+
+    impl Loop {
+        fn new() -> Self {
+            let fixture = crate::state::test_support::Fixture::new();
+            let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+            launch.isolated = true;
+            let session = Session::new(launch, Default::default());
+            fixture
+                .host
+                .sessions
+                .lock()
+                .unwrap()
+                .active
+                .insert(session.launch.id.clone(), session.clone());
+            let device = connected(&fixture.host, &session);
+            Self {
+                fixture,
+                session,
+                device,
+            }
+        }
+
+        /// One pass over the device's peer. False once it was told goodbye.
+        fn pass(&mut self) -> bool {
+            let device = &mut self.device;
+            let (wake, _keep) = crate::stream::wake_pair().unwrap();
+            let (commands, _run) = std::sync::mpsc::sync_channel(1);
+            let (switches, _switch) = std::sync::mpsc::sync_channel(1);
+            let mut p = device.peers.remove(&device.peer).unwrap();
+            let stays = poll_peer(
+                &self.fixture.host,
+                &device.socket,
+                &Arc::new(wake),
+                &commands,
+                &switches,
+                &Default::default(),
+                &mut device.host,
+                device.peer,
+                &mut p,
+                Duration::from_secs(10),
+                false,
+                None,
+                false,
+                &mut Default::default(),
+                &mut Default::default(),
+            );
+            device.peers.insert(device.peer, p);
+            stays
+        }
+
+        /// The reason in the goodbye, once one has arrived.
+        fn goodbye(&mut self, wait: Duration) -> Option<u32> {
+            let until = Instant::now() + wait;
+            while Instant::now() < until {
+                let _ = self.device.host.service().unwrap();
+                self.device.host.flush();
+                if let Some(Event::Receive { packet, .. }) = self.device.client.service().unwrap() {
+                    let (_, kind, payload) = butterpollo_media_policy::packet::decrypt_control(
+                        &self.session.launch.key,
+                        packet.data(),
+                        false,
+                    )
+                    .unwrap();
+                    if kind == 0x0109 {
+                        return Some(u32::from_be_bytes(payload[..4].try_into().unwrap()));
+                    }
+                }
+                thread::yield_now();
+            }
+            None
+        }
+
+        /// What `/serverinfo` would tell the device now.
+        fn reason(&self) -> Option<String> {
+            self.fixture
+                .host
+                .last_failure(&self.session.launch.client.uuid)
+        }
+    }
+
+    /// Nightjar asks for the PC's reason when it hears of the end, and shows it only if the
+    /// goodbye says that the stream failed.
+    #[test]
+    fn a_device_hears_of_a_loss_together_with_its_reason() {
+        const CAME: &str = "A controller came.";
+        for (why, code) in [(Some(CAME), 0x8000_4005), (None, 0x8003_0023)] {
+            let mut test = Loop::new();
+            assert!(test.pass(), "the stream runs");
+            test.session.stop_unexplained("Nobody knows.");
+            assert!(test.pass(), "nobody has said why yet");
+            assert_eq!(test.goodbye(Duration::from_millis(50)), None);
+            assert_eq!(test.reason(), None);
+            match why {
+                Some(why) => test.session.fail(why),
+                None => test.session.explained(),
+            }
+            assert!(!test.pass());
+            assert_eq!(test.reason().as_deref(), why, "there before the goodbye");
+            assert_eq!(test.goodbye(Duration::from_secs(5)), Some(code));
+        }
+        // A stop that nobody has to explain waits for nothing.
+        let mut test = Loop::new();
+        test.session.stop();
+        assert!(!test.pass());
+        assert_eq!(test.goodbye(Duration::from_secs(5)), Some(0x8003_0023));
+    }
+
+    #[test]
+    fn a_host_that_stops_says_goodbye_also_to_a_device_that_waits_for_a_reason() {
+        let mut test = Loop::new();
+        assert!(test.pass());
+        test.session.stop_unexplained("Nobody knows.");
+        let media = Media::loopback().unwrap();
+        let device = &mut test.device;
+        media.tell_clients_of_shutdown(&test.fixture.host, &mut device.host, &mut device.peers);
+        assert!(test.goodbye(Duration::from_secs(5)).is_some());
+    }
+}
+
 #[cfg(test)]
 mod direct_input_tests {
     use super::*;
@@ -1100,40 +1286,15 @@ mod direct_input_tests {
     fn first_direct_move_after_enet_connect_reaches_input_before_peer_poll() {
         let fixture = crate::state::test_support::Fixture::new();
         let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
-        let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+        let Connected {
+            socket,
+            mut host,
+            client,
+            mut peers,
+            peer: peer_id,
+        } = connected(&fixture.host, &session);
         let address = socket.local_addr().unwrap();
-        let settings = || HostSettings {
-            peer_limit: 1,
-            channel_limit: 1,
-            ..Default::default()
-        };
-        let mut host = Host::new(ControlSocket::new(socket), settings()).unwrap();
-        let mut client = Host::new(UdpSocket::bind("127.0.0.1:0").unwrap(), settings()).unwrap();
-        client
-            .connect(address, 1, session.launch.connect_data)
-            .unwrap();
-        let mut peers = HashMap::new();
         let deadline = Instant::now() + Duration::from_secs(5);
-        let peer_id = loop {
-            assert!(Instant::now() < deadline, "ENet connect timed out");
-            client.service().unwrap();
-            client.flush();
-            if let Some(Event::Connect { peer, data }) = host.service().unwrap() {
-                let id = peer.id();
-                assert!(handle_connect(
-                    &fixture.host,
-                    &mut host,
-                    Duration::from_secs(10),
-                    &ControlSeqMemory::default(),
-                    &butterpollo_session::direct_input::DirectInputReplayMemory::default(),
-                    &mut peers,
-                    id,
-                    data,
-                ));
-                break id;
-            }
-            thread::yield_now();
-        };
 
         // Service the same socket again without a poll_peer pass in between, just as
         // when the first move is already waiting behind the verify acknowledgement.

@@ -250,7 +250,8 @@ fn a_worker_that_ends_the_game_names_the_reason() {
             }
         };
         assert_eq!(refusal, reason);
-        assert!(session.stopping());
+        // Its device hears of the end once somebody has said why.
+        assert!(session.stopping() && session.awaits_reason());
     }
 }
 

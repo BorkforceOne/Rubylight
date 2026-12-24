@@ -20,7 +20,7 @@ use butterpollo_session::{
         desk::Reel,
         fit::{CardMemory, Entry, room},
         pad::Port,
-        play::{Desk, Gate, Pads, Pass, Plays, Since, Sound, Stage, Status, Want},
+        play::{Desk, Ended, Gate, Pads, Pass, Plays, Since, Sound, Stage, Status, Want},
         refusal::End,
     },
 };
@@ -71,6 +71,7 @@ pub struct Adapter<D, S, P> {
     me: Weak<Self>,
     plays: Mutex<Plays<D, S, P>>,
     gate: Gate,
+    ended: Ended,
     port: Port,
     vet: Vet,
     kept: AtomicBool,
@@ -164,6 +165,7 @@ where
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             gate: plays.gate(),
+            ended: plays.ended(),
             plays: Mutex::new(plays),
             port,
             vet,
@@ -198,6 +200,23 @@ where
 
     fn plays(&self) -> MutexGuard<'_, Plays<D, S, P>> {
         self.plays.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Why a stream is over, without waiting for whoever closes its game already.
+    fn why(&self, launch: &str, failed: bool) -> End {
+        loop {
+            match self.plays.try_lock() {
+                Ok(mut plays) => return plays.why(launch, failed),
+                Err(TryLockError::Poisoned(plays)) => {
+                    return plays.into_inner().why(launch, failed);
+                }
+                Err(TryLockError::WouldBlock) => {}
+            }
+            if let Some(end) = self.ended.of(launch) {
+                return end;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn app(h: &Shared, id: u32) -> Result<App, Refusal> {
@@ -286,6 +305,44 @@ where
             );
         }
         Ok(())
+    }
+}
+
+/// What the device of a stream that is over reads. `Ok` where nothing failed.
+fn words(end: End, carried: Result<(), Refusal>, s: &Session) -> Result<()> {
+    match (end.text(), carried) {
+        // The worker ends with the session, and its last word says why.
+        (
+            _,
+            Err(
+                refusal @ (Refusal::ControllerCame
+                | Refusal::ControllersChanged
+                | Refusal::SoundChanged),
+            ),
+        ) if matches!(
+            end,
+            End::Left
+                | End::SessionLost
+                | End::ControllerCame
+                | End::ControllersChanged
+                | End::SoundLost
+        ) =>
+        {
+            Err(refusal.into())
+        }
+        (Some(text), _) if end == End::GameClosed => {
+            s.launch.warnings.set("background_game", text);
+            Ok(())
+        }
+        (Some(text), _) => Err(anyhow!(text)),
+        // A stream that failed is stopping as well, and still says why. One whose device
+        // left or quit has nothing to say.
+        (None, Err(refusal))
+            if end != End::Quit && !(refusal == Refusal::Cancelled && s.stopping()) =>
+        {
+            Err(refusal.into())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -524,30 +581,21 @@ where
 
     fn stream(&self, media: &Media, s: &Arc<Session>) -> Result<()> {
         let carried = self.carry(media, s);
-        // Input and delivery are over before anything is torn down.
-        let end = self.plays().detach(&s.launch.id);
+        let failed = carried.is_err_and(|refusal| refusal != Refusal::Cancelled);
+        let end = self.why(&s.launch.id, failed);
         tracing::info!(client = %s.launch.client.name, ?end, ?carried, "background game stream over");
-        match (end.text(), carried) {
-            // The worker ends with the session, and its last word says why.
-            (_, Err(refusal @ (Refusal::ControllerCame | Refusal::ControllersChanged)))
-                if matches!(end, End::Left | End::SessionLost | End::ControllersChanged) =>
-            {
-                Err(refusal.into())
+        let words = words(end, carried, s);
+        // The device hears it now: closing the game takes seconds.
+        match &words {
+            Err(error) => s.fail_with(error),
+            Ok(()) => {
+                s.explained();
+                s.stop();
             }
-            (Some(text), _) if end == End::GameClosed => {
-                s.launch.warnings.set("background_game", text);
-                Ok(())
-            }
-            (Some(text), _) => Err(anyhow!(text)),
-            // A stream that failed is stopping as well, and still says why. One whose device
-            // left or quit has nothing to say.
-            (None, Err(refusal))
-                if end != End::Quit && !(refusal == Refusal::Cancelled && s.stopping()) =>
-            {
-                Err(refusal.into())
-            }
-            _ => Ok(()),
         }
+        // Input and delivery are over before anything is torn down.
+        self.plays().detach(&s.launch.id);
+        words
     }
 
     fn port(&self) -> Port {

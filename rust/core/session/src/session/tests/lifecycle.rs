@@ -666,3 +666,39 @@ fn the_wait_for_the_graphics_card_is_told_apart_from_the_encoding_time() {
     );
     assert_eq!(session.pipeline_counts().drawing, Some(drawing));
 }
+
+/// The goodbye waits for the reason of a loss, and never for longer than it takes to find it.
+#[test]
+fn a_stream_that_lost_something_says_goodbye_once_the_reason_is_known() {
+    let lost = || {
+        let session: Arc<Session> =
+            Session::new(launch("lost", Role::Stream), Negotiated::default());
+        assert!(!session.awaits_reason());
+        session.stop_unexplained("Nobody knows.");
+        assert!(session.stopping() && session.awaits_reason() && !session.failed());
+        session
+    };
+    let session = lost();
+    session.fail("A controller came.");
+    assert!(!session.awaits_reason());
+    assert_eq!(session.termination_reason(), 0x8000_4005);
+    session.fail("Its consequence.");
+    assert_eq!(session.failure().as_deref(), Some("A controller came."));
+
+    let session = lost();
+    session.explained();
+    assert!(!session.awaits_reason());
+    assert_eq!(session.termination_reason(), 0x8003_0023);
+    assert_eq!(session.failure(), None);
+
+    let session = lost();
+    *session.unexplained.lock().unwrap() = Some((Instant::now(), "Nobody knows."));
+    assert!(!session.awaits_reason());
+    assert_eq!(session.termination_reason(), 0x8000_4005);
+    assert_eq!(session.failure().as_deref(), Some("Nobody knows."));
+
+    // Everybody else's stop needs no reason.
+    let session: Arc<Session> = Session::new(launch("left", Role::Stream), Negotiated::default());
+    session.stop();
+    assert!(!session.awaits_reason());
+}

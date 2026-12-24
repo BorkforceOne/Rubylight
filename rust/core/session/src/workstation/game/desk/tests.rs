@@ -55,3 +55,80 @@ fn a_session_counts_as_open_until_its_sign_out_is_confirmed() {
     assert!(signed_out(&mut host));
     assert_eq!(locked(&provider).shutdown_successes.len(), 1);
 }
+
+/// The device hears what was lost, whichever side of the session noticed it first.
+#[test]
+fn what_was_lost_is_known_from_the_worker_and_from_the_hosts_own_look() {
+    let step = |step: RefusalStep| {
+        CoordinatorError::Provider(RefusalReason::Application.at(step).into_error())
+    };
+    let reason = |reason: RefusalReason| CoordinatorError::Provider(reason.into_error());
+    for (error, refusal, end) in [
+        (
+            step(RefusalStep::FeedDeviceCame),
+            Refusal::ControllerCame,
+            End::ControllerCame,
+        ),
+        (
+            step(RefusalStep::FeedDeviceGone),
+            Refusal::ControllersChanged,
+            End::ControllersChanged,
+        ),
+        (
+            step(RefusalStep::FeedControllers),
+            Refusal::ControllersChanged,
+            End::ControllersChanged,
+        ),
+        (
+            step(RefusalStep::FeedSpeakers),
+            Refusal::SoundChanged,
+            End::SoundLost,
+        ),
+        (
+            reason(RefusalReason::OwnerPlayback),
+            Refusal::SoundChanged,
+            End::SoundLost,
+        ),
+        (
+            reason(RefusalReason::ChildAudio),
+            Refusal::SoundChanged,
+            End::SoundLost,
+        ),
+        (
+            step(RefusalStep::FeedEncode),
+            Refusal::Session,
+            End::SessionLost,
+        ),
+        (
+            CoordinatorError::Provider(ProviderError::Unavailable),
+            Refusal::Session,
+            End::SessionLost,
+        ),
+    ] {
+        assert_eq!(stopped(&error, Refusal::Session), refusal, "{error:?}");
+        if refusal != Refusal::Session {
+            assert_eq!(Some(refusal.text()), end.text());
+        }
+        let routes = Routes::default();
+        let mut looks = 0;
+        routes.begin(
+            1,
+            Box::new(move |_| {
+                looks += 1;
+                if looks == 1 {
+                    return Ok(());
+                }
+                Err(stopped(&error, Refusal::Session))
+            }),
+        );
+        assert!(routes.hold(1) && !routes.hold(2), "of another start");
+        assert!(!routes.hold(1));
+        assert_eq!(routes.lost(), end);
+        // Whoever carried the stream may ask after its session was closed.
+        routes.end();
+        assert!(!routes.hold(1));
+        assert_eq!(routes.lost(), end);
+        routes.begin(2, Box::new(|_| Ok(())));
+        assert_eq!(routes.lost(), End::SessionLost, "nothing of the last start");
+    }
+}

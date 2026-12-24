@@ -6,6 +6,9 @@ use std::fmt;
 
 const CONTROLLERS_CHANGED: &str =
     "The controllers at the PC changed, so your stream ended. Start the game again.";
+const CONTROLLER_CAME: &str = "A controller was connected at the PC or in another stream. The game would read it too, so Rubylight closed the game. Disconnect that controller, then start the game again.";
+const SOUND_CHANGED: &str = "The PC’s sound devices changed, so Rubylight could no longer keep the game’s sound to you and closed it.";
+pub(super) const SESSION_LOST: &str = "The game’s Windows session ended, and the game with it.";
 
 /// The game was not started, or its device was not let back in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub enum Refusal {
     ControllerCame,
     /// As before, with a controller that left or other ones than at the start.
     ControllersChanged,
+    /// The sound devices on either side of the session changed while the game ran.
+    SoundChanged,
     Start,
     NoWindow,
     Exited,
@@ -123,10 +128,9 @@ impl Refusal {
             Self::Controllers => {
                 "Rubylight could not confirm that only your controller reaches the game, so it stayed closed. Try again."
             }
-            Self::ControllerCame => {
-                "A controller was connected at the PC or in another stream. The game would read it too, so Rubylight closed the game. Disconnect that controller, then start the game again."
-            }
+            Self::ControllerCame => CONTROLLER_CAME,
             Self::ControllersChanged => CONTROLLERS_CHANGED,
+            Self::SoundChanged => SOUND_CHANGED,
             Self::Start => {
                 "Windows could not start the game. Check the .exe in this library entry."
             }
@@ -170,7 +174,9 @@ pub enum End {
     Left,
     Quit,
     GameClosed,
-    /// A controller came, went or changed at the PC.
+    /// One came that the game would read too.
+    ControllerCame,
+    /// A controller went or changed at the PC.
     ControllersChanged,
     SoundLost,
     SessionLost,
@@ -186,11 +192,10 @@ impl End {
         Some(match self {
             Self::Left | Self::Quit => return None,
             Self::GameClosed => "The game closed.",
+            Self::ControllerCame => CONTROLLER_CAME,
             Self::ControllersChanged => CONTROLLERS_CHANGED,
-            Self::SoundLost => {
-                "The PC’s sound devices changed, so Rubylight could no longer keep the game’s sound to you and closed it."
-            }
-            Self::SessionLost => "The game’s Windows session ended, and the game with it.",
+            Self::SoundLost => SOUND_CHANGED,
+            Self::SessionLost => SESSION_LOST,
             Self::PausedTooLong => "The game was paused too long, so Rubylight closed it.",
             Self::Interrupted => "The stream was ended at the PC.",
             Self::HostStopping => "Rubylight is stopping on the PC, so the game was closed.",
@@ -202,7 +207,7 @@ impl End {
 mod tests {
     use super::*;
 
-    const ALL: [Refusal; 28] = [
+    const ALL: [Refusal; 29] = [
         Refusal::NotReady,
         Refusal::WorkOpen,
         Refusal::OtherPlayer,
@@ -225,6 +230,7 @@ mod tests {
         Refusal::Controllers,
         Refusal::ControllerCame,
         Refusal::ControllersChanged,
+        Refusal::SoundChanged,
         Refusal::Start,
         Refusal::NoWindow,
         Refusal::Exited,

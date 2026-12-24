@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     process::RunningApp,
     state::test_support::Fixture,
-    workstation::games::fake::{PICTURE, SOUND, World},
+    workstation::games::fake::{PICTURE, Pc, SOUND, World},
 };
 use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_session::{nucleus::mode::Mode, session::Role, workstation::game::play::Step};
@@ -143,6 +143,20 @@ impl Stream {
         }
     }
 
+    /// What the control loop tells the device: the code of its goodbye, and the words that
+    /// `/serverinfo` has for it by then. Also how often a game had been closed.
+    fn goodbye(&self, world: &World) -> JoinHandle<(u32, Option<String>, u32)> {
+        let (s, world) = (self.session.clone(), world.clone());
+        std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !s.stopping() || s.awaits_reason() {
+                assert!(Instant::now() < until, "no goodbye");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            (s.termination_reason(), s.failure(), world.pc().closed)
+        })
+    }
+
     fn over(self, host: &Shared) -> Result<()> {
         let until = Instant::now() + Duration::from_secs(10);
         while !self.thread.is_finished() {
@@ -278,6 +292,163 @@ fn a_controller_at_the_pc_that_ended_the_game_is_named_to_its_device() {
         };
         assert_eq!(told, expected);
         assert!(test.games.status().is_none(), "{refusal:?}");
+    }
+}
+
+/// Nightjar shows the PC's words only after a goodbye that says the stream failed, and asks for
+/// them right then. Closing a game takes seconds, so the device hears it before that.
+#[test]
+fn whatever_ends_a_game_its_device_hears_why_and_before_the_game_closes() {
+    type Case = (&'static str, fn(&Test), Option<&'static str>, bool);
+    fn lose(test: &Test, refusal: Refusal, change: impl FnOnce(&mut Pc)) {
+        let mut pc = test.world.pc();
+        change(&mut pc);
+        pc.lose = Some(refusal);
+    }
+    let session_lost = End::SessionLost.text();
+    let cases: [Case; 15] = [
+        (
+            "a controller came, and the worker says so",
+            |t| lose(t, Refusal::ControllerCame, |pc| pc.gone = true),
+            Some(Refusal::ControllerCame.text()),
+            false,
+        ),
+        (
+            "a controller came, and the host's own look says so",
+            |t| {
+                let mut pc = t.world.pc();
+                (pc.gone, pc.lost) = (true, Some(End::ControllerCame));
+            },
+            Some(Refusal::ControllerCame.text()),
+            false,
+        ),
+        (
+            "a controller left",
+            |t| lose(t, Refusal::ControllersChanged, |pc| pc.gone = true),
+            End::ControllersChanged.text(),
+            false,
+        ),
+        // An ordinary stream with sound does the same: it switches the PC's speakers.
+        (
+            "the sound changed, and the worker or the pin says so",
+            |t| lose(t, Refusal::SoundChanged, |pc| pc.gone = true),
+            End::SoundLost.text(),
+            false,
+        ),
+        (
+            "the sound changed, and the host's own look says so",
+            |t| {
+                let mut pc = t.world.pc();
+                (pc.gone, pc.lost) = (true, Some(End::SoundLost));
+            },
+            End::SoundLost.text(),
+            false,
+        ),
+        (
+            "the sound route alone is lost",
+            |t| t.world.pc().sounds_differ = true,
+            End::SoundLost.text(),
+            false,
+        ),
+        (
+            "a killed worker",
+            |t| lose(t, Refusal::Sound, |pc| pc.silent = true),
+            session_lost,
+            false,
+        ),
+        (
+            "a worker that hangs with its graphics card, whose session is given up",
+            |t| {
+                lose(t, Refusal::Picture, |pc| {
+                    (pc.silent, pc.gone) = (true, true)
+                })
+            },
+            session_lost,
+            false,
+        ),
+        (
+            "Windows ended the session, as it may after a sleep",
+            |t| t.world.pc().gone = true,
+            session_lost,
+            false,
+        ),
+        (
+            "End in the console",
+            |t| t.games.stop(End::Interrupted),
+            End::Interrupted.text(),
+            false,
+        ),
+        (
+            "the emergency keys at the PC",
+            |t| t.games.interrupt(),
+            End::Interrupted.text(),
+            true,
+        ),
+        (
+            "no encoder",
+            |t| lose(t, Refusal::Encoder, |_| {}),
+            Some(Refusal::Encoder.text()),
+            true,
+        ),
+        // Nothing failed for these three.
+        (
+            "the game closed by itself",
+            |t| lose(t, Refusal::Sound, |pc| pc.running = false),
+            None,
+            false,
+        ),
+        (
+            "the player quits",
+            |t| assert!(t.games.quit(&t.client.uuid)),
+            None,
+            false,
+        ),
+        (
+            "the device leaves",
+            |t| lose(t, Refusal::Cancelled, |_| {}),
+            None,
+            true,
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (what, happens, words, stays) in cases {
+            scope.spawn(move || {
+                let test = Test::new();
+                let launch = test.open(test.launch()).unwrap();
+                let stream = test.connect(&launch);
+                stream.plays();
+                test.world.pc().closing = Duration::from_millis(500);
+                let goodbye = stream.goodbye(&test.world);
+                happens(&test);
+                let (code, told, closed) = goodbye.join().unwrap();
+                let expected = words.map_or(0x8003_0023, |_| 0x8000_4005);
+                assert_eq!(code, expected, "{what}: {told:?}");
+                assert_eq!(told.as_deref(), words, "{what}");
+                assert_eq!(closed, 0, "{what}: the device waited for the end");
+                let over = stream.over(&test.fixture.host);
+                let over = over.err().map(|error| error.to_string());
+                assert_eq!(over.as_deref(), words, "{what}");
+                // The thread that looks after the game gives it up at its next look.
+                let paused = test.games.status().map(|now| now.step) == Some(Step::Paused);
+                assert!(paused && stays || test.idle(), "{what}");
+                assert_eq!(test.world.pc().closed, u32::from(!stays), "{what}");
+                test.world.pc().closing = Duration::ZERO;
+                test.games.stop(End::HostStopping);
+            });
+        }
+    });
+}
+
+/// Our own controller leaves the session first, and the worker may still say so.
+#[test]
+fn a_player_who_quits_reads_nothing_about_controllers() {
+    let test = Test::new();
+    let session = Session::new(test.launch(), Negotiated::default());
+    for refusal in [Refusal::ControllersChanged, Refusal::Sound] {
+        words(End::Quit, Err(refusal), &session).unwrap();
+        words(End::GameClosed, Err(refusal), &session).unwrap();
+        let ended = words(End::Interrupted, Err(refusal), &session).unwrap_err();
+        assert_eq!(Some(ended.to_string().as_str()), End::Interrupted.text());
     }
 }
 

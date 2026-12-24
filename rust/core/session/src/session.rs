@@ -52,6 +52,10 @@ impl From<Role> for butterpollo_input_policy::controller_audio::AudioRole {
     }
 }
 
+/// How long a client whose stream has stopped waits for the reason at most. Looking for it takes
+/// about 70 ms, and far longer only if the game's worker doesn't answer.
+const REASON_WAIT: Duration = Duration::from_secs(2);
+
 /// The longest failure text a client is sent, in bytes.
 pub const FAILURE_TEXT_MAX: usize = 1024;
 
@@ -239,6 +243,9 @@ pub struct Session<P = (), A = ()> {
     /// The host's words for the failure, from the first `fail`: what the
     /// client reads as `RustHostLastFailure`.
     failure: std::sync::Mutex<Option<String>>,
+    /// Set by [`Self::stop_unexplained`]: how long the goodbye waits for the reason, and the
+    /// words for an end that nobody explains until then.
+    unexplained: std::sync::Mutex<Option<(Instant, &'static str)>>,
     /// Set by the stream worker once the capture's first frame passed the checks a WebRTC HDR
     /// stream needs (the display is in HDR). The transport holds back its "streaming" status
     /// until then, so a refused stream is never announced first.
@@ -514,6 +521,7 @@ impl<P, A> Session<P, A> {
             failed: AtomicBool::new(false),
             encoder_failed: AtomicBool::new(false),
             failure: std::sync::Mutex::new(None),
+            unexplained: std::sync::Mutex::new(None),
             source_checked: AtomicBool::new(false),
             idr: AtomicBool::new(true),
             invalidation: Default::default(),
@@ -837,6 +845,34 @@ impl<P, A> Session<P, A> {
     }
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release)
+    }
+    /// Stops the stream at once, for a loss that somebody else still has to explain. Its client
+    /// hears the goodbye after [`Self::fail`] or [`Self::explained`]. If neither comes within
+    /// [`REASON_WAIT`], the stream fails with `otherwise`.
+    pub fn stop_unexplained(&self, otherwise: &'static str) {
+        self.unexplained
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| (Instant::now() + REASON_WAIT, otherwise));
+        self.stop();
+    }
+    /// The end needs no words: the client asked for it, or the game closed by itself.
+    pub fn explained(&self) {
+        *self.unexplained.lock().unwrap() = None;
+    }
+    /// Whether the client's goodbye still waits for the reason.
+    pub fn awaits_reason(&self) -> bool {
+        let Some((until, otherwise)) = *self.unexplained.lock().unwrap() else {
+            return false;
+        };
+        if self.failed() {
+            return false;
+        }
+        let waits = Instant::now() < until;
+        if !waits {
+            self.fail(otherwise);
+        }
+        waits
     }
     /// Fails the stream with the host's reason; the first reason stays, as
     /// later ones are usually its consequences.
