@@ -20,6 +20,13 @@ use super::socket::{
     follow_roam, tell_client_stopping,
 };
 use butterpollo_input_policy::pad_taps::PadTaps;
+use std::os::windows::io::{AsRawSocket, RawSocket};
+
+/// Wait for either socket, but only drain the wake socket if it was ready.
+/// A wake arriving after the poll stays readable for the next one.
+fn wait_for_control(socket: RawSocket, wake: RawSocket, timeout: i32) -> std::io::Result<bool> {
+    butterpollo_win_io::net::wait_readable_many([socket, wake], timeout).map(|[_, ready]| ready)
+}
 
 impl Media {
     pub(in crate::stream) fn run_control(
@@ -43,8 +50,8 @@ impl Media {
         if let Err(error) = socket2::SockRef::from(&*socket).set_recv_buffer_size(1 << 20) {
             tracing::warn!(%error, "control socket receive buffer unchanged");
         }
-        let raw_socket = std::os::windows::io::AsRawSocket::as_raw_socket(&*socket);
-        let raw_wake = std::os::windows::io::AsRawSocket::as_raw_socket(control_wake_receiver);
+        let raw_socket = socket.as_raw_socket();
+        let raw_wake = control_wake_receiver.as_raw_socket();
         let mut control_socket = ControlSocket::new(socket.clone());
         control_socket.roaming = roaming::Roaming::remembering(roam_seqs);
         let mut host = Host::new(
@@ -100,9 +107,12 @@ impl Media {
         let mut injected_peers: Vec<PeerID> = Vec::new();
         let mut direct_inputs: Vec<DirectInput> = Vec::new();
         let mut enet_packet: Vec<u8> = Vec::new();
+        let mut wake_ready = true;
         while !h.stop.load(Ordering::Acquire) {
             let pass_started = Instant::now();
-            while control_wake_receiver.recv(&mut [0]).is_ok() {}
+            if wake_ready {
+                while control_wake_receiver.recv(&mut [0]).is_ok() {}
+            }
             let Some(m) = media.upgrade() else {
                 break;
             };
@@ -402,17 +412,19 @@ impl Media {
             // Release strong `Arc<Media>` before blocking so dropping `Media` fires
             // `Drop`, pokes `control_wake`, and stops this worker immediately.
             drop(m);
-            if butterpollo_win_io::net::wait_readable_or_wake(raw_socket, raw_wake, timeout)
-                .is_err()
-            {
-                // A polling error must not spin the loop.
-                let pause = if timeout < 0 {
-                    250
-                } else {
-                    timeout.max(1) as u64
-                };
-                input_timer.until(now + Duration::from_millis(pause));
-            }
+            wake_ready = match wait_for_control(raw_socket, raw_wake, timeout) {
+                Ok(ready) => ready,
+                Err(_) => {
+                    // A polling error must not spin the loop. Check both sockets after it.
+                    let pause = if timeout < 0 {
+                        250
+                    } else {
+                        timeout.max(1) as u64
+                    };
+                    input_timer.until(now + Duration::from_millis(pause));
+                    true
+                }
+            };
         }
         // The host stops: every client hears its forwarded USB devices detach and the
         // 0x0109 termination through the path a normal stop uses, before the control
@@ -1075,7 +1087,28 @@ fn can_idle_park(
 
 #[cfg(test)]
 mod idle_park_tests {
-    use super::can_idle_park;
+    use super::{AsRawSocket, can_idle_park, wait_for_control, wake_pair};
+
+    #[test]
+    fn control_wait_only_reports_readiness_of_the_wake_socket() {
+        let (client, control) = wake_pair().unwrap();
+        let (worker, wake) = wake_pair().unwrap();
+        let wait = |timeout| {
+            wait_for_control(control.as_raw_socket(), wake.as_raw_socket(), timeout).unwrap()
+        };
+        assert!(!wait(0));
+        client.send(&[1]).unwrap();
+        assert!(butterpollo_win_io::net::wait_readable(control.as_raw_socket(), 1000).unwrap());
+        assert!(!wait(0));
+        worker.send(&[1]).unwrap();
+        // The control socket is already readable, so wait for the other datagram too.
+        assert!(butterpollo_win_io::net::wait_readable(wake.as_raw_socket(), 1000).unwrap());
+        assert!(wait(0));
+        control.recv(&mut [0]).unwrap();
+        assert!(wait(1000));
+        wake.recv(&mut [0]).unwrap();
+        assert!(!wait(0));
+    }
 
     #[test]
     fn control_loop_parks_only_when_enet_and_host_state_are_completely_idle() {
