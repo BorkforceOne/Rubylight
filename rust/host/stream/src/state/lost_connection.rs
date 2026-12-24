@@ -133,7 +133,7 @@ impl Default for LostConnections {
     }
 }
 impl LostConnections {
-    fn pc(&self) -> Arc<dyn Pc> {
+    pub(super) fn pc(&self) -> Arc<dyn Pc> {
         locked(&self.pc).clone()
     }
     /// How long the PC has slept, for [`Loss::streams`].

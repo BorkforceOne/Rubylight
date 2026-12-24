@@ -442,16 +442,24 @@ impl Host {
             }
         };
         let mut sound = self.desktop_sound.lock().unwrap();
+        // A watch's thread is joined as it drops: outside the lock.
         let Some((idle_route, idle)) = idle else {
-            *sound = Default::default();
+            let ended = std::mem::take(&mut *sound);
+            drop(sound);
+            drop(ended);
             return;
         };
-        let held = on_desktop && sound.holds(now, idle, revert_delay);
-        if held || idle < revert_delay {
-            return;
+        if on_desktop && sound.person(&*self.lost_connections.pc()) {
+            tracing::info!("somebody uses the PC; it gets its own speakers back");
+        } else {
+            let held = on_desktop && sound.holds(now, idle, revert_delay);
+            if held || idle < revert_delay {
+                return;
+            }
         }
-        *sound = Default::default();
+        let ended = std::mem::take(&mut *sound);
         drop(sound);
+        drop(ended);
         let audio = {
             let mut audio = self.app_audio.lock().unwrap();
             // A stream may have taken it since.

@@ -532,6 +532,7 @@ pub(crate) fn keeps_house(h: &Shared) -> bool {
         || h.app_audio.lock().unwrap().is_some()
         || !h.app_display.lock().unwrap().is_empty()
         || h.lost_connections.watching()
+        || h.desktop_sound.lock().unwrap().watching()
 }
 /// Whether nothing the loop follows every [`BUSY_TICK`] goes on: no launch, stream, teardown or
 /// remote monitor, nothing [`keeps_house`] names, a session machine that rests idle, and no

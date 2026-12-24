@@ -5,12 +5,20 @@
 //! really played while the last device left, so a game started by hand has its sound on reconnect
 //! (#226), and only until that program closed its sound.
 //!
+//! Whoever sits at the PC must hear it: with no stream, their own input (never what a stream or a
+//! program injects) gives the speakers back at once, whatever plays.
+//!
 //! Housekeeping looks who plays before it takes `launch_transition` (`Host::listen_after_desktop`):
 //! Windows can take its time to answer, and a launch must not wait for that.
 
+use super::lost_connection::{Pc, Watching};
 use butterpollo_win_io::audio_app_route::Player;
 use std::{
     collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -32,12 +40,47 @@ pub(crate) struct DesktopSound {
     /// Since when none of the programs heard has its sound open there.
     closed_since: Option<Instant>,
     told: bool,
+    /// Watches the PC's own keyboard and mouse while the speakers are idle.
+    person: Option<Person>,
+}
+
+struct Person {
+    used: Arc<AtomicBool>,
+    /// None where the PC cannot be watched, which is not tried again.
+    watching: Option<Box<dyn Watching>>,
 }
 
 impl DesktopSound {
     /// Whether it is time to look who plays.
     pub(super) fn due(&self, now: Instant) -> bool {
         self.next_look.is_none_or(|at| now >= at)
+    }
+
+    /// Whether somebody used the PC itself since the watch began, which is when the last
+    /// stream left the speakers. Without a watch nobody did.
+    pub(super) fn person(&mut self, pc: &dyn Pc) -> bool {
+        self.person
+            .get_or_insert_with(|| {
+                let used = Arc::new(AtomicBool::new(false));
+                let watching = pc
+                    .watch(used.clone())
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            "the PC's own keyboard and mouse cannot be watched: {error:#}"
+                        )
+                    })
+                    .ok();
+                Person { used, watching }
+            })
+            .used
+            .load(Ordering::Acquire)
+    }
+
+    /// A watch runs: housekeeping goes on until it is dropped.
+    pub(crate) fn watching(&self) -> bool {
+        self.person
+            .as_ref()
+            .is_some_and(|person| person.watching.is_some())
     }
 
     /// Takes in the programs with their sound open on the speakers `idle` after the last stream
@@ -100,17 +143,62 @@ mod tests {
     use crate::state::test_support::Fixture;
     use butterpollo_config::config::Config;
     use butterpollo_win_io::audio_route::Route;
-    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    /// The PC's own keyboard and mouse: `used` is set as somebody uses them.
+    #[derive(Default)]
+    struct FakePc {
+        used: Mutex<Option<Arc<AtomicBool>>>,
+        /// The watches that run now.
+        watches: Arc<()>,
+        refuses: AtomicBool,
+    }
+    struct FakeWatch(#[allow(dead_code)] Arc<()>);
+    impl Watching for FakeWatch {
+        fn sees(&self) -> bool {
+            true
+        }
+    }
+    impl Pc for FakePc {
+        fn locked(&self) -> Option<bool> {
+            Some(false)
+        }
+        fn slept(&self) -> Option<Duration> {
+            Some(Duration::ZERO)
+        }
+        fn watch(&self, used: Arc<AtomicBool>) -> anyhow::Result<Box<dyn Watching>> {
+            anyhow::ensure!(!self.refuses.load(Ordering::Acquire), "no raw input");
+            *self.used.lock().unwrap() = Some(used);
+            Ok(Box::new(FakeWatch(self.watches.clone())))
+        }
+    }
+    impl FakePc {
+        fn watching(&self) -> bool {
+            Arc::strong_count(&self.watches) > 1
+        }
+        /// Somebody touches the keyboard or mouse.
+        fn use_it(&self) {
+            self.used
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("a watch runs")
+                .store(true, Ordering::Release);
+        }
+    }
 
     /// A host whose device was on Desktop and left at `start`.
     struct Left {
         fixture: Fixture,
         start: Instant,
+        pc: Arc<FakePc>,
     }
     impl Left {
         fn desktop(settings: &str) -> Self {
             let fixture = Fixture::new();
             let host = &fixture.host;
+            let pc = Arc::new(FakePc::default());
+            host.lost_connections.use_pc(pc.clone());
             *host.config.write().unwrap() = Config::parse(settings).unwrap();
             let desktop = crate::process::RunningApp::with_environment(
                 &butterpollo_session::state::App::desktop(),
@@ -123,7 +211,7 @@ mod tests {
             let start = Instant::now();
             // The first round only notices that nobody streams.
             host.reap_idle_audio_at(start);
-            Self { fixture, start }
+            Self { fixture, start, pc }
         }
         /// Whether the virtual speakers are still there `ms` after the device left, with
         /// `players` on them now: (pid, sounding).
@@ -230,6 +318,47 @@ mod tests {
         drop(launching);
         assert!(asked.get());
         assert!(left.held(4000, &[(9, false)]));
+    }
+
+    #[test]
+    fn somebody_at_the_pc_gets_the_speakers_back_at_once() {
+        // Even while a program still plays, and before the revert delay is over.
+        for (played, used_at) in [(9, 5000), (9, 100)] {
+            let left = Left::desktop("");
+            assert!(left.held(0, &[(played, true)]));
+            left.pc.use_it();
+            assert!(!left.held(used_at, &[(played, true)]), "{used_at}");
+            assert!(!left.pc.watching(), "the watch ends with the speakers");
+        }
+    }
+
+    #[test]
+    fn what_was_typed_while_a_device_streamed_counts_for_nothing() {
+        let left = Left::desktop("");
+        assert!(left.held(0, &[(9, true)]));
+        left.pc.use_it();
+        // The device is back before housekeeping looked; its stream ends the watch.
+        let stream = left.fixture.host.app_audio.lock().unwrap().clone();
+        assert!(left.held(100, &[(9, true)]));
+        assert!(!left.pc.watching());
+        drop(stream);
+        assert!(left.held(200, &[(9, true)]));
+        // It plays on while the host listens again, so the speakers stay for it.
+        assert!(left.held(1200, &[(9, true)]));
+        assert!(left.held(3_600_000, &[(9, true)]));
+        left.pc.use_it();
+        assert!(!left.held(3_600_100, &[(9, true)]));
+    }
+
+    #[test]
+    fn a_pc_that_cannot_be_watched_keeps_them_as_before() {
+        let left = Left::desktop("");
+        left.pc.refuses.store(true, Ordering::Release);
+        // The watch of the first round is replaced by one that cannot start.
+        *left.fixture.host.desktop_sound.lock().unwrap() = Default::default();
+        assert!(left.held(0, &[(9, true)]));
+        assert!(left.held(3_600_000, &[(9, true)]));
+        assert!(!left.pc.watching());
     }
 
     /// Speakers a launch has just taken are not idle: only housekeeping, which waits for the
