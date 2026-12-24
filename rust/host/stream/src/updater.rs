@@ -108,6 +108,15 @@ pub fn status(h: &Shared) -> Value {
     // A device's Install now held back by another device's stream.
     state["waiting_for"] = json!(held_for_others(h).map(|busy| busy.message()));
     state["last_install"] = last_install(&h.directory);
+    // Nobody rewrites a failure when the package manager or install.sh brings that release after all.
+    #[cfg(target_os = "linux")]
+    if state["last_install"]["phase"] == "failed"
+        && state["last_install"]["version"]
+            .as_str()
+            .is_some_and(|version| !newer(version, env!("CARGO_PKG_VERSION")))
+    {
+        state["last_install"] = Value::Null;
+    }
     state
 }
 

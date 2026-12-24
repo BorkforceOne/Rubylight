@@ -230,7 +230,11 @@ fn a_rollback_that_left_newer_drivers_says_so() -> Result<()> {
             &f.directory.join("update-result.json"),
             &json!({"version":version,"phase":"failed","error":"no space left"}),
         )?;
-        assert_eq!(last_install(&f.directory).is_object(), kept, "{version}");
+        assert_eq!(
+            status(&f.host)["last_install"].is_object(),
+            kept,
+            "{version}"
+        );
     }
     Ok(())
 }
