@@ -19,7 +19,8 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 
 const FOLDER: &str = "/usr/lib/rubylight";
@@ -60,7 +61,7 @@ impl Format {
         };
         format!("rubylight-{version}-linux-x86_64.{extension}")
     }
-    /// The package manager's command. It answers its own questions and waits for another one's lock.
+    /// The package manager's command, which answers its own questions.
     fn command(self, zypper: bool) -> &'static [&'static str] {
         match self {
             Self::Deb => &["apt-get", "install", "-y", "-o", "DPkg::Lock::Timeout=300"],
@@ -117,17 +118,21 @@ pub(super) fn start(h: &Shared, package: &Path, version: &str, _install_now: boo
     let (h, version) = (h.clone(), version.to_owned());
     let download = package.parent().map(Path::to_path_buf);
     std::thread::spawn(move || {
-        let result = child.wait_with_output();
+        let (sender, result) = mpsc::channel();
+        std::thread::spawn(move || sender.send(child.wait_with_output()));
+        // Longer than `rubylight-update` can take. If it hangs, the next attempt is still possible.
+        let result = result.recv_timeout(Duration::from_secs(40 * 60));
         if let Some(download) = &download {
             remove_download(download);
         }
         let error = match result {
-            Ok(done) if done.status.success() => {
+            Ok(Ok(done)) if done.status.success() => {
                 installed(&h, &version);
                 return;
             }
-            Ok(done) => refusal(done.status.code(), &String::from_utf8_lossy(&done.stderr)),
-            Err(error) => error.into(),
+            Ok(Ok(done)) => refusal(done.status.code(), &String::from_utf8_lossy(&done.stderr)),
+            Ok(Err(error)) => error.into(),
+            Err(_) => refusal(None, ""),
         };
         let reason = format!("{error:#}");
         // Kept, so that no automatic update tries this release again after a restart.
@@ -250,7 +255,19 @@ fn receive(package: impl Read, candidate: &Installer) -> Result<Vec<u8>> {
 
 /// In a unit of its own, so that nothing that happens to the host interrupts it half-way.
 fn run_package_manager(format: Format, package: &Path, lock: File) -> Result<()> {
-    let zypper = !Path::new("/usr/bin/dnf").exists();
+    // The other package managers wait for each other by themselves.
+    let wait = Instant::now() + Duration::from_secs(300);
+    while format == Format::Arch
+        && Path::new("/var/lib/pacman/db.lck").exists()
+        && Instant::now() < wait
+    {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // openSUSE has dnf in its repositories too, but looks after its system with zypper.
+    let zypper = std::fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .lines()
+        .any(|line| line.starts_with("ID") && line.contains("suse"));
     let done = Command::new("systemd-run")
         .args(["--quiet", "--collect", "--wait", "--pipe"])
         .args([

@@ -24,21 +24,18 @@ main() {
 	[ "$(printf '%s\n' 2.39 "${glibc:-0}" | sort -V | head -n1)" = 2.39 ] ||
 		stop "This distribution is too old for the package. It needs Ubuntu 24.04, Debian 13, Fedora 40 or newer. $guide"
 
-	if [ "$(. /etc/os-release && echo "${ID:-}")" = steamos ]; then
-		stop "SteamOS keeps its system read-only, so the package can't be installed there."
-	elif [ -e /run/ostree-booted ]; then
-		format=rpm manager=rpm-ostree
-	elif has apt-get; then
-		format=deb manager=apt
-	elif has pacman; then
-		format=pkg.tar.zst manager=pacman
-	elif has dnf; then
-		format=rpm manager=dnf
-	elif has zypper; then
-		format=rpm manager=zypper
-	else
-		stop "There is no package for this distribution. $guide"
-	fi
+	# By name, because apt, dnf and pacman can also be installed on the others.
+	image=
+	[ ! -e /run/ostree-booted ] || image=image
+	case "$image $(. /etc/os-release && echo "${ID:-} ${ID_LIKE:-}") " in
+	*' steamos '*) stop "SteamOS keeps its system read-only, so the package can't be installed there." ;;
+	image*) format=rpm manager=rpm-ostree ;;
+	*' debian '* | *' ubuntu '*) format=deb manager=apt ;;
+	*' arch '*) format=pkg.tar.zst manager=pacman ;;
+	*suse*) format=rpm manager=zypper ;;
+	*' fedora '* | *' rhel '*) format=rpm manager=dnf ;;
+	*) stop "There is no package for this distribution. $guide" ;;
+	esac
 
 	latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repository/releases/latest") || stop 'GitHub did not answer. Try again later.'
 	tag=${latest##*/}

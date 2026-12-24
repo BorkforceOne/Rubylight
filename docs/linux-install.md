@@ -99,6 +99,18 @@ root asks GitHub itself which package belongs to a release, and installs nothing
 Updates in the console need a release package and the user service. Otherwise, use the
 command from the top of this page. Image-based systems always do.
 
+## Go back to an older version
+
+Set **Automatic updates** to **Notify only** first, or the next check installs the new version again.
+Then download the older package from [its release](https://github.com/RamazanKara/Rubylight/releases), run one
+of these and restart the host with `systemctl --user restart rubylight.service`:
+
+```sh
+sudo apt install --allow-downgrades ./rubylight-*-linux-x86_64.deb
+sudo dnf downgrade ./rubylight-*-linux-x86_64.rpm
+sudo pacman -U rubylight-*-linux-x86_64.pkg.tar.zst
+```
+
 ## Remove
 
 ```sh

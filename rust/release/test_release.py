@@ -1021,6 +1021,34 @@ class Signing(unittest.TestCase):
         script = (ROOT / 'rust/tools/build_ffmpeg.sh').read_text(encoding='utf-8')
         self.assertIn('SOURCE_SHA256=${FFMPEG_SOURCE_SHA256:-', script)
 
+    def test_everything_that_names_the_linux_packages_names_the_same_files(self):
+        # An installed host and install.sh look for these names, so a release with others reaches nobody.
+        read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+        formats = ('deb', 'rpm', 'pkg.tar.zst')
+        host = read('rust/host/stream/src/updater/package.rs')
+        self.assertIn('format!("rubylight-{version}-linux-x86_64.{extension}")', host)
+        package = read('packaging/linux/package.sh')
+        self.assertIn('name=$out/rubylight-$version-linux-x86_64\n', package)
+        install = read('packaging/linux/install.sh')
+        self.assertIn('package=rubylight-${tag#v}-linux-x86_64.$format\n', install)
+        body = read('rust/release/body.md')
+        for name in formats:
+            self.assertIn(f'=> "{name}",', host)
+            self.assertIn(f'-t "$name.{name}"', package)
+            self.assertIn(f'format={name} ', install)
+            self.assertIn(f'/releases/download/{{tag}}/rubylight-{{version}}-linux-x86_64.{name})', body)
+        jobs = dict(re.findall(r'(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)', self.workflow.split('\njobs:\n', 1)[1]))
+        self.assertIn('name: rubylight-linux-x86_64\n', jobs['linux-package'])
+        publish = jobs['publish']
+        self.assertIn(f'for format in {" ".join(formats)}; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done', publish)
+        # SHA256SUMS lists the Windows files alone: it is complete before the Linux ones join them.
+        steps = [publish.index(step) for step in ('sha256sum * > SHA256SUMS)', '-n rubylight-linux-x86_64 -D linux',
+                                                  'sha256sum * > SHA256SUMS-linux)', 'mv linux/* out/', 'gh release create')]
+        self.assertEqual(steps, sorted(steps))
+        self.assertIn('/releases/download/$tag/SHA256SUMS-linux"', install)
+        # A host takes no release candidate for a release: its files have other names.
+        self.assertIn('"out/rubylight-rc-$VERSION-linux-x86_64.${file#*-linux-x86_64.}"', jobs['rc'])
+
     def test_the_installed_drivers_are_checked_on_a_throw_away_machine_only(self):
         # It adds an account, trusts a certificate and installs drivers: not on the machine that
         # builds what is released, and never on a person's PC.
