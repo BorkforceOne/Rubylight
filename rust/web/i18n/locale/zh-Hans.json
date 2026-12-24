@@ -5106,6 +5106,7 @@
 "This PC has an Intel graphics card ({gpu}), but its driver did not provide a working Quick Sync video encoder, and Rubylight cannot stream without it. Install the latest Intel graphics driver from intel.com/content/www/us/en/download-center/home.html, restart Windows if the driver asks, then try again.": "此电脑有 Intel 显卡（{gpu}），但其驱动程序没有提供可用的 Quick Sync 视频编码器，Rubylight 没有它就无法串流。请从 intel.com/content/www/us/en/download-center/home.html 安装最新的 Intel 显卡驱动程序，在驱动程序要求时重启 Windows，然后重试。",
 "This PC has an NVIDIA graphics card ({gpu}), but its driver has no NVENC video encoder (nvEncodeAPI64.dll is missing from Windows\\System32), and Rubylight cannot stream without it. Install the latest NVIDIA graphics driver from nvidia.com/drivers, restart Windows if the driver asks, then try again.": "此电脑有 NVIDIA 显卡（{gpu}），但其驱动程序没有 NVENC 视频编码器（Windows\\System32 中缺少 nvEncodeAPI64.dll），Rubylight 没有它就无法串流。请从 nvidia.com/drivers 安装最新的 NVIDIA 显卡驱动程序，在驱动程序要求时重启 Windows，然后重试。",
 "This PC has an active, unlocked desktop.": "这台电脑有一个处于活动状态且已解锁的桌面。",
+"This PC has no AMD, NVIDIA or Intel graphics card that can encode video. Set Video encoder to Software (CPU) in the settings, then try again.": "这台电脑没有可以编码视频的 AMD、NVIDIA 或 Intel 显卡。请在设置中将“视频编码器”设为“软件（CPU）”，然后重试。",
 "This PC has no NVIDIA GPU.": "此电脑没有 NVIDIA GPU。",
 "This PC has no NVIDIA graphics card.": "此电脑没有 NVIDIA 显卡。",
 "This PC has no default route": "此电脑没有默认路由",

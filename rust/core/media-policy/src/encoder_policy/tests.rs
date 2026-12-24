@@ -271,7 +271,8 @@ fn software_avoids_gpu_enumeration_but_never_substitutes_for_pyrowave() {
     let mut stream = Negotiated::default();
     let software = for_stream("software", 0, "CPU", &stream, || panic!("enumerated GPUs"));
     assert_eq!(software.unwrap(), "software");
-    assert!(for_stream("auto", 0, "CPU", &stream, Vec::new).is_err());
+    let refusal = for_stream("auto", 0, "", &stream, Vec::new).unwrap_err();
+    assert!(refusal.to_string().contains("Software (CPU)"), "{refusal}");
     stream.codec = 3;
     assert!(for_stream("software", 0, "CPU", &stream, Vec::new).is_err());
     assert_eq!(

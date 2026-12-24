@@ -86,6 +86,8 @@ pub enum Refusal {
     NoRuntime { gpu: String, vendor: u32 },
     /// The adapter in use is not AMD, NVIDIA or Intel while a supported adapter exists.
     UnsupportedAdapter { adapter: String, supported: String },
+    /// No adapter that encodes, on Linux: the processor can, when the user chooses it.
+    SoftwareOnly,
 }
 
 impl std::fmt::Display for Refusal {
@@ -99,6 +101,9 @@ impl std::fmt::Display for Refusal {
                 f,
                 "Rubylight needs an AMD Radeon, NVIDIA or Intel graphics card for its video encoder, and this PC has only {}. Install a supported graphics card and its driver, then try again.",
                 found.join(", ")
+            ),
+            Self::SoftwareOnly => f.write_str(
+                "This PC has no AMD, NVIDIA or Intel graphics card that can encode video. Set Video encoder to Software (CPU) in the settings, then try again.",
             ),
             Self::NoRuntime { gpu, vendor } if is_nvidia(*vendor) => write!(
                 f,

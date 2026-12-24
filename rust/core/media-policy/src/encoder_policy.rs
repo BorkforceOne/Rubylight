@@ -73,15 +73,19 @@ pub fn for_stream(
     stream: &Negotiated,
     alternatives: impl FnOnce() -> Vec<crate::encoder_gpu::Adapter>,
 ) -> Result<&'static str> {
-    use crate::encoder_gpu::{Adapter, check_adapter, encodes};
+    use crate::encoder_gpu::{Adapter, Refusal, check_adapter, encodes};
     let wave = stream.codec == 3;
     if !encodes(vendor) && (wave || canonical_name(setting) != "software") {
+        let all = alternatives();
+        if cfg!(target_os = "linux") && !wave && !all.iter().any(|a| encodes(a.vendor)) {
+            return Err(Refusal::SoftwareOnly.into());
+        }
         check_adapter(
             &Adapter {
                 name: adapter.into(),
                 vendor,
             },
-            &alternatives(),
+            &all,
         )?;
     }
     if wave {
