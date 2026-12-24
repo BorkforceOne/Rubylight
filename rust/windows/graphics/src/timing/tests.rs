@@ -391,11 +391,13 @@ fn wait_paced_skips_sub_lead_waits_and_decays_latched_lead_over_accumulated_dead
     );
 
     // Accumulated deadlines: even if a shared CI VM preempts a single kernel wait past 1 ms,
-    // sub-lead batches must not multiply into 24 separate ~500 µs kernel waits.
+    // sub-lead batches must not multiply into 24 separate ~500 µs kernel waits. That one wait is left
+    // out of the sum: a VM once held it for about 10 ms, and every deadline after it had passed by then.
     let start = Instant::now();
     let interval = Duration::from_micros(194);
     let mut due = start;
     let mut saw_timely_wake = false;
+    let mut longest = Duration::ZERO;
     for _ in 0..24 {
         due += interval;
         let now = Instant::now();
@@ -403,6 +405,7 @@ fn wait_paced_skips_sub_lead_waits_and_decays_latched_lead_over_accumulated_dead
             let lead = Duration::from_micros(u64::from(timer.1.load(Ordering::Relaxed)));
             let target = due.checked_sub(lead);
             timer.until_paced(due);
+            longest = longest.max(now.elapsed());
             if let Some(target) = target
                 && target > now
                 && Instant::now().saturating_duration_since(target)
@@ -415,8 +418,9 @@ fn wait_paced_skips_sub_lead_waits_and_decays_latched_lead_over_accumulated_dead
     let elapsed = start.elapsed();
     // 24 * 194 µs = 4.656 ms target; forcing a 500 µs kernel wait per batch took ~12 ms.
     assert!(
-        elapsed < Duration::from_millis(10) || saw_timely_wake,
-        "24x194 µs paced waits took {elapsed:?}; sub-lead waits should not sleep on every batch"
+        elapsed.saturating_sub(longest) < Duration::from_millis(10) || saw_timely_wake,
+        "24x194 µs paced waits took {elapsed:?}, the longest {longest:?}; sub-lead waits should not \
+         sleep on every batch"
     );
     if saw_timely_wake {
         assert!(
