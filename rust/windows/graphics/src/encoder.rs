@@ -31,7 +31,11 @@ pub enum Encoder {
     Pyrowave(Box<crate::pyrowave::Encoder>),
 }
 impl Encoder {
-    /// Best-effort pace-based frame cap. PyroWave ignores it; AMF preserves an
+    /// Whether the encoder uses the pacing budget for frame or scene-cut limits.
+    pub fn uses_frame_cap(&self) -> bool {
+        matches!(self, Self::Amf(_) | Self::Nvenc(_))
+    }
+    /// Best-effort pace-based frame cap. AMF preserves an
     /// explicit user setting, including driver default. `floor` (two nominal
     /// frames) bounds how far AMF's and NVENC's keyframe cap scale lowers it.
     /// NVENC holds frames to its VBV and lowers that to a smaller cap.

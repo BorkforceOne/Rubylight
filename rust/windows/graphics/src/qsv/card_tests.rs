@@ -262,6 +262,17 @@ fn pictures_stay_on_the_card_when_a_new_rate_opens_the_encoder_again() -> Result
     Ok(())
 }
 
+#[test]
+fn quick_sync_uses_neither_the_pacing_cap_nor_a_bitrate_raise() -> Result<()> {
+    let gpu = intel(&Device::warp_for_test()?, "pacing cap");
+    behave(Mode::Plain, Api::Vpl);
+    let mut active = crate::encoder::Encoder::Qsv(Box::new(encoder(&gpu, &stream(1, false))?));
+    assert!(!active.uses_frame_cap());
+    assert_eq!(active.set_frame_cap(100_000, 50_000), None);
+    assert_eq!(active.raise_limit(), None);
+    Ok(())
+}
+
 /// Each new rate is a new encoder and a keyframe. So a game slower than the
 /// stream gets no higher rate for its pictures, and small decreases wait for each other.
 #[test]

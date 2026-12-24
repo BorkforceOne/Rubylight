@@ -617,8 +617,8 @@ pub(super) fn resolve_frame_cap(
     }
 }
 
-/// Computes and sets the recovery frame cap and scene-cut limit on `active` for non-PyroWave
-/// streams, updating `frame_checks` with the route lookup cost. Returns the bitrate, in Kbps,
+/// Sets the recovery frame cap and scene-cut limit for AMF and NVENC, updating
+/// `frame_checks` with the route lookup cost. Returns the bitrate, in Kbps,
 /// up to which ordinary frames keep to the cap, to the size that has its full parity and to
 /// the time one more bit may cost (`raised_kbps`).
 #[allow(clippy::too_many_arguments)]

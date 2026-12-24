@@ -533,9 +533,8 @@ pub(super) fn encode_frame(
         }
     }
     let mut cap_kbps = 0;
-    // PyroWave owns its frame budget. Skip both the recovery cap and its
-    // cache key, including the per-frame reads of FEC and link state.
-    if s.config.codec != 3 {
+    // Only encoders that consume the cap need its FEC and pacing inputs.
+    if active.uses_frame_cap() {
         let cap_key = FrameCapKey {
             session_ptr: Arc::as_ptr(s) as usize,
             peer,
@@ -577,6 +576,11 @@ pub(super) fn encode_frame(
             );
             FRAME_CAP_CACHE.with(|cache| cache.set(Some((cap_key, now))));
         }
+    } else if s.config.codec != 3 {
+        // Quick Sync still primes the sender's route and starts the link watcher.
+        let started = Instant::now();
+        inline_sender.link_watch.get(peer);
+        frame_checks += started.elapsed();
     }
     // A game below the stream's rate leaves bits unused: its pictures get them.
     // Everything but the encoder's own rate goes on by the stream's `bitrate`.
