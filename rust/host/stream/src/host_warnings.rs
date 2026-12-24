@@ -252,7 +252,7 @@ pub fn games_uncapped(warnings: &Warnings, policy: &Policy) {
     if policy.uncapped && cfg!(windows) {
         warnings.set(
             GAMES_UNCAPPED,
-            "Games on the virtual display may draw more pictures than the stream shows, because this PC has no frame limiter Rubylight can use. That keeps the graphics card busier and can make motion less even. Install RivaTuner Statistics Server (RTSS) and Rubylight limits games by itself, or set a frame limit in the game.",
+            "This PC has no frame limiter Rubylight can use, so games on the virtual display may draw more pictures than the stream shows. That can make motion less even. Install RivaTuner Statistics Server (RTSS), or set a frame limit in the game.",
         );
     } else if policy.enabled {
         warnings.clear(GAMES_UNCAPPED);

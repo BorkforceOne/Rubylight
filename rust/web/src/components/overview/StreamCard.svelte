@@ -57,11 +57,11 @@
     'nvidia rtss_missing': "The NVIDIA driver holds games to this rate, because RTSS isn't installed. A game that was already running may need a restart.",
     'nvidia rtss_failed': "The NVIDIA driver holds games to this rate, because RTSS didn't take the limit. A game that was already running may need a restart.",
     'nvidia own_limit': 'The limit chosen in the NVIDIA driver settings stays.',
-    'none own_limit': 'No limit is what was chosen in the NVIDIA driver settings.',
+    'none own_limit': 'Turned off in the NVIDIA driver settings.',
     'none sign_in': 'RTSS limits games once somebody signs in to Windows.',
     'none display': "The display runs too slowly for a limit, so its own refresh rate paces the game.",
-    'none rtss_failed': "Games run without a limit, because RTSS didn't take it.",
-    'none driver_failed': "Games run without a limit: RTSS doesn't hold it, and the NVIDIA driver didn't take it.",
+    'none rtss_failed': "Games run without a limit, because it couldn't be set. The stream's warning says why.",
+    'none driver_failed': "Games run without a limit, because it couldn't be set. The stream's warning says why.",
     'none not_available': linuxHost
       ? "Games run without a limit, because Rubylight's limiter isn't installed."
       : 'Games run without a limit. Install RTSS, or set a limit in the game.',

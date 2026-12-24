@@ -25,7 +25,7 @@ export const settings: Setting[] = [
   {
     key: 'frame_limiter_enable',
     label: 'Frame limiter',
-    description: "Caps games at the stream's frame rate so they run evenly, with RivaTuner Statistics Server (RTSS) or, where it is missing, the NVIDIA driver. Automatic does this on virtual displays only.",
+    description: "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS), or with the NVIDIA driver where RTSS is missing. Automatic does this on virtual displays only.",
     details: "The NVIDIA driver's limit counts whole frames, applies to every program during the stream, and a game that is already open may need a restart. Your own limit comes back afterwards. AMD and Intel cards need RTSS. In Automatic mode, RTSS stops capping if the display refresh is below 1.5x the cap to avoid periodic stutter.",
     category: 'frame-limiting',
     group: 'Frame limiter',
