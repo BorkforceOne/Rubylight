@@ -5004,6 +5004,7 @@
 "This PC's pairing certificate is replaced. Devices paired since the backup must pair again.": "この PC のペアリング証明書を置き換えます。バックアップの後にペアリングしたデバイスは、もう一度ペアリングする必要があります。",
 "This PC's settings did not load: {error}": "この PC の設定を読み込めませんでした: {error}",
 "This PC: {host}{value}<address/>": "この PC: {host}{value}<address/>",
+"This Rubylight was started without administrator rights, so a stream with a controller can't start. Start Rubylight as administrator, or install it.": "この Rubylight は管理者権限なしで起動されているため、コントローラーを使うストリームを開始できません。Rubylight を管理者として起動するか、インストールしてください。",
 "This address is not part of the console.": "このアドレスはコンソールにありません。",
 "This app starts its game with detached commands, so the host may not see the game close: the PC’s settings come back when the stream ends, even if the game still runs. The last three PC backups are kept.": "このアプリは切り離したコマンドでゲームを起動するため、ホストがゲームの終了を検出できない場合があります。ゲームがまだ実行中でも、ストリームが終わると PC の設定に戻ります。PC のバックアップは最新の 3 件が残ります。",
 "This app starts no program the host can follow (the desktop, or a detached command), so its window cannot be found and the stream shows the display. Name the program in the app's window settings.": "このアプリは、ホストが追跡できるプログラムを起動しません（デスクトップ、または切り離されたコマンド）。ウィンドウが見つからないため、ストリームにはディスプレイ全体が映ります。アプリのウィンドウ設定でプログラムを指定してください。",

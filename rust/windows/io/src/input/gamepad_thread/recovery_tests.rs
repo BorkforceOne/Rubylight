@@ -264,3 +264,71 @@ fn forget_lost_uses_fast_reopen_while_pnp_recovery_is_active() {
         "0x8007050B with active PnP recovery must reopen at poll.reopen instead of sleeping through backoff",
     );
 }
+
+/// Pads whose driver refuses for good only with the words [`FOR_GOOD`].
+struct Answering {
+    plugged: bool,
+}
+const FOR_GOOD: &str = "started without the rights";
+impl Pads for Answering {
+    fn apply(&mut self, _event: &Event) -> Result<()> {
+        self.plugged = true;
+        Ok(())
+    }
+    idle!(refresh feedback motion_supported release_all);
+    fn plugged(&self) -> bool {
+        self.plugged
+    }
+    fn recovering_driver() -> bool {
+        true
+    }
+    fn refused_for_good(error: &anyhow::Error) -> bool {
+        error.to_string() == FOR_GOOD
+    }
+}
+
+/// A host started without administrator rights knew after 30 ms that no controller would come, and
+/// the launch still waited out its 12 s.
+#[test]
+fn a_launch_does_not_wait_for_a_driver_that_refuses_for_good() {
+    let refuse = Arc::new(AtomicBool::new(true));
+    let refusing = refuse.clone();
+    let (thread, _opens, _warnings) = thread_over(BACKOFF, Duration::from_secs(60), move |_| {
+        // The launch waits already when the answer comes.
+        std::thread::sleep(Duration::from_millis(100));
+        if refusing.load(Ordering::SeqCst) {
+            anyhow::bail!(FOR_GOOD);
+        }
+        Ok(Answering { plugged: false })
+    });
+    let wait = Duration::from_secs(12);
+    for launch in 1..=2 {
+        let began = Instant::now();
+        thread.activate();
+        thread.send(arrival(0, 2, 0));
+        assert!(!thread.wait_ready(1, wait));
+        assert!(began.elapsed() < wait / 2, "launch {launch} waited");
+        assert!(thread.refused_for_good());
+    }
+    // Every launch asks the driver again.
+    refuse.store(false, Ordering::SeqCst);
+    thread.activate();
+    thread.send(arrival(0, 2, 0));
+    assert!(thread.wait_ready(1, wait));
+    assert!(!thread.refused_for_good());
+}
+
+/// Whatever may pass within the launch's time keeps it.
+#[test]
+fn a_launch_waits_for_a_driver_that_refuses_once() {
+    let (thread, opens, _warnings) =
+        thread_over(BACKOFF, Duration::from_millis(100), |open| match open {
+            1 => anyhow::bail!("still starting"),
+            _ => Ok(Answering { plugged: false }),
+        });
+    thread.activate();
+    thread.send(arrival(0, 2, 0));
+    assert!(thread.wait_ready(1, Duration::from_secs(12)));
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert!(!thread.refused_for_good());
+}

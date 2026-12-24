@@ -9,7 +9,7 @@ use windows::{
     core::GUID,
 };
 
-/// The controller warning on a stream, and why a launch that waits for its controllers failed.
+/// The controller warning on a stream.
 pub(super) const CONTROLLERS: &str = "Virtual controllers need administrator rights, which this Rubylight was started without. Start Rubylight as administrator to use them. Keyboard and mouse remain available.";
 /// The mouse warning on a stream whose Mouse driver mode asks for the virtual mouse.
 pub(super) const MOUSE: &str = "Mouse input uses Windows injection instead of the virtual mouse, which needs administrator rights. Start Rubylight as administrator to use it, or set Mouse driver mode to Windows injection.";

@@ -5004,6 +5004,7 @@
 "This PC's pairing certificate is replaced. Devices paired since the backup must pair again.": "此电脑的配对证书会被替换。备份之后配对的设备必须重新配对。",
 "This PC's settings did not load: {error}": "未能加载此电脑的设置：{error}",
 "This PC: {host}{value}<address/>": "此电脑：{host}{value}<address/>",
+"This Rubylight was started without administrator rights, so a stream with a controller can't start. Start Rubylight as administrator, or install it.": "此 Rubylight 启动时没有管理员权限，因此无法开始使用手柄的串流。请以管理员身份启动 Rubylight，或安装它。",
 "This address is not part of the console.": "此地址不属于网页界面。",
 "This app starts its game with detached commands, so the host may not see the game close: the PC’s settings come back when the stream ends, even if the game still runs. The last three PC backups are kept.": "此应用通过独立命令启动游戏，因此主机可能无法察觉游戏关闭：即使游戏仍在运行，电脑的设置也会在串流结束时还原。会保留最近三份电脑设置备份。",
 "This app starts no program the host can follow (the desktop, or a detached command), so its window cannot be found and the stream shows the display. Name the program in the app's window settings.": "此应用没有启动主机可跟踪的程序（桌面或独立命令），因此找不到它的窗口，串流会显示整个显示器。请在应用的窗口设置中指定程序。",

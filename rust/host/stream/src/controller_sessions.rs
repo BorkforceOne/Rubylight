@@ -17,6 +17,9 @@ use std::{
 
 const GRACE: Duration = Duration::from_secs(120);
 const UNPLUG_WAIT: Duration = Duration::from_secs(2);
+/// Why a launch with a controller ends at once on a host that was started without administrator
+/// rights: its virtual controllers can't appear for as long as it runs.
+const NEEDS_ADMINISTRATOR: &str = "This Rubylight was started without administrator rights, so a stream with a controller can't start. Start Rubylight as administrator, or install it.";
 struct Entry {
     pads: Arc<GamepadThread>,
     profile: u16,
@@ -628,10 +631,14 @@ fn prepare_with_timeout(
     if ready {
         prepared.vhf_xbox = pads.prepared_vhf_xbox(mask);
     }
+    let refused = !ready && pads.refused_for_good();
     pads.park();
     // Release our strong reference before returning an error so dropping `prepared` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
     drop(pads);
+    if refused {
+        bail!(NEEDS_ADMINISTRATOR);
+    }
     if !ready {
         bail!("{}", not_ready(&launch.warnings.snapshot()));
     }

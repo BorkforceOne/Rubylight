@@ -182,6 +182,7 @@ pub(super) fn open_driver<P: Pads>(
     match open() {
         Ok(mut opened) => {
             shared.warnings.lock().unwrap().clear("input_gamepad");
+            shared.refused.store(false, Ordering::Release);
             losses.recovering = false;
             losses.open_failures = 0;
             losses.opened(now);
@@ -196,6 +197,12 @@ pub(super) fn open_driver<P: Pads>(
                 "input_gamepad",
                 super::super::gamepad_backend::unavailable(&error),
             );
+            if P::refused_for_good(&error) {
+                shared.refused.store(true, Ordering::Release);
+                // A launch about to wait holds the queue: it sees this, or is woken.
+                drop(shared.queue.lock());
+                shared.wake.notify_all();
+            }
             let wait = losses.record_open_failure(poll);
             *retry = Some(now + wait);
             None

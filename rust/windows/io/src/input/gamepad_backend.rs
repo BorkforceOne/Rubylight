@@ -90,11 +90,20 @@ impl std::fmt::Display for XinputPadMissing {
 }
 impl std::error::Error for XinputPadMissing {}
 
+fn chosen_pad_missing(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<VigemMissing>().is_some()
+        || error.downcast_ref::<XinputPadMissing>().is_some()
+}
+
+/// Whether the driver stays closed for as long as this host runs: it was started without
+/// administrator rights. Any other failure to open it may pass.
+pub(super) fn refused_for_good(error: &anyhow::Error) -> bool {
+    !chosen_pad_missing(error) && administrator::explains(error)
+}
+
 /// What the stream says about a driver that won't open, with what fixes it.
 pub(super) fn unavailable(error: &anyhow::Error) -> String {
-    if error.downcast_ref::<VigemMissing>().is_some()
-        || error.downcast_ref::<XinputPadMissing>().is_some()
-    {
+    if chosen_pad_missing(error) {
         return unavailable_detail(
             error,
             None,
@@ -102,7 +111,7 @@ pub(super) fn unavailable(error: &anyhow::Error) -> String {
             recovery::RecoveryState::Idle,
         );
     }
-    if administrator::explains(error) {
+    if refused_for_good(error) {
         return administrator::CONTROLLERS.into();
     }
     unavailable_detail(

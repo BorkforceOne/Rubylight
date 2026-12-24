@@ -195,6 +195,10 @@ pub(super) trait Pads {
     fn recovering_driver() -> bool {
         false
     }
+    /// Whether `error`, from opening the driver, lasts as long as this host runs.
+    fn refused_for_good(_error: &anyhow::Error) -> bool {
+        false
+    }
     /// What the pads opened after these must keep.
     fn memory(&self) -> PadMemory {
         PadMemory::default()
@@ -309,6 +313,9 @@ impl Pads for Gamepads {
     fn recovering_driver() -> bool {
         super::gamepad_backend::recovery_in_progress()
     }
+    fn refused_for_good(error: &anyhow::Error) -> bool {
+        super::gamepad_backend::refused_for_good(error)
+    }
     fn memory(&self) -> PadMemory {
         Gamepads::memory(self)
     }
@@ -361,6 +368,9 @@ struct Shared {
     /// A stream or launch began: the driver's refusals count from none again,
     /// and one opened only seldom is opened at the next input (#138).
     fresh: AtomicBool,
+    /// Opening the driver failed for a reason that lasts as long as this host runs, so nobody
+    /// waits for the pads.
+    refused: AtomicBool,
 }
 impl Shared {
     /// Wake the gamepad thread and anyone waiting for its pads.
@@ -498,6 +508,7 @@ impl GamepadThread {
             audio_ready: AtomicU16::new(0),
             steam_pads: AtomicU16::new(0),
             fresh: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
         });
         let (sender, reports) = mpsc::channel();
         let thread = std::thread::Builder::new().name("gamepads".into()).spawn({
@@ -729,21 +740,31 @@ impl GamepadThread {
         }
         // A new client starts with haptics on, as its injector does.
         self.shared.haptics_on.store(true, Ordering::Release);
+        self.shared.refused.store(false, Ordering::Release);
         self.shared.fresh.store(true, Ordering::Release);
         self.shared.parked.store(false, Ordering::Release);
     }
-    /// Only the blocking HTTPS launch worker waits here, never the control loop.
+    /// Only the blocking HTTPS launch worker waits here, never the control loop. It ends early
+    /// when the driver [refused for good](Self::refused_for_good).
     pub fn wait_ready(&self, mask: u16, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;
         let mut queue = self.shared.queue.lock().unwrap();
         while self.shared.ready.load(Ordering::Acquire) & mask != mask {
             let now = Instant::now();
-            if now >= end || self.shared.stop.load(Ordering::Acquire) {
+            if now >= end
+                || self.shared.stop.load(Ordering::Acquire)
+                || self.shared.refused.load(Ordering::Acquire)
+            {
                 return false;
             }
             queue = self.shared.wake.wait_timeout(queue, end - now).unwrap().0;
         }
         true
+    }
+    /// Whether the driver can't be opened for as long as this host runs, because it was started
+    /// without administrator rights.
+    pub fn refused_for_good(&self) -> bool {
+        self.shared.refused.load(Ordering::Acquire)
     }
     /// After [`Self::wait_ready`], how many of this launch's controllers got VHF Xbox pads.
     pub fn prepared_vhf_xbox(&self, mask: u16) -> u32 {

@@ -4996,6 +4996,7 @@
 "This PC's pairing certificate is replaced. Devices paired since the backup must pair again.": "이 PC의 페어링 인증서가 바뀝니다. 백업 이후에 페어링한 기기는 다시 페어링해야 합니다.",
 "This PC's settings did not load: {error}": "이 PC의 설정을 불러오지 못했습니다: {error}",
 "This PC: {host}{value}<address/>": "이 PC: {host}{value}<address/>",
+"This Rubylight was started without administrator rights, so a stream with a controller can't start. Start Rubylight as administrator, or install it.": "이 Rubylight는 관리자 권한 없이 시작되어 컨트롤러를 사용하는 스트림을 시작할 수 없습니다. Rubylight를 관리자 권한으로 시작하거나 설치하세요.",
 "This address is not part of the console.": "이 웹 UI에 없는 주소입니다.",
 "This app starts its game with detached commands, so the host may not see the game close: the PC’s settings come back when the stream ends, even if the game still runs. The last three PC backups are kept.": "이 앱은 분리된 명령으로 게임을 시작하므로 호스트가 게임의 종료를 감지하지 못할 수 있습니다. 게임이 아직 실행 중이어도 스트림이 끝나면 PC의 설정을 되돌립니다. PC의 최근 백업 3개를 보관합니다.",
 "This app starts no program the host can follow (the desktop, or a detached command), so its window cannot be found and the stream shows the display. Name the program in the app's window settings.": "이 앱은 호스트가 따라갈 수 있는 프로그램을 시작하지 않습니다(바탕 화면 또는 분리된 명령). 그래서 창을 찾을 수 없어 스트림에 디스플레이가 표시됩니다. 앱의 창 설정에서 프로그램을 지정하세요.",
