@@ -1,4 +1,4 @@
-import base64, contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, textwrap, tomllib, unittest
+import base64, contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, textwrap, tomllib, unittest
 import urllib.error, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 from unittest import mock
@@ -1048,6 +1048,66 @@ class Signing(unittest.TestCase):
         self.assertIn('/releases/download/$tag/SHA256SUMS-linux"', install)
         # A host takes no release candidate for a release: its files have other names.
         self.assertIn('"out/rubylight-rc-$VERSION-linux-x86_64.${file#*-linux-x86_64.}"', jobs['rc'])
+
+    @unittest.skipUnless(sys.platform == 'linux', 'a shell script for Linux')
+    def test_a_copy_in_the_home_folder_is_replaced_given_back_and_removed(self):
+        linux = ROOT / 'packaging/linux'
+        with tempfile.TemporaryDirectory() as folder:
+            home = pathlib.Path(folder).resolve() / 'deck'
+            base, commands = home / '.local/lib/rubylight', pathlib.Path(folder) / 'bin'
+            commands.mkdir()
+            (commands / 'systemctl').write_text('#!/bin/sh\n')
+            (commands / 'systemctl').chmod(0o755)
+            # GNU tar takes the same options, and a build machine has no other.
+            (commands / 'bsdtar').symlink_to(shutil.which('tar'))
+            env = {'HOME': str(home), 'PATH': f'{commands}:/usr/bin:/bin'}
+
+            def run(script, *arguments):
+                return subprocess.run([script, *arguments], env=env, capture_output=True, text=True)
+
+            def package(version):
+                tree = pathlib.Path(folder) / version / 'usr'
+                for source, target in (('rubylight-home.sh', 'lib/rubylight/rubylight-home'),
+                                       ('rubylight.service', 'lib/systemd/user/rubylight.service'),
+                                       ('rubylight.desktop', 'share/applications/rubylight.desktop'),
+                                       ('rubylight-host.desktop', 'share/applications/rubylight-host.desktop'),
+                                       ('../../www/public/favicon.svg', 'share/icons/hicolor/scalable/apps/rubylight.svg'),
+                                       ('../../rust/linux/limiter/VkLayer_rubylight_limiter.json',
+                                        'share/vulkan/implicit_layer.d/VkLayer_rubylight_limiter.json')):
+                    (tree / target).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(linux / source, tree / target)
+                (tree / 'lib/rubylight/package').write_text(f'arch {version}\n')
+                (tree / 'lib/rubylight/rubylight-home').chmod(0o755)
+                with tarfile.open(tree.with_name('package.tar'), 'w') as archive:
+                    archive.add(tree, 'usr')
+                return tree.with_name('package.tar')
+
+            home.mkdir()
+            marker, command = base / 'app/lib/rubylight/package', home / '.local/bin/rubylight-home'
+            first = run('sh', linux / 'rubylight-home.sh', 'update', package('9.1.0'))
+            self.assertEqual((first.returncode, first.stderr), (0, ''))
+            self.assertEqual(marker.read_text(), 'home 9.1.0\n')
+            self.assertNotEqual(run(command, 'back').returncode, 0)
+            # Every file in a fixed place names this copy: none is left with a path of the package.
+            data = home / '.local/share'
+            for name in ('systemd/user/rubylight.service', 'applications/rubylight.desktop',
+                         'applications/rubylight-host.desktop', 'vulkan/implicit_layer.d/VkLayer_rubylight_limiter.json'):
+                text = (data / name).read_text()
+                self.assertIn(f'{base}/app/', text)
+                self.assertNotIn('/usr/', text)
+            # The console and the installer at the same time: both finish, and 9.1.0 stays the one before.
+            newer = package('9.2.0')
+            both = [subprocess.Popen([command, 'update', newer], env=env) for _ in range(2)]
+            self.assertEqual([one.wait() for one in both], [0, 0])
+            self.assertEqual(marker.read_text(), 'home 9.2.0\n')
+            self.assertEqual(len(list(base.glob('copy.*'))), 2)
+            self.assertEqual(run(command, 'back').returncode, 0)
+            self.assertEqual(marker.read_text(), 'home 9.1.0\n')
+            (home / '.config/rubylight').mkdir(parents=True)
+            self.assertEqual(run(command, 'remove').returncode, 0)
+            left = [path.relative_to(home) for path in home.rglob('*') if not path.is_dir() or path.is_symlink()]
+            self.assertEqual(left, [])
+            self.assertTrue((home / '.config/rubylight').is_dir())
 
     def test_the_installed_drivers_are_checked_on_a_throw_away_machine_only(self):
         # It adds an account, trusts a certificate and installs drivers: not on the machine that
