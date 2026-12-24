@@ -1,7 +1,9 @@
 //! Whether a graphics card is built into the processor, by Windows' own word. The video memory does
 //! not tell: the firmware may set gigabytes aside for such a one. DXCore answers without creating a
-//! device. It came with Windows 10 2004, so it is loaded by hand and never linked.
+//! device. A virtual display makes Windows list the card that draws it a second time, under a LUID
+//! that DXCore doesn't know; the card's other entry answers for that one. DXCore came with Windows 10 2004, so it is loaded by hand and never linked.
 
+use super::Gpu;
 use anyhow::{Context, Result};
 use windows::{
     Win32::{
@@ -12,8 +14,22 @@ use windows::{
     core::{GUID, HRESULT, Interface, s, w},
 };
 
-/// Whether the card with this LUID is built into the processor.
-pub fn integrated(luid: (u32, i32)) -> Result<bool> {
+/// Whether `gpu`, one of `gpus`, is built into the processor.
+pub fn integrated(gpus: &[Gpu], gpu: &Gpu) -> Result<bool> {
+    answer(gpus, gpu, by_luid)
+}
+
+fn answer(gpus: &[Gpu], gpu: &Gpu, ask: impl Fn((u32, i32)) -> Result<bool>) -> Result<bool> {
+    ask(gpu.luid).or_else(|error| {
+        gpus.iter()
+            .filter(|other| other.luid != gpu.luid)
+            .filter(|other| (other.vendor, other.device) == (gpu.vendor, gpu.device))
+            .find_map(|other| ask(other.luid).ok())
+            .ok_or(error)
+    })
+}
+
+fn by_luid(luid: (u32, i32)) -> Result<bool> {
     type CreateFactory =
         unsafe extern "system" fn(*const GUID, *mut *mut std::ffi::c_void) -> HRESULT;
     let mut factory = std::ptr::null_mut();
@@ -72,8 +88,9 @@ mod tests {
 
     #[test]
     fn windows_tells_a_radeon_built_into_the_processor_from_a_card() {
-        for gpu in super::super::gpus().unwrap() {
-            let answer = integrated(gpu.luid);
+        let gpus = super::super::gpus().unwrap();
+        for gpu in &gpus {
+            let answer = integrated(&gpus, gpu);
             println!("{} {:x}:{:x}: {answer:?}", gpu.name, gpu.vendor, gpu.device);
             if gpu.vendor == butterpollo_media_policy::encoder_gpu::AMD_VENDOR
                 && let Some(expected) = by_name(&gpu.name)
@@ -81,6 +98,34 @@ mod tests {
                 assert_eq!(answer.unwrap(), expected, "{}", gpu.name);
             }
         }
-        assert!(integrated((0xdead_beef, 0x7fff)).is_err(), "no such card");
+        assert!(by_luid((0xdead_beef, 0x7fff)).is_err(), "no such card");
+    }
+
+    #[test]
+    fn the_second_entry_of_a_card_that_draws_a_virtual_display_is_answered_by_the_first() {
+        let gpu = |device, luid| Gpu {
+            name: String::new(),
+            vendor: butterpollo_media_policy::encoder_gpu::AMD_VENDOR,
+            dedicated_memory: 0,
+            device,
+            luid: (luid, 0),
+            pnp_id: None,
+            preference: None,
+        };
+        // A card, a built-in one, and both again as DXCore doesn't know them.
+        let gpus = [
+            gpu(0x744c, 1),
+            gpu(0x15bf, 2),
+            gpu(0x744c, 3),
+            gpu(0x15bf, 4),
+        ];
+        let ask = |(luid, _): (u32, i32)| match luid {
+            1 => Ok(false),
+            2 => Ok(true),
+            _ => anyhow::bail!("unknown"),
+        };
+        let answers = gpus.each_ref().map(|gpu| answer(&gpus, gpu, ask).unwrap());
+        assert_eq!(answers, [false, true, false, true]);
+        assert!(answer(&gpus[..2], &gpu(0x7550, 5), ask).is_err());
     }
 }

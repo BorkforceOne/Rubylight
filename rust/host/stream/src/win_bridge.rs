@@ -156,8 +156,8 @@ pub(crate) fn configured_render_adapter(config: &Config) -> Option<RenderAdapter
 /// Whether a GPU is built into the processor; also when Windows does not say, for then the swap chain
 /// stays the one every card can do.
 #[cfg(windows)]
-fn built_in(gpu: &capture::Gpu) -> bool {
-    capture::integrated(gpu.luid).unwrap_or_else(|error| {
+fn built_in(gpus: &[capture::Gpu], gpu: &capture::Gpu) -> bool {
+    capture::integrated(gpus, gpu).unwrap_or_else(|error| {
         tracing::warn!(gpu = %gpu.name, error = %format!("{error:#}"), "Windows does not say whether this GPU is built into the processor; taking it for one that is");
         true
     })
@@ -168,7 +168,7 @@ fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
     let card = |gpu: &capture::Gpu| display_swap_chain::Card {
         name: gpu.name.clone(),
         vendor: gpu.vendor,
-        integrated: gpu.vendor == AMD_VENDOR && built_in(gpu),
+        integrated: gpu.vendor == AMD_VENDOR && built_in(gpus, gpu),
         luid: gpu.luid,
     };
     gpus.iter().map(card).collect()
