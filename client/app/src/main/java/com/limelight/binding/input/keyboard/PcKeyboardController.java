@@ -36,6 +36,8 @@ public final class PcKeyboardController {
     /** First move after a D-pad direction or stick push, then the pace while it is held. */
     public static final long NAVIGATE_DELAY_MS = 350;
     public static final long NAVIGATE_REPEAT_MS = 100;
+    /** A finger kept this long on a modifier locks it, where {@link #setTouchOnly} asked for that. */
+    public static final long HOLD_TO_LOCK_MS = 400;
     private static final float STICK_ENGAGE = 0.6f, STICK_RELEASE = 0.35f;
 
     private final Host host;
@@ -51,6 +53,11 @@ public final class PcKeyboardController {
     private final boolean[] padDown = new boolean[Pad.values().length];
     private KeyboardFocus.Direction padDirection, stickDirection, activeDirection;
     private long nextNavigate;
+    private boolean holdLocks;
+    /** The modifier a finger has just armed and still rests on, or null. */
+    private PcModifier resting;
+    private int restingPointer;
+    private long restingSince;
 
     public PcKeyboardController(PcKeyboardLayout layout, PcKeyboardEngine.Output output, Host host) {
         this.host = host;
@@ -116,13 +123,24 @@ public final class PcKeyboardController {
         host.changed();
     }
 
-    /** Whether {@link #tick} must keep running: a key repeats or a direction is held. */
+    /** For a keyboard no controller or remote steers: nothing is selected, and a finger kept on a modifier locks it. */
+    public void setTouchOnly() {
+        focusVisible = false;
+        holdLocks = true;
+    }
+
+    /** Whether {@link #tick} must keep running: a key repeats, a direction is held or a finger rests on a modifier. */
     public boolean needsTick() {
-        return engine.hasHeldKeys() || activeDirection != null;
+        return engine.hasHeldKeys() || activeDirection != null || resting != null;
     }
 
     public void tick(long now) {
         engine.tick(now);
+        if (resting != null && now - restingSince >= HOLD_TO_LOCK_MS) {
+            engine.lockModifier(resting);
+            resting = null;
+            host.changed();
+        }
         if (activeDirection != null && now >= nextNavigate) {
             nextNavigate = now + NAVIGATE_REPEAT_MS;
             navigate(activeDirection);
@@ -138,16 +156,27 @@ public final class PcKeyboardController {
         // The selection follows the finger, so a pad press right after touch acts from that key.
         focus.focus(key.id);
         engine.press(key, pointerId, now);
+        // One that this touch let go stays let go, however long the finger rests on it.
+        if (holdLocks && key.modifier != null && engine.modifiers().isActive(key.modifier)) {
+            resting = key.modifier;
+            restingPointer = pointerId;
+            restingSince = now;
+        } else if (key.modifier == null) {
+            // Ctrl held with one finger and C tapped with another is Ctrl+C, no lock.
+            resting = null;
+        }
         host.changed();
     }
 
     public void touchUp(int pointerId) {
+        if (pointerId == restingPointer) resting = null;
         engine.release(pointerId);
         host.changed();
     }
 
     /** Release every touch-held key without disturbing pad holds or locked modifiers. */
     public void releaseTouches() {
+        resting = null;
         engine.releaseTouches();
         host.changed();
     }
@@ -234,6 +263,7 @@ public final class PcKeyboardController {
 
     /** Release everything pressed and forget locked modifiers, as when the keyboard closes. */
     public void release() {
+        resting = null;
         engine.releaseAll();
         java.util.Arrays.fill(padDown, false);
         padDirection = null;

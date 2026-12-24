@@ -302,6 +302,64 @@ public class PcKeyboardControllerTest {
         assertTrue(chosen.isEmpty());
     }
 
+    private PcKey key(PcModifier modifier) {
+        for (List<PcKey> row : controller.layout().rows()) {
+            for (PcKey key : row) if (key.modifier == modifier) return key;
+        }
+        throw new AssertionError(modifier + " is on no key");
+    }
+
+    @Test
+    public void aFingerKeptOnAModifierHoldsItUntilTheNextTap() {
+        controller.setTouchOnly();
+        PcKey ctrl = key(PcModifier.CTRL), win = key(PcModifier.WIN);
+        for (PcKey key : new PcKey[] {ctrl, win}) {
+            events.clear();
+            controller.touchDown(key, 1, 0);
+            assertTrue(controller.needsTick());
+            controller.tick(PcKeyboardController.HOLD_TO_LOCK_MS);
+            controller.touchUp(1);
+            assertFalse(controller.needsTick());
+            assertEquals(StickyModifiers.State.LOCKED, controller.engine().modifiers().state(key.modifier));
+            // It outlasts the keys typed with it.
+            for (int i = 0; i < 2; i++) {
+                controller.touchDown(controller.layout().key("Q"), 2, 1000);
+                controller.touchUp(2);
+            }
+            assertEquals(1, java.util.Collections.frequency(events, Integer.toHexString(key.vk).toUpperCase() + "+"));
+            assertTrue(controller.engine().modifiers().isActive(key.modifier));
+            // However long, the tap that lets it go does not lock it again.
+            controller.touchDown(key, 1, 5000);
+            controller.tick(9000);
+            controller.touchUp(1);
+            assertFalse(controller.engine().modifiers().isActive(key.modifier));
+            assertEquals(1, java.util.Collections.frequency(events, Integer.toHexString(key.vk).toUpperCase() + "-"));
+        }
+    }
+
+    @Test
+    public void aTapAComboAndTheKeyboardOverTheStreamLockNothing() {
+        PcKey ctrl = key(PcModifier.CTRL);
+        controller.touchDown(ctrl, 1, 0);
+        controller.tick(2000);
+        assertEquals("over the stream as ever", StickyModifiers.State.ONCE, controller.engine().modifiers().state(PcModifier.CTRL));
+        controller.release();
+
+        controller.setTouchOnly();
+        controller.touchDown(ctrl, 1, 0);
+        controller.touchUp(1);
+        controller.tick(2000);
+        assertEquals(StickyModifiers.State.ONCE, controller.engine().modifiers().state(PcModifier.CTRL));
+        controller.release();
+
+        controller.touchDown(ctrl, 1, 0);
+        controller.touchDown(controller.layout().key("Q"), 2, 100);
+        controller.tick(2000);
+        controller.touchUp(2);
+        controller.touchUp(1);
+        assertFalse("Ctrl+Q and done", controller.engine().modifiers().isActive(PcModifier.CTRL));
+    }
+
     @Test
     public void anotherLanguageKeepsTheChosenGroups() {
         controller.toggleGroup(PcKeyGroups.Group.NUMBERS);
