@@ -54,7 +54,7 @@ pub(super) fn quick_suspend(h: &Shared, method: &str, path: &str) -> Value {
 
 /// What the console shows of a stream, with what holds its games to its rate. A stream without a
 /// display of its own (input only, one game window) has no such line.
-fn with_limiter(session: &butterpollo_session::session::Session) -> Value {
+fn with_limiter(session: &butterpollo_stream::state::Session) -> Value {
     let mut info = session.info();
     if let Some(policy) = session.launch.limiter_policy.lock().unwrap().as_ref() {
         info["frame_limiter"] = json!(butterpollo_win_io::limiter::held(policy));
