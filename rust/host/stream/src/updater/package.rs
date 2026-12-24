@@ -28,8 +28,8 @@ const INSTALL_COMMAND: &str = "curl -fsSL https://rubylight.de/install.sh | sh";
 pub(super) const UNSUPPORTED: &str =
     "Install Rubylight from a release package and start its service to use in-app updates";
 
-/// The package this copy came from. Release packages say so in a file beside the program; one built
-/// on this PC doesn't, and stays with whoever built it.
+/// The installed package. Release packages name their format and version in a file beside the
+/// program; one built on this PC doesn't, and stays with whoever built it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
     Deb,
@@ -38,15 +38,18 @@ pub(super) enum Format {
 }
 impl Format {
     pub(super) fn installed() -> Option<Self> {
-        match std::fs::read_to_string(Path::new(FOLDER).join("package"))
-            .ok()?
-            .trim()
-        {
-            "deb" => Some(Self::Deb),
-            "rpm" => Some(Self::Rpm),
-            "arch" => Some(Self::Arch),
-            _ => None,
-        }
+        Some(Self::with_version()?.0)
+    }
+    fn with_version() -> Option<(Self, String)> {
+        let text = std::fs::read_to_string(Path::new(FOLDER).join("package")).ok()?;
+        let (format, version) = text.trim().split_once(' ')?;
+        let format = match format {
+            "deb" => Self::Deb,
+            "rpm" => Self::Rpm,
+            "arch" => Self::Arch,
+            _ => return None,
+        };
+        Some((format, version.to_owned()))
     }
     pub(super) fn asset(self, version: &str) -> String {
         let extension = match self {
@@ -126,19 +129,27 @@ pub(super) fn start(h: &Shared, package: &Path, version: &str, _install_now: boo
             Err(error) => error.into(),
         };
         let reason = format!("{error:#}");
+        // Kept, so that no automatic update tries this release again after a restart.
+        record(
+            &h,
+            json!({"version": version, "phase": "failed", "error": reason}),
+        );
         failed(&mut h.updates.lock().unwrap(), error);
         report_failed_install(&h, Some(reason));
     });
     Ok(())
 }
 
-fn installed(h: &Shared, version: &str) {
-    let record = json!({"version": version, "phase": "installed"});
+fn record(h: &Shared, outcome: serde_json::Value) {
     if let Err(error) =
-        butterpollo_session::state::write_json(&h.directory.join("update-result.json"), &record)
+        butterpollo_session::state::write_json(&h.directory.join("update-result.json"), &outcome)
     {
         tracing::warn!("the update's record could not be saved: {error:#}");
     }
+}
+
+fn installed(h: &Shared, version: &str) {
+    record(h, json!({"version": version, "phase": "installed"}));
     // The new version may bring a new unit, which decides how systemd starts it.
     let _ = Command::new("systemctl")
         .args(["--user", "daemon-reload"])
@@ -158,6 +169,11 @@ fn refusal(code: Option<i32>, output: &str) -> anyhow::Error {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
+    if said.is_empty() {
+        return anyhow::anyhow!(
+            "The installation stopped early. Try again, or update with: {INSTALL_COMMAND}"
+        );
+    }
     anyhow::anyhow!("{}", said[said.len().saturating_sub(4)..].join("\n"))
 }
 
@@ -167,30 +183,56 @@ pub fn install_as_root(version: &str) -> Result<()> {
         butterpollo_win_io::process::elevated()?,
         "rubylight-update runs through pkexec"
     );
-    let format = Format::installed().context("this copy is not from a release package")?;
     let candidate = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(published(version))?;
-    let folder = PathBuf::from(format!("/var/cache/rubylight/{}", std::process::id()));
+    // One at a time, from the look at the installed version to the end of the package manager, which
+    // gets the lock as its input: whoever ends this program doesn't let another one in too early.
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open("/run/rubylight-update.lock")?;
+    lock.lock()?;
+    let (format, installed) =
+        Format::with_version().context("this copy is not from a release package")?;
+    if !newer(version, &installed) {
+        // Somebody installed it meanwhile. The host only has to start again.
+        return Ok(());
+    }
+    let folder = Path::new("/var/cache/rubylight");
+    // What an interrupted run left.
+    let _ = std::fs::remove_dir_all(folder);
     // With a mode of its own: the caller's umask would come along, and nobody may swap the package.
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o755)
-        .create(&folder)?;
+    std::fs::DirBuilder::new().mode(0o755).create(folder)?;
     let path = folder.join(format.asset(version.trim_start_matches('v')));
-    let result = receive(std::io::stdin().lock(), &path, &candidate)
-        .and_then(|()| run_package_manager(format, &path));
-    let _ = std::fs::remove_dir_all(&folder);
+    let result = within(Duration::from_secs(120), || {
+        receive(std::io::stdin().lock(), &path, &candidate)
+    })
+    .and_then(|()| run_package_manager(format, &path, lock));
+    let _ = std::fs::remove_dir_all(folder);
     result
 }
 
-/// The package of the release `version` as GitHub lists it, if that is newer than this one.
+/// Ends the program when `work` takes longer, as with a caller that never sends the package.
+fn within<T>(limit: Duration, work: impl FnOnce() -> T) -> T {
+    let (done, waiting) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if waiting.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            eprintln!("the package did not arrive in time");
+            std::process::exit(1);
+        }
+    });
+    let result = work();
+    drop(done);
+    result
+}
+
+/// The package of the release `version` as GitHub lists it.
 async fn published(version: &str) -> Result<Installer> {
-    ensure!(
-        newer(version, env!("CARGO_PKG_VERSION")),
-        "{version} is not newer than the installed version"
-    );
     let releases = release_list(&client(Duration::from_secs(35))?).await?;
     let release = releases
         .iter()
@@ -213,7 +255,7 @@ fn receive(package: impl Read, path: &Path, candidate: &Installer) -> Result<()>
 }
 
 /// In a unit of its own, so that nothing that happens to the host interrupts it half-way.
-fn run_package_manager(format: Format, package: &Path) -> Result<()> {
+fn run_package_manager(format: Format, package: &Path, lock: File) -> Result<()> {
     let zypper = !Path::new("/usr/bin/dnf").exists();
     let done = Command::new("systemd-run")
         .args(["--quiet", "--collect", "--wait", "--pipe"])
@@ -223,7 +265,7 @@ fn run_package_manager(format: Format, package: &Path) -> Result<()> {
         ])
         .args(format.command(zypper))
         .arg(package)
-        .stdin(Stdio::null())
+        .stdin(lock)
         .output()
         .context("starting the package manager")?;
     if done.status.success() {
@@ -295,5 +337,6 @@ mod tests {
             refusal(Some(1), output).to_string(),
             "E: 1\nE: 2\nE: 3\nE: 4"
         );
+        assert!(refusal(None, "\n").to_string().contains(INSTALL_COMMAND));
     }
 }

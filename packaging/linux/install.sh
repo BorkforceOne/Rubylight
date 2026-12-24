@@ -54,6 +54,8 @@ main() {
 	curl -fL --progress-bar -O "$repository/releases/download/$tag/$package" || stop 'The download broke off. Try again.'
 	grep " $package\$" SHA256SUMS-linux | sha256sum -c --quiet - || stop 'The download is damaged. Try again.'
 
+	new=true
+	[ ! -e /usr/lib/rubylight/package ] || new=false
 	if [ "$(id -u)" = 0 ]; then
 		root=
 	elif has sudo; then
@@ -73,13 +75,17 @@ main() {
 		if rpm -q rubylight >/dev/null 2>&1; then
 			$root rpm-ostree uninstall rubylight --install "$folder/$package"
 		else
-			$root rpm-ostree install "$folder/$package"
+			$root rpm-ostree install --idempotent "$folder/$package"
 		fi
 		printf '\nRubylight %s is installed. Restart the PC, then open it from the applications menu.\n' "${tag#v}"
 		exit 0
 		;;
 	esac
 
+	# Also over a profile from before, for which the first launch leaves the start with the desktop alone.
+	if $new && [ "$(id -u)" != 0 ]; then
+		systemctl --user daemon-reload && systemctl --user enable --quiet rubylight.service || true
+	fi
 	if [ "$(id -u)" != 0 ] && systemctl --user is-active --quiet rubylight.service; then
 		systemctl --user daemon-reload
 		systemctl --user restart rubylight.service

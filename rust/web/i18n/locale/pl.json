@@ -4896,6 +4896,7 @@
 "The image has no size.": "Obraz nie ma rozmiaru.",
 "The image is too detailed to store as a cover. Try a smaller one.": "Obraz jest zbyt szczegółowy, aby zapisać go jako okładkę. Wypróbuj mniejszy.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "Sterowanie zawiodło ({what}); klawiatura, mysz i kontroler nie reagują. Połącz się ponownie, aby je przywrócić.",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "Instalacja przerwała się przed końcem. Spróbuj ponownie lub zaktualizuj poleceniem: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "Zainstalowany Rubylight jeszcze się uruchamia. Spróbuj ponownie za chwilę.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Instalator zatrzymał się, zanim zastąpił Rubylight ({exit}). Spróbuj ponownie lub uruchom na tym komputerze instalator ze strony wydania.",
 "The key is the name before the =.": "Klucz to nazwa przed znakiem =.",

@@ -48,7 +48,10 @@ fn for_this_system(name: &str) -> bool {
 }
 #[cfg(not(windows))]
 fn for_this_system(name: &str) -> bool {
-    name.starts_with("rubylight-") && name.contains("-linux-x86_64.")
+    // Release candidates carry their packages under names no host installs.
+    name.starts_with("rubylight-")
+        && !name.starts_with("rubylight-rc-")
+        && name.contains("-linux-x86_64.")
 }
 
 fn release_metadata(mut release: Value) -> Value {
@@ -539,6 +542,7 @@ mod tests {
             json!([{"name":"Vibepollo.exe"}]),
             json!([{"name":"source.zip"}]),
             json!([{"name":theirs}]),
+            json!([{"name":"rubylight-rc-2.0.0-linux-x86_64.deb"}]),
         ] {
             assert!(!compatible_release(
                 &json!({"assets":assets}),

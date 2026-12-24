@@ -33,7 +33,8 @@ source_sha256=$ffmpeg_sha256
 configure=${configure[*]}
 x264=https://code.videolan.org/videolan/x264/-/tree/$x264
 nv-codec-headers=$nvcodec
-vulkan-headers=$vulkan"
+vulkan-headers=$vulkan
+compiler=$(cc --version | head -n 1)"
 
 mkdir -p "$prefix"
 prefix=$(cd "$prefix" && pwd)

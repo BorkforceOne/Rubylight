@@ -4912,6 +4912,7 @@
 "The image has no size.": "圖片沒有尺寸資訊。",
 "The image is too detailed to store as a cover. Try a smaller one.": "圖片過於精細，無法儲存為封面。請嘗試較小的圖片。",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "輸入已中斷（{what}）；鍵盤、滑鼠與控制器沒有反應。請重新連線以恢復。",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "安裝中途停止。請重試，或使用以下指令更新：{INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "已安裝的主機仍在啟動中。請稍後再試一次。",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "安裝程式在取代 Rubylight 之前就已停止（{exit}）。請再試一次，或在這部電腦上執行發行頁面的安裝程式。",
 "The key is the name before the =.": "索引鍵是 = 前面的名稱。",

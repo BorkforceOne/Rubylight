@@ -4909,6 +4909,7 @@
 "The image has no size.": "画像のサイズがありません。",
 "The image is too detailed to store as a cover. Try a smaller one.": "画像が細かすぎるため、カバーとして保存できません。より小さい画像をお試しください。",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "入力が停止しました（{what}）。キーボード、マウス、コントローラーが効きません。元に戻すには接続し直してください。",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "インストールが途中で止まりました。もう一度試すか、次のコマンドで更新してください: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "インストール済みのホストはまだ起動中です。しばらくしてからもう一度お試しください。",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Rubylight を置き換える前にインストーラーが停止しました（{exit}）。もう一度試すか、この PC でリリースページのインストーラーを実行してください。",
 "The key is the name before the =.": "キーは = の前にある名前です。",

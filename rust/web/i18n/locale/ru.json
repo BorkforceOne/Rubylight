@@ -4920,6 +4920,7 @@
 "The image has no size.": "У изображения нет размера.",
 "The image is too detailed to store as a cover. Try a smaller one.": "Изображение слишком детальное для обложки. Попробуйте другое, поменьше.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "Сбой ввода ({what}); клавиатура, мышь и контроллер не отвечают. Подключитесь снова, чтобы восстановить их.",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "Установка прервалась до завершения. Попробуйте ещё раз или обновите командой: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "Установленный хост ещё запускается. Повторите попытку чуть позже.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Установщик остановился, не заменив Rubylight ({exit}). Повторите попытку или запустите на этом ПК установщик со страницы выпуска.",
 "The key is the name before the =.": "Ключ — это имя перед знаком =.",

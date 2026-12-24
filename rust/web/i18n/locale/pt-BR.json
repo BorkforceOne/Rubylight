@@ -4894,6 +4894,7 @@
 "The image has no size.": "A imagem não tem tamanho.",
 "The image is too detailed to store as a cover. Try a smaller one.": "A imagem tem detalhes demais para ser guardada como capa. Tente uma menor.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "A entrada falhou ({what}); o teclado, o mouse e o controle pararam de responder. Reconecte para recuperá-los.",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "A instalação parou antes do fim. Tente de novo ou atualize com: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "O host instalado ainda está iniciando. Tente novamente em instantes.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "O instalador parou antes de substituir o Rubylight ({exit}). Tente novamente ou execute neste PC o instalador da página de lançamento.",
 "The key is the name before the =.": "A chave é o nome antes do =.",

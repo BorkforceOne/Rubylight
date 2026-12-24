@@ -43,7 +43,7 @@ Choose **Rubylight** in the applications menu or run `rubylight-start`. It
 starts the user service and opens the configured console, normally
 <https://localhost:47990>. Set a password and pair the client. The first launch
 also makes Rubylight start with your desktop. To stop that, run
-`systemctl --user disable rubylight.service`; it stays off.
+`systemctl --user disable rubylight.service`; it stays off until you run the same with `enable`.
 
 For standalone compositors, see [session startup](linux.md#first-start).
 Run `rubylight` in a terminal for foreground operation after stopping the unit.

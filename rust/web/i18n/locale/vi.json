@@ -4897,6 +4897,7 @@
 "The image has no size.": "Hình ảnh không có kích thước.",
 "The image is too detailed to store as a cover. Try a smaller one.": "Hình ảnh quá chi tiết để lưu làm ảnh bìa. Hãy thử ảnh nhỏ hơn.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "Đầu vào bị lỗi ({what}); bàn phím, chuột và tay cầm không còn phản hồi. Hãy kết nối lại để khôi phục.",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "Quá trình cài đặt đã dừng giữa chừng. Hãy thử lại hoặc cập nhật bằng lệnh: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "Rubylight trên PC vẫn đang khởi động. Hãy thử lại sau ít phút.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Trình cài đặt dừng trước khi thay thế Rubylight ({exit}). Hãy thử lại, hoặc chạy trình cài đặt từ trang phát hành trên PC này.",
 "The key is the name before the =.": "Khóa là tên đứng trước dấu =.",

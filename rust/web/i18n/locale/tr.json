@@ -4979,6 +4979,7 @@
 "The image has no size.": "Görüntünün boyutu yok.",
 "The image is too detailed to store as a cover. Try a smaller one.": "Görüntü kapak olarak saklanamayacak kadar ayrıntılı. Daha küçük bir tane deneyin.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "Giriş durdu ({what}); klavye, fare ve kumanda yanıt vermiyor. Geri getirmek için yeniden bağlanın.",
+"The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "Kurulum tamamlanmadan durdu. Yeniden deneyin veya şu komutla güncelleyin: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "Yüklü ana bilgisayar hizmeti hâlâ başlatılıyor. Birazdan tekrar deneyin.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Yükleyici, Rubylight’ı değiştirmeden önce durdu ({exit}). Tekrar deneyin veya bu bilgisayarda sürüm sayfasındaki yükleyiciyi çalıştırın.",
 "The key is the name before the =.": "Anahtar, = işaretinden önceki addır.",

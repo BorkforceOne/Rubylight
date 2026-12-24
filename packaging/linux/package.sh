@@ -39,7 +39,7 @@ echo "$nfpm_sha256  $work/nfpm.tar.gz" | sha256sum -c -
 tar -C "$work" -xzf "$work/nfpm.tar.gz" nfpm
 
 # The updater (rust/host/stream/src/updater/package.rs) reads here which package it replaces.
-for format in deb rpm arch; do echo "$format" >"$work/$format"; done
+for format in deb rpm arch; do echo "$format $version" >"$work/$format"; done
 {
   cat <<YAML
 name: rubylight
