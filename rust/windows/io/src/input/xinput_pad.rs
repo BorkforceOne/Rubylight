@@ -31,6 +31,7 @@ use windows::{
                 SWDeviceCapabilitiesRemovable, SWDeviceCapabilitiesSilentInstall, SwDeviceClose,
                 SwDeviceCreate,
             },
+            Properties::*,
         },
         Foundation::*,
         Storage::FileSystem::*,
@@ -111,8 +112,31 @@ fn capabilities(private: bool) -> u32 {
     (own | pulled_out) as u32
 }
 
+/// Asks Windows to play no sound when the device comes or goes. It does so for a device that says
+/// this and whose parent belongs to another container, as every pad's does.
+fn no_connect_sound() -> DEVPROPERTY {
+    static YES: DEVPROP_BOOLEAN = DEVPROP_TRUE;
+    DEVPROPERTY {
+        CompKey: DEVPROPCOMPKEY {
+            Key: DEVPKEY_Device_NoConnectSound,
+            Store: DEVPROP_STORE_SYSTEM,
+            LocaleName: PCWSTR::null(),
+        },
+        Type: DEVPROP_TYPE_BOOLEAN,
+        BufferSize: size_of::<DEVPROP_BOOLEAN>() as u32,
+        Buffer: (&raw const YES).cast_mut().cast(),
+    }
+}
+
+/// Whether a pad comes and goes without a sound at the PC. A private one does, as nobody there
+/// has anything to do with it. Its last `name` is tried without that wish, in case Windows
+/// refuses it: a pad with a sound is better than none.
+fn silent(private: bool, name: u8) -> bool {
+    private && name + 1 < NAMES
+}
+
 impl SoftwareDevice {
-    fn create(name: &str, player: u8, private: bool) -> Result<Self> {
+    fn create(name: &str, player: u8, private: bool, silent: bool) -> Result<Self> {
         let name = wide(name);
         // A list of strings ends with an empty one.
         let hardware_ids = wide(&format!("{HARDWARE_ID}\0"));
@@ -126,17 +150,18 @@ impl SoftwareDevice {
             pszDeviceDescription: w!("Rubylight Xbox 360 Controller"),
             ..Default::default()
         };
+        let quiet = [no_connect_sound()];
         let created = Arc::new(Created::default());
         let context = Arc::into_raw(created.clone());
-        // SAFETY: every pointer in `info` outlives the call. `context` is one reference to
-        // `created`, which `on_created` takes back; if Windows never calls it, the reference
-        // stays, so the callback can't meet freed memory however late it comes.
+        // SAFETY: every pointer in `info` and `quiet` outlives the call. `context` is one
+        // reference to `created`, which `on_created` takes back; if Windows never calls it, the
+        // reference stays, so the callback can't meet freed memory however late it comes.
         let device = unsafe {
             SwDeviceCreate(
                 w!("RubylightXInput"),
                 w!("HTREE\\ROOT\\0"),
                 &info,
-                None,
+                silent.then_some(&quiet),
                 Some(on_created),
                 Some(context.cast()),
             )
@@ -299,10 +324,11 @@ fn start(
     name: &str,
     player: u8,
     private: bool,
+    silent: bool,
     until: Instant,
     cancelled: &AtomicBool,
 ) -> Result<(OwnedHandle, SoftwareDevice)> {
-    let device = SoftwareDevice::create(name, player, private)?;
+    let device = SoftwareDevice::create(name, player, private, silent)?;
     let instance = wide(&device.instance(until, cancelled)?);
     let Some(path) = wait_unless(cancelled, until, || host_interface(&instance)) else {
         match problem(&instance) {
@@ -405,8 +431,9 @@ impl DriverPad {
         let until = Instant::now() + START_TIMEOUT;
         let mut name = 0;
         let (handle, device) = loop {
-            let name_now = device_name(player, name);
-            match start(&name_now, player, session.is_some(), until, cancelled) {
+            let (named, private) = (device_name(player, name), session.is_some());
+            let silent = silent(private, name);
+            match start(&named, player, private, silent, until, cancelled) {
                 Ok(started) => break started,
                 Err(error) => {
                     name += 1;

@@ -502,6 +502,20 @@ fn only_an_ordinary_pad_is_announced_as_something_to_pull_out() {
 }
 
 #[test]
+fn a_background_games_pad_asks_windows_for_no_sound() {
+    for name in 0..NAMES {
+        assert!(!silent(false, name), "somebody plugged an ordinary pad in");
+        // The last try goes without the wish, should Windows refuse it.
+        assert_eq!(silent(true, name), name + 1 < NAMES);
+    }
+    let wish = no_connect_sound();
+    assert_eq!(wish.CompKey.Key, DEVPKEY_Device_NoConnectSound);
+    assert_eq!((wish.Type, wish.BufferSize), (DEVPROP_TYPE_BOOLEAN, 1));
+    // SAFETY: the value is a static of that size. Windows takes only 0xff for a yes.
+    assert_eq!(unsafe { wish.Buffer.cast::<u8>().read() }, 0xff);
+}
+
+#[test]
 fn waiting_ends_with_the_answer_or_with_the_time() {
     let mut asked = 0;
     let until = Instant::now() + Duration::from_secs(5);
