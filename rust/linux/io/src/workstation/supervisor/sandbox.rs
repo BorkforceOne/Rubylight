@@ -171,12 +171,27 @@ impl Login {
     }
 }
 
-fn idle(profile: &Path, timeout: Duration) -> Result<File> {
-    let hold = setup::pin_policy(profile, true)?;
+/// The lock of the one Work desktop, and the profile folder. Bubblewrap keeps the lock open where
+/// the apps can reach it through /proc, so it is an empty file and never the folder: from a
+/// folder's handle `..` leads out of the sandbox.
+fn idle(profile: &Path, timeout: Duration) -> Result<(File, File)> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let root = setup::pin_policy(profile, true)?;
+    let hold = File::from(openat(
+        &root,
+        "work.lock",
+        OFlags::RDONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?);
+    let meta = hold.metadata()?;
+    ensure!(
+        meta.is_file() && meta.uid() == geteuid().as_raw() && meta.len() == 0,
+        "the Work lock is not the host's own file"
+    );
     let until = Instant::now() + timeout;
     loop {
         match hold.try_lock() {
-            Ok(()) => return Ok(hold),
+            Ok(()) => return Ok((hold, root)),
             // pidfd readiness can precede the last fput of bwrap's sync fd.
             // Only cleanup waits. A competing start must refuse immediately.
             Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => {
@@ -226,8 +241,8 @@ pub(super) struct Sandbox {
 
 impl Sandbox {
     pub fn spawn(profile: &Path, peer: WorkstationMedia) -> Result<Self> {
-        let hold = idle(profile, Duration::ZERO)?;
-        let documents = documents(&hold)?;
+        let (hold, root) = idle(profile, Duration::ZERO)?;
+        let documents = documents(&root)?;
         let pinned = super::share::Documents::pin(documents.try_clone()?, profile.join(DIRECTORY))?;
         let uid = geteuid().as_raw();
         let gid = getegid().as_raw();
@@ -444,6 +459,7 @@ impl Hello {
                 && !geteuid().is_root()
         );
         device_lease()?;
+        no_way_out()?;
         pipe.write(&here, Instant::now() + Duration::from_secs(3))
     }
 }
@@ -534,6 +550,23 @@ pub(super) fn protect() -> Result<()> {
     // SAFETY: PR_SET_DUMPABLE accepts an integer flag, no memory arguments.
     let result = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     ensure!(result == 0, "cannot protect Work helper handles");
+    Ok(())
+}
+
+/// Bubblewrap's own process stays open to the apps' /proc. A folder among its handles would lead
+/// back to the PC's files, so Work refuses to start with one.
+fn no_way_out() -> Result<()> {
+    let handles = match fs::read_dir("/proc/1/fd") {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Ok(()),
+        handles => handles?,
+    };
+    for handle in handles {
+        let path = handle?.path();
+        ensure!(
+            !fs::metadata(&path).is_ok_and(|meta| meta.is_dir()),
+            "the private desktop can reach a folder of this PC"
+        );
+    }
     Ok(())
 }
 

@@ -87,6 +87,16 @@ Locking the Linux desktop disconnects everyone from Work, including when the
 screen locks automatically. The apps keep running until Work ends or the idle
 policy closes it. Unlock the PC before you resume in Nightjar.
 
+Rubylight learns of a lock from the desktop's screen saver service or the login's
+`LockedHint`, which KDE Plasma and GNOME set. Lockers such as swaylock set neither.
+With those, run this command from the script that locks the screen, and again with
+`false` after unlocking.
+
+```sh
+busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
+  org.freedesktop.login1.Session SetLockedHint b true
+```
+
 A clipboard upload goes to Work Documents. Copying a file back requires permission
 to read both files and the clipboard, and an approved shared folder covering the file.
 To let a device browse a directory on the PC, add that directory as a shared folder.
@@ -112,10 +122,8 @@ forwarding are unavailable in Linux Work.
   treatment of static and moving regions before applying the setting.
 - The capture log names the protocol and whether pictures pass directly to the GPU or
   through shared memory. For high refresh rates leave some GPU time for capture and encoding.
-- **AMD Radeon 760M/780M (PCI 1002:1900)** refuses AV1 HDR at 1920×1080, 60 fps and
-  60 Mbps. A test at those settings timed out the video engine and the driver reset it.
-  The cause remains under investigation. Use another codec. If the driver hangs, stop
-  streaming and save the kernel log before doing any further hardware testing.
+- AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
+  reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can
   pass a frame cap to its Vulkan layer. When Steam is already open, use
   `RUBYLIGHT_LIMITER=1 %command%` in the game's launch options. Set

@@ -78,6 +78,11 @@ impl SessionLockWatch {
         let saver = desktop
             .as_ref()
             .and_then(|bus| SessionSignals::saver(bus).ok());
+        if saver.is_none() {
+            tracing::warn!(
+                "this desktop has no screen saver service: Work only notices a lock that sets the login's LockedHint"
+            );
+        }
         let (mut saver, active) = saver.unzip();
         let mut active = active.unwrap_or(false);
         // GetActive can block while the login locks or ends. Recheck the
