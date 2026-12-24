@@ -154,7 +154,7 @@ fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
     assert!(first.notes().is_empty(), "a physical display has none");
     let automatic = Decision {
         d3d12: true,
-        why: Why::Rdna3("AMD Radeon RX 7900 XT".into()),
+        why: Why::ForCard("AMD Radeon RX 7900 XT".into()),
         priority: CopyPriority::Normal,
     };
     report.swap_chain(Some(automatic.clone()));
@@ -175,7 +175,7 @@ fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
     // After a reset the picture is copied at normal priority; the note about D3D11 stays.
     report.swap_chain(Some(Decision {
         d3d12: false,
-        why: Why::NotRdna3("NVIDIA GeForce RTX 4090".into()),
+        why: Why::SetOff,
         priority: CopyPriority::Lowered(Lowered::CardReset),
     }));
     assert_eq!(codes(&next), ["display_copy_priority"]);

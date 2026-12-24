@@ -1,18 +1,18 @@
 //! Tests for the choice between D3D11 and the D3D12 copy queue, and for the way back.
 use super::*;
+use crate::encoder_gpu::{AMD_VENDOR, INTEL_VENDOR, NVIDIA_VENDOR};
 
 const W11_24H2: u32 = 26100;
 
-fn card(name: &str, vendor: u32, device: u32, luid: u32) -> Card {
+fn card(name: &str, vendor: u32, luid: u32) -> Card {
     Card {
         name: name.into(),
         vendor,
-        device,
         luid: (luid, 0),
     }
 }
 fn rx7900() -> Card {
-    card("AMD Radeon RX 7900 XT", AMD_VENDOR, 0x744c, 7)
+    card("AMD Radeon RX 7900 XT", AMD_VENDOR, 7)
 }
 fn capable(card: Option<&Card>) -> Pc<'_> {
     Pc {
@@ -54,56 +54,66 @@ fn a_saved_switch_keeps_its_meaning_and_nothing_saved_is_automatic() {
 }
 
 #[test]
-fn automatic_is_on_for_known_rdna3_cards_only() {
-    let on = |device| {
-        let card = card("Radeon", AMD_VENDOR, device, 1);
-        decide(Choice::Automatic, capable(Some(&card)), None).d3d12
+fn automatic_is_on_for_every_nvidia_and_radeon_card_and_for_no_other() {
+    let automatic = |name, vendor| {
+        let card = card(name, vendor, 1);
+        decide(Choice::Automatic, capable(Some(&card)), None)
     };
-    for device in RDNA3 {
-        assert!(on(device), "{device:#x}");
-    }
-    // RX 9070 XT, R9700 and RX 9060 XT (RDNA 4); 890M, Strix Halo, 860M (RDNA 3.5); the 780M
-    // family; RX 6900 XT, 680M and the Ryzen 7000's and 9000's own graphics (RDNA 2); Navi 31's
-    // USB and audio parts; the PRO V710, the Steam Machine and two RDNA 3 parts without a product
-    // name; an ID nobody has seen.
-    for device in [
-        0x7550, 0x7551, 0x7590, 0x150e, 0x1586, 0x1114, 0x1902, 0x15bf, 0x15c8, 0x164f, 0x1900,
-        0x1901, 0x73bf, 0x1681, 0x164e, 0x13c0, 0x7446, 0xab30, 0x7460, 0x7461, 0x7481, 0x7487,
-        0x748b, 0x7fff,
+    for (vendor, names) in [
+        (
+            AMD_VENDOR,
+            [
+                "AMD Radeon RX 9070 XT",
+                "AMD Radeon RX 7900 XT",
+                "AMD Radeon RX 6600 XT",
+                "AMD Radeon 780M Graphics",
+            ],
+        ),
+        (
+            NVIDIA_VENDOR,
+            [
+                "NVIDIA GeForce GTX 1060 6GB",
+                "NVIDIA GeForce RTX 2070 SUPER",
+                "NVIDIA GeForce RTX 3080",
+                "NVIDIA GeForce RTX 5090",
+            ],
+        ),
     ] {
-        assert!(!on(device), "{device:#x}");
+        for name in names {
+            let decision = automatic(name, vendor);
+            assert!(decision.d3d12, "{name}");
+            assert_eq!(decision.why, Why::ForCard(name.into()));
+        }
     }
-}
-
-#[test]
-fn a_card_counts_by_its_ids_and_not_by_its_name() {
-    let named = card("AMD Radeon RX 7900 XTX", AMD_VENDOR, 0x7550, 1);
-    let decision = decide(Choice::Automatic, capable(Some(&named)), None);
-    assert_eq!(decision.why, Why::NotRdna3(named.name.clone()));
-    // The same device number of another maker.
-    for vendor in [0x10de, 0x8086] {
-        let other = card("AMD Radeon RX 7900 XT", vendor, 0x744c, 1);
-        assert!(!decide(Choice::Automatic, capable(Some(&other)), None).d3d12);
+    // By the vendor's ID and never by the name; 0x1414 is Windows' own basic adapter.
+    for vendor in [INTEL_VENDOR, 0x1414] {
+        for name in ["Intel(R) Arc(TM) B580 Graphics", "AMD Radeon RX 7900 XT"] {
+            let decision = automatic(name, vendor);
+            assert!(!decision.d3d12, "{name}");
+            assert_eq!(decision.why, Why::NotForCard(name.into()));
+        }
     }
-    let renamed = card("Basic display", AMD_VENDOR, 0x744c, 1);
-    assert!(decide(Choice::Automatic, capable(Some(&renamed)), None).d3d12);
 }
 
 #[test]
 fn automatic_stays_on_d3d11_wherever_something_is_not_certain() {
-    let gpu = rx7900();
+    for gpu in [rx7900(), nvidia()] {
+        stays_on_d3d11_when_uncertain(&gpu);
+    }
+}
+fn stays_on_d3d11_when_uncertain(gpu: &Card) {
     let automatic = |pc| decide(Choice::Automatic, pc, None);
     assert_eq!(automatic(capable(None)).why, Why::UnknownCard);
     for build in [Some(26099), Some(22631), None] {
         let pc = Pc {
             build,
-            ..capable(Some(&gpu))
+            ..capable(Some(gpu))
         };
         assert_eq!(automatic(pc).why, Why::OldWindows, "{build:?}");
     }
     let old_driver = Pc {
         driver: false,
-        ..capable(Some(&gpu))
+        ..capable(Some(gpu))
     };
     assert_eq!(automatic(old_driver).why, Why::Driver);
     for pc in [capable(None), old_driver] {
@@ -113,9 +123,13 @@ fn automatic_stays_on_d3d11_wherever_something_is_not_certain() {
 
 #[test]
 fn a_driver_that_encodes_gets_d3d11_unless_the_copy_queue_is_set_to_on() {
-    let gpu = rx7900();
+    for gpu in [rx7900(), nvidia()] {
+        a_driver_that_encodes_comes_first(&gpu);
+    }
+}
+fn a_driver_that_encodes_comes_first(gpu: &Card) {
     // It needs no Windows with a copy queue, and no certain card.
-    for card in [Some(&gpu), None] {
+    for card in [Some(gpu), None] {
         for driver in [true, false] {
             let pc = Pc {
                 driver,
@@ -132,10 +146,10 @@ fn a_driver_that_encodes_gets_d3d11_unless_the_copy_queue_is_set_to_on() {
     }
     let pc = Pc {
         driver_encodes: true,
-        ..capable(Some(&gpu))
+        ..capable(Some(gpu))
     };
     let on = decide(Choice::On, pc, None);
-    assert_eq!((on.d3d12, on.why), (true, Why::SetOn));
+    assert_eq!((on.d3d12, on.why), (true, Why::SetOnNotDriver));
     // The copy queue's trouble stays on the card.
     let failed = decide(Choice::Automatic, pc, Some(Trouble::NoPicture));
     assert_eq!(
@@ -143,18 +157,18 @@ fn a_driver_that_encodes_gets_d3d11_unless_the_copy_queue_is_set_to_on() {
         (false, Some(Trouble::NoPicture))
     );
     // Given up, off or not covered: as without it.
-    let without = decide(Choice::Automatic, capable(Some(&gpu)), None);
+    let host = decide(Choice::Automatic, capable(Some(gpu)), None);
     assert_eq!(
-        (without.d3d12, without.why),
-        (true, Why::Rdna3(gpu.name.clone()))
+        (host.d3d12, host.why),
+        (true, Why::ForCard(gpu.name.clone()))
     );
 }
 
 #[test]
 fn a_persons_choice_wins_wherever_the_pc_can_honour_it() {
-    let rdna4 = card("AMD Radeon RX 9070 XT", AMD_VENDOR, 0x7550, 1);
+    let intel = card("Intel UHD", INTEL_VENDOR, 1);
     let gpu = rx7900();
-    for card in [Some(&rdna4), Some(&gpu), None] {
+    for card in [Some(&intel), Some(&gpu), Some(&nvidia()), None] {
         let on = decide(Choice::On, capable(card), None);
         assert_eq!((on.d3d12, on.why), (true, Why::SetOn));
         let off = decide(Choice::Off, capable(card), None);
@@ -176,19 +190,20 @@ fn a_persons_choice_wins_wherever_the_pc_can_honour_it() {
 
 #[test]
 fn a_failed_display_stays_on_d3d11_also_when_set_to_on() {
-    let gpu = rx7900();
-    for choice in [Choice::Automatic, Choice::On] {
-        let decision = decide(choice, capable(Some(&gpu)), Some(Trouble::NoPicture));
-        assert!(!decision.d3d12);
-        assert_eq!(decision.trouble(), Some(Trouble::NoPicture));
+    for gpu in [rx7900(), nvidia()] {
+        for choice in [Choice::Automatic, Choice::On] {
+            let decision = decide(choice, capable(Some(&gpu)), Some(Trouble::NoPicture));
+            assert!(!decision.d3d12);
+            assert_eq!(decision.trouble(), Some(Trouble::NoPicture));
+        }
+        let off = decide(Choice::Off, capable(Some(&gpu)), Some(Trouble::NoPicture));
+        assert_eq!(off.trouble(), None, "Off needs no warning");
     }
-    let off = decide(Choice::Off, capable(Some(&gpu)), Some(Trouble::NoPicture));
-    assert_eq!(off.trouble(), None, "Off needs no warning");
 }
 
 #[test]
 fn the_rendering_card_is_the_only_one_or_the_one_the_driver_took() {
-    let [big, small] = [rx7900(), card("Radeon Graphics", AMD_VENDOR, 0x164e, 8)];
+    let [big, small] = [rx7900(), card("Radeon Graphics", AMD_VENDOR, 8)];
     let both = [small.clone(), big.clone()];
     assert_eq!(rendering(&both, Some(big.luid)), Some(&big));
     assert_eq!(rendering(&both, Some(small.luid)), Some(&small));
@@ -309,8 +324,8 @@ fn a_stream_that_starts_at_the_lock_screen_is_no_failure() {
 #[test]
 fn automatic_goes_back_when_another_card_renders_the_display() {
     let gpu = rx7900();
-    let intel = card("Intel UHD", 0x8086, 0x4680, 3);
-    let both = || vec![rx7900(), card("Intel UHD", 0x8086, 0x4680, 3)];
+    let intel = card("Intel UHD", INTEL_VENDOR, 3);
+    let both = || vec![rx7900(), card("Intel UHD", INTEL_VENDOR, 3)];
     let now = Instant::now();
     let automatic = decide(Choice::Automatic, capable(Some(&gpu)), None);
     let see = |decision: &Decision, cards: Vec<Card>| {
@@ -327,6 +342,75 @@ fn automatic_goes_back_when_another_card_renders_the_display() {
     // On is the person's choice for whichever card it is.
     let on = decide(Choice::On, capable(None), None);
     assert_eq!(see(&on, both()), None);
+}
+
+#[test]
+fn an_nvidia_card_in_a_pc_with_several_counts_only_where_it_draws_the_display() {
+    let (big, small) = (nvidia(), card("Intel UHD", INTEL_VENDOR, 3));
+    let cards = [small.clone(), big.clone()];
+    let automatic = |accepted| {
+        let pc = capable(rendering(&cards, accepted));
+        decide(Choice::Automatic, pc, None)
+    };
+    assert_eq!(automatic(None).why, Why::UnknownCard, "Windows picks");
+    assert_eq!(
+        automatic(Some(small.luid)).why,
+        Why::NotForCard(small.name.clone())
+    );
+    let chosen = automatic(Some(big.luid));
+    assert_eq!(chosen.why, Why::ForCard(big.name.clone()));
+    // Windows may draw it on the other card all the same, also on a second one of the same kind.
+    let see = |renders, cards: Vec<Card>| {
+        let sight = Sight {
+            renders,
+            pictures: 1,
+            ..drawn()
+        };
+        FirstPicture::new(&chosen).see(&chosen.why, sight, || cards, Instant::now())
+    };
+    assert_eq!(see(small.luid, cards.to_vec()), Some(Trouble::OtherCard));
+    assert_eq!(see(big.luid, cards.to_vec()), None);
+    let second = card("NVIDIA GeForce RTX 3050", NVIDIA_VENDOR, 5);
+    assert_eq!(see(second.luid, vec![big, second]), None);
+}
+
+#[test]
+fn an_nvidia_display_that_fails_on_the_copy_queue_goes_back_and_says_why() {
+    let gpu = nvidia();
+    let start = Instant::now();
+    let after = |s| start + Duration::from_secs(s);
+    let decision = decide(Choice::Automatic, capable(Some(&gpu)), None);
+    let black = |ledger: &mut Ledger| {
+        let mut first = FirstPicture::new(&decision);
+        let sight = Sight {
+            renders: gpu.luid,
+            ..drawn()
+        };
+        let mut see = |now| first.see(&decision.why, sight, || vec![gpu.clone()], now);
+        assert_eq!(see(start), None);
+        ledger.failed(1, see(start + FIRST_PICTURE).unwrap());
+    };
+    let stopped = |ledger: &mut Ledger| ledger.report(10, Event::CopyTimeout, start);
+    let reset_twice = |ledger: &mut Ledger| {
+        ledger.report(10, Event::DeviceLost, start);
+        assert_eq!(ledger.leaves(1), None, "one reset can have any cause");
+        ledger.report(10, Event::DeviceLost, after(60));
+    };
+    type Fail<'a> = &'a dyn Fn(&mut Ledger);
+    let ways: [(Fail<'_>, Trouble); 3] = [
+        (&black, Trouble::NoPicture),
+        (&stopped, Trouble::CopyTimeout),
+        (&reset_twice, Trouble::DeviceLost),
+    ];
+    for (fail, trouble) in ways {
+        let mut ledger = Ledger::new();
+        ledger.created(1, 10, &decision, start);
+        fail(&mut ledger);
+        assert_eq!(ledger.leaves(1), Some(trouble));
+        let next = decide(Choice::Automatic, capable(Some(&gpu)), ledger.trouble(1));
+        assert_eq!((next.d3d12, next.trouble()), (false, Some(trouble)));
+        assert_eq!(next.sentence(), trouble.warning());
+    }
 }
 
 #[test]
@@ -389,16 +473,16 @@ fn trouble_is_remembered_for_its_display_only() {
 #[test]
 fn the_console_names_the_active_swap_chain_and_the_reason() {
     let gpu = rx7900();
-    let rdna4 = card("AMD Radeon RX 9070 XT", AMD_VENDOR, 0x7550, 1);
+    let intel = card("Intel UHD", INTEL_VENDOR, 1);
     let says = |choice, card, trouble| decide(choice, capable(card), trouble).sentence();
     let on = says(Choice::Automatic, Some(&gpu), None);
     assert!(
         on.contains("uses the D3D12 copy queue") && on.contains(&gpu.name),
         "{on}"
     );
-    let off = says(Choice::Automatic, Some(&rdna4), None);
+    let off = says(Choice::Automatic, Some(&intel), None);
     assert!(
-        off.contains("uses D3D11") && off.contains(&rdna4.name),
+        off.contains("uses D3D11") && off.contains(&intel.name),
         "{off}"
     );
     let failed = says(Choice::On, Some(&gpu), Some(Trouble::CopyTimeout));
@@ -406,16 +490,29 @@ fn the_console_names_the_active_swap_chain_and_the_reason() {
         failed.contains("until Rubylight restarts") && failed.contains("D3D11"),
         "{failed}"
     );
+    let geforce = says(Choice::Automatic, Some(&nvidia()), None);
+    assert!(
+        geforce.contains("uses the D3D12 copy queue") && geforce.contains(&nvidia().name),
+        "{geforce}"
+    );
+    let pc = Pc {
+        driver_encodes: true,
+        ..capable(Some(&gpu))
+    };
+    let instead = decide(Choice::On, pc, None).sentence();
+    assert!(
+        instead.contains("set to On") && instead.contains("needs D3D11"),
+        "{instead}"
+    );
 }
 
 fn nvidia() -> Card {
-    let vendor = crate::encoder_gpu::NVIDIA_VENDOR;
-    card("NVIDIA GeForce RTX 4070", vendor, 0x2786, 1)
+    card("NVIDIA GeForce RTX 4070", NVIDIA_VENDOR, 1)
 }
 
 #[test]
 fn only_a_card_that_can_be_nvidia_is_copied_first_for_the_setting() {
-    let intel = card("Intel(R) UHD Graphics 770", 0x8086, 0x4680, 2);
+    let intel = card("Intel(R) UHD Graphics 770", INTEL_VENDOR, 2);
     let nvidia = nvidia();
     let both = [nvidia.clone(), intel.clone()];
     let choose = CopyPriority::choose;

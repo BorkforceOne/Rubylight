@@ -1,17 +1,31 @@
 //! Which swap chain the display driver takes a virtual display's pictures from Windows with:
 //! D3D11, or the D3D12 copy queue of Windows 11 24H2 (`virtual_display_d3d12`).
 //!
-//! The copy queue does not wait behind a game that fills the graphics card, which makes a stream
-//! beside such a game smoother on RDNA 3. On an RX 9070 XT it slowed 4K HDR down (issue #256), and
-//! nothing is known about the other cards. So Automatic turns it on for RDNA 3 only, and stays on
-//! D3D11 wherever something is not certain, and where the display driver encodes the pictures itself. The choice is made when a display is created. A display
+//! Where the display driver encodes the pictures itself, Automatic leaves the display on D3D11,
+//! which that needs. Where the host encodes, Automatic goes by the card's maker
+//! ([`Card::copy_queue`]):
+//!
+//! - NVIDIA and AMD: the copy queue, on every card. It does not wait behind a game that fills the
+//!   card, which makes a stream beside such a game smoother. Measured on an RX 7900 XT and a Radeon
+//!   780M; for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every card.
+//! - Intel and all others: D3D11. No log shows the copy queue there.
+//!
+//! One slowdown is known: in those logs an RX 9070 XT needed 18 instead of 5 ms for a 4K HDR
+//! picture (issue #256), and was normal at 1080p. The cause is not known. Such a card gets the copy
+//! queue too, and Off is the way out. Nothing here notices a copy queue that is only slow: the
+//! times a stream has are as long beside a full card, or with an encoder that needs longer than a
+//! picture lasts. The log's copy times (`display_copy_times`) name the card, the swap chain and the
+//! picture for that.
+//!
+//! Automatic also stays on D3D11 wherever something is not certain. On uses the copy queue on any
+//! card, and the driver can't encode then. The choice is made when a display is created. A display
 //! that fails with the copy queue is created again on D3D11 and stays there until the host restarts
 //! ([`Ledger`]).
 //!
 //! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
 //! AMD, and on NVIDIA when the host asks for it.
 
-use crate::encoder_gpu::{AMD_VENDOR, is_nvidia};
+use crate::encoder_gpu::{is_amd_or_nvidia, is_nvidia};
 use butterpollo_config::config::Config;
 use std::{
     collections::BTreeMap,
@@ -31,40 +45,17 @@ const SOON: Duration = Duration::from_secs(10 * 60);
 /// The host's own device and the driver's report the same loss moments apart.
 const SAME_LOSS: Duration = Duration::from_secs(2);
 
-/// PCI device IDs of the RDNA 3 graphics cards (Navi 31, 32 and 33), from the PCI ID database
-/// (pci.ids, hwdata 0.414), which names the chip, and libdrm's `amdgpu.ids` (2.4.134), which names
-/// the products. The integrated RDNA 3 graphics (Phoenix, Hawk Point), RDNA 3.5 and RDNA 4 are left
-/// out on purpose, and so are Navi 32 and 33 parts that are no PC graphics card or have no product
-/// name: 0x7460 and 0x7461 (PRO V710, a server card), 0x7481 (Steam Machine), 0x7487 and 0x748b.
-///
-/// Only the RX 7900 XT (Navi 31) and the Radeon 780M (Phoenix) were measured; Navi 32 and 33 were
-/// not. They are in the list because the largest chip of the generation and its integrated graphics
-/// behave alike: beside a full card the slowest pictures come 38 to 68 % sooner, and on an idle one a
-/// 4K picture takes 0.40 and 0.47 ms longer. All of RDNA 3 has the same generation of copy engine:
-/// SDMA 6.0.0 (Navi 31), 6.0.3 (Navi 32), 6.0.2 (Navi 33) and 6.0.1 (Phoenix). The RX 9070 XT,
-/// which loses (issue #256), has SDMA 7.0.1. The versions are in the kernel's
-/// `Documentation/gpu/amdgpu/dgpu-asic-info-table.csv` and `apu-asic-info-table.csv`.
-///
-/// In this order: six of Navi 31 (RX 7900 XTX, XT, GRE and M, PRO W7900 and W7800), two of Navi 32
-/// (RX 7800 XT, 7700 XT and 7800M, PRO W7700), six of Navi 33 (RX 7600, 7600 XT, 7700S and 7600M, PRO
-/// W7600 and W7500).
-const RDNA3: [u32; 14] = [
-    0x7448, 0x7449, 0x744a, 0x744b, 0x744c, 0x745e, 0x7470, 0x747e, 0x73f0, 0x7480, 0x7483, 0x7489,
-    0x7499, 0x749f,
-];
-
 /// A graphics card as Windows lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub vendor: u32,
-    pub device: u32,
     pub luid: (u32, i32),
 }
 impl Card {
-    /// Whether this is a known RDNA 3 card, by its PCI IDs and never by its name.
-    pub fn rdna3(&self) -> bool {
-        self.vendor == AMD_VENDOR && RDNA3.contains(&self.device)
+    /// Whether Automatic uses the copy queue on this card, by its PCI vendor and never by its name.
+    pub fn copy_queue(&self) -> bool {
+        is_amd_or_nvidia(self.vendor)
     }
 }
 
@@ -188,11 +179,15 @@ impl Trouble {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
     SetOn,
+    /// Set to On, though the display driver would have encoded from D3D11.
+    SetOnNotDriver,
     SetOff,
     /// The display driver encodes the pictures itself, which it does from D3D11.
     DriverEncodes,
-    Rdna3(String),
-    NotRdna3(String),
+    /// Automatic uses the copy queue on this card.
+    ForCard(String),
+    /// Automatic keeps this card on D3D11.
+    NotForCard(String),
     UnknownCard,
     OldWindows,
     Driver,
@@ -222,10 +217,11 @@ impl Decision {
     pub fn sentence(&self) -> String {
         match &self.why {
             Why::SetOn => "The virtual display uses the D3D12 copy queue because it is set to On.".into(),
+            Why::SetOnNotDriver => "The virtual display uses the D3D12 copy queue because it is set to On. That replaces encoding in the display driver, which needs D3D11.".into(),
             Why::SetOff => "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.".into(),
             Why::DriverEncodes => "The virtual display uses D3D11, because the display driver encodes its picture itself.".into(),
-            Why::Rdna3(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu}, RDNA 3)."),
-            Why::NotRdna3(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for RDNA 3 cards only (Radeon RX 7000), and this PC draws it on {gpu}."),
+            Why::ForCard(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu})."),
+            Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: the D3D12 copy queue needs Windows 11 24H2 or later.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer the D3D12 copy queue on this PC.".into(),
@@ -259,16 +255,17 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         (_, Some(trouble)) => Why::Trouble(trouble),
         (_, None) if old(false) => Why::OldWindows,
         (_, None) if !pc.driver => Why::Driver,
+        (Choice::On, None) if pc.driver_encodes => Why::SetOnNotDriver,
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) => match pc.card {
-            Some(card) if card.rdna3() => Why::Rdna3(card.name.clone()),
-            Some(card) => Why::NotRdna3(card.name.clone()),
+            Some(card) if card.copy_queue() => Why::ForCard(card.name.clone()),
+            Some(card) => Why::NotForCard(card.name.clone()),
             None => Why::UnknownCard,
         },
     };
     Decision {
-        d3d12: matches!(why, Why::SetOn | Why::Rdna3(_)),
+        d3d12: matches!(why, Why::SetOn | Why::SetOnNotDriver | Why::ForCard(_)),
         why,
         priority: CopyPriority::Normal,
     }
@@ -322,9 +319,10 @@ impl FirstPicture {
         if self.done || sight.renders == (0, 0) {
             return None;
         }
-        if !std::mem::replace(&mut self.card_seen, true) && matches!(why, Why::Rdna3(_)) {
+        let by_card = matches!(why, Why::ForCard(_));
+        if !std::mem::replace(&mut self.card_seen, true) && by_card {
             let cards = cards();
-            let known = |card: &Card| card.luid == sight.renders && card.rdna3();
+            let known = |card: &Card| card.luid == sight.renders && card.copy_queue();
             if !cards.is_empty() && !cards.iter().any(known) {
                 self.done = true;
                 return Some(Trouble::OtherCard);

@@ -142,7 +142,7 @@ Realtime was granted to this host without administrator rights, so Windows does 
 
 ### The display driver's copies
 
-On a virtual display Rubylight's driver copies each picture Windows has composed into a texture for the host. From 8.1.3 it does that at the highest GPU priority on NVIDIA too, as on AMD: GPU thread priority 7 and the realtime priority of the swap chain with D3D11, a global realtime queue with a fallback to high with the D3D12 copy queue. Intel and other makes stay at normal priority. **High GPU priority for capture** (`capture_gpu_priority`) turns it off from the next time the display is created.
+On a virtual display Rubylight's driver copies each picture Windows has composed into a texture for the host. From 8.1.3 it does that at the highest GPU priority on NVIDIA too, as on AMD: GPU thread priority 7 and the realtime priority of the swap chain with D3D11, a global realtime queue with a fallback to high with the D3D12 copy queue. Intel and other makes stay at normal priority. Where Rubylight encodes the pictures itself on Windows 11 24H2 or later, Automatic takes them over the copy queue on every NVIDIA card ([D3D12 copy queue for virtual displays](configuration.md#graphics-card-and-capture-method)). **High GPU priority for capture** (`capture_gpu_priority`) turns it off from the next time the display is created.
 
 - **Why it was off.** 7.7.1 to 8.1.2 left NVIDIA out because of two reports. #249 turned out to be Memory Integrity inside a virtual machine. #263 ended with the fix for repeated changes of the display layout, which the reporter confirmed on 7.8.8.
 - **What it can cost.** A game that fills the card can lose some frames, as with the realtime class of the host above. How many is not measured.
@@ -161,6 +161,7 @@ The rows above pass the fake-driver tests. These behaviours follow NVIDIA's head
 
 - Keyframes within the one-frame VBV (which the driver does not guarantee), and `KeyframeCapScale` tightening/relaxing a wider VBV (`vbvBufferSize` / `vbvInitialDelay` >= `two_frames` via in-place `NvEncReconfigureEncoder`) after keyframe overshoots.
 - The display driver's copies at the highest GPU priority, with D3D11 and with the copy queue, and the way back after a reset or an encoder that stopped.
+- The D3D12 copy queue as Automatic's choice, and the way back to D3D11 after a display without a picture, copies that stop, or two resets. A copy queue that is only slow is not noticed by itself: compare the copy times in the log with **D3D12 copy queue for virtual displays** on Off.
 - Rate control changes with frames in flight, including VBR peak and quality retention, CBR filler data and AV1 padding. The fake driver checks the submitted parameters.
 - Minimum QP by codec, H.264 CAVLC, and HEVC weighted prediction. The fake driver checks that weighted prediction explicitly disables even automatic HEVC splitting on API 12.2 and newer.
 - The stall policy's waits during game loading, including the oldest input fence check before restarting NVENC.

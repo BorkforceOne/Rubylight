@@ -158,7 +158,6 @@ fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
     let card = |gpu: &capture::Gpu| display_swap_chain::Card {
         name: gpu.name.clone(),
         vendor: gpu.vendor,
-        device: gpu.device,
         luid: gpu.luid,
     };
     gpus.iter().map(card).collect()
