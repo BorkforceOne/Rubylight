@@ -140,6 +140,9 @@ pub(super) fn held_in(state: &State, policy: &Policy) -> Held {
         }
         return match follow.and_then(|follow| follow.clamped_rate).or(state.rate) {
             Some(rate) => Held::by("rtss", rate, ""),
+            // Lossless Scaling, switched off in mid-stream, took its base rate along: RTSS holds
+            // nothing because nothing is asked for.
+            None if !policy.enabled => Held::none(""),
             None => Held::none("rtss_failed"),
         };
     }

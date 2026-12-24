@@ -131,6 +131,13 @@ fn the_console_hears_which_limiter_holds_and_why() {
         held_in(&state, &automatic),
         Held::by("rtss", Rate(59_940), "")
     );
+    // It holds nothing: a fault only where a limit is asked for. On a monitor none is any more
+    // once Lossless Scaling is switched off in mid-stream.
+    state.rate = None;
+    assert_eq!(held_in(&state, &automatic), Held::none("rtss_failed"));
+    let config = Config::parse("").unwrap();
+    let monitor = Policy::resolve(&config, Rate(60_000), false, "none", false).unwrap();
+    assert_eq!(held_in(&state, &monitor), Held::none(""));
     // No RTSS and another maker's card.
     let left = policy("", 60_000)
         .with_driver(false)
