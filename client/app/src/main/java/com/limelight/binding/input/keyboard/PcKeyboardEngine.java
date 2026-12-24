@@ -137,6 +137,12 @@ public final class PcKeyboardEngine {
         else if (state == StickyModifiers.State.OFF && !usedByHeldKey(modifier)) setHostDown(modifier, false);
     }
 
+    /** Hold a modifier down until it is tapped again, whatever it was before; Win too, which tapping never locks. */
+    public void lockModifier(PcModifier modifier) {
+        sticky.set(modifier, StickyModifiers.State.LOCKED);
+        setHostDown(modifier, true);
+    }
+
     /** Release every key held by a touch pointer, leaving pad-owned keys and locked modifiers intact. */
     public void releaseTouches() {
         for (int i = held.size() - 1; i >= 0; i--) {

@@ -49,6 +49,7 @@ public final class PcKeyboardView extends View {
     private float keyOpacity = 1f;
     private boolean ticking, haptics = true;
     private int heightLimit = Integer.MAX_VALUE;
+    private float keyShape = 1.1f;
 
     public PcKeyboardView(Context context, PcKeyboardController controller) {
         this(context, controller, 100);
@@ -141,6 +142,12 @@ public final class PcKeyboardView extends View {
         super.onDetachedFromWindow();
     }
 
+    /** How tall a key is against its width, where the height limit leaves room for it. */
+    void setKeyShape(float shape) {
+        keyShape = shape;
+        requestLayout();
+    }
+
     /** The most height the keys may take; the overlay sets it from the window and the size setting. */
     void setHeightLimit(int limit) {
         heightLimit = limit;
@@ -152,7 +159,7 @@ public final class PcKeyboardView extends View {
         PcKeyboardLayout layout = controller.layout();
         // The full keyboard's keys are about as tall as they are wide at most; a short window squeezes them instead of
         // scrolling. With fewer rows the keyboard keeps that height, so the keys left get taller.
-        int natural = Math.round(width / layout.widthUnits() * PcKeyboardLayout.FULL_ROWS * 1.1f);
+        int natural = Math.round(width / layout.widthUnits() * PcKeyboardLayout.FULL_ROWS * keyShape);
         setMeasuredDimension(width, Math.max(1, Math.min(natural, heightLimit)));
     }
 
