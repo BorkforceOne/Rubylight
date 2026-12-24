@@ -385,6 +385,8 @@ mod tests {
         let s = f.session(f.client(u32::MAX), Role::Stream);
         let (asked, asks) = std::sync::mpsc::channel();
         let (answer, answers) = std::sync::mpsc::channel::<()>();
+        // Shared with the thread and with what would stand in for it, so it needs a lock.
+        let answers = std::sync::Mutex::new(answers);
         let limit = Duration::from_secs(20);
         let mut timings =
             TimingsWindow::new(&f.host, &s, Duration::from_micros(16_667), String::new());
@@ -394,7 +396,7 @@ mod tests {
             String::new(),
             Arc::new(move |shown, output| {
                 asked.send((shown.to_owned(), output.to_owned())).unwrap();
-                let _ = answers.recv_timeout(limit);
+                let _ = answers.lock().unwrap().recv_timeout(limit);
                 Some(60_000)
             }),
         );
