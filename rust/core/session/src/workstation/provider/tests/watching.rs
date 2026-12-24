@@ -480,9 +480,10 @@ fn a_second_window_shares_the_watch_and_a_recovered_session_gets_a_new_one() {
     }
     assert_eq!(watchers(&pc.seen), 1);
 
-    let lately = pc.host.lately_isolated();
+    // Not once the last good check is merely too old: a good one from just before may wait.
+    let taken_back = pc.host.taken_back();
     pc.seen.fails.store(true, Ordering::SeqCst);
-    until("the watch finds it", || !lately());
+    until("the watch finds it", taken_back);
     assert!(
         pc.host.keep_isolation_watched().is_err(),
         "a new window doesn't hide the failed check"
