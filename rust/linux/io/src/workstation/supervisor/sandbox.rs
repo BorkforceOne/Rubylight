@@ -172,11 +172,18 @@ impl Login {
 }
 
 /// The lock of the one Work desktop, and the profile folder. Bubblewrap keeps the lock open where
-/// the apps can reach it through /proc, so it is an empty file and never the folder: from a
+/// the apps can reach it through /proc, so it is a file and never the folder: from a
 /// folder's handle `..` leads out of the sandbox.
 fn idle(profile: &Path, timeout: Duration) -> Result<(File, File)> {
-    use rustix::fs::{Mode, OFlags, openat};
+    use rustix::fs::{AtFlags, Mode, OFlags, chmodat, openat};
     let root = setup::pin_policy(profile, true)?;
+    // The apps can change the file through that handle, so neither its mode nor its content counts.
+    let _ = chmodat(
+        &root,
+        "work.lock",
+        Mode::from_raw_mode(0o600),
+        AtFlags::empty(),
+    );
     let hold = File::from(openat(
         &root,
         "work.lock",
@@ -185,7 +192,7 @@ fn idle(profile: &Path, timeout: Duration) -> Result<(File, File)> {
     )?);
     let meta = hold.metadata()?;
     ensure!(
-        meta.is_file() && meta.uid() == geteuid().as_raw() && meta.len() == 0,
+        meta.is_file() && meta.uid() == geteuid().as_raw(),
         "the Work lock is not the host's own file"
     );
     let until = Instant::now() + timeout;
@@ -556,18 +563,29 @@ pub(super) fn protect() -> Result<()> {
 /// Bubblewrap's own process stays open to the apps' /proc. A folder among its handles would lead
 /// back to the PC's files, so Work refuses to start with one.
 fn no_way_out() -> Result<()> {
+    // It closes the ones it set the sandbox up with right after it started this program.
+    let until = Instant::now() + Duration::from_millis(200);
+    while folder_in_reach()? {
+        ensure!(
+            Instant::now() < until,
+            "the private desktop can reach a folder of this PC"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
+}
+fn folder_in_reach() -> Result<bool> {
     let handles = match fs::read_dir("/proc/1/fd") {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Ok(false),
         handles => handles?,
     };
     for handle in handles {
         let path = handle?.path();
-        ensure!(
-            !fs::metadata(&path).is_ok_and(|meta| meta.is_dir()),
-            "the private desktop can reach a folder of this PC"
-        );
+        if fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 pub(super) fn device_lease() -> Result<u64> {
