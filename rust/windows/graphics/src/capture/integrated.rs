@@ -45,18 +45,40 @@ pub fn integrated(luid: (u32, i32)) -> Result<bool> {
 mod tests {
     use super::*;
 
+    /// What the product name says, where it leaves no doubt. "RX" alone does: "Radeon RX Vega 11
+    /// Graphics" is built in, "Radeon RX Vega" is a card.
+    fn by_name(name: &str) -> Option<bool> {
+        if name.ends_with(" Graphics") {
+            Some(true)
+        } else {
+            name.contains(" RX ").then_some(false)
+        }
+    }
+
+    #[test]
+    fn a_radeons_name_says_whether_it_is_built_in() {
+        for (name, built_in) in [
+            ("AMD Radeon RX 7900 XT", Some(false)),
+            ("AMD Radeon RX 7700S", Some(false)),
+            ("Radeon RX Vega", Some(false)),
+            ("AMD Radeon RX Vega 11 Graphics", Some(true)),
+            ("AMD Radeon 780M Graphics", Some(true)),
+            ("AMD Radeon(TM) Graphics", Some(true)),
+            ("AMD Radeon PRO W7500", None),
+        ] {
+            assert_eq!(by_name(name), built_in, "{name}");
+        }
+    }
+
     #[test]
     fn windows_tells_a_radeon_built_into_the_processor_from_a_card() {
         for gpu in super::super::gpus().unwrap() {
             let answer = integrated(gpu.luid);
             println!("{} {:x}:{:x}: {answer:?}", gpu.name, gpu.vendor, gpu.device);
-            // The product names that leave no doubt.
-            if gpu.vendor == butterpollo_media_policy::encoder_gpu::AMD_VENDOR {
-                if gpu.name.contains(" RX ") {
-                    assert!(!answer.unwrap(), "{}", gpu.name);
-                } else if gpu.name.ends_with("M Graphics") {
-                    assert!(answer.unwrap(), "{}", gpu.name);
-                }
+            if gpu.vendor == butterpollo_media_policy::encoder_gpu::AMD_VENDOR
+                && let Some(expected) = by_name(&gpu.name)
+            {
+                assert_eq!(answer.unwrap(), expected, "{}", gpu.name);
             }
         }
         assert!(integrated((0xdead_beef, 0x7fff)).is_err(), "no such card");
