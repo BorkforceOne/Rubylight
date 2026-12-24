@@ -2515,6 +2515,24 @@ mod readiness_tests {
         }
     }
 
+    /// Nightjar knows both sentences by their very words, so a change here has to reach it.
+    #[test]
+    fn nightjar_translates_the_very_words_of_a_missing_picture() {
+        let nightjar = [
+            include_str!(
+                "../../../../../client/app/src/main/java/com/limelight/workstation/WorkHostState.java"
+            ),
+            include_str!("../../../../../client/protocol/desktop/src/workstation/projection.rs"),
+        ];
+        let missing = CoordinatorError::Provider(ProviderError::NoPicture);
+        for starting in [true, false] {
+            let said = format!("\"{}\"", without_picture(&missing, starting).unwrap());
+            for source in nightjar {
+                assert!(source.contains(&said), "Nightjar doesn't translate {said}");
+            }
+        }
+    }
+
     #[test]
     fn pending_admission_and_dirty_journal_gate_readiness_without_blocking_live_sessions() {
         let dir = TempDir::new();
