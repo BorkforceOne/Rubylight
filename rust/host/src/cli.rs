@@ -221,7 +221,7 @@ pub fn run() -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"displays":butterpollo_win_graphics::capture::displays()?,"monitors":butterpollo_win_display::display::monitors()?,"virtual_display_driver":butterpollo_win_display::display::virtual_display_available(),"virtual_display_status":butterpollo_win_display::display::virtual_display_status(),"firewall":std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| butterpollo_win_io::firewall::problems(&exe)).unwrap_or_else(|error| vec![format!("firewall rules could not be read: {error:#}")]),"wake":wake::diagnostics()})
+                &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"displays":butterpollo_win_graphics::capture::displays()?,"monitors":butterpollo_win_display::display::monitors()?,"virtual_display_driver":butterpollo_win_display::display::virtual_display_available(),"virtual_display_status":butterpollo_win_display::display::virtual_display_status(),"firewall":std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| butterpollo_win_io::firewall::problems(&exe, 47989)).unwrap_or_else(|error| vec![format!("firewall rules could not be read: {error:#}")]),"wake":wake::diagnostics()})
             )?
         );
         return Ok(());

@@ -197,11 +197,8 @@ unsafe fn variant_rule(variant: &VARIANT) -> Option<INetFwRule> {
 /// What Windows Firewall does to inbound traffic for `program` on the networks
 /// the PC is on now: each enabled block rule naming it, or the absence of any
 /// allow rule. Empty when nothing stands in the way or the firewall is off. Rules
-/// name the program, so the ports don't matter here.
-pub fn problems(
-    program: &std::path::Path,
-    _: &butterpollo_config::config::Ports,
-) -> Result<Vec<String>> {
+/// name the program, so the port doesn't matter here.
+pub fn problems(program: &std::path::Path, _base_port: u16) -> Result<Vec<String>> {
     // SAFETY: COM is initialised on this thread (and uninitialised strictly when CoInitializeEx
     // returned S_OK or S_FALSE), and each enumerated VARIANT is tag-checked before VariantClear.
     unsafe {

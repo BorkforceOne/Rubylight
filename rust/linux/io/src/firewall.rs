@@ -3,7 +3,6 @@ use crate::net::advertised_interfaces;
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Ports;
 use std::{
-    collections::BTreeSet,
     path::Path,
     process::{Command, Output},
 };
@@ -59,29 +58,36 @@ fn words<'a>(text: &'a str, key: &str) -> impl Iterator<Item = &'a str> {
 }
 
 /// firewalld's zones the network's devices arrive in, from `--get-active-zones`: those of the
-/// PC's own network interfaces, the default zone for an interface no zone names, and every zone
-/// for a range of addresses, which may be the network's.
-fn zones(active: &str, default: &str, interfaces: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut unnamed: BTreeSet<&str> = interfaces.iter().map(String::as_str).collect();
+/// PC's own network interfaces, with the default zone for an interface no zone names, and apart
+/// from them the zones for a range of addresses, which may be the network's.
+fn zones(active: &str, default: &str, interfaces: &[String]) -> [Vec<String>; 2] {
+    let [mut own, mut ranges] = [Vec::new(), Vec::new()];
+    let mut unnamed = interfaces.to_vec();
     let mut zone = "";
     for line in active.lines() {
         if !line.starts_with(char::is_whitespace) {
             zone = line.split_whitespace().next().unwrap_or_default();
             continue;
         }
-        let here = words(line, "interfaces")
-            .filter(|name| unnamed.remove(name))
-            .count()
-            + words(line, "sources").count();
-        if here > 0 && !found.iter().any(|known| known == zone) {
-            found.push(zone.to_owned());
+        let before = unnamed.len();
+        for pattern in words(line, "interfaces") {
+            // `enp+` is every interface whose name starts so.
+            unnamed.retain(|name| match pattern.strip_suffix('+') {
+                Some(start) => !name.starts_with(start),
+                None => name != pattern,
+            });
+        }
+        if unnamed.len() < before {
+            own.push(zone.to_owned());
+        }
+        if words(line, "sources").next().is_some() {
+            ranges.push(zone.to_owned());
         }
     }
-    if (!unnamed.is_empty() || found.is_empty()) && !found.iter().any(|known| known == default) {
-        found.push(default.to_owned());
+    if (!unnamed.is_empty() || own.is_empty()) && !own.iter().any(|zone| zone == default) {
+        own.push(default.to_owned());
     }
-    found
+    [own, ranges]
 }
 
 /// Whether a zone, as `--list-all` describes it, lets a stream in; `service` describes a service.
@@ -91,18 +97,15 @@ fn zone_lets_in(
     service: impl Fn(&str) -> Result<String>,
 ) -> Result<bool> {
     let mut open: Vec<String> = words(zone, "ports").map(str::to_owned).collect();
-    let mut names: Vec<String> = words(zone, "services").map(str::to_owned).collect();
-    let mut seen = BTreeSet::new();
-    while let Some(name) = names.pop() {
-        let text = service(&name)?;
-        open.extend(words(&text, "ports").map(str::to_owned));
-        if seen.insert(name) {
-            names.extend(
-                words(&text, "includes")
-                    .filter(|name| !seen.contains(*name))
-                    .map(str::to_owned),
-            );
+    for name in words(zone, "services") {
+        let text = service(name)?;
+        if ["includes", "protocols"]
+            .iter()
+            .any(|key| words(&text, key).next().is_some())
+        {
+            bail!("firewalld's service {name} opens more than ports");
         }
+        open.extend(words(&text, "ports").map(str::to_owned));
     }
     let protocols: Vec<&str> = words(zone, "protocols").collect();
     for protocol in ["tcp", "udp"] {
@@ -144,12 +147,12 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
         bail!("this user may not read firewalld's rules");
     }
     let default = firewalld(&["--get-default-zone"])?.trim().to_owned();
-    let zones = zones(
+    let [own, ranges] = zones(
         &firewalld(&["--get-active-zones"])?,
         &default,
         &advertised_interfaces()?,
     );
-    for zone in &zones {
+    for zone in own.iter().chain(&ranges) {
         let zone = firewalld(&[&format!("--zone={zone}"), "--list-all"])?;
         if zone_lets_in(&zone, ports, |name| {
             firewalld(&[&format!("--info-service={name}")])
@@ -157,14 +160,25 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
             return Ok(None);
         }
     }
-    let zone = match zones.first() {
-        Some(zone) if *zone != default => format!(" --zone={zone}"),
-        _ => String::new(),
-    };
-    Ok(Some(format!(
-        "firewalld blocks Rubylight's ports. Run: sudo firewall-cmd --permanent{zone} --add-port={{{},{},{},{}}}/tcp --add-port={}-{}/udp && sudo firewall-cmd --reload",
-        ports.https, ports.http, ports.web, ports.rtsp, ports.video, ports.rtsp
-    )))
+    Ok(Some(firewalld_message(&own, &default, ports)))
+}
+
+fn firewalld_message(zones: &[String], default: &str, ports: &Ports) -> String {
+    let commands: String = zones
+        .iter()
+        .map(|zone| {
+            let zone = if zone == default {
+                String::new()
+            } else {
+                format!(" --zone={zone}")
+            };
+            format!(
+                "sudo firewall-cmd --permanent{zone} --add-port={{{},{},{},{}}}/tcp --add-port={}-{}/udp && ",
+                ports.https, ports.http, ports.web, ports.rtsp, ports.video, ports.rtsp
+            )
+        })
+        .collect();
+    format!("firewalld blocks Rubylight's ports. Run: {commands}sudo firewall-cmd --reload")
 }
 
 /// Whether ufw's rules, as `user.rules` keeps them, let in the port every client asks first:
@@ -172,13 +186,19 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
 fn ufw_lets_in(rules: &str, ports: &Ports) -> bool {
     rules
         .lines()
-        .filter_map(|line| line.strip_prefix("### tuple ### allow"))
+        .filter_map(|line| line.strip_prefix("### tuple ### "))
         .any(|rule| {
-            let mut fields = rule.split_whitespace().skip_while(|f| f.starts_with('_'));
-            let (Some(protocol), Some(open)) = (fields.next(), fields.next()) else {
+            let mut fields = rule.split_whitespace();
+            let (Some(action), Some(protocol), Some(open)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
                 return false;
             };
-            matches!(protocol, "tcp" | "any")
+            // `limit` lets in too, just not many times a minute; `allow_log` also logs.
+            ["allow", "limit"]
+                .iter()
+                .any(|word| action.starts_with(word))
+                && matches!(protocol, "tcp" | "any")
                 && (open == "any"
                     || open.split(',').any(|range| {
                         covers(
@@ -193,13 +213,18 @@ fn ufw_lets_in(rules: &str, ports: &Ports) -> bool {
 /// Each reason the active firewall keeps clients out, as far as an unprivileged host can read
 /// it. Empty when no known firewall is active or it lets Rubylight in, an error when it can't
 /// tell.
-pub fn problems(_program: &Path, ports: &Ports) -> Result<Vec<String>> {
+pub fn problems(_program: &Path, base_port: u16) -> Result<Vec<String>> {
+    let ports = &Ports::from_base(base_port);
     let mut problems: Vec<String> = firewalld_problem(ports)?.into_iter().collect();
     // ufw's rules need root; its on/off state and rule files usually do not.
-    let ufw = std::fs::read_to_string("/etc/ufw/ufw.conf").unwrap_or_default();
-    if ufw
-        .lines()
-        .any(|line| line.trim().eq_ignore_ascii_case("ENABLED=yes"))
+    let set = |file, line: &str| {
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.trim().replace('"', "").eq_ignore_ascii_case(line))
+    };
+    if set("/etc/ufw/ufw.conf", "ENABLED=yes")
+        && !set("/etc/default/ufw", "DEFAULT_INPUT_POLICY=ACCEPT")
         && let Ok(rules) = std::fs::read_to_string("/etc/ufw/user.rules")
         && !ufw_lets_in(&rules, ports)
     {
@@ -227,9 +252,8 @@ mod tests {
         Ok(match name {
             "ssh" => "ssh\n  ports: 22/tcp\n  includes: \n",
             "sunshine" => "sunshine\n  ports: 47984/tcp 47989/tcp 48010/tcp 47998-48000/udp\n",
-            // Two services that include each other end the search all the same.
-            "games" => "games\n  ports: \n  includes: sunshine loop\n",
-            "loop" => "loop\n  ports: \n  includes: games\n",
+            "games" => "games\n  ports: \n  includes: sunshine\n",
+            "ipsec" => "ipsec\n  ports: 500/udp\n  protocols: ah esp\n",
             _ => bail!("INVALID_SERVICE"),
         }
         .to_owned())
@@ -278,7 +302,6 @@ mod tests {
     #[test]
     fn services_protocols_and_the_target_open_ports_too() {
         assert!(zone_open(&zone("ssh sunshine", "")));
-        assert!(zone_open(&zone("games", "")));
         let closed = zone("ssh", "");
         assert!(zone_open(
             &closed.replace("target: default", "target: ACCEPT")
@@ -292,7 +315,9 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_not_called_blocked() {
         let ports = Ports::from_base(PORT);
-        assert!(zone_lets_in(&zone("unknown", ""), &ports, service).is_err());
+        for name in ["unknown", "games", "ipsec"] {
+            assert!(zone_lets_in(&zone(name, ""), &ports, service).is_err());
+        }
         let rich =
             zone("ssh", "") + "\trule family=\"ipv4\" source address=\"192.168.0.0/16\" accept\n";
         assert!(zone_lets_in(&rich, &ports, service).is_err());
@@ -306,15 +331,42 @@ mod tests {
             let interfaces: Vec<String> = interfaces.iter().map(|&i| i.to_owned()).collect();
             zones(active, "public", &interfaces)
         };
+        let own = |active, interfaces: &[&str]| {
+            let [own, ranges] = zones(active, interfaces);
+            assert!(ranges.is_empty());
+            own
+        };
         let active = "docker\n  interfaces: docker0\nhome\n  interfaces: wlan0 virbr1\npublic (default)\n  interfaces: eth0\n";
-        assert_eq!(zones(active, &["wlan0"]), ["home"]);
-        assert_eq!(zones(active, &["eth0", "wlan0"]), ["home", "public"]);
+        assert_eq!(own(active, &["wlan0"]), ["home"]);
+        assert_eq!(own(active, &["eth0", "wlan0"]), ["home", "public"]);
         // No zone names it, or the PC isn't on a network yet: the default zone.
-        assert_eq!(zones(active, &["wlan0", "eth1"]), ["home", "public"]);
-        assert_eq!(zones(active, &[]), ["public"]);
-        assert_eq!(zones("", &["eth0"]), ["public"]);
-        let ranges = "trusted\n  sources: 192.168.1.0/24\npublic\n  interfaces: eth0\n";
-        assert_eq!(zones(ranges, &["eth0"]), ["trusted", "public"]);
+        assert_eq!(own(active, &["wlan0", "eth1"]), ["home", "public"]);
+        assert_eq!(own(active, &[]), ["public"]);
+        assert_eq!(own("", &["eth0"]), ["public"]);
+        assert_eq!(own("home\n  interfaces: enp+\n", &["enp5s0"]), ["home"]);
+        let ranges = "guest\n  sources: 10.0.50.0/24\npublic\n  interfaces: eth0\n";
+        assert_eq!(zones(ranges, &["eth0"]), [["public"], ["guest"]]);
+    }
+
+    #[test]
+    fn the_advice_opens_every_zone_of_the_network() {
+        let message = |zones: &[&str]| {
+            let zones: Vec<String> = zones.iter().map(|&z| z.to_owned()).collect();
+            firewalld_message(&zones, "public", &Ports::from_base(PORT))
+        };
+        let open = "--add-port={47984,47989,47990,48010}/tcp --add-port=47998-48010/udp && sudo firewall-cmd";
+        assert_eq!(
+            message(&["public"]),
+            format!(
+                "firewalld blocks Rubylight's ports. Run: sudo firewall-cmd --permanent {open} --reload"
+            )
+        );
+        assert_eq!(
+            message(&["home", "public"]),
+            format!(
+                "firewalld blocks Rubylight's ports. Run: sudo firewall-cmd --permanent --zone=home {open} --permanent {open} --reload"
+            )
+        );
     }
 
     #[test]
@@ -331,6 +383,7 @@ mod tests {
             "allow_log tcp 47989",
             "allow any 47989",
             "allow any any",
+            "limit tcp 47989",
         ] {
             assert!(ufw_lets_in(&rule(open), &ports), "{open}");
         }
