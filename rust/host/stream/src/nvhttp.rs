@@ -55,6 +55,7 @@ pub(crate) mod pake;
 mod probe;
 mod quit;
 mod serverinfo;
+mod slow_list;
 
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
@@ -482,6 +483,7 @@ async fn applist(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
 ) -> Response {
+    let list = slow_list::ListSteps::default();
     let client = match authenticated(&h, &connection, 0) {
         Ok(c) => c,
         Err(e) => return xml(401, &[], Some(e.to_string())),
@@ -492,10 +494,16 @@ async fn applist(
     }
     h.request_codec_probe();
     h.ask_pyrowave();
+    list.steps().mark("codec wait");
     h.wait_for_startup_codecs(STARTUP_CODEC_WAIT).await;
     // ApolloSync or MoonDeckBuddy may have changed apps.json since the last list.
-    let reloading = h.clone();
-    if let Err(error) = tokio::task::spawn_blocking(move || reloading.reload_apps()).await {
+    let (reloading, steps) = (h.clone(), list.steps());
+    steps.mark("app thread");
+    let reload = move || {
+        steps.mark("apps");
+        reloading.reload_apps();
+    };
+    if let Err(error) = tokio::task::spawn_blocking(reload).await {
         tracing::warn!(%error, "reloading the app library failed");
     }
     let apps = h.apps.read().unwrap().clone();
@@ -505,7 +513,13 @@ async fn applist(
     let coop = {
         let (h, apps) = (h.clone(), apps.clone());
         let configured = crate::nucleus::configured(&config);
-        match tokio::task::spawn_blocking(move || h.nucleus.entries(&apps, &configured)).await {
+        let steps = list.steps();
+        steps.mark("co-op thread");
+        let entries = move || {
+            steps.mark("co-op");
+            h.nucleus.entries(&apps, &configured)
+        };
+        match tokio::task::spawn_blocking(entries).await {
             Ok(coop) => coop,
             // The user's apps still list; only the co-op entries are missing.
             Err(error) => {
@@ -514,6 +528,7 @@ async fn applist(
             }
         }
     };
+    list.steps().mark("entries");
     let configured = apps
         .iter()
         .map(|app| remote::Entry {
@@ -576,6 +591,7 @@ async fn applist(
         s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported></App>", escape(&entry.title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));
     }
     s.push_str("</root>");
+    list.answered();
     ([(header::CONTENT_TYPE, "application/xml")], s).into_response()
 }
 async fn appasset(

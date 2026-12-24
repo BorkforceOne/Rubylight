@@ -23,9 +23,19 @@ pub(super) async fn resume(
     blocking(move || start(h, connection, args, true)).await
 }
 pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response {
-    tokio::task::spawn_blocking(work)
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    let asked = Instant::now();
+    tokio::task::spawn_blocking(move || {
+        let waited = asked.elapsed();
+        if waited >= slow_list::SLOW {
+            tracing::info!(
+                waited_ms = waited.as_millis() as u64,
+                "a launch or close request waited for a thread"
+            );
+        }
+        work()
+    })
+    .await
+    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 pub fn check_streaming_session(h: &Shared, phase: &'static str) -> Result<()> {
     #[cfg(any(test, feature = "test-support"))]
