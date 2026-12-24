@@ -107,6 +107,8 @@ pub(crate) struct State {
     cursor: bool,
     pub session: Session,
     pub share: Option<Share>,
+    /// When the buffers were made
+    was_turned: Option<bool>,
     /// Being described, until the compositor said it is complete
     draft: Shape,
     shape: Option<Shape>,
@@ -139,6 +141,7 @@ impl State {
             cursor,
             session: Session::None,
             share: None,
+            was_turned: None,
             draft: Shape::default(),
             shape: None,
             slots: Vec::new(),
@@ -169,8 +172,8 @@ impl State {
     }
     /// Something that ended the capture.
     pub fn check(&mut self) -> Result<(), Error> {
-        // The encoder reads GPU buffers as they are. Opened again, the capture uses memory.
-        if self.share.is_some() && self.turned() {
+        // Upright pictures go in GPU buffers, turned ones in memory: opened again, it uses the other.
+        if self.was_turned.is_some_and(|was| was != self.turned()) {
             return Err(Error::Changed);
         }
         self.trouble.take().map_or(Ok(()), Err)
@@ -231,6 +234,7 @@ impl State {
             None => None,
         };
         self.share = place.as_ref().map(|(_, share)| *share);
+        self.was_turned = Some(self.turned());
         for _ in 0..BUFFERS {
             let buffer = match &place {
                 Some(place) => self.gpu_buffer(handle, &shape, place, options.ten_bit)?,

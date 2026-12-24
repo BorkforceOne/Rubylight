@@ -91,6 +91,7 @@ static int fail(char *error, size_t room, const char *what, int code)
  * else in this process may submit another picture. Ordinary import refusals
  * and software-codec failures do not trip the latch. */
 static atomic_int gpu_stopped;
+_Thread_local int rl_out_of_memory;
 int rl_gpu_stopped(void) { return atomic_load(&gpu_stopped); }
 void rl_gpu_stop(void) { atomic_store(&gpu_stopped, 1); }
 
@@ -639,6 +640,7 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 	const int explicit_layout = image->modifier != DRM_FORMAT_MOD_INVALID;
 	const int vulkan = e->kind == NVENC || e->kind == VULKAN || (e->kind == VAAPI && explicit_layout);
 	const struct rl_view *view = &image->view;
+	rl_out_of_memory = 0;
 	if (vulkan && !explicit_layout)
 		return fail(error, room, "Vulkan needs the compositor's buffer layout", AVERROR(ENOSYS));
 	if (!vulkan && (view->packing || view->cursor.rgba || view->menu.rgba ||
@@ -705,6 +707,8 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 	ret = av_buffersrc_add_frame(e->source, frame);
 	av_frame_free(&frame);
 	if (ret >= 0) ret = av_buffersink_get_frame(e->sink, converted);
+	/* Once a picture came through, a failure is no longer about reading the buffer. */
+	if (e->ctx) gpu_result(ret);
 	return ret < 0 ? fail(error, room, "converting on the GPU", ret) : 0;
 }
 
@@ -713,6 +717,7 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 static int not_imported(int ret)
 {
 	if (rl_gpu_stopped()) return AVERROR(EIO);
+	if (rl_out_of_memory) return AVERROR(ENOMEM);
 	return ret == AVERROR(ETIMEDOUT) || ret == AVERROR(ENOMEM) || ret == AVERROR(EMFILE) || ret == AVERROR(ENFILE) ?
 		ret : RL_REFUSED;
 }

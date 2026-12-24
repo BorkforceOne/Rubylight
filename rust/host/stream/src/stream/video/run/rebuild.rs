@@ -367,7 +367,7 @@ fn apply_runtime_compute_fallback(
 /// encoder tens of times, not hundreds. Keyed to the episode start
 /// [`EncoderRecovery::record_failure`] returns, so the next episode (after
 /// a produced frame cleared `failing`) starts again at 100 ms.
-fn encoder_retry_delay(elapsed: Duration) -> Duration {
+pub(super) fn encoder_retry_delay(elapsed: Duration) -> Duration {
     let doublings = elapsed.as_secs().min(4) as u32;
     Duration::from_millis((100u64 << doublings).min(1_000))
 }

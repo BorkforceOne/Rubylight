@@ -127,7 +127,7 @@ pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Opti
         Ok(Some(native::Vaapi::open(node)?))
     }
 }
-/// Encodes one picture's GPU buffer to see whether the GPU of its stream can read it.
+/// Encodes one picture's GPU buffer to learn whether the GPU of its stream can read it.
 pub(crate) fn imports(image: &GpuImage) -> Result<()> {
     crate::device_loss::DeviceLost::check()?;
     let buffer = image
@@ -165,9 +165,13 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
     };
     let mut bytes = 0;
     let mut encoder = native::Encoder::open(&settings).map_err(anyhow::Error::new)?;
-    encoder
-        .encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len())
-        .map_err(anyhow::Error::new)?;
+    let result = encoder.encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len());
+    if (result.is_ok() || encoder.refused_buffer())
+        && let Some(maker) = image.texture.maker()
+    {
+        route::learn(image.gpu.key(), maker, result.is_ok());
+    }
+    result.map_err(anyhow::Error::new)?;
     ensure!(bytes > 0, "the encoder gave no picture");
     Ok(())
 }
@@ -618,8 +622,9 @@ impl Encoder {
     }
     /// Whether the oldest picture is still on its way through the encoder's own work, not lost in
     /// a driver. The CPU is only slow with it: a new encoder would start the same picture over.
+    /// So would one while the compositor still draws the picture.
     pub fn input_pending(&self) -> bool {
-        self.backend == "software" && self.worker.backlog() > 0
+        self.worker.drawing() || self.backend == "software" && self.worker.backlog() > 0
     }
     pub fn log_stall(&self) {
         tracing::warn!(

@@ -117,26 +117,32 @@ BT.2446 conversion took 2.94 ms on the 1080p desktop sample and 24.92 ms
 on independently saturated BT.2020 noise, which exceeded a 60 Hz frame
 period. These timings exclude encoding, and concurrent builds added variance.
 
-The following VA-API runs **precede a hardware timeout**. Each used a
-12-second Moonlight stream. The host timed the first picture from launch.
-The receiver counted intervals over 1.5 frame periods after a two-second
-warmup. The desktop source was headless Sway with software rendering.
-Gamescope supplied its own DMA-BUF output. Host CPU is a share of one core.
+The following VA-API runs used a Radeon 780M (VCN 4, Mesa 26.3.2) and
+12-second Moonlight streams of a moving test picture, at 40 Mbps for 60 Hz
+and 80 Mbps for 120 Hz. Headless Sway drew on the same GPU and shared its
+buffers with the encoder. The receiver counted intervals over 1.5 frame
+periods after a two-second warmup. Host CPU is a share of one core. Builds
+ran on the same PC.
 
-| Source and requested mode | First picture | Steady fps | Long intervals | CPU |
-| --- | ---: | ---: | ---: | ---: |
-| Desktop H.264 1080p60 | 73 ms | 59.35 | 0 | 23% |
-| Desktop HEVC 1080p60 | 65 ms | 59.45 | 0 | 21% |
-| Desktop AV1 1080p60 | 55 ms | 59.77 | 0 | 21% |
-| Gamescope H.264 1080p120 | 240 ms | 120.00 | 0 | 11% |
+| Mode | Steady fps | Long intervals | CPU |
+| --- | ---: | ---: | ---: |
+| H.264 1080p60 | 59.70 | 2 | 10% |
+| HEVC 1080p60 | 60.02 | 3 | 8% |
+| AV1 1080p60 | 59.99 | 0 | 8% |
+| HEVC 1080p120 | 119.98 | 0 | 14% |
+| AV1 1080p120 | 120.00 | 0 | 12% |
 
-Desktop 1080p120 reached 114–115 fps on this setup. During a separate
-10-bit AV1 test on the 780M, the kernel timed out and reset the VCN
-encoder at the first frame (1920×1080 at 60 Hz, PQ, 60 Mbps, Mesa 26.3.2).
-Hardware testing stopped there. The host refuses that combination and
-stops hardware work on a fatal device error. The cause remains unresolved.
-These runs do not establish hardware stability or validate subsequent
-changes to the encoder.
+With pictures copied through memory, as when a compositor shares no
+buffers, the same 1080p60 streams took 20–22% of one core and had 2–3 long
+intervals.
+
+AMD encoders run at a variable rate whose peak is the stream's bitrate. At
+a constant rate the encoder pads what a still picture does not need, and in
+AV1 that padding hung and reset VCN 4. Twelve direct AV1 encodes without
+padding, at 8 and 10 bits, 10–150 Mbps and 720p to 4K, and the streams
+above ran without a kernel fault. A still 1080p60 desktop at 40 Mbps now takes 0.25 Mbps
+in H.264 or HEVC instead of 40. Moving pictures kept their quality, at about
+32.0 dB PSNR either way.
 
 ## December 22, each game frame once, as it arrives
 

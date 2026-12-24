@@ -122,6 +122,7 @@ forwarding are unavailable in Linux Work.
   treatment of static and moving regions before applying the setting.
 - The capture log names the protocol and whether pictures pass directly to the GPU or
   through shared memory. For high refresh rates leave some GPU time for capture and encoding.
+  On Sway and other wlroots desktops, a turned or mirrored monitor goes through shared memory.
 - AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
   reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can

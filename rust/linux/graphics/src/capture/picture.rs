@@ -137,6 +137,31 @@ impl Picture {
             Memory::Own { .. } => true,
         }
     }
+    /// Waits, at most a second, until the compositor has finished drawing the picture.
+    pub(crate) fn drawn(&self) -> Result<()> {
+        let plane = match &self.memory {
+            Memory::Driver { frame, .. } => return Ok(frame.drawn()?),
+            Memory::Compositor(frame) => frame.dmabuf().and_then(|planes| planes.first().copied()),
+            Memory::Own { .. } => None,
+        };
+        if let Some((fd, ..)) = plane {
+            // SAFETY: the picture keeps the descriptor open for longer than this borrow.
+            let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+            let mut wait = [rustix::event::PollFd::new(
+                &fd,
+                rustix::event::PollFlags::IN,
+            )];
+            let limit = rustix::time::Timespec {
+                tv_sec: 1,
+                tv_nsec: 0,
+            };
+            ensure!(
+                rustix::event::poll(&mut wait, Some(&limit))? > 0,
+                "the compositor did not finish drawing a picture"
+            );
+        }
+        Ok(())
+    }
     /// The picture as a GPU buffer. The descriptors live as long as it does.
     pub(crate) fn dmabuf(&self) -> Result<Option<encode::DmaBuf>> {
         let plane = |fd: i32, offset: u32, stride: u32| encode::DmaBufPlane { fd, offset, stride };
@@ -190,6 +215,7 @@ fn upright(
 ) -> (usize, Vec<u8>) {
     /// Pixels on a side of the squares copied at once, so that both pictures stay in the cache.
     const SQUARE: usize = 32;
+    let transform = transform & 7;
     let (width, height) = if transform & 1 == 1 {
         (rows, columns)
     } else {

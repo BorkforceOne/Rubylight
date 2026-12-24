@@ -18,8 +18,11 @@ static inline void gpu_result(int ret)
 	if (ret == AVERROR(EIO) || ret == AVERROR(ETIMEDOUT)) rl_gpu_stop();
 }
 
+/* Set by the calling thread's last failure for want of memory, which is no verdict on what it tried. */
+extern _Thread_local int rl_out_of_memory;
 static inline VkResult vk_result(VkResult code)
 {
+	if (code == VK_ERROR_OUT_OF_HOST_MEMORY || code == VK_ERROR_OUT_OF_DEVICE_MEMORY) rl_out_of_memory = 1;
 	if (code == VK_ERROR_DEVICE_LOST || code == VK_TIMEOUT) rl_gpu_stop();
 	return code;
 }

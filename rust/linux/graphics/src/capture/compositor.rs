@@ -60,6 +60,7 @@ impl Session {
         };
         let (runner, ()) = Runner::start("desktop-capture", move |slot, ready| {
             let mut options = options;
+            let buffers = options.dmabuf.clone();
             let opened =
                 Source::open(&mut options, device.display.refresh_mhz).and_then(|capture| {
                     settle(capture, &mut options, &device, software, desktop, slot)
@@ -95,7 +96,13 @@ impl Session {
                 let Err(error) = step else { continue };
                 device.update(|shown| shown.cursor = None);
                 let reopened = match error {
-                    Error::Changed => reopen(&mut options, &device, slot),
+                    Error::Changed => {
+                        // What stood against GPU buffers may be gone, such as a turned monitor.
+                        if route::import(device.key(), Maker::Capture) != Import::Refused {
+                            options.dmabuf.clone_from(&buffers);
+                        }
+                        reopen(&mut options, &device, slot)
+                    }
                     error => Err(anyhow!(error)),
                 };
                 match reopened {
@@ -165,7 +172,6 @@ fn settle(
             result = %result.as_ref().map_or_else(|error| format!("{error:#}"), |()| "works".into()),
             "tested whether the encoder's GPU reads the desktop's pictures"
         );
-        route::learn(gpu, Maker::Capture, result.is_ok());
         if result.is_ok() {
             slot.put(image);
         } else {

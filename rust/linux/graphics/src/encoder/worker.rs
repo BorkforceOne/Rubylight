@@ -61,6 +61,8 @@ struct Shared {
     signal: Signal,
     /// Submitted and not finished.
     backlog: AtomicUsize,
+    /// The oldest picture is not drawn yet: its compositor is late, not the encoder.
+    drawing: AtomicBool,
     /// Slices are put together into whole pictures.
     joined: AtomicBool,
     /// Last completed rate request and the corresponding encoder rate.
@@ -89,6 +91,7 @@ impl Worker {
             output: Mutex::default(),
             signal: Signal::new()?,
             backlog: AtomicUsize::new(0),
+            drawing: AtomicBool::new(false),
             joined: AtomicBool::new(settings.whole_frames),
             rate: AtomicU64::default(),
         });
@@ -124,7 +127,11 @@ impl Worker {
                 };
                 while let Some((job, lost)) = state.next() {
                     let mut finished = false;
-                    let result = encoding.run(job, lost, &state, &mut finished);
+                    state.drawing.store(true, Ordering::Release);
+                    let drawn = job.image.texture.drawn();
+                    state.drawing.store(false, Ordering::Release);
+                    let result =
+                        drawn.and_then(|()| encoding.run(job, lost, &state, &mut finished));
                     let failed = result.is_err();
                     if !failed && std::mem::take(&mut waits_for_gpu) {
                         _priority = Some(crate::capture::EncoderPriority::new());
@@ -198,6 +205,9 @@ impl Worker {
     }
     pub fn backlog(&self) -> usize {
         self.shared.backlog.load(Ordering::Acquire)
+    }
+    pub fn drawing(&self) -> bool {
+        self.shared.drawing.load(Ordering::Acquire)
     }
     pub fn pending(&self) -> bool {
         self.backlog() > 0 || {

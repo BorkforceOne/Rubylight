@@ -49,7 +49,8 @@ static int wait_timeline(struct timeline *t)
 	if (t->drm < 0) return 0;
 	struct timespec now;
 	if (clock_gettime(CLOCK_MONOTONIC, &now)) return -errno;
-	int64_t until = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + 100000000;
+	/* As long as `Frame::wait_drawn` waits for a buffer without a timeline. */
+	int64_t until = (int64_t)(now.tv_sec + 1) * 1000000000 + now.tv_nsec;
 	int result;
 	do result = drmSyncobjTimelineWait(t->drm, &t->acquire, &t->point, 1, until,
 		DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, NULL);
