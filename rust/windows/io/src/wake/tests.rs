@@ -185,18 +185,24 @@ fn another_processs_power_request_shows_in_the_execution_state() -> Result<()> {
         before & required == 0,
         "inconclusive: ES_SYSTEM_REQUIRED is already set ({before:#x}); see powercfg /requests"
     );
-    let mut child = std::process::Command::new(std::env::current_exe()?)
-        .args([NAME, "--exact", "--ignored", "--nocapture"])
-        .env(HOLD, "1")
-        .spawn()?;
-    std::thread::sleep(Duration::from_secs(4));
-    let held = execution_state()?;
-    let status = child.wait()?;
-    let after = execution_state()?;
-    println!("execution state: before {before:#x}, held {held:#x}, after {after:#x}");
-    assert!(status.success(), "the child failed: {status}");
-    assert_ne!(held & required, 0, "the child's request is not visible");
-    assert_eq!(after & required, 0, "the request outlived the child");
+    // One that ends by itself, and one that is killed as in a crash.
+    for killed in [false, true] {
+        let mut child = std::process::Command::new(std::env::current_exe()?)
+            .args([NAME, "--exact", "--ignored", "--nocapture"])
+            .env(HOLD, "1")
+            .spawn()?;
+        std::thread::sleep(Duration::from_secs(4));
+        let held = execution_state()?;
+        if killed {
+            child.kill()?;
+        }
+        let status = child.wait()?;
+        let after = execution_state()?;
+        println!("execution state: before {before:#x}, held {held:#x}, after {after:#x}");
+        assert_eq!(status.success(), !killed, "the child: {status}");
+        assert_ne!(held & required, 0, "the child's request is not visible");
+        assert_eq!(after & required, 0, "the request outlived the child");
+    }
     Ok(())
 }
 

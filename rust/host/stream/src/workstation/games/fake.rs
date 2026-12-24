@@ -41,6 +41,8 @@ pub struct Pc {
     pub stuck: u32,
     /// The stream's window has failed, and its next picture says so with this.
     pub lose: Option<Refusal>,
+    /// The game's Windows session is gone.
+    pub gone: bool,
 }
 
 #[derive(Clone, Default)]
@@ -83,7 +85,7 @@ impl Desk for World {
         Ok(Lease::new(at, 1))
     }
     fn current(&mut self, _: Lease) -> bool {
-        true
+        !self.pc().gone
     }
     fn start_game(&mut self, _: Stage, _: Instant, go: &dyn Fn() -> bool) -> Result<(), Refusal> {
         if !go() {
@@ -212,6 +214,9 @@ impl Screen for World {
     }
 }
 
+/// What a test looks at while a device plays.
+type Look = Box<dyn Fn() + Send>;
+
 /// A provider whose one game already runs with a pad.
 #[derive(Clone)]
 pub struct Pad {
@@ -219,6 +224,7 @@ pub struct Pad {
     plays: Arc<Mutex<FakePlays>>,
     port: Port,
     streamed: Arc<Mutex<Vec<String>>>,
+    playing: Arc<Mutex<Option<Look>>>,
 }
 
 impl Pad {
@@ -230,7 +236,13 @@ impl Pad {
             plays: Arc::new(Mutex::new(plays)),
             port,
             streamed: Arc::default(),
+            playing: Arc::default(),
         }
+    }
+
+    /// Runs in every stream from now on.
+    pub fn while_playing(&self, look: impl Fn() + Send + 'static) {
+        *self.playing.lock().unwrap() = Some(Box::new(look));
     }
 
     pub fn bind(&self, launch: &str) {
@@ -276,6 +288,9 @@ impl BackgroundGames for Pad {
             .lock()
             .unwrap()
             .push(session.launch.id.clone());
+        if let Some(look) = &*self.playing.lock().unwrap() {
+            look();
+        }
         Ok(())
     }
     fn port(&self) -> Option<Port> {

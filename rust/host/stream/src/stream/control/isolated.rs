@@ -164,6 +164,7 @@ mod tests {
     use crate::workstation::games::{BackgroundGames, fake::Pad};
     use butterpollo_input_policy::pad_taps::{PadTaps, TAP_HOLD};
     use rubylight_protocol::input_repeat::Sender;
+    use std::sync::atomic::AtomicUsize;
 
     /// A device that streams an isolated game, and the pad of that game.
     fn playing(fixture: &crate::state::test_support::Fixture) -> (Arc<Session>, ControlPeer, Pad) {
@@ -400,6 +401,26 @@ mod tests {
         assert_eq!(pad.streamed().len(), 1);
         assert!(!session.monitor_switch_eligible.load(Ordering::Acquire));
         assert_eq!(session.stats.frames.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn the_pc_stays_awake_exactly_as_long_as_a_device_plays() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let power = crate::wake::fake::Fake::new();
+        fixture.host.wake.set_power(power.clone());
+        let (session, _peer, pad) = playing(&fixture);
+        let (held, seen) = (power.held.clone(), Arc::new(AtomicUsize::new(0)));
+        let during = seen.clone();
+        pad.while_playing(move || during.store(held.load(Ordering::SeqCst), Ordering::SeqCst));
+        let media = Media::loopback().unwrap();
+        for played in 1..3 {
+            let session = Session::new(session.launch.clone(), Default::default());
+            let thread = media.spawn_session(&fixture.host, &session).unwrap();
+            thread.join().unwrap();
+            assert_eq!(seen.swap(0, Ordering::SeqCst), 1);
+            assert_eq!(power.held.load(Ordering::SeqCst), 0);
+            assert_eq!(power.holds.load(Ordering::SeqCst), played);
+        }
     }
 
     #[test]

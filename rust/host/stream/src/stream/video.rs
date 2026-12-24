@@ -780,6 +780,9 @@ impl SessionThread<'_> {
     }
 }
 
+/// As `powercfg /requests` shows it.
+const GAME_AWAKE: &str = "A background game is played from a device";
+
 /// The capture, display and encoder leases and COM, held by the session thread until its
 /// teardown releases them in order. Fields are declared in the reverse of the order the
 /// thread created them: a struct drops its fields in declaration order, so an unwind drops
@@ -801,6 +804,8 @@ struct Leases {
     // Keeps the console display on for the whole stream (issue #117), released on
     // every way out; Windows ends it too if the process exits or crashes.
     display_power: Option<butterpollo_win_io::wake::PowerRequest>,
+    // The same for the stream of a background game, whose PC needs no display.
+    awake: Option<Box<dyn Send>>,
     priority: Option<Priority>,
     com: Option<ComGuard>,
 }
@@ -883,6 +888,13 @@ impl Media {
                             .get()
                             .context(butterpollo_session::workstation::game::refusal::Refusal::NotReady)?;
                         configure_video_fec(&s, &effective_config(&h, &s.launch)?)?;
+                        // Windows sees nobody at the PC while a device plays, as its
+                        // controller counts only in the game's own session.
+                        leases.awake = (h.wake.power().hold_awake(GAME_AWAKE))
+                            .inspect_err(|error| {
+                                tracing::warn!(%error, "this PC may fall asleep during the background game");
+                            })
+                            .ok();
                         return games.stream(&m, &s);
                     }
                     workers.coop_watch = crate::nucleus::Watch::start(&h, &s)?;
