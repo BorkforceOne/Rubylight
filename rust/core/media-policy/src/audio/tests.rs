@@ -167,6 +167,46 @@ fn seven_one_four_capture_keeps_every_speaker_and_invents_no_heights() {
     assert!(Resampler::new(48000, 10).is_err());
 }
 #[test]
+fn a_subwoofer_tone_keeps_its_channel_and_level_from_every_surround_endpoint() {
+    let hz = |channel: usize| [400., 500., 600., 40., 700., 800., 900., 1000.][channel];
+    // 5.1 with back speakers, 5.1 with side speakers, 7.1; at the stream's rate and at 44.1 kHz.
+    for (inputs, mask, outputs) in [(6, 0x3f, 6), (6, 0x60f, 6), (8, 0x63f, 8), (8, 0x63f, 6)] {
+        for rate in [48_000, 44_100] {
+            let matrix = mix_matrix(inputs, mask, outputs).unwrap();
+            let mut resampler = Resampler::new(rate, outputs).unwrap();
+            let mut pcm = vec![];
+            for at in 0..rate as usize {
+                let tone = |channel| {
+                    let phase = std::f64::consts::TAU * hz(channel) * at as f64 / f64::from(rate);
+                    (0.2 * phase.sin()) as f32
+                };
+                let frame: Vec<f32> = matrix
+                    .iter()
+                    .map(|row| row.iter().enumerate().map(|(c, gain)| gain * tone(c)).sum())
+                    .collect();
+                assert_eq!(resampler.push(&frame), 0, "nothing dropped");
+                // 5 ms at a time, as the host takes it.
+                pcm.extend(resampler.read(240).unwrap_or_default());
+            }
+            let pcm = &pcm[..24_000 * outputs];
+            for output in 0..outputs {
+                let (mut re, mut im) = (0., 0.);
+                for (at, frame) in pcm.chunks_exact(outputs).enumerate() {
+                    let phase = std::f64::consts::TAU * 40. * at as f64 / 48_000.;
+                    re += f64::from(frame[output]) * phase.cos();
+                    im += f64::from(frame[output]) * phase.sin();
+                }
+                let gain = 2. * re.hypot(im) / 24_000. / 0.2;
+                let wanted = if output == 3 { 1. } else { 0. };
+                assert!(
+                    (gain - wanted).abs() < 0.01,
+                    "{inputs} ({mask:#x}) to {outputs} at {rate} Hz: 40 Hz on {output} is {gain}"
+                );
+            }
+        }
+    }
+}
+#[test]
 fn a_matrix_that_only_copies_each_channel_says_so() {
     // The common captures: stereo to stereo, surround to surround, and a
     // 7.1.4 endpoint already in Moonlight's order.

@@ -395,11 +395,10 @@ fn native_opus_round_trip_preserves_every_surround_channel_and_quality_layout() 
     let root = std::path::PathBuf::from(
         std::env::var_os("BUTTERPOLLO_TEST_OPUS_ROOT").expect("set BUTTERPOLLO_TEST_OPUS_ROOT"),
     );
-    // LFE is deliberately band-limited by Opus surround layouts. Exercise
-    // that channel with bass, while the other channels use distinct tones.
+    // The subwoofer's channel carries a tone only it plays, the others distinct higher ones.
     fn frequency(channel: usize, channels: usize) -> f64 {
         if channels > 2 && channel == 3 {
-            80.0
+            40.0
         } else {
             320.0 + 160.0 * channel as f64
         }
@@ -523,6 +522,10 @@ fn native_opus_round_trip_preserves_every_surround_channel_and_quality_layout() 
                     "{channels} channels, quality={quality}, packet={packet_ms}ms"
                 );
                 assert!(energy[channel] > 100.0);
+                if channels > 2 && channel == 3 {
+                    let gain = 2.0 * energy[channel].sqrt() / signal.len() as f64 / 0.2;
+                    assert!((0.9..1.1).contains(&gain), "subwoofer at {gain}, {channels} channels");
+                }
             }
             reports.push(serde_json::json!({"channels":channels,"quality":quality,"custom":custom,"packet_ms":packet_ms,"encoded_kbps":bytes as f64 * 8.0 / (80.0 * packet_ms as f64),"channel_errors":0}));
         }

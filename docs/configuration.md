@@ -543,6 +543,8 @@ starts, and never gets other audio than it picked.
 
 Devices that ask for 7.1.4 sound get it. The four height channels stay silent unless the captured playback device has them.
 
+The subwoofer's channel of 5.1 and 7.1 reaches the device at the level the game gave it. While a stream uses the virtual speakers, Rubylight sets them to the layout the device asked for. A real playback device keeps its own: set it to 5.1 or 7.1 with **Configure** in Windows' sound settings, or a surround stream carries only what that device plays. The session page says when the PC's device has fewer channels than the stream.
+
 Two sound options work on the host's audio before it is encoded, and change nothing while they are off:
 
 | Key | Default | What it does |
