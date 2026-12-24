@@ -21,7 +21,7 @@ const listed = typed =>
 test('the shared questions are answered among the first three', async () => {
   const file = new URL('../../client/protocol/policy/search-questions.json', import.meta.url);
   const questions = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(questions.length, 61);
+  assert.equal(questions.length, 62);
   const missed = [];
   for (const { ask, console: wanted } of questions) {
     if (!wanted) continue;
