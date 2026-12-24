@@ -54,9 +54,10 @@ pub struct Drawing {
 
 impl Drawing {
     /// The mean time a picture's encoding took without the wait: from when the stream took it until
-    /// it was encoded (`mean_ms`), less the mean wait of the timed ones.
-    pub fn encoding_ms(&self, mean_ms: f64) -> f64 {
-        (mean_ms - f64::from(self.mean_us) / 1000.).max(0.)
+    /// it was encoded (`mean_ms` of `frames`), less the mean wait of the timed ones. `None` when no
+    /// picture was encoded.
+    pub fn encoding_ms(&self, mean_ms: f64, frames: u64) -> Option<f64> {
+        (frames > 0).then(|| (mean_ms - f64::from(self.mean_us) / 1000.).max(0.))
     }
 }
 
@@ -189,8 +190,9 @@ mod tests {
     fn the_wait_is_not_booked_as_encoding() {
         let mut waits = DrawingWait::default();
         let drawing = window(&mut waits, |_| 12_000).0.unwrap();
-        assert_eq!(drawing.encoding_ms(17.), 5.);
-        assert_eq!(drawing.encoding_ms(11.), 0., "a mean of other pictures");
+        assert_eq!(drawing.encoding_ms(17., 300), Some(5.));
+        assert_eq!(drawing.encoding_ms(11., 300), Some(0.), "of other pictures");
+        assert_eq!(drawing.encoding_ms(0., 0), None, "drawn and never encoded");
     }
 
     #[test]

@@ -447,9 +447,11 @@ impl Reporter {
                 ms("p99_ms")
             )
         };
-        let encode_without_wait = drawing.map(|all| {
+        let stage_frames = timing["stages"]["frames"].as_u64().unwrap_or(0);
+        let encode_without_wait = drawing.and_then(|all| {
             let mean = |name: &str| timing["stages"][name]["mean_ms"].as_f64().unwrap_or(0.);
-            all.encoding_ms(["convert", "encode_hw", "collect"].map(mean).iter().sum())
+            let encoding = ["convert", "encode_hw", "collect"].map(mean).iter().sum();
+            all.encoding_ms(encoding, stage_frames)
         });
         // How old the newest capture is when the stream takes it: p50/p95/p99 ms.
         let age = |name: &str| {
@@ -494,7 +496,7 @@ impl Reporter {
             moonlight_host_ms = %stage("moonlight_host"),
             capture_age_at_claim_ms = %age("acquire_to_claim"),
             capture_age_at_submit_ms = %age("acquire_to_submit"),
-            stage_frames = timing["stages"]["frames"].as_u64().unwrap_or(0),
+            stage_frames,
             // Inside `encode_*` and `stage_encode_hw_ms`, but not the encoder's: how long the
             // card still drew the desktop's picture after the stream took it. Four pictures a
             // second of a virtual display; nothing for other captures.
@@ -502,7 +504,7 @@ impl Reporter {
             drawing_wait_p95_ms = drawing_ms(|all| all.p95_us),
             drawing_wait_max_ms = drawing_ms(|all| all.max_us),
             drawing_wait_pictures = drawing.map(|all| all.pictures),
-            // From the claim to the encoded picture without that wait.
+            // New pictures from the claim to the encoded picture, without that wait.
             encode_without_wait_mean_ms = encode_without_wait,
             detect_mean_ms,
             detect_p95_ms,
