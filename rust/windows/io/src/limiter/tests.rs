@@ -630,7 +630,7 @@ mod restore_retry_tests {
     }
 
     #[test]
-    fn a_retry_does_not_start_an_rtss_the_user_closed() {
+    fn neither_the_end_of_a_stream_nor_a_retry_starts_an_rtss_the_user_closed() {
         let directory = tempfile::tempdir().unwrap();
         // Installed, but in a folder anyone can write to: starting it is refused.
         let root = directory.path().join("rtss");
@@ -664,6 +664,16 @@ mod restore_retry_tests {
         assert!(!retry(true), "it was not started");
         assert!(load(directory.path()).unwrap().rtss.is_some());
         assert!(retry(false));
+        assert!(load(directory.path()).unwrap().rtss.is_none());
+
+        // The first try, as the stream ends.
+        rtss::write_profile(&root, &limit(60)).unwrap();
+        butterpollo_session::state::write_json(&path(directory.path()), &journal).unwrap();
+        assert!(
+            restore(directory.path(), &mut None, false).is_err(),
+            "it was not started"
+        );
+        restore_after_stream(directory.path(), &mut None).unwrap();
         assert!(load(directory.path()).unwrap().rtss.is_none());
         let profile = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
         assert_eq!(profile.get("Limit"), Some(&Some(120)));

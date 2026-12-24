@@ -318,6 +318,12 @@ fn restore(
 ) -> Result<()> {
     restore_with(directory, owned, force_stop_owned, true)
 }
+/// [`restore`] once the last stream has ended. An RTSS that somebody closed during the stream stays
+/// closed: started only for this, it would load its library into a running game and leave again,
+/// and hold Windows up while it shuts down.
+fn restore_after_stream(directory: &Path, owned: &mut ManagedProcess) -> Result<()> {
+    restore_with(directory, owned, false, false)
+}
 /// [`restore`]. Without `start_closed`, an RTSS that does not run is left closed: it reads the
 /// restored profile from disk when it starts again.
 fn restore_with(
@@ -806,7 +812,7 @@ impl Drop for Lease {
             (state.directory.clone(), state.process.take())
         };
         rtss_processes::stream_ended();
-        let restored = restore(&directory, &mut process, false);
+        let restored = restore_after_stream(&directory, &mut process);
         let mut guard = state().lock().unwrap();
         if !restore_ended(&mut guard, process, restored) {
             tracing::warn!(error = %guard.message, "frame limiter restoration remains pending");
@@ -848,7 +854,7 @@ fn retry_restore(directory: PathBuf, lease_gen: u64) {
                 wait = (wait * 2).min(LONGEST);
                 let _op = rtss_op().lock().unwrap();
                 if retry_restore_once(state(), lease_gen, |process| {
-                    restore_with(&directory, process, false, false)
+                    restore_after_stream(&directory, process)
                 }) {
                     return;
                 }
