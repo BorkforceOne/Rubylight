@@ -716,7 +716,11 @@ pub(in crate::workstation) fn for_game(
 ) -> WindowsServices {
     let apps = Approved::from([(app.into(), Default::default())]);
     let mut services = provider(host, true, false, app.into(), apps, Arc::new(NoBrowser));
-    services.worker = services.worker.with_video(video).for_game(app);
+    services.worker = services
+        .worker
+        .with_video(video)
+        .for_game(app)
+        .drawn_faster(true);
     services.for_game = true;
     services
 }

@@ -215,7 +215,7 @@ where
 }
 
 fn start_format() -> Negotiated {
-    Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2)
+    Negotiated::webrtc(1280, 720, 60, WebRtcCodec::H264, false, 8000, 2)
 }
 
 impl<F, L> Screen for SessionDesk<Windows<F>>
