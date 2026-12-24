@@ -6,7 +6,7 @@ use butterpollo_config::config::Config;
 use butterpollo_session::session::AudioPreparation;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -117,8 +117,7 @@ struct Active {
     requested_sink: String,
     /// The host's own sink, gone when this drops.
     own: Option<(Arc<Connection>, VirtualSink, usize)>,
-    /// The live routes by their ids. One from before a PipeWire restart is not among them.
-    users: BTreeSet<u64>,
+    users: usize,
     /// Channels each live stream asked for; the sink has the most of them.
     channels: BTreeMap<u64, usize>,
 }
@@ -246,10 +245,7 @@ impl Route {
     }
     /// Whether no other live stream shares this route.
     pub fn is_sole_active(&self) -> bool {
-        self.private.is_some()
-            || active()
-                .as_ref()
-                .is_some_and(|active| active.users.len() == 1)
+        self.private.is_some() || active().as_ref().is_some_and(|active| active.users == 1)
     }
     pub fn warning(&self, host_audio: bool) -> Option<&'static str> {
         if let Some(sink) = &self.private {
@@ -278,13 +274,6 @@ impl Route {
         let requested = desired_sink(config, host_audio).to_owned();
         let connection = pw::connect()?;
         let mut slot = active();
-        // A restarted PipeWire took the host's sink along.
-        if slot
-            .as_ref()
-            .is_some_and(|a| a.own.as_ref().is_some_and(|(_, sink, _)| !sink.alive()))
-        {
-            *slot = None;
-        }
         let route = |active: &Active, id| Self {
             sink: active.sink.clone(),
             private: None,
@@ -302,7 +291,7 @@ impl Route {
                 active.directory == directory && active.capture_only == capture_only,
                 "another active session uses a different audio route"
             );
-            active.users.insert(id);
+            active.users += 1;
             return Ok(route(active, id));
         }
         let available = endpoints()?;
@@ -329,7 +318,7 @@ impl Route {
                 host_audio,
                 requested_sink: requested,
                 own: None,
-                users: BTreeSet::from([id]),
+                users: 1,
                 channels: BTreeMap::new(),
             });
             return Ok(route(active, id));
@@ -374,7 +363,7 @@ impl Route {
             host_audio,
             requested_sink: requested,
             own,
-            users: BTreeSet::from([id]),
+            users: 1,
             channels: BTreeMap::from([(id, channels)]),
         });
         Ok(route(active, id))
@@ -439,12 +428,6 @@ impl Route {
         let Some(active) = slot.as_mut().filter(|_| !self.capture_only) else {
             return Ok(channels);
         };
-        ensure!(
-            active.sink == self.sink,
-            "the stream's audio route was replaced"
-        );
-        // After a PipeWire restart another stream may have made the sink anew.
-        active.users.insert(self.id);
         active.channels.insert(self.id, channels);
         let wanted = active.channels.values().copied().max().unwrap_or(channels);
         if active.sink != SPEAKERS {
@@ -480,7 +463,8 @@ impl Drop for Route {
         let mut slot = active();
         let Some(active) = slot.as_mut() else { return };
         active.channels.remove(&self.id);
-        if !active.users.remove(&self.id) || !active.users.is_empty() {
+        active.users -= 1;
+        if active.users > 0 {
             return;
         }
         let managed = !active.capture_only;
