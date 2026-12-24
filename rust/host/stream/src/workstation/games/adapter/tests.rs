@@ -144,16 +144,21 @@ impl Stream {
     }
 
     /// What the control loop tells the device: the code of its goodbye, and the words that
-    /// `/serverinfo` has for it by then. Also how often a game had been closed.
+    /// `/serverinfo` has for it by then. Also how often a game had been closed: from now on that
+    /// waits until the device has heard the goodbye.
     fn goodbye(&self, world: &World) -> JoinHandle<(u32, Option<String>, u32)> {
         let (s, world) = (self.session.clone(), world.clone());
+        let (heard, closing) = std::sync::mpsc::channel();
+        world.pc().closing = Some(closing);
         std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_secs(10);
             while !s.stopping() || s.awaits_reason() {
                 assert!(Instant::now() < until, "no goodbye");
                 std::thread::sleep(Duration::from_millis(1));
             }
-            (s.termination_reason(), s.failure(), world.pc().closed)
+            let told = (s.termination_reason(), s.failure(), world.pc().closed);
+            let _ = heard.send(());
+            told
         })
     }
 
@@ -417,7 +422,6 @@ fn whatever_ends_a_game_its_device_hears_why_and_before_the_game_closes() {
                 let launch = test.open(test.launch()).unwrap();
                 let stream = test.connect(&launch);
                 stream.plays();
-                test.world.pc().closing = Duration::from_millis(500);
                 let goodbye = stream.goodbye(&test.world);
                 happens(&test);
                 let (code, told, closed) = goodbye.join().unwrap();
@@ -432,7 +436,6 @@ fn whatever_ends_a_game_its_device_hears_why_and_before_the_game_closes() {
                 let paused = test.games.status().map(|now| now.step) == Some(Step::Paused);
                 assert!(paused && stays || test.idle(), "{what}");
                 assert_eq!(test.world.pc().closed, u32::from(!stays), "{what}");
-                test.world.pc().closing = Duration::ZERO;
                 test.games.stop(End::HostStopping);
             });
         }

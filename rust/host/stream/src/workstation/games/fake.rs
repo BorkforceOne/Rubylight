@@ -14,7 +14,7 @@ use butterpollo_session::{
     },
 };
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, mpsc::Receiver},
     time::{Duration, Instant},
 };
 
@@ -47,9 +47,10 @@ pub struct Pc {
     pub silent: bool,
     /// The sound devices are other ones.
     pub sounds_differ: bool,
-    /// What the host's own look says it lost, and how long the end of the game takes.
+    /// What the host's own look says it lost.
     pub lost: Option<End>,
-    pub closing: Duration,
+    /// The end of the game waits for this word, or until nobody can give it any more.
+    pub closing: Option<Receiver<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -118,8 +119,10 @@ impl Desk for World {
         }
     }
     fn close(&mut self, _: u64) -> bool {
-        let closing = self.pc().closing;
-        std::thread::sleep(closing);
+        let closing = self.pc().closing.take();
+        if let Some(word) = closing {
+            let _ = word.recv_timeout(Duration::from_secs(10));
+        }
         let mut pc = self.pc();
         pc.running = false;
         if pc.stuck > 0 {
