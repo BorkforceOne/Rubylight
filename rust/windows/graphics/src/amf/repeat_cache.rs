@@ -5,7 +5,7 @@
 //! weak-keyed entry lets AMF re-wrap the already-converted YUV texture
 //! without re-running colour conversion or HDR luminance statistics.
 use super::*;
-use crate::capture::Pixel;
+use crate::{capture::Pixel, overlay::Overlay};
 use std::sync::{Arc, Weak};
 use windows::Win32::Graphics::{Direct3D11::ID3D11Texture2D, Direct3D12::ID3D12Resource};
 
@@ -43,6 +43,39 @@ impl CachedCursor {
     }
 }
 
+/// A published panel is immutable. Match its allocation without comparing
+/// pixels or keeping the old panel alive when the menu changes.
+struct CachedOverlay {
+    revision: u64,
+    origin: [u32; 2],
+    size: [u32; 2],
+    scale: u32,
+    rgba: Weak<[u8]>,
+}
+
+impl CachedOverlay {
+    fn new(panel: &Overlay) -> Self {
+        Self {
+            revision: panel.revision,
+            origin: panel.origin,
+            size: panel.size,
+            scale: panel.scale,
+            rgba: Arc::downgrade(&panel.rgba),
+        }
+    }
+
+    fn matches(&self, panel: &Overlay) -> bool {
+        self.revision == panel.revision
+            && self.origin == panel.origin
+            && self.size == panel.size
+            && self.scale == panel.scale
+            && self
+                .rgba
+                .upgrade()
+                .is_some_and(|rgba| Arc::ptr_eq(&rgba, &panel.rgba))
+    }
+}
+
 pub(super) enum CachedTexture {
     D3d12(Arc<ID3D12Resource>),
     D3d11(Arc<ID3D11Texture2D>),
@@ -66,6 +99,7 @@ pub(super) struct CachedConverted {
     origin: u64,
     key: RepeatKey,
     cursor: Option<CachedCursor>,
+    overlay: Option<CachedOverlay>,
     pub(super) texture: CachedTexture,
 }
 
@@ -90,17 +124,29 @@ pub(super) fn repeat_source_matches(
 }
 
 impl CachedConverted {
-    pub(super) fn new(image: &GpuImage, key: RepeatKey, texture: CachedTexture) -> Self {
+    pub(super) fn new(
+        image: &GpuImage,
+        key: RepeatKey,
+        overlay: Option<&Overlay>,
+        texture: CachedTexture,
+    ) -> Self {
         Self {
             source: Arc::downgrade(&image.texture),
             acquired: image.acquired,
             origin: image.origin,
             key,
             cursor: image.cursor.as_ref().map(CachedCursor::from_cursor),
+            overlay: overlay.map(CachedOverlay::new),
             texture,
         }
     }
-    pub(super) fn matches(&self, image: &GpuImage, key: RepeatKey, repeat: bool) -> bool {
+    pub(super) fn matches(
+        &self,
+        image: &GpuImage,
+        key: RepeatKey,
+        repeat: bool,
+        overlay: Option<&Overlay>,
+    ) -> bool {
         let same_texture = self
             .source
             .upgrade()
@@ -120,7 +166,11 @@ impl CachedConverted {
             image.desktop_updated,
             self.key == key,
             same_cursor,
-        )
+        ) && match (&self.overlay, overlay) {
+            (None, None) => true,
+            (Some(cached), Some(panel)) => cached.matches(panel),
+            _ => false,
+        }
     }
 }
 
@@ -166,6 +216,35 @@ mod tests {
         assert!(!repeat_source_matches(
             true, true, t0, t0, 0, 0, true, true, false
         ));
+    }
+
+    #[test]
+    fn repeat_overlay_requires_the_same_panel_pixels_and_geometry() {
+        let panel = Overlay::new(1, [0, 0], [64, 64], 1, Arc::from(vec![255; 64 * 64 * 4]));
+        let cached = CachedOverlay::new(&panel);
+        assert!(cached.matches(&panel.clone()));
+        assert!(!cached.matches(&Overlay {
+            revision: 2,
+            ..panel.clone()
+        }));
+        assert!(!cached.matches(&Overlay {
+            origin: [16, 0],
+            ..panel.clone()
+        }));
+        assert!(!cached.matches(&Overlay {
+            size: [32, 128],
+            ..panel.clone()
+        }));
+        assert!(!cached.matches(&Overlay {
+            scale: 2,
+            ..panel.clone()
+        }));
+        assert!(!cached.matches(&Overlay {
+            rgba: Arc::from(panel.rgba.to_vec()),
+            ..panel.clone()
+        }));
+        drop(panel);
+        assert!(cached.rgba.upgrade().is_none());
     }
 
     #[test]
@@ -367,47 +446,51 @@ mod tests {
                     20,
                     "{label} codec {codec}: repeat after luminance change should reuse"
                 );
-                // Overlay invalidates cache and disables caching while open.
-                encoder.overlay = Some(crate::overlay::Overlay::new(
-                    1,
-                    [0, 0],
-                    [64, 64],
-                    1,
-                    Arc::from(vec![255u8; 64 * 64 * 4]),
-                ));
-                let mut repeat = frame_a.clone();
-                repeat.captured = Instant::now();
-                encoder.set_repeat(true);
-                output.extend(encoder.encode_gpu(&repeat, false, config.bitrate_kbps)?);
-                assert_eq!(
-                    encoder.conversion_reuses(),
-                    20,
-                    "{label} codec {codec}: overlay must re-convert"
-                );
-                // Closing overlay invalidates and re-converts cleanly without menu.
-                encoder.overlay = None;
-                let mut repeat = frame_a.clone();
-                repeat.captured = Instant::now();
-                encoder.set_repeat(true);
-                output.extend(encoder.encode_gpu(&repeat, false, config.bitrate_kbps)?);
-                assert_eq!(
-                    encoder.conversion_reuses(),
-                    20,
-                    "{label} codec {codec}: closing overlay must re-convert"
-                );
+                // Even with the repeat hint set, opening, changing or closing
+                // the menu must draw a new picture. A steady panel can reuse it.
+                let mut panel =
+                    Overlay::new(1, [0, 0], [64, 64], 1, Arc::from(vec![255u8; 64 * 64 * 4]));
+                let mut repeat_menu = |overlay: Option<&Overlay>, reuses: u64| -> Result<()> {
+                    encoder.overlay = overlay.cloned();
+                    let mut repeat = frame_a.clone();
+                    repeat.captured = Instant::now();
+                    encoder.set_repeat(true);
+                    output.extend(encoder.encode_gpu(&repeat, false, config.bitrate_kbps)?);
+                    drain(&mut encoder, &mut output)?;
+                    assert_eq!(
+                        encoder.conversion_reuses(),
+                        reuses,
+                        "{label} codec {codec}: menu repeat"
+                    );
+                    Ok(())
+                };
+                repeat_menu(Some(&panel), 20)?;
+                for reuses in 21..=39 {
+                    repeat_menu(Some(&panel), reuses)?;
+                }
+                panel.revision += 1;
+                repeat_menu(Some(&panel), 39)?;
+                panel.origin = [16, 16];
+                repeat_menu(Some(&panel), 39)?;
+                panel.size = [128, 128];
+                panel.scale = 2;
+                repeat_menu(Some(&panel), 39)?;
+                panel.rgba = Arc::from(panel.rgba.to_vec());
+                repeat_menu(Some(&panel), 39)?;
+                repeat_menu(None, 39)?;
                 // New fresh capture texture invalidates cache.
                 encoder.set_repeat(false);
                 output.extend(encoder.encode_gpu(&frame_b, false, config.bitrate_kbps)?);
-                assert_eq!(encoder.conversion_reuses(), 20);
+                assert_eq!(encoder.conversion_reuses(), 39);
                 let mut repeat_b = frame_b.clone();
                 repeat_b.captured = Instant::now();
                 encoder.set_repeat(true);
                 output.extend(encoder.encode_gpu(&repeat_b, false, config.bitrate_kbps)?);
-                assert_eq!(encoder.conversion_reuses(), 21);
+                assert_eq!(encoder.conversion_reuses(), 40);
                 drain(&mut encoder, &mut output)?;
                 assert_eq!(
                     output.len(),
-                    26,
+                    49,
                     "{label} codec {codec}: every frame returned"
                 );
                 assert!(output.iter().all(|f| !f.bytes.is_empty()));

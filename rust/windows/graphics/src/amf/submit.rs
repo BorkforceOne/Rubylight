@@ -669,20 +669,14 @@ impl Encoder {
             display_in_hdr,
             hdr_max_nits,
         };
-        let cacheable =
-            self.overlay.is_none() && self.focus.settings.is_none() && self.focus.fixed.is_none();
+        let cacheable = self.focus.settings.is_none() && self.focus.fixed.is_none();
         let mut reused = false;
         let mut to_cache = None;
         let cached_surface = if cacheable
-            && self
-                .last_converted
-                .as_ref()
-                .is_some_and(|cached| cached.matches(image, repeat_key, repeat))
+            && let Some(cached) = self.last_converted.as_ref()
+            && cached.matches(image, repeat_key, repeat, self.overlay.as_ref())
         {
-            match (
-                &self.last_converted.as_ref().unwrap().texture,
-                self.compute.as_ref(),
-            ) {
+            match (&cached.texture, self.compute.as_ref()) {
                 (CachedTexture::D3d12(texture), Some(input)) => {
                     // AMF tracks the D3D12 resource state and fence value in private data
                     // after the previous submission, just like `reencode_as_idr`.
@@ -946,7 +940,12 @@ impl Encoder {
             self.last_accepted = Some(accepted);
             self.drain_telemetry.record_submit_accepted();
             if let Some(texture) = to_cache {
-                self.last_converted = Some(CachedConverted::new(image, repeat_key, texture));
+                self.last_converted = Some(CachedConverted::new(
+                    image,
+                    repeat_key,
+                    self.overlay.as_ref(),
+                    texture,
+                ));
             }
             self.in_flight.push_back(Submission {
                 pts: self.index,
