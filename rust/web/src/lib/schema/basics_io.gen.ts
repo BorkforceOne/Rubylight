@@ -282,7 +282,7 @@ export const settings: Setting[] = [
   {
     key: 'keyboard_mode',
     label: 'Keyboard driver mode',
-    description: 'Virtual keyboard also works in games that ignore software input. Keep Automatic unless this PC crashes when a stream ends: then choose Windows injection here and for the mouse.',
+    description: 'Virtual keyboard also works in games that ignore software input. If this PC crashes when a stream ends, use injection here and for the mouse and turn Native touchpad gestures off.',
     details: 'Automatic uses Virtual keyboard when the Rubylight input driver is installed and Windows injection otherwise. Can be overridden per game or device.',
     category: 'input',
     group: 'Keyboard',
@@ -329,7 +329,7 @@ export const settings: Setting[] = [
     key: 'mouse_mode',
     label: 'Mouse driver mode',
     description: 'Virtual mouse emulates a real USB mouse for best game and anti-cheat compatibility. Injection uses standard Windows software input.',
-    details: 'Automatic uses Virtual mouse when the Rubylight input driver or usbip-win2 is installed and Injection otherwise. If this PC crashes when a stream ends, choose Injection here and for the keyboard. Can be overridden per game or device.',
+    details: 'Automatic uses Virtual mouse when the Rubylight input driver or usbip-win2 is installed and Injection otherwise. If this PC crashes when a stream ends, choose Injection here and for the keyboard, and turn Native touchpad gestures off. Can be overridden per game or device.',
     category: 'input',
     group: 'Mouse, pen and touch',
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'virtual_mouse', label: 'Virtual mouse (USB)' }, { value: 'injection', label: 'Windows injection' }] },
