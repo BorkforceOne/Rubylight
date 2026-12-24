@@ -119,7 +119,7 @@ static void disown(struct memory *m)
 	free(m);
 }
 
-static const struct spa_pod *format(struct rl_cast *c, struct spa_pod_builder *b, bool gpu, enum spa_video_format pq)
+static const struct spa_pod *format(struct rl_cast *c, struct spa_pod_builder *b, bool gpu, enum spa_video_format pq, uint32_t refresh)
 {
 	struct spa_pod_frame object, choice;
 	spa_pod_builder_push_object(b, &object, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
@@ -152,7 +152,7 @@ static const struct spa_pod *format(struct rl_cast *c, struct spa_pod_builder *b
 		SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0, 1), &SPA_FRACTION(0, 1), &SPA_FRACTION(1000, 1)), 0);
 	// KWin sends pictures on a clock of this rate, which is not the display's: at the display's
 	// own rate each would wait up to a whole period. Without a rate it takes a clock of 1 ms.
-	if (c->refresh) spa_pod_builder_add(b, SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(c->refresh, 1), &SPA_FRACTION(1, 1), &SPA_FRACTION(1000, 1)), 0);
+	if (refresh) spa_pod_builder_add(b, SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(refresh, 1), &SPA_FRACTION(1, 1), &SPA_FRACTION(1000, 1)), 0);
 	else spa_pod_builder_add(b, SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_Fraction(&SPA_FRACTION(0, 1)), 0);
 	return spa_pod_builder_pop(b, &object);
 }
@@ -509,19 +509,25 @@ struct rl_cast *rl_cast_open(int remote, uint32_t node, uint32_t cookie, uint64_
 	c->stream = pw_stream_new(c->core, "Rubylight", props);
 	if (!c->stream) goto locked;
 	pw_stream_add_listener(c->stream, &c->listener, &EVENTS, c);
-	uint8_t *space = malloc(16384);
+	uint8_t *space = malloc(32768);
 	if (!space) goto locked;
-	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(space, 16384);
-	const struct spa_pod *params[4];
+	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(space, 32768);
+	const struct spa_pod *params[8];
 	uint32_t count = 0;
-	if (c->modifier_count && hdr) {
+	const struct { bool wanted, gpu; enum spa_video_format pq; } kinds[] = {
 		/* Prefer the layout available on NVIDIA's linear capture surfaces.
 		 * See Punktfunk, pf-capture linux/pw_pods.rs (unom, c52f2e0, MIT). */
-		params[count++] = format(c, &b, true, SPA_VIDEO_FORMAT_xBGR_210LE);
-		params[count++] = format(c, &b, true, SPA_VIDEO_FORMAT_xRGB_210LE);
+		{ c->modifier_count && hdr, true, SPA_VIDEO_FORMAT_xBGR_210LE },
+		{ c->modifier_count && hdr, true, SPA_VIDEO_FORMAT_xRGB_210LE },
+		{ c->modifier_count, true, SPA_VIDEO_FORMAT_UNKNOWN },
+		{ true, false, SPA_VIDEO_FORMAT_UNKNOWN },
+	};
+	for (size_t i = 0; i < SPA_N_ELEMENTS(kinds); i++) {
+		if (!kinds[i].wanted) continue;
+		params[count++] = format(c, &b, kinds[i].gpu, kinds[i].pq, c->refresh);
+		// Before Plasma 6.6.3 KWin insists on a rate, at most its display's.
+		if (!c->refresh) params[count++] = format(c, &b, kinds[i].gpu, kinds[i].pq, 1000);
 	}
-	if (c->modifier_count) params[count++] = format(c, &b, true, SPA_VIDEO_FORMAT_UNKNOWN);
-	params[count++] = format(c, &b, false, SPA_VIDEO_FORMAT_UNKNOWN);
 	int result = pw_stream_connect(c->stream, PW_DIRECTION_INPUT, serial ? PW_ID_ANY : node, flags, params, count);
 	free(space);
 	if (result < 0) { why = spa_strerror(result); goto locked; }
