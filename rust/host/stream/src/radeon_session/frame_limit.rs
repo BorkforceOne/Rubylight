@@ -8,8 +8,8 @@
 //! [`SESSION`], which no device has.
 //!
 //! What the driver can and can't do:
-//! - Whole frames a second up to 1023, so a fraction goes up (`framegen::driver_cap`).
-//! - The setting is the PC's, not one game's: every program on the NVIDIA card is held meanwhile.
+//! - Whole frames a second up to 1023, so a fraction is rounded (`framegen::driver_cap`).
+//! - The setting is the PC's, not one game's: it is there for every program on the NVIDIA card.
 //!   A limit in a program's own driver profile wins over it, as everywhere in NVIDIA's settings.
 //! - NVIDIA doesn't say whether a running game reads a changed limit. Players report that many
 //!   need a restart, so the limit is set before the game starts, and stays set for [`LINGER`] when
@@ -20,6 +20,12 @@
 //!   counts the frames a game shows, as RTSS does, or only those it draws itself, none is halved.
 //!   The base rate of Lossless Scaling is never set here.
 //! - The driver says whether it stored the limit, not whether a game keeps to it.
+//!
+//! Two rare cases are left as they are:
+//! - Two hosts that stream at once from profiles of their own have a journal each but share the
+//!   driver's one setting. The second finds the first one's limit and takes it for the user's.
+//! - Resetting the display memory during a stream also drops the entry that keeps the crash watcher
+//!   there for this limit. If the host then dies, the limit goes back at the next host's start.
 use super::{Inner, WorkerRef, locked};
 use butterpollo_media_policy::framegen::driver_cap::Standing;
 use butterpollo_win_graphics::radeon::{Change, RestoreReport, model::Value};
@@ -325,6 +331,21 @@ pub fn follow(h: &crate::state::Shared) {
     use butterpollo_win_graphics::radeon::Driver;
     use butterpollo_win_io::limiter;
     if h.radeon.driver() != Driver::Nvidia {
+        // An earlier host may have controlled NVIDIA's driver and left its limit there. Where this
+        // one does, its worker puts it back. Nobody waits for the driver, which may hang.
+        let directory = h.directory.clone();
+        let spawned = std::thread::Builder::new()
+            .name("frame-limit-recovery".into())
+            .spawn(move || {
+                let recovered =
+                    butterpollo_win_graphics::nvidia_settings::recover_frame_limit(&directory);
+                if let Err(error) = recovered {
+                    tracing::warn!(error = %format!("{error:#}"), "a frame limit an earlier run left in the NVIDIA driver could not be put back; it stays journaled for the next start");
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "the thread for a frame limit left in the NVIDIA driver could not start");
+        }
         return;
     }
     let host = Arc::downgrade(h);

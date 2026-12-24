@@ -616,8 +616,9 @@ pub fn external(pending: bool) -> Result<()> {
     change("external-limiter", "", |e| e.external = pending)
 }
 
-/// The graphics driver's own frame limit, beside RTSS's ([`external`]): either may be pending
-/// while the other is done.
+/// The graphics driver's own frame limit, beside RTSS's ([`external`]). The entry keeps the crash
+/// watcher there. What it puts back is not a step of the display recovery, which must not wait for
+/// a driver: the watcher does it afterwards (`win_bridge::recover_after_crash` in the host).
 pub fn driver_limit(pending: bool) -> Result<()> {
     change("driver-frame-limit", "", |e| e.external = pending)
 }

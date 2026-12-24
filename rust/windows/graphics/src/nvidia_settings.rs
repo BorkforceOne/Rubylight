@@ -24,7 +24,7 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 mod frame_limit;
-pub use frame_limit::{FRAME_LIMIT, FRAME_LIMIT_SESSION, recover_frame_limit};
+pub use frame_limit::{FRAME_LIMIT, FRAME_LIMIT_SESSION, recover_frame_limit, within};
 
 /// The journal of NVIDIA changes, beside the Radeon one, so a PC that changes GPU vendor never
 /// replays one vendor's entries on the other.

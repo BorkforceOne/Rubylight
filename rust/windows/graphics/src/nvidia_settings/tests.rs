@@ -479,6 +479,45 @@ fn a_frame_limit_that_cannot_go_back_stays_journaled() {
     assert!(!store.lock().unwrap().stored.contains_key(&FRL_FPS));
 }
 
+/// A driver that never answers keeps nobody waiting, and the next start finds the journal.
+#[test]
+fn a_driver_that_hangs_keeps_only_its_own_thread() {
+    use super::frame_limit::put_back;
+    use crate::radeon::{Change, Controller, Journal};
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join(JOURNAL_FILE);
+    let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+    let mut host =
+        Controller::new(Backend(store.clone()), journal.clone()).with_machine_scope(true);
+    let limit = Change {
+        id: FRAME_LIMIT.into(),
+        value: Value::Int(60),
+    };
+    host.apply(FRAME_LIMIT_SESSION, 0, &[limit]).unwrap();
+    // While this is held every call into the driver waits.
+    let hangs = store.lock().unwrap();
+    let (theirs, file) = (store.clone(), journal.clone());
+    let (gone, over) = std::sync::mpsc::channel();
+    let before = Instant::now();
+    let error = within(Duration::from_millis(50), move || {
+        let result = put_back(Backend(theirs), &file);
+        let _ = gone.send(());
+        result
+    })
+    .unwrap_err();
+    assert!(before.elapsed() < Duration::from_secs(5));
+    assert!(format!("{error:#}").contains("did not answer"), "{error:#}");
+    assert_eq!(hangs.stored[&FRL_FPS], 60);
+    assert_eq!(Journal::load(&journal).unwrap().entries.len(), 1);
+    // The driver comes round.
+    drop(hangs);
+    over.recv_timeout(Duration::from_secs(30)).unwrap();
+    put_back(Backend(store.clone()), &journal).unwrap();
+    assert!(!store.lock().unwrap().stored.contains_key(&FRL_FPS));
+    assert!(Journal::load(&journal).unwrap().entries.is_empty());
+}
+
 /// Without a journal of a stream's limit nothing asks for the driver, which most PCs lack.
 #[test]
 fn recovery_leaves_other_journals_and_the_hosts_own_limit_alone() {

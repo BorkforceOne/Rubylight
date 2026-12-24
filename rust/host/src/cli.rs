@@ -208,12 +208,11 @@ pub fn run() -> Result<()> {
     }
     if let Some(pid) = args.display_watch {
         win_bridge::install_hooks();
-        return butterpollo_win_display::display_recovery::wait_and_recover_with(
+        return win_bridge::recover_after_crash(
             pid,
             &args
                 .config_dir
                 .context("display watcher requires a config directory")?,
-            win_bridge::recovery_hooks(),
         );
     }
     if args.diagnostics {
