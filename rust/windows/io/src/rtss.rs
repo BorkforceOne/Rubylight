@@ -130,21 +130,30 @@ pub fn look_for(root: &Path) -> Result<bool> {
                 };
                 let mut path = vec![0u16; 32768];
                 let mut size = path.len() as u32;
-                if QueryFullProcessImageNameW(
+                match QueryFullProcessImageNameW(
                     process,
                     PROCESS_NAME_WIN32,
                     PWSTR(path.as_mut_ptr()),
                     &mut size,
-                )
-                .is_ok()
-                {
-                    let path = PathBuf::from(String::from_utf16_lossy(&path[..size as usize]));
-                    found = path.parent().is_some_and(|p| {
-                        std::fs::canonicalize(p)
-                            .unwrap_or_else(|_| p.to_path_buf())
-                            .to_string_lossy()
-                            .eq_ignore_ascii_case(&root.to_string_lossy())
-                    });
+                ) {
+                    Ok(()) => {
+                        let path = PathBuf::from(String::from_utf16_lossy(&path[..size as usize]));
+                        found = path.parent().is_some_and(|p| {
+                            std::fs::canonicalize(p)
+                                .unwrap_or_else(|_| p.to_path_buf())
+                                .to_string_lossy()
+                                .eq_ignore_ascii_case(&root.to_string_lossy())
+                        });
+                    }
+                    Err(error) => {
+                        // Windows no longer knows the path of a process that has exited.
+                        let mut code = 0;
+                        let exited = GetExitCodeProcess(process, &mut code).is_ok()
+                            && code != STILL_ACTIVE.0 as u32;
+                        if !exited {
+                            unknown = Some(error);
+                        }
+                    }
                 }
                 let _ = CloseHandle(process);
                 if found {
@@ -154,6 +163,11 @@ pub fn look_for(root: &Path) -> Result<bool> {
             next = Process32NextW(snapshot, &mut entry);
         }
         let _ = CloseHandle(snapshot);
+        if let Err(error) = next
+            && error.code() != ERROR_NO_MORE_FILES.to_hresult()
+        {
+            unknown = Some(error);
+        }
         match unknown {
             Some(error) if !found => Err(error).context("look at a running RTSS"),
             _ => Ok(found),

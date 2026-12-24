@@ -764,6 +764,37 @@ mod restore_retry_tests {
         let profile = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
         assert_eq!(profile.get("Limit"), Some(&Some(120)));
     }
+
+    /// The first try has put the user's limit on disk, but RTSS did not answer. RTSS 7.3.7 keeps
+    /// the stream's limit until it is told, so the second try has to tell it as well.
+    #[test]
+    fn a_second_try_still_gives_a_running_rtss_the_users_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        std::fs::create_dir_all(root.join("Profiles")).unwrap();
+        let profile = root.join("Profiles/Global");
+        std::fs::write(&profile, "[Framerate]\nLimit=60\n").unwrap();
+        let limit = |fps: u32| BTreeMap::from([("Limit".to_string(), Some(fps))]);
+        let change = RtssChange {
+            root: root.clone(),
+            before: limit(120),
+            applied: limit(60),
+            disabled: false,
+            stood_down: None,
+            clamped: None,
+            previous_clamped: None,
+        };
+        assert_eq!(restore_profile(&change).unwrap(), limit(120));
+        assert_eq!(restore_profile(&change).unwrap(), limit(120));
+        let disk = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
+        assert_eq!(disk.get("Limit"), Some(&Some(120)));
+
+        // A limit the user set in the meantime is neither overwritten nor sent.
+        std::fs::write(&profile, "[Framerate]\nLimit=90\n").unwrap();
+        assert!(restore_profile(&change).unwrap().is_empty());
+        let disk = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
+        assert_eq!(disk.get("Limit"), Some(&Some(90)));
+    }
 }
 
 mod sign_in_tests {

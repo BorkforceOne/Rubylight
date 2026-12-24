@@ -320,18 +320,25 @@ fn forget_exited(owned: &mut ManagedProcess) {
     }
 }
 /// Puts the user's values back into RTSS's profile on disk where they are still the stream's: a
-/// user edit made after our application takes precedence. Returns the values it put back.
+/// user edit made after our application takes precedence. Returns the values a running RTSS has to
+/// be given: also those the disk already has from an earlier try, since RTSS 7.3.7 doesn't read
+/// them from there.
 fn restore_profile(change: &RtssChange) -> Result<BTreeMap<String, Option<u32>>> {
     let current = rtss::properties(&rtss::read(&change.root)?)?;
-    let restore: BTreeMap<_, _> = rtss::KEYS
-        .into_iter()
-        .filter(|key| change.ours(key, &current))
-        .map(|key| (key.into(), change.before.get(key).copied().flatten()))
-        .collect();
-    if !restore.is_empty() {
-        rtss::write_profile(&change.root, &restore)?;
+    let users = |keep: &dyn Fn(&str) -> bool| -> BTreeMap<String, Option<u32>> {
+        rtss::KEYS
+            .into_iter()
+            .filter(|key| keep(key))
+            .map(|key| (key.into(), change.before.get(key).copied().flatten()))
+            .collect()
+    };
+    let on_disk = users(&|key| change.ours(key, &current));
+    if !on_disk.is_empty() {
+        rtss::write_profile(&change.root, &on_disk)?;
     }
-    Ok(restore)
+    Ok(users(&|key| {
+        change.ours(key, &current) || values_match(key, &current, &change.before)
+    }))
 }
 /// `owned`: the RTSS this host started for the stream. When healthy, restore
 /// its live profile via the SDK and retain ownership across transient stream
