@@ -40,7 +40,7 @@ const alone = (stop: number) => {
           <p class="switching"><a href="#switching">{hero.switching[lang]}</a></p>
         </div>
       </div>
-      <button type="button" class="sit" data-sit hidden><span class="disc"><Icon name="wheel" size={26} /></span><span><b>{stage.drive[lang]}</b><span class="small">{stage.note[lang]}</span></span></button>
+      <div class="invitation"><button type="button" class="sit" data-sit hidden><span class="disc"><Icon name="wheel" size={26} /></span><span><b>{stage.drive[lang]}</b><span class="small">{stage.note[lang]}</span></span></button></div>
     </div>
     <Torn />
   </section>
@@ -223,6 +223,27 @@ const alone = (stop: number) => {
     pointer-events: none;
   }
 
+  /* the words stand in the middle, and move up as far as the invitation below them needs */
+  .hero .wrap {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+  }
+
+  .hero .wrap::before {
+    content: '';
+  }
+
+  .hero .wrap::before,
+  .invitation {
+    flex: 1 0 0;
+  }
+
+  .invitation {
+    display: grid;
+    place-content: end start;
+  }
+
   .hero > :global(.torn),
   .stage > :global(.torn) {
     display: none;
@@ -348,8 +369,7 @@ const alone = (stop: number) => {
 
   /* the invitation to the game on the television, in the picture's free corner */
   .sit {
-    position: absolute;
-    inset-block-end: max(var(--space-5), env(safe-area-inset-bottom));
+    margin-block: var(--space-4) calc(max(var(--space-5), env(safe-area-inset-bottom)) - var(--space-6));
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -563,7 +583,7 @@ const alone = (stop: number) => {
   }
 
   /* where there is no room for the invitation below the words, it stands on the desk; buttons for a finger are taller */
-  @media (max-width: 899px), (max-height: 799px), (max-aspect-ratio: 1/1), (max-width: 1100px) and (max-height: 860px), (pointer: coarse) and (max-height: 899px) {
+  @media (max-width: 899px), (max-height: 799px), (max-aspect-ratio: 1/1), (max-width: 1100px) and (max-height: 860px), (max-width: 1024px) and (max-height: 959px), (pointer: coarse) and (max-height: 899px) {
     .sit {
       display: none;
     }
