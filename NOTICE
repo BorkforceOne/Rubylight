@@ -341,6 +341,17 @@ battery temperature limits in client/app/src/main/java/com/limelight/binding/vid
 DecoderCpuWarmup.java follow derflacco's app/src/main/java/com/limelight/perf/
 CpuWarmUp.java, branch Artemide_Experimental_Async, commit bfdadbb8 (GPL-3.0).
 
+The opt-in "Full frame rate" choice for MediaTek TVs (VendorLowLatencyKeys.java and
+MediaCodecLowLatencyOptions.java) sends the key set XT-Martinez published in
+moonlight-android issue 1406, which Punktfunk's mtk-tv profile sends too
+(https://github.com/punktfunk/punktfunk, clients/android/native/src/codec_format.rs,
+MIT OR Apache-2.0). No code was copied. Added on 2026-12-24.
+Leaving the HDR10+ SEI out of the frames a MediaTek Dolby Vision decoder gets
+(HdrBitstream.java) and a new decoder in place of a flush in the decoder benchmark
+(DecoderBenchmark.java) follow findings documented in Kodi pull request 24584,
+androidx/media issue 1895 and pull request 3085, and Media3's MediaCodecVideoRenderer.
+No code was copied. Added on 2026-12-24.
+
 Nightjar's opt-in Fast V-Sync cooperative pacing helper (client/app/src/main/java/
 com/limelight/binding/video/NanoPacer.java), opt-in Immediate frame release
 (releaseOutputBuffer with timestamp 0L, GPU Raw mode), and opt-in MediaTek Boost
