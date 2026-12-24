@@ -135,7 +135,8 @@ pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
 pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.";
 /// Refuses a launch that would put new work on a graphics card that answers nothing, before it
 /// ends or prepares anything. The open query of a stream that was on it says so; its answer, or one
-/// on a new device, lets the next launch through.
+/// on a new device, lets the next launch through. On a PC with several cards any of them refuses:
+/// a launch learns which one it streams on only with its display, further down.
 pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
     if role == Role::InputOnly || !h.cards.answers_nothing() {
         return Ok(());
