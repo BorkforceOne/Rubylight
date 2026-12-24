@@ -49,6 +49,7 @@ use std::{
 mod awake;
 mod browser;
 mod console;
+mod ending;
 mod viewers;
 pub use browser::BrowserCommand;
 pub use console::Management;
@@ -106,6 +107,8 @@ pub(super) struct Engine<D: ChildDesktop> {
     pub auth_epoch: Arc<AtomicU64>,
     pub resources: Arc<Resources>,
     book: Mutex<Book>,
+    /// The End that is being signed out, see [`ending`].
+    ending: Mutex<Option<ending::Ending>>,
     pub(super) publisher: Mutex<Option<listener::Publisher>>,
     serve: Serve<D>,
     start_browser: StartBrowser<D>,
@@ -523,6 +526,8 @@ trait Plane: Send + Sync {
     fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply;
     fn accept(&self, h: &Shared, client: Client, path: AccessPath, stream: listener::Stream);
     fn tick(&self, h: &Shared);
+    /// Signs out the End that is under way.
+    fn sign_out(&self, h: &Shared);
     fn pc_lock(&self, h: &Shared, lock: Lock);
 }
 pub fn access_path(peer: SocketAddr) -> AccessPath {
@@ -710,6 +715,7 @@ impl WorkstationRuntime {
         let endpoint =
             Endpoint::for_provider(&h.directory, live.clone(), move || services.approved());
         let engine = Engine {
+            ending: Mutex::default(),
             live,
             auth_epoch: auth_epoch.clone(),
             resources: resources.clone(),
@@ -1149,6 +1155,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         revision: u64,
         policy: WorkstationProvisioning,
     ) -> AnyResult<()> {
+        ensure!(self.ending().is_none(), "{}", ending::WHY);
         let mut live = self
             .live
             .lock()
@@ -1168,6 +1175,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         Ok(())
     }
     fn retry_cleanup(&self) -> AnyResult<()> {
+        ensure!(self.ending().is_none(), "{}", ending::WHY);
         let result = self
             .live
             .lock()
@@ -1178,12 +1186,13 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         result
     }
     fn game_available(&self) -> bool {
-        self.live.try_lock().is_ok_and(|live| {
-            matches!(
-                live.phase(),
-                CoordinatorPhase::Idle | CoordinatorPhase::Ended
-            ) && !live.has_pending_cleanup()
-        })
+        self.ending().is_none()
+            && self.live.try_lock().is_ok_and(|live| {
+                matches!(
+                    live.phase(),
+                    CoordinatorPhase::Idle | CoordinatorPhase::Ended
+                ) && !live.has_pending_cleanup()
+            })
     }
     fn is_idle(&self) -> bool {
         let journal_clean = self
@@ -1192,6 +1201,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             .try_lock()
             .is_ok_and(|journal| journal.checkpoint() == 0);
         journal_clean
+            && self.ending().is_none()
             && !self.resources.services.games().is_some_and(|g| g.busy())
             && self.live.try_lock().is_ok_and(|live| {
                 matches!(
@@ -1213,6 +1223,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         r: Request,
         cancel: &AtomicBool,
     ) -> Reply {
+        if let Some(ending) = self.ending() {
+            return self.request_while_ending(h, c, path, &r, &ending);
+        }
         let mut live = self.live.lock().map_err(|_| Unavailable)?;
         live.expire_start();
         let mut grant = grant(h, c, path).ok_or(Denied)?;
@@ -1560,12 +1573,31 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             .map_err(|_| Stale)?;
                         match action {
                             End { .. } => {
-                                live.end(&device(c), m.generation, EndConfirmation::EndConfirmed)
-                                    .map_err(error)?;
-                                book.prune(h, &mut live);
+                                live.may_end(
+                                    &device(c),
+                                    m.generation,
+                                    EndConfirmation::EndConfirmed,
+                                )
+                                .map_err(error)?;
                                 // v1 only has Ticket/Refused replies. Echo the retired
                                 // visit as the acknowledgement. It can never bind again.
-                                ticket(h, &live, &m, id, "released")
+                                let released = ticket(h, &live, &m, id, "released");
+                                self.end_beside(
+                                    h,
+                                    ending::Ending {
+                                        generation: m.generation,
+                                        revision: book.revision,
+                                        preferences: book.preferences.clone(),
+                                        answered: Some((
+                                            c.uuid.clone(),
+                                            path,
+                                            id,
+                                            fp,
+                                            released.clone(),
+                                        )),
+                                    },
+                                )?;
+                                released
                             }
                             Restart { .. } => {
                                 self.run(&mut live, Action::RestartApps, || {
@@ -1815,7 +1847,13 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         self.console(h, op)
     }
     fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply {
+        if self.ending().is_some() {
+            return Err(ErrorCode::SessionBusy);
+        }
         self.signal(h, cmd)
+    }
+    fn sign_out(&self, h: &Shared) {
+        self.finish_end(h)
     }
     fn tick(&self, h: &Shared) {
         let Ok(mut live) = self.live.try_lock() else {
@@ -1849,7 +1887,15 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let phase_before = live.phase();
         book.stay_awake(&*h.wake.power());
         book.sign_out_again(&mut live);
-        book.idle(&mut live);
+        if let Some(generation) = book.idle(&mut live) {
+            let ending = ending::Ending {
+                generation,
+                revision: book.revision,
+                preferences: book.preferences.clone(),
+                answered: None,
+            };
+            let _ = self.end_beside(h, ending);
+        }
         if live.phase() != phase_before {
             // Whoever shows Work's state hears of it, as after an End by hand.
             book.update(h);
@@ -2241,6 +2287,9 @@ impl<D: ChildDesktop> Engine<D> {
             .then_some((publisher, windows))
     }
     fn connect(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
+        if self.ending().is_some() {
+            return;
+        }
         let Some((member, socket)) = (|| {
             let mut live = self.live.lock().ok()?;
             live.recheck_isolation().ok()?;

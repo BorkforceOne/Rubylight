@@ -2227,6 +2227,18 @@ impl<P: WorkstationProvider> Coordinator<P> {
         expected_generation: u64,
         confirmation: EndConfirmation,
     ) -> Result<Effects, CoordinatorError> {
+        self.may_end(device, expected_generation, confirmation)?;
+        self.end_locally(expected_generation)
+    }
+
+    /// Whether `end` would be allowed. A caller that answers the device before the
+    /// slow sign-out asks this, then ends with `end_locally`.
+    pub fn may_end(
+        &mut self,
+        device: &DeviceSession,
+        expected_generation: u64,
+        confirmation: EndConfirmation,
+    ) -> Result<(), CoordinatorError> {
         if confirmation != EndConfirmation::EndConfirmed {
             return Err(CoordinatorError::ConfirmationRequired);
         }
@@ -2256,7 +2268,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         if policy.phase() == Phase::Ended {
             return Err(CoordinatorError::NotOwned);
         }
-        self.end_locally(expected_generation)
+        Ok(())
     }
 
     /// Trusted PC owner only. Remote requests must pass through `end`.

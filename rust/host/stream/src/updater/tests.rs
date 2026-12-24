@@ -887,7 +887,8 @@ mod hsc16_tests {
             .unwrap()
             .revision;
         services_stub.fail_effects.store(true, Ordering::Release);
-        let end_err = runtime
+        // End answers at once; what fails while signing out shows in the status.
+        runtime
             .management(
                 h,
                 Management::EndSession {
@@ -895,15 +896,18 @@ mod hsc16_tests {
                     generation: detached_generation,
                 },
             )
-            .expect_err("EndSession must fail and leave pending cleanup when effects fail");
-        assert_ne!(
-            end_err,
-            rubylight_native_api::error::ErrorCode::RevisionConflict,
-            "EndSession must reach cleanup failure, not fail with revision/generation conflict"
-        );
-        let blocked_status = runtime
-            .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
-            .unwrap();
+            .expect("EndSession answers before the sign-out");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let blocked_status = loop {
+            let status = runtime
+                .request(h, &client, AccessPath::Lan, Request::Status, &cancel)
+                .unwrap();
+            if status["ending"] != true {
+                break status;
+            }
+            assert!(std::time::Instant::now() < until, "the sign-out never ends");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         assert_eq!(
             blocked_status["phase"], "blocked",
             "pending cleanup must report phase=blocked: {blocked_status}"

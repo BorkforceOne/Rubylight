@@ -5690,6 +5690,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "Stacja robocza jest wyłączona. W Konfiguracji wybierz zatwierdzone aplikacje i ją włącz.",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "Stacja robocza jest gotowa, ale nie może otworzyć: {names}. Albo plik został przeniesiony, albo Windows nie pozwala stacji roboczej go otworzyć. Sprawdź w Konfiguracji zatwierdzone aplikacje.",
 "Work is ready.": "Stacja robocza jest gotowa.",
+"Work is ending on the PC. Try again in a moment.": "Stacja robocza właśnie kończy działanie na komputerze. Spróbuj ponownie za chwilę.",
 "Work is starting": "Stacja robocza się uruchamia",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "Stacja robocza nadal działa na komputerze, ale żadnego z jej okien nie można teraz pokazać. Spróbuj ponownie za chwilę.",
 "Work journal full": "Dziennik stacji roboczej jest pełny",

@@ -253,10 +253,12 @@ impl Book {
             }
         });
     }
-    pub(super) fn idle<D: ChildDesktop>(&mut self, live: &mut Live<D>) {
+    /// Detaches an idle visit. An idle generation that is due to end is returned:
+    /// the caller ends it beside, as after an End by hand.
+    pub(super) fn idle<D: ChildDesktop>(&mut self, live: &mut Live<D>) -> Option<u64> {
         let Some(ws) = live.workstation() else {
             self.idle_timer = IdleTimer::default();
-            return;
+            return None;
         };
         let last = self
             .visits
@@ -276,11 +278,10 @@ impl Book {
             Some(IdleAction::Detach) => {
                 let _ = live.detach();
             }
-            Some(IdleAction::End(generation)) => {
-                let _ = live.end_locally(generation);
-            }
+            Some(IdleAction::End(generation)) => return Some(generation),
             None => {}
         }
+        None
     }
 }
 impl<D: ChildDesktop> Engine<D> {
@@ -300,12 +301,43 @@ impl Preferences {
         })
     }
 }
-impl<D: ChildDesktop> Engine<D> {
+fn profile_capabilities() -> Value {
+    json!({
+        "cpu_percent": null, "gpu_limit_percent": null, "gpu_limit_supported": false,
+        "bandwidth_mbps": {"min":1, "max":1000, "step":1},
+        "max_fps": {"min":5, "max":240, "step":1}
+    })
+}
+
+/// The console's status while Work ends, without what the sign-out holds.
+fn ending_status(ending: &ending::Ending, s: &Snapshot) -> Value {
+    json!({
+        "enabled": true,
+        "access": ending.preferences.access(s),
+        "profile_capabilities": profile_capabilities(),
+        "session": {
+            "generation": ending.generation, "phase": "ending",
+            "controller": null, "viewers": [], "telemetry": null,
+            "presentation": "apps", "affected_apps": []
+        },
+        "processes": [], "displays": [], "peripherals": [], "repair": null
+    })
+}
+impl<D: ChildDesktop + Send + 'static> Engine<D> {
     pub(super) fn console(&self, h: &Shared, op: Management) -> Reply {
         use Management::*;
         let registered = runtime(h);
         let _management = registered.management.lock().map_err(|_| Unavailable)?;
         let s = snapshot(h)?;
+        // Disconnecting everybody waits for no lock, so it goes on below.
+        if let Some(ending) = self.ending()
+            && !matches!(op, EmergencyDisconnect { .. })
+        {
+            return match op {
+                Status => Ok(ending_status(&ending, &s)),
+                _ => Err(ErrorCode::SessionBusy),
+            };
+        }
         let (expected, generation) = match &op {
             Status => (s.revision, None),
             Grant {
@@ -510,11 +542,7 @@ impl<D: ChildDesktop> Engine<D> {
                 return Ok(json!({
                     "enabled": true,
                     "access": book.preferences.access(&s),
-                    "profile_capabilities": {
-                        "cpu_percent": null, "gpu_limit_percent": null, "gpu_limit_supported": false,
-                        "bandwidth_mbps": {"min":1, "max":1000, "step":1},
-                        "max_fps": {"min":5, "max":240, "step":1}
-                    },
+                    "profile_capabilities": profile_capabilities(),
                     "session": {
                         "generation": epoch, "phase": phase,
                         "controller": controller, "viewers": viewers, "telemetry": telemetry,
@@ -688,16 +716,20 @@ impl<D: ChildDesktop> Engine<D> {
         } else {
             match op {
                 EndSession { .. } => {
-                    // The PC owner may have requested End while a worker
-                    // was exiting. Retry its exact outstanding cleanup under
-                    // the validated generation before ending the desktop.
-                    let pending = live.has_pending_cleanup();
-                    if pending {
-                        live.retry_cleanup().map_err(error)?;
+                    if !live.has_pending_cleanup() && live.owned_session().is_none() {
+                        return Err(Unavailable);
                     }
-                    if !pending || live.phase() != CoordinatorPhase::Ended {
-                        live.end_locally(epoch).map_err(error)?;
-                    }
+                    self.end_beside(
+                        h,
+                        ending::Ending {
+                            generation: epoch,
+                            revision: book.revision,
+                            preferences: book.preferences.clone(),
+                            answered: None,
+                        },
+                    )?;
+                    // The book stays as it is: the sign-out updates it when done.
+                    return Ok(book.preferences.access(&next));
                 }
                 DisconnectController { .. } => {
                     let owner = live

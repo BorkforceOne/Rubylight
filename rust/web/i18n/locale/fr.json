@@ -5679,6 +5679,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "Travail est désactivé. Choisissez les applications autorisées et activez Travail sous « Configuration ».",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "Travail est prêt, mais ne peut pas ouvrir {names}. Soit le fichier a été déplacé, soit Windows n’autorise pas Travail à l’ouvrir. Vérifiez les applications autorisées sous « Configuration ».",
 "Work is ready.": "Travail est prêt.",
+"Work is ending on the PC. Try again in a moment.": "Le poste de travail est en train de s’arrêter sur le PC. Réessayez dans un instant.",
 "Work is starting": "Travail démarre",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "Travail tourne toujours sur le PC, mais aucune de ses fenêtres ne peut être affichée pour le moment. Réessayez dans un instant.",
 "Work journal full": "Journal de Travail plein",

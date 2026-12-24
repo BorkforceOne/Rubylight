@@ -139,6 +139,9 @@ struct Child {
     browser_approved: AtomicBool,
     interrupted: AtomicBool,
     stopped: AtomicBool,
+    /// Holds the sign-out until a test lets it go on.
+    slow_end: std::sync::Mutex<Option<WorkerPause>>,
+    fail_end: AtomicBool,
     multi_video: AtomicBool,
     /// The windows that are open, if not both.
     open_windows: std::sync::Mutex<Option<Vec<u64>>>,
@@ -762,6 +765,13 @@ impl worker::Services for Child {
         false
     }
     fn shutdown(&self, _: u64) -> worker::Result<()> {
+        if let Some(pause) = self.slow_end.lock().unwrap().take() {
+            pause.started.send(()).unwrap();
+            pause.resume.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        if self.fail_end.load(Ordering::SeqCst) {
+            return Err(host::provider::ProviderError::Unavailable);
+        }
         self.stopped.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -952,6 +962,89 @@ impl Work {
         assert_eq!(ticket.generation, current.generation);
         assert!(ticket.attachment_token == current.attachment_token);
     }
+
+    /// End, and the sign-out that goes on after its answer.
+    fn end(&self, id: u64, current: &AttachmentTicket) {
+        self.release(id, SessionAction::End { confirm_end: true }, current);
+        self.until_signed_out();
+    }
+
+    fn until_signed_out(&self) {
+        let start = std::time::Instant::now();
+        while self.client.workstation_status().unwrap().ending {
+            assert!(start.elapsed() < Duration::from_secs(10), "still ending");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Makes the next sign-out wait; returns "it started" and "go on".
+    fn hold_end(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (started, waiting) = std::sync::mpsc::channel();
+        let (go, resume) = std::sync::mpsc::channel();
+        *self.child.slow_end.lock().unwrap() = Some(WorkerPause { started, resume });
+        (waiting, go)
+    }
+}
+
+/// End answers at once, and nothing about Work waits for the sign-out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn end_answers_at_once_and_signs_out_beside_it() -> Result<()> {
+    let work = Work::new().await?;
+    let ticket = work.attach(1, SessionAction::Start {});
+    let current = work.client.workstation_status()?;
+    let end = |request_id| api::SessionRequest {
+        attachment: ticket.attachment_token.clone(),
+        generation: ticket.generation,
+        request_id,
+        expected_generation: current.generation,
+        expected_revision: current.revision,
+        action: SessionAction::End { confirm_end: true },
+    };
+    let (started, go) = work.hold_end();
+    let first = work.client.workstation_session(&end(2))?;
+    assert!(matches!(&first, SessionReply::Ticket { ticket, .. } if ticket.scope == "released"));
+    started.recv_timeout(Duration::from_secs(5))?;
+    // Everything below is answered while the sign-out is held.
+    let status = work.client.workstation_status()?;
+    assert!(status.ending && !status.ready);
+    assert_eq!(status.phase, WorkPhase::Ended);
+    assert_eq!(
+        work.manage(Management::Status)["session"]["phase"],
+        "ending"
+    );
+    // A retry gets the first answer; another End or a start is told to wait.
+    assert_eq!(work.client.workstation_session(&end(2))?, first);
+    for reply in [
+        work.client.workstation_session(&end(3))?,
+        work.session(4, SessionAction::Start {}, None),
+    ] {
+        assert!(
+            matches!(&reply, SessionReply::Refused { code: Some(code), .. } if code == "ending"),
+            "{reply:?}"
+        );
+    }
+    assert!(work.h.h.work_runtime.get().unwrap().is_busy());
+    assert!(!work.child.stopped.load(Ordering::SeqCst));
+    go.send(())?;
+    work.until_signed_out();
+    assert!(work.child.stopped.load(Ordering::SeqCst));
+    assert!(work.client.workstation_status()?.ready);
+    work.attach(5, SessionAction::Start {});
+    Ok(())
+}
+
+/// A sign-out that fails after its answer shows on the device and in the console.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_end_that_fails_is_shown() -> Result<()> {
+    let work = Work::new().await?;
+    let ticket = work.attach(1, SessionAction::Start {});
+    work.child.fail_end.store(true, Ordering::SeqCst);
+    work.end(2, &ticket);
+    assert_eq!(work.client.workstation_status()?.phase, WorkPhase::Blocked);
+    let console = work.manage(Management::Status);
+    assert_eq!(console["session"]["phase"], "blocked");
+    assert_eq!(console["repair"]["id"], "retry_cleanup");
+    Ok(())
 }
 
 fn permission_required(error: nightjar_core::http::Error) {
@@ -1066,7 +1159,7 @@ async fn controller_reads_child_inventory_and_must_confirm_end_after_handoff() -
     ));
     assert_eq!(client.workstation_status()?.phase, WorkPhase::Active);
     assert!(!work.child.stopped.load(Ordering::SeqCst));
-    work.release(11, SessionAction::End { confirm_end: true }, &resumed);
+    work.end(11, &resumed);
     assert!(work.child.stopped.load(Ordering::SeqCst));
     let ended = client.workstation_status()?;
     assert_eq!(ended.phase, WorkPhase::Ended);

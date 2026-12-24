@@ -667,6 +667,7 @@ pub fn status_with_capabilities(
         telemetry: facts.telemetry,
         capabilities,
         disconnected: None,
+        ending: false,
     }
 }
 

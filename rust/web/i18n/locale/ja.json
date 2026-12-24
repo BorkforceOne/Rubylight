@@ -5706,6 +5706,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "ワークステーションはオフです。「セットアップ」で許可するアプリを選び、ワークステーションをオンにしてください。",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "ワークステーションの準備はできていますが、{names} を開けません。ファイルが移動されたか、Windows がワークステーションに開くことを許可していません。「セットアップ」で、許可するアプリを確認してください。",
 "Work is ready.": "ワークステーションの準備完了です。",
+"Work is ending on the PC. Try again in a moment.": "PC でワークステーションを終了しています。少ししてからもう一度お試しください。",
 "Work is starting": "ワークステーションを開始しています",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "ワークステーションは PC で引き続き動作していますが、現在表示できるウィンドウがありません。少ししてからもう一度お試しください。",
 "Work journal full": "ワークステーションの復旧記録がいっぱいです",

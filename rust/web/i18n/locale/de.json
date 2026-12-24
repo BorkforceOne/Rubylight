@@ -5666,6 +5666,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "Die Arbeitsstation ist aus. Wähle in der Einrichtung freigegebene Anwendungen und schalte sie ein.",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "Die Arbeitsstation ist bereit, kann aber {names} nicht öffnen. Entweder wurde die Datei verschoben, oder Windows lässt die Arbeitsstation sie nicht öffnen. Prüfe in der Einrichtung die freigegebenen Anwendungen.",
 "Work is ready.": "Die Arbeitsstation ist bereit.",
+"Work is ending on the PC. Try again in a moment.": "Die Arbeitsstation wird auf dem PC gerade beendet. Versuche es gleich noch einmal.",
 "Work is starting": "Die Arbeitsstation startet",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "Die Arbeitsstation läuft auf dem PC weiter, aber gerade lässt sich keines ihrer Fenster zeigen. Versuche es gleich noch einmal.",
 "Work journal full": "Journal der Arbeitsstation voll",

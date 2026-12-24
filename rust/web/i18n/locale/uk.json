@@ -5785,6 +5785,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "«Роботу» вимкнено. Виберіть дозволені застосунки й увімкніть її в розділі «Налаштування» робочої станції.",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "«Робота» готова, але не може відкрити: {names}. Або файл переміщено, або Windows не дозволяє «Роботі» відкрити його. Перевірте в налаштуванні дозволені застосунки.",
 "Work is ready.": "«Робота» готова.",
+"Work is ending on the PC. Try again in a moment.": "Робоча станція на ПК завершує роботу. Спробуйте ще раз трохи згодом.",
 "Work is starting": "«Робота» запускається",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "«Робота» досі запущена на ПК, але зараз не можна показати жодне з її вікон. Спробуйте ще раз трохи згодом.",
 "Work journal full": "Журнал «Робота» заповнений",

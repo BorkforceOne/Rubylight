@@ -5784,6 +5784,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "İş istasyonu kapalı. “Kurulum”da onaylı uygulamaları seçip iş istasyonunu açın.",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "İş istasyonu hazır ama şunları açamıyor: {names}. Ya dosya taşındı ya da Windows iş istasyonunun onu açmasına izin vermiyor. “Kurulum”da onaylı uygulamaları kontrol edin.",
 "Work is ready.": "İş istasyonu hazır.",
+"Work is ending on the PC. Try again in a moment.": "İş istasyonu bilgisayarda sonlandırılıyor. Birazdan tekrar deneyin.",
 "Work is starting": "İş istasyonu başlatılıyor",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "İş istasyonu bilgisayarda çalışmaya devam ediyor ama şu anda hiçbir penceresi gösterilemiyor. Birazdan tekrar deneyin.",
 "Work journal full": "İş istasyonu kaydı dolu",

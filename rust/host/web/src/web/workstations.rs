@@ -589,7 +589,7 @@ fn enrich(
     }
     let open = matches!(
         value["session"]["phase"].as_str(),
-        Some("starting" | "active" | "detached")
+        Some("starting" | "active" | "detached" | "ending")
     );
     let recovery = services::cleanup_pending(h, open) || value["repair"]["id"] == "retry_cleanup";
     let isolation_lost = !recovery && value["session"]["phase"] == "blocked";

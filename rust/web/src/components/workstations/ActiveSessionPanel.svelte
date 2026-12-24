@@ -56,7 +56,7 @@
   let pendingRevokeViewer = $state<WorkstationSessionMember | null>(null);
 
   const busy = $derived(busyAction !== '');
-  const locked = $derived(disabled || busy);
+  const locked = $derived(disabled || busy || session.phase === 'ending');
   const started = $derived(session.started_at_ms ? formatActivityTime(session.started_at_ms) : null);
   const presentation = $derived(presentationLabel(session.presentation, session.presentation_label));
   const agent = $derived(agentOverride ?? session.agent ?? null);

@@ -5703,6 +5703,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "“工作”已关闭。请在“工作站设置”中选择已批准的应用程序并开启“工作”。",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "“工作”已就绪，但无法打开 {names}。可能是文件已被移动，也可能是 Windows 不允许“工作”打开它。请在“工作站设置”中检查已批准的应用程序。",
 "Work is ready.": "“工作”已就绪。",
+"Work is ending on the PC. Try again in a moment.": "电脑上的工作站正在结束。请稍后重试。",
 "Work is starting": "“工作”正在启动",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "“工作”仍在电脑上运行，但目前无法显示它的任何窗口。请稍后重试。",
 "Work journal full": "工作日志已满",

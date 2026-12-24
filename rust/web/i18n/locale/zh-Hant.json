@@ -5708,6 +5708,7 @@
 "Work is off. Choose approved applications and turn on Work in Setup.": "工作站已關閉。請在「設定」中選擇已核准的應用程式並開啟工作站。",
 "Work is ready, but can't open {names}. Either the file was moved, or Windows does not let Work open it. Check the approved applications in Setup.": "工作站已就緒，但無法開啟 {names}。可能是檔案已被移動，也可能是 Windows 不允許工作站開啟它。請在「設定」中檢查已核准的應用程式。",
 "Work is ready.": "工作站已就緒。",
+"Work is ending on the PC. Try again in a moment.": "電腦上的工作站正在結束。請稍後再試一次。",
 "Work is starting": "工作站正在啟動",
 "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.": "工作站仍在電腦上執行，但目前無法顯示它的任何視窗。請稍後再試一次。",
 "Work journal full": "工作站記錄已滿",
