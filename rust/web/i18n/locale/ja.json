@@ -5044,6 +5044,7 @@
 "The virtual display isn’t ready": "仮想ディスプレイの準備ができていません",
 "The virtual display layout ({selection}) could not be applied to this remote monitor ({error}), so the other displays stay as they are. Check Windows display settings and reconnect.": "仮想ディスプレイの配置（{selection}）をこのリモートモニターに適用できなかったため（{error}）、他のディスプレイはそのままです。Windows のディスプレイ設定を確認して、接続し直してください。",
 "The virtual display stayed black with the D3D12 copy queue, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 copy queue for virtual displays to Off.": "D3D12 コピーキューで仮想ディスプレイが真っ黒のままだったため、Rubylight が再起動するまで D3D11 を使います。繰り返す場合は、「仮想ディスプレイの D3D12 コピーキュー」を「オフ」にしてください。",
+"The virtual display uses D3D11, because the display driver encodes its picture itself.": "ディスプレイドライバーが画像を自らエンコードするため、仮想ディスプレイは D3D11 を使います。",
 "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.": "D3D12 コピーキューが「オフ」に設定されているため、仮想ディスプレイは D3D11 を使います。",
 "The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for RDNA 3 cards only (Radeon RX 7000), and this PC draws it on {gpu}.": "仮想ディスプレイは D3D11 を使います。「自動」が D3D12 コピーキューをオンにするのは RDNA 3 のカード (Radeon RX 7000) だけで、この PC は {gpu} で描画しています。",
 "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "仮想ディスプレイは D3D11 を使います。どのグラフィックカードが描画するか確実ではありません。「グラフィックカード」で選んでください。",

@@ -4,7 +4,7 @@
 //! The copy queue does not wait behind a game that fills the graphics card, which makes a stream
 //! beside such a game smoother on RDNA 3. On an RX 9070 XT it slowed 4K HDR down (issue #256), and
 //! nothing is known about the other cards. So Automatic turns it on for RDNA 3 only, and stays on
-//! D3D11 wherever something is not certain. The choice is made when a display is created. A display
+//! D3D11 wherever something is not certain, and where the display driver encodes the pictures itself. The choice is made when a display is created. A display
 //! that fails with the copy queue is created again on D3D11 and stays there until the host restarts
 //! ([`Ledger`]).
 //!
@@ -189,6 +189,8 @@ impl Trouble {
 pub enum Why {
     SetOn,
     SetOff,
+    /// The display driver encodes the pictures itself, which it does from D3D11.
+    DriverEncodes,
     Rdna3(String),
     NotRdna3(String),
     UnknownCard,
@@ -221,6 +223,7 @@ impl Decision {
         match &self.why {
             Why::SetOn => "The virtual display uses the D3D12 copy queue because it is set to On.".into(),
             Why::SetOff => "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.".into(),
+            Why::DriverEncodes => "The virtual display uses D3D11, because the display driver encodes its picture itself.".into(),
             Why::Rdna3(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu}, RDNA 3)."),
             Why::NotRdna3(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for RDNA 3 cards only (Radeon RX 7000), and this PC draws it on {gpu}."),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
@@ -240,14 +243,19 @@ pub struct Pc<'a> {
     pub driver: bool,
     /// The card that will render the display ([`rendering`]).
     pub card: Option<&'a Card>,
+    /// The display driver is to encode this display's pictures itself. False where that is off,
+    /// was given up or doesn't cover the card or the stream: everything is then as without it.
+    pub driver_encodes: bool,
 }
 
 /// The swap chain for a display about to be created. A person's choice wins wherever the PC can
-/// honour it; Automatic turns the copy queue on only when everything about the PC is known.
+/// honour it. Automatic leaves the display on D3D11 when the driver encodes, and otherwise turns
+/// the copy queue on only when everything about the PC is known.
 pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision {
     let old = |unknown| pc.build.map_or(unknown, |build| build < FIRST_BUILD);
     let why = match (choice, trouble) {
         (Choice::Off, _) => Why::SetOff,
+        (Choice::Automatic, None) if pc.driver_encodes => Why::DriverEncodes,
         (_, Some(trouble)) => Why::Trouble(trouble),
         (_, None) if old(false) => Why::OldWindows,
         (_, None) if !pc.driver => Why::Driver,

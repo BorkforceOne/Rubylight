@@ -19,6 +19,7 @@ fn capable(card: Option<&Card>) -> Pc<'_> {
         build: Some(W11_24H2),
         driver: true,
         card,
+        driver_encodes: false,
     }
 }
 /// A display on the copy queue or on D3D11, copied at normal priority.
@@ -108,6 +109,45 @@ fn automatic_stays_on_d3d11_wherever_something_is_not_certain() {
     for pc in [capable(None), old_driver] {
         assert!(!automatic(pc).d3d12);
     }
+}
+
+#[test]
+fn a_driver_that_encodes_gets_d3d11_unless_the_copy_queue_is_set_to_on() {
+    let gpu = rx7900();
+    // It needs no Windows with a copy queue, and no certain card.
+    for card in [Some(&gpu), None] {
+        for driver in [true, false] {
+            let pc = Pc {
+                driver,
+                driver_encodes: true,
+                ..capable(card)
+            };
+            let automatic = decide(Choice::Automatic, pc, None);
+            assert_eq!(
+                (automatic.d3d12, automatic.why),
+                (false, Why::DriverEncodes)
+            );
+            assert_eq!(decide(Choice::Off, pc, None).why, Why::SetOff);
+        }
+    }
+    let pc = Pc {
+        driver_encodes: true,
+        ..capable(Some(&gpu))
+    };
+    let on = decide(Choice::On, pc, None);
+    assert_eq!((on.d3d12, on.why), (true, Why::SetOn));
+    // The copy queue's trouble stays on the card.
+    let failed = decide(Choice::Automatic, pc, Some(Trouble::NoPicture));
+    assert_eq!(
+        (failed.d3d12, failed.trouble()),
+        (false, Some(Trouble::NoPicture))
+    );
+    // Given up, off or not covered: as without it.
+    let without = decide(Choice::Automatic, capable(Some(&gpu)), None);
+    assert_eq!(
+        (without.d3d12, without.why),
+        (true, Why::Rdna3(gpu.name.clone()))
+    );
 }
 
 #[test]

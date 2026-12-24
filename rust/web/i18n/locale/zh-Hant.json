@@ -5047,6 +5047,7 @@
 "The virtual display isn’t ready": "虛擬顯示器尚未就緒",
 "The virtual display layout ({selection}) could not be applied to this remote monitor ({error}), so the other displays stay as they are. Check Windows display settings and reconnect.": "無法將虛擬顯示器配置（{selection}）套用到此遠端顯示器（{error}），因此其他顯示器維持原狀。請檢查 Windows 顯示設定並重新連線。",
 "The virtual display stayed black with the D3D12 copy queue, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 copy queue for virtual displays to Off.": "虛擬顯示器使用 D3D12 複製佇列時一直黑畫面，因此在 Rubylight 重新啟動前使用 D3D11。如果再次發生，請將「虛擬顯示器的 D3D12 複製佇列」設為「關閉」。",
+"The virtual display uses D3D11, because the display driver encodes its picture itself.": "虛擬顯示器使用 D3D11，因為顯示驅動程式會自行編碼其畫面。",
 "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.": "虛擬顯示器使用 D3D11，因為 D3D12 複製佇列設為「關閉」。",
 "The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for RDNA 3 cards only (Radeon RX 7000), and this PC draws it on {gpu}.": "虛擬顯示器使用 D3D11：「自動」只為 RDNA 3 顯示卡 (Radeon RX 7000) 開啟 D3D12 複製佇列，而這台電腦在 {gpu} 上繪製它。",
 "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "虛擬顯示器使用 D3D11：無法確定由哪張顯示卡繪製。請在「顯示卡」中選擇一張。",

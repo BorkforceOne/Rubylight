@@ -177,6 +177,7 @@ pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
                 Vec::new()
             }
         }),
+        driver_encodes: false,
     }
 }
 

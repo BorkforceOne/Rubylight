@@ -54,6 +54,8 @@ pub struct SwapChainOptions {
     /// ([`CopyPriority::wanted`]).
     pub raise_copies: bool,
     pub cards: CardList,
+    /// The display driver is to encode this display's pictures ([`Pc::driver_encodes`]).
+    pub driver_encodes: bool,
 }
 
 /// The swap chain Automatic chooses on this PC, for the settings page: `card` is the one a
@@ -63,6 +65,7 @@ pub fn automatic_swap_chain(driver: bool, card: Option<&Card>) -> Decision {
         build: windows_build(),
         driver,
         card,
+        driver_encodes: false,
     };
     decide(Choice::Automatic, pc, None)
 }
@@ -88,6 +91,7 @@ impl SwapChain {
             build: windows_build(),
             driver: driver.supports_d3d12_swap_chain(),
             card: rendering(&cards, adapter.map(|adapter| adapter.luid)),
+            driver_encodes: options.swap_chain.driver_encodes,
         };
         let (trouble, lowered) = {
             let ledger = crate::lock_unpoisoned(&LEDGER);
