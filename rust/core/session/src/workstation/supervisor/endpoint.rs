@@ -62,6 +62,7 @@ pub struct Endpoint<P: HelperPlatform> {
     desktop: Option<RetainedDesktop>,
     peer: Option<P::Peer>,
     worker: Option<P::Worker>,
+    entered: bool,
     approvals: Approvals,
 }
 
@@ -73,6 +74,7 @@ impl<P: HelperPlatform> Endpoint<P> {
             desktop: None,
             peer: None,
             worker: None,
+            entered: false,
             approvals: Approvals::default(),
         }
     }
@@ -108,6 +110,13 @@ impl<P: HelperPlatform> Endpoint<P> {
         self.worker.is_some() && matches!(self.responder.phase, super::Phase::Bound)
     }
 
+    /// This worker has refused or lost its session. It can only be stopped now, and its other
+    /// pipes get no answer. Its process has to end: the host would wait there for its full time,
+    /// and once more for the clean-up that the end of the process proves at once.
+    pub fn lost(&self) -> bool {
+        self.entered && !self.worker_bound() && !self.finished()
+    }
+
     pub fn answer_with_worker(
         &mut self,
         request: Request,
@@ -123,6 +132,7 @@ impl<P: HelperPlatform> Endpoint<P> {
                 }
                 Command::Enter { parent, child } => {
                     self.worker = Some(self.platform.enter(ChildSessions { parent, child })?);
+                    self.entered = true;
                     Ok(Status::Ready {})
                 }
                 Command::Pin { pid, created } => {

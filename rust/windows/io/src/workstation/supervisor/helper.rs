@@ -515,7 +515,8 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
                     drop(microphone_pipe.take());
                 }
             }
-            if !endpoint.worker_bound() {
+            // What a lost worker's streams still hear is said below, and its end lets go of all.
+            if !endpoint.worker_bound() && !endpoint.lost() {
                 video.pending.clear();
                 video.feeds.clear();
                 video.factory.clear();
@@ -527,11 +528,12 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
         if active && checked.elapsed() >= Duration::from_secs(1) {
             endpoint.heartbeat();
             checked = Instant::now();
-            if !endpoint.worker_bound() {
-                video.pending.clear();
-                video.feeds.clear();
-                video.factory.clear();
-            }
+        }
+        if endpoint.lost() {
+            video.last_answers();
+            return Err(
+                anyhow::anyhow!("workstation worker lost its session").context(HelperStep::Worker)
+            );
         }
         match (services.as_mut(), endpoint.bound_worker()) {
             (Some(server), Some((worker, generation))) => {

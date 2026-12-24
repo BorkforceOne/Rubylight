@@ -1109,6 +1109,124 @@ fn a_worker_answers_for_a_program_it_cannot_open_and_ends_for_anything_else() {
     assert!(matches!(status, Status::Refused { .. }));
 }
 
+/// A worker that can only be stopped answers on none of its other pipes, so the host waited 12 s
+/// there and 10 s more for its clean-up. It ends itself. One that says no and goes on stays.
+#[test]
+fn only_a_worker_that_can_do_nothing_more_ends_itself() {
+    struct Child<'a>(&'a std::cell::Cell<bool>);
+    impl HelperPlatform for Child<'_> {
+        type Worker = ();
+        type Peer = ();
+        fn owner(&self, _: u32, _: bool) -> Result<RetainedDesktop> {
+            unreachable!()
+        }
+        fn enter(&self, _: ChildSessions) -> Result<()> {
+            self.check_worker(&())
+        }
+        fn pin(&self, _: ChildSessions, _: u32, _: u64) -> Result<((), u64)> {
+            unreachable!()
+        }
+        fn check_peer(&self, _: &()) -> Result<()> {
+            unreachable!()
+        }
+        fn check_worker(&self, _: &()) -> Result<()> {
+            require(self.0.get())
+        }
+    }
+    /// Has no window and starts nothing.
+    struct Nothing;
+    impl WorkerHandler<()> for Nothing {
+        fn provision(&mut self, _: &(), _: Provision) -> Result<()> {
+            Err(RefusalReason::Application.into_error())
+        }
+        fn launch(&mut self, _: &(), _: u64, _: LaunchRequest) -> Result<LaunchReply> {
+            Err(ProviderError::Unavailable)
+        }
+        fn select(
+            &mut self,
+            _: &(),
+            _: u64,
+            _: ApprovalScope,
+            _: Application,
+        ) -> Result<Selection> {
+            Err(ProviderError::Unavailable)
+        }
+        fn bind(&mut self, _: &(), _: Binding) -> Result<()> {
+            Err(ProviderError::Unavailable)
+        }
+    }
+    let scope = ApprovalScope::new(
+        crate::workstation::AttachmentId(uuid::Uuid::new_v4()),
+        crate::workstation::PresentationId::new(),
+    );
+    let ChildSessions { parent, child } = PAIR;
+    let enter = || req(1, Command::Enter { parent, child });
+    let well = std::cell::Cell::new(true);
+
+    // A start that is refused is answered in words, and the host stops the worker then.
+    well.set(false);
+    let mut worker = Endpoint::new(Role::Worker, Child(&well));
+    assert!(!worker.lost());
+    assert!(worker.answer(enter()).unwrap().is_refused() && !worker.lost());
+    worker.answer(req(2, Command::Stop {})).unwrap();
+    assert!(worker.finished() && !worker.lost());
+
+    well.set(true);
+    let entered = || {
+        let mut worker = Endpoint::new(Role::Worker, Child(&well));
+        worker.answer(enter()).unwrap();
+        worker
+    };
+    // Every no after which it goes on.
+    let mut worker = entered();
+    let application = Application {
+        id: 8,
+        reopen: None,
+    };
+    for (sequence, command) in (2..).zip([
+        Command::Check {},
+        Command::ProvisionApplication {
+            approval: Box::new(fixture_provision(7)),
+        },
+        Command::ApplicationLaunch {
+            request: LaunchRequest::Prepare {
+                application_id: 7,
+                scope,
+            },
+        },
+        Command::SelectVideo { application, scope },
+        Command::BindVideo {
+            pipe: [4; 16],
+            selection: Selection::new(4, scope).unwrap(),
+        },
+        Command::Check {},
+    ]) {
+        let reply = worker.answer_with_worker(req(sequence, command), Some(&mut Nothing));
+        assert!(!reply.unwrap().is_refused() && !worker.lost(), "{sequence}");
+    }
+    worker.heartbeat();
+    assert!(!worker.lost());
+    // Stopped, it leaves in good order.
+    worker.answer(req(8, Command::Stop {})).unwrap();
+    assert!(worker.finished() && !worker.lost());
+
+    // The host's look finds the session gone first, or the worker's own does.
+    let mut worker = entered();
+    well.set(false);
+    assert!(
+        worker
+            .answer(req(2, Command::Check {}))
+            .unwrap()
+            .is_refused()
+    );
+    assert!(worker.lost() && worker.bound_worker().is_none());
+    well.set(true);
+    let mut worker = entered();
+    well.set(false);
+    worker.heartbeat();
+    assert!(worker.lost());
+}
+
 #[test]
 fn local_withdrawal_is_generation_bound_and_lost_ack_retires_the_worker() {
     for fail in ["", "lost_withdrawal"] {
