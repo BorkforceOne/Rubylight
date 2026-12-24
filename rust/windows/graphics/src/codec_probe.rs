@@ -94,6 +94,23 @@ impl std::fmt::Display for Crashed {
 }
 impl std::error::Error for Crashed {}
 
+/// The worker answered and no PyroWave mode worked, with what each said: the runtime is missing
+/// or of another version, or the card or its driver cannot do it. Asking again changes nothing
+/// until the driver does.
+#[derive(Debug)]
+pub struct NoUsableMode(String);
+impl std::fmt::Display for NoUsableMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no usable codec mode: {}", self.0)
+    }
+}
+impl std::error::Error for NoUsableMode {}
+impl NoUsableMode {
+    pub fn new(said: impl Into<String>) -> Self {
+        Self(said.into())
+    }
+}
+
 impl SessionNotReady {
     /// For a fake probe in tests.
     pub fn new(message: impl Into<String>) -> Self {
@@ -302,7 +319,9 @@ fn run(
                 );
                 return Ok(flags);
             }
-            ensure!(flags != 0, "no usable codec mode: {}", errors.join("; "));
+            if flags == 0 {
+                return Err(NoUsableMode::new(errors.join("; ")).into());
+            }
             for error in errors {
                 tracing::debug!(%error, "optional codec mode unavailable");
             }

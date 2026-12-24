@@ -224,6 +224,26 @@ pub fn gpu_of(device: &ID3D11Device) -> Gpu {
     read().unwrap_or_default()
 }
 
+/// The identity of each graphics card. Windows gives a card another one when its driver is
+/// replaced, so this changes with a driver update. No driver is asked.
+pub fn adapters() -> String {
+    // SAFETY: `CreateDXGIFactory1` creates a new factory with no borrowed pointers.
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return String::new();
+    };
+    let mut cards = vec![];
+    // SAFETY: each call returns an owned adapter or descriptor, until no adapter is left.
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(cards.len() as u32) } {
+        // SAFETY: `adapter` is the owned one just returned.
+        let luid = unsafe { adapter.GetDesc1() }.map(|desc| desc.AdapterLuid);
+        cards.push(luid.map_or_else(
+            |_| "?".into(),
+            |luid| format!("{:x}:{:x}", luid.HighPart, luid.LowPart),
+        ));
+    }
+    cards.join(" ")
+}
+
 fn read_primary_gpu() -> (Option<String>, Option<String>) {
     // SAFETY: `CreateDXGIFactory1` creates a new factory with no borrowed pointers.
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {

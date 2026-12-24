@@ -6072,6 +6072,7 @@
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth}비트",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"클립 {clips}{value}개, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec}은(는) 기기에 제공되지 않습니다: 확인이 {crashes}번 비정상 종료되었습니다({reason}). Rubylight가 다시 시작한 뒤 다시 시도합니다.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec}은(는) 기기에 제공되지 않습니다: 확인에 실패했습니다({reason}). Rubylight는 그래픽 드라이버를 업데이트하거나 다시 시작한 뒤에 다시 확인합니다.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec}은(는) 기기에 제공되지 않습니다: 확인에 실패했습니다({reason}). 스트림이 없을 때 Rubylight가 다시 시도합니다.",
 "{codec} · {width}×{height} · {fps} fps{value}": "{codec} · {width}×{height} · {fps} FPS{value}",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} 새로 고쳐 편집 내용을 버리고 저장된 권한을 확인한 다음 다시 시도하세요.",

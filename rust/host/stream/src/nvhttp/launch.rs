@@ -267,6 +267,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         return launch_response(Err(error), requested, reply, resume, false);
     }
     h.request_codec_probe();
+    h.ask_pyrowave();
     let owner = match validate_launch_request(&h, &client, control) {
         ControlFlow::Continue(owner) => owner,
         ControlFlow::Break(response) => return response,

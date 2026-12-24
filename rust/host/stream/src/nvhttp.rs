@@ -491,6 +491,7 @@ async fn applist(
         return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Turn on &quot;List apps&quot; for this device in the Rubylight console</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
     }
     h.request_codec_probe();
+    h.ask_pyrowave();
     h.wait_for_startup_codecs(STARTUP_CODEC_WAIT).await;
     // ApolloSync or MoonDeckBuddy may have changed apps.json since the last list.
     let reloading = h.clone();

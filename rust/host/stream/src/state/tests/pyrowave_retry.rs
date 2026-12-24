@@ -47,15 +47,14 @@ fn a_timeout_is_probed_again_soon_and_then_only_after_a_while() {
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
 
-/// Nightjar #453: a probe that found no usable mode, or was refused,
-/// is tried again as soon as a device asks, and the console says why
-/// PyroWave is missing.
+/// Nightjar #453: a probe that was refused is tried again when a device
+/// asks, and the console says why PyroWave is missing.
 #[test]
 fn a_device_that_asks_has_a_failed_probe_tried_again_at_once() {
     static CALLS: AtomicU32 = AtomicU32::new(0);
     fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
         match CALLS.fetch_add(1, Ordering::AcqRel) {
-            0 => Ok(0),
+            0 => anyhow::bail!("the driver says no"),
             _ => Ok(PYROWAVE),
         }
     }
@@ -64,9 +63,9 @@ fn a_device_that_asks_has_a_failed_probe_tried_again_at_once() {
     let host = f.host.clone();
     let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
     until("the console says why", || warning(&f).is_some());
-    assert!(warning(&f).unwrap().contains("no usable codec mode"));
+    assert!(warning(&f).unwrap().contains("the driver says no"));
     let asked = Instant::now();
-    f.host.request_codec_probe();
+    f.host.ask_pyrowave();
     assert_eq!(retry.join().unwrap(), 2);
     // Well before the next try would have come by itself.
     assert!(
@@ -76,6 +75,40 @@ fn a_device_that_asks_has_a_failed_probe_tried_again_at_once() {
     );
     assert_eq!(warning(&f), None);
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
+}
+
+/// No usable mode: however often devices ask, the next check waits for other
+/// drivers.
+#[test]
+fn a_pc_that_cannot_do_it_is_checked_again_only_after_a_driver_change() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    static DRIVERS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
+        match CALLS.fetch_add(1, Ordering::AcqRel) {
+            0 => Ok(0),
+            _ => Ok(PYROWAVE),
+        }
+    }
+    let f = Fixture::new();
+    f.host.codecs.store(STANDARD, Ordering::Release);
+    f.host.pyrowave_gate.lock().unwrap().drivers = || DRIVERS.load(Ordering::Acquire).to_string();
+    let host = f.host.clone();
+    let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
+    until("the console says why", || warning(&f).is_some());
+    let said = warning(&f).unwrap();
+    assert!(said.contains("no usable codec mode"), "{said}");
+    assert!(said.contains("graphics driver update"), "{said}");
+    let asked = Instant::now();
+    while asked.elapsed() < PYROWAVE_AGAIN + Duration::from_millis(500) {
+        f.host.ask_pyrowave();
+        f.host.stream_asks_pyrowave();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(CALLS.load(Ordering::Acquire), 1);
+    DRIVERS.store(1, Ordering::Release);
+    f.host.ask_pyrowave();
+    assert_eq!(retry.join().unwrap(), 2);
+    assert_eq!(warning(&f), None);
 }
 
 #[test]
@@ -97,7 +130,7 @@ fn nothing_is_probed_while_a_stream_runs() {
         .unwrap()
         .teardown
         .insert("stream".into(), Instant::now());
-    f.host.request_codec_probe();
+    f.host.ask_pyrowave();
     std::thread::sleep(PYROWAVE_AGAIN + Duration::from_millis(500));
     assert_eq!(CALLS.load(Ordering::Acquire), 1);
     f.host.sessions.lock().unwrap().teardown.clear();
@@ -120,7 +153,7 @@ fn three_crashed_workers_end_it_until_a_restart() {
     assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, crashes), 2);
     assert_eq!(CALLS.load(Ordering::Acquire), 3);
     assert!(warning(&f).unwrap().contains("crashed 3 times"));
-    f.host.request_codec_probe();
+    f.host.ask_pyrowave();
     f.host.pass_pyrowave_probe(&config, 0, true, crashes);
     assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, crashes), 0);
     assert_eq!(CALLS.load(Ordering::Acquire), 3);

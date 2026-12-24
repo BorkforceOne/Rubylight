@@ -6087,6 +6087,7 @@
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} 位元",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} 個片段，已使用 {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} 未提供給裝置：其檢查已當掉 {crashes} 次（{reason}）。Rubylight 重新啟動後會再試一次。",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} 未提供給裝置：其檢查失敗（{reason}）。Rubylight 會在顯示卡驅動程式更新或重新啟動後再次檢查。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} 未提供給裝置：其檢查失敗（{reason}）。沒有串流執行時，Rubylight 會再試一次。",
 "{codec} · {width}×{height} · {fps} fps{value}": "{codec} · {width}×{height} · {fps} FPS{value}",
 "{codec}, HDR": "{codec}，HDR",

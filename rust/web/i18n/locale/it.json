@@ -6037,6 +6037,7 @@
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} bit",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"one":"{clips}{value} clip, {used}","other":"{clips}{value} clip, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} non è offerto ai dispositivi: la sua verifica si è arrestata in modo anomalo {crashes} volte ({reason}). Rubylight riproverà dopo un riavvio.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} non è offerto ai dispositivi: la sua verifica non è riuscita ({reason}). Rubylight lo ricontrolla dopo un aggiornamento del driver grafico o un riavvio.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} non è offerto ai dispositivi: la sua verifica non è riuscita ({reason}). Rubylight riprova mentre non è in corso alcuno stream.",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} Aggiorna per scartare le modifiche e controllare le autorizzazioni salvate prima di riprovare.",
 "{couchMenuKeyboardChord} (not a choice)": "{couchMenuKeyboardChord} (non valida)",

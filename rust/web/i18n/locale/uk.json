@@ -6174,6 +6174,7 @@
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} біт",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"one":"{clips}{value} кліп, {used}","few":"{clips}{value} кліпи, {used}","many":"{clips}{value} кліпів, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} не пропонується пристроям: перевірка аварійно завершилася {crashes} рази ({reason}). Rubylight спробує знову після перезапуску.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} не пропонується пристроям: перевірка не вдалася ({reason}). Rubylight перевірить знову після оновлення графічного драйвера або перезапуску.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} не пропонується пристроям: перевірка не вдалася ({reason}). Rubylight спробує знову, коли немає активних трансляцій.",
 "{codec} · {width}×{height} · {fps} fps{value}": "{codec} · {width}×{height} · {fps} FPS{value}",
 "{codec}, HDR": "{codec}, HDR",

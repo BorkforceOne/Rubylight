@@ -94,6 +94,9 @@ pub(super) async fn serverinfo(
     h.wait_for_startup_packed(deadline).await;
     let config = h.config_snapshot();
     let client = authenticated(&h, &connection, 0).ok();
+    if client.is_some() {
+        h.ask_pyrowave();
+    }
     let device_config = client
         .as_ref()
         .and_then(|client| crate::stream::device_config(&h, client).ok());
@@ -560,6 +563,22 @@ mod tests {
             );
             let header = response.headers().get("keep-alive");
             assert_eq!(header.map(|value| value.to_str().unwrap()), expected);
+        }
+    }
+
+    /// Anybody on the network can ask; only a paired device may start a PyroWave check.
+    #[tokio::test]
+    async fn only_a_paired_device_asks_for_a_pyrowave_check() {
+        let f = crate::state::test_support::Fixture::new();
+        f.client(u32::MAX);
+        for (tls, asked) in [(false, false), (true, true)] {
+            super::serverinfo(
+                State(f.host.clone()),
+                Extension(f.connection(tls)),
+                axum::http::HeaderMap::new(),
+            )
+            .await;
+            assert_eq!(f.host.pyrowave_asked(), asked, "tls={tls}");
         }
     }
 

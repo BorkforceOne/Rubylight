@@ -6054,6 +6054,7 @@
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} bits",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"one":"{clips}{value} clip, {used}","other":"{clips}{value} clips, {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} n’est pas proposé aux appareils : sa vérification a planté {crashes} fois ({reason}). Rubylight réessaiera après un redémarrage.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} n’est pas proposé aux appareils : sa vérification a échoué ({reason}). Rubylight le vérifiera de nouveau après une mise à jour du pilote graphique ou un redémarrage.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} n’est pas proposé aux appareils : sa vérification a échoué ({reason}). Rubylight réessaie quand aucun stream n’est en cours.",
 "{codec} · {width}×{height} · {fps} fps{value}": "{codec} · {width}×{height} · {fps} FPS{value}",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} Actualisez pour abandonner vos modifications et vérifier les autorisations enregistrées avant de réessayer.",

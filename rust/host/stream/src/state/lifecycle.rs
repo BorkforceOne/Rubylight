@@ -912,7 +912,7 @@ impl Host {
             packed_probe_pending: std::sync::atomic::AtomicU8::new(0),
             packed_session_waits: std::sync::atomic::AtomicU8::new(0),
             packed_codec_missing: std::sync::atomic::AtomicU8::new(0),
-            pyrowave_asked: Default::default(),
+            pyrowave_gate: Mutex::new(codec_probe::new_pyrowave_gate()),
             pyrowave_retrying: Default::default(),
             pyrowave_crashes: Default::default(),
             packed_reprobing: std::sync::atomic::AtomicBool::new(false),

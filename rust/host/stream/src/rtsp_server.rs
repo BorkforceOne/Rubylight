@@ -642,6 +642,9 @@ async fn connection(
                         tracing::warn!(codec = negotiated.codec, ten_bit = negotiated.ten_bit(), %detail, "refusing stream: requested codec is unavailable");
                         h.record_launch_failure(&launch.client.uuid, &detail);
                         note_codec_refusal(&launch.warnings, Some(detail));
+                        if negotiated.codec == 3 {
+                            h.stream_asks_pyrowave();
+                        }
                     } else {
                         let mut packed_refusal: Option<String> = None;
                         if negotiated.chroma_packing != 0 {

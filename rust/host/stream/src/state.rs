@@ -28,6 +28,7 @@ pub(crate) mod lost_connection;
 pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
+mod pyrowave_gate;
 mod rehearsal_note;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -179,7 +180,7 @@ pub struct Host {
     /// about once each.
     packed_codec_missing: std::sync::atomic::AtomicU8,
     /// A device asked for the host's information since the last PyroWave probe.
-    pyrowave_asked: std::sync::atomic::AtomicBool,
+    pyrowave_gate: Mutex<pyrowave_gate::Gate>,
     /// A thread is probing PyroWave again (`codec_probe`).
     pyrowave_retrying: std::sync::atomic::AtomicBool,
     /// PyroWave probes whose worker crashed since the host started.

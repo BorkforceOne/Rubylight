@@ -102,12 +102,22 @@ pub(super) const PYROWAVE_AGAIN: Duration = if cfg!(any(test, feature = "test-su
     Duration::from_secs(600)
 };
 
-/// The least time between two probes that devices ask for.
-const PYROWAVE_ASKED_GAP: Duration = if cfg!(any(test, feature = "test-support")) {
+/// The least time from a failed check to the first one a device asks for; it doubles up to
+/// [`PYROWAVE_AGAIN`].
+const PYROWAVE_FIRST_GAP: Duration = if cfg!(any(test, feature = "test-support")) {
     Duration::from_millis(100)
 } else {
-    CODEC_RETRY_MIN
+    Duration::from_secs(30)
 };
+
+/// When a failed PyroWave check runs again.
+pub(super) fn new_pyrowave_gate() -> pyrowave_gate::Gate {
+    pyrowave_gate::Gate::new(
+        PYROWAVE_FIRST_GAP,
+        PYROWAVE_AGAIN,
+        butterpollo_win_graphics::host_diag::adapters,
+    )
+}
 
 /// Why the console lists PyroWave as not offered.
 pub(super) const PYROWAVE_WARNING: &str = "pyrowave_check";
@@ -233,9 +243,23 @@ impl Host {
             self.codec_probe_requested
                 .store(true, std::sync::atomic::Ordering::Release);
         }
-        // Heard only by a PyroWave probe that failed and waits to run again.
-        self.pyrowave_asked
-            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// A paired device asks: a PyroWave check that failed may run again ([`pyrowave_gate`]).
+    /// Never for a request that has not proved who it is.
+    pub fn ask_pyrowave(&self) {
+        self.pyrowave_gate.lock().unwrap().ask();
+    }
+
+    /// A device has asked since the last PyroWave check.
+    #[cfg(test)]
+    pub(crate) fn pyrowave_asked(&self) -> bool {
+        self.pyrowave_gate.lock().unwrap().was_asked()
+    }
+
+    /// A stream asks for PyroWave while it is not offered.
+    pub fn stream_asks_pyrowave(&self) {
+        self.pyrowave_gate.lock().unwrap().stream_asks();
     }
 
     /// Wait up to `limit` for the startup probe's standard codecs. A client
@@ -815,10 +839,12 @@ impl Host {
     /// Counts a PyroWave probe's crash and tells the console why PyroWave is not
     /// offered, or that it is again. A probe that found no usable mode failed.
     fn note_pyrowave(&self, result: Result<u32>, standard: bool) -> Result<u32> {
-        use butterpollo_win_graphics::codec_probe::{Crashed, Interrupted, SessionNotReady};
-        let result = result.and_then(|flags| {
-            anyhow::ensure!(flags != 0, "no usable codec mode");
-            Ok(flags)
+        use butterpollo_win_graphics::codec_probe::{
+            Crashed, Interrupted, NoUsableMode, SessionNotReady,
+        };
+        let result = result.and_then(|flags| match flags {
+            0 => Err(NoUsableMode::new("no mode worked").into()),
+            flags => Ok(flags),
         });
         let error = match &result {
             Ok(_) => {
@@ -835,6 +861,11 @@ impl Host {
             self.pyrowave_crashes
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
+        let lasting = error.is::<NoUsableMode>();
+        self.pyrowave_gate
+            .lock()
+            .unwrap()
+            .failed(Instant::now(), lasting);
         // With no video encoder at all, that warning says more.
         if standard {
             let reason: String = format!("{error:#}").chars().take(300).collect();
@@ -844,6 +875,10 @@ impl Host {
             let message = if self.pyrowave_crashed_out() {
                 format!(
                     "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart."
+                )
+            } else if lasting {
+                format!(
+                    "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart."
                 )
             } else {
                 format!(
@@ -962,8 +997,7 @@ impl Host {
     /// until a restart (nightjar #453). The first try waits `delay`, and a
     /// probe that ran before the signed-in user's session was ready, as when the
     /// host starts with Windows, or crashed once, is tried again at once. After
-    /// that it is tried every [`PYROWAVE_AGAIN`], and when a device asks for
-    /// the host's information. A stream that starts stops the probe until it has
+    /// that [`pyrowave_gate`] says when. A stream that starts stops the probe until it has
     /// ended, which counts as no attempt. Ends once PyroWave is offered, once
     /// [`CRASH_ATTEMPTS`] probes have crashed (issue #94), or with the host.
     /// Returns the attempts made.
@@ -984,7 +1018,6 @@ impl Host {
         // A short wait, or `None` for the long one.
         let mut soon = (delay < PYROWAVE_AGAIN).then_some(delay);
         let mut attempts = 0;
-        let mut last = Instant::now();
         loop {
             if self.pyrowave_crashed_out()
                 || self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0
@@ -993,9 +1026,10 @@ impl Host {
             }
             let ready = match soon {
                 Some(delay) => self.wait_for_session(delay, "PyroWave"),
-                None => self.wait_for_pyrowave_again(last),
+                None => self.wait_for_pyrowave_again(),
             };
-            if !ready {
+            // Another check may have found it while this one waited.
+            if !ready || self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0 {
                 return attempts;
             }
             let config = self.config.read().unwrap().clone();
@@ -1010,8 +1044,9 @@ impl Host {
                 continue;
             }
             attempts += 1;
-            last = Instant::now();
-            self.pyrowave_asked.store(false, Ordering::Release);
+            if result.is_err() && self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0 {
+                return attempts;
+            }
             let standard = self.codecs.load(Ordering::Acquire) & STANDARD_CODECS != 0;
             let error = match self.note_pyrowave(result, standard) {
                 Ok(optional) => {
@@ -1037,10 +1072,9 @@ impl Host {
         }
     }
 
-    /// Wait until [`PYROWAVE_AGAIN`] has passed since `last`, or a device asked,
-    /// and until a user is signed in and no stream has run or started for
+    /// Wait until [`pyrowave_gate`] is due, a user is signed in and no stream has run or started for
     /// `PROBE_IDLE`. False when the host is stopping.
-    fn wait_for_pyrowave_again(&self, last: Instant) -> bool {
+    fn wait_for_pyrowave_again(&self) -> bool {
         use std::sync::atomic::Ordering;
         let mut idle_since = None;
         loop {
@@ -1051,10 +1085,8 @@ impl Host {
             {
                 idle_since = None;
             } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE
-                && (last.elapsed() >= PYROWAVE_AGAIN
-                    || (self.pyrowave_asked.load(Ordering::Acquire)
-                        && last.elapsed() >= PYROWAVE_ASKED_GAP))
                 && self.probe_session_ready()
+                && self.pyrowave_gate.lock().unwrap().due(Instant::now())
             {
                 return true;
             }
