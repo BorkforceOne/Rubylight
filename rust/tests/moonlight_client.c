@@ -442,7 +442,7 @@ static int video_frame(PDECODE_UNIT unit){
                 fprintf(file,"BPFRAME %d %d %s %d %d %d %d\n",frame->width,frame->height,desc->name,desc->comp[0].depth,frame->color_range,frame->colorspace,desc->nb_components);
                 for(int plane=0;plane<3&&frame->data[plane];plane++){
                     int w=plane?AV_CEIL_RSHIFT(frame->width,desc->log2_chroma_w):frame->width,h=plane?AV_CEIL_RSHIFT(frame->height,desc->log2_chroma_h):frame->height;
-                    int step=(desc->flags&AV_PIX_FMT_FLAG_PLANAR)||plane==0?1:2;
+                    int step=plane&&desc->comp[1].plane==desc->comp[2].plane?2:1; /* NV12 and P010 count as planar, too */
                     for(int y=0;y<h;y++)fwrite(frame->data[plane]+(size_t)y*frame->linesize[plane],1,(size_t)w*bytes*step,file);
                 }
             }
@@ -653,6 +653,15 @@ int main(int argc,char**argv){
         if(requested_format&~(VIDEO_FORMAT_H264|VIDEO_FORMAT_H265|VIDEO_FORMAT_H265_MAIN10)){fprintf(stderr,"The Xbox profile offers H.264 and HEVC only\n");return 2;}
         if(requested_format!=VIDEO_FORMAT_H264)config.supportedVideoFormats=VIDEO_FORMAT_H264|VIDEO_FORMAT_H265|(requested_format&VIDEO_FORMAT_H265_MAIN10);
         config.encryptionFlags=ENCFLG_AUDIO;config.packetSize=1392;config.colorSpace=COLORSPACE_REC_601;config.colorRange=COLOR_RANGE_LIMITED;
+    }
+    const char *colours=getenv("BUTTERPOLLO_TEST_COLORSPACE");
+    if(colours){
+        if(strncmp(colours,"601",3)==0)config.colorSpace=COLORSPACE_REC_601;
+        else if(strncmp(colours,"709",3)==0)config.colorSpace=COLORSPACE_REC_709;
+        else{fprintf(stderr,"BUTTERPOLLO_TEST_COLORSPACE must be 601, 709, 601-full or 709-full\n");return 2;}
+        if(strcmp(colours+3,"-full")==0)config.colorRange=COLOR_RANGE_FULL;
+        else if(colours[3]==0)config.colorRange=COLOR_RANGE_LIMITED;
+        else{fprintf(stderr,"BUTTERPOLLO_TEST_COLORSPACE must be 601, 709, 601-full or 709-full\n");return 2;}
     }
     const char *hdr_expectation=getenv("BUTTERPOLLO_TEST_EXPECT_HDR_CONTROL");
     if(hdr_expectation){
