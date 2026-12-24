@@ -3519,19 +3519,16 @@ version = "8.1.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
- "butterpollo-crypto",
  "butterpollo-media-policy",
  "butterpollo-session",
  "libc",
  "rubylight-linux-desktop",
  "rubylight-linux-screencast",
  "rubylight-linux-vdisplay",
- "rubylight-vdisplay-proto",
  "serde",
  "serde_json",
  "tempfile",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -3539,7 +3536,6 @@ name = "rubylight-linux-encode"
 version = "8.1.2"
 dependencies = [
  "cc",
- "libc",
  "pkg-config",
 ]
 
@@ -3593,7 +3589,6 @@ dependencies = [
  "rubylight-linux-desktop",
  "rubylight-protocol",
  "rubylight-transport",
- "rubylight-vdisplay-proto",
  "rubylight-vgamepad-proto",
  "rusqlite",
  "rustix",

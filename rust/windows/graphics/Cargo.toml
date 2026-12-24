@@ -11,18 +11,18 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 butterpollo-config = { path = "../../core/config" }
-butterpollo-crypto = { path = "../../core/crypto" }
 butterpollo-media-policy = { path = "../../core/media-policy" }
 rubylight-protocol = { path = "../../../client/protocol/core" }
-rubylight-vdisplay-proto = { path = "../../drivers/rubylight-vdisplay-proto" }
 libloading = "0.8"
-half = "2.7"
-rayon = "=1.11.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rubylight-linux-graphics = { path = "../../linux/graphics" }
 
 [target.'cfg(windows)'.dependencies]
+butterpollo-crypto = { path = "../../core/crypto" }
+rubylight-vdisplay-proto = { path = "../../drivers/rubylight-vdisplay-proto" }
+half = "2.7"
+rayon = "=1.11.0"
 butterpollo-win-abi = { path = "../abi" }
 windows = { version = "0.62.2", features = [
     "Foundation",
@@ -70,6 +70,8 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
+half = "2.7"
+rayon = "=1.11.0"
 butterpollo-media-policy = { path = "../../core/media-policy", features = ["test-internals"] }
 tempfile = "3.23"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

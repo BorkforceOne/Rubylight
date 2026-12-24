@@ -13,9 +13,7 @@ serde_json.workspace = true
 tracing.workspace = true
 butterpollo-config = { path = "../../core/config" }
 butterpollo-media-policy = { path = "../../core/media-policy" }
-butterpollo-crypto = { path = "../../core/crypto" }
 butterpollo-session = { path = "../../core/session" }
-rubylight-vdisplay-proto = { path = "../../drivers/rubylight-vdisplay-proto" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
@@ -25,7 +23,6 @@ rubylight-linux-screencast = { path = "../screencast" }
 
 [dev-dependencies]
 tempfile = "3.23"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [lints]
 workspace = true
